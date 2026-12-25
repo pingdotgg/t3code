@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { TimelineItem } from "../../model.ts";
-import { findChatFileLink, replyWorkingDirectories } from "./fileLinkLookup.ts";
+import { findChatFileLink, replyDirectories } from "./fileLinkLookup.ts";
 
 const command = (id: string, input: string) =>
   TimelineItem.CommandExecution({
@@ -21,14 +21,17 @@ const reply = (id: string) =>
     createdAt: "2026-12-10T00:00:00.000Z",
   });
 
-it("a reply's working folders are the ones the commands above it cd-ed into (#51029)", () => {
+it("a reply's working folders are the ones the commands above it cd-ed into (#51029), git -C's apart (#64632)", () => {
   const items = [
-    command("c1", "cd /work/api && ls"),
-    command("c2", 'bash -lc "cd /work/web && vp test"'),
+    command("c1", "cd /work/api && ls && git -C /work/web status"),
+    command("c2", 'bash -lc "cd /work/web && vp test && git -C /work/lib log"'),
     reply("r1"),
-    command("c3", "cd /work/later"),
+    command("c3", "cd /work/later && git -C /work/later2 status"),
   ];
-  assert.deepStrictEqual(replyWorkingDirectories(items, "r1", "/work"), ["/work/web", "/work/api"]);
+  assert.deepStrictEqual(replyDirectories(items, "r1", "/work"), {
+    agentDirectories: ["/work/web", "/work/api"],
+    gitDirectories: ["/work/lib"],
+  });
 });
 
 // The thread's folder has nothing by that name; the folder the agent worked in has it.
@@ -122,6 +125,41 @@ it.effect(
           cwd: "/home/user/chat",
           lookupPath: "components/Button.tsx",
         }),
+      );
+    }),
+);
+
+it.effect(
+  "a link opens the workspace's file under another case before one where git -C ran, as apps/web (#64632)",
+  () =>
+    Effect.gen(function* () {
+      // Windows finds C:\other's file under any case, so its hit says nothing about the spelling.
+      const windowsFiles = (workspace: ReadonlyArray<string>) => ({
+        searchEntries: ({ cwd }: { readonly cwd: string }) =>
+          Effect.succeed({
+            entries:
+              cwd === "C:\\chat"
+                ? workspace.map((path) => ({ path, kind: "file" as const, ignored: false }))
+                : [],
+            truncated: false,
+          }),
+        pathKinds: (paths: ReadonlyArray<string>) =>
+          Effect.succeed(paths.map((path) => (path.startsWith("C:\\other") ? "file" : null))),
+      });
+      const input = {
+        cwd: "C:\\chat",
+        projectRoots: [],
+        agentDirectories: [],
+        gitDirectories: ["C:\\other"],
+        lookupPath: "src/utils.ts",
+      };
+      assert.strictEqual(
+        yield* findChatFileLink(windowsFiles(["packages/app/SRC/utils.ts"]), input),
+        "packages/app/SRC/utils.ts",
+      );
+      assert.strictEqual(
+        yield* findChatFileLink(windowsFiles([]), input),
+        "C:\\other\\src\\utils.ts",
       );
     }),
 );

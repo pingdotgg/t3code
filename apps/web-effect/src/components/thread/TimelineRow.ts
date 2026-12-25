@@ -1,3 +1,4 @@
+import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { imageMimeType } from "@t3tools/shared/image";
@@ -327,6 +328,8 @@ export const TimelineRowProps = Schema.Struct({
   inPopout: Schema.optional(Schema.Boolean),
   /** The owner shows this thread's Diff beside it, which a file link's menu can open. */
   opensDiff: Schema.optional(Schema.Boolean),
+  /** A published page's selection offers Cite, and with "cite-and-ask" Ask in side chat too. */
+  htmlRenderSelection: Schema.optional(Schema.Literals(["cite", "cite-and-ask"])),
   /** The thread's host runs Windows, where bare commands run in cmd or PowerShell. */
   windowsHost: Schema.optional(Schema.Boolean),
   /** Model display names by slug, which a model divider names its models by. */
@@ -442,6 +445,7 @@ export const TimelineRowMessage = UiSchema.TaggedEnum({
   /** apps/web FileQuoteCard: the card under a message opens the quote's details. */
   PressedFileQuote: { contextId: Schema.String },
   ChangedAppFullscreen: { fullscreen: Schema.Boolean },
+  SelectedHtmlRenderText: { text: Schema.String, action: Schema.Literals(["cite", "ask"]) },
   PressedViewedImage: LightboxGallery.fields,
   LoadedToolIcon: { src: Schema.String },
   FailedToolIcon: { src: Schema.String },
@@ -513,6 +517,11 @@ export const timelineRowEventFields = {
   RequestedSendAppMessage: { text: Schema.String },
   /** An app or page row entered or left full screen; the list keeps it rendered meanwhile. */
   ChangedAppFullscreen: { rowId: Schema.String, fullscreen: Schema.Boolean },
+  /** Cite or Ask in side chat on text selected in a published page. */
+  SelectedHtmlRenderText: {
+    citation: AssistantCitation,
+    action: Schema.Literals(["cite", "ask"]),
+  },
   /** An automation's message: Settings opens its scheduled task. */
   RequestedOpenAutomation: { taskId: ScheduledTaskId },
   /** apps/web's "Open diff" on a file edit: the Diff tab on that one tool call. */
@@ -5089,9 +5098,17 @@ function renderRow(h: H, m: M, props: TimelineRowProps, model: Model, locale: st
               ...(props.guestShareId === null && props.environmentId !== undefined
                 ? { environmentId: props.environmentId }
                 : {}),
+              ...(props.readOnly || props.htmlRenderSelection === undefined
+                ? {}
+                : { selection: props.htmlRenderSelection }),
             },
             onEmit: (event) =>
-              TimelineRowMessage.ChangedAppFullscreen({ fullscreen: event.fullscreen }),
+              event._tag === "SelectedText"
+                ? TimelineRowMessage.SelectedHtmlRenderText({
+                    text: event.text,
+                    action: event.action,
+                  })
+                : TimelineRowMessage.ChangedAppFullscreen({ fullscreen: event.fullscreen }),
           }),
         );
     case "McpApp":
@@ -5422,6 +5439,19 @@ const timelineRowCommonUpdate = defineCommonUpdate({
     ),
   ChangedAppFullscreen: ($, { fullscreen }) =>
     $.emit(TimelineRowEvents.ChangedAppFullscreen({ rowId: $.props.row.id, fullscreen })),
+  SelectedHtmlRenderText: ($, { text, action }) =>
+    $.props.environmentId === undefined
+      ? $
+      : $.emit(
+          TimelineRowEvents.SelectedHtmlRenderText({
+            citation: htmlRenderCitation(
+              { environmentId: $.props.environmentId, threadId: $.props.threadId },
+              $.props.row.id,
+              text,
+            ),
+            action,
+          }),
+        ),
   FailedReadAloud: ($, { id, error }) =>
     $.send(Toast.Owner, readAloudJumpFailed(messagesFor($.reads.i18n.locale), id, error)),
   PressedCopy: ($, { id, text, kind, renderDirectives }) => {

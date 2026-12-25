@@ -125,7 +125,7 @@ import * as EnvironmentServices from "../services/EnvironmentServices.ts";
 import * as Environments from "../services/Environments.ts";
 import { ProjectAvatar } from "./sidebar/sidebarVisuals.ts";
 import * as FilesApi from "../services/FilesApi.ts";
-import { replyWorkingDirectories } from "../lib/markdown/fileLinkLookup.ts";
+import { replyDirectories } from "../lib/markdown/fileLinkLookup.ts";
 import { citingReply, FindChatFileLink } from "./thread/FindChatFileLink.ts";
 import * as PreviewApi from "../services/PreviewApi.ts";
 import * as T3Rpc from "../services/T3Rpc.ts";
@@ -2159,6 +2159,10 @@ function onTimelineEvent(event: ThreadTimelineEvents): ThreadViewMessage | undef
       return undefined;
     case "RequestedOpenAutomation":
       return ThreadViewMessage.PressedOpenAutomation({ taskId: event.taskId });
+    case "SelectedHtmlRenderText":
+      return event.action === "cite"
+        ? ThreadViewMessage.CitedSelection({ citation: event.citation })
+        : ThreadViewMessage.AskedSelectionInSideChat({ citation: event.citation });
   }
 }
 
@@ -3299,7 +3303,7 @@ const ThreadViewBase = Html.component({
                 threadId: $.props.threadId,
                 cwd: $.props.cwd,
                 lookupPath: lookup.path,
-                agentDirectories: replyWorkingDirectories(
+                ...replyDirectories(
                   snapshotOf($.queries.thread)?.detail.items ?? [],
                   lookup.rowId,
                   $.props.cwd,
@@ -3325,7 +3329,7 @@ const ThreadViewBase = Html.component({
                 threadId: $.props.threadId,
                 cwd: $.props.cwd,
                 lookupPath: lookup.path,
-                agentDirectories: replyWorkingDirectories(
+                ...replyDirectories(
                   snapshotOf($.queries.thread)?.detail.items ?? [],
                   lookup.rowId,
                   $.props.cwd,
@@ -3358,6 +3362,12 @@ const ThreadViewBase = Html.component({
               );
       },
       ClosedFileDialog: ($) => $.evolve({ fileDialog: null }),
+      SettledFileDialogReveal: ($, { line }) => {
+        const file = $.model.fileDialog;
+        return file === null || file.line !== line
+          ? $
+          : $.evolve({ fileDialog: { ...file, line: 0 } });
+      },
       PressedFileDialogOpenInPanel: ($) => {
         const file = $.model.fileDialog;
         if (file === null) return $;
@@ -4669,6 +4679,8 @@ const ThreadViewBase = Html.component({
                     // apps/web: the quote lands in the message box, so the dialog over it closes.
                     case "QuotedSelection":
                       return ThreadViewMessage.ClosedFileDialog();
+                    case "SettledReveal":
+                      return ThreadViewMessage.SettledFileDialogReveal({ line: event.line });
                   }
                   return undefined;
                 },
@@ -4968,6 +4980,14 @@ const ThreadViewBase = Html.component({
                                                 : {}),
                                               // apps/web: the diff panel shows the route thread.
                                               opensDiff: true,
+                                              htmlRenderSelection: selectionStartsSideChats(
+                                                meta,
+                                                model,
+                                                h.queries,
+                                                m,
+                                              )
+                                                ? "cite-and-ask"
+                                                : "cite",
                                               busy: busy || isWorking,
                                               findQuery: model.findOpen ? model.findQuery : "",
                                               readOnly: false,

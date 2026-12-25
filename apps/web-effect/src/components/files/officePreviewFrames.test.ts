@@ -20,3 +20,7 @@ it("shows the checkboxes of an OpenDocument task list, as apps/web (#63058)", ()
     expect(style).toContain(`li[data-odf-bullet="${box}"]{list-style-type:"${box} "}`);
   }
 });
+
+it("keeps a notebook's hidden HTML output hidden, as apps/web (#64670)", () => {
+  expect(DOCUMENT_ATTRIBUTES).toContain("hidden");
+});

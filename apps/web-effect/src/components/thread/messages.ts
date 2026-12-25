@@ -275,6 +275,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
     link: Schema.optional(Schema.Boolean),
   },
   ClosedFileDialog: {},
+  /** The dialog's file left its line for the rendered view, so the panel opens it rendered too. */
+  SettledFileDialogReveal: { line: Schema.Number },
   PressedFileDialogOpenInPanel: {},
   RequestedFileDialogFolder: { path: Schema.String },
   RequestedOpenPreviewInPanel: { tabId: Schema.String },

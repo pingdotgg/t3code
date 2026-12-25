@@ -5,10 +5,12 @@ import * as UiSchema from "effect/ui/UiSchema";
 import { textDirection } from "@t3tools/shared/textDirection";
 import * as Html from "effect/ui/html/Html";
 import { HTML_RENDER_FULLSCREEN_PARAM, htmlRenderFileName } from "@t3tools/shared/htmlRender";
+import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistantCitations";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { msg } from "gt-i18n";
-import { Maximize2, Minus, Plus, X } from "lucide";
+import * as Stream from "effect/Stream";
+import { msg, type M as Messages } from "gt-i18n";
+import { Maximize2, MessagesSquare, Minus, Plus, Quote, X } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -21,7 +23,12 @@ import * as Toast from "../../ui/Toast.ts";
 import * as Tooltip from "../../ui/Tooltip.ts";
 
 import { nativeTitlebarHeight } from "../../lib/nativeTitlebar.ts";
-import { MountHtmlRender } from "./frames.ts";
+import {
+  intersectSelectionRects,
+  resolveSelectionToolbarPosition,
+  selectionClipRects,
+} from "../../lib/selectionActions.ts";
+import { HTML_RENDER_SELECTION_MENU, HtmlRenderSelection, MountHtmlRender } from "./frames.ts";
 
 // apps/web HtmlRenderFrame + HtmlRenderDialog: an agent's page inline, with a full-screen viewer.
 
@@ -30,6 +37,8 @@ const Theme = Schema.Literals(["dark", "light"]);
 export const HtmlRenderFrameEvents = UiSchema.TaggedEnum({
   /** The full-screen viewer opened or closed; the row must stay rendered while it is open. */
   ChangedFullscreen: { fullscreen: Schema.Boolean },
+  /** Cite or Ask in side chat on the text selected in the page. */
+  SelectedText: { text: Schema.String, action: Schema.Literals(["cite", "ask"]) },
 });
 export type HtmlRenderFrameEvents = typeof HtmlRenderFrameEvents.Type;
 
@@ -41,8 +50,100 @@ export const HtmlRenderFrameMessage = UiSchema.TaggedEnum({
   PressedZoomOut: {},
   PressedZoomIn: {},
   PressedResetZoom: {},
+  ChangedSelection: { selection: Schema.NullOr(HtmlRenderSelection), fullscreen: Schema.Boolean },
+  PressedCite: {},
+  PressedAskInSideChat: {},
+  DismissedSelection: {},
 });
 const Msg = HtmlRenderFrameMessage;
+
+/**
+ * apps/web HtmlRenderDocument's selection menu placement: beside the page's selection, inside the
+ * frame's visible part. The page reports its own unzoomed pixels; the menu's box is the frame's.
+ */
+const PlaceSelectionMenu = Mount.make(
+  "PlaceHtmlRenderSelectionMenu",
+  { args: { selection: HtmlRenderSelection } },
+  (node: HTMLElement, initial, changes) =>
+    Effect.gen(function* () {
+      const place = ({ selection }: { readonly selection: HtmlRenderSelection }) => {
+        const frame = node.parentElement?.querySelector("iframe");
+        if (frame === null || frame === undefined) return;
+        const view = node.ownerDocument.defaultView ?? window;
+        const box = frame.getBoundingClientRect();
+        const zoom = box.width / frame.offsetWidth || 1;
+        const position = resolveSelectionToolbarPosition({
+          bounds: intersectSelectionRects(box, selectionClipRects(frame.parentElement)),
+          viewport: { width: view.innerWidth, height: view.innerHeight },
+          selection: {
+            top: box.top + selection.top * zoom,
+            bottom: box.top + selection.bottom * zoom,
+          },
+          anchorLeft: box.left + selection.left * zoom,
+          size: node.getBoundingClientRect(),
+        });
+        node.style.left = `${(position.x - box.left) / zoom}px`;
+        node.style.top = `${(position.y - box.top) / zoom}px`;
+      };
+      place(initial);
+      yield* Stream.runForEach(changes, (next) => Effect.sync(() => place(next)));
+      return Component.noop;
+    }),
+);
+
+const selectionMenu = <M>(
+  h: Html.H<M>,
+  m: Messages,
+  selection: HtmlRenderSelection,
+  asks: boolean,
+  messages: { readonly cite: M; readonly ask: M; readonly dismiss: M },
+) => {
+  const tooLong = selection.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
+  return (
+    h.div
+      .key("selection-menu")
+      .attr("role", "toolbar")
+      .attr("tabindex", "-1")
+      .attr("aria-label", m(msg("Selection actions")))
+      .attr(HTML_RENDER_SELECTION_MENU, "")
+      .class(
+        "absolute z-50 flex w-max max-w-full flex-wrap gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg",
+      )
+      .onMount(PlaceSelectionMenu({ selection }))
+      // Keeps focus, and so the selection, in the page.
+      .on("pointerdown", () => undefined, { preventDefault: "always" })
+      .on("keydown", ({ key }) => (key === "Escape" ? messages.dismiss : undefined), {
+        preventDefault: true,
+      })
+      .children(
+        Button(h, { size: "sm", variant: "ghost", disabled: tooLong, onPress: messages.cite })
+          .attr(
+            "aria-label",
+            tooLong
+              ? m(msg("Selection is too long to cite"))
+              : m(msg("Cite selection in composer")),
+          )
+          .children(
+            LucideIcon(h, Quote).attr("aria-hidden", "true"),
+            h.span.children(
+              tooLong
+                ? m(msg("Shorten selection"))
+                : m(msg({ context: "verb, button that quotes the selected text" })`Cite`),
+            ),
+          ),
+        asks &&
+          Button(h, {
+            size: "sm",
+            variant: "ghost",
+            disabled: tooLong,
+            onPress: messages.ask,
+          }).children(
+            LucideIcon(h, MessagesSquare).attr("aria-hidden", "true"),
+            h.span.children(m(msg("Ask in side chat"))),
+          ),
+      )
+  );
+};
 
 /** The page's URL for the viewer: the guest route as it is, or a fresh asset URL. */
 export class MintPageUrl extends Command.Service<MintPageUrl>()(
@@ -119,16 +220,24 @@ export const HtmlRenderFrame = Html.component({
     theme: Theme,
     /** The thread's machine, under which the page's measured heights are remembered. */
     environmentId: Schema.optional(Schema.String),
+    /** A selection in the page offers Cite, and with "cite-and-ask" Ask in side chat too. */
+    selection: Schema.optional(Schema.Literals(["cite", "cite-and-ask"])),
   }),
   // The viewer's URL is fetched and short-lived, so history never brings it back.
-  model: Schema.Struct({ expandedSrc: Schema.NullOr(Schema.String), zoom: Schema.Number }),
+  model: Schema.Struct({
+    expandedSrc: Schema.NullOr(Schema.String),
+    zoom: Schema.Number,
+    selected: Schema.NullOr(
+      Schema.Struct({ ...HtmlRenderSelection.fields, fullscreen: Schema.Boolean }),
+    ),
+  }),
   message: Msg,
   events: HtmlRenderFrameEvents,
   reads: { i18n: I18n },
   restore: false,
 })
   .make({
-    init: () => ({ expandedSrc: null, zoom: 1 }),
+    init: () => ({ expandedSrc: null, zoom: 1, selected: null }),
     update: {
       PressedOpenFullScreen: ($) =>
         $.run(
@@ -157,9 +266,38 @@ export const HtmlRenderFrame = Html.component({
       RequestedCloseFullScreen: ($) =>
         $.model.expandedSrc === null
           ? $
-          : $.evolve({ expandedSrc: () => null }).emit(
+          : $.evolve({ expandedSrc: () => null, selected: () => null }).emit(
               HtmlRenderFrameEvents.ChangedFullscreen({ fullscreen: false }),
             ),
+      ChangedSelection: ($, { selection, fullscreen }) =>
+        $.evolve({ selected: () => (selection === null ? null : { ...selection, fullscreen }) }),
+      PressedCite: ($) => {
+        const selected = $.model.selected;
+        if (selected === null || selected.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH)
+          return $;
+        // apps/web: the viewer gives way to the composer or side chat the text went to.
+        const next = $.evolve({
+          selected: () => null,
+          expandedSrc: (src) => (selected.fullscreen ? null : src),
+        }).emit(HtmlRenderFrameEvents.SelectedText({ text: selected.text, action: "cite" }));
+        return selected.fullscreen && $.model.expandedSrc !== null
+          ? next.emit(HtmlRenderFrameEvents.ChangedFullscreen({ fullscreen: false }))
+          : next;
+      },
+      PressedAskInSideChat: ($) => {
+        const selected = $.model.selected;
+        if (selected === null || selected.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH)
+          return $;
+        // apps/web: the viewer gives way to the composer or side chat the text went to.
+        const next = $.evolve({
+          selected: () => null,
+          expandedSrc: (src) => (selected.fullscreen ? null : src),
+        }).emit(HtmlRenderFrameEvents.SelectedText({ text: selected.text, action: "ask" }));
+        return selected.fullscreen && $.model.expandedSrc !== null
+          ? next.emit(HtmlRenderFrameEvents.ChangedFullscreen({ fullscreen: false }))
+          : next;
+      },
+      DismissedSelection: ($) => $.evolve({ selected: () => null }),
       PressedZoomOut: ($) => $.evolve({ zoom: (zoom) => Math.max(MIN_ZOOM, zoom - ZOOM_STEP) }),
       PressedZoomIn: ($) => $.evolve({ zoom: (zoom) => Math.min(MAX_ZOOM, zoom + ZOOM_STEP) }),
       PressedResetZoom: ($) => $.evolve({ zoom: () => 1 }),
@@ -170,6 +308,17 @@ export const HtmlRenderFrame = Html.component({
       const m = messagesFor(locale);
       const openLabel = m(msg("Open full screen"));
       const expandedSrc = model.expandedSrc;
+      const selectable = props.selection !== undefined;
+      const selected = model.selected;
+      const menu = (fullscreen: boolean) =>
+        selectable &&
+        selected !== null &&
+        selected.fullscreen === fullscreen &&
+        selectionMenu(h, m, selected, props.selection === "cite-and-ask", {
+          cite: Msg.PressedCite(),
+          ask: Msg.PressedAskInSideChat(),
+          dismiss: Msg.DismissedSelection(),
+        });
       return h.div.class("group/html-render relative").children(
         h.div.class("block").onMount(
           MountHtmlRender({
@@ -180,8 +329,16 @@ export const HtmlRenderFrame = Html.component({
             height: props.height,
             theme: props.theme,
             ...(props.environmentId === undefined ? {} : { environmentId: props.environmentId }),
-          }).pipe(Mount.map(() => Component.noop)),
+            ...(selectable ? { selectable } : {}),
+          }).pipe(
+            Mount.map((event) =>
+              event._tag === "ChangedSelection"
+                ? Msg.ChangedSelection({ selection: event.selection, fullscreen: false })
+                : Component.noop,
+            ),
+          ),
         ),
+        menu(false),
         h.div
           .class(
             "absolute end-2 top-2 flex gap-1 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/html-render:opacity-100 pointer-coarse:opacity-100",
@@ -245,20 +402,34 @@ export const HtmlRenderFrame = Html.component({
                               "max-h-[min(86vh,calc(100vh-160px))] scrollbar-gutter-stable overflow-y-auto overscroll-contain rounded-lg bg-background p-4 shadow-2xl ring-1 ring-border/70",
                             )
                             .children(
-                              h.div.style({ zoom: String(model.zoom) }).children(
-                                h.div.class("block").onMount(
-                                  MountHtmlRender({
-                                    src: expandedSrc,
-                                    locale,
-                                    attachmentId: props.attachmentId,
-                                    title: props.title,
-                                    height: props.height,
-                                    theme: props.theme,
-                                    containScroll: false,
-                                    fullscreen: true,
-                                  }).pipe(Mount.map(() => Msg.RequestedCloseFullScreen())),
+                              h.div
+                                .class("relative")
+                                .style({ zoom: String(model.zoom) })
+                                .children(
+                                  h.div.class("block").onMount(
+                                    MountHtmlRender({
+                                      src: expandedSrc,
+                                      locale,
+                                      attachmentId: props.attachmentId,
+                                      title: props.title,
+                                      height: props.height,
+                                      theme: props.theme,
+                                      containScroll: false,
+                                      fullscreen: true,
+                                      ...(selectable ? { selectable } : {}),
+                                    }).pipe(
+                                      Mount.map((event) =>
+                                        event._tag === "ChangedSelection"
+                                          ? Msg.ChangedSelection({
+                                              selection: event.selection,
+                                              fullscreen: true,
+                                            })
+                                          : Msg.RequestedCloseFullScreen(),
+                                      ),
+                                    ),
+                                  ),
+                                  menu(true),
                                 ),
-                              ),
                             ),
                           h.div
                             .class(

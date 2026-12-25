@@ -6,14 +6,21 @@ import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { injectHtmlRenderBootstrap } from "@t3tools/shared/htmlRender";
+import {
+  HTML_RENDER_SELECTION_PARAM,
+  HTML_RENDER_SELECTION_SCRIPT,
+  injectHtmlRenderBootstrap,
+} from "@t3tools/shared/htmlRender";
 import { expect as expectElement } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { makeBrowserApp } from "../../../testkit/PlayApp.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
 import { ImageLightbox } from "../../ui/ImageLightbox.ts";
+import { I18n } from "../../i18n/I18n.ts";
+import * as Toast from "../../ui/Toast.ts";
 import { MountHtmlRender } from "./frames.ts";
+import { HtmlRenderFrame } from "./HtmlRenderFrame.ts";
 
 // The bootstrap's size report: the page measured 640px tall at its frame's width.
 const measuredPage = `<script>parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: 640, width: innerWidth } }, "*")</script>`;
@@ -123,6 +130,80 @@ it.live(
             .poll(() => frame()?.classList.contains("opacity-0"), { timeout: 10_000 })
             .toBe(false),
         );
+      }),
+    ),
+);
+
+const SelectionHost = Html.component({
+  name: "HtmlRenderSelectionHost",
+  props: Schema.Struct({}),
+  model: Schema.String,
+  message: Schema.String,
+}).make({
+  init: () => "",
+  update: ($, cited) => $.set(cited),
+  view: (h, cited) =>
+    I18n(h, {
+      props: {},
+      view: () =>
+        Toast.Provider(h, {
+          children: [
+            h.output.children(cited),
+            HtmlRenderFrame(h, {
+              props: {
+                src: "",
+                attachmentId: "render-selection",
+                title: "Report",
+                height: 200,
+                theme: "light",
+                selection: "cite-and-ask",
+              },
+              onEmit: (event) =>
+                event._tag === "SelectedText" ? `${event.action}:${event.text}` : undefined,
+            }),
+          ],
+        }),
+    }),
+});
+
+it.live(
+  "text selected in a published page offers Cite and Ask in side chat, as apps/web (#64466)",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const container = yield* Effect.acquireRelease(
+          Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+          (container) => Effect.sync(() => container.remove()),
+        );
+        // The server adds this script to a page asked for with the selection parameter.
+        const services = yield* Layer.build(
+          appLayer(`<p>Quarterly revenue grew</p>${HTML_RENDER_SELECTION_SCRIPT}`),
+        );
+        yield* Layer.build(BrowserHost.mount(SelectionHost, {}, container)).pipe(
+          Effect.provide(services),
+        );
+        expect(document.querySelector("iframe")?.src).toContain(HTML_RENDER_SELECTION_PARAM);
+        yield* Effect.promise(() =>
+          page
+            .frameLocator(page.getByTitle("Report"))
+            .getByText("Quarterly revenue grew")
+            .tripleClick(),
+        );
+        const menu = page.getByRole("toolbar", { name: "Selection actions" });
+        yield* Effect.promise(() =>
+          expectElement
+            .element(menu.getByRole("button", { name: "Ask in side chat" }))
+            .toBeVisible(),
+        );
+        yield* Effect.promise(() =>
+          menu.getByRole("button", { name: "Cite selection in composer" }).click(),
+        );
+        yield* Effect.promise(() =>
+          expectElement
+            .poll(() => container.querySelector("output")?.textContent)
+            .toBe("cite:Quarterly revenue grew"),
+        );
+        expect(document.querySelector("[role=toolbar]")).toBeNull();
       }),
     ),
 );

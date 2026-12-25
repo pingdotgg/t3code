@@ -8,7 +8,7 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { readableReplies } from "../thread/ReadAloud.ts";
 import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
-import { replyWorkingDirectories } from "../../lib/markdown/fileLinkLookup.ts";
+import { replyDirectories } from "../../lib/markdown/fileLinkLookup.ts";
 import { citingReply, FindChatFileLink } from "../thread/FindChatFileLink.ts";
 import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
@@ -956,11 +956,7 @@ const SideChatPaneBase = Html.component({
             threadId: $.props.threadId,
             cwd,
             lookupPath: lookup.path,
-            agentDirectories: replyWorkingDirectories(
-              snapshot?.detail.items ?? [],
-              lookup.rowId,
-              cwd,
-            ),
+            ...replyDirectories(snapshot?.detail.items ?? [], lookup.rowId, cwd),
             ...citingReply(
               snapshot,
               Option.getOrNull(AsyncResult.value($.queries.config))?.shellThreadFamilies,
