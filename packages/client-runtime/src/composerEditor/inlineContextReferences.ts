@@ -1,11 +1,11 @@
-import type { ComposerContextId, ComposerContextKind } from "@t3tools/contracts";
+import type { ComposerContextId, ComposerContextKind } from "@t3tools/contracts/composerContext";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
   isInsideMarkdownCode,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
-import { flanksPunctuation, inlineMarkdownUnitMarks } from "./richText.ts";
+import { flanksPunctuation, inlineMarkdownUnitMarks, RULE_LINE } from "./richText.ts";
 
 export interface ComposerContextReference {
   kind: ComposerContextKind;
@@ -50,6 +50,10 @@ export function leadingBoundary(prompt: string, start: number): "" | " " | "\n" 
     // A closing fence's code range also covers its trailing whitespace.
     const fenceEnd = start + prompt.slice(start).search(/[^ \t\r]|$/);
     if (!isInsideMarkdownCode(prompt, fenceEnd)) return "\n";
+  }
+  // The empty line drawn below a last-line divider is not in the prompt, so its caret sits here.
+  if (start === prompt.length && RULE_LINE.test(line) && !isInsideMarkdownCode(prompt, start)) {
+    return "\n";
   }
   const prev = prompt[start - 1] ?? " ";
   if (/\s/.test(prev)) return "";
