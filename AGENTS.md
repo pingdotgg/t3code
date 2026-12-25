@@ -74,7 +74,7 @@ Default to zero comments—express intent via clear naming, small functions/comp
 3. **Implement & sync**: Build the simplest working change; sync tests, docs, and `vp run licenses:sync` (if deps changed); run `ponytail-review` (or manual fallback).
 4. **Review Round 1 (Correctness, Robustness, Security)**: Audit boundary/auth checks, explicit errors, timeouts/cancellation/cleanup, idempotency/locks, secret leaks, and failure/retry/cancel/recovery tests. Fix immediately.
 5. **Review Round 2 (Maintainability, Performance, Consistency)**: Inspect the diff separately for surgical scope, zero orphans, clean boundaries, no speculative abstractions, hot-path wire/allocation cost, intact assertions, and doc/config parity.
-6. **Verify, commit & deliver**: Run actual repo checks. Under an output compressor (e.g., `rtk`), trust exit codes and verify via `rtk proxy <cmd>`. Never ship failing auth, secret, migration, or idempotency tests.
+6. **Verify, commit & deliver**: Run actual repo checks. Never ship failing auth, secret, migration, or idempotency tests.
 
 **Delivery summary:** (1) changed files; (2) checks run/results + skipped items/reasons; (3) `ponytail` & two-round review fixes; (4) deviations ("None"); (5) compatibility/migration/breaking impact; (6) assumptions & unrelated notes.
 
@@ -115,7 +115,7 @@ See [00_development.md](docs/operations/00_development.md) for setup, ports, `vp
 
 - **Language**: English by default for repo docs, commits, and PRs; match user's language in chat; keep Chinese translations (`README.zh-CN.md`, zh i18n) accurate.
 - **Entrypoints & records**: Keep root `AGENTS.md` lean (entrypoints and cross-module constraints); `CLAUDE.md` imports `@AGENTS.md`. Put cross-boundary decisions, constraints, and traps in `docs/internals/` (or `docs/adr/`). Rewrite/remove stale text in place; never list fields, file catalogs, or PR summaries. Keep `docs/user/` user-focused, `docs/operations/` for runbooks, and plans/scratch notes outside the repo.
-- **Human-facing prose** (excludes `AGENTS.md`, code, commits): Lead with problem and conclusion; back claims with numbers/facts; add Mermaid only for multi-role flows, state transitions, or schemas (verify syntax/text parity). Run `Sepia` (`write`/`refactor`)—plus `Humanizer-zh` (≥45/50) for Chinese docs—or an equivalent manual edit when unavailable.
+- **Human-facing prose** (excludes `AGENTS.md`, code, commits): Lead with problem and conclusion; back claims with numbers/facts; add Mermaid only for multi-role flows, state transitions, or schemas (verify syntax/text parity). Run `Humanizer-zh` (≥45/50) on Chinese docs, or an equivalent manual edit when unavailable.
 
 ## Where Code Lives & Codebase Taste
 
