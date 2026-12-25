@@ -24,6 +24,8 @@ import {
 export interface EnvironmentCatalogState {
   readonly isReady: boolean;
   readonly entries: ReadonlyMap<EnvironmentIdType, ConnectionCatalogEntry>;
+  /** Removed on this device and not added again since. */
+  readonly removed?: ReadonlyArray<EnvironmentIdType>;
 }
 
 export function* enabledEnvironmentIds(
@@ -36,12 +38,17 @@ export function* enabledEnvironmentIds(
   }
 }
 
-/** The user switched this environment off; an environment the catalog lacks is not off. */
+/**
+ * The user switched this environment off or removed it, or the catalog is still loading and cannot
+ * tell. One this device never had is not off.
+ */
 export function environmentTurnedOff(
   catalog: EnvironmentCatalogState,
   environmentId: EnvironmentIdType,
 ): boolean {
-  return catalog.entries.get(environmentId)?.enabled === false;
+  if (!catalog.isReady) return true;
+  const entry = catalog.entries.get(environmentId);
+  return entry === undefined ? catalog.removed?.includes(environmentId) === true : !entry.enabled;
 }
 
 const EMPTY_ENVIRONMENT_CATALOG_STATE: EnvironmentCatalogState = Object.freeze({
@@ -77,12 +84,15 @@ export function createEnvironmentCatalogAtoms<R, E>(
   const catalogAtom = runtime.atom(
     Stream.unwrap(
       EnvironmentRegistry.EnvironmentRegistry.pipe(
-        Effect.map((registry) =>
-          SubscriptionRef.changes(registry.entries).pipe(
-            Stream.map((entries) => ({
+        Effect.map(({ entries, removed }) =>
+          Stream.merge(SubscriptionRef.changes(entries), SubscriptionRef.changes(removed)).pipe(
+            // Read together, so an environment is never gone before it counts as removed.
+            Stream.map(() => ({
               isReady: true,
-              entries,
+              entries: SubscriptionRef.getUnsafe(entries),
+              removed: SubscriptionRef.getUnsafe(removed),
             })),
+            Stream.changesWith((a, b) => a.entries === b.entries && a.removed === b.removed),
           ),
         ),
       ),
@@ -176,9 +186,9 @@ export function createEnvironmentCatalogAtoms<R, E>(
     label: "environment-catalog:remove-relay-environments",
     scheduler: commandScheduler,
     concurrency: serial,
-    execute: (_input: void) =>
+    execute: (signedOut: boolean | undefined) =>
       EnvironmentRegistry.EnvironmentRegistry.pipe(
-        Effect.flatMap((registry) => registry.removeRelayEnvironments()),
+        Effect.flatMap((registry) => registry.removeRelayEnvironments(signedOut)),
       ),
   });
   const setEnabled = createRuntimeCommand(runtime, {

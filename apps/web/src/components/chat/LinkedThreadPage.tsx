@@ -1,8 +1,11 @@
+import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { environmentTurnedOff } from "@t3tools/client-runtime/state/connections";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { Navigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 
+import { environmentCatalog } from "~/connection/catalog";
 import { isElectron } from "~/env";
 import { textDirection } from "~/textDirection";
 import { linkedThreadSurface } from "../../linkedThreadSurface";
@@ -29,6 +32,7 @@ export function LinkedThreadPage(props: {
   const gt = useGT();
   const ownLabel = useEnvironmentLabel(environmentId);
   const connected = useEnvironmentConnected(environmentId);
+  const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const linkedLabel = useLinkedEnvironments(connected ? null : viaEnvironmentId, environmentId).get(
     environmentId,
   );
@@ -55,7 +59,8 @@ export function LinkedThreadPage(props: {
         panelRef={null}
         surface={surface}
         visible
-        autoConnect={props.autoConnect === true}
+        // A machine removed here or switched off waits for "Connect to interact".
+        autoConnect={props.autoConnect === true && !environmentTurnedOff(catalog, environmentId)}
         renderHeader={(title) => (
           <WorkspacePageHeader electron={isElectron} className="relative bg-background">
             <WorkspaceBreadcrumb ariaLabel={gt`Thread breadcrumb`}>
