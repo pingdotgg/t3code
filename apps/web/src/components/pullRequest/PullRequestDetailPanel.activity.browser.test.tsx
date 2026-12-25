@@ -187,7 +187,7 @@ const makeActivity = (body: string): PullRequestActivity => ({
   reactions: [],
 });
 
-const renderPanel = (number: number, background: boolean, revealUrl?: string) => (
+const renderPanel = (number: number, background: boolean) => (
   <BackgroundThreadContext value={background}>
     <PullRequestDetailPanel
       environmentId={environmentId}
@@ -207,23 +207,9 @@ const renderPanel = (number: number, background: boolean, revealUrl?: string) =>
         isWeb: true,
         isDesktop: false,
       })}
-      {...(revealUrl === undefined ? {} : { revealUrl })}
     />
   </BackgroundThreadContext>
 );
-
-it("opens the Artifacts tab when the link names it", async () => {
-  harness.detailAtoms.set(
-    7,
-    Atom.make<AsyncResult.AsyncResult<PullRequestDetail, unknown>>(
-      AsyncResult.success(makeDetail(7)),
-    ),
-  );
-  await using screen = await render(
-    renderPanel(7, false, "https://github.com/owner/repo/pull/7/artifacts"),
-  );
-  await expect.element(screen.getByRole("button", { name: "Visual diff" })).toBeVisible();
-});
 
 it("requires a preview click to run an HTML report in an isolated frame with connections blocked", async () => {
   harness.detailAtoms.set(

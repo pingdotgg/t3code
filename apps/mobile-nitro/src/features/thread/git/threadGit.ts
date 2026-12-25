@@ -50,6 +50,7 @@ import {
 } from "../../../state/threads.ts";
 import { vcsActionManager, vcsEnvironment } from "../../../state/vcs.ts";
 import { hideToast, showAlert, showToast } from "../../../ui/uikit.ts";
+import { pullRequestLinkTab } from "../../pull-requests/pullRequestDiff.ts";
 
 type Navigation = StackNavigationProp<DetailRoutes>;
 
@@ -475,6 +476,7 @@ export function openThreadPullRequest(
     number: link.number,
     title: `#${link.number}`,
     ...(link.host === undefined ? {} : { host: link.host }),
+    ...pullRequestLinkTab(url),
   });
 }
 

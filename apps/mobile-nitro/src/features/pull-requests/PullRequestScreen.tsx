@@ -859,7 +859,15 @@ export function PullRequestScreen() {
   const connected = permissions.connected;
   const action = usePullRequestAction(params, pr, permissions);
   const maintainerEdits = useMaintainerEdits(params, pr, permissions.canEditMaintainerEdits);
-  const [chosenSection, setSection] = useState<Section>("overview");
+  const { artifactsLinkId } = params;
+  const [chosenSection, setSection] = useState<Section>(
+    artifactsLinkId === undefined ? "overview" : "artifacts",
+  );
+  const [followedLinkId, setFollowedLinkId] = useState(artifactsLinkId);
+  if (followedLinkId !== artifactsLinkId) {
+    setFollowedLinkId(artifactsLinkId);
+    if (artifactsLinkId !== undefined) setSection("artifacts");
+  }
   const guidesEnabled = useReviewGuidesEnabled(params);
   const [pickedArtifact, setPickedArtifact] = useState<PullRequestArtifactSelection | null>(null);
   const artifacts = useMemo(

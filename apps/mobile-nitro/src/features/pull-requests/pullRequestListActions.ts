@@ -21,7 +21,7 @@ import {
   changeRequestTermKind,
   pullRequestActionLabel,
 } from "./pullRequestActions.ts";
-import { pullRequestTarget } from "./pullRequestDiff.ts";
+import { pullRequestLinkTab, pullRequestTarget } from "./pullRequestDiff.ts";
 import type { EnvironmentPullRequestListEntry } from "./pullRequestList.ts";
 import { canPerformPullRequestAction } from "@t3tools/client-runtime/pull-request-actions";
 
@@ -70,6 +70,7 @@ export function openPullRequestReference(
     number: target.number,
     title: `#${target.number}`,
     ...(target.host === undefined ? {} : { host: target.host }),
+    ...pullRequestLinkTab(reference),
   });
   return true;
 }

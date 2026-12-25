@@ -2,10 +2,12 @@ import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { PullRequestDetail } from "@t3tools/contracts/pullRequest";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
+import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useCallback, useMemo, useState } from "react";
 
 import { useLocale, useMessages } from "../../i18n/messages.ts";
+import { randomUUID } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import {
   commandError,
@@ -24,6 +26,11 @@ import {
 import type { ReviewParsedDiff } from "../review/reviewModel.ts";
 
 export type PullRequestParams = DetailRoutes["PullRequest"];
+
+/** The route params that open the tab a pull request link names. */
+export function pullRequestLinkTab(url: string): Pick<PullRequestParams, "artifactsLinkId"> {
+  return parsePullRequestAnchor(url)?.kind === "artifacts" ? { artifactsLinkId: randomUUID() } : {};
+}
 
 export function pullRequestTarget(params: PullRequestParams) {
   return {
