@@ -1485,3 +1485,126 @@ it.effect.each(["events", "receipts"] as const)(
       }).pipe(Effect.provide(maintenanceLayer));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+const damagedPayloadQueries = {
+  "a live thread":
+    "UPDATE orchestration_v2_projection_threads SET payload_json = '' WHERE thread_id = 'thread:prune'",
+  "a recent item event":
+    "UPDATE orchestration_events SET payload_json = '' WHERE event_id = 'event:turn-item-compaction:command:2'",
+  "an old run event":
+    "UPDATE orchestration_events SET payload_json = '' WHERE event_id = 'event:prune:run-running'",
+  "a purged deleted thread":
+    "UPDATE orchestration_v2_projection_threads SET payload_json = '' WHERE thread_id = 'thread:purged'",
+  "a purged thread event with non-object JSON":
+    "UPDATE orchestration_events SET payload_json = 'null' WHERE stream_id = 'thread:purged' AND event_type = 'thread.created'",
+  "an unpurged deleted thread and its events":
+    "UPDATE orchestration_v2_projection_threads SET payload_json = '' WHERE thread_id = 'thread:interrupted'; " +
+    "UPDATE orchestration_events SET payload_json = '' WHERE stream_id = 'thread:interrupted'; " +
+    "UPDATE orchestration_v2_effect_outbox SET payload_json = '' WHERE thread_id = 'thread:interrupted'",
+};
+
+it.effect.each(
+  Object.entries(damagedPayloadQueries).flatMap(([damaged, damage]) =>
+    [false, true].map((offline) => ({ damaged, damage, offline })),
+  ),
+)("cleans up history when $damaged has damaged JSON (offline=$offline)", ({ damage, offline }) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const prune = () => maintenance.pruneEventStore(Effect.void, { offline });
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:prune");
+    const purged = makeThread(ThreadId.make("thread:purged"), now);
+    const interrupted = makeThread(ThreadId.make("thread:interrupted"), now);
+    yield* ingest([threadCreated(makeThread(threadId, now), now)]);
+    yield* ingest([itemEvent(threadId, now, itemSpecs[0], 0)]);
+    yield* insertRunningRunUpdate(threadId);
+    yield* ingest([itemEvent(threadId, now, itemSpecs[0], 1)]);
+    yield* writeThread(purged, now);
+    yield* deleteThread(purged, now);
+    yield* maintenance.purgeDeletedThread(purged.id);
+    yield* prune();
+    yield* ingest([itemEvent(threadId, now, itemSpecs[0], 2)]);
+    yield* writeThread(interrupted, now);
+    yield* sql`
+        INSERT INTO orchestration_v2_effect_outbox (
+          effect_id, command_id, thread_id, effect_type, payload_json, status,
+          available_at, created_at, updated_at, last_error
+        ) VALUES (
+          'effect:interrupted:failed', 'command:interrupted:failed', ${interrupted.id},
+          'worktree.cleanup', '{"title":"secret"}', 'failed', ${DateTime.formatIso(now)},
+          ${DateTime.formatIso(now)}, ${DateTime.formatIso(now)}, 'boom'
+        )
+      `;
+    yield* deleteThread(interrupted, now);
+
+    for (const statement of damage.split("; ")) {
+      yield* sql.unsafe(statement);
+    }
+    yield* TestClock.adjust("1 day");
+    const first = yield* prune();
+    assert.isAbove(first.deletedEventCount, 0);
+    assert.equal(yield* contentRowCount(interrupted.id), 0);
+    // Running again must not loop on the damaged purged thread or events.
+    const second = yield* prune();
+    assert.equal(second.purgedRowCount, 0);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("pruneSteps and recursive fork checks tolerate damaged thread and item JSON", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const now = yield* DateTime.now;
+    const root = makeThread(ThreadId.make("thread:fork-root"), now);
+    const middle = makeThread(ThreadId.make("thread:fork-middle"), now);
+    const leaf = makeThread(ThreadId.make("thread:fork-leaf"), now);
+    const idle = makeThread(ThreadId.make("thread:idle-healthy"), now);
+    yield* writeThread(root, now);
+    yield* writeThread(middle, now);
+    yield* writeThread(
+      {
+        ...leaf,
+        forkedFrom: {
+          type: "run",
+          threadId: middle.id,
+          runId: RunId.make("run:fork-middle"),
+        },
+      },
+      now,
+    );
+    yield* writeThread(idle, now);
+    yield* ingest([itemEvent(idle.id, now, itemSpecs[0], 69)]);
+    yield* ingest([itemEvent(middle.id, now, itemSpecs[1], 69)]);
+    // Damage the middle fork's JSON so the recursive shownThreads step encounters invalid JSON.
+    yield* sql`
+      UPDATE orchestration_v2_projection_threads SET payload_json = '' WHERE thread_id = ${middle.id}
+    `;
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_turn_items (
+        turn_item_id, thread_id, run_id, node_id, ordinal, type, status,
+        inline_work_output, payload_json, updated_at
+      ) VALUES (
+        'item:damaged-tool', ${idle.id}, NULL, NULL, 99, 'dynamic_tool', 'completed',
+        0, '', ${DateTime.formatIso(now)}
+      )
+    `;
+    yield* deleteThread(root, now);
+    yield* maintenance.purgeDeletedThread(root.id);
+    assert.equal(yield* contentRowCount(root.id), 0);
+
+    yield* TestClock.adjust("31 days");
+    const stepSummary = yield* maintenance.pruneSteps();
+    assert.equal(stepSummary.deletedStepCount, 1);
+    // Damaged dynamic_tool items and steps on a thread with damaged JSON stay conservatively.
+    const remaining = yield* sql<{ readonly turn_item_id: string }>`
+      SELECT turn_item_id FROM orchestration_v2_projection_turn_items
+      WHERE thread_id IN (${idle.id}, ${middle.id})
+      ORDER BY turn_item_id
+    `;
+    assert.deepEqual(remaining, [
+      { turn_item_id: "item:damaged-tool" },
+      { turn_item_id: "turn-item:compaction:reasoning" },
+    ]);
+  }).pipe(Effect.provide(layerTest)),
+);
