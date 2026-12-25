@@ -432,13 +432,15 @@ describe("desktop primary bearer refresh", () => {
 
   function installDesktopWindow(
     getLocalEnvironmentBootstraps: () => readonly DesktopEnvironmentBootstrap[],
+    getLocalEnvironmentBearerToken: DesktopBridge["getLocalEnvironmentBearerToken"] = async () =>
+      "desktop-bearer-token",
   ) {
     vi.stubGlobal("window", {
       location: { origin: "t3code://app", href: "t3code://app/" },
       desktopBridge: {
         getLocalEnvironmentEnabled: () => true,
         getLocalEnvironmentBootstraps,
-        getLocalEnvironmentBearerToken: async () => "desktop-bearer-token",
+        getLocalEnvironmentBearerToken,
       } as unknown as DesktopBridge,
     });
   }
@@ -462,6 +464,46 @@ describe("desktop primary bearer refresh", () => {
     installDesktopWindow(() => [PRIMARY_BOOTSTRAP]);
     return requestSignal.promise;
   }
+
+  it.effect("replaces a revoked bearer token before connecting", () =>
+    Effect.gen(function* () {
+      let currentToken = "desktop-bearer-token-1";
+      const getBearerToken = vi.fn(async (rejectedToken?: string) => {
+        if (rejectedToken === currentToken) currentToken = "desktop-bearer-token-2";
+        return currentToken;
+      });
+      installDesktopWindow(() => [PRIMARY_BOOTSTRAP], getBearerToken);
+      const sessionChecks: Array<{ authorization: string | null; authenticated: boolean }> = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+          const authorization = new Headers(init?.headers).get("authorization");
+          const authenticated = authorization === "Bearer desktop-bearer-token-2";
+          sessionChecks.push({ authorization, authenticated });
+          return Response.json({
+            authenticated,
+            auth: {
+              policy: "desktop-managed-local",
+              bootstrapMethods: ["desktop-bootstrap"],
+              sessionMethods: ["bearer-access-token"],
+              sessionCookieName: "t3_session",
+            },
+          });
+        }),
+      );
+
+      expect(yield* resolveDesktopPrimaryBearerToken()).toEqual(
+        Option.some("desktop-bearer-token-2"),
+      );
+      expect(getBearerToken.mock.calls.filter(([rejected]) => rejected !== undefined)).toEqual([
+        ["desktop-bearer-token-1"],
+      ]);
+      expect(sessionChecks).toEqual([
+        { authorization: "Bearer desktop-bearer-token-1", authenticated: false },
+        { authorization: "Bearer desktop-bearer-token-2", authenticated: true },
+      ]);
+    }),
+  );
 
   it.effect(
     "returns the bearer token when the session check dies, and checks again next time",
