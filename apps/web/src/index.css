@@ -1570,6 +1570,7 @@ html[data-theme-id]:not([data-theme-id=""]) {
   --tool-error-icon: var(--error-foreground);
   --error-surface: var(--app-theme-error-surface);
   --destructive: var(--error);
+  /* Solid destructive controls carry white labels: a red lighter than this drops below 4.5:1. */
   @supports (color: oklch(from white min(l, 0.57) c h)) {
     --destructive-fill: oklch(from var(--destructive) min(l, 0.57) c h);
   }
