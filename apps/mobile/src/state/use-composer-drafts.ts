@@ -26,10 +26,7 @@ import {
   OrchestrationMessageContext,
 } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import {
-  ProviderOptionSelection as ProviderOptionSelectionSchema,
-  type ProviderOptionSelection,
-} from "@t3tools/contracts/model";
+import { ModelOptionMemory } from "@t3tools/client-runtime/model-option-memory";
 import {
   ModelSelection as ModelSelectionSchema,
   type ModelSelection,
@@ -624,12 +621,7 @@ const ComposerDraftSchema = Schema.Struct({
 
 const decodeComposerDraft = Schema.decodeUnknownOption(ComposerDraftSchema);
 const decodeModelSelection = Schema.decodeUnknownOption(ModelSelectionSchema);
-const decodeModelOptionMemory = Schema.decodeUnknownOption(
-  Schema.Record(
-    Schema.String,
-    Schema.Record(Schema.String, Schema.Array(ProviderOptionSelectionSchema)),
-  ),
-);
+const decodeModelOptionMemory = Schema.decodeUnknownOption(ModelOptionMemory);
 
 const PersistedDraftsSchema = Schema.Struct({
   drafts: Schema.Record(Schema.String, Schema.Unknown),
@@ -715,11 +707,7 @@ export const stickyComposerModelSelectionAtom = Atom.make<ModelSelection | null>
   Atom.withLabel("mobile:sticky-composer-model-selection"),
 );
 
-export type ModelOptionMemoryState = Readonly<
-  Record<string, Readonly<Record<string, ReadonlyArray<ProviderOptionSelection>>>>
->;
-
-export const modelOptionMemoryAtom = Atom.make<ModelOptionMemoryState>({}).pipe(
+export const modelOptionMemoryAtom = Atom.make<ModelOptionMemory>({}).pipe(
   Atom.keepAlive,
   Atom.withLabel("mobile:model-option-memory"),
 );
@@ -950,7 +938,7 @@ export function decodePersistedComposerState(value: unknown): {
   readonly drafts: Record<string, ComposerDraft>;
   readonly unreadableDrafts: ReadonlyArray<UnreadableSavedDraft>;
   readonly stickyModelSelection: ModelSelection | null;
-  readonly modelOptionMemory: ModelOptionMemoryState;
+  readonly modelOptionMemory: ModelOptionMemory;
   readonly cloudDrafts: ComposerCloudDraftState;
 } {
   const parsed = decodePersistedComposerDraftsDocument(value);
@@ -983,7 +971,7 @@ export function decodePersistedComposerState(value: unknown): {
     stickyModelSelection: Option.getOrNull(decodeModelSelection(parsed.stickyModelSelection)),
     modelOptionMemory: Option.getOrElse(
       decodeModelOptionMemory(parsed.modelOptionMemory),
-      (): ModelOptionMemoryState => ({}),
+      (): ModelOptionMemory => ({}),
     ),
     cloudDrafts: {
       accountId: parsed.cloudAccountId ?? null,
