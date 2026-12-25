@@ -72,6 +72,8 @@ export class SpacesDrive extends Context.Service<
     readonly importStart: (
       input: C.SpaceDriveImportStartInput,
       caller: string,
+      /** Whether this caller may connect an account that is not connected yet. */
+      managesAccounts: boolean,
     ) => Stream.Stream<C.SpaceDriveImportEvent, DriveFailure>;
     readonly submitCallback: (
       input: C.SpaceDriveSubmitCallbackInput,
@@ -295,11 +297,14 @@ const make = Effect.gen(function* () {
         yield* soon(change.id);
       }
     });
+    // Subscribing again starts with `resync`, which catches up on what a failure missed.
     yield* spaces
       .subscribePageChanges({ environmentId })
       .pipe(
         Stream.runForEach(onEvent),
         (effect) => quietly(effect, "Google Drive stopped watching page edits."),
+        Effect.andThen(Effect.sleep(POLL_TICK)),
+        Effect.forever,
         Effect.forkIn(scope),
       );
     yield* Effect.sleep(POLL_TICK).pipe(
@@ -367,8 +372,6 @@ const make = Effect.gen(function* () {
     const failing =
       Math.max(failures.get(pageId)?.attempts ?? 0, pollFailures.get(link.accountId) ?? 0) >=
       VISIBLE_FAILURES;
-    const pauseReason =
-      link.pauseReason ?? (failing && !reconnect && !running.has(pageId) ? "sync_failed" : null);
     const conflictCount = (yield* store.listConflicts(pageId)).length;
     const base = yield* store.getBase(pageId);
     const localOnlyBlockIds = yield* workspace.readPage(pageId).pipe(
@@ -383,16 +386,17 @@ const make = Effect.gen(function* () {
         accountId: link.accountId,
         fileId: link.fileId,
         webViewUrl: C.clipUtf16(link.webViewUrl, C.SPACE_DRIVE_LIMITS.maxUrlChars),
+        // A link that is retrying is not paused: it can still be paused, and catches up by itself.
         state: reconnect
           ? "reconnect"
-          : pauseReason !== null
+          : link.pauseReason !== null
             ? "paused"
-            : running.has(pageId)
+            : running.has(pageId) || failing
               ? "syncing"
               : conflictCount > 0
                 ? "conflict"
                 : "synced",
-        ...(pauseReason === null ? {} : { pauseReason }),
+        ...(link.pauseReason === null ? {} : { pauseReason: link.pauseReason }),
         ...(link.guard === null ? {} : { guard: link.guard }),
         conflictCount,
         lastSyncedAt: link.lastSyncedAt,
@@ -463,6 +467,7 @@ const make = Effect.gen(function* () {
   const runImport = Effect.fn("SpacesDrive.import")(function* (
     input: C.SpaceDriveImportStartInput,
     caller: string,
+    managesAccounts: boolean,
     emit: (event: C.SpaceDriveImportEvent) => Effect.Effect<void>,
   ) {
     yield* admit(input.environmentId);
@@ -474,15 +479,23 @@ const make = Effect.gen(function* () {
       !(yield* store.listLinks).some((link) => link.accountId === reconnectAccountId)
     )
       return yield* fail("account_not_found");
+    let reconnected = reconnectAccountId !== undefined;
     /** Lists the account as soon as its grant exists, so it can always be disconnected. */
     const record = Effect.fnUntraced(
       function* ({ accountId, label }: GoogleAuth.GoogleSignIn) {
         const accounts = yield* store.listAccounts;
         const known = accounts.find((account) => account.accountId === accountId);
-        if (!known && accounts.length >= C.SPACE_DRIVE_LIMITS.maxAccounts) {
+        // Adding an account needs the scope that removing one does.
+        const refused =
+          known === undefined &&
+          (!managesAccounts
+            ? "account_not_found"
+            : accounts.length >= C.SPACE_DRIVE_LIMITS.maxAccounts && "account_limit");
+        if (refused) {
           yield* auth.disconnect(accountId);
-          return yield* fail("account_limit");
+          return yield* fail(refused);
         }
+        if (known?.needsReconnect) reconnected = true;
         yield* store
           .saveAccount({
             accountId,
@@ -512,7 +525,12 @@ const make = Effect.gen(function* () {
         accountId,
         yield* sync.withToken(accountId, google.changesStartToken),
       );
-    const resumed = (yield* store.listLinks).filter((link) => link.accountId === accountId);
+    // Only the links that could not sync until now; the others are already up to date.
+    const resumed = (yield* store.listLinks).filter(
+      (link) =>
+        link.accountId === accountId &&
+        (reconnected || link.pauseReason === "account_disconnected"),
+    );
     for (const link of resumed)
       if (link.pauseReason === "account_disconnected")
         yield* store.setPause(link.pageId, { reason: null, guard: null });
@@ -533,16 +551,24 @@ const make = Effect.gen(function* () {
       if (result.pageId !== undefined) yield* publish(result.pageId);
     }
     yield* reconcile;
-    for (const link of resumed) {
-      forget(link.pageId);
-      yield* syncOne(link.pageId);
-    }
+    // In the background: the import is done, and catching up can take minutes.
+    for (const link of resumed) forget(link.pageId);
+    yield* Effect.forEach(resumed, (link) => syncOne(link.pageId), {
+      concurrency: CATCH_UP_CONCURRENCY,
+      discard: true,
+    }).pipe(Effect.forkIn(serviceScope));
     yield* emit({ type: "completed", accountId, results });
   });
 
-  const importStart = (input: C.SpaceDriveImportStartInput, caller: string) =>
+  const importStart = (
+    input: C.SpaceDriveImportStartInput,
+    caller: string,
+    managesAccounts: boolean,
+  ) =>
     Stream.callback<C.SpaceDriveImportEvent, DriveFailure>((queue) =>
-      runImport(input, caller, (event) => Effect.asVoid(Queue.offer(queue, event))).pipe(
+      runImport(input, caller, managesAccounts, (event) =>
+        Effect.asVoid(Queue.offer(queue, event)),
+      ).pipe(
         Effect.scoped,
         api,
         // A cancelled import may already have made linked pages.

@@ -55,6 +55,7 @@ const runImport = Effect.fnUntraced(function* (
   fake: FakeGoogle.FakeGoogle,
   pickedFileIds: ReadonlyArray<string>,
   reconnectAccountId?: C.SpaceDriveAccountId,
+  managesAccounts = true,
 ) {
   const drive = yield* DriveService.SpacesDrive;
   const spaces = yield* SpacesService.SpacesService;
@@ -69,6 +70,7 @@ const runImport = Effect.fnUntraced(function* (
         ...(reconnectAccountId === undefined ? {} : { reconnectAccountId }),
       },
       "session",
+      managesAccounts,
     )
     .pipe(
       Stream.runForEach((event) => {
@@ -168,6 +170,7 @@ it.effect("imports each picked file on its own and keeps only Docs linked", () =
     { runs: ["One"], bullet: { kind: "bulleted" } },
     { runs: ["Nested"], bullet: { kind: "bulleted", level: 1 } },
     { image: { objectId: "image-1", contentUri: IMAGE_URI } },
+    { image: { objectId: "image-2", contentUri: `${IMAGE_URI}-gone` } },
   ]);
   fake.addFile("photo", "photo.png", "image/png", PNG);
   fake.addFile("sheet", "Budget", "application/vnd.google-apps.spreadsheet", new Uint8Array());
@@ -181,6 +184,10 @@ it.effect("imports each picked file on its own and keeps only Docs linked", () =
         clientId: fake.app.clientId,
         clientSecret: fake.app.clientSecret,
       });
+      // Adding an account takes more than the right to import.
+      const refused = yield* Effect.flip(runImport(fake, ["doc"], undefined, false));
+      assert.deepStrictEqual(refused, new C.SpaceDriveError({ reason: "account_not_found" }));
+      assert.deepStrictEqual((yield* drive.status(env)).accounts, []);
       const { results, accountId } = yield* runImport(fake, [
         "doc",
         "photo",
@@ -323,6 +330,76 @@ it.effect("converges when the Doc moves on mid-write or the write's answer is lo
         "Alpha 2\nBeta 2 and more\nvery new Gamma\n",
         ["Alpha 2", "Beta 2 and more", "very new Gamma"],
       ]);
+    }),
+  );
+});
+
+it.effect("keeps page changes whose Doc write never arrived, and sends nothing twice", () => {
+  const fake = FakeGoogle.makeFakeGoogle();
+  return harness(
+    fake,
+    Effect.gen(function* () {
+      const drive = yield* DriveService.SpacesDrive;
+      const spaces = yield* SpacesService.SpacesService;
+      const { pageId, target } = yield* linkDoc(fake);
+      /** Puts a paragraph at `order`, adding it when `text` is given or moving the one reading it. */
+      const put = Effect.fnUntraced(function* (order: string, text: string, add: boolean) {
+        const { page, blocks } = yield* readBlocks(pageId);
+        const { mutationAdmission } = yield* spaces.getPage({ ...env, pageId });
+        const old = blocks.find((item) => textOf(item) === text);
+        yield* spaces.applyBlockBatch({
+          ...env,
+          receiptEpoch: mutationAdmission.epoch,
+          mutationId: `put-${page.revision}`,
+          pageId,
+          baseRevision: page.revision,
+          generation: 0,
+          mutations: [
+            add
+              ? {
+                  kind: "insert",
+                  block: {
+                    id: C.SpaceBlockId.make(`added-${page.revision}`),
+                    parentId: null,
+                    order: order.padEnd(32, "0"),
+                    version: 1,
+                    type: "paragraph",
+                    content: { runs: text === "" ? [] : [{ text, marks: [] }] },
+                  },
+                }
+              : { kind: "replace", block: { ...old!, order: order.padEnd(32, "0") } },
+          ],
+        });
+      });
+      /** A write Google refuses, then someone presses Enter at the end of the Doc. */
+      const lose = Effect.gen(function* () {
+        fake.fail({ match: ":batchUpdate", status: 400 });
+        yield* Effect.flip(drive.syncNow(target));
+        const end = fake.text("doc").length;
+        fake.edit("doc", [{ insertText: { location: { index: end }, text: "\n" } }]);
+        yield* drive.syncNow(target);
+      });
+      const written = Effect.map(pageText(pageId), (lines) => lines.filter((line) => line !== ""));
+
+      yield* put("f1", "", true);
+      yield* put("f2", "New writing", true);
+      yield* lose;
+      assert.deepStrictEqual(yield* written, ["Alpha", "Beta", "Gamma", "New writing"]);
+      assert.include(fake.text("doc"), "New writing");
+
+      yield* put("00", "Gamma", false);
+      yield* lose;
+      const moved = ["Gamma", "Alpha", "Beta", "New writing"];
+      assert.deepStrictEqual(yield* written, moved);
+
+      // The write lands, its answer is lost and the new line is edited before the next cycle.
+      yield* put("f3", "Last words", true);
+      fake.fail({ match: ":batchUpdate", status: 0, afterApply: true });
+      yield* Effect.flip(drive.syncNow(target));
+      editDoc(fake, "Last words", "Edited: ");
+      yield* drive.syncNow(target);
+      assert.deepStrictEqual(yield* written, [...moved, "Edited: Last words"]);
+      assert.strictEqual(fake.text("doc").split("Last words").length, 2);
     }),
   );
 });
@@ -499,7 +576,9 @@ it.effect("asks to reconnect when Google drops the grant, and carries on afterwa
       yield* editPage(pageId, "Alpha", "Alpha offline");
       assert.strictEqual((yield* drive.syncNow(target)).link?.state, "reconnect");
       assert.isTrue((yield* drive.status(env)).accounts[0]!.needsReconnect);
-      yield* runImport(fake, [], accountId);
+      // Someone who may only import can still sign the same account in again.
+      yield* runImport(fake, [], accountId, false);
+      yield* drive.syncNow(target);
       assert.include(fake.text("doc"), "Alpha offline");
 
       yield* drive.disconnectAccount({ ...env, accountId });

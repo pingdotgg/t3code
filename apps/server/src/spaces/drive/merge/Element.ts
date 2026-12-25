@@ -59,31 +59,35 @@ export function driveElementFamily(element: DriveElement) {
     : "text";
 }
 
-function bigrams(text: string) {
-  const counts = new Map<string, number>();
-  for (let index = 0; index < text.length - 1; index++) {
-    const gram = text.slice(index, index + 2);
-    counts.set(gram, (counts.get(gram) ?? 0) + 1);
+// One pass per element, however many others it is compared with.
+const prepared = new WeakMap<DriveElement, { readonly text: string; readonly grams: Int32Array }>();
+
+/** The text with its character pairs as sorted numbers. */
+function prepare(element: DriveElement) {
+  let found = prepared.get(element);
+  if (!found) {
+    const text = driveElementText(element);
+    const grams = new Int32Array(Math.max(0, text.length - 1));
+    for (let index = 0; index < grams.length; index++)
+      grams[index] = (text.charCodeAt(index) << 16) | text.charCodeAt(index + 1);
+    prepared.set(element, (found = { text, grams: grams.sort() }));
   }
-  return counts;
+  return found;
 }
 
 /** Dice coefficient over character pairs, from 0 to 1. */
 export function driveElementSimilarity(left: DriveElement, right: DriveElement): number {
   if (driveElementFamily(left) !== driveElementFamily(right)) return 0;
-  const a = driveElementText(left);
-  const b = driveElementText(right);
-  if (a === b) return a === "" ? 0 : 1;
-  if (a.length < 2 || b.length < 2) return 0;
-  const grams = bigrams(a);
+  const a = prepare(left);
+  const b = prepare(right);
+  if (a.text === b.text) return a.text === "" ? 0 : 1;
+  if (a.text.length < 2 || b.text.length < 2) return 0;
   let shared = 0;
-  for (let index = 0; index < b.length - 1; index++) {
-    const gram = b.slice(index, index + 2);
-    const count = grams.get(gram) ?? 0;
-    if (count > 0) {
-      shared++;
-      grams.set(gram, count - 1);
-    }
+  for (let i = 0, j = 0; i < a.grams.length && j < b.grams.length;) {
+    const difference = a.grams[i]! - b.grams[j]!;
+    if (difference === 0) shared++;
+    if (difference <= 0) i++;
+    if (difference >= 0) j++;
   }
-  return (2 * shared) / (a.length + b.length - 2);
+  return (2 * shared) / (a.grams.length + b.grams.length);
 }

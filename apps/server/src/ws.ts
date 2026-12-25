@@ -3878,7 +3878,10 @@ const layerWsRpc = (
           return yield* mutateProjectWithClone(projectService, projectCloneTracker, mutation);
         });
 
-        const spacesHandlers = yield* SpacesRpc.handlers(currentSessionId);
+        const spacesHandlers = yield* SpacesRpc.handlers(
+          currentSessionId,
+          currentSession.scopes.includes(AuthProvidersManageScope),
+        );
         const handlers = RemainingWsRpcGroup.of({
           [WS_METHODS.issuesList]: (input) => issues.list(input),
           [WS_METHODS.issuesSummaries]: (input) => issues.summaries(input),

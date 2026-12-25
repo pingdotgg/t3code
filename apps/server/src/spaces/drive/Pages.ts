@@ -176,18 +176,36 @@ export function pageMutations(input: {
 
   // A block the Doc holds at another depth than the tree gives it is moved under the right one.
   let previous: C.SpaceBlockId | null = null;
+  /** The last block the Doc holds, and the ones only the page has since it. */
+  let held: C.SpaceBlockId | null = null;
+  let local: Array<C.SpaceBlockId> = [];
   for (const id of preorder()) {
     const depth = depths.get(id);
-    if (depth !== undefined && previous !== null && chainOf(id).length - 1 !== depth) {
+    const level = chainOf(id).length - 1;
+    if (depth !== undefined && previous !== null && level !== depth) {
       const parent = nodes.get(id)!.parent;
       const index = childrenOf(parent).indexOf(id);
       const dirty = nodes.get(id)!.dirty;
+      // A local block cannot be nested under: those in between go down with the item instead.
+      const deeper = held !== null && depth > level;
+      const between = deeper
+        ? local.filter((block) => !local.includes(nodes.get(block)!.parent!))
+        : [];
       detach(id);
-      place(id, previous, depth);
+      place(id, deeper ? held : previous, depth);
       const node = nodes.get(id)!;
       if (node.parent === parent && childrenOf(parent).indexOf(id) === index) node.dirty = dirty;
+      for (const block of between) {
+        detach(block);
+        attach(block, node.parent, childrenOf(node.parent).indexOf(id));
+      }
     }
     previous = id;
+    if (depth === undefined) local.push(id);
+    else {
+      held = id;
+      local = [];
+    }
   }
 
   for (const siblings of children.values()) {

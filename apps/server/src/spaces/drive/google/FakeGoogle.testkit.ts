@@ -183,11 +183,9 @@ export function makeFakeGoogle(
       if (match[2] === undefined && method === "GET") {
         const rendered = renderDocument(id, found.name, found.doc);
         if (url.searchParams.get("includeTabsContent") !== "true") return json(rendered);
-        const { body, lists, inlineObjects, ...rest } = rendered;
-        return json({
-          ...rest,
-          tabs: [{ tabProperties: { tabId: "t.0" }, documentTab: { body, lists, inlineObjects } }],
-        });
+        const { body, lists, inlineObjects, namedRanges, ...rest } = rendered;
+        const documentTab = { body, lists, inlineObjects, namedRanges };
+        return json({ ...rest, tabs: [{ tabProperties: { tabId: "t.0" }, documentTab }] });
       }
       const body = (await request.json()) as {
         requests: Array<unknown>;

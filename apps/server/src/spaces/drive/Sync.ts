@@ -1,6 +1,8 @@
 // One sync cycle for one link: read the Doc and the page, merge against the base, write the Doc
 // under its revision, write the page under its revision, and only then advance the base. A crash
 // anywhere leaves the old base, and the next cycle converges.
+// oxlint-disable effecttsgo/node-builtin-import -- write markers are minted by the platform generator.
+import * as NodeCrypto from "node:crypto";
 import * as C from "@t2code/contracts/spaces";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -14,7 +16,6 @@ import { elementBlockContent, pageElements } from "./doc/blocks.ts";
 import { docElements } from "./doc/fromGoogle.ts";
 import { docRequests } from "./doc/requests.ts";
 import type * as GoogleAuth from "./google/GoogleAuth.ts";
-import { hashDriveElement } from "./merge/Element.ts";
 import { mergeDrive } from "./merge/Merge.ts";
 import { mutationBatches, pageMutations } from "./Pages.ts";
 import {
@@ -22,7 +23,7 @@ import {
   type DriveBaseEntry,
   type DriveDocElement,
   type DriveElement,
-  type DrivePendingBase,
+  type DrivePageOp,
   type DriveStore,
   type DriveStoredAccount,
   type DriveStoredLink,
@@ -53,51 +54,57 @@ export function syncedDocElements(document: GoogleDocument): ReadonlyArray<Drive
   });
 }
 
-/** Downloads a Doc image into a page asset. */
-export const importDocImage = Effect.fnUntraced(function* (input: {
-  readonly google: GoogleDriveClient["Service"];
-  readonly workspace: Workspace;
-  readonly token: Redacted.Redacted<string>;
-  readonly document: GoogleDocument;
-  readonly objectId: string;
-}) {
-  const contentUri =
-    input.document.inlineObjects?.[input.objectId]?.inlineObjectProperties?.embeddedObject
-      ?.imageProperties?.contentUri;
-  if (contentUri === undefined)
-    return yield* new GoogleApiError({ operation: "downloadImage", reason: "not_found" });
-  const download = yield* input.google.downloadImage(input.token, {
-    contentUri,
-    maxBytes: fileLimits.image,
-  });
-  const mimeType = download.contentType.split(";")[0]!.trim();
-  if (!isMediaType(mimeType))
-    return yield* new GoogleApiError({ operation: "downloadImage", reason: "invalid_response" });
-  return yield* input.workspace.uploadAsset({
-    bytes: download.bytes,
-    mimeType,
-    name: "Google Docs image",
-  });
-});
-
 /**
- * Whether a write whose outcome was never recorded reached the Doc. It is one batch, so any
- * content it added being there, or failing that all it removed being gone, means it all did.
+ * Downloads a Doc image into a page asset. Null for one the page can never take, which is left
+ * out so that the rest of the Doc still syncs.
  */
-function writeLanded(
-  base: ReadonlyArray<DriveBaseEntry>,
-  pending: DrivePendingBase,
-  revisionId: string,
-  doc: ReadonlyArray<DriveDocElement>,
-) {
-  if (revisionId === pending.revisionId) return false;
-  const known = new Set(base.map((entry) => entry.hash));
-  const next = new Set(pending.base.map((entry) => entry.hash));
-  const held = new Set(doc.map((item) => hashDriveElement(item.element)));
-  const added = [...next].filter((hash) => !known.has(hash));
-  return added.length > 0
-    ? added.some((hash) => held.has(hash))
-    : [...known].every((hash) => next.has(hash) || !held.has(hash));
+export const importDocImage = Effect.fnUntraced(
+  function* (input: {
+    readonly google: GoogleDriveClient["Service"];
+    readonly workspace: Workspace;
+    readonly token: Redacted.Redacted<string>;
+    readonly document: GoogleDocument;
+    readonly objectId: string;
+  }) {
+    const contentUri =
+      input.document.inlineObjects?.[input.objectId]?.inlineObjectProperties?.embeddedObject
+        ?.imageProperties?.contentUri;
+    if (contentUri === undefined)
+      return yield* new GoogleApiError({ operation: "downloadImage", reason: "not_found" });
+    const download = yield* input.google.downloadImage(input.token, {
+      contentUri,
+      maxBytes: fileLimits.image,
+    });
+    const mimeType = download.contentType.split(";")[0]!.trim();
+    if (!isMediaType(mimeType))
+      return yield* new GoogleApiError({ operation: "downloadImage", reason: "invalid_response" });
+    return yield* input.workspace.uploadAsset({
+      bytes: download.bytes,
+      mimeType,
+      name: "Google Docs image",
+    });
+  },
+  Effect.catchTags({
+    GoogleApiError: (error) =>
+      ["too_large", "invalid_response", "not_found", "forbidden"].includes(error.reason)
+        ? Effect.succeed(null)
+        : Effect.fail(error),
+    SpaceValidationError: () => Effect.succeed(null),
+  }),
+);
+
+/** `ops` without the blocks in `skipped`; what followed one now follows what it did. */
+function without(ops: ReadonlyArray<DrivePageOp>, skipped: ReadonlySet<C.SpaceBlockId>) {
+  const instead = new Map<C.SpaceBlockId, C.SpaceBlockId | null>();
+  return ops.flatMap((op): Array<DrivePageOp> => {
+    const before = op.kind === "insert" ? op.afterBlockId : null;
+    const moved = before !== null && instead.has(before);
+    const after = moved ? instead.get(before)! : before;
+    if (!skipped.has(op.blockId))
+      return [moved && op.kind === "insert" ? { ...op, afterBlockId: after } : op];
+    if (op.kind === "insert") instead.set(op.blockId, after);
+    return [];
+  });
 }
 
 export type CycleOutcome =
@@ -169,7 +176,8 @@ export const makeSync = (deps: SyncDependencies) => {
       const doc = syncedDocElements(document);
       const pending = yield* store.getPendingBase(link.pageId);
       if (pending !== null) {
-        if (writeLanded(base, pending, document.revisionId, doc)) {
+        // The marker is added by the write's own batch, so it says what no answer could.
+        if (document.namedRanges?.[pending.marker] !== undefined) {
           base = pending.base;
           yield* store.saveBase(link.pageId, base);
         } else yield* store.setPendingBase(link.pageId, null);
@@ -199,6 +207,7 @@ export const makeSync = (deps: SyncDependencies) => {
       const assets = new Map<C.SpaceBlockId, C.SpaceAssetId>();
       const byId = new Map(blocks.map((block) => [block.id, block]));
       const based = new Map(base.map((entry) => [entry.blockId, entry]));
+      const unfetched = new Set<C.SpaceBlockId>();
       for (const op of result.pageOps) {
         if (op.kind === "delete" || op.element.kind !== "image") continue;
         const entry = based.get(op.blockId);
@@ -209,13 +218,14 @@ export const makeSync = (deps: SyncDependencies) => {
           entry.element.objectId === op.element.objectId;
         if (current) continue;
         const { objectId } = op.element;
-        assets.set(
-          op.blockId,
-          yield* withToken(account.accountId, (token) =>
-            importDocImage({ google, workspace, token, document, objectId }),
-          ),
+        const assetId = yield* withToken(account.accountId, (token) =>
+          importDocImage({ google, workspace, token, document, objectId }),
         );
+        // It stays in the base, so it is not fetched again while the Doc holds it.
+        if (assetId === null) unfetched.add(op.blockId);
+        else assets.set(op.blockId, assetId);
       }
+      const pageOps = without(result.pageOps, unfetched);
 
       const withAssets = (entries: ReadonlyArray<DriveBaseEntry>) =>
         entries.map((entry) => {
@@ -244,15 +254,23 @@ export const makeSync = (deps: SyncDependencies) => {
         if (recent.length >= WRITES_PER_MINUTE)
           return { kind: "retry", permanent: false, error: "rate_limited" } as const;
         writes.set(account.accountId, [...recent, now]);
+        const prefix = `t2code-sync:${link.pageId}:`;
+        const marker = `${prefix}${NodeCrypto.randomUUID()}`;
+        // The last newline of the body cannot be deleted, so the marker stays with the Doc.
+        const end = document.body.content.at(-1)?.endIndex ?? 2;
+        const marked: ReadonlyArray<Schema.Json> = [
+          ...Object.keys(document.namedRanges ?? {})
+            .filter((name) => name.startsWith(prefix))
+            .map((name) => ({ deleteNamedRange: { name } })),
+          { createNamedRange: { name: marker, range: { startIndex: end - 1, endIndex: end } } },
+          ...requests,
+        ];
         // Recorded first: whatever happens next, a later cycle knows what was sent.
-        yield* store.setPendingBase(link.pageId, {
-          revisionId: document.revisionId,
-          base: withAssets(result.docBase),
-        });
+        yield* store.setPendingBase(link.pageId, { marker, base: withAssets(result.docBase) });
         const written = yield* withToken(account.accountId, (token) =>
           google.batchUpdate(token, {
             fileId: link.fileId,
-            requests,
+            requests: marked,
             requiredRevisionId: document.revisionId,
             ...(document.tabId === undefined ? {} : { tabId: document.tabId }),
           }),
@@ -272,7 +290,7 @@ export const makeSync = (deps: SyncDependencies) => {
       const mutations = pageMutations({
         blocks,
         synced: projected.elements,
-        ops: result.pageOps,
+        ops: pageOps,
         body: (blockId, element: DriveElement, previous) =>
           elementBlockContent(element, previous, assets.get(blockId)),
       });
@@ -280,7 +298,7 @@ export const makeSync = (deps: SyncDependencies) => {
       if (mutations.length > 0) {
         if (!(yield* deps.enabled)) return done;
         // Recorded first: after a crash before the commit, these blocks are matched, not added twice.
-        const adding = result.pageOps.flatMap((op) =>
+        const adding = pageOps.flatMap((op) =>
           op.kind === "insert" && op.element.kind === "image" && !byId.has(op.blockId)
             ? [{ blockId: op.blockId, objectId: op.element.objectId }]
             : [],

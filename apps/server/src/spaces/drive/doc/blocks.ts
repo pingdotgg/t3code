@@ -8,7 +8,7 @@ import type {
   DrivePendingImage,
   DriveRun,
 } from "../types.ts";
-import { commonEnds, driveLink, normalizeRuns, sanitizeDriveText } from "./runs.ts";
+import { alignRows, commonEnds, driveLink, normalizeRuns, sanitizeDriveText } from "./runs.ts";
 
 const isKnown = Schema.is(C.SpaceKnownBlock);
 const isTable = Schema.is(C.SpaceTableBlock);
@@ -187,6 +187,19 @@ function richText(runs: ReadonlyArray<DriveRun>, previous: C.SpaceRichText = [])
   return out;
 }
 
+type Rows = ReadonlyArray<ReadonlyArray<ReadonlyArray<DriveRun>>>;
+
+const columns = (rows: Rows): Rows =>
+  (rows[0] ?? []).map((_, column) => rows.map((row) => row[column]!));
+
+/** Which old row each new one was. */
+const aligned = (before: Rows, after: Rows) =>
+  new Map(
+    alignRows(before, after).flatMap(([old, next]) =>
+      old === null || next === null ? [] : [[next, old] as const],
+    ),
+  );
+
 /**
  * The type and content of the block for an element that came from the Doc. `previous` is the block
  * being updated; what the Doc cannot express is kept from it. An image needs its page asset.
@@ -219,12 +232,16 @@ export function elementBlockContent(
       };
     case "table": {
       const table = previous && isTable(previous) ? previous.content : undefined;
+      // Cells are compared with the ones that moved to their place, so inserting shifts nothing.
+      const old = table?.rows.map((row) => row.map(driveRuns)) ?? [];
+      const rowOf = aligned(old, element.rows);
+      const columnOf = aligned(columns(old), columns(element.rows));
       return {
         type: "table",
         content: {
           headerRow: table?.headerRow ?? element.headerRow,
           rows: element.rows.map((row, r) =>
-            row.map((cell, c) => richText(cell, table?.rows[r]?.[c])),
+            row.map((cell, c) => richText(cell, table?.rows[rowOf.get(r)!]?.[columnOf.get(c)!])),
           ),
         },
       };

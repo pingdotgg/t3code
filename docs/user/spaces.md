@@ -275,7 +275,7 @@ If the same paragraph, list item or table changed on both sides, or was changed 
 
 Sync also pauses when:
 
-- it would delete more than half of the synced content; **Resume** asks you to confirm first,
+- it would delete more than half of the synced content; **Resume** checks again, and asks you to confirm if it still would,
 - the Doc is in the Drive trash or you lose access to it,
 - the page is in Trash (restoring it resumes sync), or
 - syncing keeps failing.

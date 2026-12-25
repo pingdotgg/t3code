@@ -281,7 +281,11 @@ export const group = RpcGroup.make(
   WsSpacesDriveConflictsResolveRpc.setPayload(strictPayload(C.SpaceDriveResolveConflictInput)),
 ).middleware(RpcScopeAuthorization);
 
-export const handlers = Effect.fn("SpacesRpc.handlers")(function* (callerId: string) {
+export const handlers = Effect.fn("SpacesRpc.handlers")(function* (
+  callerId: string,
+  /** Whether the session may connect new Google accounts. */
+  managesAccounts = false,
+) {
   const service = yield* SpacesService.SpacesService;
   const drive = yield* DriveService.SpacesDrive;
   return group.of({
@@ -362,7 +366,8 @@ export const handlers = Effect.fn("SpacesRpc.handlers")(function* (callerId: str
     [WS_METHODS.spacesDriveConfigureApp]: (input) => drive.configureApp(input),
     [WS_METHODS.spacesDriveClearApp]: (input) => drive.clearApp(input),
     [WS_METHODS.spacesDriveAccountsDisconnect]: (input) => drive.disconnectAccount(input),
-    [WS_METHODS.spacesDriveImportStart]: (input) => drive.importStart(input, callerId),
+    [WS_METHODS.spacesDriveImportStart]: (input) =>
+      drive.importStart(input, callerId, managesAccounts),
     [WS_METHODS.spacesDriveImportSubmitCallback]: (input) => drive.submitCallback(input, callerId),
     [WS_METHODS.spacesDriveLinksSubscribe]: (input) => drive.subscribeLink(input),
     [WS_METHODS.spacesDriveLinksSyncNow]: (input) => drive.syncNow(input),

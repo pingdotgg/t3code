@@ -6,6 +6,7 @@ import { elementBlockContent, pageElements } from "./blocks.ts";
 import { blockId, googleDoc, para, table } from "./doc.testkit.ts";
 import { docElements } from "./fromGoogle.ts";
 import { docRequests } from "./requests.ts";
+import { pageMutations } from "../Pages.ts";
 
 interface Applied {
   readonly insertText?: { location: { index: number }; text: string };
@@ -88,6 +89,40 @@ describe("docElements", () => {
   });
 });
 
+describe("what the page cannot hold", () => {
+  it("marks a merged or oversized table and an oversized paragraph, instead of dropping them", () => {
+    const merged = (start: number) => {
+      const element = table([["a", "b"]])(start);
+      const [row] = element.table!.tableRows!;
+      const [first, second] = row!.tableCells!;
+      return {
+        ...element,
+        table: {
+          tableRows: [{ tableCells: [{ ...first, tableCellStyle: { columnSpan: 2 } }, second!] }],
+        },
+      };
+    };
+    const big = "x".repeat(400);
+    const elements = docElements(
+      googleDoc(
+        merged,
+        table(Array.from({ length: 100 }, () => [big])),
+        para("y".repeat(40_000)),
+        para("fine"),
+      ),
+    );
+    assert.deepStrictEqual(
+      elements.map((e) => [e.element.kind, e.opaque === true]),
+      [
+        ["table", true],
+        ["table", true],
+        ["paragraph", true],
+        ["paragraph", false],
+      ],
+    );
+  });
+});
+
 describe("docRequests", () => {
   it("edits only the changed range and never splits an emoji", () => {
     const document = googleDoc(para("hi 😀 there"), para("keep"));
@@ -124,6 +159,53 @@ describe("docRequests", () => {
         },
       },
     ]);
+  });
+
+  it("bullets neighbouring new items at once, and leaves one added to a list in it", () => {
+    const item = (value: string): DriveElement => ({
+      kind: "numbered_item",
+      depth: 0,
+      runs: [{ text: value }],
+    });
+    const bullets = (document: GoogleDocument, ops: ReadonlyArray<DriveDocOp>) =>
+      docRequests(document, ops).flatMap((request) => {
+        const made = (request as { createParagraphBullets?: { range: object } })
+          .createParagraphBullets;
+        return made ? [made.range] : [];
+      });
+    const intro = googleDoc(para("intro"));
+    const end = docElements(intro)[0]!.endIndex;
+    assert.deepStrictEqual(
+      bullets(
+        intro,
+        ["three", "two", "one"].map((value) => ({
+          kind: "insert",
+          index: end,
+          element: item(value),
+        })),
+      ),
+      [{ startIndex: end, endIndex: end + "one\ntwo\nthree\n".length }],
+    );
+    const listed = googleDoc(para("first", { bullet: { listId: "numbers" } }));
+    assert.deepStrictEqual(
+      bullets(listed, [{ kind: "insert", index: 1, element: item("above") }]),
+      [],
+    );
+  });
+
+  it("removes a link without letting Docs reset the text's other styles", () => {
+    const link = { url: "https://example.com" };
+    const document = googleDoc(para([["linked", { bold: true, link }]]));
+    const requests = docRequests(document, [
+      update(document, 0, { kind: "paragraph", runs: [{ text: "linked", bold: true }] }),
+    ]);
+    assert.deepStrictEqual(requests.at(-1), {
+      updateTextStyle: {
+        range: { startIndex: 1, endIndex: 7 },
+        textStyle: { bold: true },
+        fields: "bold,italic,strikethrough,link",
+      },
+    });
   });
 
   it("applies mixed edits in one batch, including the first and last paragraphs", () => {
@@ -282,6 +364,54 @@ describe("page projection", () => {
     );
     assert.strictEqual(page.elements[1]!.element.kind, "todo_item");
     assert.deepStrictEqual(page.localOnlyBlockIds, ["note", "t", "in-toggle", "hr"].map(blockId));
+  });
+
+  it("keeps a cell's page-only marks when the Doc inserts a row above it", () => {
+    const underlined = [{ text: "kept", marks: [{ type: "underline", version: 1 }] }];
+    const previous = block("t", "table", { headerRow: false, rows: [[underlined]] }, "a");
+    const next = elementBlockContent(
+      { kind: "table", headerRow: false, rows: [[[{ text: "new" }]], [[{ text: "kept" }]]] },
+      previous,
+    );
+    assert.deepStrictEqual((next!.content as { rows: ReadonlyArray<unknown> }).rows[1], [
+      underlined,
+    ]);
+  });
+
+  it("nests an item indented in the Doc past a block only the page has", () => {
+    const blocks = [
+      block("one", "bulleted_item", runs("One"), "1".repeat(32)),
+      block("code", "code", { language: "ts", runs: [] }, "2".repeat(32)),
+      block("two", "bulleted_item", runs("Two"), "3".repeat(32)),
+    ];
+    const mutations = pageMutations({
+      blocks,
+      synced: pageElements(blocks, []).elements,
+      ops: [
+        {
+          kind: "update",
+          blockId: blockId("two"),
+          element: { kind: "bulleted_item", depth: 1, runs: [{ text: "Two" }] },
+        },
+      ],
+      body: (_, element, previous) => elementBlockContent(element, previous),
+    });
+    const after = new Map(blocks.map((item) => [item.id, item]));
+    for (const mutation of mutations)
+      if (mutation.kind !== "delete") after.set(mutation.block.id, mutation.block);
+    assert.deepStrictEqual(
+      pageElements([...after.values()], []).elements.map((e) => [
+        e.blockId,
+        (e.element as { depth: number }).depth,
+      ]),
+      [
+        [blockId("one"), 0],
+        [blockId("two"), 1],
+      ],
+    );
+    const code = after.get(blockId("code"))!;
+    assert.strictEqual(code.parentId, blockId("one"));
+    assert.isTrue(code.order < after.get(blockId("two"))!.order);
   });
 
   it("keeps page-only marks on unchanged text when the Doc rewrites a paragraph", () => {

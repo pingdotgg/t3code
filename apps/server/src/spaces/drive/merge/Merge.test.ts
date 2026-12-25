@@ -504,3 +504,25 @@ describe("mergeDrive with random edits", () => {
     }
   });
 });
+
+describe("an element the page cannot hold", () => {
+  it("leaves both sides as they are, whichever of them changed", () => {
+    const table: DriveElement = { kind: "table", headerRow: false, rows: [[[{ text: "cell" }]]] };
+    const state = synced("a", table);
+    const doc = ranged(state.doc).map((value, index) =>
+      index === 1 ? { ...value, locked: true, opaque: true as const } : value,
+    );
+    const edited: DriveElement = { ...table, rows: [[[{ text: "typed" }]]] };
+    for (const page of [state.page, [state.page[0]!, block("b1", edited)], [state.page[0]!]]) {
+      const result = mergeDrive({
+        base: state.base,
+        page,
+        doc,
+        newBlockId: () => id("new"),
+        allowMassDeletion: true,
+      });
+      expect([result.pageOps, result.docOps, result.conflicts]).toEqual([[], [], []]);
+      expect(result.nextBase).toEqual(state.base);
+    }
+  });
+});

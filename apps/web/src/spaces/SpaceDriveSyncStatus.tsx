@@ -24,7 +24,7 @@ import {
   TriangleAlertIcon,
   UnlinkIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { ensureLocalApi } from "~/localApi";
 import { spacesEnvironment, useSpacesDriveAccess } from "~/state/spaces";
@@ -93,6 +93,7 @@ function Chip({
   const stop = useAtomCommand(spacesEnvironment.drive.stop, options);
   const [dialog, setDialog] = useState<"conflicts" | "reconnect" | null>(null);
   const [busy, setBusy] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   const target = { environmentId, input: { environmentId, pageId } };
   const { label, Icon } = STATES[link.state];
   const paused = link.state === "paused";
@@ -109,12 +110,16 @@ function Chip({
         type: "error",
         title: spaceDriveErrorMessage(squashAtomCommandFailure(outcome), m),
       });
+    return outcome._tag === "Success" ? outcome.value : undefined;
   };
   const confirm = async (message: string) =>
     (await requestConfirmDialog(message, { variant: "destructive" })) ?? window.confirm(message);
   const resumeSync = async () => {
-    const { guard } = link;
-    if (!guard) return run(() => resume(target));
+    // The stored guard may be stale: an unconfirmed resume checks again and deletes nothing.
+    const checked = (await run(() => resume(target)))?.link;
+    const guard = checked?.pauseReason === "mass_deletion" ? checked.guard : undefined;
+    // The question says "this page", so it is dropped once the user has left it.
+    if (!guard || !trigger.current) return;
     const count = `${guard.deleted} / ${guard.total}`;
     const message =
       guard.side === "spaces"
@@ -133,7 +138,7 @@ function Chip({
   return (
     <>
       <Menu>
-        <MenuTrigger render={<Button variant="ghost" size="xs" />}>
+        <MenuTrigger ref={trigger} render={<Button variant="ghost" size="xs" />}>
           <Icon aria-hidden />
           <span className="max-sm:sr-only">{m(label)}</span>
           <span className="sr-only">

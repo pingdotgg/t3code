@@ -9,8 +9,9 @@ const SIMILAR = 0.5;
 const MOVED_SIMILAR = 0.8;
 /** Caps the pairs that hundreds of identical lines would make. */
 const MAX_COPIES = 64;
-/** Above this, a gap is paired by position only. */
-const MAX_SIMILARITY_CELLS = 250_000;
+/** Above this many pairs, a block is only compared with those near its own position. */
+const MAX_SIMILARITY_CELLS = 10_000;
+const NEARBY = 32;
 
 export interface Hashed<A> {
   readonly value: A;
@@ -76,9 +77,11 @@ export function matchDoc(
   const agreedPairs: Array<ChainPair> = [];
   const pageRanks = ranks(page.map((item) => item.hash));
   page.forEach((item, i) => {
-    const weight = inBase.has(item.value.blockId) ? 1000 : 1001;
+    const known = inBase.has(item.value.blockId);
+    const weight = known ? 1000 : 1001;
     for (const j of near(byHash.get(item.hash) ?? [], pageRanks[i]!))
-      agreedPairs.push({ i, j, weight });
+      // What the page cannot hold is never a new page block.
+      if (known || !doc[j]!.value.opaque) agreedPairs.push({ i, j, weight });
   });
   for (const { i, j } of heaviestChain(agreedPairs, doc.length))
     agreed.set(j, page[i]!.value.blockId);
@@ -172,6 +175,17 @@ export function matchDoc(
     }
   };
 
+  /** The pairs worth scoring, as positions in the two lists; bounded so merging stays quick. */
+  const comparable = function* (olds: number, news: number) {
+    const all = olds * news <= MAX_SIMILARITY_CELLS;
+    const reach = NEARBY + Math.min(Math.abs(news - olds), NEARBY);
+    for (let a = 0; a < olds; a++) {
+      const centre = Math.round((a * news) / olds);
+      const to = all ? news : Math.min(news, centre + reach + 1);
+      for (let b = all ? 0 : Math.max(0, centre - reach); b < to; b++) yield [a, b] as const;
+    }
+  };
+
   const edges = [{ i: -1, j: -1 }, ...anchors, { i: base.length, j: doc.length }];
   const gaps: Array<readonly [ReadonlyArray<number>, ReadonlyArray<number>]> = [];
   for (let edge = 1; edge < edges.length; edge++) {
@@ -181,13 +195,10 @@ export function matchDoc(
     const news = between(from.j, to.j, unpaired);
     if (olds.length === 0 || news.length === 0) continue;
     const similar: Array<ChainPair> = [];
-    if (olds.length * news.length <= MAX_SIMILARITY_CELLS)
-      olds.forEach((i, a) =>
-        news.forEach((j, b) => {
-          const weight = score(i, j);
-          if (weight >= SIMILAR) similar.push({ i: a, j: b, weight });
-        }),
-      );
+    for (const [a, b] of comparable(olds.length, news.length)) {
+      const weight = score(olds[a]!, news[b]!);
+      if (weight >= SIMILAR) similar.push({ i: a, j: b, weight });
+    }
     let previous = { i: -1, j: -1 };
     for (const next of [
       ...heaviestChain(similar, news.length),
@@ -202,18 +213,15 @@ export function matchDoc(
   // Moved and edited at once, which would otherwise read as deleted and added again.
   const left = base.flatMap((_, i) => (open(i) ? [i] : []));
   const free = doc.flatMap((_, j) => (unpaired(j) ? [j] : []));
-  if (left.length * free.length <= MAX_SIMILARITY_CELLS)
-    left
-      .flatMap((i) =>
-        free.flatMap((j) => {
-          const weight = compatible(i, j) ? score(i, j) : 0;
-          return weight >= MOVED_SIMILAR ? [{ i, j, weight }] : [];
-        }),
-      )
-      .sort((a, b) => b.weight - a.weight || a.i - b.i || a.j - b.j)
-      .forEach(({ i, j }) => {
-        if (open(i) && !used.has(j)) take(i, j);
-      });
+  const moves: Array<ChainPair> = [];
+  for (const [a, b] of comparable(left.length, free.length)) {
+    const i = left[a]!;
+    const j = free[b]!;
+    const weight = compatible(i, j) ? score(i, j) : 0;
+    if (weight >= MOVED_SIMILAR) moves.push({ i, j, weight });
+  }
+  for (const { i, j } of moves.sort((a, b) => b.weight - a.weight || a.i - b.i || a.j - b.j))
+    if (open(i) && !used.has(j)) take(i, j);
 
   for (const [olds, news] of gaps) pairByPosition(olds.filter(open), news.filter(unpaired));
   return { baseToDoc, newToDoc };

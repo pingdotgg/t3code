@@ -38,12 +38,16 @@ interface Paragraph {
   namedStyleType: string;
   bullet?: { listId: string; nestingLevel: number } | undefined;
 }
-type Atom =
+type Atom = {
+  /** The named ranges that cover it; they go when it does. */
+  names?: ReadonlyArray<string>;
+} & (
   | { readonly t: "sb" | "table" | "row" | "cell" | "tableEnd" }
   | { readonly t: "ch"; readonly ch: string; style: FakeStyle; para?: Paragraph }
   | { readonly t: "img"; readonly objectId: string; style: FakeStyle }
   | { readonly t: "hr"; style: FakeStyle }
-  | { readonly t: "other"; readonly key: string; style: FakeStyle };
+  | { readonly t: "other"; readonly key: string; style: FakeStyle }
+);
 type Inline = Extract<Atom, { style: FakeStyle }>;
 
 export interface FakeDoc {
@@ -236,6 +240,9 @@ export function renderDocument(id: string, title: string, doc: FakeDoc): GoogleD
     revisionId: `rev-${doc.revision}`,
     title,
     body: { content },
+    namedRanges: Object.fromEntries(
+      atoms.flatMap((atom) => atom.names ?? []).map((name) => [name, { name }]),
+    ),
     lists: Object.fromEntries(
       [...doc.lists].map(([listId, kind]) => [
         listId,
@@ -382,14 +389,13 @@ export function applyRequest(doc: FakeDoc, request: any) {
       if (spans.length === 0) return;
       const listKind = presetKind(body.bulletPreset);
       const all = paragraphs(atoms);
-      const neighbours = [
-        all[all.findIndex((span) => span.start === spans[0]!.start) - 1],
-        all[all.findIndex((span) => span.start === spans.at(-1)!.start) + 1],
-      ];
-      const joined = neighbours
-        .map((span) => (span ? paragraphAt(atoms, span.start).para!.bullet?.listId : undefined))
-        .find((id) => id !== undefined && doc.lists.get(id) === listKind);
-      const listId = joined ?? `list-${++listCounter}`;
+      // Docs joins the list just before, never the one after.
+      const before = all[all.findIndex((span) => span.start === spans[0]!.start) - 1];
+      const previous = before && paragraphAt(atoms, before.start).para!.bullet?.listId;
+      const listId =
+        previous !== undefined && doc.lists.get(previous) === listKind
+          ? previous
+          : `list-${++listCounter}`;
       doc.lists.set(listId, listKind);
       // Leading tabs set the nesting level and are removed; work backwards so indices hold.
       for (const span of spans.toReversed()) {
@@ -403,6 +409,19 @@ export function applyRequest(doc: FakeDoc, request: any) {
         para.bullet = { listId, nestingLevel: tabs || (para.bullet?.nestingLevel ?? 0) };
         atoms.splice(span.start, tabs);
       }
+      return;
+    }
+    case "createNamedRange": {
+      const { startIndex, endIndex } = range();
+      for (const atom of atoms.slice(startIndex, endIndex))
+        atom.names = [...(atom.names ?? []), body.name];
+      return;
+    }
+    case "deleteNamedRange": {
+      if (!atoms.some((atom) => atom.names?.includes(body.name)))
+        throw invalid("No such named range.");
+      for (const atom of atoms)
+        if (atom.names) atom.names = atom.names.filter((name) => name !== body.name);
       return;
     }
     case "deleteParagraphBullets": {

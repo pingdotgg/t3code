@@ -9,12 +9,32 @@ import type {
   GoogleDocument,
   GoogleStructuralElement,
 } from "../types.ts";
-import { commonEnds, runsText, sameStyle } from "./runs.ts";
+import { listKind } from "./fromGoogle.ts";
+import { alignRows, commonEnds, runsText, sameStyle } from "./runs.ts";
 
 type Request = Schema.Json;
 type Table = Extract<DriveElement, { kind: "table" }>;
 type Text = Exclude<DriveElement, { kind: "table" | "divider" | "image" }>;
 type Insert = Extract<DriveDocOp, { kind: "insert" }>;
+type ListKind = keyof typeof BULLETS;
+/** The list a paragraph is in, which one split from it joins. */
+interface Listing {
+  readonly kind: ListKind;
+  readonly depth: number;
+  readonly style: string;
+}
+interface Written {
+  readonly requests: ReadonlyArray<Request>;
+  /** A paragraph still to be bulleted: it lies before `end` in the document being edited. */
+  readonly bullet?: {
+    readonly kind: ListKind;
+    readonly start: number;
+    readonly end: number;
+    readonly length: number;
+  };
+  /** The range a plain deletion removed. */
+  readonly removed?: DriveRange;
+}
 
 const BULLETS = {
   bulleted_item: "BULLET_DISC_CIRCLE_SQUARE",
@@ -42,7 +62,7 @@ const remove = (startIndex: number, endIndex: number): Request => ({
 const unbullet = (startIndex: number, endIndex: number): Request => ({
   deleteParagraphBullets: { range: span(startIndex, endIndex) },
 });
-const bullet = (startIndex: number, endIndex: number, kind: keyof typeof BULLETS): Request => ({
+const bullet = (startIndex: number, endIndex: number, kind: ListKind): Request => ({
   createParagraphBullets: { range: span(startIndex, endIndex), bulletPreset: BULLETS[kind] },
 });
 const paragraphStyle = (
@@ -104,6 +124,26 @@ function editRuns(
     runs.flatMap((run) => Array<DriveRun>(run.text.length).fill(run));
   const oldStyles = perUnit(before);
   const newStyles = perUnit(after);
+  const relink = new Set<number>();
+  // Google applies a link change to the whole link it touches, so that link is written again.
+  const shift = newText.length - oldText.length;
+  let linkStart = 0;
+  for (let k = 1; k <= oldStyles.length; k++) {
+    const link = oldStyles[linkStart]!.link;
+    if (k < oldStyles.length && oldStyles[k]!.link === link) continue;
+    const from =
+      linkStart < prefix
+        ? linkStart
+        : linkStart >= oldText.length - suffix
+          ? linkStart + shift
+          : prefix;
+    const to = k <= prefix ? k : k >= oldText.length - suffix ? k + shift : newText.length - suffix;
+    linkStart = k;
+    if (link === undefined || newStyles.slice(from, to).every((run) => run.link === link)) continue;
+    // Named and left unset, every field resets; the link goes and each run is styled again.
+    requests.push(textStyle(start + from, start + to, { text: "" }, STYLE_FIELDS));
+    for (let i = from; i < to; i++) relink.add(i);
+  }
   let open: { from: number; run: DriveRun; fields: Array<(typeof STYLE_FIELDS)[number]> } | null =
     null;
   for (let i = 0; i <= newStyles.length; i++) {
@@ -119,6 +159,8 @@ function editRuns(
       fields = old
         ? STYLE_FIELDS.filter((field) => attribute(old, field) !== attribute(run, field))
         : [...STYLE_FIELDS];
+      // Unnamed styles are reset along with a removed link.
+      if (relink.has(i) || fields.includes("link")) fields = [...STYLE_FIELDS];
     }
     if (open && (!run || !sameStyle(open.run, run) || open.fields.join() !== fields.join())) {
       requests.push(textStyle(start + open.from, start + i, open.run, open.fields));
@@ -129,7 +171,7 @@ function editRuns(
   return requests;
 }
 
-function updateText(target: DriveDocElement, from: Text, to: Text): Array<Request> {
+function updateText(target: DriveDocElement, from: Text, to: Text): Written {
   const start = target.startIndex;
   const requests = editRuns(start, from.runs, to.runs);
   const end = start + runsText(to.runs).length + 1;
@@ -151,12 +193,13 @@ function updateText(target: DriveDocElement, from: Text, to: Text): Array<Reques
         fields: "indentStart,indentFirstLine",
       },
     });
-  if (relist) {
-    // Bullets take their nesting from leading tabs, and remove them.
-    if (list.depth > 0) requests.push(insertText(start, "\t".repeat(list.depth)));
-    requests.push(bullet(start, end + list.depth, list.kind));
-  }
-  return requests;
+  if (!relist) return { requests };
+  // Bullets take their nesting from leading tabs, and remove them.
+  if (list.depth > 0) requests.push(insertText(start, "\t".repeat(list.depth)));
+  return {
+    requests,
+    bullet: { kind: list.kind, start, end: target.endIndex, length: end - start + list.depth },
+  };
 }
 
 /** Index of the first cell position, given every cell's length including its newline. */
@@ -167,39 +210,6 @@ const cellStart = (table: number, lengths: number[][], row: number, column: numb
   for (let c = 0; c < column; c++) at += 1 + lengths[row]![c]!;
   return at + 1;
 };
-
-/** Pairs old rows with new ones: equal rows first, the rest between them in order. */
-function alignRows(before: Table["rows"], after: Table["rows"]) {
-  const key = (row: Table["rows"][number]) => JSON.stringify(row.map(runsText));
-  const a = before.map(key);
-  const b = after.map(key);
-  const table = Array.from({ length: a.length + 1 }, () => Array<number>(b.length + 1).fill(0));
-  for (let i = a.length - 1; i >= 0; i--)
-    for (let j = b.length - 1; j >= 0; j--)
-      table[i]![j] =
-        a[i] === b[j] ? table[i + 1]![j + 1]! + 1 : Math.max(table[i + 1]![j]!, table[i]![j + 1]!);
-  const pairs: Array<[number | null, number | null]> = [];
-  let i = 0;
-  let j = 0;
-  let gapA: number[] = [];
-  let gapB: number[] = [];
-  const flush = () => {
-    for (let k = 0; k < Math.max(gapA.length, gapB.length); k++)
-      pairs.push([gapA[k] ?? null, gapB[k] ?? null]);
-    gapA = [];
-    gapB = [];
-  };
-  while (i < a.length || j < b.length) {
-    if (i < a.length && j < b.length && a[i] === b[j]) {
-      flush();
-      pairs.push([i++, j++]);
-    } else if (j >= b.length || (i < a.length && table[i + 1]![j]! >= table[i]![j + 1]!))
-      gapA.push(i++);
-    else gapB.push(j++);
-  }
-  flush();
-  return pairs;
-}
 
 function updateTable(target: DriveDocElement, from: Table, to: Table): Array<Request> {
   const cells = target.cells;
@@ -257,10 +267,20 @@ function updateTable(target: DriveDocElement, from: Table, to: Table): Array<Req
   return requests;
 }
 
-/** `index` is where the new paragraph starts; `split` adds it after the paragraph before. */
-function insertParagraph(index: number, element: Text, split: boolean, filled: boolean) {
+/**
+ * `index` is where the new paragraph starts; `split` adds it after the paragraph before. `source`
+ * is the list it is split from, which it stays in when that is the one it wants.
+ */
+function insertParagraph(
+  index: number,
+  element: Text,
+  split: boolean,
+  filled: boolean,
+  source: Listing | null,
+): Written {
   const list = listOf(element);
-  const tabs = "\t".repeat(list?.depth ?? 0);
+  const inherits = list !== null && source?.kind === list.kind && source.depth === list.depth;
+  const tabs = "\t".repeat(inherits ? 0 : (list?.depth ?? 0));
   const runs = list
     ? element.runs.map((run, i) => (i === 0 ? { ...run, text: run.text.replace(/^\t+/, "") } : run))
     : element.runs;
@@ -270,10 +290,14 @@ function insertParagraph(index: number, element: Text, split: boolean, filled: b
   if (split) requests.push(insertText(index - 1, `\n${text}`));
   else if (!filled) requests.push(insertText(index, `${text}\n`));
   else if (text) requests.push(insertText(index, text));
-  requests.push(unbullet(index, end), paragraphStyle(index, end, namedStyle(element), true));
+  if (!inherits)
+    requests.push(unbullet(index, end), paragraphStyle(index, end, namedStyle(element), true));
+  else if (source.style !== namedStyle(element))
+    requests.push(paragraphStyle(index, end, namedStyle(element), false));
   requests.push(...styleAll(index + tabs.length, runs));
-  if (list) requests.push(bullet(index, end, list.kind));
-  return requests;
+  return list && !inherits
+    ? { requests, bullet: { kind: list.kind, start: index, end: index, length: end - index } }
+    : { requests };
 }
 
 const plain = (startIndex: number, endIndex: number): Array<Request> => [
@@ -356,9 +380,31 @@ export function docRequests(
     else deleted.push({ startIndex, endIndex });
   }
 
+  const listing = (element: GoogleStructuralElement | undefined): Listing | null => {
+    const paragraph = element?.paragraph;
+    return paragraph?.bullet
+      ? {
+          kind: listKind(document, paragraph.bullet),
+          depth: paragraph.bullet.nestingLevel ?? 0,
+          style: paragraph.paragraphStyle?.namedStyleType ?? "NORMAL_TEXT",
+        }
+      : null;
+  };
+  const listed = (element: DriveElement): Listing | null => {
+    const list = isText(element) ? listOf(element) : null;
+    return list && { kind: list.kind, depth: list.depth, style: "NORMAL_TEXT" };
+  };
+  /** The list of what now starts at an index, where an earlier step changed it. */
+  const heads = new Map<number, Listing | null>();
+  const headAt = (index: number) =>
+    heads.has(index) ? heads.get(index)! : listing(startingAt.get(index));
+  /** Neighbouring paragraphs still to be bulleted. */
+  let run: { kind: ListKind; start: number; length: number } | null = null;
+
   // `order` breaks ties: at one index an element is changed before anything is inserted before it.
-  const steps: Array<{ at: number; order: number; run: () => ReadonlyArray<Request> }> = [];
-  const emptied = new Set<number>();
+  const steps: Array<{ at: number; order: number; run: () => Written }> = [];
+  /** Emptied paragraphs to type into, with the list each is still in. */
+  const emptied = new Map<number, Listing | null>();
   const tabled = new Set<number>();
   const removed = new Set(deleted.map((range) => range.startIndex));
   for (const { startIndex, endIndex } of deleted) {
@@ -382,7 +428,7 @@ export function docRequests(
         mergesCleanly(before, lastParagraph)
           ? 1
           : 0;
-      if (refill) emptied.add(startIndex);
+      if (refill) emptied.set(startIndex, listing(lastParagraph));
       // A kept newline that stays empty must not keep a bullet or heading, or it returns as one.
       reset = !refill && joins === 0 && isStyled(lastParagraph);
       range = { startIndex: startIndex - joins, endIndex: endIndex - 1 };
@@ -391,7 +437,16 @@ export function docRequests(
       ...(range.endIndex > range.startIndex ? [remove(range.startIndex, range.endIndex)] : []),
       ...(reset ? plain(startIndex, startIndex + 1) : []),
     ];
-    if (requests.length > 0) steps.push({ at: startIndex, order: 0, run: () => requests });
+    if (requests.length > 0)
+      steps.push({
+        at: startIndex,
+        order: 0,
+        run: () => {
+          if (keepsNewline) return { requests };
+          heads.set(startIndex, headAt(endIndex));
+          return { requests, removed: range };
+        },
+      });
   }
 
   for (const op of ops) {
@@ -401,12 +456,16 @@ export function docRequests(
     steps.push({
       at: target.startIndex,
       order: 0,
-      run: () =>
-        isText(from) && isText(element)
-          ? updateText(target, from, element)
-          : from.kind === "table" && element.kind === "table"
-            ? updateTable(target, from, element)
-            : [],
+      run: () => {
+        heads.set(target.startIndex, listed(element));
+        if (isText(from) && isText(element)) return updateText(target, from, element);
+        return {
+          requests:
+            from.kind === "table" && element.kind === "table"
+              ? updateTable(target, from, element)
+              : [],
+        };
+      },
     });
   }
 
@@ -422,18 +481,48 @@ export function docRequests(
           const split = after && atEnd && !emptied.has(index);
           // The empty line left ahead of the table is where a paragraph before it goes.
           if (split) tabled.add(index);
-          else emptied.add(index);
-          return insertTable(split ? index - 1 : index, element, split);
+          else emptied.set(index, null);
+          return { requests: insertTable(split ? index - 1 : index, element, split) };
         }
-        if (!isText(element)) return [];
+        if (!isText(element)) return { requests: [] };
         // The first of several into an emptied paragraph is the last in the final order.
+        const kept = emptied.get(index);
         const filled = emptied.delete(index);
         // Nothing can be typed at the body's end or at a table's start.
         const split = !filled && after && (atEnd || tabled.has(index));
-        return insertParagraph(index, element, split, filled);
+        // A paragraph still to be bulleted has no list to share yet.
+        const source = filled
+          ? kept!
+          : split
+            ? listing(endingAt.get(index))
+            : run?.start === index
+              ? null
+              : headAt(index);
+        heads.set(index, listed(element));
+        return insertParagraph(index, element, split, filled, source);
       },
     });
   }
 
-  return steps.sort((a, b) => b.at - a.at || a.order - b.order).flatMap((step) => step.run());
+  // One request bullets each stretch of neighbours, or Docs would number every item from 1.
+  const requests: Array<Request> = [];
+  const flush = () => {
+    if (run) requests.push(bullet(run.start, run.start + run.length, run.kind));
+    run = null;
+  };
+  for (const step of steps.sort((a, b) => b.at - a.at || a.order - b.order)) {
+    const written = step.run();
+    const next = written.bullet;
+    if (next && run && run.kind === next.kind && run.start === next.end) {
+      run = { kind: run.kind, start: next.start, length: run.length + next.length };
+    } else if (run && written.removed?.endIndex === run.start) {
+      run.start = written.removed.startIndex;
+    } else {
+      flush();
+      if (next) run = { kind: next.kind, start: next.start, length: next.length };
+    }
+    requests.push(...written.requests);
+  }
+  flush();
+  return requests;
 }

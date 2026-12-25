@@ -142,7 +142,9 @@ export function mergeDrive(input: DriveMergeInput): DriveMergeResult {
   });
   const claimed = new Set(items.map((item) => item.docAt));
   const unclaimed = doc.flatMap((_, docAt) => (claimed.has(docAt) ? [] : [docAt]));
-  const docNew = unclaimed.filter((docAt) => !doc[docAt]!.value.filler);
+  const docNew = unclaimed.filter(
+    (docAt) => !doc[docAt]!.value.filler && !doc[docAt]!.value.opaque,
+  );
   /** Unclaimed filler lines by where they end. */
   const spare = new Map(
     unclaimed.flatMap((docAt) => {
@@ -177,7 +179,8 @@ export function mergeDrive(input: DriveMergeInput): DriveMergeResult {
         canKeepSpaces: !d || (p ? !pinned(d.value) : !d.value.locked),
       });
     };
-    if (p && d) {
+    if (entry && d?.value.opaque) frozen.add(item);
+    else if (p && d) {
       if (p.hash === d.hash) merged.set(item, p.value.element);
       else if (p.hash === entry!.hash) {
         if (blanked(entry!.element, d.value.element)) pageDeletes++;

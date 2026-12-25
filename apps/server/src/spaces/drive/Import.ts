@@ -84,25 +84,27 @@ export const makeImport = (deps: ImportDependencies) => {
       google.getDocument(token, file.id),
     );
     const elements = syncedDocElements(document).flatMap((item) =>
-      item.filler ? [] : [{ blockId: newBlockId(), element: item.element }],
+      item.filler || item.opaque ? [] : [{ blockId: newBlockId(), element: item.element }],
     );
     const assets = new Map<C.SpaceBlockId, C.SpaceAssetId>();
     for (const { blockId, element } of elements) {
       if (element.kind !== "image") continue;
-      assets.set(
-        blockId,
-        yield* sync.withToken(accountId, (token) =>
-          importDocImage({ google, workspace, token, document, objectId: element.objectId }),
-        ),
+      const assetId = yield* sync.withToken(accountId, (token) =>
+        importDocImage({ google, workspace, token, document, objectId: element.objectId }),
       );
+      if (assetId !== null) assets.set(blockId, assetId);
     }
+    // An image that could not be copied stays in the base, so sync does not try it again.
+    const shown = elements.filter(
+      (item) => item.element.kind !== "image" || assets.has(item.blockId),
+    );
     const mutations = pageMutations({
       blocks: [],
       synced: [],
-      ops: elements.map((item, index) => ({
+      ops: shown.map((item, index) => ({
         kind: "insert",
         blockId: item.blockId,
-        afterBlockId: elements[index - 1]?.blockId ?? null,
+        afterBlockId: shown[index - 1]?.blockId ?? null,
         element: item.element,
       })),
       body: (blockId, element) => elementBlockContent(element, undefined, assets.get(blockId)),

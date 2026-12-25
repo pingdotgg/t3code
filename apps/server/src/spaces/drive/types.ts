@@ -66,6 +66,11 @@ export interface DriveDocElement extends DriveRange {
   readonly element: DriveElement;
   /** Rewriting it would destroy content the model lacks (chips, footnotes, suggestions). */
   readonly locked: boolean;
+  /**
+   * The page cannot hold it: a table with merged cells or pictures, or one block too large. It
+   * only keeps its page block matched; neither side is changed while it stays this way.
+   */
+  readonly opaque?: true;
   /** A blank line with no paragraph after it, which Docs may require; skipped unless claimed. */
   readonly filler?: true;
   /** Table cell content ranges, rows then cells. */
@@ -198,6 +203,8 @@ export interface GoogleDocument {
   /** The tab `body` came from; writes must name it. */
   readonly tabId?: string;
   readonly body: { readonly content: ReadonlyArray<GoogleStructuralElement> };
+  /** By name; a sync write adds one, which is how it is later known to have landed. */
+  readonly namedRanges?: { readonly [name: string]: unknown };
   readonly lists?: {
     readonly [listId: string]: {
       readonly listProperties?: {
@@ -362,9 +369,10 @@ export interface DriveStoredLink {
   readonly pendingImages?: ReadonlyArray<DrivePendingImage>;
 }
 
-/** A Doc write sent at `revisionId` and not yet committed, with the base it leads to. */
+/** A Doc write sent and not yet committed, with the base it leads to. */
 export interface DrivePendingBase {
-  readonly revisionId: string;
+  /** The named range the write adds, which the Doc has only if it landed. */
+  readonly marker: string;
   readonly base: ReadonlyArray<DriveBaseEntry>;
 }
 

@@ -1,5 +1,7 @@
 import { SPACE_TABLE_MAX_COLUMNS, SPACE_TABLE_MAX_ROWS } from "@t2code/contracts/spaces";
 
+import { byteLength, limits } from "../../CorePolicy.ts";
+
 import type {
   DriveDocElement,
   DriveElement,
@@ -9,6 +11,7 @@ import type {
   GoogleParagraphElement,
   GoogleStructuralElement,
 } from "../types.ts";
+import { elementBlockContent } from "./blocks.ts";
 import { driveLink, normalizeRuns, runsText, sanitizeDriveText } from "./runs.ts";
 
 type Paragraph = NonNullable<GoogleStructuralElement["paragraph"]>;
@@ -56,7 +59,7 @@ function inline(paragraph: Paragraph): Inline {
   return { runs: normalizeRuns(runs), foreign, rules, objects };
 }
 
-function listKind(document: GoogleDocument, bullet: NonNullable<Paragraph["bullet"]>) {
+export function listKind(document: GoogleDocument, bullet: NonNullable<Paragraph["bullet"]>) {
   const level =
     document.lists?.[bullet.listId ?? ""]?.listProperties?.nestingLevels?.[
       bullet.nestingLevel ?? 0
@@ -110,38 +113,57 @@ const rangeOf = (element: {
   readonly endIndex?: number;
 }): DriveRange => ({ startIndex: element.startIndex ?? 0, endIndex: element.endIndex ?? 0 });
 
+/** A table the page cannot hold as it is: its text, only to say which page table it was. */
+function opaqueTable(
+  table: NonNullable<GoogleStructuralElement["table"]>,
+  range: DriveRange,
+): DriveDocElement {
+  const rows = (table.tableRows ?? []).map((row) =>
+    (row.tableCells ?? []).map((cell) =>
+      normalizeRuns(
+        (cell.content ?? []).flatMap((part, index) => [
+          ...(index > 0 ? [{ text: "\n" }] : []),
+          ...(part.paragraph ? inline(part.paragraph).runs : []),
+        ]),
+      ),
+    ),
+  );
+  const element = { kind: "table", headerRow: false, rows } as const;
+  return { ...range, element, locked: true, opaque: true };
+}
+
 function tableElement(
   table: NonNullable<GoogleStructuralElement["table"]>,
   range: DriveRange,
-): DriveDocElement | null {
+): DriveDocElement {
   const tableRows = table.tableRows ?? [];
   const width = tableRows[0]?.tableCells?.length ?? 0;
   if (width === 0 || width > SPACE_TABLE_MAX_COLUMNS || tableRows.length > SPACE_TABLE_MAX_ROWS)
-    return null;
+    return opaqueTable(table, range);
   let locked = false;
   const rows: Array<Array<ReadonlyArray<DriveRun>>> = [];
   const cells: Array<Array<DriveRange>> = [];
   for (const row of tableRows) {
     const tableCells = row.tableCells ?? [];
-    if (tableCells.length !== width) return null;
+    if (tableCells.length !== width) return opaqueTable(table, range);
     const texts: Array<ReadonlyArray<DriveRun>> = [];
     const ranges: Array<DriveRange> = [];
     for (const cell of tableCells) {
       const span = cell.tableCellStyle;
-      if ((span?.rowSpan ?? 1) > 1 || (span?.columnSpan ?? 1) > 1) return null;
+      if ((span?.rowSpan ?? 1) > 1 || (span?.columnSpan ?? 1) > 1) return opaqueTable(table, range);
       const content = cell.content ?? [];
       const runs: Array<DriveRun> = [];
       for (const [index, part] of content.entries()) {
-        if (!part.paragraph) return null;
+        if (!part.paragraph) return opaqueTable(table, range);
         const read = inline(part.paragraph);
-        if (read.rules > 0 || read.objects.length > 0) return null;
+        if (read.rules > 0 || read.objects.length > 0) return opaqueTable(table, range);
         if (read.foreign || part.paragraph.bullet) locked = true;
         if (index > 0) runs.push({ text: "\n" });
         runs.push(...read.runs);
       }
       const first = content[0];
       const last = content.at(-1);
-      if (!first || !last) return null;
+      if (!first || !last) return opaqueTable(table, range);
       const cellRange = { startIndex: first.startIndex ?? 0, endIndex: last.endIndex ?? 0 };
       const normalized = normalizeRuns(runs);
       if (
@@ -158,6 +180,15 @@ function tableElement(
   return { ...range, element: { kind: "table", headerRow: false, rows }, locked, cells };
 }
 
+/** Marks what would make a block over the size limit, which the page cannot take. */
+function bounded(item: DriveDocElement): DriveDocElement {
+  const body = item.opaque ? null : elementBlockContent(item.element);
+  if (!body) return item;
+  const id = "0".repeat(36);
+  const block = { id, parentId: id, order: "0".repeat(32), version: 1, ...body };
+  return byteLength(block) > limits.maxBlockBytes ? { ...item, locked: true, opaque: true } : item;
+}
+
 /** The Doc's synced elements in order. Everything left out is never written. */
 export function docElements(document: GoogleDocument): ReadonlyArray<DriveDocElement> {
   const { content } = document.body;
@@ -168,12 +199,13 @@ export function docElements(document: GoogleDocument): ReadonlyArray<DriveDocEle
         ? tableElement(structural.table, rangeOf(structural))
         : null;
     if (!element) return [];
+    const read = bounded(element);
     const filler =
       !element.locked &&
       element.element.kind === "paragraph" &&
       element.element.runs.length === 0 &&
       (structural.paragraph?.paragraphStyle?.namedStyleType ?? "NORMAL_TEXT") === "NORMAL_TEXT" &&
       content[index + 1]?.paragraph === undefined;
-    return [filler ? { ...element, filler: true as const } : element];
+    return [filler ? { ...read, filler: true as const } : read];
   });
 }
