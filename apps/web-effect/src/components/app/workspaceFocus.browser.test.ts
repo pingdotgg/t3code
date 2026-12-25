@@ -58,6 +58,26 @@ it.effect.each([
     }),
 );
 
+it.effect("keeps focus in a side chat whose chat was deleted, as apps/web (#64745)", () =>
+  Effect.gen(function* () {
+    const root = yield* Effect.acquireRelease(
+      Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+      (element) => Effect.sync(() => element.remove()),
+    );
+    yield* Layer.build(WorkspaceFocus.layer);
+    const main = chat(root.appendChild(document.createElement("div")));
+    const pane = root.appendChild(document.createElement("div"));
+    pane.setAttribute("data-side-chat-pane", "side-1");
+    const side = chat(pane.appendChild(document.createElement("div")));
+    side.composer.button.focus();
+    // The pane shows "This side chat was deleted." in place of its chat.
+    pane.setAttribute("tabindex", "-1");
+    side.composer.element.parentElement?.remove();
+    yield* Effect.promise(() => vi.waitFor(() => expect(document.activeElement).toBe(pane)));
+    expect(main.composer.element.contains(document.activeElement)).toBe(false);
+  }),
+);
+
 it.effect(
   "F6 visits a side chat's areas in the panel's place in the cycle, as apps/web (#54299)",
   () =>

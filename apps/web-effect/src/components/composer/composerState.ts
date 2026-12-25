@@ -1382,6 +1382,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     drops: Schema.optional(Schema.Array(Schema.instanceOf(File))),
     /** Questions that closed unsent while the composer was away. */
     returned: Schema.optional(Schema.Array(ReturnedQuestion)),
+    /** The draft was begun while its thread's turn ran (apps/web's follow-up draft). */
+    followUp: Schema.optional(Schema.Boolean),
     /** The draft's files the page's queue still holds, which come back as live tiles. */
     held: Schema.optional(
       Schema.Array(Schema.Struct({ id: Schema.String, file: Schema.instanceOf(File) })),

@@ -267,6 +267,7 @@ import {
 import { ReadAloudBar } from "./thread/ReadAloud.ts";
 import { providerRuntimeModeLimitMessage } from "@t3tools/client-runtime/contract-labels";
 import { composerOwnsPress } from "./composer/shortcutOwner.ts";
+import { FollowUpDrafts } from "./composer/followUpDrafts.ts";
 import { StickyModel } from "./composer/stickyModel.ts";
 import { fallbackNoticeDismissal } from "./composer/noticeDismissals.ts";
 import { runtimeModePickOf, SaveRuntimeModePick } from "./composer/runtimeModePicks.ts";
@@ -1034,8 +1035,10 @@ export class LoadComposerState extends Command.Service<LoadComposerState>()(
           if (draftKey !== null && returned.length > 0) {
             registry.set(ReturnedQuestionAnswers.family(draftKey), []);
           }
+          const followUp = draftKey !== null && registry.get(FollowUpDrafts.family(draftKey));
           return ComposerMessage.CompletedLoadComposerState({
             draft: Option.getOrNull(draft),
+            ...(followUp ? { followUp } : {}),
             stash: [...stash],
             ...(held.length === 0 ? {} : { held }),
             ...(away.length === 0 ? {} : { heldFailures: [...away] }),
@@ -9726,11 +9729,19 @@ export const ComposerNoDeps = ComposerDef.make({
       // Typing in the prompt returns focus from any open panel.
       return writeDraft($, value, cursor, { typed: true }).evolve({ panel: "none" });
     },
-    CompletedLoadComposerState: ($, { draft, stash, held, heldFailures, drops, returned }) =>
+    CompletedLoadComposerState: (
+      $,
+      { draft, stash, held, heldFailures, drops, returned, followUp },
+    ) =>
       $.combine(
         ($) =>
           $.evolve({
             stash,
+            // A follow-up draft stays one in the composer that comes back to it.
+            ...(followUp === true &&
+            ($.model.draft.trim().length > 0 || $.model.attachments.length > 0)
+              ? { followUpDraftKey: storageKeyOf($.props) }
+              : {}),
             ...(draft !== null && $.model.draft.length === 0 && $.model.attachments.length === 0
               ? {
                   draft: draft.text,
@@ -9922,7 +9933,13 @@ export const ComposerNoDeps = ComposerDef.make({
     PressedStop: ($) => requestStop($, false),
     ReceivedStopRequest: ($, { seq }) =>
       requestStop($, true).emit(ComposerEvents.HandledRequest({ seq })),
-    ChangedFollowUpDraft: ($, { key }) => $.evolve({ followUpDraftKey: key }),
+    ChangedFollowUpDraft: ($, { key }) => {
+      const previous = $.model.followUpDraftKey ?? null;
+      return $.evolve({ followUpDraftKey: key }).run(
+        ...(previous === null || previous === key ? [] : [FollowUpDrafts.set(previous, false)]),
+        ...(key === null ? [] : [FollowUpDrafts.set(key, true)]),
+      );
+    },
     ElapsedStopWait: ($) =>
       $.model.stopPhase === "pending" ? $.evolve({ stopPhase: "timedOut" }) : $.model,
     StoppedRun: ($) =>

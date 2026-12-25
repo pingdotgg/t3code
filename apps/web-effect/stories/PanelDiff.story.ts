@@ -395,6 +395,25 @@ it.effect("a fresh app starts with none of an earlier app's folds", () =>
   }).pipe(Effect.provide(foldedApp())),
 );
 
+it.effect(
+  "a diff file in a folder named ~ opens the project file, not the home folder's, as apps/web (#64586)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* openDiff;
+      yield* play.click(
+        Locator.and(HtmlLocator.role("button"), Locator.attr("title", "~/notes.md")),
+      );
+      yield* play.expect(HtmlLocator.role("tab", { name: /notes\.md/ })).toExist();
+      const { reads } = (yield* PlayServers).primary.workspace;
+      assert.deepStrictEqual(
+        [...new Set(reads.map((read) => read.relativePath))],
+        ["./~/notes.md"],
+      );
+    }).pipe(
+      Effect.provide(diffApp({ branch: { files: [{ path: "~/notes.md", hunks: hunk("x") }] } })),
+    ),
+);
+
 const copiedFiles: Array<DesktopCopyFileInput> = [];
 
 it.effect("on desktop, a diff file header's menu copies the file itself", () =>

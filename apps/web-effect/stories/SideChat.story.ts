@@ -19,7 +19,7 @@ import { thread } from "../testkit/FakeServer.ts";
 import * as Timeline from "../testkit/fixtures/Timeline.ts";
 import * as Turns from "../testkit/fixtures/Turns.ts";
 import { savedRightPanels } from "../testkit/fixtures/RightPanel.ts";
-import { makePlayApp, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
+import { makePlayApp, PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
 
 const mod = () => (isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true });
 const { thread: _thread, ...finishedTurn } = Turns.projection;
@@ -250,5 +250,25 @@ it.effect("a side chat's file link opens in the file dialog over its parent thre
     yield* play.expect(HtmlLocator.role("dialog")).toBeAbsent();
     yield* play.expect(HtmlLocator.role("tab", { name: /clamp\.ts/ })).toExist();
     yield* play.expect(sideChatTab).toExist();
+  }).pipe(Effect.provide(openSideChatApp)),
+);
+
+it.effect("a side chat deleted on the machine says so, and its composer goes", () =>
+  Effect.gen(function* () {
+    const server = (yield* PlayServers).primary;
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const sideComposer = Locator.inside(
+      Locator.attr("data-side-chat-pane"),
+      HtmlLocator.role("textbox"),
+    );
+    yield* play.press("b", { ...mod(), alt: true });
+    yield* play.expect(Locator.text("The notes cover the clamp helper.")).toExist();
+    yield* play.expect(sideComposer).toExist();
+
+    server.threads.removeThread(SIDE);
+    yield* play.expect(Locator.text("This side chat was deleted.")).toExist();
+    yield* play.expect(sideComposer).toBeAbsent();
+    // Focus recovery keeps focus in the pane, so the rest of a sentence stays out of the main chat.
+    yield* play.expect(Locator.attr("data-side-chat-pane")).toHaveAttribute("tabindex", "-1");
   }).pipe(Effect.provide(openSideChatApp)),
 );

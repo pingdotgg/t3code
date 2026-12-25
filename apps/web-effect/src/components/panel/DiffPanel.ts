@@ -1,3 +1,4 @@
+import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { bidiTitle } from "../../lib/bidi.ts";
 import { compactCount } from "../../lib/diffStats.ts";
@@ -1858,7 +1859,9 @@ export const DiffPanelNoDeps = Html.component({
     PressedOpenFile: ($, { path }) => {
       const target = fileTargetOf($.props, $.model, $.queries, diffOf($), path);
       if (target.threadPath !== null) {
-        return $.emit(DiffPanelEvents.RequestedOpenFile({ path: target.threadPath }));
+        return $.emit(
+          DiffPanelEvents.RequestedOpenFile({ path: projectPanelPath(target.threadPath) }),
+        );
       }
       // The file viewer reads below the thread's folder; a repository outside it opens in the editor.
       return target.cwd === null

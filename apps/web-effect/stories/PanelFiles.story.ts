@@ -493,6 +493,74 @@ it.effect(
 );
 
 it.effect(
+  "a chat link to a file in a folder named ~ opens the project file, not the home folder's, as apps/web (#64586)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("See", { exact: false })).toExist();
+      yield* play.mounted(
+        Locator.and(Locator.className("t3-chat-markdown"), Locator.text("See", { exact: false })),
+        DrawChatMarkdown,
+        {
+          _tag: "chip",
+          target: {
+            anchorId: "t3-chat-file-label-1",
+            path: "/workspace/codething-mvp/~/notes.md",
+            targetPath: "/workspace/codething-mvp/~/notes.md",
+            line: null,
+            column: null,
+            isDirectory: false,
+            relativePath: "~/notes.md",
+            media: null,
+          },
+          gesture: "open",
+          x: 0,
+          y: 0,
+        },
+      );
+      yield* play.expect(HtmlLocator.role("dialog")).toExist();
+      const { reads } = (yield* PlayServers).primary.workspace;
+      assert.deepStrictEqual(
+        [...new Set(reads.map((read) => read.relativePath))],
+        ["./~/notes.md"],
+      );
+    }).pipe(
+      Effect.provide(
+        threadApp({
+          url: "/local/thread-1",
+          primary: {
+            shell: {
+              threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Notes thread" })],
+            },
+            workspace: { files: { "~/notes.md": "# Notes\n" } },
+            threads: {
+              timelines: {
+                "thread-1": {
+                  projection: {
+                    ...clampTurn,
+                    runs: [Turns.run("run-1", 1, "completed", "msg-user")],
+                    visibleTurnItems: clampTurn.visibleTurnItems.map((row) =>
+                      row.sourceItemId === "answer-1"
+                        ? {
+                            ...row,
+                            item: {
+                              ...row.item,
+                              text: "See [notes](~/notes.md).",
+                            } as typeof row.item,
+                          }
+                        : row,
+                    ),
+                  },
+                },
+              },
+            },
+          },
+        }),
+      ),
+    ),
+);
+
+it.effect(
   "a file in a folder named ~ goes into the prompt as a relative mention, not a home path, as apps/web (#64350)",
   () =>
     Effect.gen(function* () {
