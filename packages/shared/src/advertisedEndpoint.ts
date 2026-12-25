@@ -5,7 +5,7 @@ import type {
   AdvertisedEndpointReachability,
   AdvertisedEndpointSource,
   AdvertisedEndpointStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/remoteAccess";
 
 export interface CreateAdvertisedEndpointInput {
   readonly id: string;
@@ -32,6 +32,10 @@ export function normalizeHttpBaseUrl(rawValue: string): string {
     throw new Error(`Endpoint must use HTTP or HTTPS. Received ${url.protocol}`);
   }
 
+  // Credentials belong in the pairing flow, not a saved/displayed base URL;
+  // a ws(s) URL carrying them is also rejected by browser WebSocket.
+  url.username = "";
+  url.password = "";
   url.pathname = "/";
   url.search = "";
   url.hash = "";
