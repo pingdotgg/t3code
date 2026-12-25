@@ -903,7 +903,8 @@ it.effect(
       });
       expect((yield* wait).resultRun?.id).toBe(continuation.id);
 
-      // Claude reports each stopped shell after resuming. Those wakes have no report of their own.
+      // Claude reports each stopped shell after resuming, then a delegated task reports back. Those
+      // wakes have no report of their own.
       const wakes = ["wake-1", "wake-2"].map((id, index) =>
         makeRun(thread.id, RunId.make(id), now, { ordinal: 4 + index, providerThreadId }),
       );
@@ -921,18 +922,28 @@ it.effect(
       yield* sink.write({
         events: [
           reply(continuation, "FINAL"),
-          ...wakes.flatMap((wake) => [
+          ...wakes.flatMap((wake, index) => [
             runEvent(`run:${wake.id}`, "run.created", wake),
             messageUpdatedEvent(
               `message:${wake.id}`,
               makeMessage(thread.id, wake.userMessageId, now, {
                 role: "user",
                 runId: wake.id,
-                notification: {
-                  source: { kind: "background_task" },
-                  outcome: "updated",
-                  summary: "Background activity updated",
-                },
+                ...(index === 0
+                  ? {
+                      notification: {
+                        source: { kind: "background_task" },
+                        outcome: "updated",
+                        summary: "Background activity updated",
+                      },
+                    }
+                  : {
+                      delegatedCompletion: {
+                        parentRunId: continuation.id,
+                        generation: 1,
+                        taskIds: [],
+                      },
+                    }),
               }),
             ),
           ]),
