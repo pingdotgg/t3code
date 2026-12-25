@@ -8,6 +8,7 @@ import { ACP_EMPTY_OPTION_VALUE } from "@t3tools/provider-acp/server/sessionConf
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import { AcpRegistrySettings } from "../settings.ts";
 import { describe, expect, it } from "@effect/vitest";
@@ -711,6 +712,8 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       const modelsPath = path.join(directory, "models.json");
       yield* fileSystem.writeFileString(agentPath, fakeAgentSource);
       yield* fileSystem.writeFileString(modelsPath, JSON.stringify(["old-model", "other-model"]));
+      const host = yield* ProviderHost.ProviderHost;
+      const launchDirectories = new Set<string>();
       const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
 
       const instance = yield* AcpRegistryDriver.create({
@@ -727,10 +730,13 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
             version: "1.0.0",
             distribution: "npx",
           }),
-          resolve: () =>
-            Effect.succeed({
-              distribution: "npx" as const,
-              spawn: { command: process.execPath, args: [agentPath, modelsPath] },
+          resolve: (_settings, cwd) =>
+            Effect.sync(() => {
+              launchDirectories.add(cwd);
+              return {
+                distribution: "npx" as const,
+                spawn: { command: process.execPath, args: [agentPath, modelsPath], cwd },
+              };
             }),
         }),
       );
@@ -766,6 +772,10 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       yield* instance.invalidateCaches ?? Effect.void;
       yield* instance.snapshot.refresh;
       expect(Option.isSome(yield* Fiber.join(refreshed))).toBe(true);
+      // An agent that indexes the server's directory would scan a whole home folder.
+      expect([...launchDirectories]).toEqual([
+        path.join(host.paths.providerStatusCacheDir, "acp-registry-status-probe"),
+      ]);
     }),
   );
 
