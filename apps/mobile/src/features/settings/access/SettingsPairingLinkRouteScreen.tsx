@@ -163,6 +163,7 @@ function usePairingLinkForm({
   // Null until changed, so the defaults follow the session's own grant once it is known.
   const [picked, setPicked] = useState<ReadonlyArray<AuthGrantScope> | null>(null);
   const [creating, setCreating] = useState(false);
+  const creatingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const delegatable = delegatableScopes(access.session);
   const selected = selectedPairingScopes(picked, delegatable);
@@ -170,7 +171,7 @@ function usePairingLinkForm({
 
   const create = async () => {
     if (
-      creating ||
+      creatingRef.current ||
       unavailable !== null ||
       selected.length === 0 ||
       !readEnvironmentScope(environmentId, AuthAccessWriteScope) ||
@@ -179,6 +180,7 @@ function usePairingLinkForm({
       return;
     Keyboard.dismiss();
     const startedOn = visit.current;
+    creatingRef.current = true;
     setCreating(true);
     setError(null);
     const trimmed = label.trim();
@@ -186,6 +188,7 @@ function usePairingLinkForm({
       environmentId,
       input: { ...(trimmed ? { label: trimmed } : {}), scopes: selected },
     });
+    creatingRef.current = false;
     setCreating(false);
     if (result._tag === "Success") {
       if (startedOn !== visit.current) return;
@@ -306,7 +309,7 @@ function SharePairingLink({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const { canRead, snapshot, error } = useEnvironmentAccess(environmentId);
+  const { connected, canRead, snapshot, error } = useEnvironmentAccess(environmentId);
   const options = usePairingShareOptions(environmentId, created.credential);
   const [optionId, setOptionId] = useState<string | null>(null);
   const option = selectPairingShareOption(options, optionId, null);
@@ -348,7 +351,7 @@ function SharePairingLink({
           )}
         </>
       )}
-      {canRead && error === null ? null : (
+      {connected && canRead && error === null ? null : (
         <Text className="px-2 text-sm text-foreground-muted">
           {option === null
             ? gt(

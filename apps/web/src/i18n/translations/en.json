@@ -8449,6 +8449,7 @@
   "d917c9de1e1a00ad": "Pairing link",
   "c6c1dd8adab73cf5": "Link created at {time}",
   "94acd731773b99c7": "Pairing link scopes",
+  "e06531373099f788": "It may have been used already. This connection can't tell.",
   "e5b2f1800e17c1d2": "Show link",
   "ac3fe9550e084679": "Hosted app pairing link",
   "edc2fb72b24c6b09": "Clipboard copy is unavailable here. Open or manually copy this hosted app link on the device you want to connect.",

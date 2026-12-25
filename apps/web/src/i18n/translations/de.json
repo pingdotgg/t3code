@@ -8441,6 +8441,7 @@
   "d917c9de1e1a00ad": "Kopplungslink",
   "c6c1dd8adab73cf5": "Link erstellt um {time}",
   "94acd731773b99c7": "Berechtigungen des Kopplungslinks",
+  "e06531373099f788": "Vielleicht wurde er schon verwendet. Diese Verbindung kann das nicht erkennen.",
   "e5b2f1800e17c1d2": "Link anzeigen",
   "ac3fe9550e084679": "Kopplungslink der gehosteten App",
   "edc2fb72b24c6b09": "Kopieren in die Zwischenablage ist hier nicht verfügbar. Öffne diesen Link zur gehosteten App auf dem Gerät, das du verbinden möchtest, oder kopiere ihn manuell.",

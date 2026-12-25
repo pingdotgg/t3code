@@ -1162,6 +1162,9 @@ function ConnectionsSettingsContent({
       defaultEndpointKey={defaultDesktopAdvertisedEndpointKey}
       isLoading={isLoadingDesktopAccessManagement}
       pairingLinks={pairingLinks}
+      mayBeUsed={
+        accessEnvironment?.connection.phase !== "connected" || authAccessChanges.error !== null
+      }
       createdPairingCredentials={createdPairingCredentials}
       sharedPairingLinkId={newestPairingLinkId}
       clientSessions={clientSessions}

@@ -138,7 +138,11 @@ describe("PairingClientsList", () => {
     expiresAt: "2999-01-01T00:00:00.000Z",
   };
 
-  const list = (options: { endpointUrl: string | null; shareOpen: boolean }) => (
+  const list = (options: {
+    endpointUrl: string | null;
+    shareOpen: boolean;
+    mayBeUsed?: boolean;
+  }) => (
     <PairingClientsList
       environmentId={localId}
       servedByEnvironment={false}
@@ -147,6 +151,7 @@ describe("PairingClientsList", () => {
       defaultEndpointKey={null}
       isLoading={false}
       pairingLinks={[pairingLink]}
+      mayBeUsed={options.mayBeUsed ?? false}
       createdPairingCredentials={new Map([[pairingLink.id, "PAIRCODE"]])}
       sharedPairingLinkId={options.shareOpen ? pairingLink.id : null}
       clientSessions={[]}
@@ -157,8 +162,11 @@ describe("PairingClientsList", () => {
       canRevoke
     />
   );
-  const renderList = (options: { endpointUrl: string | null; shareOpen: boolean }) =>
-    render(list(options));
+  const renderList = (options: {
+    endpointUrl: string | null;
+    shareOpen: boolean;
+    mayBeUsed?: boolean;
+  }) => render(list(options));
 
   it("confirms a copied pairing code on the button", async () => {
     using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
@@ -168,6 +176,16 @@ describe("PairingClientsList", () => {
 
     await expect.element(screen.getByRole("button", { name: "Copied" })).toBeVisible();
     expect(write).toHaveBeenCalledWith("PAIRCODE");
+  });
+
+  it("says when it can't tell whether the link was used", async () => {
+    await using screen = await renderList({ endpointUrl: null, shareOpen: false });
+    const warning = screen.getByText("It may have been used already. This connection can't tell.");
+    await expect.element(warning).not.toBeInTheDocument();
+
+    await screen.rerender(list({ endpointUrl: null, shareOpen: false, mayBeUsed: true }));
+
+    await expect.element(warning).toBeVisible();
   });
 
   it("confirms only the button whose value was copied", async () => {
