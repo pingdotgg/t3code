@@ -2349,6 +2349,14 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || !gitAtLeast(
       const linked = path.join(yield* makeTmpDir(), "linked\ncheckout");
       yield* git(cwd, ["worktree", "add", "--detach", linked]);
       assert.deepEqual(yield* driver.listWorktreePaths(cwd), [cwd, linked]);
+      assert.strictEqual(yield* driver.findWorktreePath(cwd, linked), linked);
+      const fileSystem = yield* FileSystem.FileSystem;
+      const outside = yield* makeTmpDir();
+      const alias = path.join(outside, "alias");
+      yield* fileSystem.symlink(linked, alias);
+      assert.strictEqual(yield* driver.findWorktreePath(cwd, alias), linked);
+      assert.isNull(yield* driver.findWorktreePath(cwd, outside));
+      assert.isNull(yield* driver.findWorktreePath(cwd, path.join(outside, "missing")));
     }).pipe(Effect.provide(layerTest), Effect.scoped),
 );
 

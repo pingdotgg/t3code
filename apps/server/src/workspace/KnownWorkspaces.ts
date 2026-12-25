@@ -108,24 +108,14 @@ export const make = Effect.gen(function* () {
         NodeSqliteClient.readOnly,
         Effect.orElseSucceed(() => []),
       );
-      const projectWorktrees = new Map<string, ReadonlyArray<string>>();
-      const isProjectWorktree = Effect.fnUntraced(function* (
-        projectId: string,
-        realWorktreePath: string,
-      ) {
+      const isProjectWorktree = (projectId: string, worktreePath: string) => {
         const project = projects.find((candidate) => candidate.id === projectId);
-        if (project === undefined) return false;
-        let listed = projectWorktrees.get(projectId);
-        if (listed === undefined) {
-          listed = yield* git.listWorktreePaths(project.workspaceRoot).pipe(
-            Effect.flatMap((paths) => Effect.forEach(paths, (root) => resolveRoot(root, false))),
-            Effect.map((paths) => paths.filter((listedPath) => listedPath !== null)),
-            Effect.orElseSucceed((): ReadonlyArray<string> => []),
-          );
-          projectWorktrees.set(projectId, listed);
-        }
-        return listed.includes(realWorktreePath);
-      });
+        if (project === undefined) return Effect.succeed(false);
+        return git.findWorktreePath(project.workspaceRoot, worktreePath).pipe(
+          Effect.map((registered) => registered !== null),
+          Effect.orElseSucceed(() => false),
+        );
+      };
       for (const { worktreePath, projectId } of threads) {
         // Relative paths use server cwd; managed paths still need resolution to reject symlinks elsewhere.
         if (!path.isAbsolute(worktreePath)) continue;
@@ -135,7 +125,7 @@ export const make = Effect.gen(function* () {
         if (managedDirectories.some((directory) => isWithinRoot(path, lexical, directory))) {
           return true;
         }
-        if (yield* isProjectWorktree(projectId, real)) return true;
+        if (yield* isProjectWorktree(projectId, lexical)) return true;
       }
       return false;
     },
