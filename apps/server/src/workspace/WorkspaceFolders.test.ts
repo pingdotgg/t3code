@@ -113,10 +113,13 @@ it("keeps a tracked Windows repository once even when discovery uses different c
     name: `repo${i}`,
     discovered: true,
   }));
-  assert.deepEqual(WorkspaceFolders.mergeProjectFolders([...others, found], [tracked]), [
-    ...others.slice(0, -1),
-    tracked,
-  ]);
+  assert.deepEqual(
+    WorkspaceFolders.mergeProjectFolders(
+      [...others, found],
+      [tracked, { ...found, discovered: false }],
+    ),
+    [...others.slice(0, -1), tracked],
+  );
 });
 
 it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
