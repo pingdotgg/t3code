@@ -54,52 +54,63 @@ describe("withDecodedBom", () => {
 });
 
 describe("addProjectToMachine", () => {
-  it("waits for the new clone when the start reply beats the list for a reused project", async () => {
-    const reusedId = ProjectId.make("project-reused");
-    startReply.projectId = reusedId;
-    const snapshot = (
-      phase: ProjectCloneSnapshot["phase"],
-      startedAt: string,
-      sequence: number,
-    ): ProjectCloneSnapshot => ({
-      projectId: reusedId,
-      remoteUrl: "https://github.com/acme/repo.git",
-      destinationPath: "/work/repo",
-      repository: null,
-      phase,
-      stage: "connecting",
-      percent: null,
-      detail: null,
-      error: phase === "failed" ? "Authentication failed" : null,
-      startedAt,
-      endedAt: null,
-      sequence,
-    });
-    writeFile.mockClear();
-    const atom = clonesAtom.current!;
-    appAtomRegistry.set(atom, [snapshot("done", "2026-12-09T10:00:00.000Z", 7)]);
-    const handled = new Promise<void>((resolve) => {
-      startHandled.resolve = resolve;
-    });
+  it.each([
+    [false, { contents: "KEY=1\n" }],
+    [true, { contents: "KEY=1\n", encoding: "base64" }],
+  ])(
+    "waits for the new clone when the start reply beats the list for a reused project (base64: %s)",
+    async (base64, written) => {
+      const reusedId = ProjectId.make("project-reused");
+      startReply.projectId = reusedId;
+      const snapshot = (
+        phase: ProjectCloneSnapshot["phase"],
+        startedAt: string,
+        sequence: number,
+      ): ProjectCloneSnapshot => ({
+        projectId: reusedId,
+        remoteUrl: "https://github.com/acme/repo.git",
+        destinationPath: "/work/repo",
+        repository: null,
+        phase,
+        stage: "connecting",
+        percent: null,
+        detail: null,
+        error: phase === "failed" ? "Authentication failed" : null,
+        startedAt,
+        endedAt: null,
+        sequence,
+      });
+      writeFile.mockClear();
+      const atom = clonesAtom.current!;
+      appAtomRegistry.set(atom, [snapshot("done", "2026-12-09T10:00:00.000Z", 7)]);
+      const handled = new Promise<void>((resolve) => {
+        startHandled.resolve = resolve;
+      });
 
-    const added = await addProjectToMachine({
-      source: { environmentId: EnvironmentId.make("source"), cwd: "/src/repo" },
-      subdirectory: "",
-      target: { environmentId: EnvironmentId.make("target"), label: "Target" },
-      projectId: ProjectId.make("project-requested"),
-      title: "repo",
-      remoteUrl: "https://github.com/acme/repo.git",
-      destinationPath: "/work/repo",
-      files: [".env"],
-    });
-    expect(added).toBe(reusedId);
-    await handled;
-    // The stale earlier clone is ignored until the new clone finishes.
-    expect(writeFile).not.toHaveBeenCalled();
-    appAtomRegistry.set(atom, [snapshot("running", "2026-12-09T10:05:00.000Z", 8)]);
-    expect(writeFile).not.toHaveBeenCalled();
-    appAtomRegistry.set(atom, [snapshot("done", "2026-12-09T10:05:00.000Z", 9)]);
+      const added = await addProjectToMachine({
+        source: { environmentId: EnvironmentId.make("source"), cwd: "/src/repo" },
+        subdirectory: "",
+        target: { environmentId: EnvironmentId.make("target"), label: "Target" },
+        projectId: ProjectId.make("project-requested"),
+        title: "repo",
+        remoteUrl: "https://github.com/acme/repo.git",
+        destinationPath: "/work/repo",
+        files: [".env"],
+        base64,
+      });
+      expect(added).toBe(reusedId);
+      await handled;
+      // The stale earlier clone is ignored until the new clone finishes.
+      expect(writeFile).not.toHaveBeenCalled();
+      appAtomRegistry.set(atom, [snapshot("running", "2026-12-09T10:05:00.000Z", 8)]);
+      expect(writeFile).not.toHaveBeenCalled();
+      appAtomRegistry.set(atom, [snapshot("done", "2026-12-09T10:05:00.000Z", 9)]);
 
-    await vi.waitFor(() => expect(writeFile).toHaveBeenCalledOnce());
-  });
+      await vi.waitFor(() => expect(writeFile).toHaveBeenCalledOnce());
+      expect(writeFile).toHaveBeenCalledWith({
+        environmentId: "target",
+        input: { cwd: "/work/repo", relativePath: ".env", ...written },
+      });
+    },
+  );
 });
