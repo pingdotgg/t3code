@@ -245,8 +245,10 @@ function PreviewTogglePills<Value extends string | boolean>(props: {
   readonly value: Value;
   readonly onChange: (value: Value) => void;
 }) {
+  const m = useMessages();
   const theme = useTheme();
   const styles = previewStyles(theme);
+  const selectedWord = m(msg("Selected"));
   return (
     <View layout={PREVIEW_PILL_ROW_LAYOUT}>
       {props.options.map((option) => {
@@ -255,6 +257,7 @@ function PreviewTogglePills<Value extends string | boolean>(props: {
           <Pressable
             key={String(option.value)}
             onPress={() => props.onChange(option.value)}
+            accessibilityTitle={active ? `${option.label}, ${selectedWord}` : option.label}
             layout={PREVIEW_PILL_LAYOUT}
             style={active ? styles.pillActive : styles.pillInactive}
           >
@@ -593,11 +596,16 @@ export function ThreadRowsScreen() {
                 <Pressable
                   key="folder-header"
                   onPress={() => setFolderCollapsed((collapsed) => !collapsed)}
+                  accessibilityTitle={
+                    folderCollapsed
+                      ? m(msg`Open ${{ title: folderProject.title }}`)
+                      : m(msg`Close ${{ title: folderProject.title }}`)
+                  }
                   layout={{
                     flexDirection: "row",
                     alignItems: "center",
                     gap: 8,
-                    minHeight: 42,
+                    minHeight: Platform.OS === "android" ? 48 : 44,
                     paddingLeft: 18,
                     paddingRight: 16,
                     paddingTop: 4,

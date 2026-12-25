@@ -6,6 +6,7 @@ import {
   canPinHomeProjectScope,
   resolveProjectFolderNewThreadProject,
   toProjectFolderGroups,
+  toggleHomeProjectScopePin,
   type HomeProjectScope,
 } from "@t3tools/client-runtime/state/home-project-scopes";
 import {
@@ -494,7 +495,6 @@ export function useThreadListProjectFolders(input: {
 }
 
 const EMPTY_FOLDER_KEYS: ReadonlyArray<string> = [];
-const inFlightFolderPinKeys = new Set<string>();
 
 export function useThreadListProjectFolderActions(input: {
   readonly enabled: boolean;
@@ -552,45 +552,33 @@ export function useThreadListProjectFolderActions(input: {
         rowPermissionsByEnvironmentId.get(environmentId)?.canOperateThread === true,
     });
   const togglePinProject = (scope: HomeProjectScope) => {
-    if (inFlightFolderPinKeys.has(scope.key)) return;
     const pinned = !scope.pinned;
     const failureTitle = pinned ? gt`Could not pin project` : gt`Could not unpin project`;
-    if (
-      scope.projects.some(
-        (member) =>
-          !projectPinningEnvironmentIds.has(member.environmentId) ||
-          !readEnvironmentScope(member.environmentId, AuthOrchestrationOperateScope),
-      )
-    ) {
-      alert(failureTitle, gt`This connection can no longer change it.`);
-      return;
-    }
-    inFlightFolderPinKeys.add(scope.key);
-    void (async () => {
-      for (const member of scope.projects) {
-        if (!readEnvironmentScope(member.environmentId, AuthOrchestrationOperateScope)) {
-          alert(failureTitle, gt`This connection can no longer change it.`);
-          break;
-        }
+    void toggleHomeProjectScopePin({
+      scope,
+      canPinEnvironment: (environmentId) =>
+        projectPinningEnvironmentIds.has(environmentId) &&
+        readEnvironmentScope(environmentId, AuthOrchestrationOperateScope),
+      updateProject: async ({ environmentId, projectId, pinned: nextPinned }) => {
         const result = await updateProject({
-          environmentId: member.environmentId,
-          input: { projectId: member.id, pinned },
+          environmentId,
+          input: { projectId, pinned: nextPinned },
         });
-        if (result._tag === "Failure") {
-          if (!isAtomCommandInterrupted(result)) {
-            const error = squashAtomCommandFailure(result);
-            alert(
-              failureTitle,
-              error instanceof Error
-                ? (errorDisplayMessage(error, messages) ?? error.message)
-                : gt`An error occurred.`,
-            );
-          }
-          break;
-        }
+        if (result._tag === "Success") return { _tag: "updated" };
+        if (isAtomCommandInterrupted(result)) return { _tag: "interrupted" };
+        return { _tag: "failed", error: squashAtomCommandFailure(result) };
+      },
+    }).then((outcome) => {
+      if (outcome._tag === "permission-lost") {
+        alert(failureTitle, gt`This connection can no longer change it.`);
+      } else if (outcome._tag === "failed") {
+        alert(
+          failureTitle,
+          outcome.error instanceof Error
+            ? (errorDisplayMessage(outcome.error, messages) ?? outcome.error.message)
+            : gt`An error occurred.`,
+        );
       }
-    })().finally(() => {
-      inFlightFolderPinKeys.delete(scope.key);
     });
   };
   return {

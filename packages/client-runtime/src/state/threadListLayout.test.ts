@@ -10,6 +10,7 @@ import {
   canFilterHomeProjectScope,
   canPinHomeProjectScope,
   setAllProjectFoldersCollapsed,
+  toggleHomeProjectScopePin,
   type HomeProjectScope,
 } from "./homeProjectScopes.ts";
 import { threadGroupEditTargets } from "./threadGroups.ts";
@@ -612,5 +613,76 @@ describe("project folders multiline and bulk collapse", () => {
     expect(canFilterHomeProjectScope({ archived: true }, false)).toBe(false);
     expect(canFilterHomeProjectScope({ archived: true }, true)).toBe(true);
     expect(canFilterHomeProjectScope({ archived: false }, false)).toBe(true);
+  });
+
+  it("toggles project folder pins sequentially with in-flight deduplication and permission checks", async () => {
+    const env1 = EnvironmentId.make("environment-1");
+    const env2 = EnvironmentId.make("environment-2");
+    const projectA = {
+      environmentId: env1,
+      id: active!.projectId,
+    } as unknown as HomeProjectScope["representative"];
+    const projectB = {
+      environmentId: env2,
+      id: working!.projectId,
+    } as unknown as HomeProjectScope["representative"];
+    const scope = {
+      key: "pin-scope-1",
+      pinned: false,
+      projects: [projectA, projectB],
+    };
+
+    const skippedCalls: Array<string> = [];
+    expect(
+      await toggleHomeProjectScopePin({
+        scope,
+        canPinEnvironment: (id) => id === env1,
+        updateProject: async ({ environmentId }) => {
+          skippedCalls.push(environmentId);
+          return { _tag: "updated" };
+        },
+      }),
+    ).toEqual({ _tag: "permission-lost" });
+    expect(skippedCalls).toEqual([]);
+
+    const stoppedCalls: Array<string> = [];
+    expect(
+      await toggleHomeProjectScopePin({
+        scope,
+        canPinEnvironment: () => true,
+        updateProject: async ({ environmentId }) => {
+          stoppedCalls.push(environmentId);
+          return { _tag: "failed", error: new Error("boom") };
+        },
+      }),
+    ).toMatchObject({ _tag: "failed" });
+    expect(stoppedCalls).toEqual([env1]);
+
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const concurrentCalls: Array<string> = [];
+    const first = toggleHomeProjectScopePin({
+      scope,
+      canPinEnvironment: () => true,
+      updateProject: async ({ environmentId }) => {
+        concurrentCalls.push(environmentId);
+        if (environmentId === env1) await firstGate;
+        return { _tag: "updated" };
+      },
+    });
+    const duplicate = await toggleHomeProjectScopePin({
+      scope,
+      canPinEnvironment: () => true,
+      updateProject: async ({ environmentId }) => {
+        concurrentCalls.push(`dup:${environmentId}`);
+        return { _tag: "updated" };
+      },
+    });
+    expect(duplicate).toEqual({ _tag: "skipped" });
+    releaseFirst();
+    expect(await first).toEqual({ _tag: "updated" });
+    expect(concurrentCalls).toEqual([env1, env2]);
   });
 });

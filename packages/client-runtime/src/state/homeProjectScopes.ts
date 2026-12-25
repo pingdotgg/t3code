@@ -328,3 +328,54 @@ export function canFilterHomeProjectScope(
 ): boolean {
   return filteredToProject || !scope.archived;
 }
+
+export type HomeProjectScopePinOutcome =
+  | { readonly _tag: "skipped" }
+  | { readonly _tag: "updated" }
+  | { readonly _tag: "interrupted" }
+  | { readonly _tag: "permission-lost" }
+  | { readonly _tag: "failed"; readonly error: unknown };
+
+const inFlightHomeProjectScopePins = new Set<string>();
+
+/**
+ * Toggle pin state across every checkout in a project folder scope sequentially, guarding against
+ * duplicate concurrent taps and rechecking live eligibility before each checkout updates.
+ */
+export async function toggleHomeProjectScopePin(input: {
+  readonly scope: Pick<HomeProjectScope, "key" | "pinned" | "projects">;
+  readonly canPinEnvironment: (environmentId: EnvironmentId) => boolean;
+  readonly updateProject: (params: {
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+    readonly pinned: boolean;
+  }) => Promise<
+    | { readonly _tag: "updated" }
+    | { readonly _tag: "interrupted" }
+    | { readonly _tag: "failed"; readonly error: unknown }
+  >;
+}): Promise<HomeProjectScopePinOutcome> {
+  const { scope, canPinEnvironment, updateProject } = input;
+  if (inFlightHomeProjectScopePins.has(scope.key)) return { _tag: "skipped" };
+  const pinned = !scope.pinned;
+  if (!scope.projects.every((member) => canPinEnvironment(member.environmentId))) {
+    return { _tag: "permission-lost" };
+  }
+  inFlightHomeProjectScopePins.add(scope.key);
+  try {
+    for (const member of scope.projects) {
+      if (!canPinEnvironment(member.environmentId)) {
+        return { _tag: "permission-lost" };
+      }
+      const outcome = await updateProject({
+        environmentId: member.environmentId,
+        projectId: member.id,
+        pinned,
+      });
+      if (outcome._tag !== "updated") return outcome;
+    }
+    return { _tag: "updated" };
+  } finally {
+    inFlightHomeProjectScopePins.delete(scope.key);
+  }
+}

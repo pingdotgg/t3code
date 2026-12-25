@@ -72,6 +72,7 @@ import {
   setAllProjectFoldersCollapsed,
   sortHomeProjectScopes,
   toProjectFolderGroups,
+  toggleHomeProjectScopePin,
   type HomeProjectScope,
 } from "@t3tools/client-runtime/state/home-project-scopes";
 import {
@@ -499,7 +500,6 @@ const NO_PROJECT_FOLDERS: {
   projectFolders: null,
   folderScopeByKey: new Map(),
 };
-const pinningProjectScopes = new Set<string>();
 const labelCollator = new Intl.Collator();
 
 /**
@@ -1393,45 +1393,35 @@ function ChatsContent() {
     void savePreferences({ threadListCollapsedProjectFolders: next });
   }, []);
   const toggleProjectPin = useCallback(async (scope: HomeProjectScope) => {
-    if (pinningProjectScopes.has(scope.key)) return;
-    pinningProjectScopes.add(scope.key);
-    try {
-      const pinned = !scope.pinned;
-      const failureTitle = pinned
-        ? mNow(msg("Could not pin project"))
-        : mNow(msg("Could not unpin project"));
-      const canPinMember = (environmentId: EnvironmentId) =>
+    const pinned = !scope.pinned;
+    const failureTitle = pinned
+      ? mNow(msg("Could not pin project"))
+      : mNow(msg("Could not unpin project"));
+    const outcome = await toggleHomeProjectScopePin({
+      scope,
+      canPinEnvironment: (environmentId) =>
         appAtomRegistry
           .get(threadListEnvironmentsAtom)
           .projectPinningEnvironmentIds.has(environmentId) &&
-        readEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-      if (!scope.projects.every((member) => canPinMember(member.environmentId))) {
-        alert(failureTitle, mNow(msg("This connection can no longer change it.")));
-        return;
-      }
-      for (const member of scope.projects) {
-        if (!canPinMember(member.environmentId)) {
-          alert(failureTitle, mNow(msg("This connection can no longer change it.")));
-          return;
-        }
+        readEnvironmentScope(environmentId, AuthOrchestrationOperateScope),
+      updateProject: async ({ environmentId, projectId, pinned: nextPinned }) => {
         const result = await runAtomCommand(appAtomRegistry, projectEnvironment.update, {
-          environmentId: member.environmentId,
-          input: { projectId: member.id, pinned },
+          environmentId,
+          input: { projectId, pinned: nextPinned },
         });
-        if (result._tag !== "Success") {
-          if (!isAtomCommandInterrupted(result)) {
-            const failure = squashAtomCommandFailure(result);
-            const message =
-              failure instanceof Error
-                ? (errorDisplayMessage(failure, mNow) ?? failure.message)
-                : mNow(msg("An error occurred."));
-            alert(failureTitle, message);
-          }
-          return;
-        }
-      }
-    } finally {
-      pinningProjectScopes.delete(scope.key);
+        if (result._tag === "Success") return { _tag: "updated" };
+        if (isAtomCommandInterrupted(result)) return { _tag: "interrupted" };
+        return { _tag: "failed", error: squashAtomCommandFailure(result) };
+      },
+    });
+    if (outcome._tag === "permission-lost") {
+      alert(failureTitle, mNow(msg("This connection can no longer change it.")));
+    } else if (outcome._tag === "failed") {
+      const message =
+        outcome.error instanceof Error
+          ? (errorDisplayMessage(outcome.error, mNow) ?? outcome.error.message)
+          : mNow(msg("An error occurred."));
+      alert(failureTitle, message);
     }
   }, []);
   const toggleThreadGroup = useCallback((heading: ThreadListGroupHeading) => {
