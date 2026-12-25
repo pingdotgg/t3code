@@ -227,6 +227,17 @@ interface DiffSlice {
 
 const NO_SLICES: ReadonlyArray<DiffSlice> = [];
 
+function toDiffSlice(source: PullRequestDiffResult, cursor: string | null): DiffSlice {
+  return {
+    source,
+    cursor,
+    patch: source.patch,
+    truncated: source.truncated,
+    nextCursor: source.nextCursor,
+    omittedFileStats: source.omittedFileStats ?? [],
+  };
+}
+
 function isSameSlice(left: DiffSlice, right: DiffSlice) {
   return (
     left.cursor === right.cursor &&
@@ -646,17 +657,10 @@ function PullRequestCodeTab({
     readonly scopeKey: string;
   } | null>(null);
   const data = diffQuery.data;
-  const page: DiffSlice | null =
-    data === null
-      ? null
-      : {
-          source: data,
-          cursor,
-          patch: data.patch,
-          truncated: data.truncated,
-          nextCursor: data.nextCursor,
-          omittedFileStats: data.omittedFileStats ?? [],
-        };
+  const page = data === null ? null : toDiffSlice(data, cursor);
+  const atomRegistry = useContext(RegistryContext);
+  // Pages past the loaded ones may be cached from before a refresh and must be read again.
+  const [refreshedScopeKey, setRefreshedScopeKey] = useState<string | null>(null);
   if (reread !== null) {
     if (!diffQuery.isPending && diffQuery.error !== null) {
       // Show the pages read so far, so the footer offers a retry for the one that failed.
@@ -666,23 +670,37 @@ function PullRequestCodeTab({
         );
       }
     } else if (!diffQuery.isPending && page !== null) {
-      const pages = [
-        ...reread,
+      const pages = [...reread];
+      let last = page;
+      let done = false;
+      // One update for every settled page: an update per page trips React's re-render limit.
+      while (true) {
+        const read = last;
         // An unchanged page keeps its identity, and with it the parsed diff.
-        loadedSlices.find((slice) => isSameSlice(slice, page)) ?? page,
-      ];
-      const done = page.nextCursor === null || pages.length >= loadedSlices.length;
+        pages.push(loadedSlices.find((slice) => isSameSlice(slice, read)) ?? read);
+        done = read.nextCursor === null || pages.length >= loadedSlices.length;
+        if (done) break;
+        const next = atomRegistry.get(diffPage(read.nextCursor));
+        if (next._tag !== "Success" || next.waiting) break;
+        last = toDiffSlice(next.value, read.nextCursor);
+      }
+      const { source, cursor: lastCursor, nextCursor: unreadCursor } = last;
       const unchanged =
         pages.length === loadedSlices.length &&
         pages.every((slice, index) => slice === loadedSlices[index]);
-      setAppliedPage({ data, cursor, scopeKey });
+      setAppliedPage({ data: source, cursor: lastCursor, scopeKey });
       setSliceState((previous) =>
         // A newer refresh starts its own list.
         previous.reread !== reread
           ? previous
           : done
-            ? { ...previous, slices: unchanged ? previous.slices : pages, reread: null }
-            : { ...previous, cursor: page.nextCursor, reread: pages },
+            ? {
+                ...previous,
+                cursor: lastCursor,
+                slices: unchanged ? previous.slices : pages,
+                reread: null,
+              }
+            : { ...previous, cursor: unreadCursor, reread: pages },
       );
     }
   } else if (
@@ -746,12 +764,12 @@ function PullRequestCodeTab({
   }>({ scope: "", paths: NO_PATHS, shownKeys: new Map() });
   const withheldPaths = withheldLoads.scope === scopeKey ? withheldLoads.paths : NO_PATHS;
   const withheldInput = { ...reference, ...(commit === null ? {} : { commit }) };
-  const atomRegistry = useContext(RegistryContext);
   const withheldFileDiff = (path: string) =>
     pullRequestEnvironment.diff({ environmentId, input: { ...withheldInput, path } });
   const refreshDiff = useEffectEvent(() => {
     // Keeping slices mounted preserves scroll while every one of them is read again.
     setSliceState({ key: scopeKey, cursor: null, slices: loadedSlices, reread: [] });
+    setRefreshedScopeKey(scopeKey);
     for (const pageCursor of new Set([null, cursor, ...loadedSlices.map((slice) => slice.cursor)]))
       atomRegistry.refresh(diffPage(pageCursor));
     for (const path of withheldPaths) atomRegistry.refresh(withheldFileDiff(path));
@@ -1135,6 +1153,7 @@ function PullRequestCodeTab({
     diffQuery.error === null;
   const loadNextSlice = () => {
     if (nextCursor === null) return;
+    if (refreshedScopeKey === scopeKey) atomRegistry.refresh(diffPage(nextCursor));
     setSliceState((previous) => ({ ...previous, cursor: nextCursor }));
   };
   const codeViewScroll = useCodeViewScrollRestore(
