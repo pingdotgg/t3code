@@ -475,6 +475,62 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("does not wake for the late end of tools a steering restart cancelled", () =>
+    Effect.gen(function* () {
+      const promptCancelled = yield* Deferred.make<void>();
+      const reg = yield* openRegistryHarness({
+        settings: { source: "local", commandPath: "/root/.local/bin/agy", commandArgs: ["acp"] },
+        runtime: {
+          initializeResult: AGY_INIT,
+          onCancel: () => Deferred.succeed(promptCancelled, undefined).pipe(Effect.asVoid),
+          onPrompt: Effect.fn("cancelledTools.onPrompt")(function* (_p, _o, ctrl) {
+            yield* emit(
+              ctrl,
+              u.toolCall("sched-1", { title: "schedule", kind: "other", status: "in_progress" }),
+              u.toolCall("sched-2", { title: "schedule", kind: "other", status: "in_progress" }),
+              u.toolCall("sched-3", { title: "sleep", kind: "execute", status: "in_progress" }),
+            );
+            yield* Deferred.await(promptCancelled);
+            // agy ends a cancelled command before its prompt returns, then again after.
+            yield* emit(ctrl, u.tool("sched-3", { status: "failed" }));
+            return { stopReason: "cancelled" as const };
+          }),
+        },
+      });
+
+      const first = yield* reg.thread.startTurn("initial prompt");
+      yield* reg.awaitMarker("tools started");
+      yield* first.interrupt();
+      assert.equal((yield* first.awaitTerminal()).status, "interrupted");
+
+      yield* emit(
+        reg.controller(),
+        u.tool("sched-1", { status: "cancelled" }),
+        u.tool("sched-2", { status: "completed" }),
+        u.tool("sched-3", { status: "failed", rawOutput: { stdout: "cancelled" } }),
+      );
+      yield* reg.awaitMarker("late cancelled updates received");
+      assert.lengthOf(reg.offers, 0, "cancelled tools must not trigger a wake");
+
+      // A new tool reusing the same id still wakes when it completes.
+      yield* emit(
+        reg.controller(),
+        u.toolCall("sched-1", { title: "fresh tool", kind: "other", status: "in_progress" }),
+        u.tool("sched-1", { status: "completed" }),
+      );
+      yield* reg.awaitMarker("reused tool completed");
+      assert.lengthOf(reg.offers, 1);
+
+      yield* emit(reg.controller(), u.chunk("Background work finished."), u.usage(100, 1000));
+      yield* reg.awaitMarker("background reply finished");
+      yield* reg.offers[0]!.dispatchIfCurrent!(Effect.void);
+      const cont = yield* reg.thread.startTurn("initial prompt", reg.continuation);
+      yield* TestClock.adjust("3 seconds");
+      assert.equal((yield* cont.awaitTerminal()).status, "completed");
+      assert.include(reg.harness.assistantText(cont), "Background work finished.");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   describe("the agent's own pickers", () => {
     const modelOpt = (
       id: string,
