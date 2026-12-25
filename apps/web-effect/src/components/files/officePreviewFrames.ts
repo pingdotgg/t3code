@@ -60,6 +60,7 @@ export const DOCUMENT_ATTRIBUTES = [
   "start",
   "reversed",
   "value",
+  "hidden",
   "data-odf-whitespace",
   "data-odf-normal-weight",
   "data-odf-normal-style",
