@@ -5,6 +5,7 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
 import {
   resolveModelSwitchChange,
+  resolveModelSwitchLabel,
   resolvePendingHandoff,
   type HandoffTimelineRun,
 } from "./handoff.ts";
@@ -147,5 +148,27 @@ describe("model switch change", () => {
         providers,
       ),
     ).toEqual({ modelChanged: false, effort: { from: "Default", to: "high" } });
+  });
+
+  it("tells apart same-named models from different sub-providers", () => {
+    const name = "DeepSeek V4.1 Flash 1214";
+    const label = resolveModelSwitchLabel(
+      {
+        from: selection("opencode-go/deepseek-v4.1-flash"),
+        to: selection("opencode/deepseek-v4.1-flash"),
+      },
+      [
+        {
+          instanceId: from,
+          driver: "opencode",
+          models: [
+            { slug: "opencode-go/deepseek-v4.1-flash", name, subProvider: "OpenCode Go" },
+            { slug: "opencode/deepseek-v4.1-flash", name },
+          ],
+        },
+      ] as unknown as ServerProvider[],
+    );
+    const [before, after] = label?.split(" → ") ?? [];
+    expect(before).not.toBe(after);
   });
 });
