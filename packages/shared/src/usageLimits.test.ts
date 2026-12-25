@@ -784,85 +784,58 @@ describe("pools", () => {
     }
   });
 
-  it("weights pooled Codex quota and resets by each account's plan capacity", () => {
-    const [pool] = collectLimitPools(
-      collectLimitAccounts(
-        new Map([
-          [
-            EnvironmentId.make("env-a"),
-            {
-              ...laptop,
-              serverConfig: {
-                providers: [],
-                usageLimitSources: [
-                  {
-                    ...source,
-                    accounts: [
-                      ["pro", "ChatGPT Pro 200 Subscription", 100],
-                      ["plus", "ChatGPT Plus Subscription", 0],
-                    ].map(([id, plan, usedPercent]) => ({
-                      id: String(id),
-                      email: `${id}@example.com`,
-                      driver: ProviderDriverKind.make("codex"),
-                      plan: String(plan),
-                      usageLimits: {
-                        checkedAt,
-                        windows: [{ ...weekly, id: "secondary", usedPercent: Number(usedPercent) }],
-                      },
-                    })),
-                  },
-                ],
-              },
-            },
-          ],
-        ]),
-      ),
-      now,
-    );
-    const [pooledWeekly] = pool?.windows ?? [];
-    // Pro 20x holds 20 of the pool's 21 capacity parts.
-    expect(pooledWeekly?.remainingPercent).toBe(5);
-    expect(
-      pooledWeekly?.resets.map(({ member, restoresPercent }) => [
-        member.account.email,
-        restoresPercent,
-      ]),
-    ).toContainEqual(["pro@example.com", 95]);
-  });
-
-  it("weights pooled Claude session quota and resets by each account's plan capacity", () => {
-    const subscription = (id: string, label: string, usedPercent: number) =>
-      provider({
-        driver: claude,
-        instanceId: ProviderInstanceId.make(id),
-        auth: { status: "authenticated", label },
-        usageLimits: { checkedAt, windows: [{ ...window, usedPercent }] },
-      });
-    const providers = [
-      subscription("ultra", "Claude Ultra Subscription", 100),
-      subscription("max", "Claude Max Subscription", 100),
-      subscription("pro", "Claude Pro Subscription", 0),
-    ];
-    const [pool] = collectLimitPools(
-      collectLimitAccounts(
-        new Map([[EnvironmentId.make("env-a"), { ...laptop, serverConfig: { providers } }]]),
-      ),
-      now,
-    );
-    const [pooledSession] = pool?.windows ?? [];
-    // Ultra (20x) + Max (5x) spent out of 26 total parts leaves 1/26 (~4%) remaining.
-    expect(pooledSession?.remainingPercent).toBe(4);
-    expect(
-      pooledSession?.resets.map(({ member, restoresPercent }) => [
-        member.account.plan,
-        restoresPercent,
-      ]),
-    ).toEqual([
-      ["Claude Max Subscription", 19],
-      ["Claude Pro Subscription", 0],
-      ["Claude Ultra Subscription", 77],
-    ]);
-  });
+  it.each([
+    {
+      driver: ProviderDriverKind.make("codex"),
+      limit: { ...weekly, id: "secondary" },
+      accounts: [
+        ["ChatGPT Pro 200 Subscription", 100],
+        ["ChatGPT Plus Subscription", 0],
+      ],
+      remaining: 5,
+      restores: { "ChatGPT Pro 200 Subscription": 95, "ChatGPT Plus Subscription": 0 },
+    },
+    {
+      driver: claude,
+      limit: window,
+      accounts: [
+        ["Claude Ultra Subscription", 100],
+        ["Claude Max Subscription", 100],
+        ["Claude Pro Subscription", 0],
+      ],
+      remaining: 4,
+      restores: {
+        "Claude Ultra Subscription": 77,
+        "Claude Max Subscription": 19,
+        "Claude Pro Subscription": 0,
+      },
+    },
+  ] as const)(
+    "weights pooled $driver quota and resets by each account's plan capacity",
+    ({ driver, limit, accounts, remaining, restores }) => {
+      const providers = accounts.map(([label, usedPercent]) =>
+        provider({
+          driver,
+          instanceId: ProviderInstanceId.make(label.toLowerCase().replaceAll(" ", "-")),
+          auth: { status: "authenticated", label },
+          usageLimits: { checkedAt, windows: [{ ...limit, usedPercent }] },
+        }),
+      );
+      const [pool] = collectLimitPools(
+        collectLimitAccounts(
+          new Map([[EnvironmentId.make("env-a"), { ...laptop, serverConfig: { providers } }]]),
+        ),
+        now,
+      );
+      const pooled = pool?.windows[0];
+      expect(pooled?.remainingPercent).toBe(remaining);
+      expect(
+        Object.fromEntries(
+          pooled?.resets.map((reset) => [reset.member.account.plan, reset.restoresPercent]) ?? [],
+        ),
+      ).toEqual(restores);
+    },
+  );
 
   it("pools windows by id across accounts and orders resets by when they land", () => {
     const input = new Map([
