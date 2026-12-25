@@ -106,6 +106,7 @@ import {
   UserFilledIcon,
 } from "../Icons";
 import {
+  hasUnseenCompletion,
   resolveThreadListRowStatus,
   shouldRecedeThreadListRow,
   showsDoneStatus,
@@ -818,8 +819,9 @@ export function resolveSidebarThreadStatus(
   wokeAt: string | null,
   gt: ReturnType<typeof useGT>,
 ) {
-  const isUnread = showsDoneStatus({ ...thread, lastVisitedAt });
-  const status = resolveThreadListRowStatus({ ...thread, lastVisitedAt });
+  const visited = { ...thread, lastVisitedAt };
+  const isUnread = hasUnseenCompletion(visited);
+  const status = resolveThreadListRowStatus(visited);
   const wokeAtDate = wokeAt === null ? null : parseTimestampDate(wokeAt);
   const lastVisitedDate = lastVisitedAt === undefined ? null : parseTimestampDate(lastVisitedAt);
   const isWoke =
@@ -842,7 +844,7 @@ export function resolveSidebarThreadStatus(
           status,
           goal: thread.goal?.status === "active",
           woke: isWoke,
-          unread: isUnread,
+          unread: showsDoneStatus(visited),
         });
   return { status, topStatus, isWoke, isUnread };
 }
