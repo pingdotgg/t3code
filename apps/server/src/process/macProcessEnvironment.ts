@@ -9,6 +9,8 @@ const CTL_KERN = 1;
 const KERN_PROCARGS2 = 49;
 /** macOS `ARG_MAX`, the most a process's arguments and environment can take. */
 const ARG_MAX_BYTES = 1024 * 1024;
+/** sys/param.h `2 * MAXCOMLEN`, the longest name `proc_name` returns. */
+const PROCESS_NAME_MAX_BYTES = 32;
 
 // A single-executable server resolves packages on disk only through `require`.
 const requireForFfi = NodeModule.createRequire(import.meta.url);
@@ -76,4 +78,37 @@ export const readMacProcessArguments = Effect.fn("process.readMacProcessArgument
     }
   });
   return processes;
+});
+
+/**
+ * Each process's name as `lsof` reports it, which neither `process.title` nor a long path
+ * changes. Processes that cannot be read, such as another user's, are left out.
+ */
+export const readMacProcessNames = Effect.fn("process.readMacProcessNames")(function* (
+  pids: ReadonlyArray<number>,
+) {
+  const names = new Map<number, string>();
+  if (pids.length === 0) return names;
+  const binding = yield* NativeBinding;
+  if (binding === null) return names;
+  yield* Effect.sync(() => {
+    try {
+      const { DataType, load } = binding;
+      const output = Buffer.alloc(PROCESS_NAME_MAX_BYTES);
+      for (const pid of pids) {
+        const length = load({
+          library: LIB_SYSTEM,
+          funcName: "proc_name",
+          retType: DataType.I32,
+          paramsType: [DataType.I32, DataType.U8Array, DataType.U32],
+          paramsValue: [pid, output, output.byteLength],
+        });
+        const name = length > 0 ? output.toString("utf8", 0, length).trim() : "";
+        if (name.length > 0) names.set(pid, name);
+      }
+    } catch {
+      // Processes read before the failure are kept.
+    }
+  });
+  return names;
 });

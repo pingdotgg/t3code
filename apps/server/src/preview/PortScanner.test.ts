@@ -59,8 +59,35 @@ const processProbeFailure: ProcessRunner.ProcessRunner["Service"]["run"] = (inpu
     }),
   );
 
-const isLsofProbe = (input: ProcessRunner.ProcessRunInput): boolean =>
-  input.command === "/bin/sh" && input.args[2] === "lsof";
+const isMacNetstat = (input: ProcessRunner.ProcessRunInput): boolean =>
+  input.command === "/usr/sbin/netstat";
+
+/** The scan's listener query: `lsof` on Linux without /proc, `netstat` on macOS. */
+const isListenerProbe = (input: ProcessRunner.ProcessRunInput): boolean =>
+  (input.command === "/bin/sh" && input.args[2] === "lsof") || isMacNetstat(input);
+
+const MAC_NETSTAT_HEADER =
+  "Active Internet connections (including servers)\n" +
+  "Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)          rxbytes      txbytes  rhiwat  shiwat          process:pid    state  options           gencnt    flags   flags1 usecnt rtncnt fltrs\n";
+
+const macNetstatRow = (local: string, owner: string, state = "LISTEN", byteCounters = "0  0  ") =>
+  `${local.includes(":") ? "tcp6" : "tcp4"}       0      0  ${local}  *.*                    ${state}  ${byteCounters}131072  131072 ${owner}  00100 00000106 000000000000ec81 00000001 00000800      1      0 000000\n`;
+
+/** What the probe prints for listeners written as `lsof -F pcn` output. */
+const listenerProbeOutput = (input: ProcessRunner.ProcessRunInput, lsof: string): string => {
+  if (!isMacNetstat(input)) return lsof;
+  let owner = "";
+  let rows = "";
+  for (const line of lsof.split("\n")) {
+    if (line.startsWith("p")) owner = `:${line.slice(1)}`;
+    else if (line.startsWith("c")) owner = `${line.slice(1)}${owner}`;
+    else if (line.startsWith("n")) {
+      const [, host, port] = /^n\[?(.*?)\]?:(\d+)$/.exec(line)!;
+      rows += macNetstatRow(`${host}.${port}`, owner);
+    }
+  }
+  return MAC_NETSTAT_HEADER + rows;
+};
 
 const lsofNotInstalled = Effect.succeed<ProcessRunner.ProcessRunOutput>({
   stdout: "",
@@ -516,7 +543,6 @@ effectIt.effect.each([
   { mode: "ipv6-denied", fallback: true },
   { mode: "ipv6-absent", fallback: false },
   { mode: "empty", fallback: false },
-  { mode: "darwin", fallback: true },
 ] as const)("uses lsof only if Linux /proc is unusable: $mode", ({ mode, fallback }) => {
   let lsofSpawns = 0;
   let procWalks = 0;
@@ -575,7 +601,7 @@ effectIt.effect.each([
             return Effect.succeed(processOutput(`p1234\ncnode\nn*:${LSOF_TEST_PORT}\n`));
           },
         }),
-        Layer.succeed(HostProcess.Platform, mode === "darwin" ? "darwin" : "linux"),
+        Layer.succeed(HostProcess.Platform, "linux"),
         FetchHttpClient.layer,
       ),
     ),
@@ -594,6 +620,82 @@ effectIt.effect.each([
     expect(lsofSpawns).toBe(fallback ? 1 : 0);
   }).pipe(Effect.provide(layer));
 });
+
+// https://github.com/pingdotgg/t3code/issues/56309
+effectIt.effect.each([
+  {
+    column: "process:pid",
+    header: MAC_NETSTAT_HEADER,
+    row: (local: string, name: string, pid: number, state?: string) =>
+      macNetstatRow(local, `${name}:${pid}`, state),
+  },
+  {
+    // Older releases: no byte counters, and a pid without a name.
+    column: "pid",
+    header:
+      "Active Internet connections (including servers)\n" +
+      "Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)      rhiwat  shiwat    pid   epid state  options           gencnt    flags   flags1 usecnt rtncnt fltrs\n",
+    row: (local: string, _name: string, pid: number, state?: string) =>
+      macNetstatRow(local, `${pid}      0`, state, ""),
+  },
+])(
+  "lists macOS servers from netstat's $column column, named natively, and never runs lsof",
+  (netstat) => {
+    const commands: string[] = [];
+    let netstatFails = false;
+    const layer = layerScanner.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          layerNoProc,
+          Layer.succeed(ProcessRunner.ProcessRunner, {
+            run: (input) => {
+              commands.push(input.args.find((argument) => argument === "lsof") ?? input.command);
+              if (!isMacNetstat(input) || netstatFails) return processProbeFailure(input);
+              return Effect.succeed(
+                processOutput(
+                  netstat.header +
+                    // Another machine's address, a connection, and another process on an owned port.
+                    netstat.row("192.168.1.20.43140", "node", 1234) +
+                    netstat.row("127.0.0.1.43141", "node", 1234, "ESTABLISHED") +
+                    netstat.row("127.0.0.1.43142", "a very long serv", 1234) +
+                    netstat.row("::1.43143", "node", 1234) +
+                    netstat.row("*.43144", "node", 1234) +
+                    netstat.row("::1.43144", "postgres", 5000),
+                ),
+              );
+            },
+          }),
+          Layer.succeed(HostProcess.Platform, "darwin"),
+          FetchHttpClient.layer,
+        ),
+      ),
+    );
+
+    return Effect.gen(function* () {
+      const scanner = yield* ownedScanner();
+      const owned = { threadId: "scanner-thread", terminalId: "scanner-terminal" };
+      expect(yield* scanner.scan()).toMatchObject([
+        { port: 43142, pid: 1234, processName: "a very long server name here, l", terminal: owned },
+        { port: 43143, pid: 1234, processName: "a very long server name here, l", terminal: owned },
+      ]);
+      netstatFails = true;
+      expect(yield* scanner.scan()).toEqual([]);
+      expect(commands).toContain("/usr/sbin/netstat");
+      expect(commands).not.toContain("lsof");
+    }).pipe(
+      Effect.provide(layer),
+      Effect.provideService(MacProcessEnvironment.NativeBinding, {
+        DataType: FfiRs.DataType,
+        load: ((call: { funcName: string; paramsValue: [number, Buffer] }) => {
+          const [pid, output] = call.paramsValue;
+          return call.funcName === "proc_name" && pid === 1234
+            ? output.write("a very long server name here, l")
+            : 0;
+        }) as unknown as typeof FfiRs.load,
+      }),
+    );
+  },
+);
 
 effectIt.effect("ignores a partial Windows netstat snapshot when one query exits nonzero", () => {
   let ipv6Fails = true;
@@ -706,7 +808,7 @@ effectIt.effect("rechecks the socket owner before stopping a Linux server withou
   const missing = FileSystem.makeNoop({});
   const layer = layerProbeFailure(
     (input) =>
-      isLsofProbe(input)
+      isListenerProbe(input)
         ? lsofNotInstalled
         : Effect.succeed(processOutput("4242 1 4300\n5000 1 5300\n")),
     () => Promise.resolve(new Response("app", { headers: { "content-type": "text/html" } })),
@@ -791,7 +893,7 @@ effectIt.effect.each(["linux", "darwin"] as const)(
           }),
           Layer.succeed(ProcessRunner.ProcessRunner, {
             run: (input) => {
-              if (isLsofProbe(input)) {
+              if (isListenerProbe(input)) {
                 lsofCalls += 1;
                 exitDuringLsof?.();
                 return lsofFails
@@ -803,7 +905,7 @@ effectIt.effect.each(["linux", "darwin"] as const)(
                         timeoutMs: 5_000,
                       }),
                     )
-                  : Effect.succeed(processOutput(lsofStdout));
+                  : Effect.succeed(processOutput(listenerProbeOutput(input, lsofStdout)));
               }
               if (input.args[0] === "-A") {
                 return Effect.succeed(processOutput(`4242 4300 4242\n4300 ${process.pid} 4300\n`));
@@ -924,9 +1026,12 @@ effectIt.effect.each(["linux", "darwin"] as const)(
             run: (input) =>
               Effect.succeed(
                 processOutput(
-                  isLsofProbe(input)
-                    ? "p4500\ncpython3\nn[::1]:52749\nn127.0.0.1:52750\n" +
-                        "p4600\ncpython\nn[::1]:52756\nn127.0.0.1:52757\n"
+                  isListenerProbe(input)
+                    ? listenerProbeOutput(
+                        input,
+                        "p4500\ncpython3\nn[::1]:52749\nn127.0.0.1:52750\n" +
+                          "p4600\ncpython\nn[::1]:52756\nn127.0.0.1:52757\n",
+                      )
                     : input.args.includes("-E")
                       ? `4500 4300 4300 python3 colab-mcp ${PortScanner.AGENT_THREAD_ENV}=thread-agent\n` +
                         `4600 4400 4300 python colab-mcp ${PortScanner.AGENT_THREAD_ENV}=thread-agent\n`
@@ -1043,10 +1148,13 @@ effectIt.effect.each(
                   ),
                 );
               }
-              if (isLsofProbe(input)) {
+              if (isListenerProbe(input)) {
                 return Effect.succeed(
                   processOutput(
-                    listeners.map((pid) => `p${pid}\ncnode\nn127.0.0.1:${pid}\n`).join(""),
+                    listenerProbeOutput(
+                      input,
+                      listeners.map((pid) => `p${pid}\ncnode\nn127.0.0.1:${pid}\n`).join(""),
+                    ),
                   ),
                 );
               }
@@ -1179,8 +1287,10 @@ effectIt.effect(
           layerNoProc,
           Layer.succeed(ProcessRunner.ProcessRunner, {
             run: (input) => {
-              if (isLsofProbe(input)) {
-                return Effect.succeed(processOutput(`p4242\ncnode\nn127.0.0.1:${port}\n`));
+              if (isListenerProbe(input)) {
+                return Effect.succeed(
+                  processOutput(listenerProbeOutput(input, `p4242\ncnode\nn127.0.0.1:${port}\n`)),
+                );
               }
               if (input.args[0] === "-A") {
                 return Effect.succeed(
@@ -1343,14 +1453,17 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
                   ),
                 );
               }
-              if (isLsofProbe(input)) {
+              if (isListenerProbe(input)) {
                 return Effect.succeed(
                   processOutput(
-                    "p4242\ncnode\nn127.0.0.1:43130\n" +
-                      "p4243\ncnode\nn[::1]:43130\n" +
-                      "p4500\ncnginx\nn*:43130\n" +
-                      "p4300\ncclaude\nn127.0.0.1:43131\n" +
-                      "p4400\ncvite\nn127.0.0.1:43132\n",
+                    listenerProbeOutput(
+                      input,
+                      "p4242\ncnode\nn127.0.0.1:43130\n" +
+                        "p4243\ncnode\nn[::1]:43130\n" +
+                        "p4500\ncnginx\nn*:43130\n" +
+                        "p4300\ncclaude\nn127.0.0.1:43131\n" +
+                        "p4400\ncvite\nn127.0.0.1:43132\n",
+                    ),
                   ),
                 );
               }
@@ -1419,8 +1532,10 @@ effectIt.effect("finds an agent's macOS server whose process.title hides its env
         layerNoProc,
         Layer.succeed(ProcessRunner.ProcessRunner, {
           run: (input) => {
-            if (isLsofProbe(input)) {
-              return Effect.succeed(processOutput("p4600\ncnode\nn127.0.0.1:47101\n"));
+            if (isListenerProbe(input)) {
+              return Effect.succeed(
+                processOutput(listenerProbeOutput(input, "p4600\ncnode\nn127.0.0.1:47101\n")),
+              );
             }
             const pidsAt = input.args.indexOf("-p");
             const pids = pidsAt === -1 ? null : input.args[pidsAt + 1]!.split(",").map(Number);
@@ -1474,8 +1589,8 @@ effectIt.effect("finds a renamed macOS server that was reparented to launchd", (
           run: (input) =>
             Effect.succeed(
               processOutput(
-                isLsofProbe(input)
-                  ? "p4600\ncnode\nn127.0.0.1:47101\n"
+                isListenerProbe(input)
+                  ? listenerProbeOutput(input, "p4600\ncnode\nn127.0.0.1:47101\n")
                   : "4600 1 4400 next-server  \n",
               ),
             ),
@@ -1504,7 +1619,7 @@ effectIt.effect("finds a renamed macOS server that was reparented to launchd", (
   );
 });
 
-effectIt.effect("an lsof that survives SIGKILL does not hold agent server checks", () => {
+effectIt.effect("a listener probe that survives SIGKILL does not hold agent server checks", () => {
   // macOS `U` state: the killed child never reports exit, so the spawner's release never ends.
   const spawner = ChildProcessSpawner.make(() =>
     Effect.acquireRelease(

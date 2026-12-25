@@ -33,6 +33,7 @@ import * as HttpClient from "effect/http/HttpClient";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as MacProcessEnvironment from "../process/macProcessEnvironment.ts";
+import * as MacTcpListeners from "../process/macTcpListeners.ts";
 import * as ProcessLauncher from "../process/ProcessLauncher.ts";
 import * as WindowsProcessEnvironment from "../process/windowsProcessEnvironment.ts";
 import * as WindowsProcessNames from "../process/windowsProcessNames.ts";
@@ -369,12 +370,14 @@ const parseTasklistProcessName = (raw: string, pid: number): string | null => {
   return null;
 };
 
-const discoveredWindowsListeners = (
-  listeners: ReadonlyArray<WindowsTcpListeners.WindowsTcpListener>,
+const discoveredTcpListeners = (
+  listeners: ReadonlyArray<
+    WindowsTcpListeners.WindowsTcpListener & { readonly processName?: string | null }
+  >,
   owners: ReadonlyMap<number, ServerOwner>,
 ): ReadonlyArray<DiscoveredLocalServer> => {
   const seen = new Map<number, DiscoveredLocalServer>();
-  for (const { port, pid } of listeners) {
+  for (const { port, pid, processName = null } of listeners) {
     const owner = pid === null ? undefined : owners.get(pid);
     const existing = seen.get(port);
     if (existing) {
@@ -385,7 +388,7 @@ const discoveredWindowsListeners = (
       host: "localhost",
       port,
       url: `http://localhost:${port}`,
-      processName: null,
+      processName,
       pid,
       ...(owner ?? UNOWNED),
     });
@@ -718,8 +721,10 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   });
   const webProbeCacheRef = yield* Ref.make<ReadonlyMap<string, WebProbeCacheEntry>>(new Map());
   const scanSemaphore = yield* Semaphore.make(1);
-  const lsofSemaphore = yield* Semaphore.make(1);
+  const listenerProbeSemaphore = yield* Semaphore.make(1);
   const lsofMissingRef = yield* Ref.make(false);
+  // Each listed macOS server's name by pid, read once while the server stays listed.
+  const macProcessNamesRef = yield* Ref.make<ReadonlyMap<number, string | null>>(new Map());
   const windowsProcessNamesRef = yield* Ref.make<
     ReadonlyMap<number, { readonly name: string | null; readonly expiresAtMillis: number }>
   >(new Map());
@@ -791,6 +796,8 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
           Effect.map((result) => parsePsEnvironmentRows(result.stdout)),
         );
       const rows = new Map(yield* readRows(unread));
+      // netstat keeps naming a listener's creator after it exits; it is not read again.
+      const exited = unread.filter((pid) => !rows.has(pid));
       const unmarked = [...rows].filter(([, row]) => row.threadId === null && !row.isDevTools);
       const processArguments = yield* MacProcessEnvironment.readMacProcessArguments(
         unmarked.map(([pid]) => pid),
@@ -879,21 +886,25 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
             ))
         );
       };
-      return new Map<number, AgentListener | null>(
-        [...rows].map(([pid, { parent, group, threadId, mcpServer }]) => [
-          pid,
-          threadId === null
-            ? null
-            : {
-                threadId,
-                isAgentCli:
-                  isServerSpawnedChild(parent, process.pid, launcherPid) ||
-                  (!mcpServer &&
-                    isServerSpawnedChild(leaderParent(group), process.pid, launcherPid)) ||
-                  (mcpServer && group === pid && startedByAgentCli(parent)),
-              },
-        ]),
-      );
+      return new Map<number, AgentListener | null>([
+        ...exited.map((pid) => [pid, null] as const),
+        ...[...rows].map(
+          ([pid, { parent, group, threadId, mcpServer }]) =>
+            [
+              pid,
+              threadId === null
+                ? null
+                : {
+                    threadId,
+                    isAgentCli:
+                      isServerSpawnedChild(parent, process.pid, launcherPid) ||
+                      (!mcpServer &&
+                        isServerSpawnedChild(leaderParent(group), process.pid, launcherPid)) ||
+                      (mcpServer && group === pid && startedByAgentCli(parent)),
+                  },
+            ] as const,
+        ),
+      ]);
     });
     const readWindowsMcpServers = Effect.fnUntraced(function* (
       processes: ReadonlyMap<number, WindowsProcessEnvironment.WindowsProcessEnvironment>,
@@ -1310,8 +1321,33 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     } satisfies WebProbeSnapshot;
   });
 
+  // netstat cuts a name to 16 bytes and older releases print none, so listed servers are named
+  // natively, as lsof named them.
+  const withMacProcessNames = Effect.fn("PortDiscovery.withMacProcessNames")(function* (
+    snapshot: WebProbeSnapshot,
+  ) {
+    const servers = [...snapshot.discovered, ...snapshot.configured.values()];
+    const pids = new Set(servers.flatMap((server) => (server.pid === null ? [] : [server.pid])));
+    const known = [...(yield* Ref.get(macProcessNamesRef))].filter(([pid]) => pids.has(pid));
+    const unread = [...pids].filter((pid) => !known.some(([knownPid]) => knownPid === pid));
+    const read = yield* MacProcessEnvironment.readMacProcessNames(unread);
+    const names = new Map([
+      ...known,
+      ...unread.map((pid) => [pid, read.get(pid) ?? null] as const),
+    ]);
+    yield* Ref.set(macProcessNamesRef, names);
+    const withName = (server: DiscoveredLocalServer): DiscoveredLocalServer => {
+      const name = server.pid === null ? null : (names.get(server.pid) ?? null);
+      return name === null ? server : { ...server, processName: name };
+    };
+    return {
+      discovered: snapshot.discovered.map(withName),
+      configured: new Map([...snapshot.configured].map(([key, server]) => [key, withName(server)])),
+    } satisfies WebProbeSnapshot;
+  });
+
   const recoverProcessProbeFailure =
-    (probe: "lsof" | "windows-listeners") => (error: ProcessRunner.ProcessRunError) =>
+    (probe: "lsof" | "netstat" | "windows-listeners") => (error: ProcessRunner.ProcessRunError) =>
       Effect.logDebug("preview port process probe failed; probing configured URLs only", {
         cause: error,
         probe,
@@ -1336,6 +1372,18 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   const scanUnixListeners = Effect.fnUntraced(function* (
     resolveOwners: (pids: ReadonlyArray<number>) => Effect.Effect<ReadonlyMap<number, ServerOwner>>,
   ) {
+    if (hostPlatform === "darwin") {
+      // Never lsof, even when netstat fails: see `queryMacTcpListeners`.
+      const listeners = yield* MacTcpListeners.queryMacTcpListeners(
+        processRunner,
+        listenerProbeSemaphore,
+      ).pipe(Effect.catch(recoverProcessProbeFailure("netstat")));
+      if (listeners === null) return emptyUnixScanResult();
+      const owners = yield* resolveOwners([
+        ...new Set(listeners.flatMap(({ pid }) => (pid === null ? [] : [pid]))),
+      ]);
+      return { listeners: discoveredTcpListeners(listeners, owners), owners };
+    }
     const fromProc = yield* scanProcListeners(resolveOwners);
     if (fromProc !== null) return fromProc;
     const recoverLsofProbeFailure = recoverProcessProbeFailure("lsof");
@@ -1343,7 +1391,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     const lsofResult = yield* processRunner
       .run({
         ...LSOF_PROBE,
-        pollSemaphore: lsofSemaphore,
+        pollSemaphore: listenerProbeSemaphore,
         timeout: Duration.millis(LSOF_TIMEOUT_MS),
         // Partial output could hide another app's listener on an owned port.
         maxOutputBytes: 1024 * 1024,
@@ -1405,7 +1453,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         "netstat.exe",
       ).pipe(
         Effect.map((snapshot) =>
-          snapshot === null ? null : discoveredWindowsListeners(snapshot, terminalOwners),
+          snapshot === null ? null : discoveredTcpListeners(snapshot, terminalOwners),
         ),
         Effect.catchTags({
           ProcessSpawnError: recoverWindowsProbeFailure,
@@ -1420,7 +1468,8 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       );
     }
     const { listeners } = yield* scanUnixListeners(resolveOwners);
-    return yield* probeWebServers(listeners, configuredUrls);
+    const snapshot = yield* probeWebServers(listeners, configuredUrls);
+    return hostPlatform === "darwin" ? yield* withMacProcessNames(snapshot) : snapshot;
   });
 
   const clearOwnerCaches = Effect.gen(function* () {
