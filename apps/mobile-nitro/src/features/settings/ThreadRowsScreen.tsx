@@ -598,8 +598,8 @@ export function ThreadRowsScreen() {
                   onPress={() => setFolderCollapsed((collapsed) => !collapsed)}
                   accessibilityTitle={
                     folderCollapsed
-                      ? m(msg`Open ${{ title: folderProject.title }}`)
-                      : m(msg`Close ${{ title: folderProject.title }}`)
+                      ? m(msg`${{ title: folderProject.title }}, collapsed`)
+                      : m(msg`${{ title: folderProject.title }}, expanded`)
                   }
                   layout={{
                     flexDirection: "row",

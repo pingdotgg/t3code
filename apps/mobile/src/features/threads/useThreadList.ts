@@ -544,6 +544,9 @@ export function useThreadListProjectFolderActions(input: {
     if (folderKeys.length === 0) return;
     setAllProjectFoldersCollapsed(folderKeys, collapsed);
   });
+  const readProjectPinningCapability = useStableCallback((environmentId: EnvironmentId) =>
+    projectPinningEnvironmentIds.has(environmentId),
+  );
   const canPinProject = (scope: HomeProjectScope) =>
     canPinHomeProjectScope({
       scope,
@@ -557,7 +560,7 @@ export function useThreadListProjectFolderActions(input: {
     void toggleHomeProjectScopePin({
       scope,
       canPinEnvironment: (environmentId) =>
-        projectPinningEnvironmentIds.has(environmentId) &&
+        readProjectPinningCapability(environmentId) &&
         readEnvironmentScope(environmentId, AuthOrchestrationOperateScope),
       updateProject: async ({ environmentId, projectId, pinned: nextPinned }) => {
         const result = await updateProject({
