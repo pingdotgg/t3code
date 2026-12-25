@@ -2053,9 +2053,12 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
                         ),
                         control:
                           server === null
-                            ? h.span
-                                .class("text-sm text-muted-foreground")
-                                .children(m(msg("Connect an environment first.")))
+                            ? h.span.class("text-sm text-muted-foreground").children(
+                                // Until the server's settings arrive or fail, it is loading.
+                                model.serverError === null
+                                  ? m(msg("Loading…"))
+                                  : m(msg("Connect an environment first.")),
+                              )
                             : CleanupModelControl(h, {
                                 key: `cleanup-model-${server.environmentId}`,
                                 props: {
