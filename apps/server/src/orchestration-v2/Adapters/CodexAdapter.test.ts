@@ -4753,6 +4753,64 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each(["read-has-new-reset", "read-fails"] as const)(
+    "ignores a rate-limit window that already reset when a later turn hits a new limit (%s)",
+    (mode) =>
+      Effect.gen(function* () {
+        const seconds = (iso: string) => Date.parse(iso) / 1000;
+        const window = (resetsAt: string) => ({
+          limitId: "codex",
+          primary: { usedPercent: 100, resetsAt: seconds(resetsAt), windowDurationMins: 300 },
+        });
+        const failedAt = "2026-06-01T11:00:00.000Z";
+        const nextReset = "2026-06-01T15:30:00.000Z";
+        yield* TestClock.setTime(Date.parse(failedAt));
+        let reads = 0;
+        const { harness, thread, controller } = yield* openCodexHarness({
+          scenario: `expired-window-${mode}`,
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              controller.emitNotification("turn/completed", {
+                threadId,
+                turn: {
+                  id: turnId,
+                  items: [],
+                  itemsView: "notLoaded",
+                  status: "failed",
+                  error: { message: "Usage limit reached", codexErrorInfo: "usageLimitExceeded" },
+                  completedAt: seconds(failedAt),
+                },
+              }),
+            onRequest: (method, _params, _ctrl, fallback) => {
+              if (method !== "account/rateLimits/read") return fallback();
+              reads += 1;
+              return mode === "read-fails"
+                ? Effect.fail(codexRpcError(method, -32600, "Unavailable."))
+                : Effect.succeed({ rateLimits: window(nextReset) });
+            },
+          },
+        });
+        yield* controller.emitNotification("account/rateLimits/updated", {
+          rateLimits: window("2026-06-01T10:30:00.000Z"),
+        });
+        const { terminal } = yield* thread.turn("Continue.");
+        if (terminal.status !== "failed") return assert.fail("expected a failed turn");
+        if (mode === "read-has-new-reset") {
+          assert.deepEqual([reads, terminal.failure.resetAt], [1, nextReset]);
+          return;
+        }
+        assert.isNull(terminal.failure.resetAt);
+        yield* controller.emitNotification("account/rateLimits/updated", {
+          rateLimits: window(nextReset),
+        });
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (event) =>
+            event.turnItem.type === "error" && event.turnItem.failure.resetAt === nextReset,
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #28032 an unlisted codexErrorInfo dropped the failed turn/completed
   it.effect("decodes and fails a turn when Codex reports an unlisted codexErrorInfo", () =>
     Effect.gen(function* () {
