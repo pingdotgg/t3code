@@ -7,14 +7,11 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { databaseReclaimMinutes, type DatabaseStorageStatus } from "@t3tools/contracts/settings";
-import * as Schema from "effect/Schema";
 import { useMessages, msg, T, useGT, Var } from "gt-react";
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
-import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { formatFixed } from "../../lib/formatBytes";
-import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
@@ -30,12 +27,6 @@ import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
-const DismissedEnvironmentIds = Schema.Array(Schema.String);
-const reclaimPermissionsAtom = environmentAtomList(
-  "web-database-reclaim-permissions",
-  serverEnvironment.reclaimDatabaseSpace.permissionAtom,
-);
-
 const formatGiB = (bytes: number) => `${formatFixed(bytes / 1024 ** 3, 1)} GiB`;
 
 /** Offers to reclaim the space on every machine whose database still holds at least 1 GiB of freed pages. */
@@ -45,15 +36,10 @@ export function DatabaseStorageNotice({
   environments: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly label: string }>;
 }) {
   const gt = useGT();
-  const environmentIds = environments.map((environment) => environment.environmentId);
   const recommendations = useAtomValue(
-    serverEnvironment.databaseCompactionRecommendations(JSON.stringify(environmentIds)),
-  );
-  const permissions = useAtomValue(reclaimPermissionsAtom(environmentIdsKey(environmentIds)));
-  const [dismissed, setDismissed] = useLocalStorage(
-    "database-storage-notice-dismissed",
-    [],
-    DismissedEnvironmentIds,
+    serverEnvironment.databaseCompactionRecommendations(
+      JSON.stringify(environments.map((environment) => environment.environmentId)),
+    ),
   );
   const { copyToClipboard } = useCopyToClipboard({
     target: {
@@ -62,46 +48,27 @@ export function DatabaseStorageNotice({
       failureMessage: msg("Failed to copy command to the clipboard."),
     },
   });
-  const visible = recommendations
-    .filter((recommendation) => !dismissed.includes(recommendation.environmentId))
-    .map((recommendation) => ({
-      ...recommendation,
-      label:
-        environments.find(
-          (environment) => environment.environmentId === recommendation.environmentId,
-        )?.label ?? recommendation.environmentId,
-      reclaimable:
-        recommendation.status.canReclaim === true &&
-        permissions[environmentIds.indexOf(recommendation.environmentId)] === true,
-    }));
-  if (visible.length === 0) return null;
+  if (recommendations.length === 0) return null;
   return (
     <SettingsSection id="storage-database" title={gt`Database`}>
       <SettingsRow
         title={gt`Reclaim freed database space`}
         description={
-          visible.every((recommendation) => recommendation.reclaimable)
+          recommendations.every((recommendation) => recommendation.reclaimable)
             ? gt`These databases still hold space freed by history cleanup.`
-            : gt`These databases still hold space freed by history cleanup. Run the command on each machine to reclaim it. It restarts the background service. Quit the desktop app first if it hosts the environment.`
+            : gt`These databases still hold space freed by history cleanup. If a machine shows a command, run it there. It restarts the background service. Quit the desktop app first if it hosts the environment.`
         }
       />
-      {visible.map(({ environmentId, status, label, reclaimable }) => {
-        const dismiss = (
-          <Button
-            variant="ghost"
-            size="xs"
-            onClick={() => setDismissed((current) => [...current, environmentId])}
-          >
-            <T>Dismiss</T>
-          </Button>
-        );
+      {recommendations.map(({ environmentId, status, reclaimable }) => {
+        const label =
+          environments.find((environment) => environment.environmentId === environmentId)?.label ??
+          environmentId;
         return reclaimable ? (
           <ReclaimRow
             key={environmentId}
             environmentId={environmentId}
             label={label}
             status={status}
-            dismiss={dismiss}
           />
         ) : (
           <SettingsRow
@@ -109,16 +76,13 @@ export function DatabaseStorageNotice({
             title={gt`${{ amount: formatGiB(status.reclaimableBytes) }} on ${{ environment: label }}`}
             description={<code className="select-text break-all">{status.compactCommand}</code>}
             control={
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Button
-                  variant="outline"
-                  size="xs"
-                  onClick={() => copyToClipboard(status.compactCommand, undefined)}
-                >
-                  <T>Copy command</T>
-                </Button>
-                {dismiss}
-              </div>
+              <Button
+                variant="outline"
+                size="xs"
+                onClick={() => copyToClipboard(status.compactCommand, undefined)}
+              >
+                <T>Copy command</T>
+              </Button>
             }
           />
         );
@@ -131,12 +95,10 @@ function ReclaimRow({
   environmentId,
   label,
   status,
-  dismiss,
 }: {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly status: DatabaseStorageStatus;
-  readonly dismiss: ReactNode;
 }) {
   const m = useMessages();
   const gt = useGT();
@@ -175,12 +137,14 @@ function ReclaimRow({
     <SettingsRow
       title={gt`${{ amount }} on ${{ environment: label }}`}
       description={
-        status.reclaimFailure === undefined
-          ? gt`Restarts T3 Code there. It will be offline for about ${{ minutes }} min.`
-          : gt`The last attempt failed: ${{ reason: status.reclaimFailure }}`
+        status.reclaimFailure !== undefined
+          ? gt`The last attempt failed: ${{ reason: status.reclaimFailure }}`
+          : status.incrementalVacuumEnabled
+            ? gt`Shrinks on its own over time. Reclaiming it now restarts T3 Code there. It will be offline for about ${{ minutes }} min.`
+            : gt`Restarts T3 Code there. It will be offline for about ${{ minutes }} min.`
       }
       control={
-        <div className="flex flex-wrap items-center gap-1.5">
+        <>
           <Button
             variant="outline"
             size="xs"
@@ -189,7 +153,6 @@ function ReclaimRow({
           >
             {restarting ? gt`Restarting…` : gt`Reclaim`}
           </Button>
-          {dismiss}
           <AlertDialog open={confirming} onOpenChange={setConfirming}>
             <AlertDialogPopup>
               <AlertDialogHeader>
@@ -216,7 +179,7 @@ function ReclaimRow({
               </AlertDialogFooter>
             </AlertDialogPopup>
           </AlertDialog>
-        </div>
+        </>
       }
     />
   );
