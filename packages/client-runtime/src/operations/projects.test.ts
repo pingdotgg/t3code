@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 
 import {
   findExistingAddProject,
@@ -8,6 +10,8 @@ import {
   getCloneDirectoryLeafName,
   getCloneDirectoryName,
   getCloneDirectoryPath,
+  getNewProjectPathPreview,
+  getNewProjectRoot,
   normalizePastedCloneUrl,
   resolveAddProjectEnvironment,
 } from "./projects.ts";
@@ -222,6 +226,32 @@ describe("add project shared logic", () => {
         getCloneDirectoryPath("git@github.com:owner/repo.git", true),
       ),
     ).toBe("C:\\Users\\me\\ghq\\github.com\\owner\\repo");
+  });
+
+  it.each([
+    ["darwin", "", "/t3/projects/demo"],
+    ["darwin", "~/dev/", "~/dev/demo"],
+    ["darwin", "~\\dev", "~/dev/demo"],
+    ["darwin", "dev", "~/dev/demo"],
+    ["darwin", "/srv/dev", "/srv/dev/demo"],
+    ["windows", "~\\dev", "~\\dev\\demo"],
+    ["windows", "\\dev", "\\dev\\demo"],
+    ["windows", "C:\\dev", "C:\\dev\\demo"],
+  ] as const)("previews a new project on %s under %j", (os, addProjectBaseDirectory, expected) => {
+    const environment = {
+      environmentId: EnvironmentId.make("environment-1"),
+      label: "Machine",
+      platform: { os, arch: "arm64" },
+      serverVersion: "0.0.0",
+      capabilities: { repositoryIdentity: true },
+    } satisfies ServerConfig["environment"];
+    const root = getNewProjectRoot({
+      environment,
+      settings: { ...DEFAULT_SERVER_SETTINGS, addProjectBaseDirectory },
+      newProjectsRoot: "/t3/projects",
+      newProjectsUseBaseDirectory: true,
+    });
+    expect(root === null ? null : getNewProjectPathPreview(root, "Demo")).toBe(expected);
   });
 
   it("resolves a native-picker folder like an in-app clone selection", () => {

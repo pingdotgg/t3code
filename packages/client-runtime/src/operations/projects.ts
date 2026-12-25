@@ -359,7 +359,9 @@ export function getNewProjectRoot(
   if (!config?.newProjectsRoot) return null;
   const base = config.settings.addProjectBaseDirectory;
   if (!config.newProjectsUseBaseDirectory || !base) return config.newProjectsRoot;
-  const driveRooted = config.environment.platform.os === "windows" && base.startsWith("\\");
+  const isWindows = config.environment.platform.os === "windows";
+  if (!isWindows && base.startsWith("~\\")) return `~/${base.slice(2)}`;
+  const driveRooted = isWindows && base.startsWith("\\");
   return base === "~" || isHostPath(base) || driveRooted ? base : `~/${base}`;
 }
 
