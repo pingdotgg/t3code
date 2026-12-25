@@ -1,4 +1,5 @@
 import {
+  gitCommandErrorDetail,
   markedTextEnglish,
   type MarkedText,
   thrownErrorMessage,
@@ -16,16 +17,15 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   EnvironmentAuthorizationError,
-  EnvironmentId,
-  type ScopedThreadRef,
-  ThreadId,
   sessionGrantsScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
-import { type M, getMessages, useMessages, msg } from "gt-react";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { type M, getMessages, useMessages, msg, part, plural } from "gt-react";
 import { useRouter } from "@tanstack/react-router";
 
 import { getFallbackThreadIdAfterDelete, pinOrderKeyBetween } from "../components/Sidebar.logic";
@@ -48,6 +48,7 @@ import {
 } from "../lib/archivedThreadsState";
 import { releaseComposerDraftUploads } from "../lib/composerDraftUploads";
 import { announce } from "../lib/announce";
+import { readNewThreadProjectRef } from "../lib/newThreadProject";
 import { readLocalApi } from "../localApi";
 import {
   readDelegatedUnderParent,
@@ -263,6 +264,7 @@ export async function navigateAfterThreadDeletion(navigate: () => Promise<void>)
 }
 
 function useMarkThreadUnread() {
+  const m = useMessages();
   const markThreadUnreadMutation = useAtomCommand(threadEnvironment.markUnread, {
     reportFailure: false,
   });
@@ -273,9 +275,22 @@ function useMarkThreadUnread() {
       readEnvironmentServerConfigLoaded(target.environmentId) &&
       (thread === null || thread.lastVisitedAt !== undefined)
     ) {
+      // The server refuses a read-only client, whose row must not change and then go back.
+      if (!readEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope)) return;
       void markThreadUnreadMutation({
         environmentId: target.environmentId,
         input: { threadId: target.threadId },
+      }).then((result) => {
+        if (result._tag === "Success") return;
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: m(msg("Could not mark thread unread")),
+            description:
+              thrownErrorMessage(squashAtomCommandFailure(result), m) ??
+              m(msg("An error occurred.")),
+          }),
+        );
       });
       return;
     }
@@ -320,7 +335,11 @@ function clearDeletedThreadPanelState(ref: ScopedThreadRef) {
 export function canTurnThreadIntoProject(threadRef: ScopedThreadRef): boolean {
   const thread = readThreadShell(threadRef);
   const config = appAtomRegistry.get(environmentServerConfigsAtom).get(threadRef.environmentId);
-  if (!thread?.worktreePath || config?.environment.capabilities.threadProjectFromScratch !== true) {
+  if (
+    !thread?.worktreePath ||
+    thread.lineage.sideChat ||
+    config?.environment.capabilities.threadProjectFromScratch !== true
+  ) {
     return false;
   }
   const project = readProject({
@@ -520,7 +539,9 @@ export function useThreadActions() {
 
     if (shouldNavigateToDraft && !navigatedDuringArchive) {
       const navigationResult = await settlePromise(() =>
-        handleNewThread(scopeProjectRef(thread.environmentId, thread.projectId)),
+        handleNewThread(
+          readNewThreadProjectRef(scopeProjectRef(thread.environmentId, thread.projectId)),
+        ),
       );
       if (navigationResult._tag === "Failure") {
         return navigationResult;
@@ -744,8 +765,9 @@ export function useThreadActions() {
       shouldDeleteWorktree = confirmationResult.value;
     }
 
+    // Not awaited: a thread's commands run in order, and the delete hides the row at once.
     if (thread.runtime !== null) {
-      await stopThreadSession({
+      void stopThreadSession({
         environmentId: threadRef.environmentId,
         input: { threadId: threadRef.threadId },
       });
@@ -874,7 +896,10 @@ export function useThreadActions() {
     if (cleanupFailure) {
       const removalFailed = removeResult._tag === "Failure";
       const error = squashAtomCommandFailure(cleanupFailure);
-      const message = thrownErrorMessage(error, m) ?? m(msg("An error occurred."));
+      const message =
+        gitCommandErrorDetail(error) ??
+        thrownErrorMessage(error, m) ??
+        m(msg("An error occurred."));
       console.error("Worktree cleanup failed after thread deletion", {
         threadId: threadRef.threadId,
         projectCwd: threadProject.workspaceRoot,
@@ -1060,6 +1085,19 @@ export function useThreadActions() {
       ].join("\n"),
     );
 
+  const requestThreadsUnpinConfirmation = (count: number) =>
+    requestUnpinConfirmation(
+      [
+        m(
+          msg`${plural(
+            { count },
+            { one: part`Unpin ${{ count }} thread?`, other: part`Unpin ${{ count }} threads?` },
+          )}`,
+        ),
+        m(msg("This will move these threads out of your pinned section.")),
+      ].join("\n"),
+    );
+
   const confirmAndUnpinThread = async (
     target: ScopedThreadRef,
     confirmation?: ReturnType<typeof requestUnpinConfirmation>,
@@ -1160,6 +1198,8 @@ export function useThreadActions() {
         ),
       );
     }
+    // Read before the snooze replaces it: Undo puts an earlier wake time back.
+    const undoPlan = ThreadUndo.planThreadUndo("snooze", resolved?.thread);
     const action = ThreadUndo.begin("snooze", scopedThreadKey(target));
     const result = await snoozeThreadMutation({
       environmentId: target.environmentId,
@@ -1172,8 +1212,11 @@ export function useThreadActions() {
     showThreadUndoNotice({
       action: "Snoozed",
       claim: action,
-      undo: () => runUndoPlan(target, ThreadUndo.planThreadUndo("snooze")),
-      failureTitle: msg("Failed to wake thread"),
+      undo: () => runUndoPlan(target, undoPlan),
+      failureTitle:
+        undoPlan[0].action === "snooze"
+          ? msg("Failed to undo snooze")
+          : msg("Failed to wake thread"),
     });
     return result;
   };
@@ -1202,11 +1245,16 @@ export function useThreadActions() {
             return sendPin(target, step.orderKey === undefined ? {} : { orderKey: step.orderKey });
           case "reorderActive":
             return reorderActiveThread(target, step.orderKey);
-          case "snooze":
-            return snoozeThreadMutation({
-              environmentId: target.environmentId,
-              input: { threadId: target.threadId, snoozedUntil: step.snoozedUntil },
-            });
+          case "snooze": {
+            const result = await ThreadUndo.restoreSnooze(plan, step, () =>
+              snoozeThreadMutation({
+                environmentId: target.environmentId,
+                input: { threadId: target.threadId, snoozedUntil: step.snoozedUntil },
+              }),
+            );
+            if (result === "wake") return unsnoozeThread(target);
+            return result === "skip" ? AsyncResult.success(undefined) : result;
+          }
         }
       },
       (result) => result._tag === "Success",
@@ -1257,6 +1305,7 @@ export function useThreadActions() {
     unpinThread,
     confirmAndUnpinThread,
     requestThreadGroupUnpinConfirmation,
+    requestThreadsUnpinConfirmation,
     reorderPinnedThread,
     reorderActiveThread,
     markThreadUnread,

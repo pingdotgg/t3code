@@ -1,24 +1,22 @@
 import {
+  decodeReviewDrafts,
   EMPTY_REVIEW_DRAFT,
   pullRequestReviewKey,
-  ReviewDraftDocument,
   type ReviewDraft,
 } from "@t3tools/client-runtime/pull-request-review-drafts";
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
-import * as Schema from "effect/Schema";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useEffect } from "react";
 
 import { m as mNow } from "../i18n/messages.ts";
+import { onAppStateChange } from "../platform/deviceSignals.ts";
 import { t3Platform } from "../platform/native.ts";
 import { appAtomRegistry } from "./registry.ts";
 
 /** apps/mobile's usePullRequestReviewDraft store, kept as a file beside the environment caches. */
 const DRAFTS_FILE = "pull-request-drafts.json";
 const SAVE_DELAY_MS = 200;
-
-const decodeDocument = Schema.decodeUnknownOption(Schema.fromJsonString(ReviewDraftDocument));
 
 const state = Atom.make<{
   readonly drafts: Readonly<Record<string, ReviewDraft>>;
@@ -38,10 +36,12 @@ function load() {
   loading ??= t3Platform()
     .readCacheFile(DRAFTS_FILE)
     .then((raw) => {
-      const document = raw === undefined ? undefined : decodeDocument(raw);
-      const drafts = document?._tag === "Some" ? document.value.drafts : {};
-      saved = drafts;
+      saved = decodeReviewDrafts(raw);
+      const typed = appAtomRegistry.get(state).drafts;
+      const drafts = Object.keys(typed).length ? { ...typed, ...saved } : saved;
       appAtomRegistry.set(state, { drafts, ready: true, error: null });
+      // Saves text typed during a slow load; without any there is nothing to write.
+      void flush();
     })
     .catch(() => {
       loading = undefined;
@@ -83,17 +83,26 @@ function flush(): Promise<boolean> {
   return writes;
 }
 
-/** The pull request's unsent summary, comment and line comments, saved across launches. */
-export function usePullRequestReviewDraft(params: Parameters<typeof pullRequestReviewKey>[0]) {
+/** The pull request's unsent review, or with a discussion its reply, saved across launches. */
+export function usePullRequestReviewDraft(
+  params: Parameters<typeof pullRequestReviewKey>[0],
+  discussionId?: string,
+) {
   // Retry the file read on reopen, never on the render that reports a failed read.
   useEffect(() => {
     void load();
+    // The system can suspend the app before a debounced save runs.
+    return onAppStateChange((phase) => {
+      if (phase !== "active") void flush();
+    });
   }, []);
-  const snapshot = useAtomValue(state);
-  const key = pullRequestReviewKey(params);
+  const key = pullRequestReviewKey(params, discussionId);
+  // Typing in one draft must not redraw the screens that show another.
+  const draft = useAtomValue(state, (current) => current.drafts[key] ?? EMPTY_REVIEW_DRAFT);
+  const ready = useAtomValue(state, (current) => current.ready);
+  const error = useAtomValue(state, (current) => current.error);
   const update = (transform: (current: ReviewDraft) => ReviewDraft) => {
     const current = appAtomRegistry.get(state);
-    if (!current.ready) return;
     appAtomRegistry.set(state, {
       ...current,
       drafts: { ...current.drafts, [key]: transform(current.drafts[key] ?? EMPTY_REVIEW_DRAFT) },
@@ -101,11 +110,5 @@ export function usePullRequestReviewDraft(params: Parameters<typeof pullRequestR
     clearTimeout(timer);
     timer = setTimeout(() => void flush(), SAVE_DELAY_MS);
   };
-  return {
-    draft: snapshot.drafts[key] ?? EMPTY_REVIEW_DRAFT,
-    ready: snapshot.ready,
-    error: snapshot.error,
-    update,
-    flush,
-  };
+  return { draft, ready, error, update, flush };
 }
