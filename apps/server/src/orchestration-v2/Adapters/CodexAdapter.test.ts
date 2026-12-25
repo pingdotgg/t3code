@@ -993,6 +993,8 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-codex-symlink-" });
       yield* fileSystem.makeDirectory(`${root}/physical`);
       yield* fileSystem.symlink(`${root}/physical`, `${root}/alias`);
+      yield* fileSystem.makeDirectory(`${root}/extra`);
+      yield* fileSystem.symlink(`${root}/extra`, `${root}/extra-alias`);
       const { thread, controller } = yield* openCodexHarness({
         scenario: "symlinked-workspace",
         runtimePolicy: { runtimeMode: "auto", cwd: `${root}/alias` },
@@ -1002,11 +1004,15 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           ...CODEX_TEST_RUNTIME_POLICY,
           runtimeMode: "auto",
           cwd: `${root}/alias`,
+          workspace: { folders: [], extraRoots: [`${root}/extra-alias`] },
         },
       });
       const start = controller.requests().find((request) => request.method === "turn/start");
       assert.nestedPropertyVal(start?.params, "sandboxPolicy.type", "workspaceWrite");
       assert.propertyVal(start?.params, "cwd", yield* fileSystem.realPath(`${root}/physical`));
+      assert.deepNestedPropertyVal(start?.params, "sandboxPolicy.writableRoots", [
+        yield* fileSystem.realPath(`${root}/extra`),
+      ]);
     }).pipe(
       Effect.scoped,
       Effect.provide(layerAdapterTest),

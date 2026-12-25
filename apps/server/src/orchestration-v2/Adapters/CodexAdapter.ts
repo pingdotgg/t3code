@@ -932,6 +932,33 @@ const codexTurnPermissions = Effect.fnUntraced(function* (
   };
 });
 
+/** Codex's sandbox refuses a writable root reached through a symlink, its cwd included. */
+const resolveCodexWritableRoots = Effect.fn("CodexAdapter.resolveWritableRoots")(function* (
+  runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
+  fileSystem: FileSystem.FileSystem,
+) {
+  const { sandboxPolicy } = yield* codexTurnPermissions(runtimePolicy);
+  // On Windows this would also turn a mapped drive into its network path.
+  if (sandboxPolicy?.type !== "workspaceWrite" || (yield* HostProcess.Platform) === "win32") {
+    return runtimePolicy;
+  }
+  const resolve = (root: string) =>
+    fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
+  const { cwd, workspace } = runtimePolicy;
+  return {
+    ...runtimePolicy,
+    cwd: cwd === null ? null : yield* resolve(cwd),
+    ...(workspace === undefined
+      ? {}
+      : {
+          workspace: {
+            ...workspace,
+            extraRoots: yield* Effect.forEach(workspace.extraRoots, resolve),
+          },
+        }),
+  };
+});
+
 /**
  * A run's permissions as `thread/resume` takes them. Codex continues an active goal on load with
  * the thread's last permissions, before the run's turn can set them. A load takes a sandbox mode
@@ -9556,15 +9583,24 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }
             const mcpSession = yield* mcpSessions.read(turnInput.threadId);
             const models = adapterOptions.models === undefined ? [] : yield* adapterOptions.models;
-            const config = yield* client
-              .request("config/read", { cwd: turnInput.runtimePolicy.cwd, includeLayers: false })
-              .pipe(
-                Effect.map((response) => response.config),
-                Effect.catch(() =>
-                  Effect.logDebug("Codex config read failed.").pipe(Effect.as(undefined)),
-                ),
-                withAppServerDeadline("config/read"),
-              );
+            const [config, runtimePolicy] = yield* Effect.all(
+              [
+                client
+                  .request("config/read", {
+                    cwd: turnInput.runtimePolicy.cwd,
+                    includeLayers: false,
+                  })
+                  .pipe(
+                    Effect.map((response) => response.config),
+                    Effect.catch(() =>
+                      Effect.logDebug("Codex config read failed.").pipe(Effect.as(undefined)),
+                    ),
+                    withAppServerDeadline("config/read"),
+                  ),
+                resolveCodexWritableRoots(turnInput.runtimePolicy, fileSystem),
+              ],
+              { concurrency: "unbounded" },
+            );
             const configuredReasoningSummary = config?.model_reasoning_summary ?? undefined;
             const mcpServerNames = config === undefined ? undefined : codexMcpServerNames(config);
             const pinned = loadedConfig.get(threadId);
@@ -9602,7 +9638,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               models,
               nativeThreadId: threadId,
               codexInput,
-              runtimePolicy: turnInput.runtimePolicy,
+              runtimePolicy,
               modelSelection: turnInput.modelSelection,
               hasT3Mcp: mcpSession !== undefined,
               agentFeedback: turnInput.agentFeedback ?? "off",
