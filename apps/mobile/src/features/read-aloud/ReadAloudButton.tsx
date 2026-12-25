@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { useGT } from "gt-react-native";
 import type { ReadAloudSettings } from "@t3tools/contracts/readAloud";
+import { useNavigation } from "@react-navigation/native";
 import { Pressable } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import * as Dialog from "../../components/ui/Dialog";
@@ -36,8 +37,28 @@ type ReadAloudButtonProps = {
 
 export function ReadAloudButton(props: ReadAloudButtonProps) {
   const settings = useReadAloudSettings();
-  if (settings.provider === "off") return null;
+  if (settings.provider === "off") return <ReadAloudSetupButton {...props} />;
   return <EnabledReadAloudButton {...props} settings={settings} />;
+}
+
+function ReadAloudSetupButton({ buttonSize, iconSize }: ReadAloudButtonProps) {
+  const navigation = useNavigation();
+  const gt = useGT();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${gt`Read aloud`} · ${gt`Voice settings`}`}
+      className="items-center justify-center"
+      style={{ width: buttonSize, height: buttonSize }}
+      onPress={() => navigation.navigate("SettingsVoiceAdvanced")}
+    >
+      <SymbolView
+        name="speaker.wave.2"
+        size={iconSize}
+        tintColorClassName="accent-foreground-secondary"
+      />
+    </Pressable>
+  );
 }
 
 function EnabledReadAloudButton({
