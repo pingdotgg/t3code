@@ -227,27 +227,68 @@ it.effect.each(["startup", "shutdown"] as const)(
 );
 
 it.effect.each(["startup", "shutdown"] as const)(
-  "%s recovers the other threads when one holds a row this build cannot decode",
+  "%s recovers the other threads when some hold a row this build cannot decode",
   (trigger) =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
       const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
       const unreadable = yield* createThread("a-unreadable");
-      const readable = yield* createThread("b-readable");
+      const unreadableMessage = yield* createThread("b-unreadable-message");
+      const readable = yield* createThread("c-readable");
       const unreadableRunId = yield* createRun(unreadable, "running");
+      const queuedRunId = yield* createRun(unreadableMessage, "queued", {
+        startedAt: null,
+        queuePosition: 1,
+      });
+      const messageId = MessageId.make(`message:${queuedRunId}`);
+      yield* projections.apply({
+        id: EventId.make(`event:${messageId}`),
+        type: "message.updated",
+        threadId: unreadableMessage,
+        runId: queuedRunId,
+        occurredAt: now,
+        payload: {
+          id: messageId,
+          threadId: unreadableMessage,
+          runId: queuedRunId,
+          nodeId: null,
+          role: "user",
+          text: "Queued work",
+          attachments: [],
+          streaming: false,
+          createdAt: now,
+          updatedAt: now,
+          createdBy: "user",
+          creationSource: "web",
+        },
+      });
       yield* createRun(readable, "running");
       yield* sql`
         UPDATE orchestration_v2_projection_runs
         SET payload_json = json_set(payload_json, '$.status', 'from-a-newer-build')
         WHERE run_id = ${unreadableRunId}
       `;
-      assert.deepEqual(yield* projections.getRecoveryThreadIds("runtime"), [unreadable, readable]);
+      // Read only after the thread's recovery projection decoded.
+      yield* sql`
+        UPDATE orchestration_v2_projection_messages
+        SET payload_json = json_set(payload_json, '$.role', 'from-a-newer-build')
+        WHERE message_id = ${messageId}
+      `;
+      assert.deepEqual(yield* projections.getRecoveryThreadIds("runtime"), [
+        unreadable,
+        unreadableMessage,
+        readable,
+      ]);
 
       const summary = yield* recovery.reconcile(trigger);
 
       assert.equal(summary.terminalizedRuns, 1);
-      assert.deepEqual(yield* projections.getRecoveryThreadIds("runtime"), [unreadable]);
+      assert.deepEqual(yield* projections.getRecoveryThreadIds("runtime"), [
+        unreadable,
+        unreadableMessage,
+      ]);
     }).pipe(Effect.provide(layerRecoveryTest)),
 );
 
