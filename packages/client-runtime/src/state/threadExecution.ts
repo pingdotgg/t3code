@@ -812,10 +812,11 @@ export interface RunStopPresentation {
 /**
  * A Stop the provider has not finished yet. It stays `stopping` while the agent winds down,
  * since some providers confirm the request before the turn actually ends. On a run that
- * already ended, only an unanswered Stop of its background work counts.
+ * already ended, only an unanswered Stop of its background work counts, or an earlier turn that
+ * ignored every stop and so kept the run from starting.
  */
 export function presentRunStop(
-  projection: Pick<ThreadStructure, "runs" | "turnItems">,
+  projection: Pick<ThreadStructure, "runs" | "turnItems" | "providerTurns">,
 ): RunStopPresentation | null {
   let active: ThreadStructure["runs"][number] | null = null;
   let latest: ThreadStructure["runs"][number] | null = null;
@@ -831,11 +832,28 @@ export function presentRunStop(
   }
   const run = active ?? latest;
   if (run === null) return null;
+  const earlierTurnRunning =
+    run.status === "failed" &&
+    projection.providerTurns.some(
+      (turn) => turn.status === "running" && turn.providerThreadId === run.providerThreadId,
+    );
   let request:
     | Extract<ThreadStructure["turnItems"][number], { type: "run_interrupt_request" }>
     | undefined;
   for (const item of projection.turnItems) {
     if (item.runId !== run.id || item.status === "cancelled") continue;
+    // The id ProviderTurnStartService gives the error when an earlier turn ignored every stop.
+    if (
+      earlierTurnRunning &&
+      item.type === "error" &&
+      item.id.endsWith(":signal:provider-turn-recovery-failure")
+    )
+      return {
+        state: "unresponsive",
+        runId: run.id,
+        requestedAt: DateTime.formatIso(item.updatedAt),
+        background: false,
+      };
     if (item.type === "run_interrupt_result") return null;
     if (item.type === "run_interrupt_request") request = item;
   }

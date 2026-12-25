@@ -2086,7 +2086,7 @@ const make = Effect.gen(function* () {
     function* (input) {
       // Under the thread lock no new run can be created between the check and the kill. The
       // settlement below dispatches, which takes that lock itself, so it runs after release.
-      const { providerThreads, providerTurn, target, killed } = yield* threadDispatch.withLock(
+      const { providerThreads, stoppedTurns, target, killed } = yield* threadDispatch.withLock(
         input.threadId,
         Effect.gen(function* () {
           const records = yield* orchestrator.getThreadRecords(
@@ -2125,7 +2125,7 @@ const make = Effect.gen(function* () {
               reason: "superseded",
             });
           }
-          const providerTurn =
+          const targetTurn =
             target === undefined
               ? undefined
               : (yield* orchestrator.getThreadRecords(input.threadId, ["providerTurns"], {
@@ -2133,9 +2133,19 @@ const make = Effect.gen(function* () {
                 })).providerTurns.findLast(
                   (turn) => !isActiveRun(target) || turn.status === "running",
                 );
+          // A run that failed because earlier turns ignored Stop has no turn of its own.
+          const stoppedTurns =
+            targetTurn !== undefined
+              ? [targetTurn]
+              : target === undefined || isActiveRun(target) || target.providerThreadId === null
+                ? []
+                : (yield* orchestrator.getThreadRecords(input.threadId, ["providerTurns"], {
+                    providerTurnThreadIds: [target.providerThreadId],
+                    runningProviderTurnsOnly: true,
+                  })).providerTurns;
           // Shared scopes are never tracked per thread, so this only kills the thread's own agent.
           const killed = yield* agentScope.kill(input.threadId);
-          return { providerThreads: records.providerThreads, providerTurn, target, killed };
+          return { providerThreads: records.providerThreads, stoppedTurns, target, killed };
         }),
       );
       const sessionIds = new Set(
@@ -2148,29 +2158,27 @@ const make = Effect.gen(function* () {
       // A run that already ended may still hold background work; settling it is a no-op otherwise.
       const run = target;
       if (run !== undefined) {
-        const active = isActiveRun(run);
-        const commandId = CommandId.make(
-          `server:force-stop:${run.id}:${yield* Clock.currentTimeMillis}`,
-        );
-        yield* providerTurn === undefined && !active
-          ? Effect.void
-          : providerTurn === undefined
-            ? orchestrator.dispatch({
-                type: "run.interrupt",
-                commandId,
-                threadId: input.threadId,
-                runId: run.id,
-                reason: FORCE_STOP_REASON,
-                allowAlreadySettled: true,
-              })
-            : orchestrator.dispatch({
-                type: "thread.background-work.settle",
-                commandId,
-                threadId: input.threadId,
-                providerThreadId: providerTurn.providerThreadId,
-                providerTurnId: providerTurn.id,
-                reason: FORCE_STOP_REASON,
-              });
+        const commandId = `server:force-stop:${run.id}:${yield* Clock.currentTimeMillis}`;
+        if (stoppedTurns.length === 0 && isActiveRun(run)) {
+          yield* orchestrator.dispatch({
+            type: "run.interrupt",
+            commandId: CommandId.make(commandId),
+            threadId: input.threadId,
+            runId: run.id,
+            reason: FORCE_STOP_REASON,
+            allowAlreadySettled: true,
+          });
+        }
+        for (const turn of stoppedTurns) {
+          yield* orchestrator.dispatch({
+            type: "thread.background-work.settle",
+            commandId: CommandId.make(`${commandId}:${turn.id}`),
+            threadId: input.threadId,
+            providerThreadId: turn.providerThreadId,
+            providerTurnId: turn.id,
+            reason: FORCE_STOP_REASON,
+          });
+        }
       }
       const ownProviderThreadIds = providerThreads.flatMap((providerThread) =>
         providerThread.appThreadId === input.threadId ? [providerThread.id] : [],

@@ -16522,6 +16522,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           effects,
           now,
         });
+      } else if (!isLiveRun(stoppedRun) && providerTurn.status === "running") {
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "provider-turn.updated",
+          threadId: command.threadId,
+          runId: stoppedRun.id,
+          ...(providerTurn.nodeId === null ? {} : { nodeId: providerTurn.nodeId }),
+          providerInstanceId: stoppedRun.providerInstanceId,
+          occurredAt: now,
+          payload: { ...providerTurn, status: "interrupted", completedAt: now },
+        });
       }
       // A new turn may have started since Stop; its work is not this Stop's.
       if (runs.some((run) => run.id !== stoppedRun.id && isLiveRun(run))) {

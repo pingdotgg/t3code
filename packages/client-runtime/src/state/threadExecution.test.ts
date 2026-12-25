@@ -22,6 +22,7 @@ import {
 } from "@t3tools/shared/orchestrationV2ThreadError";
 import { describe, expect, it } from "vite-plus/test";
 
+import type { ThreadStructure } from "./models.ts";
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
 import {
   canResumeThread,
@@ -456,6 +457,19 @@ describe("presentRunStop", () => {
   });
   const running = run("run-stopping", 1, "running");
   const request = signal("run_interrupt_request", running.id);
+  const ignoredEveryStop = {
+    ...request,
+    id: TurnItemId.make("turn-item:run:run-stopping:signal:provider-turn-recovery-failure"),
+    type: "error" as const,
+    status: "failed" as const,
+    title: "Provider turn recovery failed",
+    failure: {
+      class: "provider_error" as const,
+      message: "Timed out",
+      code: null,
+      retryable: null,
+    },
+  };
 
   it.each([
     {
@@ -488,8 +502,26 @@ describe("presentRunStop", () => {
       turnItems: [{ ...request, unresponsiveAt: now }],
       state: "unresponsive",
     },
-  ])("presents $name", ({ runs, turnItems, state }) => {
-    expect(presentRunStop({ runs, turnItems })?.state ?? null).toBe(state);
+    {
+      name: "a failed run held up by an earlier turn that ignored Stop",
+      runs: [{ ...running, status: "failed" as const, completedAt: now }],
+      turnItems: [ignoredEveryStop],
+      providerTurns: [
+        { providerThreadId: null, status: "running" },
+      ] as unknown as ThreadStructure["providerTurns"],
+      state: "unresponsive",
+      background: false,
+    },
+    {
+      name: "nothing once that earlier turn has ended",
+      runs: [{ ...running, status: "failed" as const, completedAt: now }],
+      turnItems: [ignoredEveryStop],
+      state: null,
+    },
+  ])("presents $name", ({ runs, turnItems, providerTurns = [], state, background }) => {
+    const stop = presentRunStop({ runs, turnItems, providerTurns });
+    expect(stop?.state ?? null).toBe(state);
+    if (background !== undefined) expect(stop?.background).toBe(background);
   });
 });
 
