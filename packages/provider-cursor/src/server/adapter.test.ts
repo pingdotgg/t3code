@@ -52,6 +52,7 @@ import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
 import { loadCursorSdk } from "./sdk.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
+import { openCursorHarness, cursorRunResult, CURSOR_TEST_LAYER } from "./fakeCursorRunner.ts";
 
 // The SDK reads CURSOR_BACKEND_URL once when it loads, before any test body runs.
 const cursorBackendUrl = await vi.hoisted(async () => {
@@ -681,6 +682,37 @@ describe("CursorAdapterV2", () => {
       });
       const { terminal } = yield* thread.turn("hi");
       assert.isTrue(cancelled, "the run repeated its answer until the SDK gave up");
+      assert.equal(terminal.status, "completed");
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
+  it.effect("[#65694] lets a run continue past consecutive server-side tool steps", () =>
+    Effect.gen(function* () {
+      let cancelled = false;
+      const { thread } = yield* openCursorHarness({
+        onSend: ({ emitDelta, agentId, runId }) =>
+          Effect.succeed({
+            agentId,
+            runId,
+            // Cursor runs web search and fetch on its side: it lists the requests but sends no
+            // tool-call updates for them.
+            wait: Effect.gen(function* () {
+              for (const [stepId, callCount] of [8, 8, 0].entries()) {
+                yield* emitDelta({ type: "step-started", stepId });
+                yield* emitDelta({ type: "text-delta", text: "Checking sources." });
+                yield* emitDelta({ type: "tool-requests-listed", callCount });
+                yield* emitDelta({ type: "step-completed", stepId, stepDurationMs: 1 });
+              }
+              yield* emitDelta({ type: "turn-ended" });
+              return cursorRunResult(cancelled ? "cancelled" : "finished", { id: runId });
+            }),
+            cancel: Effect.sync(() => {
+              cancelled = true;
+            }),
+          }),
+      });
+      const { terminal } = yield* thread.turn("hi");
+      assert.isFalse(cancelled, "the run was cancelled while it was still using web tools");
       assert.equal(terminal.status, "completed");
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
