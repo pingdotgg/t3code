@@ -139,3 +139,16 @@ it.effect(
       }
     }).pipe(Effect.provide(settingsApp("/settings/chat"))),
 );
+
+it.effect(
+  "settings search finds Telemetry and Source control by their section titles, as apps/web (#64506)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const field = HtmlLocator.role("combobox", { name: "Search settings" });
+      yield* play.type(field, "Privacy & telemetry");
+      yield* play.expect(HtmlLocator.role("option", { name: /^Telemetry/ })).toExist();
+      yield* play.type(field, "Source control providers");
+      yield* play.expect(HtmlLocator.role("option", { name: /^Source control/ })).toExist();
+    }).pipe(Effect.provide(settingsApp("/settings/chat"))),
+);

@@ -611,6 +611,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     title: msg("Telemetry"),
     to: "general",
     searchTerms: [
+      msg("Privacy & telemetry"),
       msg(
         "privacy analytics usage data tracking opt out diagnostics crash reports off minimal full",
       ),
@@ -1192,6 +1193,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     to: "source-control",
     scope: "environment-defaults",
     searchTerms: [
+      msg("Source control providers"),
       msg("Version Control"),
       msg("Server environment"),
       "version control git GitHub GitLab Bitbucket Azure DevOps hosting integrations credentials scan server environment",
