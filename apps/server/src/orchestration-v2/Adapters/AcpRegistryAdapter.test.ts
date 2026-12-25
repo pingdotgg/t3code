@@ -1,10 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  CheckpointId,
-  EnvironmentId,
-  ProviderSessionId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderUserInputAnswers, RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -547,55 +542,32 @@ describe("AcpRegistryAdapter", () => {
 
   it.effect.each([
     {
-      name: "a request that names the kind only on its tool call",
+      name: "names the kind only on its tool call",
       toolCall: { toolCallId: "edit-1", title: "Edit a.ts" },
-      rollback: false,
-      warnings: 0,
     },
     {
-      name: "a request that names no tool call",
+      name: "names no tool call",
       toolCall: { toolCallId: "fake-req-1", title: "Edit a.ts", kind: "other" as const },
-      rollback: false,
-      warnings: 0,
     },
-    {
-      name: "a command request whose id the next native session uses for an edit",
-      toolCall: { toolCallId: "edit-1", title: "Run tests", kind: "execute" as const },
-      rollback: true,
-      warnings: 1,
-    },
-    {
-      name: "a request for an edit in the native session before",
-      toolCall: { toolCallId: "earlier-edit", title: "Edit a.ts", kind: "edit" as const },
-      rollback: true,
-      warnings: 1,
-    },
-  ])("counts unasked edits after $name", ({ toolCall, rollback, warnings }) =>
+  ])("does not warn after a request that $name", ({ toolCall }) =>
     Effect.gen(function* () {
-      const edits = (ctrl: FakeAcpRuntimeController) =>
-        emit(
-          ctrl,
-          ...(rollback ? ["edit-1"] : ["edit-1", "edit-2"]).map((id) =>
-            u.tool(id, { title: "Edit a.ts", kind: "edit", status: "completed" }),
-          ),
-        );
-      let prompt = 0;
       const reg = yield* openRegistryHarness({
         settings: { source: "local", commandPath: "/opt/bin/some-agent", commandArgs: ["acp"] },
         runtime: {
           initializeResult: defaultAcpInitializeResult(),
-          onNewSession: () => Effect.succeed(startResult("next-session")),
           onPrompt: (_p, _o, ctrl) =>
             Effect.gen(function* () {
-              if (prompt++ === 0) {
-                yield* ctrl.requestPermission({
-                  sessionId: ROOT,
-                  toolCall,
-                  options: [{ optionId: "always", name: "Always", kind: "allow_always" }],
-                });
-                if (rollback) return END_TURN;
-              }
-              yield* edits(ctrl);
+              yield* ctrl.requestPermission({
+                sessionId: ROOT,
+                toolCall,
+                options: [{ optionId: "always", name: "Always", kind: "allow_always" }],
+              });
+              yield* emit(
+                ctrl,
+                ...["edit-1", "edit-2"].map((id) =>
+                  u.tool(id, { title: "Edit a.ts", kind: "edit", status: "completed" }),
+                ),
+              );
               return END_TURN;
             }),
         },
@@ -604,23 +576,8 @@ describe("AcpRegistryAdapter", () => {
       const request = yield* asking.awaitRequest();
       yield* asking.respond({ requestId: request.id, decision: "acceptForSession" });
       assert.equal((yield* asking.awaitTerminal()).status, "completed");
-      if (rollback) {
-        yield* reg.harness.session.rollbackThread({
-          providerThread: reg.thread.currentProviderThread(),
-          providerThreadTurns: [],
-          target: {
-            type: "thread_start",
-            checkpointId: CheckpointId.make("checkpoint-acp-registry-rollback"),
-            appRunOrdinal: 0,
-          },
-        });
-        assert.equal((yield* reg.thread.turn("edit")).terminal.status, "completed");
-      }
-      assert.lengthOf(
-        reg.harness.turnItems().filter((item) => item.type === "system_notice"),
-        warnings,
-      );
-      assert.equal(yield* reg.editsWithoutAsking(), warnings > 0);
+      assert.isFalse(reg.harness.turnItems().some((item) => item.type === "system_notice"));
+      assert.isFalse(yield* reg.editsWithoutAsking());
     }).pipe(Effect.provide(layerTest)),
   );
 

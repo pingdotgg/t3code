@@ -1,4 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { providerRuntimeModeLimitMessage } from "@t3tools/client-runtime/contract-labels";
 import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
 import {
   isReasoningSelect,
@@ -23,6 +24,7 @@ import {
   resolveModelPreferences,
 } from "@t3tools/shared/serverSettings";
 import { T3UIKit } from "app-t3uikit";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import {
@@ -110,6 +112,8 @@ export const RUNTIME_MODE_CHOICES: ReadonlyArray<{
 
 // The picker is one native sheet, reused: these say which thread or draft it edits and what it shows.
 const targetAtom = Atom.make<PickerTarget | null>(null).pipe(Atom.keepAlive);
+/** Whether the sheet is up. Its root outlives it, so queries read this to ask again on each open. */
+const presentedAtom = Atom.make(false).pipe(Atom.keepAlive);
 const queryAtom = Atom.make("").pipe(Atom.keepAlive);
 /** The providers whose older models "Show more" has revealed, until the sheet opens again. */
 const expandedLegacyAtom = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(Atom.keepAlive);
@@ -143,6 +147,7 @@ export function useThreadPicks(ref: ThreadRef | null) {
   return {
     config,
     projectId,
+    cwd: shell?.worktreePath ?? project?.workspaceRoot ?? null,
     options,
     selection,
     current,
@@ -155,6 +160,7 @@ export function useThreadPicks(ref: ThreadRef | null) {
 const NO_SHELL = Atom.make(null);
 const NO_PROJECT = Atom.make(null);
 const NO_SETTINGS = Atom.make<ComposerSettings>({});
+const NO_RUNTIME_MODE_LIMITS = Atom.make(AsyncResult.initial<never, never>(false));
 
 /** What the composer chip shows: the model's short name and its reasoning effort. */
 export function useModelSummary(ref: ThreadRef) {
@@ -217,7 +223,12 @@ type OptionsState = {
   readonly descriptors: ReadonlyArray<ProviderOptionDescriptor>;
   readonly selection: ModelSelection | null;
   readonly runtimeMode: RuntimeMode;
-  readonly runtimeModes: ReadonlyArray<{ readonly mode: RuntimeMode; readonly label: string }>;
+  readonly runtimeModes: ReadonlyArray<{
+    readonly mode: RuntimeMode;
+    readonly label: string;
+    /** Why the provider cannot run it here. A thread already in the mode keeps it. */
+    readonly disabledReason: string | undefined;
+  }>;
   readonly currentModelLabel: string | null;
   readonly showModelSubtitle: boolean;
 };
@@ -440,6 +451,8 @@ function OptionMenuRow(props: {
     readonly id: string;
     readonly title: string;
     readonly on: boolean;
+    readonly subtitle?: string;
+    readonly disabled?: boolean;
   }>;
   readonly onSelect: (id: string) => void;
 }) {
@@ -581,6 +594,9 @@ function OptionsCardView(props: { readonly state: OptionsState; readonly bottomI
           id: choice.mode,
           title: m(choice.label),
           on: choice.mode === state.runtimeMode,
+          ...(choice.disabledReason === undefined
+            ? {}
+            : { subtitle: choice.disabledReason, disabled: true }),
         }))}
         onSelect={(id) => {
           const choice = state.runtimeModes.find((candidate) => candidate.mode === id);
@@ -681,11 +697,32 @@ function ModelPickerContent() {
   const draftCurrent = draftTarget
     ? findModelOption(draftConfig, draftOptions, draftTarget.selection)
     : null;
+  const draftProject = useAtomValue(
+    draftTarget?.projectId
+      ? environmentProjects.projectAtom({
+          environmentId: draftTarget.environmentId,
+          projectId: draftTarget.projectId,
+        })
+      : NO_PROJECT,
+  );
   const config = draftTarget ? draftConfig : threadPicks.config;
   const options = draftTarget ? draftOptions : threadPicks.options;
   const selection = draftTarget ? draftTarget.selection : threadPicks.selection;
   const current = draftTarget ? draftCurrent : threadPicks.current;
   const runtimeMode = draftTarget ? draftTarget.runtimeMode : threadPicks.runtimeMode;
+  const cwd = draftTarget ? draftProject?.workspaceRoot : threadPicks.cwd;
+  const presented = useAtomValue(presentedAtom);
+  const runtimeModeLimits = AsyncResult.getOrElse(
+    useAtomValue(
+      presented && target !== null && current !== null && cwd
+        ? serverEnvironment.providerRuntimeModeLimits({
+            environmentId: target.environmentId,
+            input: { instanceId: current.selection.instanceId, cwd },
+          })
+        : NO_RUNTIME_MODE_LIMITS,
+    ),
+    () => null,
+  )?.limits;
 
   const favorites = resolveModelPreferences(config?.settings ?? DEFAULT_SERVER_SETTINGS).favorites;
   const providers = config?.providers ?? [];
@@ -741,7 +778,10 @@ function ModelPickerContent() {
         current.supportedRuntimeModes.includes(choice.mode)) &&
       (managedRuntimeModeDenial(config?.managedPolicy, choice.mode) === undefined ||
         choice.mode === runtimeMode),
-  );
+  ).map((choice) => ({
+    ...choice,
+    disabledReason: providerRuntimeModeLimitMessage(runtimeModeLimits, choice.mode, m),
+  }));
 
   const actionsRef = useRef<PickerActions>({
     selectRail: () => {},
@@ -860,7 +900,7 @@ function ModelPickerContent() {
     current?.key ?? "",
     currentInVisibleRail ? "1" : "0",
     runtimeMode,
-    runtimeModes.map((choice) => choice.mode).join(","),
+    runtimeModes.map((choice) => `${choice.mode}:${choice.disabledReason ?? ""}`).join(","),
     descriptors
       .map((item) => `${item.id}=${String(getProviderOptionCurrentValue(item, selection) ?? "")}`)
       .join("|"),
@@ -1102,6 +1142,7 @@ let sheet: ViewController | undefined;
 
 function presentModelSheet(target: PickerTarget): void {
   appAtomRegistry.set(targetAtom, target);
+  appAtomRegistry.set(presentedAtom, true);
   appAtomRegistry.set(queryAtom, "");
   appAtomRegistry.set(railAtom, null);
   appAtomRegistry.set(expandedLegacyAtom, new Set<string>());
@@ -1119,7 +1160,10 @@ function presentModelSheet(target: PickerTarget): void {
     "",
     mNow(msg("Find a model")),
     (text) => appAtomRegistry.set(queryAtom, text),
-    () => appAtomRegistry.set(queryAtom, ""),
+    () => {
+      appAtomRegistry.set(queryAtom, "");
+      appAtomRegistry.set(presentedAtom, false);
+    },
   );
 }
 
