@@ -13,6 +13,9 @@ import { environmentCatalog } from "~/connection/catalog";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { projectEnvironment } from "~/state/projects";
 
+// Each publish walks and compares the whole tree, so folders that load together share one.
+const PUBLISH_INTERVAL_MS = 50;
+
 export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
   const m = useMessages();
   const [directories, setDirectories] = useState(new Map<string, readonly ProjectEntry[]>());
@@ -33,6 +36,26 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
   const active = useRef(true);
   const running = useRef(0);
   const waiting = useRef<Array<() => void>>([]);
+  // State updates not applied yet, in order, so a folder's listing, error and loading mark show
+  // together.
+  const updates = useRef<Array<() => void>>([]);
+  const publishedAt = useRef(-Infinity);
+  const publishTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  const publishNow = () => {
+    clearTimeout(publishTimer.current);
+    publishTimer.current = undefined;
+    publishedAt.current = performance.now();
+    for (const update of updates.current.splice(0)) update();
+  };
+  /** Applies the updates at once unless other folders are still loading. */
+  const publish = () => {
+    const wait = publishedAt.current + PUBLISH_INTERVAL_MS - performance.now();
+    if (requests.current.size === 0 || wait <= 0) publishNow();
+    else if (publishTimer.current === undefined) {
+      publishTimer.current = setTimeout(publishNow, wait);
+    }
+  };
 
   const startRequest = (directoryPath: string, refresh: boolean): Promise<void> => {
     loaded.current.add(directoryPath);
@@ -116,28 +139,32 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
             });
           if (!unchanged) {
             listings.current = next;
-            setDirectories(next);
+            updates.current.push(() => setDirectories(next));
           }
-          if (removed.length > 0)
-            setLoadingDirectories((previous) => {
-              const remaining = new Set(previous);
-              for (const path of removed) remaining.delete(path);
+          updates.current.push(() => {
+            if (removed.length > 0)
+              setLoadingDirectories((previous) => {
+                const remaining = new Set(previous);
+                for (const path of removed) remaining.delete(path);
+                return remaining;
+              });
+            setErrors((previous) => {
+              const cleared = [directoryPath, ...removed].filter((path) => previous.has(path));
+              if (cleared.length === 0) return previous;
+              const remaining = new Map(previous);
+              for (const path of cleared) remaining.delete(path);
               return remaining;
             });
-          setErrors((previous) => {
-            const cleared = [directoryPath, ...removed].filter((path) => previous.has(path));
-            if (cleared.length === 0) return previous;
-            const remaining = new Map(previous);
-            for (const path of cleared) remaining.delete(path);
-            return remaining;
           });
         } else {
           loaded.current.delete(directoryPath);
           const cause = Cause.squash(result.cause);
-          setErrors((previous) =>
-            new Map(previous).set(
-              directoryPath,
-              thrownErrorMessage(cause, m) ?? m(msg("Unable to load folder.")),
+          updates.current.push(() =>
+            setErrors((previous) =>
+              new Map(previous).set(
+                directoryPath,
+                thrownErrorMessage(cause, m) ?? m(msg("Unable to load folder.")),
+              ),
             ),
           );
         }
@@ -148,13 +175,16 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
         const current = requests.current.get(directoryPath) === request;
         if (current) requests.current.delete(directoryPath);
         if (!active.current) return;
-        setPending((count) => count - 1);
-        if (!refresh && current)
-          setLoadingDirectories((previous) => {
-            const next = new Set(previous);
-            next.delete(directoryPath);
-            return next;
-          });
+        updates.current.push(() => {
+          setPending((count) => count - 1);
+          if (!refresh && current)
+            setLoadingDirectories((previous) => {
+              const next = new Set(previous);
+              next.delete(directoryPath);
+              return next;
+            });
+        });
+        publish();
       });
     requests.current.set(directoryPath, request);
     return request;
@@ -177,8 +207,11 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
       return followUp;
     }
     if (!refresh && loaded.current.has(directoryPath)) return Promise.resolve();
-    setPending((count) => count + 1);
-    if (!refresh) setLoadingDirectories((previous) => new Set(previous).add(directoryPath));
+    updates.current.push(() => {
+      setPending((count) => count + 1);
+      if (!refresh) setLoadingDirectories((previous) => new Set(previous).add(directoryPath));
+    });
+    publish();
     return startRequest(directoryPath, refresh);
   };
 
