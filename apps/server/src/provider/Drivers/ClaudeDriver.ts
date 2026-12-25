@@ -90,16 +90,25 @@ const decodeCachedUsage = Schema.decodeUnknownOption(
   }),
 );
 
-function matchesCachedUsage(saved: Readonly<Record<string, unknown>>, reported: object) {
-  if (NodeUtil.isDeepStrictEqual(reported, saved)) return true;
-  // Claude Code drops limits on a fallback read. For a recent cache hit it can
-  // keep limits and add an empty model_scoped array.
+const CACHED_USAGE_ANSWER_MAX_AGE_MS = 90_000;
+
+function matchesCachedUsage(
+  saved: Readonly<Record<string, unknown>>,
+  reported: object,
+  savedAgeMs: number,
+) {
+  // Claude Code drops limits on a fallback read.
   const { limits, ...rest } = saved;
-  if (!Array.isArray(limits)) return false;
-  if (!("limits" in reported)) return NodeUtil.isDeepStrictEqual(reported, rest);
+  if (Array.isArray(limits) && NodeUtil.isDeepStrictEqual(reported, rest)) return true;
+  // An answer with limits is the saved one only while Claude Code still answers from it, about a
+  // minute. It saves a new answer after returning it, so unchanged numbers match an older file too.
+  if ("limits" in reported && savedAgeMs > CACHED_USAGE_ANSWER_MAX_AGE_MS) return false;
   return (
-    saved.model_scoped == null &&
-    NodeUtil.isDeepStrictEqual(reported, { ...saved, model_scoped: [] })
+    NodeUtil.isDeepStrictEqual(reported, saved) ||
+    // For a recent cache hit it can add an empty model_scoped array.
+    (Array.isArray(limits) &&
+      saved.model_scoped == null &&
+      NodeUtil.isDeepStrictEqual(reported, { ...saved, model_scoped: [] }))
   );
 }
 
@@ -292,12 +301,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           // get_usage can succeed with a saved reading. Giving it the probe time would
           // let it replace newer streamed windows.
           const saved = Option.getOrUndefined(decodeCachedUsage(cachedUsage));
-          if (
-            !saved ||
-            saved.accountUuid !== account.accountUuid ||
-            saved.fetchedAtMs >= Date.parse(probe.usageCheckedAt) ||
-            !matchesCachedUsage(saved.utilization, limits)
-          ) {
+          if (!saved || saved.accountUuid !== account.accountUuid) return result;
+          const savedAgeMs = Date.parse(probe.usageCheckedAt) - saved.fetchedAtMs;
+          if (savedAgeMs <= 0 || !matchesCachedUsage(saved.utilization, limits, savedAgeMs)) {
             return result;
           }
           return {
