@@ -343,6 +343,7 @@ import {
 } from "./thread-feed-scroll-position";
 import {
   collapsedWorkLogHeight,
+  joinedWorkGroupHeight,
   ThreadDisclosureChevron,
   THREAD_DISCLOSURE_TRANSITION_MS,
   ThreadWorkGroupToggle,
@@ -2360,6 +2361,8 @@ function renderFeedEntry(
     readonly expandedWorkRows: Record<string, boolean>;
     readonly workRowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
     readonly workGroupScrollPositions: Map<string, ThreadWorkGroupScrollPosition>;
+    readonly expandedWorkRowHeights: Map<string, number>;
+    readonly onWorkGroupResize: (key: string, height: number) => void;
     readonly unsettledTurnId: RunId | null;
     readonly runlessWorkActive: boolean;
     readonly compactionLabelsByEntryId: ReadonlyMap<string, { title: string; compacting: string }>;
@@ -3221,6 +3224,7 @@ function renderFeedEntry(
   }
   return (
     <ThreadWorkLog
+      onGroupResize={props.onWorkGroupResize}
       activities={entry.activities}
       continuesWorkLog={entry.continuesWorkLog}
       detailRef={props.detailRef}
@@ -3231,6 +3235,7 @@ function renderFeedEntry(
       expandedRows={props.expandedWorkRows}
       rowSizing={props.workRowSizing}
       scrollPositions={props.workGroupScrollPositions}
+      expandedRowHeights={props.expandedWorkRowHeights}
       iconSubtleColor={iconSubtleColor}
       edgeFadeColor={props.screenColor}
       themeAppearance={props.themeAppearance}
@@ -4660,6 +4665,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const [workGroupScrollPositions] = useState(
     () => new Map<string, ThreadWorkGroupScrollPosition>(),
   );
+  const [expandedWorkRowHeights] = useState(() => new Map<string, number>());
 
   // Opening at a message: once the filled list has loaded, the render that sees
   // the jump unfolds a run hiding the message and stops following the end, so
@@ -5299,7 +5305,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // Without this, every row above the viewport is assumed to be
   // estimatedItemSize tall, and scrolling up through unmeasured content
   // corrects each row's height as it mounts — the feed visibly jumps.
-  const getFixedItemSize = (entry: ThreadFeedRow) => {
+  const getFixedItemSize = (entry: ThreadFeedRow, index: number) => {
     if (gapSeamsByRow.has(entry.id)) return undefined;
     if (entry.type === "guest-pending") return undefined;
     if (entry.type === "pending-fold") {
@@ -5328,11 +5334,18 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         if (isContextCompactionActivityGroup(entry) || isContextHandoffActivityGroup(entry)) {
           return undefined;
         }
-        if (
-          entry.activities[0]?.groupedToolDetail &&
-          entry.activities.every((activity) => activity.workEntry.itemType === "reasoning")
-        ) {
-          return undefined;
+        // The nested list can still be showing its expanded height during a collapse, so it is
+        // measured. Until then, the list would guess a new group's height from earlier groups.
+        if (entry.activities[0]?.groupedToolDetail) {
+          return index === setupAnchorIndex
+            ? undefined
+            : joinedWorkGroupHeight(
+                entry.activities,
+                expandedWorkRows,
+                expandedWorkRowHeights,
+                workRowSizing.estimatedRowHeight,
+                entry.continuesWorkLog,
+              );
         }
         return entry.activities.some(
           (activity) => activity.prominent || expandedWorkRows[activity.id],
@@ -5447,6 +5460,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           ) : null}
           {renderFeedEntry(info, {
             m,
+            onWorkGroupResize: (key, height) => {
+              if (gapSeamsByRow.has(key) || info.index === setupAnchorIndex) return;
+              listRef.current?.setItemSize(key, { width: 0, height });
+            },
             detailRef: props.detailRef,
             formatMessageTime,
             environmentId: props.environmentId,
@@ -5466,6 +5483,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             expandedWorkRows,
             workRowSizing,
             workGroupScrollPositions,
+            expandedWorkRowHeights,
             unsettledTurnId,
             runlessWorkActive,
             compactionLabelsByEntryId,

@@ -2,6 +2,10 @@ import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
+import {
+  type AttachmentAddition,
+  insertInAddedOrder,
+} from "@t3tools/client-runtime/state/attachments";
 import { useAtomValue } from "@effect/atom-react";
 import { getMessages, msg } from "gt-react-native";
 
@@ -36,6 +40,10 @@ import {
   type ProviderInteractionMode,
   type RuntimeMode,
 } from "@t3tools/contracts/providerPolicy";
+import {
+  ThreadGroup as ThreadGroupSchema,
+  type ThreadGroup,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Schema from "effect/Schema";
 import { useEffect, useState } from "react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -459,6 +467,7 @@ export function insertComposerDraftContext(
     attachments?: ReadonlyArray<DraftComposerAttachment>;
   },
   target?: ComposerDraftInsertion,
+  addition?: AttachmentAddition,
 ): boolean {
   let inserted = false;
   let removed: ReadonlyArray<DraftComposerAttachment> = [];
@@ -473,7 +482,7 @@ export function insertComposerDraftContext(
       return current;
     const nextDraft = draftWithInsertedContext(
       draftKey,
-      { ...draft, attachments: [...draft.attachments, ...attachments] },
+      { ...draft, attachments: insertInAddedOrder(draft.attachments, attachments, addition) },
       content,
       target,
     );
@@ -538,6 +547,8 @@ export interface ComposerDraft {
   readonly freshContext?: boolean;
   readonly workspaceSelection?: ComposerDraftWorkspaceSelection;
   readonly project?: ComposerDraftProject;
+  /** A new task started from a group heading: its thread joins this group. */
+  readonly group?: ThreadGroup;
 }
 
 export interface ComposerDraftProject {
@@ -580,6 +591,7 @@ export type ComposerDraftSettingsUpdate = Pick<
   | "freshContext"
   | "workspaceSelection"
   | "project"
+  | "group"
 >;
 
 const ComposerDraftWorkspaceSelectionSchema = Schema.Struct({
@@ -615,6 +627,7 @@ const ComposerDraftSchema = Schema.Struct({
   freshContext: Schema.optional(Schema.Boolean),
   workspaceSelection: Schema.optional(ComposerDraftWorkspaceSelectionSchema),
   project: Schema.optional(ComposerDraftProjectSchema),
+  group: Schema.optional(ThreadGroupSchema),
 });
 
 const decodeComposerDraft = Schema.decodeUnknownOption(ComposerDraftSchema);
@@ -811,7 +824,7 @@ function restoreMissingComposerFileReferences(
     }
     const key = `${record.kind}:${record.contextId}`;
     if (referenced.has(key)) continue;
-    text += `${text.length > 0 && !/\s$/.test(text) ? " " : ""}${formatComposerContextReference(record)} `;
+    text += `${leadingBoundary(text, text.length)}${formatComposerContextReference(record)} `;
     referenced.add(key);
     changed = true;
   }
@@ -1636,8 +1649,7 @@ export function setComposerDraftText(draftKey: string, value: string): void {
 
 export function insertComposerCitation(draftKey: string, citation: AssistantCitation) {
   const target = captureComposerDraftInsertion(draftKey);
-  const prefix = target.start > 0 && !/\s/.test(target.text[target.start - 1]!) ? " " : "";
-  const value = `${prefix}${serializeAssistantCitation(citation)} `;
+  const value = `${leadingBoundary(target.text, target.start)}${serializeAssistantCitation(citation)} `;
   const text = target.text.slice(0, target.start) + value + target.text.slice(target.end);
   if (!assistantCitationDraftWithinLimit(text)) return false;
   insertComposerDraftText(draftKey, value, target);
@@ -1695,6 +1707,8 @@ export function appendComposerDraftAttachments(
     readonly maxAttachments?: number | ((retained: ComposerDraft) => number);
     /** Leaves the draft unchanged unless every attachment is accepted. */
     readonly allOrNothing?: boolean;
+    /** The work that prepared them, when it took time: keeps them in the order they were added. */
+    readonly addition?: AttachmentAddition;
   },
 ): number {
   if (incoming.length === 0) {
@@ -1759,7 +1773,10 @@ export function appendComposerDraftAttachments(
     if (accepted.length === 0 || (options?.allOrNothing && rejected.length > 0)) {
       return current;
     }
-    let draft = { ...existing, attachments: [...existing.attachments, ...accepted] };
+    let draft = {
+      ...existing,
+      attachments: insertInAddedOrder(existing.attachments, accepted, options?.addition),
+    };
     const referenced = accepted.filter(needsReference);
     if (referenced.length > 0) {
       const records = referenced.map((attachment) => attachmentContextRecord(attachment));
@@ -2031,6 +2048,7 @@ export function clearComposerDraftContentState(
     modelSelection,
     workspaceSelection,
     project: _project,
+    group: _group,
     ...retained
   } = existing;
   const draft = {
@@ -2327,10 +2345,10 @@ export function removeComposerDraftsForEnvironment(
   );
 }
 
-export function createNewTaskDraft(project: {
-  readonly environmentId: EnvironmentId;
-  readonly projectId: ProjectId;
-}): string {
+export function createNewTaskDraft(
+  project: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId },
+  group?: ThreadGroup,
+): string {
   const draftKey = newTaskDraftKey(newDraftId());
   const stamp: ComposerDraftProject = {
     environmentId: project.environmentId,
@@ -2339,7 +2357,7 @@ export function createNewTaskDraft(project: {
   };
   updateComposerDrafts((current) => ({
     ...current,
-    [draftKey]: { ...EMPTY_DRAFT, project: stamp },
+    [draftKey]: { ...EMPTY_DRAFT, project: stamp, ...(group ? { group } : {}) },
   }));
   return draftKey;
 }

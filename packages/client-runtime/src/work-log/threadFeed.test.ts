@@ -1281,7 +1281,9 @@ describe("buildThreadFeed", () => {
 
     const running = activityFor("running");
     expect(workEntryRowLabel(running.workEntry)).toBe("Retrying provider (2)");
-    expect(workEntryRowLabel(running.workEntry, true)).toBe(`${message} Retrying in 3600s.`);
+    expect(workEntryRowLabel(running.workEntry, true)).toBe(
+      `${message} Waiting 3600s before retry.`,
+    );
     const recovered = activityFor("completed");
     expect(workEntryRowLabel(recovered.workEntry)).toBe("Provider recovered (2 retries)");
   });
