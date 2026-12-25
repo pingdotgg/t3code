@@ -491,28 +491,38 @@ function dedupeKeylessCandidates(
   models: ReadonlyMap<number, string | null>,
 ): UsageCandidate[] {
   if (candidates.every(({ keys }) => keys.length > 0)) return [...candidates];
-  const signatures = candidates.map(({ record: { totals } }) =>
-    [
-      totals.uncachedInputTokens,
-      totals.cachedInputTokens,
-      totals.cacheCreationTokens,
-      totals.outputTokens,
-      totals.reasoningTokens,
-    ].join(":"),
+  const signatures = candidates.map(
+    ({ record: { totals } }) =>
+      `${totals.uncachedInputTokens}:${totals.cachedInputTokens}:${totals.cacheCreationTokens}:${totals.outputTokens}:${totals.reasoningTokens}`,
   );
-  const rateModels = candidates.map(({ record, modelId }) => {
+  const rateModels = new Map<string, string | undefined>();
+  const rateModelOf = ({ record, modelId }: UsageCandidate) => {
+    const cacheKey = `${modelId}:${record.model}`;
+    if (rateModels.has(cacheKey)) return rateModels.get(cacheKey);
     const named = antigravityRateModel(record.model);
-    if (isConcreteModel(named)) return named;
     const learned = models.get(modelId);
     const known = learned === null ? undefined : (learned ?? MODEL_IDS[modelId]);
-    return known === undefined ? undefined : antigravityRateModel(known);
-  });
+    const rateModel = isConcreteModel(named)
+      ? named
+      : known === undefined
+        ? undefined
+        : antigravityRateModel(known);
+    rateModels.set(cacheKey, rateModel);
+    return rateModel;
+  };
   const sameModel = (a: number, b: number) => {
-    const [idA, idB] = [candidates[a]!.modelId, candidates[b]!.modelId];
-    const [rateA, rateB] = [rateModels[a], rateModels[b]];
-    if (idA > 0 && idA === idB) return true;
-    if (rateA !== undefined && rateB !== undefined) return rateA === rateB;
-    return idA === 0 || idB === 0;
+    const left = candidates[a]!;
+    const right = candidates[b]!;
+    if (
+      left.modelId === right.modelId &&
+      (left.modelId > 0 || left.record.model === right.record.model)
+    ) {
+      return true;
+    }
+    const leftRate = rateModelOf(left);
+    const rightRate = rateModelOf(right);
+    if (leftRate !== undefined && rightRate !== undefined) return leftRate === rightRate;
+    return left.modelId === 0 || right.modelId === 0;
   };
 
   const dropped = new Set<number>();
@@ -551,17 +561,19 @@ function dedupeKeylessCandidates(
   const result = [...candidates];
   const timeOf = (index: number) => candidates[index]!.record.timestampMs;
   const byTime = (a: number, b: number) => timeOf(a) - timeOf(b) || a - b;
+  const occurrences = new Map<string, number>();
   for (const [signature, { step: steps, generation: generations }] of buckets) {
     steps.sort(byTime);
     generations.sort(byTime);
-    const occurrences = new Map<number, number>();
     // Keyed by time, not position, so another copy of the same conversation yields the same keys.
     const assignKey = (timestampMs: number, copies: readonly number[]) => {
-      const occurrence = (occurrences.get(timestampMs) ?? 0) + 1;
-      occurrences.set(timestampMs, occurrence);
+      const call = `${signature}:${timestampMs}`;
+      const occurrence = (occurrences.get(call) ?? 0) + 1;
+      occurrences.set(call, occurrence);
+      const { sessionId } = candidates[copies[0]!]!.record;
+      const key = `antigravity:keyless:${sessionId}:${call}:${occurrence}`;
       for (const index of copies) {
         const { record } = candidates[index]!;
-        const key = `antigravity:keyless:${record.sessionId}:${signature}:${timestampMs}:${occurrence}`;
         result[index] = {
           ...candidates[index]!,
           record: { ...record, dedupeKey: key },
