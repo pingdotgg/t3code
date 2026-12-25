@@ -36,6 +36,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Config from "../config.ts";
 import { macAgentUsage } from "./Model.ts";
 import * as NativeTelemetryClient from "./NativeTelemetryClient.ts";
+import { readWindowsCommitMemory, type WindowsCommitMemory } from "./windowsCommitMemory.ts";
 import { readWindowsFixedDrivesNative, type WindowsFixedDrive } from "./windowsFixedDrives.ts";
 
 export class HostResources extends Context.Service<
@@ -71,6 +72,7 @@ export const HostSystemProbes = Context.Reference<{
   readonly cpus: () => ReadonlyArray<HostCpuSample>;
   readonly totalmem: () => number;
   readonly freemem: () => number;
+  readonly windowsCommitMemory: () => WindowsCommitMemory | null;
   readonly loadavg: () => ReadonlyArray<number>;
   readonly availableParallelism: () => number;
 }>("t3/resourceTelemetry/HostResources/HostSystemProbes", {
@@ -80,6 +82,7 @@ export const HostSystemProbes = Context.Reference<{
     cpus: () => NodeOS.cpus(),
     totalmem: () => NodeOS.totalmem(),
     freemem: () => NodeOS.freemem(),
+    windowsCommitMemory: readWindowsCommitMemory,
     loadavg: () => NodeOS.loadavg(),
     availableParallelism: () => NodeOS.availableParallelism(),
   }),
@@ -202,6 +205,8 @@ export interface PressureSample {
   readonly memoryAvailableShare: number | null;
   /** macOS `kern.memorystatus_vm_pressure_level`: 1 normal, 2 warning, 4 critical. */
   readonly darwinMemoryLevel: number | null;
+  /** Share of the Windows commit limit left. Allocations fail at zero, however much RAM is free. */
+  readonly windowsCommitAvailableShare: number | null;
   /** Linux PSI avg60 percentages; a minute, so a build's burst is not an overload. */
   readonly cpuSome: number | null;
   readonly ioFull: number | null;
@@ -271,6 +276,14 @@ function diskLevel(previous: HostPressureLevel, free: number, total: number): Ho
   return below("elevated", Math.min(20 * GiB, total * 0.15)) ? "elevated" : "none";
 }
 
+// Windows grows a system-managed page file at about 90% commit; under 5% left, growth is not keeping up.
+function commitLevel(previous: HostPressureLevel, availableShare: number): HostPressureLevel {
+  const below = (level: HostPressureLevel, limit: number) =>
+    availableShare < (RANK[previous] >= RANK[level] ? limit * 1.25 : limit);
+  if (below("severe", 0.05)) return "severe";
+  return below("elevated", 0.1) ? "elevated" : "none";
+}
+
 /**
  * `full` means every task waited. The agents slice is throttled first, so it gets looser
  * thresholds. Host PSI also rises for a cgroup outside T3 stalled at its own limit, so it counts
@@ -284,7 +297,8 @@ export function nextPressureLevels(
     sample.memorySome !== null ||
     sample.memoryFull !== null ||
     sample.agentsMemoryFull !== null ||
-    sample.darwinMemoryLevel !== null;
+    sample.darwinMemoryLevel !== null ||
+    sample.windowsCommitAvailableShare !== null;
   // No hysteresis: a raised memory level must not hold this gate open.
   const hostMemoryCounts =
     sample.memoryAvailableShare === null || sample.memoryAvailableShare < SHORT_MEMORY_SHARE;
@@ -302,6 +316,9 @@ export function nextPressureLevels(
             : sample.darwinMemoryLevel >= 2
               ? "elevated"
               : "none",
+        sample.windowsCommitAvailableShare === null
+          ? "none"
+          : commitLevel(previous.memory, sample.windowsCommitAvailableShare),
       ])
     : previous.memory;
   const cpu =
@@ -1119,6 +1136,9 @@ const make = Effect.fn("makeHostResources")(function* () {
       platform === "darwin"
         ? yield* nativeTelemetry.memoryPressureLevel.pipe(Effect.orElseSucceed(() => null))
         : null;
+    const commit = platform === "win32" ? probes.windowsCommitMemory() : null;
+    const windowsCommitAvailableShare =
+      commit === null || commit.limitBytes <= 0 ? null : commit.availableBytes / commit.limitBytes;
     const cpuSome = psiAverage(cpuPsi, "some", "avg60");
     // Windows reports a zero load average, which would read as calm.
     const loadPerCpu =
@@ -1162,6 +1182,7 @@ const make = Effect.fn("makeHostResources")(function* () {
       agentsMemoryFull: psiAverage(agentsPsi, "full", "avg10"),
       memoryAvailableShare,
       darwinMemoryLevel,
+      windowsCommitAvailableShare,
       cpuSome,
       ioFull: psiAverage(ioPsi, "full", "avg60"),
       loadPerCpu,
@@ -1174,7 +1195,8 @@ const make = Effect.fn("makeHostResources")(function* () {
         sample.memorySome === null &&
         sample.memoryFull === null &&
         sample.agentsMemoryFull === null &&
-        darwinMemoryLevel === null
+        darwinMemoryLevel === null &&
+        windowsCommitAvailableShare === null
           ? counts.memory + 1
           : 0,
       cpu: cpuSome === null && (loadPerCpu === null || cpuIdle === null) ? counts.cpu + 1 : 0,

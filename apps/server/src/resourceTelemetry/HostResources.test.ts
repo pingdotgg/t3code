@@ -90,6 +90,7 @@ function makeHostProbes(options: HostProbeOptions = {}) {
     },
     totalmem: () => 4 * 1024 ** 3,
     freemem: () => 2 * 1024 ** 3,
+    windowsCommitMemory: () => null,
     loadavg: () => [0, 0, 0],
     availableParallelism: () => 8,
     cpus: () => {
@@ -615,6 +616,7 @@ const quiet: HostResources.PressureSample = {
   agentsMemoryFull: 0,
   memoryAvailableShare: 0.6,
   darwinMemoryLevel: null,
+  windowsCommitAvailableShare: null,
   cpuSome: 0,
   ioFull: 0,
   loadPerCpu: null,
@@ -628,6 +630,7 @@ const unread: HostResources.PressureSample = {
   agentsMemoryFull: null,
   memoryAvailableShare: null,
   darwinMemoryLevel: null,
+  windowsCommitAvailableShare: null,
   cpuSome: null,
   ioFull: null,
   loadPerCpu: null,
@@ -659,6 +662,12 @@ describe("pressure levels", () => {
       name: "macOS critical memory pressure",
       previous: {},
       sample: { ...unread, darwinMemoryLevel: 4 },
+      expected: { memory: "severe" },
+    },
+    {
+      name: "Windows almost out of commit, as when the desktop app and server died",
+      previous: {},
+      sample: { ...unread, windowsCommitAvailableShare: 0.027 },
       expected: { memory: "severe" },
     },
     {
