@@ -12366,8 +12366,23 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 new Map(current).set(requestedSessionId, initialNativeMetadata),
               );
             }
+            const resolvedProviderThread: OrchestrationV2ProviderThread =
+              turnInput.providerThread.nativeThreadRef === null
+                ? {
+                    ...turnInput.providerThread,
+                    nativeThreadRef: {
+                      driver,
+                      nativeId: requestedSessionId,
+                      strength: "strong" as const,
+                    },
+                  }
+                : turnInput.providerThread;
+            const resolvedTurnInput =
+              resolvedProviderThread === turnInput.providerThread
+                ? turnInput
+                : { ...turnInput, providerThread: resolvedProviderThread };
             const context: ActiveAcpTurn = {
-              input: turnInput,
+              input: resolvedTurnInput,
               providerTurnId,
               nativeThreadId: requestedSessionId,
               nativeTurnId,
@@ -12493,16 +12508,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     ? turnInput.providerThread.goal
                     : null;
             const activeProviderThread: OrchestrationV2ProviderThread = {
-              ...turnInput.providerThread,
-              ...(turnInput.providerThread.nativeThreadRef === null
-                ? {
-                    nativeThreadRef: {
-                      driver,
-                      nativeId: requestedSessionId,
-                      strength: "strong" as const,
-                    },
-                  }
-                : {}),
+              ...resolvedProviderThread,
               providerSessionId: input.providerSessionId,
               status: "active",
               contextUsage: context.contextUsage,
