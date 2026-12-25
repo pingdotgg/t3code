@@ -612,6 +612,44 @@ describe("source file scroll", () => {
     await vi.waitFor(() => expect(scroller()?.scrollTop).toBe(4200));
   });
 
+  it("returns a file opened from a line link to where it was scrolled after the panel remounts", async () => {
+    using _settings = setup();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const contents = Array.from({ length: 2000 }, (_, i) => `const line${i} = ${i};`).join("\n");
+    const linkedFile = () => {
+      state.file = {
+        relativePath: "linked.ts",
+        contents,
+        byteLength: contents.length,
+        truncated: false,
+      };
+      return (
+        <div style={{ height: 400, display: "flex", flexDirection: "column" }}>
+          {filePreview("linked.ts", null, { line: 200, requestId: 1 })}
+        </div>
+      );
+    };
+    const scroller = () => document.querySelector<HTMLElement>(".file-preview-virtualizer");
+
+    await using screen = await render(linkedFile());
+    await vi.waitFor(() => expect(scroller()?.scrollTop).toBeGreaterThan(1000));
+    // A wheel event is how the user takes the scroll position over from the reveal.
+    scroller()!.dispatchEvent(new WheelEvent("wheel"));
+    scroller()!.scrollTop = 9000;
+    await vi.waitFor(() => expect(scroller()?.scrollTop).toBe(9000));
+
+    await screen.rerender(<div />);
+    await vi.waitFor(() => expect(scroller()).toBeNull());
+    await screen.rerender(linkedFile());
+
+    await vi.waitFor(() => expect(scroller()?.scrollTop).toBeGreaterThan(0));
+    expect(scroller()?.scrollTop).toBe(9000);
+  });
+
   it("centers a linked line in a scrolled read-only file, and again when the viewer is rebuilt", async () => {
     using _settings = setup();
     const style = document.createElement("style");
