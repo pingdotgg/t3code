@@ -13,7 +13,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 
 import type { PreviewableServer } from "./useDiscoveredLocalServers";
 
@@ -238,10 +238,25 @@ function view(onSendAnnotation?: ComponentProps<typeof PreviewView>["onSendAnnot
   );
 }
 
+function panelView() {
+  return render(<div data-preview-panel-mode="inline">{view()}</div>);
+}
+
+function mountPageStandIn() {
+  const panel = document.querySelector<HTMLElement>("[data-preview-panel-mode]")!;
+  const viewport = document.createElement("div");
+  viewport.setAttribute("data-preview-viewport", TEST_RUNTIME_TAB_ID);
+  const webview = document.createElement("webview");
+  webview.setAttribute("tabindex", "0");
+  viewport.append(webview);
+  panel.append(viewport);
+}
+
 // The mocked modules and stores are shared by the whole file, so every test starts by
 // resetting them.
 function setup() {
   vi.clearAllMocks();
+  mocks.navigate.mockReset().mockResolvedValue(undefined);
   mocks.readEnvironmentScope.mockReset().mockReturnValue(true);
   mocks.setAnnotationSendEnabled.mockReset().mockResolvedValue(undefined);
   mocks.pickElement.mockReset();
@@ -333,5 +348,26 @@ describe("PreviewView", () => {
     await expect
       .element(page.getByRole("button", { name: "Float preview over chat" }))
       .toBeEnabled();
+  });
+
+  it("keeps the next address focused when a slow load settles", async () => {
+    setup();
+    let resolveNavigation!: () => void;
+    mocks.navigate.mockImplementationOnce(
+      () => new Promise<void>((resolve) => (resolveNavigation = resolve)),
+    );
+    await using _screen = await panelView();
+    mountPageStandIn();
+    const address = page.getByRole("textbox", { name: "Search or enter URL" });
+    await userEvent.fill(address, "https://slow.example");
+    await userEvent.keyboard("{Enter}");
+    await userEvent.fill(address, "https://next.example");
+    const navigation = mocks.navigate.mock.results[0]?.value;
+    resolveNavigation();
+    await act(async () => {
+      await navigation;
+    });
+    expect(document.activeElement).toBe(address.element());
+    expect((address.element() as HTMLInputElement).value).toBe("https://next.example");
   });
 });
