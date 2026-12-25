@@ -405,6 +405,8 @@ export const makeFakeCodexClient = Effect.fn("CodexFakeClient.make")(function* (
         });
       case "config/read":
         return Effect.succeed({ config: {}, origins: {} });
+      case "hooks/list":
+        return Effect.succeed({ data: [] });
       case "thread/start": {
         const id = `fake-codex-thread-${++threadCounter}`;
         const cwd = stringField(params, "cwd", process.cwd());

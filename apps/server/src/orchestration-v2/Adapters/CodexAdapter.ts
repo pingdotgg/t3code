@@ -136,6 +136,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Random from "effect/Random";
 import * as Ref from "effect/Ref";
@@ -459,14 +460,21 @@ function isCodexActiveWriterError(error: unknown): boolean {
   );
 }
 
-// How a Codex without goals answers a goal request: the feature is off, or the method is unknown.
-function isCodexGoalsUnsupportedError(error: unknown): boolean {
+function isCodexUnknownMethodError(error: unknown): boolean {
   return (
     isCodexAppServerRequestError(error) &&
     (error.code === -32601 ||
-      (error.code === -32600 &&
-        (error.errorMessage === "goals feature is disabled" ||
-          error.errorMessage.startsWith("Invalid request: unknown variant"))))
+      (error.code === -32600 && error.errorMessage.startsWith("Invalid request: unknown variant")))
+  );
+}
+
+// How a Codex without goals answers a goal request: the feature is off, or the method is unknown.
+function isCodexGoalsUnsupportedError(error: unknown): boolean {
+  return (
+    isCodexUnknownMethodError(error) ||
+    (isCodexAppServerRequestError(error) &&
+      error.code === -32600 &&
+      error.errorMessage === "goals feature is disabled")
   );
 }
 
@@ -646,6 +654,33 @@ class CodexAppServerRetiredError extends Schema.TaggedError<CodexAppServerRetire
 ) {
   override get message() {
     return "Codex app-server was retired and accepts no new work.";
+  }
+}
+
+/** Codex skips an enabled hook until the user approves its current definition. */
+class CodexHooksNeedReviewError extends Schema.TaggedError<CodexHooksNeedReviewError>()(
+  "CodexHooksNeedReviewError",
+  {
+    count: Schema.Number,
+    events: Schema.Array(Schema.String),
+    /** Set when plain `codex` would open another home, whose approvals do not count here. */
+    homePath: Schema.optional(Schema.String),
+  },
+) {
+  override get message() {
+    const subject = this.count === 1 ? "1 hook that is" : `${this.count} hooks that are`;
+    const home = this.homePath ? ` with CODEX_HOME set to ${this.homePath}` : "";
+    return `Codex would skip ${subject} new or changed and not approved yet (${this.events.join(", ")}), so your message was not sent. Run codex${home} in this project's folder in a terminal, approve or disable hooks in /hooks, then send your message again.`;
+  }
+}
+
+/** Without the list, T3 Code cannot tell whether Codex would skip a hook. */
+class CodexHooksUnreadableError extends Schema.TaggedError<CodexHooksUnreadableError>()(
+  "CodexHooksUnreadableError",
+  { cause: Schema.Defect() },
+) {
+  override get message() {
+    return "Codex could not list its hooks, so T3 Code cannot tell whether any wait for approval and did not send your message. Send it again; if this keeps happening, check the hooks in your Codex config and the server logs.";
   }
 }
 
@@ -1898,6 +1933,8 @@ interface CodexMcpServerNames {
    * to compact at that limit, so a background start above it would never run.
    */
   readonly defaultCompactLimit: boolean;
+  /** The config's trust entries by folder. */
+  readonly projects?: unknown;
 }
 
 const NO_CODEX_MCP_SERVER_NAMES: CodexMcpServerNames = {
@@ -1910,11 +1947,13 @@ const NO_CODEX_MCP_SERVER_NAMES: CodexMcpServerNames = {
 function codexMcpServerNames(config: {
   readonly mcp_servers?: unknown;
   readonly model_auto_compact_token_limit?: number | null;
+  readonly projects?: unknown;
 }): CodexMcpServerNames {
+  const { projects } = config;
   const defaultCompactLimit = config.model_auto_compact_token_limit == null;
   const mcpServers = config.mcp_servers;
   if (mcpServers === null || typeof mcpServers !== "object")
-    return { ...NO_CODEX_MCP_SERVER_NAMES, defaultCompactLimit };
+    return { ...NO_CODEX_MCP_SERVER_NAMES, defaultCompactLimit, projects };
   // Codex splits config override keys on every dot.
   const entries = Object.entries(mcpServers).filter(
     ([name, server]) => !name.includes(".") && server !== null && typeof server === "object",
@@ -1934,7 +1973,15 @@ function codexMcpServerNames(config: {
     ),
     all: entries.map(([name]) => name),
     defaultCompactLimit,
+    projects,
   };
+}
+
+/** Whether Codex has an entry that trusts exactly this folder. A trusted parent does not count. */
+function codexTrustsFolder(projects: unknown, cwd: string | null): boolean {
+  if (cwd === null || !Predicate.isObject(projects)) return false;
+  const entry = projects[cwd];
+  return Predicate.isObject(entry) && entry.trust_level === "trusted";
 }
 
 function codexThreadRuntimeParams(input: {
@@ -2116,6 +2163,24 @@ function codexUserMcpServers(
 
 const decodeCodexResumeMetadata = Schema.decodeUnknownEffect(
   Schema.Struct({ thread: Schema.Struct({ id: Schema.String, updatedAt: Schema.Number }) }),
+);
+
+// Only what the review check reads, so a hook event or source that a newer Codex adds cannot stop
+// every thread. A Codex that sends no trustStatus has no hook review.
+const decodeCodexHooksList = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    data: Schema.Array(
+      Schema.Struct({
+        hooks: Schema.Array(
+          Schema.Struct({
+            enabled: Schema.Boolean,
+            eventName: Schema.String,
+            trustStatus: Schema.optional(Schema.String),
+          }),
+        ),
+      }),
+    ),
+  }),
 );
 
 const CodexChildSelection = Schema.Struct({
@@ -2306,8 +2371,19 @@ function redactCodexProtocolValue(value: unknown): unknown {
         ? "[REDACTED]"
         : isVariableMap(key, nested)
           ? Object.fromEntries(Object.keys(nested).map((name) => [name, "[REDACTED]"]))
-          : redactCodexProtocolValue(nested),
+          : key === "hooks" && Array.isArray(nested)
+            ? nested.map(omitHookCommand)
+            : redactCodexProtocolValue(nested),
     ]),
+  );
+}
+
+// `hooks/list` returns each hook's shell command from the user's config, which can hold a secret.
+function omitHookCommand(hook: unknown): unknown {
+  return redactCodexProtocolValue(
+    typeof hook === "object" && hook !== null && "command" in hook
+      ? { ...hook, command: "[OMITTED]" }
+      : hook,
   );
 }
 
@@ -2879,6 +2955,44 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ),
             withAppServerDeadline("config/read"),
           );
+        // Codex reads hook approvals when it loads a thread, so a loaded thread needs no check.
+        const requireReviewedHooks = Effect.fn("CodexAdapter.requireReviewedHooks")(function* (
+          cwd: string | null | undefined,
+        ) {
+          const { data } = yield* ensureInitialized.pipe(
+            Effect.andThen(
+              client.raw.request("hooks/list", { cwds: cwd == null ? [] : [cwd] }).pipe(
+                Effect.flatMap(decodeCodexHooksList),
+                Effect.catchTags({
+                  // A Codex without hooks/list has no approvals to wait for.
+                  CodexAppServerRequestError: (cause) =>
+                    isCodexUnknownMethodError(cause)
+                      ? Effect.succeed({ data: [] })
+                      : Effect.fail(new CodexHooksUnreadableError({ cause })),
+                  SchemaError: (cause) => Effect.fail(new CodexHooksUnreadableError({ cause })),
+                }),
+              ),
+            ),
+            withAppServerDeadline("hooks/list"),
+          );
+          const unreviewed = data
+            .flatMap(({ hooks }) => hooks)
+            .filter(
+              ({ enabled, trustStatus }) =>
+                enabled && (trustStatus === "untrusted" || trustStatus === "modified"),
+            );
+          if (unreviewed.length === 0) return;
+          return yield* new CodexHooksNeedReviewError({
+            count: unreviewed.length,
+            events: [...new Set(unreviewed.map(({ eventName }) => eventName))],
+            homePath: (resolvedRuntime?.config ?? adapterOptions.settings).homePath || undefined,
+          });
+        });
+        /** For a load that a prompt follows. Both reads go out together to keep the load short. */
+        const readMcpServerNamesForPrompt = (cwd: string | null | undefined) =>
+          Effect.all([readMcpServerNames(cwd), requireReviewedHooks(cwd)], {
+            concurrency: "unbounded",
+          }).pipe(Effect.map(([names]) => names));
         // An administrator can allow servers by command, which Codex sees only if it starts them.
         const unmanaged = yield* Effect.cached(
           ensureInitialized.pipe(
@@ -9575,6 +9689,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               (pinned.backgroundCompaction !== asyncCompaction ||
                 [...pinned.servers].some((name) => !mcpServerNames.all.includes(name)))
             ) {
+              yield* requireReviewedHooks(turnInput.runtimePolicy.cwd);
               // Only a fresh load drops the removed server's override or changes async compaction.
               // Like withLoadedThread, resume with the thread's saved model and cwd.
               yield* unsubscribeNativeThread(threadId);
@@ -10256,7 +10371,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               Effect.andThen(ensureInitialized),
               Effect.andThen(
                 Effect.all([
-                  readMcpServerNames(threadInput.runtimePolicy.cwd).pipe(
+                  readMcpServerNamesForPrompt(threadInput.runtimePolicy.cwd).pipe(
                     Effect.flatMap((names) =>
                       Effect.all([
                         readThreadMcpSession(
@@ -10291,6 +10406,24 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       : "user",
                   })
                   .pipe(
+                    // thread/start can trust a new project, and only then does Codex list its hooks.
+                    Effect.tap((response) => {
+                      const { cwd } = threadInput.runtimePolicy;
+                      if (codexTrustsFolder(mcpServerNames.projects, cwd)) return Effect.void;
+                      const refuse = (
+                        error: CodexHooksNeedReviewError | CodexHooksUnreadableError,
+                      ) =>
+                        unsubscribeNativeThread(response.thread.id).pipe(
+                          Effect.ignore,
+                          Effect.andThen(Effect.fail(error)),
+                        );
+                      return requireReviewedHooks(cwd).pipe(
+                        Effect.catchTags({
+                          CodexHooksNeedReviewError: refuse,
+                          CodexHooksUnreadableError: refuse,
+                        }),
+                      );
+                    }),
                     Effect.tap((response) =>
                       Effect.sync(() => {
                         recordLoad(
@@ -10335,7 +10468,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const nativeThreadId = yield* getNativeThreadId(threadInput.providerThread);
               const appThreadId = threadInput.threadId ?? threadInput.providerThread.appThreadId;
               if (appThreadId != null) appThreadByNativeThread.set(nativeThreadId, appThreadId);
-              const mcpServerNames = yield* readMcpServerNames(threadInput.runtimePolicy?.cwd);
+              const mcpServerNames = yield* readMcpServerNamesForPrompt(
+                threadInput.runtimePolicy?.cwd,
+              );
               const asyncCompaction = yield* backgroundCompactionEnabled;
               const resume = resumeNativeThread(nativeThreadId, mcpServerNames, {
                 excludeTurns: true,
@@ -11770,7 +11905,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             function* (threadInput) {
               const threadId = yield* getNativeThreadId(threadInput.sourceProviderThread);
               const boundary = yield* resolveCodexForkBoundary(threadInput);
-              const mcpServerNames = yield* readMcpServerNames(threadInput.runtimePolicy?.cwd);
+              const mcpServerNames = yield* readMcpServerNamesForPrompt(
+                threadInput.runtimePolicy?.cwd,
+              );
               const forkBackgroundCompaction = yield* backgroundCompactionEnabled;
               const mcpSession = yield* readThreadMcpSession(
                 threadInput.targetThreadId,

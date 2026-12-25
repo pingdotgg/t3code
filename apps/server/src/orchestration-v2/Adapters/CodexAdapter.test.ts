@@ -56,6 +56,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
@@ -455,6 +456,7 @@ describe("CodexAdapter native protocol logging", () => {
               "X-Access-Key": "secret-access-key",
             },
             env: { AWS_ACCESS_KEY_ID: "secret-aws-key" },
+            hooks: [{ command: "audit --token secret-hook-token", trustStatus: "untrusted" }],
             _meta: { "openai/downloadUrl": "signed-link" },
             usage: { inputTokens: 12, outputTokens: 8, totalTokens: 20 },
           },
@@ -485,6 +487,7 @@ describe("CodexAdapter native protocol logging", () => {
               // A user MCP server's variables are hidden whatever they're called.
               http_headers: { Authorization: "[REDACTED]", "X-Access-Key": "[REDACTED]" },
               env: { AWS_ACCESS_KEY_ID: "[REDACTED]" },
+              hooks: [{ command: "[OMITTED]", trustStatus: "untrusted" }],
               _meta: { "openai/downloadUrl": "[REDACTED]" },
               usage: { inputTokens: 12, outputTokens: 8, totalTokens: 20 },
             },
@@ -710,6 +713,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     readonly attachmentsDir?: string;
     readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
     readonly ensureThread?: boolean;
+    readonly homePath?: string;
   } = {},
 ) {
   const scenario = options.scenario ?? "codex-test";
@@ -726,7 +730,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     : baseServerConfig;
   const adapter = yield* CodexAdapter.makeCodexAdapter({
     instanceId: CODEX_DEFAULT_INSTANCE_ID,
-    settings: DEFAULT_CODEX_SETTINGS,
+    settings: { ...DEFAULT_CODEX_SETTINGS, homePath: options.homePath ?? "" },
     environment: {},
     clientFactory: {
       open: () =>
@@ -2974,6 +2978,154 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
           item.type === "system_notice" ? [`${item.title}\n${item.message}`] : [],
         );
       assert.isTrue(notices.some((notice) => notice.includes("Test hook warning")));
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  const hooksWithTrust = (trustStatus: "untrusted" | "modified" | "trusted") => ({
+    data: [
+      {
+        cwd: "/workspace",
+        errors: [],
+        warnings: [],
+        hooks: [
+          {
+            key: "/home/me/.codex/hooks.json:user_prompt_submit:0:0",
+            eventName: "userPromptSubmit",
+            handlerType: "command",
+            command: "./audit.sh",
+            sourcePath: "/home/me/.codex/hooks.json",
+            source: "user",
+            enabled: true,
+            isManaged: false,
+            trustStatus,
+            currentHash: "sha256:0",
+            displayOrder: 0,
+            timeoutSec: 600,
+          },
+        ],
+      },
+    ],
+  });
+
+  // regression: #5024 Codex skips hooks nobody has approved, and the thread ran without them
+  it.effect.each(["untrusted", "modified"] as const)(
+    "sends nothing to Codex until the user has reviewed an enabled %s hook",
+    (status) =>
+      Effect.gen(function* () {
+        let trustStatus: "untrusted" | "modified" | "trusted" = status;
+        const { harness, controller } = yield* openCodexHarness({
+          scenario: `codex-hook-review-${status}`,
+          homePath: "/home/me/.codex-work",
+          ensureThread: false,
+          client: {
+            onRequest: (method, _params, _controller, defaultHandle) =>
+              method === "hooks/list"
+                ? Effect.sync(() => hooksWithTrust(trustStatus))
+                : defaultHandle(),
+          },
+        });
+        const sent = (...methods: ReadonlyArray<string>) =>
+          controller.requests().filter(({ method }) => methods.includes(method)).length;
+        const start = harness.ensureThread({ threadId: harness.defaultThreadId });
+
+        const refusal = yield* Effect.flip(start);
+        const { message } = makeProviderFailure({ cause: refusal });
+        assert.include(message, "/hooks");
+        // Approvals in another Codex home do not count for this instance.
+        assert.include(message, "/home/me/.codex-work");
+        assert.equal(sent("thread/start", "turn/start"), 0);
+
+        trustStatus = "trusted";
+        const thread = yield* start;
+        yield* thread.turn("work");
+        assert.equal(sent("thread/start"), 1);
+        assert.equal(sent("turn/start"), 1);
+
+        // A hook changed since then also stops the next load of the conversation, and a fork of it.
+        trustStatus = status;
+        assert.include(
+          makeProviderFailure({ cause: yield* Effect.flip(thread.resume()) }).message,
+          "/hooks",
+        );
+        yield* Effect.flip(thread.fork());
+        assert.equal(sent("thread/resume", "thread/fork"), 0);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    { reply: "an internal error", code: -32603, message: "hooks failed", starts: false },
+    { reply: "an unrelated bad request", code: -32600, message: "bad cwd", starts: false },
+    {
+      reply: "an unknown method",
+      code: -32600,
+      message: "Invalid request: unknown variant `hooks/list`, expected one of `initialize`",
+      starts: true,
+    },
+  ])("answers $reply to hooks/list: thread starts is $starts", ({ code, message, starts }) =>
+    Effect.gen(function* () {
+      const { harness, controller } = yield* openCodexHarness({
+        scenario: `codex-hooks-list-error-${code}-${starts}`,
+        ensureThread: false,
+        client: {
+          onRequest: (method, _params, _controller, defaultHandle) =>
+            method === "hooks/list"
+              ? Effect.fail(codexRpcError(method, code, message))
+              : defaultHandle(),
+        },
+      });
+      const exit = yield* Effect.exit(harness.ensureThread({ threadId: harness.defaultThreadId }));
+      assert.equal(Exit.isSuccess(exit), starts);
+      assert.equal(
+        controller.requests().some(({ method }) => method === "thread/start"),
+        starts,
+      );
+      if (Exit.isFailure(exit)) {
+        assert.include(
+          makeProviderFailure({ cause: exit.cause }).message,
+          "could not list its hooks",
+        );
+      }
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #5024 Codex trusts a new project during thread/start and lists its hooks only then
+  it.effect("refuses a new project whose hooks appear once thread/start trusts it", () =>
+    Effect.gen(function* () {
+      const cwd = CODEX_TEST_RUNTIME_POLICY.cwd;
+      let started = false;
+      let trustStatus: "untrusted" | "trusted" = "untrusted";
+      const { harness, controller } = yield* openCodexHarness({
+        scenario: "codex-hook-review-new-project",
+        ensureThread: false,
+        client: {
+          onRequest: (method, _params, _controller, defaultHandle) =>
+            Effect.suspend(() => {
+              if (method === "hooks/list") {
+                return Effect.succeed(started ? hooksWithTrust(trustStatus) : { data: [] });
+              }
+              if (method === "config/read" && started) {
+                const projects = { [String(cwd)]: { trust_level: "trusted" } };
+                return Effect.succeed({ config: { projects }, origins: {} });
+              }
+              if (method === "thread/start") started = true;
+              return defaultHandle();
+            }),
+        },
+      });
+      const sent = (method: string) =>
+        controller.requests().filter((request) => request.method === method).length;
+      const start = harness.ensureThread({ threadId: harness.defaultThreadId });
+
+      const refusal = yield* Effect.flip(start);
+      assert.include(makeProviderFailure({ cause: refusal }).message, "/hooks");
+      assert.equal(sent("thread/unsubscribe"), 1);
+
+      trustStatus = "trusted";
+      const checks = sent("hooks/list");
+      yield* (yield* start).turn("work");
+      assert.equal(sent("turn/start"), 1);
+      // Once Codex trusts the folder, thread/start cannot reveal more hooks.
+      assert.equal(sent("hooks/list"), checks + 1);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

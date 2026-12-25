@@ -339,6 +339,13 @@ const outcomeUnknown = (error: unknown): boolean =>
   OUTCOME_UNKNOWN_TAGS.some((tag) => Predicate.isTagged(error, tag)) ||
   (Predicate.hasProperty(error, "cause") && outcomeUnknown(error.cause));
 
+// These wait for the user: a fresh session would drop the native conversation without clearing them.
+const NEEDS_USER_TAGS = ["CodexHooksNeedReviewError", "CodexHooksUnreadableError"] as const;
+
+const needsUser = (error: unknown): boolean =>
+  NEEDS_USER_TAGS.some((tag) => Predicate.isTagged(error, tag)) ||
+  (Predicate.hasProperty(error, "cause") && needsUser(error.cause));
+
 // An ACP agent that restarted under a loaded thread reloads its session when the turn starts, before
 // any prompt. A failed reload is a failed resume that surfaced after the run began.
 const NATIVE_SESSION_LOAD_METHODS: ReadonlySet<unknown> = new Set([
@@ -1901,7 +1908,11 @@ export const layer: Layer.Layer<
       ) {
         const loaded = yield* Effect.result(load);
         if (loaded._tag === "Success") return loaded.success;
-        if (input.willRetry === true && !outcomeUnknown(loaded.failure)) {
+        if (
+          input.willRetry === true &&
+          !outcomeUnknown(loaded.failure) &&
+          !needsUser(loaded.failure)
+        ) {
           return yield* loaded.failure;
         }
         yield* settleStartFailure({
@@ -2591,6 +2602,9 @@ export const layer: Layer.Layer<
               }),
             );
             if (forked._tag === "Success") return forked.success;
+            if (needsUser(forked.failure)) {
+              return yield* loadFromProvider(Effect.fail(forked.failure));
+            }
             if (input.willRetry === true) return yield* forked.failure;
             if (!(yield* isCurrentAttemptInStatus("starting"))) return undefined;
             // Retries are spent (e.g. the source's native session is gone): start fresh with portable history.
@@ -2924,7 +2938,8 @@ export const layer: Layer.Layer<
         if (
           resumed._tag === "Failure" &&
           (resumed.failure._tag === "ProviderAdapterThreadInUseError" ||
-            outcomeUnknown(resumed.failure))
+            outcomeUnknown(resumed.failure) ||
+            needsUser(resumed.failure))
         ) {
           return yield* loadFromProvider(Effect.fail(resumed.failure));
         }
