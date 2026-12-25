@@ -67,14 +67,23 @@ jobs:
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 10
     steps:
+      # With a sparse checkout, actions/checkout fetches file contents in a second round
+      # trip, slower than one shallow fetch of everything. The repository is public, so Git
+      # needs no credentials.
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          sparse-checkout: |
+        env:
+          SPARSE_PATTERNS: |
             /*
             !/.repos/
             !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
-          sparse-checkout-cone-mode: false
+        run: &shallow_checkout |
+          export GIT_TERMINAL_PROMPT=0
+          git init -q .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          fetch() { git fetch --no-tags --depth=1 origin "$GITHUB_SHA"; }
+          fetch || { sleep 5 && fetch; } || { sleep 10 && fetch; }
+          git sparse-checkout set --no-cone --stdin <<< "$SPARSE_PATTERNS"
+          git -c checkout.workers=0 checkout --detach FETCH_HEAD
 
       - name: Reject repository-owned PR assets
         run: |
@@ -91,8 +100,9 @@ jobs:
 
       # electron's install.js (run by ensure:electron) reads this cache before it
       # downloads from GitHub. The key changes only with the Electron version.
-      - name: Cache Electron download
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore Electron download
+        id: electron_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/electron
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
@@ -100,28 +110,55 @@ jobs:
       - name: Ensure Electron runtime is installed
         run: vp run --filter @t3tools/desktop ensure:electron
 
-      # Files/dependencies are repo-wide; export checks cover clean workspaces only.
-      - name: Check unused code
-        run: vp run knip:check
+      # Only main saves this and Chromium. A pull request's copy is readable by its own
+      # reruns alone, saves them a 2s download, and evicts caches every branch reads.
+      - name: Save Electron download
+        if: github.event_name == 'push' && steps.electron_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/electron
+          key: ${{ steps.electron_cache.outputs.cache-primary-key }}
 
-      - name: Check generated GitHub GraphQL operations
-        run: vp run --filter @t3tools/source-control-github generate --check
-
-      - name: Check generated Expo GraphQL operations
-        run: vp run --filter t3 generate --check
-
-      - name: Check generated Linear GraphQL operations
-        run: vp run --filter @t3tools/issue-tracker-linear generate --check
-
-      - name: Check generated HTML preview assets
-        run: vp run html-render:generate --check
-
-      - name: Check i18n catalogs
-        run: vp run i18n:check
-
-      # Format, lint and type errors in one pass, with the Effect diagnostics.
+      # These only read the checkout and keep separate caches, so they run at once.
+      # A check added here must not write a file another one reads.
       - name: Check
-        run: vpr check
+        run: |
+          log_dir=$(mktemp -d)
+          pids=() titles=()
+          # Runs a check in the background with its own log: start <title> <command...>.
+          start() {
+            titles+=("$1")
+            shift
+            "$@" > "$log_dir/${#pids[@]}" 2>&1 &
+            pids+=($!)
+          }
+
+          start "Check generated GitHub GraphQL operations" \
+            vp run --filter @t3tools/source-control-github generate --check
+          start "Check generated Expo GraphQL operations" vp run --filter t3 generate --check
+          start "Check generated Linear GraphQL operations" \
+            vp run --filter @t3tools/issue-tracker-linear generate --check
+          start "Check generated HTML preview assets" vp run html-render:generate --check
+          start "Check i18n catalogs" vp run i18n:check
+          # Files/dependencies are repo-wide; export checks cover clean workspaces only.
+          start "Check unused code" vp run knip:check
+          # Format, lint and type errors in one pass, with the Effect diagnostics.
+          start "Format, lint and type check" vpr check
+
+          # Waits by PID: `wait -n` loses the PID and status of a check that a signal killed.
+          failed=0
+          for i in "${!pids[@]}"; do
+            status=0
+            wait "${pids[$i]}" || status=$?
+            echo "::group::${titles[$i]} (exit $status, ${SECONDS}s)"
+            cat "$log_dir/$i"
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then
+              echo "::error::${titles[$i]} failed with exit code $status"
+              failed=1
+            fi
+          done
+          exit "$failed"
 
   build:
     permissions:
@@ -136,9 +173,8 @@ jobs:
       # The desktop build and its checks read no source from the apps excluded here. Their
       # manifests and vendored deps stay: the lockfile check needs every workspace package.
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          sparse-checkout: |
+        env:
+          SPARSE_PATTERNS: |
             /*
             !/.repos/
             !/apps/mobile/*
@@ -159,7 +195,7 @@ jobs:
             /evals/package.json
             !/infra/relay/*
             /infra/relay/package.json
-          sparse-checkout-cone-mode: false
+        run: *shallow_checkout
 
       - uses: ./.github/actions/setup-apt-mirrors
         if: needs.changes.outputs.build != 'false'
@@ -197,8 +233,8 @@ jobs:
 
       # electron's install.js (run by ensure:electron) reads this cache before it
       # downloads from GitHub. The key changes only with the Electron version.
-      - name: Cache Electron download
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore Electron download
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/electron
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
@@ -229,10 +265,10 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' && needs.changes.outputs.test_web != 'false' }}
         run: echo "version=$(node -p "require('./apps/web/node_modules/playwright/package.json').version")" >> "$GITHUB_OUTPUT"
 
-      - name: Cache Chromium
+      - name: Restore Chromium
         id: chromium_cache
         if: ${{ !cancelled() && steps.build.outcome == 'success' && needs.changes.outputs.test_web != 'false' }}
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
@@ -345,19 +381,24 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          sparse-checkout: |
+        env:
+          SPARSE_PATTERNS: |
             /*
             !/.repos/
             !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
-          sparse-checkout-cone-mode: false
+        run: *shallow_checkout
 
       - uses: ./.github/actions/setup-apt-mirrors
+        if: >-
+          needs.changes.outputs.test_packages == '' ||
+          contains(needs.changes.outputs.test_packages, '@t3tools/desktop')
 
       # The desktop tests compile the browser secret helper. The install runs in
       # the background while Vite+ installs; the step before the tests waits for it.
       - name: Start installing browser secret helper build libraries
+        if: >-
+          needs.changes.outputs.test_packages == '' ||
+          contains(needs.changes.outputs.test_packages, '@t3tools/desktop')
         run: |
           # Fetch only the indexes these main and universe packages need. The full set is ~42 MB,
           # which a slow mirror can stretch past the wait below.
@@ -384,13 +425,19 @@ jobs:
 
       # electron's install.js (run by ensure:electron) reads this cache before it
       # downloads from GitHub. The key changes only with the Electron version.
-      - name: Cache Electron download
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore Electron download
+        if: >-
+          needs.changes.outputs.test_packages == '' ||
+          contains(needs.changes.outputs.test_packages, '@t3tools/desktop')
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/electron
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
 
       - name: Ensure Electron runtime is installed
+        if: >-
+          needs.changes.outputs.test_packages == '' ||
+          contains(needs.changes.outputs.test_packages, '@t3tools/desktop')
         run: vp run --filter @t3tools/desktop ensure:electron
 
       - name: Test preview artifact validation
@@ -400,6 +447,9 @@ jobs:
         run: node --test .github/scripts/asc-next-build-number.test.mjs .github/scripts/check-nightly-release.test.cjs .github/scripts/thread-transfer-report.test.cjs .github/scripts/vercel-deployment-output.test.cjs .github/scripts/workflow-credentials.test.cjs
 
       - name: Finish installing browser secret helper build libraries
+        if: >-
+          needs.changes.outputs.test_packages == '' ||
+          contains(needs.changes.outputs.test_packages, '@t3tools/desktop')
         timeout-minutes: 5
         run: |
           # Give up before the step timeout so a stuck install still prints its log.
@@ -507,9 +557,9 @@ jobs:
         id: playwright_version
         run: echo "version=$(node -p "require('./apps/web/node_modules/playwright/package.json').version")" >> "$GITHUB_OUTPUT"
 
-      - name: Cache Chromium
+      - name: Restore Chromium
         id: chromium_cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
@@ -517,6 +567,13 @@ jobs:
       - name: Install Chromium for web browser tests
         if: steps.chromium_cache.outputs.cache-hit != 'true'
         run: node apps/web/node_modules/playwright/cli.js install --only-shell chromium
+
+      - name: Save Chromium
+        if: github.event_name == 'push' && matrix.shard == 1 && steps.chromium_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ steps.chromium_cache.outputs.cache-primary-key }}
 
       - name: Install missing Chromium system dependencies
         run: |
@@ -610,10 +667,10 @@ jobs:
         if: steps.changes.outputs.test_server != 'false'
         run: echo "version=$(node -p "require('./apps/server/node_modules/playwright-core/package.json').version")" >> "$GITHUB_OUTPUT"
 
-      - name: Cache Chromium
+      - name: Restore Chromium
         id: chromium_cache
         if: steps.changes.outputs.test_server != 'false'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
@@ -858,6 +915,10 @@ jobs:
       ]
     runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 5
+    permissions:
+      contents: read
+      # Lists this run's artifacts.
+      actions: read
     steps:
       - name: Require every job to pass
         env:
@@ -875,27 +936,33 @@ jobs:
                   and (($renamed[.key] // [.key]) | all(.[]; $gates[.] == "false"))))' > /dev/null
 
       # thread-transfer-report.yml reads these artifacts after CI, so a run whose
-      # server tests ran must have produced them.
-      - name: Require transfer measurements
-        if: needs.test_server.result == 'success' && needs.changes.outputs.test_server != 'false'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: thread-transfer-results
-          path: ${{ runner.temp }}/thread-transfer
-
-      - name: Require wire benchmark measurements
-        if: needs.test_server.result == 'success' && needs.changes.outputs.test_server != 'false'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: wire-transfer-benchmark-results
-          path: ${{ runner.temp }}/wire-transfer-benchmark
-
-      - name: Require client wire measurements
-        if: >-
-          needs.test.result == 'success' &&
-          needs.changes.outputs.test != 'false' &&
-          (needs.changes.outputs.test_packages == '' || contains(needs.changes.outputs.test_packages, '@t3tools/client-runtime'))
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: client-wire-benchmark-results
-          path: ${{ runner.temp }}/client-wire-benchmark
+      # server or client tests ran must have produced them. The list covers every attempt
+      # of this run, so rerunning only failed jobs still finds them.
+      - name: Require transfer and wire measurements
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SERVER_RAN: ${{ needs.test_server.result == 'success' && needs.changes.outputs.test_server != 'false' }}
+          CLIENT_RAN: >-
+            ${{ needs.test.result == 'success' &&
+            needs.changes.outputs.test != 'false' &&
+            (needs.changes.outputs.test_packages == '' || contains(needs.changes.outputs.test_packages, '@t3tools/client-runtime')) }}
+        run: |
+          required=()
+          if [ "$SERVER_RAN" != "false" ]; then required+=(thread-transfer-results wire-transfer-benchmark-results); fi
+          if [ "$CLIENT_RAN" != "false" ]; then required+=(client-wire-benchmark-results); fi
+          if [ "${#required[@]}" -eq 0 ]; then exit 0; fi
+          # A name alone would accept an empty or corrupt upload, so unpack the newest of each.
+          readable() {
+            local id
+            id="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$1&per_page=100" \
+              --jq '.artifacts[] | select(.expired == false) | .id' | sort -n | tail -1)" &&
+              [ -n "$id" ] &&
+              gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/$1.zip" &&
+              unzip -tq "$RUNNER_TEMP/$1.zip"
+          }
+          for name in "${required[@]}"; do
+            readable "$name" || { sleep 2 && readable "$name"; } || { sleep 5 && readable "$name"; } || {
+              echo "::error::Measurement artifact $name is missing or unreadable."
+              exit 1
+            }
+          done
