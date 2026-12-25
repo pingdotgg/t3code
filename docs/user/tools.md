@@ -8,8 +8,8 @@ never into settings.json. You can also edit the environment's `<t3-home>/userdat
 Agent sessions get the change when they next start.
 
 The mobile app lists each server once for all your environments. Tap one to sign in, change it, or add
-it to more environments. A server's saved secrets stay on the environment that has them, so adding it
-to another one asks for them again.
+it to more environments. A gateway sign-in is copied to your linked environments. Other saved secrets
+stay on the environment that has them, so adding that server to another one asks for them again.
 
 **Found in your agents** lists the servers Claude, Codex, Grok Build, Kiro,
 GitHub Copilot, Antigravity and fx load from their own config files on that environment. **Add** copies one
@@ -71,7 +71,9 @@ agent like any other key:
 ```
 
 T3 Code signs in to such servers itself through its MCP gateway, and every agent that gets your
-servers reaches them through T3 Code, which keeps the sign-in out of the agent's config. If an agent
+servers reaches them through T3 Code, which keeps the sign-in out of the agent's config. A gateway
+sign-in is copied to your linked environments. Sign out asks whether to sign out of this environment
+only, or of every synced environment. A server can be left out of that sharing in Settings → Tools. If an agent
 was already signed in to a server you added here, sign in once more in T3 Code. To leave sign-in to
 an agent, keep the server in that agent's own config instead.
 

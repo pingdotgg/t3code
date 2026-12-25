@@ -720,9 +720,11 @@ function McpGatewayServerRow({
         : { ok: true, value: result.value };
     },
   });
-  const leave = async () => {
+  const [askingSignOut, setAskingSignOut] = useState(false);
+  const leave = async (scope: "this-environment" | "every-environment") => {
+    setAskingSignOut(false);
     setSigningOut(true);
-    const result = await signOut({ environmentId, input });
+    const result = await signOut({ environmentId, input: { ...input, scope } });
     setSigningOut(false);
     toastManager.add(
       result._tag === "Failure"
@@ -756,7 +758,7 @@ function McpGatewayServerRow({
         disabled={signingOut}
         aria-busy={signingOut}
         aria-label={gt`Sign out of ${{ server: server.name }}`}
-        onClick={() => void leave()}
+        onClick={() => setAskingSignOut(true)}
       >
         {signingOut ? <T>Signing out…</T> : <T>Sign out</T>}
       </Button>
@@ -882,6 +884,43 @@ function McpGatewayServerRow({
           )}
         >
           <ServerAddressText summary={server.summary} />
+          {server.lastUpdatedBy === undefined &&
+          server.shareLogin !== false &&
+          server.splitFrom === undefined ? null : (
+            <p className="truncate text-xs text-muted-foreground">
+              {server.shareLogin === false ? <T>Not shared</T> : null}
+              {server.lastUpdatedBy === undefined
+                ? null
+                : gt`Last updated by ${{ environment: server.lastUpdatedBy }}`}
+              {server.splitFrom === undefined
+                ? null
+                : gt`Split from ${{ server: server.splitFrom }}`}
+            </p>
+          )}
+          {canManage && config !== undefined && server.signIn === "signed-in" ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() =>
+                void save({
+                  environmentId,
+                  input: {
+                    patch: saveMcpServerPatch(
+                      server.name,
+                      { ...config, shareLogin: server.shareLogin === false },
+                      projectId,
+                    ),
+                  },
+                })
+              }
+            >
+              {server.shareLogin === false ? (
+                <T>Share this login</T>
+              ) : (
+                <T>Stop sharing this login</T>
+              )}
+            </Button>
+          ) : null}
         </div>
 
         {noteBadge === null ? null : (
@@ -895,6 +934,27 @@ function McpGatewayServerRow({
         ) : null}
       </div>
       {dialog}
+      <AlertDialog open={askingSignOut} onOpenChange={setAskingSignOut}>
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{gt`Sign out of ${{ server: server.name }}?`}</AlertDialogTitle>
+            <AlertDialogDescription>
+              <T>This environment only, or every synced environment.</T>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose render={<Button variant="outline" />}>
+              <T>Cancel</T>
+            </AlertDialogClose>
+            <Button variant="outline" onClick={() => void leave("this-environment")}>
+              <T>This environment only</T>
+            </Button>
+            <Button onClick={() => void leave("every-environment")}>
+              <T>Every synced environment</T>
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>{" "}
     </>
   );
 }

@@ -114,6 +114,12 @@ export const McpGatewayServer = Schema.Struct({
   signIn: Schema.Literals(["signed-in", "signed-out", "no-sign-in", "unreachable"]),
   /** Older clients still show the generic sign-in check failure. */
   unreachableReason: Schema.optionalKey(Schema.Literal("untrusted-certificate")),
+  /** Absent means the login is shared with linked environments. */
+  shareLogin: Schema.optionalKey(Schema.Boolean),
+  /** The environment that last updated this login. Never a token. */
+  lastUpdatedBy: Schema.optionalKey(Schema.String),
+  /** The server this one was split from when two accounts were kept. */
+  splitFrom: Schema.optionalKey(McpServerName),
 });
 export type McpGatewayServer = typeof McpGatewayServer.Type;
 
@@ -150,6 +156,11 @@ export const McpGatewaySignOutInput = Schema.Struct({
   ...McpGatewayServerInput.fields,
   /** When removing a config, keep grants shared with other configs. Null means the environment. */
   removingFrom: Schema.optionalKey(Schema.NullOr(ProjectId)),
+  /**
+   * `this-environment` signs out here only. `every-environment` also revokes the login on linked
+   * environments and the account backup. Absent means this environment, so an older client stays local.
+   */
+  scope: Schema.optionalKey(Schema.Literals(["this-environment", "every-environment"])),
 });
 export type McpGatewaySignOutInput = typeof McpGatewaySignOutInput.Type;
 

@@ -31,6 +31,8 @@ import {
   relayHostRequestAddresses,
   relayHostRequests,
   relayLiveActivities,
+  relayLoginSyncGrants,
+  relayLoginSyncWrapKeys,
   relayManagedEndpointAllocations,
   relayManagedTunnelLimits,
   relayMobileDevices,
@@ -247,6 +249,8 @@ const make = Effect.gen(function* () {
           yield* db
             .delete(relayManagedTunnelLimits)
             .where(eq(relayManagedTunnelLimits.userId, userId));
+          yield* db.delete(relayLoginSyncGrants).where(eq(relayLoginSyncGrants.userId, userId));
+          yield* db.delete(relayLoginSyncWrapKeys).where(eq(relayLoginSyncWrapKeys.userId, userId));
         }),
       )
       .pipe(

@@ -8397,5 +8397,9 @@
   "bb1270b2126e33f3": ["Auf ", ["count"], " Umgebungen"],
   "7411bdeb7cecff5d": ["Alle anderen Clients auf ", ["environment"], " abmelden?"],
   "a3ba97233cdeb61c": ["Alle anderen Clients auf ", ["count"], " Umgebungen abmelden?"],
-  "5effc6199cade99e": ["Verknüpfungen von anderen Rechnern funktionieren dann nicht mehr: ", ["machines"], "."]
+  "5effc6199cade99e": ["Verknüpfungen von anderen Rechnern funktionieren dann nicht mehr: ", ["machines"], "."],
+  "be72d62010c26577": ["Sign out of ", ["server"], "?"],
+  "4d8a9aeda95cb070": "This environment only",
+  "ed527af90cb7c699": "Every synced environment",
+  "c22aadd7c2af67ee": "This environment only, or every synced environment."
 }

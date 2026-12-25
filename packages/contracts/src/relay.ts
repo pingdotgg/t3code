@@ -2,6 +2,7 @@ import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
+import * as HttpApiError from "effect/http-api/HttpApiError";
 import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as HttpApiMiddleware from "effect/http-api/HttpApiMiddleware";
 import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
@@ -11,6 +12,7 @@ import * as OpenApi from "effect/http-api/OpenApi";
 import {
   DpopFailureReason,
   EnvironmentId,
+  NonNegativeInt,
   PositiveInt,
   ThreadId,
   TrimmedNonEmptyString,
@@ -1345,6 +1347,50 @@ export const RelayWakeHeldHooksResponse = Schema.Struct({
 });
 export type RelayWakeHeldHooksResponse = typeof RelayWakeHeldHooksResponse.Type;
 
+// MCP login sync. Keys and grants are sealed or wrapped on an environment; the relay only holds
+// the base64 and cannot open it.
+const RelayLoginSyncBase64 = (maxLength: number) =>
+  TrimmedNonEmptyString.check(Schema.isBase64(), Schema.isMaxLength(maxLength));
+/** An opaque digest of a server's identity, so the relay never learns its name or URL. */
+const RelayLoginSyncServerKey = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,191}$/));
+/** Newest wins. Bounded by the relay's integer column. */
+const RelayLoginSyncVersion = NonNegativeInt.check(Schema.isLessThanOrEqualTo(2_147_483_647));
+
+export const RelayLoginSyncWrapKeyRequest = Schema.Struct({
+  publicKey: RelayLoginSyncBase64(128),
+});
+
+export const RelayLoginSyncWrappedKeysRequest = Schema.Struct({
+  wraps: Schema.Array(
+    Schema.Struct({ environmentId: EnvironmentId, wrappedKey: RelayLoginSyncBase64(256) }),
+  ).check(Schema.isMaxLength(64)),
+});
+
+export const RelayLoginSyncWrappedKeysResponse = Schema.Struct({
+  /** Wraps for environments that have not published a wrap key are dropped. */
+  stored: Schema.Array(EnvironmentId),
+});
+
+export const RelayLoginSyncWrappedKeyResponse = Schema.Struct({
+  wrappedKey: RelayLoginSyncBase64(256),
+});
+
+export const RelayLoginSyncGrant = Schema.Struct({
+  serverKey: RelayLoginSyncServerKey,
+  version: RelayLoginSyncVersion,
+  ciphertext: RelayLoginSyncBase64(65_536),
+  revoked: Schema.Boolean,
+});
+export type RelayLoginSyncGrant = typeof RelayLoginSyncGrant.Type;
+
+export const RelayLoginSyncGrantRecord = Schema.Struct({
+  ...RelayLoginSyncGrant.fields,
+  /** The environment that uploaded this version. */
+  environmentId: EnvironmentId,
+  updatedAt: Schema.String,
+});
+export type RelayLoginSyncGrantRecord = typeof RelayLoginSyncGrantRecord.Type;
+
 const RelayServerGroup = HttpApiGroup.make("server")
   .add(
     HttpApiEndpoint.post(
@@ -1417,6 +1463,54 @@ const RelayServerGroup = HttpApiGroup.make("server")
       OpenApi.Summary,
       "Deliver webhook requests held while the environment was offline now",
     ),
+    HttpApiEndpoint.put(
+      "putLoginSyncWrapKey",
+      "/v1/environments/:environmentId/login-sync/wrap-key",
+      {
+        params: Schema.Struct({ environmentId: EnvironmentId }),
+        payload: RelayLoginSyncWrapKeyRequest,
+        success: RelayOkResponse,
+        error: RelayAuthAndInternalErrors,
+      },
+    ).annotate(OpenApi.Summary, "Publish an environment's login sync wrap key"),
+    HttpApiEndpoint.put(
+      "putLoginSyncWrappedKeys",
+      "/v1/environments/:environmentId/login-sync/wrapped-keys",
+      {
+        params: Schema.Struct({ environmentId: EnvironmentId }),
+        payload: RelayLoginSyncWrappedKeysRequest,
+        success: RelayLoginSyncWrappedKeysResponse,
+        error: RelayAuthAndInternalErrors,
+      },
+    ).annotate(OpenApi.Summary, "Store the sync key wrapped to the account's environments"),
+    HttpApiEndpoint.get(
+      "getLoginSyncWrappedKey",
+      "/v1/environments/:environmentId/login-sync/wrapped-key",
+      {
+        params: Schema.Struct({ environmentId: EnvironmentId }),
+        success: RelayLoginSyncWrappedKeyResponse,
+        error: [...RelayAuthAndInternalErrors, HttpApiError.NotFound],
+      },
+    ).annotate(OpenApi.Summary, "Get the sync key wrapped to this environment"),
+    HttpApiEndpoint.put("putLoginSyncGrant", "/v1/environments/:environmentId/login-sync/grants", {
+      params: Schema.Struct({ environmentId: EnvironmentId }),
+      payload: RelayLoginSyncGrant,
+      success: RelayOkResponse,
+      // Conflict: the stored version is the same or newer.
+      error: [...RelayAuthAndInternalErrors, HttpApiError.Conflict],
+    }).annotate(OpenApi.Summary, "Back up a newer sealed MCP login grant"),
+    HttpApiEndpoint.get(
+      "getLoginSyncGrant",
+      "/v1/environments/:environmentId/login-sync/grants/:serverKey",
+      {
+        params: Schema.Struct({
+          environmentId: EnvironmentId,
+          serverKey: RelayLoginSyncServerKey,
+        }),
+        success: RelayLoginSyncGrantRecord,
+        error: [...RelayAuthAndInternalErrors, HttpApiError.NotFound],
+      },
+    ).annotate(OpenApi.Summary, "Get the newest sealed MCP login grant"),
   )
   .annotate(OpenApi.Description, "Environment-authenticated activity publication.")
   .middleware(RelayEnvironmentAuth);

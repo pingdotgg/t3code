@@ -74,6 +74,7 @@ import * as EnvironmentCredentials from "../environments/EnvironmentCredentials.
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as HeldHooks from "../hooks/HeldHooks.ts";
 import * as HookInbox from "../hooks/HookInbox.ts";
+import * as LoginSyncStore from "../loginSync/LoginSyncStore.ts";
 import * as LiveActivities from "../agentActivity/LiveActivities.ts";
 import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
 import * as RelayConfiguration from "../Config.ts";
@@ -1452,6 +1453,7 @@ export const layerServerApi = HttpApiBuilder.group(
     const publishRateLimiter = yield* AgentActivityPublisher.AgentActivityPublishRateLimiter;
     const publishSignatures = yield* EnvironmentPublishSignatures.EnvironmentPublishSignatures;
     const heldHooks = yield* HeldHooks.HeldHooks;
+    const loginSync = yield* LoginSyncStore.LoginSyncStore;
     const requireOwnEnvironment =
       /* Request instrumentation already owns the span; keep this helper in that context. */
       Effect.fnUntraced(function* (environmentId: string) {
@@ -1739,6 +1741,57 @@ export const layerServerApi = HttpApiBuilder.group(
           });
           return { pending };
         }, mapRelayCommonApiErrors("not_authorized")),
+      )
+      .handle(
+        "putLoginSyncWrapKey",
+        Effect.fn("relay.api.server.putLoginSyncWrapKey")(function* ({ params, payload }) {
+          yield* requireOwnEnvironment(params.environmentId);
+          const principal = yield* RelayEnvironmentPrincipal;
+          yield* loginSync.putWrapKey(principal, payload.publicKey);
+          return { ok: true };
+        }, mapRelayCommonApiErrors("not_authorized")),
+      )
+      .handle(
+        "putLoginSyncWrappedKeys",
+        Effect.fn("relay.api.server.putLoginSyncWrappedKeys")(function* ({ params, payload }) {
+          yield* requireOwnEnvironment(params.environmentId);
+          const principal = yield* RelayEnvironmentPrincipal;
+          const stored = yield* loginSync.putWrappedKeys(principal, payload.wraps);
+          return { stored };
+        }, mapRelayCommonApiErrors("not_authorized")),
+      )
+      .handle(
+        "getLoginSyncWrappedKey",
+        Effect.fn("relay.api.server.getLoginSyncWrappedKey")(function* ({ params }) {
+          yield* requireOwnEnvironment(params.environmentId);
+          const principal = yield* RelayEnvironmentPrincipal;
+          yield* appendRelayCredentialResponseHeaders;
+          const wrappedKey = yield* loginSync.getWrappedKey(principal);
+          if (wrappedKey === null) return yield* new HttpApiError.NotFound({});
+          return { wrappedKey };
+        }, mapRelayCommonApiErrors("not_authorized")),
+      )
+      .handle(
+        "putLoginSyncGrant",
+        Effect.fn("relay.api.server.putLoginSyncGrant")(function* ({ params, payload }) {
+          yield* requireOwnEnvironment(params.environmentId);
+          const principal = yield* RelayEnvironmentPrincipal;
+          if (!(yield* loginSync.putGrant(principal, payload))) {
+            return yield* new HttpApiError.Conflict({});
+          }
+          return { ok: true };
+        }, mapRelayCommonApiErrors("not_authorized")),
+      )
+      .handle(
+        "getLoginSyncGrant",
+        Effect.fn("relay.api.server.getLoginSyncGrant")(function* ({ params }) {
+          yield* requireOwnEnvironment(params.environmentId);
+          const principal = yield* RelayEnvironmentPrincipal;
+          yield* appendRelayCredentialResponseHeaders;
+          const grant = yield* loginSync.getGrant(principal, params.serverKey);
+          if (grant === null) return yield* new HttpApiError.NotFound({});
+          return grant;
+        }, mapRelayCommonApiErrors("not_authorized")),
       );
   }),
 );
@@ -1756,6 +1809,7 @@ class ClerkTokenVerificationFailed extends Schema.TaggedError<ClerkTokenVerifica
 
 const isHttpUnauthorized = Schema.is(HttpApiError.Unauthorized);
 const isDpopProofRejected = Schema.is(DpopProofs.DpopProofRejected);
+const isLoginSyncNotLinked = Schema.is(LoginSyncStore.LoginSyncNotLinked);
 
 const currentTraceId = Effect.currentParentSpan.pipe(
   Effect.map((span) => span.traceId),
@@ -1783,16 +1837,17 @@ const RelayCommonPersistenceError = Schema.Union([
   DeliveryAttempts.DeliveryAttemptRecordPersistenceError,
   EnvironmentLinks.EnvironmentLinkEnvironmentLookupPersistenceError,
   HookInbox.HookInboxError,
+  LoginSyncStore.LoginSyncPersistenceError,
 ]);
 type RelayCommonPersistenceError = typeof RelayCommonPersistenceError.Type;
 const isRelayCommonPersistenceError = Schema.is(RelayCommonPersistenceError);
 
+// A credential can outlive its link by a few seconds, so an unlinked environment is unauthorized.
+type RelayUnauthorizedError = HttpApiError.Unauthorized | LoginSyncStore.LoginSyncNotLinked;
+
 type MapRelayCommonApiError<E> =
-  | Exclude<
-      E,
-      HttpApiError.Unauthorized | DpopProofs.DpopProofRejected | RelayCommonPersistenceError
-    >
-  | (Extract<E, HttpApiError.Unauthorized> extends never ? never : RelayAuthInvalidError)
+  | Exclude<E, RelayUnauthorizedError | DpopProofs.DpopProofRejected | RelayCommonPersistenceError>
+  | (Extract<E, RelayUnauthorizedError> extends never ? never : RelayAuthInvalidError)
   | (Extract<E, DpopProofs.DpopProofRejected> extends never ? never : RelayAuthInvalidError)
   | (Extract<E, RelayCommonPersistenceError> extends never ? never : RelayInternalError);
 
@@ -1845,7 +1900,7 @@ function mapRelayCommonApiErrors(authReason: RelayAuthInvalidReason) {
         }) as MapRelayCommonApiError<E>,
       );
     }
-    if (isHttpUnauthorized(error)) {
+    if (isHttpUnauthorized(error) || isLoginSyncNotLinked(error)) {
       if (authReason === "invalid_dpop") {
         yield* Effect.annotateCurrentSpan({
           "relay.dpop.failure_code": "invalid_proof",

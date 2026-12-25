@@ -34,7 +34,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
-import { Pressable, View } from "react-native";
+import { Alert, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
@@ -177,9 +177,10 @@ function ServerSections(props: {
     const { environmentId } = environment;
     const session = cell.failures.find((failure) => failure.signIn);
     if (isToolWriteAction(action)) {
-      const write = () =>
-        run([environment], () => writeToolAction(action, row, [cell], toolCommands));
-      if (action === "remove") confirmRemoval([cell], [], write);
+      const write = (scope?: "this-environment" | "every-environment") =>
+        run([environment], () => writeToolAction(action, row, [cell], toolCommands, scope));
+      if (action === "remove") confirmRemoval([cell], [], () => write());
+      else if (action === "sign-out") confirmSignOut(write);
       else write();
       return;
     }
@@ -224,6 +225,20 @@ function ServerSections(props: {
       }
     }
   };
+  const confirmSignOut = (write: (scope: "this-environment" | "every-environment") => void) =>
+    Alert.alert(
+      gt`Sign out of ${{ server: row.name }}?`,
+      gt`This environment only, or every synced environment.`,
+      [
+        { text: gt`Cancel`, style: "cancel" },
+        { text: gt`This environment only`, onPress: () => write("this-environment") },
+        {
+          text: gt`Every synced environment`,
+          style: "destructive",
+          onPress: () => write("every-environment"),
+        },
+      ],
+    );
   const confirmRemoval = (
     cells: ReadonlyArray<ToolCell>,
     kept: ReadonlyArray<ToolsEnvironment>,

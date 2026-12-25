@@ -549,6 +549,79 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
     },
   );
 
+  it.effect("backs up sealed MCP logins between one account's environments only", () => {
+    const alice = Story.User.ref("user_sync_alice");
+    const bob = Story.User.ref("user_sync_bob");
+    const laptop = Story.Host.ref("env-sync-laptop");
+    const desktop = Story.Host.ref("env-sync-desktop");
+    const other = Story.Host.ref("env-sync-other");
+    /** `host` calls `on`'s login sync route with its own credential. */
+    const call = (
+      host: typeof laptop,
+      method: "GET" | "PUT",
+      route: string,
+      body?: unknown,
+      on = host,
+    ) =>
+      Story.do(`${host.id} ${method} ${on.id}/login-sync/${route}`, (state) =>
+        state
+          .http(method, `/v1/environments/${on.id}/login-sync/${route}`, {
+            headers: {
+              authorization: `Bearer ${state.getLinkedHost(host).environmentCredential}`,
+              "content-type": "application/json",
+            },
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          })
+          .pipe(Effect.asVoid),
+      );
+    const grant = (version: number) => ({
+      serverKey: "server-1",
+      version,
+      ciphertext: "c2VhbGVk",
+      revoked: false,
+    });
+
+    return story(
+      Story.User.link(alice, laptop),
+      Story.User.link(alice, desktop),
+      Story.User.link(bob, other),
+
+      call(desktop, "PUT", "wrap-key", { publicKey: "cHVibGlj" }),
+      Story.ok(),
+      call(laptop, "PUT", "wrapped-keys", {
+        wraps: [
+          { environmentId: desktop.id, wrappedKey: "d3JhcHBlZA==" },
+          { environmentId: other.id, wrappedKey: "d3JhcHBlZA==" },
+        ],
+      }),
+      Story.ok({ stored: [desktop.id] }),
+      call(desktop, "GET", "wrapped-key"),
+      Story.ok({ wrappedKey: "d3JhcHBlZA==" }),
+      Story.header("cache-control", "no-store"),
+      call(laptop, "GET", "wrapped-key"),
+      Story.status(404),
+
+      call(laptop, "PUT", "grants", grant(2)),
+      Story.ok(),
+      call(desktop, "PUT", "grants", grant(1)),
+      Story.status(409),
+      call(desktop, "GET", "grants/server-1"),
+      Story.ok({ version: 2, ciphertext: "c2VhbGVk", environmentId: laptop.id }),
+      call(other, "GET", "grants/server-1"),
+      Story.status(404),
+
+      // Another account's credential cannot name this environment.
+      call(other, "GET", "grants/server-1", undefined, laptop),
+      Story.status(401),
+      call(other, "PUT", "grants", grant(9), laptop),
+      Story.status(401),
+
+      // A JWT-shaped value is not base64, so it is rejected.
+      call(laptop, "PUT", "grants", { ...grant(3), ciphertext: "header.payload.signature" }),
+      Story.status(400),
+    );
+  });
+
   it.effect("shares list lookups but rechecks verified addresses before decisions", () => {
     const owner = Story.User.ref("user_list", { email: "owner@example.test" });
     const box = Story.Host.ref("env-list");

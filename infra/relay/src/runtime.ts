@@ -45,6 +45,7 @@ import * as ManagedEndpointProvider from "./environments/ManagedEndpointProvider
 import * as ManagedEndpointReaper from "./environments/ManagedEndpointReaper.ts";
 import * as ManagedTunnelLimits from "./environments/ManagedTunnelLimits.ts";
 import * as HeldHooks from "./hooks/HeldHooks.ts";
+import * as LoginSyncStore from "./loginSync/LoginSyncStore.ts";
 import * as HookForwarder from "./hooks/HookForwarder.ts";
 import * as RelayHttpApi from "./http/Api.ts";
 import * as DocsPage from "./http/docsPage.ts";
@@ -109,6 +110,7 @@ export const layerRelayRuntime = Layer.empty.pipe(
       ManagedEndpointReaper.layer,
       HeldHooks.layer,
       AccountDeletion.layer,
+      LoginSyncStore.layer,
     ),
   ),
   Layer.provideMerge(ManagedEndpointProvider.layer),

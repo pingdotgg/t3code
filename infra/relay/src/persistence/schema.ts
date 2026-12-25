@@ -272,3 +272,32 @@ export const relayHostRequestAddresses = pgTable("relay_host_request_addresses",
   digests: jsonb("digests").notNull().$type<string[]>(),
   expiresAt: varchar("expires_at", { length: 64 }).notNull(),
 });
+
+// MCP login sync. The relay holds ciphertext only and cannot open any of it. `public_key` is what
+// the environment uploaded; peers pin each other's keys directly and never trust this copy.
+export const relayLoginSyncWrapKeys = pgTable(
+  "relay_login_sync_wrap_keys",
+  {
+    userId: varchar("user_id", { length: 191 }).notNull(),
+    environmentId: varchar("environment_id", { length: 191 }).notNull(),
+    publicKey: text("public_key").notNull(),
+    // The account's sync key, wrapped to `public_key` by an environment that holds it.
+    wrappedKey: text("wrapped_key"),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.environmentId] })],
+);
+
+// One row per shared server. A write lands only with a higher `version` than the row holds.
+export const relayLoginSyncGrants = pgTable(
+  "relay_login_sync_grants",
+  {
+    userId: varchar("user_id", { length: 191 }).notNull(),
+    serverKey: varchar("server_key", { length: 191 }).notNull(),
+    version: integer("version").notNull(),
+    environmentId: varchar("environment_id", { length: 191 }).notNull(),
+    ciphertext: text("ciphertext").notNull(),
+    revoked: boolean("revoked").notNull().default(false),
+    updatedAt: varchar("updated_at", { length: 64 }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.serverKey] })],
+);

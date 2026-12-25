@@ -330,6 +330,15 @@ const withHarness = <A, E>(
       accessToken: () => Effect.undefined,
       holdsToken: (server) => Effect.succeed(server.name === "logs" && holdsToken),
       signOut: () => Effect.void,
+      exportGrant: () => Effect.undefined,
+      storesGrant: () => Effect.succeed(false),
+      importGrant: () => Effect.void,
+      discardGrant: () => Effect.succeed(false),
+      onGrantChanged: () => Effect.void,
+      onSignOut: () => Effect.void,
+      onGrantLapse: () => Effect.void,
+      identify: () => Effect.succeed({ accountId: "unknown", accountLabel: undefined }),
+      setRecoverGrant: () => Effect.void,
     }),
   );
   const layerGateway = McpGateway.layer.pipe(Layer.provide(layerOAuth));
@@ -636,6 +645,15 @@ const withToolsHarness = <A, E, R = never>(
               calls.signedOut.push(server);
               signedIn.delete(grantOf(server));
             }),
+      exportGrant: () => Effect.undefined,
+      storesGrant: () => Effect.succeed(false),
+      importGrant: () => Effect.void,
+      discardGrant: () => Effect.succeed(false),
+      onGrantChanged: () => Effect.void,
+      onSignOut: () => Effect.void,
+      onGrantLapse: () => Effect.void,
+      identify: () => Effect.succeed({ accountId: "unknown", accountLabel: undefined }),
+      setRecoverGrant: () => Effect.void,
     }),
   );
   const layerRealGateway = McpGateway.layer.pipe(Layer.provide(layerOAuth));

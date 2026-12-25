@@ -50,7 +50,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { McpServerIcon } from "../../ui/McpServerIcon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { confirmAlert } from "../../ui/uikit.ts";
+import { chooseOption, confirmAlert } from "../../ui/uikit.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { openMcpSignInSheet } from "../thread/McpSignInSheet.tsx";
 import { Note, SettingsPage } from "./controls.tsx";
@@ -156,8 +156,19 @@ function ServerPage(props: {
     const session = cell.failures.find((failure) => failure.signIn);
     if (isToolWriteAction(action)) {
       if (action === "remove" && !(await confirmRemoval([cell], []))) return;
+      let scope: "this-environment" | "every-environment" | undefined;
+      if (action === "sign-out") {
+        const choice = await chooseOption(mNow(msg`Sign out of ${{ server: row.name }}?`), [
+          { title: mNow(msg("This environment only")), selected: false },
+          { title: mNow(msg("Every synced environment")), selected: false },
+        ]);
+        if (choice < 0) return;
+        scope = choice === 0 ? "this-environment" : "every-environment";
+      }
       await whileBusy([environment], () =>
-        runToolWrite([environment], () => writeToolAction(action, row, [cell], toolCommands)),
+        runToolWrite([environment], () =>
+          writeToolAction(action, row, [cell], toolCommands, scope),
+        ),
       );
       return;
     }

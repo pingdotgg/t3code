@@ -736,9 +736,23 @@ export function applyServerSettingsPatch(
         }
       : {}),
     // Each server is replaced whole: deepMerge would mix a stdio and an http
-    // transport, or keep a variable the client removed.
+    // transport, or keep a variable the client removed. Only `shareLogin` outlives a patch that
+    // doesn't name it.
     ...(mcpServersPatch !== undefined
-      ? { mcpServers: mergeSettingsEntries(current.mcpServers, mcpServersPatch) }
+      ? {
+          mcpServers: mergeSettingsEntries(
+            current.mcpServers,
+            Object.fromEntries(
+              Object.entries(mcpServersPatch).map(([name, server]) => {
+                const shareLogin = server?.shareLogin ?? current.mcpServers[name]?.shareLogin;
+                return [
+                  name,
+                  server === null || shareLogin === undefined ? server : { ...server, shareLogin },
+                ];
+              }),
+            ),
+          ),
+        }
       : {}),
     ...(patch.disabledSkills !== undefined ? { disabledSkills: patch.disabledSkills } : {}),
     ...(patch.sourceControlWriterModelSelection !== undefined

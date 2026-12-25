@@ -9,6 +9,7 @@ import type {
   McpServerProjectOverride,
   McpServerVariable,
 } from "@t3tools/contracts/agentTools";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectSettingsOverrides, ServerSettings } from "@t3tools/contracts/settings";
 
 /** Where a server lives: the environment, or one project's overrides. */
@@ -30,6 +31,9 @@ function mcpServerSecretName(input: {
 }
 
 type VariableKind = "env" | "header" | "oauth";
+
+const isVariableKind = (kind: string): kind is VariableKind =>
+  kind === "env" || kind === "header" || kind === "oauth";
 
 interface VariableSite {
   readonly owner: McpServerOwner;
@@ -304,5 +308,111 @@ export function materializeMcpServerSecrets(
       return site.variable;
     }
     return { ...site.variable, value: secrets.get(siteSecretName(site)) ?? "" };
+  });
+}
+
+/**
+ * One environment-owned server's secret values, to send to another environment sealed; `secrets`
+ * is by secret name. Keys are `kind:variable`, so the receiver can rebuild the secret name.
+ */
+export function exportMcpServerSecretValues(
+  settings: ServerSettings,
+  server: string,
+  secrets: ReadonlyMap<string, string>,
+): Record<string, string> {
+  const entry = settings.mcpServers[server];
+  return entry === undefined ? {} : secretValuesOf({ kind: "environment" }, server, entry, secrets);
+}
+
+/** The secret values of a project's own server, in settings that have them filled in. */
+export function exportProjectMcpServerSecretValues(
+  settings: ServerSettings,
+  projectId: ProjectId,
+  server: string,
+): Record<string, string> {
+  const entry = settings.projectSettingsOverrides[projectId]?.mcpServers?.[server];
+  return entry === undefined
+    ? {}
+    : secretValuesOf({ kind: "project", id: projectId }, server, entry, new Map());
+}
+
+function secretValuesOf(
+  owner: McpServerOwner,
+  server: string,
+  entry: ServerEntry,
+  secrets: ReadonlyMap<string, string>,
+): Record<string, string> {
+  const values: Record<string, string> = {};
+  for (const { kind, variable } of variablesOf(entry)) {
+    const site: VariableSite = { owner, server, variableKind: kind, variable };
+    if (!site.variable.sensitive) continue;
+    // As `materializeMcpServerSecrets`: a value typed into the file wins over a stored one.
+    const value =
+      site.variable.value ||
+      (site.variable.valueRedacted ? secrets.get(siteSecretName(site)) : undefined);
+    if (value) values[`${site.variableKind}:${site.variable.name}`] = value;
+  }
+  return values;
+}
+
+/**
+ * `config` with another environment's exported values typed in, for a settings save to move to the
+ * secret store, and without the `removed` ones. A header or variable configured here as plain text
+ * stays as it is.
+ */
+export function withMcpServerSecretValues(
+  config: McpServerConfig,
+  values: Readonly<Record<string, string>>,
+  removed: ReadonlySet<string> = new Set(),
+): McpServerConfig {
+  const { transport } = config;
+  const kind = transport.type === "stdio" ? "env" : "header";
+  const fill = (variables: ReadonlyArray<McpServerVariable>) => {
+    const sent = new Map(
+      Object.entries(values).flatMap(([key, value]) =>
+        key.startsWith(`${kind}:`) ? [[key.slice(kind.length + 1), value] as const] : [],
+      ),
+    );
+    const kept = variables.flatMap((variable) => {
+      const value = sent.get(variable.name);
+      sent.delete(variable.name);
+      if (variable.sensitive && removed.has(`${kind}:${variable.name}`)) return [];
+      return [value === undefined || !variable.sensitive ? variable : { ...variable, value }];
+    });
+    return [...kept, ...Array.from(sent, ([name, value]) => ({ name, value, sensitive: true }))];
+  };
+  if (transport.type === "stdio") {
+    return { ...config, transport: { ...transport, env: fill(transport.env) } };
+  }
+  const headers = fill(transport.headers);
+  if (transport.oauth === undefined) return { ...config, transport: { ...transport, headers } };
+  const clientSecret = values["oauth:clientSecret"];
+  const { clientSecret: own, ...client } = transport.oauth;
+  const secret =
+    clientSecret !== undefined
+      ? { value: clientSecret, sensitive: true }
+      : own?.sensitive === true && removed.has("oauth:clientSecret")
+        ? undefined
+        : own;
+  const oauth = secret === undefined ? client : { ...client, clientSecret: secret };
+  return { ...config, transport: { ...transport, headers, oauth } };
+}
+
+/** The secret-store writes for another environment's exported values. */
+export function importMcpServerSecretValues(
+  server: string,
+  values: Readonly<Record<string, string>>,
+): ReadonlyArray<{ readonly name: string; readonly value: string }> {
+  return Object.entries(values).flatMap(([key, value]) => {
+    const separator = key.indexOf(":");
+    const variableKind = key.slice(0, separator);
+    if (!isVariableKind(variableKind)) return [];
+    const name = mcpServerSecretName({
+      owner: { kind: "environment" },
+      server,
+      variableKind,
+      variable: key.slice(separator + 1),
+    });
+    return [{ name, value }];
   });
 }

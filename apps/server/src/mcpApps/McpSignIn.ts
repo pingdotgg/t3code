@@ -26,7 +26,6 @@ import type {
   ServerSettings as ServerSettingsValue,
   ServerSettingsError,
 } from "@t3tools/contracts/settings";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Context from "effect/Context";
@@ -38,14 +37,11 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
+import * as McpLoginSync from "../mcp/loginSync/McpLoginSync.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpServerIcons from "../mcp/McpServerIcons.ts";
-import {
-  environmentReferenceNames,
-  expandEnvironmentReferences,
-} from "../mcp/mcpEnvironmentReferences.ts";
+import { expandMcpServers } from "../mcp/expandMcpServers.ts";
 import { gatewayCandidate, gatewayStillAllows } from "../mcp/mcpGatewayPolicy.ts";
-import { readLoginShellVariables } from "../os-jank.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -116,6 +112,7 @@ const make = Effect.gen(function* () {
 
   const gateway = yield* Effect.serviceOption(McpGateway.McpGateway);
   const oauth = yield* Effect.serviceOption(McpClientOAuth.McpClientOAuth);
+  const loginSync = yield* Effect.serviceOption(McpLoginSync.McpLoginSync);
   const icons = yield* Effect.serviceOption(McpServerIcons.McpServerIcons);
 
   const fail = (server: string, detail: string) => new ProviderMcpSignInError({ server, detail });
@@ -126,26 +123,7 @@ const make = Effect.gen(function* () {
    * Servers with `${NAME}` references expanded as agents' sessions expand them, so T3 signs in to
    * the address agents reach. One whose variable isn't set keeps its references.
    */
-  const expanded = Effect.fn("McpSignIn.expanded")(function* (
-    servers: ReadonlyArray<ResolvedMcpServer>,
-  ) {
-    const names = environmentReferenceNames(servers);
-    if (names.length === 0) return servers;
-    const environment = yield* HostProcess.Environment;
-    const unset = names.filter((name) => environment[name] === undefined);
-    const shell: Partial<Record<string, string>> =
-      unset.length === 0 || Option.isNone(spawner)
-        ? {}
-        : yield* readLoginShellVariables(unset).pipe(
-            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
-            Effect.orElseSucceed(() => ({})),
-          );
-    const lookup = (name: string) => environment[name] ?? shell[name];
-    // One at a time, so each result lines up with its input even when names repeat.
-    return servers.map(
-      (server) => expandEnvironmentReferences([server], lookup).servers[0] ?? server,
-    );
-  });
+  const expanded = expandMcpServers(spawner);
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const notices = yield* McpSignInNotices.McpSignInNotices;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
@@ -602,6 +580,18 @@ const make = Effect.gen(function* () {
             ...(signIn === "untrustedCertificate"
               ? { unreachableReason: "untrusted-certificate" as const }
               : {}),
+            ...(Option.isNone(loginSync) || server.transport.type !== "http"
+              ? {}
+              : yield* loginSync.value.status(server).pipe(
+                  Effect.map((sync) => ({
+                    shareLogin: sync.shareLogin,
+                    ...(sync.lastUpdatedBy === undefined
+                      ? {}
+                      : { lastUpdatedBy: sync.lastUpdatedBy }),
+                    ...(sync.splitFrom === undefined ? {} : { splitFrom: sync.splitFrom }),
+                  })),
+                  Effect.orElseSucceed(() => ({})),
+                )),
           };
         }),
       { concurrency: 4 },
@@ -732,9 +722,19 @@ const make = Effect.gen(function* () {
       return;
     const [server] = yield* expanded([{ name, transport }]);
     if (!server) return yield* fail(name, `Couldn't resolve ${name}.`);
-    yield* oauth.value
-      .signOut(server)
-      .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
+    if (input.scope === "every-environment" && Option.isSome(loginSync)) {
+      yield* loginSync.value
+        .signOutEverywhere(server)
+        .pipe(
+          Effect.mapError((error) =>
+            fail(input.server, "detail" in error ? error.detail : `Couldn't sign out of ${name}.`),
+          ),
+        );
+    } else {
+      yield* oauth.value
+        .signOut(server)
+        .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
+    }
     // Open relays end, so each routed agent's next call finds no sign-in and asks for one.
     if (Option.isSome(gateway)) yield* gateway.value.serverChanged(input.server);
   });

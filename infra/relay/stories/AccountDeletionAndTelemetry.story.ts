@@ -69,6 +69,26 @@ describe("Spec: Account Deletion and Mobile Telemetry", () => {
         Story.ok(),
         Story.User.registerLiveActivity(doomed, doomedPhone, "doomed-la"),
         Story.ok(),
+        Story.do("seed login sync backup rows for both users", ({ ctx }) =>
+          Effect.promise(async () => {
+            for (const user of [doomed, survivor]) {
+              await ctx.db.insert(RelaySchema.relayLoginSyncWrapKeys).values({
+                userId: user.userId,
+                environmentId: "env-login-sync",
+                publicKey: "cHVibGlj",
+                wrappedKey: "d3JhcHBlZA==",
+              });
+              await ctx.db.insert(RelaySchema.relayLoginSyncGrants).values({
+                userId: user.userId,
+                serverKey: "server-1",
+                version: 1,
+                environmentId: "env-login-sync",
+                ciphertext: "c2VhbGVk",
+                updatedAt: START_TIME_ISO,
+              });
+            }
+          }),
+        ),
         Story.do("seed tunnel limit, activity row, and delivery attempt for doomed user", (state) =>
           Effect.gen(function* () {
             const pubKey = state.ensureHost(doomedBox).publicKeyPem.trim();
@@ -180,9 +200,27 @@ describe("Spec: Account Deletion and Mobile Telemetry", () => {
                     .select()
                     .from(RelaySchema.relayManagedEndpointAllocations)
                     .where(eq(RelaySchema.relayManagedEndpointAllocations.userId, doomed.userId)),
+                  state.ctx.db
+                    .select()
+                    .from(RelaySchema.relayLoginSyncWrapKeys)
+                    .where(eq(RelaySchema.relayLoginSyncWrapKeys.userId, doomed.userId)),
+                  state.ctx.db
+                    .select()
+                    .from(RelaySchema.relayLoginSyncGrants)
+                    .where(eq(RelaySchema.relayLoginSyncGrants.userId, doomed.userId)),
                 ]),
               );
               for (const rows of emptyChecks) expect(rows).toEqual([]);
+
+              const survivorBackups = yield* Effect.promise(() =>
+                Promise.all([
+                  state.ctx.db.select().from(RelaySchema.relayLoginSyncWrapKeys),
+                  state.ctx.db.select().from(RelaySchema.relayLoginSyncGrants),
+                ]),
+              );
+              for (const rows of survivorBackups) {
+                expect(rows.map((row) => row.userId)).toEqual([survivor.userId]);
+              }
 
               const survivorLinks = yield* Effect.promise(() =>
                 state.ctx.db

@@ -73,7 +73,9 @@ import {
 import {
   DpopFailureReason,
   AuthSessionId,
+  EnvironmentId,
   ForwardCompatibleOptional,
+  NonNegativeInt,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -122,6 +124,9 @@ import {
   RelayEnvironmentConfigRequest,
   RelayEnvironmentLinkProof,
   RelayLinkProofRequest,
+  RelayLoginSyncGrant,
+  RelayLoginSyncWrapKeyRequest,
+  RelayLoginSyncWrappedKeyResponse,
 } from "./relay.ts";
 
 const OptionalBearerHeaders = Schema.Struct({
@@ -1190,6 +1195,105 @@ class EnvironmentPeerLinkHttpApi extends HttpApiGroup.make("peerLink").add(
   }),
 ) {}
 
+/**
+ * MCP logins shared between linked environments, sealed by the sender. The handlers accept only a
+ * full-access peer link's session and, except on `access`, only when this environment's link back
+ * to the caller works right now.
+ */
+const PeerLoginSyncHeaders = Schema.Struct({
+  ...OptionalBearerHeaders.fields,
+  /** Who is calling, so the link back to it can be checked. */
+  "x-t3-environment-id": Schema.optionalKey(EnvironmentId),
+});
+const { revoked: _revoked, ...PeerLoginSyncSealedFields } = RelayLoginSyncGrant.fields;
+export const PeerLoginSyncSealedGrant = Schema.Struct(PeerLoginSyncSealedFields);
+export const PeerLoginSyncGrantResult = Schema.Struct({
+  /** `stale`: this version or a newer one is held. `ignored`: it isn't taken here at any version. */
+  result: Schema.Literals(["stored", "stale", "ignored"]),
+});
+/** Which sync key an environment has, without the key. */
+export const PeerLoginSyncKeyClaim = Schema.Struct({
+  /** The key's SHA-256, in hex. */
+  keyId: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
+  /** Epoch milliseconds a grant was first sealed with it. The earliest key is the one kept. */
+  firstUsedAt: Schema.NullOr(NonNegativeInt),
+});
+export type PeerLoginSyncKeyClaim = typeof PeerLoginSyncKeyClaim.Type;
+export const PeerLoginSyncKeyAnswer = Schema.Struct({
+  claim: Schema.NullOr(PeerLoginSyncKeyClaim),
+  /** The answering environment's key, wrapped to the caller, when the caller should adopt it. */
+  wrappedKey: Schema.NullOr(RelayLoginSyncWrappedKeyResponse.fields.wrappedKey),
+  /** The logins held there, so the caller knows what to pull and what to push. */
+  held: Schema.Array(
+    Schema.Struct({
+      serverKey: RelayLoginSyncGrant.fields.serverKey,
+      version: RelayLoginSyncGrant.fields.version,
+      /** The sealed grant's SHA-256; null when signed out there. */
+      digest: Schema.NullOr(Schema.String),
+    }),
+  ),
+});
+export const PeerLoginSyncHeldGrant = Schema.Struct({
+  grant: Schema.NullOr(
+    Schema.Struct({ ...RelayLoginSyncGrant.fields, updatedByEnvironmentId: EnvironmentId }),
+  ),
+});
+const PeerLoginSyncErrors = [
+  EnvironmentHttpUnauthorizedError,
+  EnvironmentHttpForbiddenError,
+  EnvironmentHttpInternalServerError,
+];
+
+class EnvironmentPeerLoginSyncHttpApi extends HttpApiGroup.make("peerLoginSync")
+  .add(
+    // How the other side proves its link back still works. It checks no link of its own, so
+    // two environments checking each other cannot recurse.
+    HttpApiEndpoint.get("access", "/api/peer-link/login-sync/access", {
+      headers: PeerLoginSyncHeaders,
+      success: Schema.Struct({ ok: Schema.Literal(true) }),
+      error: PeerLoginSyncErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("putGrant", "/api/peer-link/login-sync/grant", {
+      headers: PeerLoginSyncHeaders,
+      payload: PeerLoginSyncSealedGrant,
+      success: PeerLoginSyncGrantResult,
+      error: PeerLoginSyncErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.get("getGrant", "/api/peer-link/login-sync/grant", {
+      headers: PeerLoginSyncHeaders,
+      query: Schema.Struct({ serverKey: RelayLoginSyncGrant.fields.serverKey }),
+      success: PeerLoginSyncHeldGrant,
+      error: PeerLoginSyncErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("revokeGrant", "/api/peer-link/login-sync/revoke", {
+      headers: PeerLoginSyncHeaders,
+      payload: PeerLoginSyncSealedGrant,
+      success: PeerLoginSyncGrantResult,
+      error: PeerLoginSyncErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.get("wrapKey", "/api/peer-link/login-sync/wrap-key", {
+      headers: PeerLoginSyncHeaders,
+      success: RelayLoginSyncWrapKeyRequest,
+      error: PeerLoginSyncErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("syncKey", "/api/peer-link/login-sync/sync-key", {
+      headers: PeerLoginSyncHeaders,
+      payload: Schema.Struct({ claim: Schema.NullOr(PeerLoginSyncKeyClaim) }),
+      success: PeerLoginSyncKeyAnswer,
+      error: PeerLoginSyncErrors,
+    }),
+  ) {}
+
 // Path tokens and optional body signatures authenticate webhooks; read raw bytes to verify signatures.
 const WebhookParams = Schema.Struct({
   hookId: TrimmedNonEmptyString,
@@ -1222,4 +1326,5 @@ export class EnvironmentHttpApi extends HttpApi.make("environment")
   .add(EnvironmentVoiceHttpApi)
   .add(EnvironmentConnectHttpApi)
   .add(EnvironmentWebhooksHttpApi)
-  .add(EnvironmentPeerLinkHttpApi) {}
+  .add(EnvironmentPeerLinkHttpApi)
+  .add(EnvironmentPeerLoginSyncHttpApi) {}

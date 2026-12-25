@@ -32,6 +32,7 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpRouter from "effect/http/HttpRouter";
@@ -117,6 +118,11 @@ import * as PeerForwarding from "./peer/PeerForwarding.ts";
 import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerClientPairingHttp from "./peer/http.ts";
+import * as McpLoginSyncHttp from "./mcp/loginSync/http.ts";
+import * as McpAccountBackup from "./mcp/loginSync/McpAccountBackup.ts";
+import * as McpLoginSync from "./mcp/loginSync/McpLoginSync.ts";
+import * as McpLoginSyncPeer from "./mcp/loginSync/McpLoginSyncPeer.ts";
+import * as McpLoginSyncStore from "./mcp/loginSync/McpLoginSyncStore.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as HandoffGit from "./peer/handoff/HandoffGit.ts";
 import * as HandoffImport from "./peer/handoff/HandoffImport.ts";
@@ -1016,12 +1022,16 @@ const layerCommandReadiness = HttpRouter.middleware(
   { global: true },
 );
 
+/** A sign-in or refresh is pushed at once; this only covers a machine that missed the push. */
+const MCP_LOGIN_SYNC_INTERVAL = "5 minutes";
+
 const layerMakeRoutes = Layer.mergeAll(
   Layer.mergeAll(
     HttpApiBuilder.layer(EnvironmentHttpApi).pipe(
       Layer.provide(AuthHttp.layer),
       Layer.provide(McpOAuthHttp.layer.pipe(Layer.provide(McpOAuth.layer))),
       Layer.provide(PeerClientPairingHttp.layer.pipe(Layer.provide(PeerClientPairing.layerIssuer))),
+      Layer.provide(McpLoginSyncHttp.layer),
       Layer.provide(CloudHttp.layer),
       Layer.provide(OrchestrationHttp.layer),
       Layer.provide(PullRequestHttp.layer),
@@ -1072,6 +1082,16 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.effectDiscard(
     ThreadHandoff.ThreadHandoff.pipe(Effect.flatMap((handoff) => handoff.start_())),
   ),
+  // Catches MCP logins up at startup, then for machines linked, woken or signed in meanwhile.
+  Layer.effectDiscard(
+    McpLoginSync.McpLoginSync.pipe(
+      Effect.flatMap((logins) =>
+        ServerActivation.forkParked(
+          logins.sync.pipe(Effect.repeat(Schedule.spaced(MCP_LOGIN_SYNC_INTERVAL))),
+        ),
+      ),
+    ),
+  ),
   // Shares the WebSocket's ProviderMaintenanceRunner, so its updates queue behind manual ones.
   ProviderAutoUpdate.layer,
 ).pipe(
@@ -1103,10 +1123,15 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(PreviewBrowser.layer),
   // Links to other environments, shared by clients (WebSocket) and agents (/mcp).
   Layer.provide(
-    Layer.mergeAll(PeerForwarding.layer, PeerThreadRelay.layer, PeerClientPairing.layer).pipe(
-      Layer.provideMerge(PeerMcpClient.layer),
-      Layer.provideMerge(PeerLinks.layer),
-    ),
+    Layer.mergeAll(
+      PeerForwarding.layer,
+      PeerThreadRelay.layer,
+      PeerClientPairing.layer,
+      McpLoginSync.layer.pipe(
+        Layer.provide(McpAccountBackup.layer),
+        Layer.provideMerge(Layer.merge(McpLoginSyncPeer.layer, McpLoginSyncStore.layer)),
+      ),
+    ).pipe(Layer.provideMerge(PeerMcpClient.layer), Layer.provideMerge(PeerLinks.layer)),
   ),
   // Grouped because `.pipe` is only typed up to 20 steps.
   Layer.provide(

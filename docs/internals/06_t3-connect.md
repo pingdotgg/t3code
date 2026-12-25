@@ -15,6 +15,8 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
 
 ## The relay is a trusted broker
 
+MCP login backups are ciphertext. The relay stores the sealed grant, the environment id, the server key, and the version. It cannot open a grant.
+
 - **DPoP-bound bootstrap minting.** For a linked user, the relay asks the environment to mint a
   one-time bootstrap credential bound to the client's DPoP key. The client redeems it directly with
   the environment for an [environment session](./04_environment-auth.md). The relay never sees session

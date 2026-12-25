@@ -107,6 +107,11 @@ export type McpServerTransport = typeof McpServerTransport.Type;
 export const McpServerConfig = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   transport: McpServerTransport,
+  /**
+   * `false` keeps this server's login out of sync with linked environments; absent shares it.
+   * A patch without it leaves it as it is, so an older client's edit can't start sharing.
+   */
+  shareLogin: Schema.optionalKey(Schema.Boolean),
 });
 export type McpServerConfig = typeof McpServerConfig.Type;
 

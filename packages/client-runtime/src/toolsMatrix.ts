@@ -967,6 +967,7 @@ export async function writeToolAction(
   row: ToolRow,
   cells: ReadonlyArray<ToolCell>,
   commandsFor: EnvironmentCommands,
+  scope?: "this-environment" | "every-environment",
 ): Promise<EnvironmentWriteOutcome<ToolsEnvironment>> {
   return writeToEnvironments(
     [...new Set(cells.map((cell) => cell.environment))],
@@ -976,7 +977,7 @@ export async function writeToolAction(
       // Settings are saved whole per environment, so two checkouts there take turns.
       for (const cell of cells) {
         if (cell.environment !== environment) continue;
-        result = await writeCell(action, row, cell, commands);
+        result = await writeCell(action, row, cell, commands, scope);
         if ("refused" in result || result._tag === "Failure") return result;
       }
       return result;
@@ -989,6 +990,7 @@ async function writeCell(
   { name }: ToolRow,
   { environment, config, project, copies, agentNamesOff, failures }: ToolCell,
   commands: McpServerCommands,
+  scope?: "this-environment" | "every-environment",
 ): Promise<AtomCommandResult<unknown, unknown> | RefusedWrite> {
   if (action === "agent-on") return writeAgentNames(environment, agentNamesOff, false, commands);
   if (action === "agent-off") {
@@ -1011,6 +1013,7 @@ async function writeCell(
       return commands.signOut({
         server: name,
         ...(project === undefined ? {} : { projectId: project.id }),
+        ...(scope === undefined ? {} : { scope }),
       });
     case "remove":
       return removeMcpServer(
