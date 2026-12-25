@@ -865,6 +865,8 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.Client.registerRelay(box),
         Story.Client.awaitConnected(box, { minGeneration: 1 }),
 
+        Story.do("the app is left", (state) => state.platform.appState.set("background")),
+        Story.advance("31 seconds"),
         // The LAN answers its check, but its socket never opens.
         Connection.setEndpoint(box, { origin: lan, failSocketOpen: true }),
         Connection.watchPhases(box),
@@ -873,11 +875,13 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Connection.expectEntry(box, { hasLearnedBearerRoute: true }),
         Connection.expectState(box, { generation: 1, prepared: { httpBaseUrl: relay } }),
 
-        // Once it opens, the session moves without passing through a reconnect.
+        // Once it opens, the session moves without passing through a reconnect, even while the
+        // app is closed.
         Connection.setEndpoint(box, { origin: lan, failSocketOpen: false }),
         Connection.stepUntil(box, { step: "30 seconds", maxSteps: 20, preparedUrlIncludes: lan }),
         Connection.expectState(box, { generation: 2, prepared: { httpBaseUrlContains: lan } }),
         Connection.expectWatchedPhases(box, { all: "connected" }),
+        Story.do("the app is opened", (state) => state.platform.appState.set("active")),
 
         // Away from home, only the first reconnect waits for the LAN to answer.
         Connection.setEndpoint(box, { origin: lan, httpSilent: true, socketSilent: true }),
@@ -1037,4 +1041,51 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       );
     },
   );
+
+  it.effect("connects for 30 s after the app is left, then not until it is opened again", () => {
+    const box = Story.Host.define("env-left-app", {
+      label: "Workstation",
+      httpBaseUrl: "https://left-app.example.test",
+    });
+    const setAppState = (appState: string) =>
+      Story.do(`the app becomes ${appState}`, (state) => state.platform.appState.set(appState));
+
+    return Story.make({
+      name: "left-app-rests",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [box],
+    })(
+      Story.Relay.linkHost(box),
+      Story.Client.registerRelay(box),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+
+      // Control Center leaves the app on screen.
+      setAppState("inactive"),
+      Story.advance("1 minute"),
+      Story.Host.dropSockets(box),
+      Story.advance("2 seconds"),
+      Story.Client.awaitConnected(box, { minGeneration: 2 }),
+
+      Story.advance("1 minute"),
+      setAppState("background"),
+      Story.advance("20 seconds"),
+      Story.Host.dropSockets(box),
+      Story.advance("2 seconds"),
+      Story.Client.awaitConnected(box, { minGeneration: 3 }),
+
+      Story.advance("20 seconds"),
+      Connection.remember(box),
+      Story.Host.dropSockets(box),
+      Story.advance("5 minutes"),
+      Story.Network.setStatus("offline"),
+      Story.Network.setStatus("online"),
+      Story.advance("5 minutes"),
+      Connection.expectTransport(box, { socketCountUnchanged: true }),
+
+      setAppState("active"),
+      Story.Network.wakeup("application-active-long"),
+      Story.advance("100 millis"),
+      Story.Client.awaitConnected(box, { minGeneration: 4 }),
+    );
+  });
 });
