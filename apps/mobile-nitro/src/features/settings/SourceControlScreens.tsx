@@ -808,6 +808,7 @@ function SourceControlHostFieldsForm(props: {
             <SecretRow
               key={field.key}
               title={field.label}
+              promptTitle={`${field.label}${destination}`}
               {...(drafts[field.key]
                 ? { subtitle: m(msg("Entered. Save to keep it")) }
                 : isSet(field.key)
