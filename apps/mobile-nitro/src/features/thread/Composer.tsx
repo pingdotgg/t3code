@@ -157,7 +157,7 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
-import { sendMessage } from "../../state/threads.ts";
+import { environmentThreadDetails, sendMessage } from "../../state/threads.ts";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -1474,7 +1474,9 @@ export const Composer = memo(function Composer(props: {
     });
     const failure =
       result === null
-        ? "This thread is still loading."
+        ? appAtomRegistry.get(environmentThreadDetails.errorAtom(props.threadRef)) === null
+          ? "This thread is still loading."
+          : m(msg("Could not load conversation"))
         : result._tag === "Failure"
           ? failureText(result.cause)
           : null;
