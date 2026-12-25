@@ -500,6 +500,7 @@ export interface AcpAdapterFlavor {
   /**
    * Runs before attachment paths, T3 instructions and native slash-command detection,
    * so a rewrite can turn the user's text into a native command.
+   * Skipped for a message an agent relayed, which must run nothing.
    */
   readonly rewriteUserText?: (
     text: string,
@@ -11486,7 +11487,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ...(toolExposure === undefined ? {} : { toolExposure }),
           } satisfies T3AcpInstructionState;
           const userText =
-            flavor.rewriteUserText === undefined
+            flavor.rewriteUserText === undefined || turnInput.message.agentRelayed === true
               ? turnInput.message.text
               : yield* flavor
                   .rewriteUserText(turnInput.message.text, turnInput)

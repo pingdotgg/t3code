@@ -507,32 +507,21 @@ describe("Regressions: Provider turn startup", () => {
     );
   });
 
-  const relayed = [
-    ["a skill mention", "$deploy now", /^(?![\s\S]*\$deploy)[\s\S]*t3_thread_read /],
-    ["a custom command", "/release patch", /^\[T3 Code: [^\n]*\]\n\n\/release patch$/],
-  ] as const;
-
-  it.effect.each(relayed)(
-    "[#24667] another thread's %s does not run as typed",
-    ([, text, sent]) => {
-      const thread = Thread.ref("relayed-receiver");
-      return Story.make({
-        name: "relayed-receiver",
-        providers: { codex: { prefersMessageReferences: true } },
-      })(
-        Story.runningTurn(thread, "Baseline"),
-        Story.emit(Provider.turnCompleted(thread)),
-        Story.when(
-          Thread.send(thread, text, {
-            createdBy: "agent",
-            creationSource: "mcp",
-            senderThreadId: Thread.ref("relayed-sender"),
-          }),
-        ),
-        Story.turnStarts(thread, sent),
-      );
-    },
-  );
+  it.effect("[#24667] another thread's command does not run as typed", () => {
+    const thread = Thread.ref("relayed-receiver");
+    return Story.make({ name: "relayed-receiver" })(
+      Story.runningTurn(thread, "Baseline"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(
+        Thread.send(thread, "/release patch", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: Thread.ref("relayed-sender"),
+        }),
+      ),
+      Story.turnStarts(thread, /^\[T3 Code: [^\n]*\]\n\n\/release patch$/),
+    );
+  });
 
   it.effect("[#24667] the adapter is told which prompts an agent relayed", () => {
     const thread = Thread.ref("flagged-receiver");
@@ -560,19 +549,6 @@ describe("Regressions: Provider turn startup", () => {
       Story.when(Thread.send(thread, "$deploy steered", { ...linked, deliveryIntent: "auto" })),
       Story.call(Provider.steerTurn, { threadId: thread, agentRelayed: true }),
       Story.succeed(Provider.steerTurn),
-    );
-  });
-
-  it.effect("[#24667] a user's own skill mention is sent as typed", () => {
-    const thread = Thread.ref("typed-receiver");
-    return Story.make({
-      name: "typed-receiver",
-      providers: { codex: { prefersMessageReferences: true } },
-    })(
-      Story.runningTurn(thread, "Baseline"),
-      Story.emit(Provider.turnCompleted(thread)),
-      Story.when(Thread.send(thread, "$deploy now")),
-      Story.turnStarts(thread, /^\$deploy now$/),
     );
   });
 });

@@ -1,6 +1,5 @@
 import type { MessageId } from "@t3tools/contracts/baseSchemas";
 import {
-  isAgentRelayedPrompt,
   latestProviderTurnForAttempt,
   withMessageSenderNote,
   type OrchestrationV2ConversationMessage,
@@ -34,7 +33,7 @@ function threadMessageReference(message: PromptMessage): string {
 
 /**
  * Another thread's message, unless it opens this thread: that one is the thread's task.
- * `/compact` and `/goal` get no sender note and must reach the provider as sent.
+ * One that starts with a command or skill mention is sent in full, whatever its length.
  */
 function isThreadMessage(message: PromptMessage, opensThread: boolean) {
   return (
@@ -43,13 +42,9 @@ function isThreadMessage(message: PromptMessage, opensThread: boolean) {
     !message.context?.records.length &&
     message.createdBy === "agent" &&
     (message.senderThreadId !== undefined || message.linkedSender !== undefined) &&
-    withMessageSenderNote(message, message.text) !== message.text
+    withMessageSenderNote(message, message.text, true) !== message.text
   );
 }
-
-// Codex loads a skill for `$name` anywhere in its input. The composer also accepts other currency
-// signs, which the adapter rewrites to `$`.
-const SKILL_SIGIL = /\p{Sc}[a-zA-Z0-9:_-]*[a-zA-Z]/u;
 
 export function withMessageReferences<Message extends PromptMessage>(
   message: Message,
@@ -60,18 +55,9 @@ export function withMessageReferences<Message extends PromptMessage>(
   if ("delegatedCompletion" in message && message.delegatedCompletion !== undefined) {
     return { ...message, text: delegatedCompletionText(message.delegatedCompletion.taskIds) };
   }
-  // A relayed mention goes only as a reference, however short: the tool result loads no skill.
-  // `t3_thread_read` omits composer records, so a message carrying them is sent in full.
-  const mentionsSkill =
-    !message.context?.records.length &&
-    (message.senderThreadId !== undefined ||
-      message.linkedSender !== undefined ||
-      message.creationSource === "mcp") &&
-    isAgentRelayedPrompt(message, opensThread) &&
-    SKILL_SIGIL.test(message.text);
-  if (!mentionsSkill && !isThreadMessage(message, opensThread)) return message;
+  if (!isThreadMessage(message, opensThread)) return message;
   const text = threadMessageReference(message);
-  return mentionsSkill || text.length < message.text.length ? { ...message, text } : message;
+  return text.length < message.text.length ? { ...message, text } : message;
 }
 
 export function isLaunchCompletion(
