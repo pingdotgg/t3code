@@ -92,7 +92,7 @@ const createRun = Effect.fn(function* (
   threadId: ThreadId,
   status: OrchestrationV2Run["status"] = "completed",
   ordinal = 1,
-  queueHeld = false,
+  overrides: Partial<OrchestrationV2Run> = {},
 ) {
   const store = yield* ProjectionStore.ProjectionStoreV2;
   const runId = RunId.make(`run:${threadId}:${ordinal}`);
@@ -117,7 +117,7 @@ const createRun = Effect.fn(function* (
       completedAt: ["completed", "rolled_back", "failed"].includes(status) ? old : null,
       checkpointId: null,
       contextHandoffId: null,
-      ...(queueHeld ? { queueHeld } : {}),
+      ...overrides,
     },
   });
   return runId;
@@ -374,17 +374,17 @@ it.effect(
     }).pipe(Effect.provide(layerSql)),
 );
 
-it.effect("sql: a run held behind a failure does not let a merged PR settle the thread", () =>
+it.effect("sql: a held or steered run does not let a merged PR settle a failed thread", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
     const settles = Effect.fn(function* (
       name: string,
       status: OrchestrationV2Run["status"],
-      queueHeld: boolean,
+      next: Partial<OrchestrationV2Run>,
     ) {
       const threadId = yield* createThread(name);
       yield* createRun(threadId, status);
-      yield* createRun(threadId, "queued", 2, queueHeld);
+      yield* createRun(threadId, "queued", 2, next);
       const [thread] = yield* store.getSettlementCandidates(threadId);
       assert.isDefined(thread);
       const settledAt = ThreadSettlementService.resolveAutoSettlementAt({
@@ -396,9 +396,21 @@ it.effect("sql: a run held behind a failure does not let a merged PR settle the 
       });
       return [thread.status, settledAt !== null];
     });
-    assert.deepEqual(yield* settles("failed-held", "failed", true), ["failed", false]);
-    assert.deepEqual(yield* settles("completed-held", "completed", true), ["completed", true]);
-    assert.deepEqual(yield* settles("failed-queued", "failed", false), ["queued", true]);
+    assert.deepEqual(yield* settles("failed-held", "failed", { queueHeld: true }), [
+      "failed",
+      false,
+    ]);
+    assert.deepEqual(yield* settles("completed-held", "completed", { queueHeld: true }), [
+      "completed",
+      true,
+    ]);
+    assert.deepEqual(yield* settles("failed-queued", "failed", {}), ["queued", true]);
+    // Steering a queued message cancels its run while the earlier run goes on.
+    const steered = {
+      status: "cancelled",
+      completedAt: DateTime.subtract(old, { minutes: 1 }),
+    } as const;
+    assert.deepEqual(yield* settles("failed-steered", "failed", steered), ["failed", false]);
   }).pipe(Effect.provide(layerSql)),
 );
 
