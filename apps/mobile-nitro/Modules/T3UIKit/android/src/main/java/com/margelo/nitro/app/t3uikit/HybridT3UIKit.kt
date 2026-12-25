@@ -301,6 +301,11 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         if (activeSheet === dialog) activeSheet = null
         onDismiss.callAndForget()
       }
+      // A field focused before the sheet's window has focus would otherwise get no keyboard.
+      dialog.window?.setSoftInputMode(
+        WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+          WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
+      )
       activeSheet = dialog
       dialog.show()
     }

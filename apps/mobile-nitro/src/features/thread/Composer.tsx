@@ -1653,7 +1653,7 @@ export const Composer = memo(function Composer(props: {
     source: string,
     start: number,
     end: number,
-    options?: { readonly focusComment: boolean },
+    options?: { readonly justCited: boolean },
   ) => {
     const [secret] = pastedSecretReferenceFiles(source);
     if (secret !== undefined) {
@@ -1685,9 +1685,7 @@ export const Composer = memo(function Composer(props: {
       };
       openAssistantCitationSheet({
         citation,
-        ...(options?.focusComment
-          ? { focusComment: true, onClosed: () => editor.current?.focus() }
-          : {}),
+        ...(options?.justCited ? { justCited: true, onClosed: () => editor.current?.focus() } : {}),
         onRemove: () => {
           const range = liveRange();
           if (!range) return;
@@ -1754,7 +1752,7 @@ export const Composer = memo(function Composer(props: {
     // As on desktop, citing reply text goes straight to the quote's comment.
     if (options?.openComment) {
       const start = range.start + prefix.length;
-      openChip(source, start, start + source.length, { focusComment: true });
+      openChip(source, start, start + source.length, { justCited: true });
     } else {
       editor.current?.focus();
     }

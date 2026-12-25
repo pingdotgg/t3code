@@ -79,7 +79,7 @@ type CitationSheetTarget =
       readonly onCommentChange?: (comment: string) => void;
       readonly canChangeComment?: (comment: string) => boolean;
       readonly onOpenThread?: (citation: AssistantCitation) => void;
-      readonly focusComment?: boolean;
+      readonly justCited?: boolean;
     }
   | {
       readonly kind: "pick";
@@ -142,8 +142,8 @@ export function openAssistantCitationSheet(input: {
   readonly onCommentChange?: (comment: string) => void;
   readonly canChangeComment?: (comment: string) => boolean;
   readonly onOpenThread?: (citation: AssistantCitation) => void;
-  /** Focuses the comment, as after Cite. */
-  readonly focusComment?: boolean;
+  /** Opened by Cite: only the quote and its comment, focused. */
+  readonly justCited?: boolean;
   /** Runs once the sheet has closed, however it closed. */
   readonly onClosed?: () => void;
 }): void {
@@ -338,7 +338,7 @@ function CitationSheetHost() {
         onCommentChange={target.onCommentChange}
         canChangeComment={target.canChangeComment}
         onOpenThread={target.onOpenThread}
-        focusComment={target.focusComment === true}
+        justCited={target.justCited === true}
       />
     );
   }
@@ -398,7 +398,7 @@ function AssistantCitationSheetContent(props: {
   readonly onCommentChange?: ((comment: string) => void) | undefined;
   readonly canChangeComment?: ((comment: string) => boolean) | undefined;
   readonly onOpenThread?: ((citation: AssistantCitation) => void) | undefined;
-  readonly focusComment: boolean;
+  readonly justCited: boolean;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -409,7 +409,8 @@ function AssistantCitationSheetContent(props: {
 
   return (
     <ScrollPage
-      lazy
+      // Just the quote and its comment fit above the keyboard, so the quote stays in view.
+      lazy={!props.justCited}
       gap={20}
       paddingTop={16}
       paddingBottom={24}
@@ -427,7 +428,13 @@ function AssistantCitationSheetContent(props: {
               {contextBefore(citation.prefix)}
             </Text>
           ) : null}
-          <Text fontSize={15} lineHeight={22} fontWeight="medium" color={theme.foreground}>
+          <Text
+            fontSize={15}
+            lineHeight={22}
+            fontWeight="medium"
+            color={theme.foreground}
+            numberOfLines={props.justCited ? 4 : undefined}
+          >
             {citation.text}
           </Text>
           {citation.suffix ? (
@@ -441,8 +448,17 @@ function AssistantCitationSheetContent(props: {
       {props.onCommentChange ? (
         <GroupedSection title={m(msg({ context: "noun" })`Comment`)}>
           <View layout={{ padding: 12, gap: 8 }}>
+            {commentTooLong ? (
+              <Text fontSize={13} color={theme.danger}>
+                {m(
+                  msg(
+                    "This comment makes the message too long to send. Shorten it to save and close.",
+                  ),
+                )}
+              </Text>
+            ) : null}
             <TextInput
-              ref={props.focusComment ? focusOnMount : undefined}
+              ref={props.justCited ? focusOnMount : undefined}
               multiline
               defaultValue={comment}
               placeholder={m(msg("Add an optional comment…"))}
@@ -454,15 +470,6 @@ function AssistantCitationSheetContent(props: {
               }
               layout={{ minHeight: 84, height: undefined }}
             />
-            {commentTooLong ? (
-              <Text fontSize={13} color={theme.danger}>
-                {m(
-                  msg(
-                    "This comment makes the message too long to send. Shorten it to save and close.",
-                  ),
-                )}
-              </Text>
-            ) : null}
           </View>
         </GroupedSection>
       ) : citation.comment ? (
@@ -475,42 +482,44 @@ function AssistantCitationSheetContent(props: {
         </GroupedSection>
       ) : null}
 
-      <GroupedSection>
-        {[
-          ...(props.onOpenThread
-            ? [
-                <ActionRow
-                  key="go"
-                  icon="arrow.up.right"
-                  label={m(msg("Go to message"))}
-                  onPress={() => {
-                    if (commentTooLong) return;
-                    if (commentChanged) props.onCommentChange?.(comment);
-                    props.onClose();
-                    props.onOpenThread?.(citation);
-                  }}
-                />,
-              ]
-            : []),
-          <ActionRow
-            key="copy"
-            icon="doc.on.doc"
-            label={m(msg("Copy quote"))}
-            onPress={() => copyText(citation.text)}
-          />,
-          ...(props.onRemove
-            ? [
-                <ActionRow
-                  key="remove"
-                  icon="trash"
-                  label={m(msg("Remove from draft"))}
-                  destructive
-                  onPress={props.onRemove}
-                />,
-              ]
-            : []),
-        ]}
-      </GroupedSection>
+      {props.justCited ? null : (
+        <GroupedSection>
+          {[
+            ...(props.onOpenThread
+              ? [
+                  <ActionRow
+                    key="go"
+                    icon="arrow.up.right"
+                    label={m(msg("Go to message"))}
+                    onPress={() => {
+                      if (commentTooLong) return;
+                      if (commentChanged) props.onCommentChange?.(comment);
+                      props.onClose();
+                      props.onOpenThread?.(citation);
+                    }}
+                  />,
+                ]
+              : []),
+            <ActionRow
+              key="copy"
+              icon="doc.on.doc"
+              label={m(msg("Copy quote"))}
+              onPress={() => copyText(citation.text)}
+            />,
+            ...(props.onRemove
+              ? [
+                  <ActionRow
+                    key="remove"
+                    icon="trash"
+                    label={m(msg("Remove from draft"))}
+                    destructive
+                    onPress={props.onRemove}
+                  />,
+                ]
+              : []),
+          ]}
+        </GroupedSection>
+      )}
     </ScrollPage>
   );
 }
