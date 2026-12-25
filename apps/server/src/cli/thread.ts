@@ -15,6 +15,7 @@ import {
   OrchestratorMcpThreadListResult,
   OrchestratorMcpThreadPullRequest,
   OrchestratorMcpThreadReadResult,
+  OrchestratorMcpThreadSendMode,
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitResult,
   type OrchestratorMcpThreadDetail,
@@ -25,6 +26,7 @@ import {
 } from "@t3tools/contracts/orchestratorMcp";
 import { ProjectTrackedFolders } from "@t3tools/contracts/project";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -59,6 +61,11 @@ import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 const WAIT_SLICE_MS = 15_000;
 const WAKE_GRACE_MS = 10_000;
 const WAKE_POLL_MS = 500;
+// The server requeues unread steers and releases holds after checkpoint capture, which can exceed 30 s on large repos.
+const RUN_END_GRACE_MS = 120_000;
+const STEER_POLL_MS = 500;
+// A provider without receipts shows a steer as completed at once, and may still refuse it as the turn ends.
+const STEER_CONFIRM_MS = 2_000;
 const TERMINAL_RUN_STATUSES = new Set<OrchestratorMcpThreadRun["status"]>([
   "completed",
   "failed",
@@ -156,7 +163,32 @@ export class ThreadRunEndedError extends Schema.TaggedError<ThreadRunEndedError>
   }
 }
 
+export class ThreadSteerNotDeliveredError extends Schema.TaggedError<ThreadSteerNotDeliveredError>()(
+  "ThreadSteerNotDeliveredError",
+  {
+    threadId: ThreadId,
+    reason: Schema.Literals(["cancelled", "pending_timeout", "queue_held"]),
+    /** Why the turn the message joined failed, when it did. */
+    runError: Schema.optional(Schema.String),
+  },
+) {
+  override readonly [Runtime.errorReported] = false;
+  override get message(): string {
+    const turnError = this.runError === undefined ? "" : ` The turn's error: ${this.runError}`;
+    switch (this.reason) {
+      case "cancelled":
+        return `Thread ${this.threadId} ended its turn without confirming it read the message. Check the thread before sending it again.${turnError}`;
+      case "queue_held":
+        return `Thread ${this.threadId} ended its turn and held the steered message in the queue. Resume or cancel it in T3 Code.${turnError}`;
+      case "pending_timeout":
+        // A steer still pending may yet run, so resending it could deliver it twice.
+        return `Thread ${this.threadId} ended its turn before the steered message was confirmed read or requeued. Check the thread before sending it again.${turnError}`;
+    }
+  }
+}
+
 const ThreadCliError = Schema.Union([
+  ThreadSteerNotDeliveredError,
   ThreadServerNotRunningError,
   ThreadServerUnreachableError,
   ThreadToolFailedError,
@@ -619,9 +651,12 @@ const readTimeline = Effect.fn("cli.thread.readTimeline")(function* (
   tools: ThreadTools,
   threadId: ThreadId,
   view: "messages" | "activity",
+  from = -1,
+  runLimit = 1,
+  maxCharsPerItem = READ_ITEM_MAX_CHARS,
 ) {
   const items: Array<OrchestratorMcpThreadTimelineItem> = [];
-  let afterPosition: number | null = -1;
+  let afterPosition: number | null = from;
   let page: OrchestratorMcpThreadReadResult;
   do {
     page = yield* tools.call(
@@ -630,8 +665,8 @@ const readTimeline = Effect.fn("cli.thread.readTimeline")(function* (
         threadId,
         view,
         limit: READ_PAGE_LIMIT,
-        maxCharsPerItem: READ_ITEM_MAX_CHARS,
-        runLimit: 1,
+        maxCharsPerItem,
+        runLimit,
         afterPosition,
       },
       OrchestratorMcpThreadReadResult,
@@ -639,7 +674,7 @@ const readTimeline = Effect.fn("cli.thread.readTimeline")(function* (
     items.push(...page.items);
     afterPosition = page.nextPosition;
   } while (page.hasMore && afterPosition !== null);
-  return { thread: page.thread, items };
+  return { thread: page.thread, recentRuns: page.recentRuns, items };
 });
 
 // After a reconnect, the provider's withdrawn draft can sort after the reply that replaced it.
@@ -772,7 +807,8 @@ type WaitOutcome =
       readonly status: OrchestratorMcpThreadStatus;
       readonly output?: Schema.Json;
     }
-  | { readonly type: "needs_input" };
+  | { readonly type: "needs_input" }
+  | { readonly type: "held" };
 
 /**
  * Whether the thread has nothing left to do: no active run and no delegated
@@ -848,6 +884,7 @@ export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
       ...(waited.output === undefined ? {} : { output: waited.output }),
     }) satisfies WaitOutcome;
   const ownRun = Effect.gen(function* () {
+    let heldSince: number | undefined;
     while (true) {
       const waited = yield* waitSlice(WAIT_SLICE_MS);
       if (!waited.timedOut) return ended(waited);
@@ -863,6 +900,15 @@ export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
         // request belongs to a later run.
         const recheck = yield* waitSlice(1);
         return recheck.timedOut ? ({ type: "needs_input" } satisfies WaitOutcome) : ended(recheck);
+      }
+      // A completed run releases the held messages of agents, the CLI's included, once its
+      // checkpoint is captured, so only a hold that outlasts that on an idle thread needs a person.
+      if (waited.queueHeld === true && thread.activeRunId === null) {
+        const now = yield* Clock.currentTimeMillis;
+        heldSince ??= now;
+        if (now - heldSince >= RUN_END_GRACE_MS) return { type: "held" } satisfies WaitOutcome;
+      } else {
+        heldSince = undefined;
       }
     }
   });
@@ -916,6 +962,110 @@ export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
 });
 
 /**
+ * The server requeues an unread steer in its run-end reaction, which can lag the
+ * run's end (checkpoint capture), so a pending steer is polled. A requeued steer is
+ * hidden from the timeline while its run is queued or cancelled, so that run is found by message.
+ */
+const steerAfterRunEnd = Effect.fn("cli.thread.steerAfterRunEnd")(function* (
+  tools: ThreadTools,
+  threadId: ThreadId,
+  messageId: OrchestratorMcpThreadSendResult["messageId"],
+  endedRunIds: ReadonlySet<RunId>,
+  afterPosition: number,
+) {
+  const dropped = (reason: ThreadSteerNotDeliveredError["reason"], runId?: RunId) =>
+    ({ type: "dropped", reason, runId }) as const;
+  const lookup = (page: {
+    readonly recentRuns: ReadonlyArray<OrchestratorMcpThreadRun>;
+    readonly items: ReadonlyArray<OrchestratorMcpThreadTimelineItem>;
+  }) => ({
+    recentRuns: page.recentRuns,
+    steer: page.items.findLast(
+      (item) => item.type === "user_message" && item.messageId === messageId,
+    ),
+    movedRun: page.recentRuns.find(
+      (run) => run.userMessageId === messageId && !endedRunIds.has(run.runId),
+    ),
+  });
+  const deadline = (yield* Clock.currentTimeMillis) + RUN_END_GRACE_MS;
+  let scanWholeTimeline = true;
+  let confirmBy: number | undefined;
+  while (true) {
+    let found;
+    if (afterPosition > -1) {
+      found = lookup(yield* readTimeline(tools, threadId, "messages", afterPosition, 50, 1));
+    } else {
+      // The steer is almost always on the newest page; read it before the whole timeline.
+      const page = yield* tools.call(
+        "t3_thread_read",
+        { threadId, view: "messages", limit: READ_PAGE_LIMIT, maxCharsPerItem: 1, runLimit: 50 },
+        OrchestratorMcpThreadReadResult,
+      );
+      found = lookup(page);
+      if (
+        scanWholeTimeline &&
+        // A cancelled run may have been promoted into a steer that is off this page.
+        (found.movedRun === undefined || found.movedRun.status === "cancelled") &&
+        found.steer === undefined &&
+        page.earlierPosition != null
+      ) {
+        scanWholeTimeline = false;
+        found = lookup(yield* readTimeline(tools, threadId, "messages", -1, 50, 1));
+      }
+    }
+    const now = yield* Clock.currentTimeMillis;
+    const expired = now >= deadline;
+    const { recentRuns, steer, movedRun } = found;
+    // Promoting a queued message to a steer cancels its run and moves its item to the running run.
+    const promoted =
+      movedRun?.status === "cancelled" &&
+      movedRun.startedAt === null &&
+      steer !== undefined &&
+      steer.runId !== null &&
+      steer.runId !== movedRun.runId;
+    if (movedRun !== undefined && !promoted) {
+      if (movedRun.status === "cancelled" && movedRun.startedAt === null) {
+        return dropped("cancelled", movedRun.runId);
+      }
+      return { type: "moved", runId: movedRun.runId, position: steer?.position } as const;
+    }
+    if (steer !== undefined) {
+      if (steer.runId !== null && !endedRunIds.has(steer.runId)) {
+        return { type: "moved", runId: steer.runId, position: steer.position } as const;
+      }
+      if (steer.status === "cancelled") return dropped("cancelled");
+      if (steer.status !== "pending") {
+        const startedItsRun = recentRuns.some(
+          (run) => run.runId === steer.runId && run.userMessageId === messageId,
+        );
+        confirmBy ??= now + STEER_CONFIRM_MS;
+        if (startedItsRun || now >= confirmBy) return { type: "read" } as const;
+      } else if (expired) return dropped("pending_timeout");
+      afterPosition = steer.position - 1;
+    } else {
+      // Positions can shift, so a missed item is looked for once over the whole timeline.
+      if (afterPosition > -1) {
+        afterPosition = -1;
+        scanWholeTimeline = true;
+        continue;
+      }
+      // The message's own run already ended; a queued or cancelled run hides its item.
+      const endedOwnRun = recentRuns.find(
+        (run) => run.userMessageId === messageId && endedRunIds.has(run.runId),
+      );
+      if (endedOwnRun !== undefined) {
+        return endedOwnRun.status === "cancelled" && endedOwnRun.startedAt === null
+          ? dropped("cancelled", endedOwnRun.runId)
+          : ({ type: "read" } as const);
+      }
+      // A missing item never proves the steer was read: an older server's hidden queued run may not have started.
+      if (expired) return dropped("pending_timeout");
+    }
+    yield* Effect.sleep(STEER_POLL_MS);
+  }
+});
+
+/**
  * With --json the result always reaches stdout, so a script keeps the thread
  * id even when the run fails.
  */
@@ -926,10 +1076,81 @@ const finishRun = Effect.fn("cli.thread.finishRun")(function* (
     readonly runId: RunId;
     readonly json: boolean;
     readonly followWakes: boolean;
+    /** A steer the run ended without reading moves to a new run; follow the message there. */
+    readonly steerMessageId?: OrchestratorMcpThreadSendResult["messageId"];
   },
 ) {
-  const outcome = yield* waitForRun(tools, input.threadId, input.runId, input.followWakes);
-  const runId = outcome.type === "ended" ? (outcome.runId ?? input.runId) : input.runId;
+  let waitedRunId = input.runId;
+  let outcome = yield* waitForRun(tools, input.threadId, waitedRunId, input.followWakes);
+  let steerDropped: {
+    readonly reason: ThreadSteerNotDeliveredError["reason"];
+    readonly runId: RunId;
+  } | null = null;
+  let steerAfterPosition = -1;
+  let failedRunId: RunId | undefined;
+  const endedRunIds = new Set<RunId>();
+  // A rolled-back turn is hidden with its steer, so there is nothing left to look up.
+  while (
+    input.steerMessageId !== undefined &&
+    outcome.type === "ended" &&
+    outcome.status !== "rolled_back"
+  ) {
+    endedRunIds.add(waitedRunId);
+    if (outcome.runId !== null) endedRunIds.add(outcome.runId);
+    if (outcome.status === "failed") failedRunId = outcome.runId ?? waitedRunId;
+    const steer = yield* steerAfterRunEnd(
+      tools,
+      input.threadId,
+      input.steerMessageId,
+      endedRunIds,
+      steerAfterPosition,
+    );
+    if (steer.type === "dropped") {
+      steerDropped = { reason: steer.reason, runId: steer.runId ?? outcome.runId ?? waitedRunId };
+    }
+    if (steer.type !== "moved") break;
+    waitedRunId = steer.runId;
+    steerAfterPosition = steer.position === undefined ? -1 : steer.position - 1;
+    outcome = yield* waitForRun(tools, input.threadId, waitedRunId, input.followWakes);
+  }
+  if (outcome.type === "held" && input.steerMessageId !== undefined) {
+    steerDropped = { reason: "queue_held", runId: waitedRunId };
+  }
+  if (steerDropped !== null) {
+    const runError =
+      failedRunId === undefined
+        ? null
+        : yield* runResultText(tools, input.threadId, failedRunId, "error");
+    const dropped = new ThreadSteerNotDeliveredError({
+      threadId: input.threadId,
+      reason: steerDropped.reason,
+      ...(runError === null ? {} : { runError }),
+    });
+    if (input.json) {
+      yield* printJson({
+        threadId: input.threadId,
+        runId: steerDropped.runId,
+        status: "steer_not_delivered",
+        reply: null,
+        error: dropped.message,
+      });
+    }
+    return yield* dropped;
+  }
+  if (outcome.type === "held") {
+    const error = "Queued message is held. Resume or cancel it in T3 Code.";
+    if (input.json) {
+      yield* printJson({
+        threadId: input.threadId,
+        runId: waitedRunId,
+        status: "queued",
+        reply: null,
+        error,
+      });
+    }
+    return yield* new ThreadRunEndedError({ threadId: input.threadId, status: "queued", error });
+  }
+  const runId = outcome.type === "ended" ? (outcome.runId ?? waitedRunId) : waitedRunId;
   const status = outcome.type === "ended" ? outcome.status : "waiting";
   const reply =
     status === "completed"
@@ -1316,6 +1537,13 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
   return requestId;
 });
 
+const SEND_DELIVERY_TEXT = {
+  started: "Started.",
+  queued: "Queued.",
+  steered: "Steered.",
+  restarted: "Restarted.",
+} as const satisfies Record<OrchestratorMcpThreadSendResult["delivery"], string>;
+
 const threadSendCommand = Command.make("send", {
   ...projectLocationFlags,
   thread: threadArgument,
@@ -1326,15 +1554,34 @@ const threadSendCommand = Command.make("send", {
     ),
     Flag.withDefault(false),
   ),
+  mode: Flag.Literals("mode", OrchestratorMcpThreadSendMode.literals).pipe(
+    Flag.withDescription(
+      "queue: run it as the next turn. steer: add it to the running turn. restart: stop the running turn and restart it with this message. auto: start an idle thread, else steer when possible or queue. With --output-schema or --fresh, auto queues on a busy thread. Without --output-schema, queue and auto answer a pending question; steer fails on it and restart interrupts it.",
+    ),
+    Flag.withDefault("queue"),
+  ),
   outputSchema: outputSchemaFlag,
   wait: waitFlag,
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Send a message to a thread. A busy thread gets it as its next turn; nothing is interrupted. A thread waiting on a question gets it as the answer.",
+    "Send a message to a thread. By default a busy thread gets it as its next turn; --mode steer or restart joins or interrupts the running turn. With queue or auto, a thread waiting on a question gets it as the answer.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
+      const { mode } = flags;
+      if (mode === "steer" || mode === "restart") {
+        const newTurnFlag = Option.isSome(flags.outputSchema)
+          ? "--output-schema"
+          : flags.fresh
+            ? "--fresh"
+            : null;
+        if (newTurnFlag !== null) {
+          return yield* new ThreadUsageError({
+            detail: `${newTurnFlag} starts a new turn, so it cannot go with --mode ${mode}.`,
+          });
+        }
+      }
       const threadId = yield* decodeThreadId(flags.thread);
       const message = yield* readMessageArgument(flags.message);
       const output = yield* readOutputSchema(flags.outputSchema);
@@ -1342,8 +1589,16 @@ const threadSendCommand = Command.make("send", {
         flags,
         Effect.fn("cli.thread.send")(function* (tools) {
           // Work already running when this is sent is not this message's to wait for.
-          const followWakes = flags.wait ? yield* threadIsIdle(tools, threadId) : false;
-          const requestId = yield* answerPendingQuestion(tools, threadId, message, flags.fresh);
+          // A steer or restart needs a running turn, so the thread is never idle then.
+          const queues = mode === "queue" || mode === "auto";
+          const wasIdle = flags.wait && queues ? yield* threadIsIdle(tools, threadId) : false;
+          // Steer must reach the server, which rejects steering a turn blocked on a question;
+          // restart must interrupt the turn rather than answer it.
+          // --output-schema always queues a new turn, so it never answers a question.
+          const requestId =
+            queues && Option.isNone(flags.outputSchema)
+              ? yield* answerPendingQuestion(tools, threadId, message, flags.fresh)
+              : null;
           if (requestId !== null) {
             if (flags.wait) {
               const { thread } = yield* tools.call(
@@ -1353,7 +1608,12 @@ const threadSendCommand = Command.make("send", {
               );
               const runId = thread.activeRunId ?? thread.latestRunId;
               if (runId !== null) {
-                return yield* finishRun(tools, { threadId, runId, json: flags.json, followWakes });
+                return yield* finishRun(tools, {
+                  threadId,
+                  runId,
+                  json: flags.json,
+                  followWakes: wasIdle,
+                });
               }
             }
             return yield* flags.json
@@ -1365,23 +1625,24 @@ const threadSendCommand = Command.make("send", {
             {
               threadId,
               message,
-              mode: "queue",
+              mode,
               ...(flags.fresh ? { freshContext: true } : {}),
               ...output,
             },
             OrchestratorMcpThreadSendResult,
           );
           if (flags.wait) {
+            const steered = sent.delivery === "steered";
             return yield* finishRun(tools, {
               threadId,
               runId: sent.runId,
               json: flags.json,
-              followWakes,
+              // Auto steers into a turn another client started after the idle check.
+              followWakes: wasIdle && !steered,
+              ...(steered ? { steerMessageId: sent.messageId } : {}),
             });
           }
-          yield* flags.json
-            ? printJson(sent)
-            : Console.log(sent.delivery === "queued" ? "Queued." : "Sent.");
+          yield* flags.json ? printJson(sent) : Console.log(SEND_DELIVERY_TEXT[sent.delivery]);
         }),
       );
     }).pipe(reportThreadErrors),

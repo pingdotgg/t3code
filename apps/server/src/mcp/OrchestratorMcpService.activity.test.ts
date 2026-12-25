@@ -38,6 +38,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import * as PersistenceFixtures from "../../testkit/PersistenceFixtures.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -1674,5 +1676,94 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         expect(sends).toEqual([delegatedChildId]);
       }).pipe(Effect.provide(layer));
     }),
+  );
+
+  it.effect.each([
+    { latestFailure: "usage_limit", queueHeld: undefined },
+    { latestFailure: "provider_error", queueHeld: true },
+  ] as const)(
+    "waitForThread reports queueHeld=$queueHeld for an armed resume after a $latestFailure",
+    ({ latestFailure, queueHeld }) =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.make(`thread-held-queue-${latestFailure}`);
+        const failedRunId = RunId.make(`run-held-queue-failed-${latestFailure}`);
+        const resetAt = "2026-08-04T17:00:00.000Z";
+        const heldRun = PersistenceFixtures.makeRun(
+          threadId,
+          RunId.make(`run-held-queue-held-${latestFailure}`),
+          now,
+          { ordinal: 2, status: "queued", queueHeld: true },
+        );
+        yield* (yield* EventSink.EventSinkV2).write({
+          events: [
+            PersistenceFixtures.threadCreatedEvent(
+              `event:held-queue:thread:${latestFailure}`,
+              PersistenceFixtures.makeThread(threadId, now, {
+                limitRecovery: {
+                  // A continuation that fails for another reason leaves the old arm behind.
+                  runId:
+                    latestFailure === "usage_limit"
+                      ? failedRunId
+                      : RunId.make("run-held-queue-continued"),
+                  resetAt,
+                  autoResume: true,
+                },
+              }),
+            ),
+            PersistenceFixtures.runEvent(
+              `event:held-queue:failed:${latestFailure}`,
+              "run.created",
+              PersistenceFixtures.makeRun(threadId, failedRunId, now, {
+                status: "failed",
+                completedAt: now,
+              }),
+            ),
+            PersistenceFixtures.runEvent(
+              `event:held-queue:held:${latestFailure}`,
+              "run.created",
+              heldRun,
+            ),
+            PersistenceFixtures.turnItemUpdatedEvent(`event:held-queue:error:${latestFailure}`, {
+              id: TurnItemId.make(`item-held-queue-${latestFailure}`),
+              threadId,
+              runId: failedRunId,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "failed",
+              title: null,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "error",
+              failure: {
+                class: latestFailure,
+                message: "The turn failed.",
+                code: null,
+                retryable: null,
+                resetAt: latestFailure === "usage_limit" ? resetAt : null,
+              },
+            }),
+          ],
+        });
+        const scope = makeScope();
+        const waited = yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          return yield* service.waitForThread(
+            { ...scope, thread: { ...scope.thread!, threadId } },
+            { threadId, runId: heldRun.id },
+          );
+        }).pipe(
+          Effect.provide(
+            layerService({
+              waitForThread: () => Effect.succeed({ threadId, run: heldRun, timedOut: true }),
+            }),
+          ),
+        );
+        expect(waited.queueHeld).toBe(queueHeld);
+      }),
   );
 });
