@@ -640,10 +640,6 @@ export interface AcpAdapterFlavor {
     parsed: AcpPermissionRequest,
     tracked?: AcpToolCallState,
   ) => AcpApprovalPresentation | undefined;
-  /** Options T3 may answer with; the rest (e.g. Devin's bypass-permissions plan exit) are never sent. */
-  readonly answerablePermissionOptions?: (
-    request: EffectAcpSchema.RequestPermissionRequest,
-  ) => ReadonlyArray<EffectAcpSchema.PermissionOption>;
   readonly onSessionEvent?: (
     event: AcpSessionRuntime.AcpSessionRuntimeEvent,
     cwd: string,
@@ -1888,17 +1884,50 @@ function isAcpPlanModeId(id: string): boolean {
   return name === "plan" || name === "architect";
 }
 
+const BYPASS_PERMISSIONS = /bypass[\s_-]*(?:all[\s_-]*)?(?:permission|approval)|[_-]bypass\b/i;
+const ACCEPT_EDITS = /accept[\s_-]*(?:all[\s_-]*)?edits/i;
+const AUTO_MODE = /\bauto\b/i;
+
+/**
+ * How much later work an allow option also approves. `kind` does not say: a plan exit can offer
+ * "accept edits" and "bypass permissions" as the same kind, in any order. T3's own permission mode
+ * answers later requests, so the narrowest option is always enough.
+ */
+function laterWorkApproved(option: EffectAcpSchema.PermissionOption): number {
+  const text = `${option.optionId.trim()} ${option.name}`;
+  if (BYPASS_PERMISSIONS.test(text)) return Infinity;
+  return ACCEPT_EDITS.test(text) ? 1 : AUTO_MODE.test(text) ? 2 : 0;
+}
+
+/** The narrowest option of `kind`, never one that turns the agent's permission checks off. */
+function allowOptionId(
+  request: EffectAcpSchema.RequestPermissionRequest,
+  kind: "allow_once" | "allow_always",
+): string | undefined {
+  let narrowest = Infinity;
+  let optionId: string | undefined;
+  for (const option of request.options) {
+    if (option.kind !== kind) continue;
+    const approved = laterWorkApproved(option);
+    if (approved >= narrowest) continue;
+    narrowest = approved;
+    optionId = option.optionId;
+  }
+  return optionId;
+}
+
 function selectPermissionOptionId(
   request: EffectAcpSchema.RequestPermissionRequest,
   decision: Exclude<ProviderApprovalDecision, "cancel">,
 ): string | undefined {
-  const optionIdOfKind = (kind: EffectAcpSchema.PermissionOption["kind"]) =>
-    request.options.find((option) => option.kind === kind)?.optionId;
+  if (decision === "decline") {
+    return request.options.find((option) => option.kind === "reject_once")?.optionId;
+  }
   if (decision === "acceptForSession") {
     // Agents may offer only allow_once, and answering "cancelled" would stop the turn the user approved.
-    return optionIdOfKind("allow_always") ?? optionIdOfKind("allow_once");
+    return allowOptionId(request, "allow_always") ?? allowOptionId(request, "allow_once");
   }
-  return optionIdOfKind(decision === "accept" ? "allow_once" : "reject_once");
+  return allowOptionId(request, "allow_once");
 }
 
 // Prefer allow-once; allow-always can persist beyond the session.
@@ -9305,10 +9334,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 yield* userInput.acknowledgeNativeResponse;
                 return response ?? ({ outcome: { outcome: "cancelled" } } as const);
               }
-              const answerableParams =
-                flavor.answerablePermissionOptions === undefined
-                  ? params
-                  : { ...params, options: flavor.answerablePermissionOptions(params) };
               const dispositionFor = (
                 policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
                 request: EffectAcpSchema.RequestPermissionRequest,
@@ -9357,8 +9382,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   if (disposition !== "ask") {
                     const optionId =
                       disposition === "allow"
-                        ? selectAutoApprovedPermissionOption(answerableParams)
-                        : selectPermissionOptionId(answerableParams, "decline");
+                        ? selectAutoApprovedPermissionOption(params)
+                        : selectPermissionOptionId(params, "decline");
                     return { _tag: "Immediate" as const, response: permissionOutcome(optionId) };
                   }
                   const approvalContext = yield* activeContext;
@@ -9428,9 +9453,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 });
               }
               const response = permissionOutcome(
-                decision === "cancel"
-                  ? undefined
-                  : selectPermissionOptionId(answerableParams, decision),
+                decision === "cancel" ? undefined : selectPermissionOptionId(params, decision),
               );
               const checked = yield* runRuntimeCallbackAtGeneration(
                 handlerGeneration,
