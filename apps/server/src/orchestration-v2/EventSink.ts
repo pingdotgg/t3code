@@ -1,21 +1,25 @@
 import {
   CommandId,
-  type OrchestrationV2Run,
-  OrchestrationV2DomainEvent,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2TurnItem,
-  OrchestrationV2StoredEvent,
   ProviderThreadId,
   RunAttemptId,
   RunId,
   RuntimeRequestId,
   NodeId,
-  type ProjectId,
-  ProviderUserInputAnswers,
   ThreadId,
-  ThreadTokenUsageSnapshot,
-} from "@t3tools/contracts";
+  type ProjectId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  type OrchestrationV2Run,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2TurnItem,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ProviderGoal,
+  OrchestrationV2ProviderThreadNativeMetadata,
+  OrchestrationV2StoredEvent,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
+import { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as Context from "effect/Context";
@@ -169,6 +173,11 @@ export interface EventSinkV2Shape {
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly effects?: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
     readonly cancelUnsettledEffects?: EffectCancellation;
+    /**
+     * The roster the provider loaded this thread with, for a write in "starting". What the load
+     * added or dropped is applied to the stored roster; without it the stored roster stays.
+     */
+    readonly loadedFromBackgroundTasks?: OrchestrationV2ProviderThread["pendingBackgroundTasks"];
     /** Like writeWithEffects' keepStoredContextUsage. */
     readonly keepStoredContextUsage?: boolean;
   }) => Effect.Effect<
@@ -178,7 +187,11 @@ export interface EventSinkV2Shape {
     },
     EventSinkV2Error
   >;
-  /** Commits only if the expected attempt and ordinal still own the provider thread, protecting newer attempts. */
+  /**
+   * Commits only if the expected attempt and ordinal still own the provider thread, protecting newer attempts.
+   * Until a newer run that claimed the thread has a provider turn, only the older run hears about
+   * background work, so its roster still commits, onto the newer run's row.
+   */
   readonly writeIfProviderThreadOwner: (input: {
     readonly guardPendingRequestCancellations?: boolean;
     readonly commandId?: CommandId;
@@ -551,6 +564,11 @@ const layerBase: Layer.Layer<
     const decodeStoredContextUsage = Schema.decodeUnknownEffect(
       Schema.fromJsonString(ThreadTokenUsageSnapshot),
     );
+    const decodeStoredDeliveredInstructions = Schema.decodeUnknownEffect(
+      Schema.fromJsonString(
+        OrchestrationV2ProviderThreadNativeMetadata.fields.deliveredInstructions,
+      ),
+    );
     // The enclosing write span already traces this projection bookkeeping.
     const keepNewerContextUsage = Effect.fnUntraced(function* (
       event: OrchestrationV2DomainEvent,
@@ -561,10 +579,13 @@ const layerBase: Layer.Layer<
       }
       const rows = yield* sql<{
         readonly context_usage: string | null;
+        readonly delivered_instructions: string | null;
         readonly updated_at: string | null;
       }>`
         SELECT
           json_extract(payload_json, '$.contextUsage') AS context_usage,
+          json_extract(payload_json, '$.nativeMetadata.deliveredInstructions')
+            AS delivered_instructions,
           json_extract(payload_json, '$.updatedAt') AS updated_at
         FROM orchestration_v2_projection_provider_threads
         WHERE provider_thread_id = ${event.payload.id}
@@ -582,13 +603,89 @@ const layerBase: Layer.Layer<
         stored.context_usage === null
           ? null
           : yield* decodeStoredContextUsage(stored.context_usage);
+      const { deliveredInstructions: snapshotInstructions, ...nativeMetadata } =
+        event.payload.nativeMetadata ?? {};
+      // A compaction reported after the turn settled drops this record; an older one must not return.
+      const deliveredInstructions =
+        stored.delivered_instructions === null
+          ? undefined
+          : yield* decodeStoredDeliveredInstructions(stored.delivered_instructions);
       return {
         ...event,
         payload: {
           ...event.payload,
           contextUsage,
+          ...(snapshotInstructions === undefined && deliveredInstructions === undefined
+            ? {}
+            : {
+                nativeMetadata: {
+                  ...nativeMetadata,
+                  ...(deliveredInstructions === undefined ? {} : { deliveredInstructions }),
+                },
+              }),
           // Keep the stored report's time, or the next older snapshot would look newer.
           ...(olderSnapshot && storedUpdatedAt !== null ? { updatedAt: storedUpdatedAt } : {}),
+        },
+      };
+    });
+
+    const readStoredProviderThread = Effect.fnUntraced(function* (id: ProviderThreadId) {
+      const rows = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json
+        FROM orchestration_v2_projection_provider_threads
+        WHERE provider_thread_id = ${id}
+        LIMIT 1
+      `;
+      return rows[0] === undefined
+        ? undefined
+        : yield* ProjectionStore.decodeProviderThreadPayload(rows[0].payload_json);
+    });
+
+    const decodeStoredGoal = Schema.decodeUnknownEffect(
+      Schema.fromJsonString(OrchestrationV2ProviderGoal),
+    );
+    // Stop settles from a snapshot it read before the agent's goal change was stored. Only the
+    // agent knows whether its goal survives Stop, so the stored goal wins.
+    const keepStoredGoal = Effect.fnUntraced(function* (
+      event: OrchestrationV2DomainEvent,
+    ): Effect.fn.Return<OrchestrationV2DomainEvent, unknown> {
+      if (event.type !== "provider-thread.updated" || event.payload.goal == null) return event;
+      const rows = yield* sql<{ readonly goal: string | null }>`
+        SELECT json_extract(payload_json, '$.goal') AS goal
+        FROM orchestration_v2_projection_provider_threads
+        WHERE provider_thread_id = ${event.payload.id}
+        LIMIT 1
+      `;
+      const stored = rows[0];
+      if (stored === undefined) return event;
+      const goal = stored.goal === null ? null : yield* decodeStoredGoal(stored.goal);
+      return { ...event, payload: { ...event.payload, goal } };
+    });
+
+    // Before a run's turn starts, an older run can still store the roster, so the snapshot that
+    // the starting run read earlier must not put ended work back.
+    const keepStoredBackgroundTasks = Effect.fnUntraced(function* (
+      event: OrchestrationV2DomainEvent,
+      loadedFrom: OrchestrationV2ProviderThread["pendingBackgroundTasks"],
+    ): Effect.fn.Return<OrchestrationV2DomainEvent, unknown> {
+      if (event.type !== "provider-thread.updated") return event;
+      const loaded = event.payload.pendingBackgroundTasks ?? [];
+      const stored = yield* readStoredProviderThread(event.payload.id);
+      if (stored === undefined) return event;
+      const storedTasks = stored.pendingBackgroundTasks ?? [];
+      if (loaded.length === 0 && storedTasks.length === 0) return event;
+      const idsOf = (tasks: typeof loaded) => new Set(tasks.map((task) => task.taskId));
+      const before = idsOf(loadedFrom ?? loaded);
+      const loadedIds = idsOf(loaded);
+      const storedIds = idsOf(storedTasks);
+      return {
+        ...event,
+        payload: {
+          ...event.payload,
+          pendingBackgroundTasks: [
+            ...storedTasks.filter((task) => !before.has(task.taskId) || loadedIds.has(task.taskId)),
+            ...loaded.filter((task) => !before.has(task.taskId) && !storedIds.has(task.taskId)),
+          ],
         },
       };
     });
@@ -961,10 +1058,16 @@ const layerBase: Layer.Layer<
               }
             }
 
+            const events =
+              input.expectedStatus === "starting"
+                ? yield* Effect.forEach(input.events, (event) =>
+                    keepStoredBackgroundTasks(event, input.loadedFromBackgroundTasks),
+                  )
+                : input.events;
             const normalized = yield* normalizeEvents(
               input.guardPendingRequestCancellations === true
-                ? yield* guardRequestCancellations(input.events)
-                : input.events,
+                ? yield* guardRequestCancellations(events)
+                : events,
               undefined,
               input.keepStoredContextUsage,
             );
@@ -998,6 +1101,44 @@ const layerBase: Layer.Layer<
       },
     );
 
+    // The enclosing write span already traces this ownership check.
+    const rosterBeforeNewerTurn = Effect.fnUntraced(function* (
+      input: Parameters<EventSinkV2Shape["writeIfProviderThreadOwner"]>[0],
+    ): Effect.fn.Return<ReadonlyArray<OrchestrationV2DomainEvent>, unknown> {
+      const waiting = yield* sql`
+        SELECT 1
+        FROM orchestration_v2_projection_provider_threads p
+        JOIN orchestration_v2_projection_runs r
+          ON r.thread_id = p.thread_id
+         AND r.ordinal = p.last_run_ordinal
+        WHERE p.provider_thread_id = ${input.providerThreadId}
+          AND p.last_run_ordinal > ${input.expectedLastRunOrdinal}
+          AND NOT EXISTS (
+            SELECT 1
+            FROM orchestration_v2_projection_provider_turns t
+            WHERE t.run_attempt_id = json_extract(r.payload_json, '$.activeAttemptId')
+          )
+        LIMIT 1
+      `;
+      if (waiting.length === 0) return [];
+      const stored = yield* readStoredProviderThread(input.providerThreadId);
+      if (stored === undefined) return [];
+      return input.events.flatMap((event) =>
+        event.type === "provider-thread.updated" && event.payload.id === stored.id
+          ? [
+              {
+                ...event,
+                payload: {
+                  ...stored,
+                  pendingBackgroundTasks: event.payload.pendingBackgroundTasks,
+                  updatedAt: event.payload.updatedAt,
+                },
+              },
+            ]
+          : [],
+      );
+    });
+
     const writeIfProviderThreadOwnerEffect = Effect.fn(
       "orchestrationV2.EventSink.writeIfProviderThreadOwner",
     )(function* (input: Parameters<EventSinkV2Shape["writeIfProviderThreadOwner"]>[0]) {
@@ -1028,11 +1169,14 @@ const layerBase: Layer.Layer<
             LIMIT 1
           `;
           const current = rows[0];
-          if (
-            current === undefined ||
-            current.active_attempt_id !== input.activeAttemptId ||
-            current.last_run_ordinal !== input.expectedLastRunOrdinal
-          ) {
+          const owned =
+            current !== undefined && current.active_attempt_id === input.activeAttemptId;
+          const events = !owned
+            ? []
+            : current.last_run_ordinal === input.expectedLastRunOrdinal
+              ? input.events
+              : yield* rosterBeforeNewerTurn(input);
+          if (events.length === 0) {
             return {
               committed: false as const,
               storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
@@ -1041,8 +1185,8 @@ const layerBase: Layer.Layer<
 
           const normalized = yield* normalizeEvents(
             input.guardPendingRequestCancellations === true
-              ? yield* guardRequestCancellations(input.events)
-              : input.events,
+              ? yield* guardRequestCancellations(events)
+              : events,
           );
           const storedEvents = yield* eventStore.append({
             ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
@@ -1240,10 +1384,14 @@ const layerBase: Layer.Layer<
           }
 
           const runId = input.updateDelegatedCompletionOnlyRunId;
+          const events =
+            input.commandType === "thread.background-work.settle"
+              ? yield* Effect.forEach(input.events, keepStoredGoal)
+              : input.events;
           const normalized = yield* normalizeEvents(
             runId === undefined
-              ? input.events
-              : yield* updateDelegatedCompletionOnly(input.events, (id) => id === runId),
+              ? events
+              : yield* updateDelegatedCompletionOnly(events, (id) => id === runId),
           );
           const storedEvents = yield* eventStore.append({
             commandId: input.commandId,

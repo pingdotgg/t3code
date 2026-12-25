@@ -20,20 +20,23 @@ import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import type * as Types from "effect/Types";
-import { AiError, McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
-import { HttpBody, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
-import {
-  AuthSessionId,
-  DeviceToolError,
-  managedCapabilityDenial,
-  OrchestratorMcpFailure,
-  PreviewAutomationError,
-  ProviderInteractionMode,
-  type RunId,
-  RuntimeMode,
-  OrchestrationV2LinkedSender,
-  ThreadId,
-} from "@t3tools/contracts";
+import * as AiError from "effect/ai/AiError";
+import * as McpProtocol from "effect/ai/McpProtocol";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as McpServer from "effect/ai/McpServer";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { AuthSessionId, ThreadId, type RunId } from "@t3tools/contracts/baseSchemas";
+import { DeviceToolError } from "@t3tools/contracts/device";
+import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
+import { OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { PreviewAutomationError } from "@t3tools/contracts/previewAutomation";
+import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as PendingUploadOwners from "../assets/PendingUploadOwners.ts";
@@ -1108,9 +1111,18 @@ const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreensh
           ? error.message
           : (parameterValidationMessage(error) ?? "Device screenshot failed.");
       }
-      return error._tag === "DeviceOperationError" && error.reason === "hub_rejected"
-        ? `${error.message} Call device_list to check the device state, and device_open if it needs to be reopened.`
-        : error.message;
+      if (error._tag !== "DeviceOperationError" || error.operation !== "screenshot") {
+        return error.message;
+      }
+      return [
+        error.message,
+        ...(error.reason === "hub_rejected"
+          ? [
+              "Call device_list to check the device state, and device_open if it needs to be reopened.",
+            ]
+          : []),
+        "If the device is still open, try once with the agent-device command device_open returned: screenshot <path> (after open <app>), then read the file. If that fails too, report both failures and stop.",
+      ].join(" ");
     },
   );
 });

@@ -1,4 +1,4 @@
-import type { PullRequestListFilters } from "@t3tools/contracts";
+import type { PullRequestListFilters } from "@t3tools/contracts/pullRequest";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 
 const REVIEW_VALUES: Record<string, PullRequestListFilters["review"]> = {

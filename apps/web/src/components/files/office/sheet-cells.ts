@@ -13,7 +13,7 @@ import {
  * currency, exponent and unit. The file chooses the text, so "+1+1" or "-A1" stays escaped.
  */
 export function isSignedNumberDisplay(text: string): boolean {
-  return /^[-+][\s\p{Sc}]*\.?\d[\d\s.,]*(?:e[-+]?\d+)?(?:[%\p{L}\p{Sc}][\s%\p{L}\p{Sc}]*)?$/iu.test(
+  return /^[-+][\s\p{Sc}]*\.?\d(?:[\d\s.,]|(?<=\d)['’٬٫](?=\d))*(?:e[-+]?\d+)?(?:[%\p{L}\p{Sc}][\s%\p{L}\p{Sc}]*)?$/iu.test(
     text,
   );
 }

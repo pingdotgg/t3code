@@ -1,7 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import type { OpencodeClient } from "@opencode-ai/sdk/v2";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ProviderReplayEntry, type ProviderReplayTranscript } from "@t3tools/contracts";
+import {
+  ProviderReplayEntry,
+  type ProviderReplayTranscript,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Duration from "effect/Duration";
 import * as Layer from "effect/Layer";
@@ -134,6 +137,7 @@ function materializeMessageIds(value: unknown, messageIds: ReadonlyMap<string, s
 export class OpenCodeReplayController {
   private cursor = 0;
   exited = false;
+  exits = 0;
 
   get finished(): boolean {
     return this.cursor >= this.transcript.entries.length;
@@ -279,6 +283,7 @@ export class OpenCodeReplayController {
         this.advance();
         if (entry.status === "success") {
           this.exited = true;
+          this.exits += 1;
           return;
         }
         const mismatch = new OpenCodeReplayMismatchError({
