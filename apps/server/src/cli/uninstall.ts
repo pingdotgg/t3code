@@ -25,6 +25,7 @@ import {
   resolveLauncherPath,
 } from "../cloud/pinnedRuntime.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
+import { followLauncherSymlinks } from "./invocation.ts";
 import * as CliService from "./service.ts";
 import { awaitDetachedSpawn } from "../process/windowsVerbatimSpawn.ts";
 import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
@@ -152,7 +153,18 @@ const findUnrecordedLaunchers = Effect.fn("cli.uninstall.find_unrecorded_launche
     .filter((candidate) => !launcherOwnsVersionsDir(path, versionsDir, candidate));
   const owned: Array<string> = [];
   for (const launcher of new Set(candidates)) {
-    if (yield* ownsLauncher(launcher, versionsDir)) owned.push(launcher);
+    if (!(yield* ownsLauncher(launcher, versionsDir))) continue;
+    owned.push(launcher);
+    if (platform === "win32") continue;
+    // An alias on PATH can be the only way to find an unrecorded launcher in a custom bin dir.
+    const legacy = yield* followLauncherSymlinks(launcher);
+    if (
+      legacy?.viaAlias &&
+      path.basename(legacy.launcher) === "t3" &&
+      (yield* ownsLauncher(legacy.launcher, versionsDir))
+    ) {
+      owned.push(legacy.launcher);
+    }
   }
   return owned;
 });

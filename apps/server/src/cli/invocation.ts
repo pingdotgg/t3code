@@ -33,7 +33,11 @@ export const followLauncherSymlinks = Effect.fn("invocation.followLauncherSymlin
     if (Option.isNone(realDir)) return undefined;
     const target = path.resolve(realDir.value, link.value);
     if (PINNED_RUNTIME_ENTRY.test(target)) {
-      return { launcher: path.join(realDir.value, path.basename(current)), target };
+      return {
+        launcher: path.join(realDir.value, path.basename(current)),
+        target,
+        viaAlias: hop > 0,
+      };
     }
     current = target;
   }

@@ -121,6 +121,12 @@ it.layer(layerTest)("t3 uninstall command", (it) => {
         const alias = path.join(home, "alias-bin/t3");
         yield* fs.makeDirectory(path.dirname(alias), { recursive: true });
         yield* fs.symlink(launcher, alias);
+        const offPath = path.join(home, "custom-bin/t3");
+        const onPath = path.join(home, "other-bin/t3");
+        yield* fs.makeDirectory(path.dirname(offPath));
+        yield* fs.makeDirectory(path.dirname(onPath));
+        yield* fs.symlink(installed, offPath);
+        yield* fs.symlink("../custom-bin/t3", onPath);
         const bootServiceLayer = BootService.layer({
           baseDir,
           logsDir: path.join(baseDir, "userdata", "logs"),
@@ -143,7 +149,7 @@ it.layer(layerTest)("t3 uninstall command", (it) => {
         ]).pipe(
           Effect.provide(bootServiceLayer),
           Effect.provideService(HostProcess.Environment, {
-            PATH: `${path.dirname(alias)}:${binDir}`,
+            PATH: `${path.dirname(alias)}:${binDir}:${path.dirname(onPath)}`,
           }),
           Effect.provideService(HostProcess.HomeDirectory, home),
           Effect.provideService(HostProcess.IsExecutable, true),
@@ -153,7 +159,7 @@ it.layer(layerTest)("t3 uninstall command", (it) => {
 
         assert.isFalse(yield* fs.exists(path.join(baseDir, "runtime")));
         assert.isFalse(yield* fs.exists(path.join(baseDir, "userdata")));
-        for (const link of [launcher, alias]) {
+        for (const link of [launcher, alias, offPath, onPath]) {
           assert.isFalse(yield* fs.readLink(link).pipe(Effect.isSuccess), link);
         }
       }),
