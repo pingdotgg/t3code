@@ -1,0 +1,81 @@
+import { expect, it } from "@effect/vitest";
+
+import type { ClientStoryState } from "../../testkit/story/Runner.ts";
+import * as Story from "../../testkit/story/Story.ts";
+
+const { Auth, Connection } = Story;
+
+const box = Story.Host.define("env-upgrade-login", {
+  label: "Upgrade Login",
+  httpBaseUrl: "https://upgrade-login.example.test",
+  dpopEnabled: true,
+});
+
+const logins = (state: ClientStoryState) =>
+  state.host(box).sockets.map(({ headers }) => (headers?.dpop ? "upgrade" : "ticket"));
+
+const reconnect = Connection.stepUntil(box, {
+  step: "250 millis",
+  maxSteps: 160,
+  connected: true,
+});
+
+const client = (name: string) =>
+  Story.make({
+    name,
+    connection: { directWebSocketHeaders: true },
+    initialCloudAccount: { accountId: "account-1" },
+    hosts: [box],
+  });
+
+it.effect("a T3 Connect socket logs in on its upgrade, and by ticket after one that failed", () =>
+  client("upgrade-login")(
+    Story.Relay.linkHost(box),
+    Story.Client.registerRelay(box),
+    Story.Client.awaitConnected(box, { minGeneration: 1 }),
+
+    Connection.seedServerConfigCache(box),
+    Auth.rememberCounts(box),
+    Story.Host.dropSockets(box),
+    reconnect,
+    Auth.expectCounts(box, {
+      descriptorFetchesDelta: 0,
+      wsTicketFetchesDelta: 0,
+      relayConnectsDelta: 0,
+    }),
+
+    Connection.setEndpoint(box, { failSocketOpen: true }),
+    Story.Host.dropSockets(box),
+    ...Array.from({ length: 20 }, () => Story.advance("1 second")),
+    Story.do("the refused upgrade is followed by a ticket", (state) => {
+      expect(logins(state).slice(0, 4)).toEqual(["upgrade", "upgrade", "upgrade", "ticket"]);
+    }),
+
+    Connection.setEndpoint(box, { failSocketOpen: false }),
+    reconnect,
+    Story.Host.dropSockets(box),
+    reconnect,
+    Story.do("a working connection is trusted again", (state) => {
+      expect(logins(state).at(-1)).toBe("upgrade");
+    }),
+  ),
+);
+
+it.effect("what the host said before this app was updated is read again", () =>
+  client("outdated-descriptor")(
+    Story.Relay.linkHost(box),
+    Story.Client.registerRelay(box),
+    Story.Client.awaitConnected(box, { minGeneration: 1 }),
+    Story.do("an older app saved an older host", (state) => {
+      const { serverConfig } = state.host(box);
+      state.storage.serverConfigCache.set(box.environmentId, {
+        ...serverConfig,
+        environment: { ...serverConfig.environment, orchestrationProtocolVersion: 1 },
+      });
+    }),
+    Auth.rememberCounts(box),
+    Story.Host.dropSockets(box),
+    reconnect,
+    Auth.expectCounts(box, { descriptorFetchesDelta: 1, relayConnectsDelta: 0 }),
+  ),
+);

@@ -505,7 +505,9 @@ export const make = Effect.gen(function* () {
               Effect.forkScoped,
             );
         }
-        return { prepared, session } satisfies RouteConnection;
+        if (prepared.socketHeaders === undefined) return { prepared, session };
+        const { environment: descriptor } = yield* session.initialConfig;
+        return { prepared: { ...prepared, descriptor }, session };
       }),
       routeOrder,
       options,
