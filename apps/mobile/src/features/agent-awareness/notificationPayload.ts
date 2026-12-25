@@ -73,12 +73,10 @@ function normalizeThreadDeepLink(value: string): string | null {
   }
 }
 
+/** Encoded like the links in alerts; navigation paths leave characters such as `:` plain. */
 export function threadDeepLinkOnScreen(pathname: string): string | null {
-  const match = /^\/threads\/([^/]+)\/([^/]+)(?:\/|$)/.exec(pathname);
-  if (!match?.[1] || !match[2]) {
-    return null;
-  }
-  return `/threads/${match[1]}/${match[2]}`;
+  const link = /^\/threads\/[^/]+\/[^/?]+(?=[/?]|$)/.exec(pathname)?.[0];
+  return link === undefined ? null : normalizeThreadDeepLink(link);
 }
 
 export function extractAgentNotificationDeepLink(response: unknown): string | null {
