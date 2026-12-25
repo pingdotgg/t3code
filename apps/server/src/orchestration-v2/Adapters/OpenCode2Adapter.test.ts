@@ -1849,7 +1849,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   );
 
   // regression: #65644
-  it.effect("sends unseen MCP app notes with a new turn and with a steer", () =>
+  it.effect("sends MCP app notes once with a turn or steer, and again after a compaction", () =>
     Effect.gen(function* () {
       const prompts: Array<unknown> = [];
       const { thread } = yield* openResumed(
@@ -1859,6 +1859,18 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...steerSeq(STEER_ID, "follow up"),
           delivered(STEER_ID),
           execOk(),
+          ...promptSeq(),
+          execStart(),
+          ev("session.compaction.ended", {
+            sessionID: SESSION,
+            reason: "auto",
+            text: "",
+            recent: "",
+          }),
+          execOk(),
+          ...promptSeq(),
+          execStart(),
+          execOk(),
         ],
         { onPrompt: (input) => prompts.push(input) },
       );
@@ -1866,19 +1878,24 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         appContext: [{ key: "mcp_app_item-1", text: "The user picked BLUE" }],
       });
       yield* turn.awaitStarted();
-      yield* turn.steer("follow up", {
-        appContext: [
-          { key: "mcp_app_item-1", text: "The user picked BLUE" },
-          { key: "mcp_app_item-2", text: "The user picked RED" },
-        ],
-      });
+      const appContext = [
+        { key: "mcp_app_item-1", text: "The user picked BLUE" },
+        { key: "mcp_app_item-2", text: "The user picked RED" },
+      ];
+      yield* turn.steer("follow up", { appContext });
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      for (const text of ["seen", "compacted"]) {
+        const next = yield* thread.startTurn(text, { appContext });
+        assert.equal((yield* next.awaitTerminal()).status, "completed");
+      }
       const sent = prompts.map((prompt) => JSON.stringify(prompt));
       assert.deepEqual(
         sent.map((prompt) => [prompt.includes("picked BLUE"), prompt.includes("picked RED")]),
         [
           [true, false],
           [false, true],
+          [false, false],
+          [true, true],
         ],
       );
     }),

@@ -116,6 +116,13 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import { OPENCODE_PROVIDER, openCodePermissionRequestKind } from "../adapter.ts";
 import {
+  appNotesText,
+  recordAppNotes,
+  unseenAppNotes,
+  type AppNotes,
+  type DeliveredAppNotes,
+} from "../appNotes.ts";
+import {
   openCodeCodeModeHtmlRenders,
   openCodeCodeModeSentMessages,
   openCodeCommandFailed,
@@ -352,6 +359,7 @@ interface ThreadState {
     };
   }>;
   instructions: string | undefined;
+  readonly deliveredAppNotes: DeliveredAppNotes;
 }
 
 type AskedRequest =
@@ -371,6 +379,8 @@ interface SteerAdmission {
   readonly event: Extract<ProviderAdapter.ProviderAdapterEvent, { type: "steer.updated" }>;
   readonly admitted: Deferred.Deferred<void, ProviderAdapter.ProviderAdapterProtocolError>;
   status: "preparing" | "sent" | "accepted";
+  /** The MCP app notes sent with it. A retry repeats them, since OpenCode knows the steer by its ID. */
+  appNotes: AppNotes | undefined;
 }
 
 type Rule = Permission.Rule;
@@ -1127,6 +1137,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       mcp: undefined,
       userMcp: [],
       instructions: undefined,
+      deliveredAppNotes: new Map(),
     });
 
     const rootOf = (state: ThreadState): ThreadState => {
@@ -2762,8 +2773,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       turn.steers.delete(inboxID);
       state.strandedSteers.delete(inboxID);
       turn.settledInbox.add(inboxID);
-      if (delivered) yield* emit({ ...steer.event, status: "completed", atPromptStart: true });
-      else if (!turn.interrupted) yield* emit({ ...steer.event, status: "cancelled" });
+      if (delivered) {
+        recordAppNotes(state.deliveredAppNotes, steer.appNotes ?? []);
+        yield* emit({ ...steer.event, status: "completed", atPromptStart: true });
+      } else if (!turn.interrupted) yield* emit({ ...steer.event, status: "cancelled" });
       yield* Deferred.succeed(steer.admitted, undefined);
     });
 
@@ -4193,6 +4206,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
         return;
       }
+      if (event.type === "session.compaction.ended") {
+        threads.get(event.data.sessionID)?.deliveredAppNotes.clear();
+      }
       const sessionId = sessionOfEvent(event);
       const cleared = sessionId === undefined ? undefined : clearing.get(sessionId);
       if (cleared !== undefined) {
@@ -4847,6 +4863,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       for (const state of threads.values()) {
         state.mcp = undefined;
         state.directoryInvalidation = Symbol();
+        // The gap may have hidden a compaction.
+        state.deliveredAppNotes.clear();
         state.goalFresh = false;
         state.goalRefreshing = false;
         state.goalRevision += 1;
@@ -5231,6 +5249,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       boundary: SessionMessage.ID,
     ) {
       const sessionID = Session.ID.make(sessionId);
+      threads.get(sessionId)?.deliveredAppNotes.clear();
       // Bound each step so unresponsive servers cannot hold the gate and block the next turn.
       yield* client.session.revert.stage({ sessionID, messageID: boundary, files: false }).pipe(
         Effect.timeout(REQUEST_REPLY_TIMEOUT),
@@ -5389,6 +5408,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         runtimeRequests: [],
       };
     });
+
+    const withAppNotes = (notes: AppNotes, text: string) =>
+      [appNotesText(notes), text].filter((part) => part.length > 0).join("\n\n");
+
+    /** What the session's history holds, plus what its unread steers will add to it. */
+    const seenAppNotes = (state: ThreadState, turn: ActiveTurn) => {
+      const seen: DeliveredAppNotes = new Map(state.deliveredAppNotes);
+      for (const [inboxID, steer] of turn.steers) {
+        if (!state.strandedSteers.has(inboxID)) recordAppNotes(seen, steer.appNotes ?? []);
+      }
+      return seen;
+    };
 
     const promptText = Effect.fnUntraced(function* (
       turnInput: ProviderAdapter.ProviderAdapterTurnInput,
@@ -6042,17 +6073,21 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const messageText = turnInput.resume ? "" : yield* promptText(turnInput);
       yield* turnInput.onPromptOffer ?? Effect.void;
       if (!sending()) return;
-      return yield* client.session
+      const appNotes = turnInput.resume
+        ? []
+        : unseenAppNotes(turnInput.appContext, state.deliveredAppNotes);
+      yield* client.session
         .prompt({
           sessionID,
           id,
-          text: messageText,
+          text: withAppNotes(appNotes, messageText),
           ...(files.length === 0 ? {} : { files }),
           ...(skills.length === 0
             ? {}
             : { skills: skills.map((id) => ({ id: Skill.ID.make(id) })) }),
         })
         .pipe(Effect.asVoid);
+      recordAppNotes(state.deliveredAppNotes, appNotes);
     });
 
     const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
@@ -6408,7 +6443,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             void,
             ProviderAdapter.ProviderAdapterProtocolError
           >();
-          const admission: SteerAdmission = { admitted, event: steer, status: "preparing" };
+          const admission: SteerAdmission = {
+            admitted,
+            event: steer,
+            status: "preparing",
+            appNotes: turn.steers.get(inboxID)?.appNotes,
+          };
           turn.steers.set(inboxID, admission);
           const previouslyUnconfirmed = state.strandedSteers.delete(inboxID);
           const releaseSubmission = (uncertain: boolean) => {
@@ -6463,6 +6503,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               }
               // OpenCode can deliver before session.prompt returns.
               if (!previouslyUnconfirmed) yield* emit(steer);
+              admission.appNotes ??= unseenAppNotes(
+                steerInput.appContext,
+                seenAppNotes(state, turn),
+              );
               admission.status = "sent";
               if (turn.heldEnd?.marker !== undefined && streamFailure === undefined) {
                 yield* reconcileSteers(state, turn, RECONNECT_DELAY);
@@ -6475,7 +6519,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             .prompt({
               sessionID: Session.ID.make(sessionId),
               id: inboxID,
-              text: messageText,
+              text: withAppNotes(admission.appNotes ?? [], messageText),
               ...(files.length === 0 ? {} : { files }),
               ...(skills.length === 0
                 ? {}
