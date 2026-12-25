@@ -59,6 +59,7 @@ function ScrollArea({
         radius === "none"
           ? "rounded-none"
           : "rounded-[inherit] not-first:rounded-t-none has-[~[data-slot$=dialog-footer]]:rounded-b-none",
+        "[[data-slot$=dialog-popup]>&]:first:*:data-[slot=scroll-area-scrollbar]:data-[orientation=vertical]:mt-3 [[data-slot$=dialog-popup]>&]:not-has-[~[data-slot$=dialog-footer]]:*:data-[slot=scroll-area-scrollbar]:data-[orientation=vertical]:mb-3",
         className,
       )}
       {...props}
