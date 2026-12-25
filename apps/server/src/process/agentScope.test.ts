@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- fake systemd binaries live in a temp dir.
+import { execFileSync, spawn } from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -19,8 +20,9 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ServerConfig from "../config.ts";
 import { makeCodexAppServerSpawnCommand } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { isProcessAlive } from "../serverRuntimeState.ts";
 import * as ProviderProcesses from "./providerProcesses.ts";
-import { make, ownedAgentSlice } from "./agentScope.ts";
+import { layer, make, ownedAgentSlice } from "./agentScope.ts";
 
 const GiB = 1024 ** 3;
 
@@ -589,5 +591,34 @@ describe("AgentScope service", () => {
         expect(yield* scope.oomKilled("a")).toBe(false);
       }),
     ),
+  );
+
+  it.live.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
+    "reaps a detached ACP child on macOS without killing an argv-only match",
+    () =>
+      Effect.gen(function* () {
+        const scope = yield* AgentScope;
+        const hold = "setTimeout(()=>{},30000)";
+        const sh = `nohup "$0" -e "${hold}" </dev/null >/dev/null 2>&1 & echo $!`;
+        const args = ["-c", sh, process.execPath];
+        const w = yield* scope.wrap({ command: "/bin/sh", args, name: "acp" });
+        assert.isDefined(w.unit);
+        const orphan = Number(execFileSync(w.command, w.args, { env: w.env }));
+        expect(Number.isSafeInteger(orphan) && orphan > 1).toBe(true);
+        const other = spawn(process.execPath, ["-e", hold, `T3CODE_AGENT_SCOPE_UNIT=${w.unit}`]);
+        try {
+          expect(isProcessAlive(orphan)).toBe(true);
+          yield* scope.stop(w.unit);
+          expect(isProcessAlive(orphan)).toBe(false);
+          expect(isProcessAlive(other.pid!)).toBe(true);
+        } finally {
+          other.kill("SIGKILL");
+          if (orphan > 1 && isProcessAlive(orphan)) process.kill(orphan, "SIGKILL");
+        }
+      }).pipe(
+        Effect.provide(layer),
+        Effect.provide(ServerConfig.layerTest(process.cwd(), { prefix: "scope-" })),
+        Effect.provide(NodeServices.layer),
+      ),
   );
 });

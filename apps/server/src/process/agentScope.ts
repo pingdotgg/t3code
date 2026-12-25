@@ -21,6 +21,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { readMacProcessArguments } from "./macProcessEnvironment.ts";
 import * as ProviderProcesses from "./providerProcesses.ts";
 import { type WindowsKillJob, windowsKillJob } from "./windowsJob.ts";
 
@@ -156,7 +157,52 @@ export const make = Effect.gen(function* () {
   if (platform === "win32") return makeWindows();
   if (platform === "darwin") {
     const clock = yield* Clock.Clock;
+    const runner = yield* ProcessRunner.ProcessRunner;
+    const uid = yield* HostProcess.UserId;
     const roots = new Map<number, AgentProcess>();
+    const active = new Set<string>();
+    const guiApp = /^\/(?:.+\/)?[^/]+\.app\/Contents\/MacOS\/.+/i;
+    const psLine = /^[ \t]*(\d+)[ \t]+(\d+)[ \t]+(.+)$/gm;
+    const psArgs = [...(uid === undefined ? ["-axo"] : ["-u", `${uid}`, "-o"]), "pid=,ppid=,comm="];
+    const runPs = runner.run({ command: "/bin/ps", args: psArgs, timeout: "5 seconds" });
+    const signal = (unit: string, sig: "SIGTERM" | "SIGKILL") =>
+      Effect.gen(function* () {
+        const ps = yield* Effect.option(runPs);
+        if (ps._tag === "None" || ps.value.code !== 0) return false;
+        const rows = new Map<number, readonly [number, string]>();
+        for (const [, p, pp, c] of ps.value.stdout.matchAll(psLine)) {
+          const pid = Number(p);
+          if (pid > 1 && pid !== process.pid) rows.set(pid, [Number(pp), c!.trim()]);
+        }
+        const tag = `T3CODE_AGENT_SCOPE_UNIT=${unit}`;
+        const marked = yield* readMacProcessArguments([...rows.keys()], tag);
+        let hit = false;
+        for (const pid of marked.keys()) {
+          let root = rows.get(pid);
+          for (const seen = new Set([pid]); root && root[0] !== 1;) {
+            const next = rows.get(root[0]);
+            if (!next || seen.has(root[0])) break;
+            seen.add(root[0]);
+            root = next;
+          }
+          // Spare LaunchServices GUI .app bundles; reap .framework runtimes (e.g. Homebrew Python).
+          if (root?.[0] === 1 && guiApp.test(root[1]) && !root[1].includes(".framework/")) continue;
+          try {
+            process.kill(pid, sig);
+            hit = true;
+          } catch {}
+        }
+        return hit;
+      });
+    const stop: AgentScopeShape["stop"] = (unit, opts) =>
+      Effect.gen(function* () {
+        if (!active.delete(unit)) return;
+        if (opts?.stopDelay !== undefined) yield* Effect.sleep(opts.stopDelay);
+        if (yield* signal(unit, "SIGTERM")) {
+          yield* Effect.sleep("500 millis");
+          yield* signal(unit, "SIGKILL");
+        }
+      });
     return {
       ...AgentScope.defaultValue(),
       processes: {
@@ -169,6 +215,14 @@ export const make = Effect.gen(function* () {
           };
         },
       },
+      wrap: ({ command, args, name, env }) =>
+        Effect.sync(() => {
+          if (name !== "acp") return { command, args };
+          const unit = NodeCrypto.randomUUID();
+          active.add(unit);
+          return { command, args, unit, env: { ...env, T3CODE_AGENT_SCOPE_UNIT: unit } };
+        }),
+      stop,
     } satisfies AgentScopeShape;
   }
   if (platform !== "linux") return AgentScope.defaultValue();

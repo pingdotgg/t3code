@@ -136,6 +136,7 @@ export interface AgentControlGroups {
 export interface AgentScopeCommand {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
+  readonly env?: NodeJS.ProcessEnv | undefined;
   /** The systemd scope the command runs in, or the Windows job it is held in, for `stop`. */
   readonly unit?: string | undefined;
   /** The POSIX shell that runs the launch script; hosts without /bin/sh resolve another. */

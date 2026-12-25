@@ -36,6 +36,7 @@ export const NativeBinding = Context.Reference<Pick<
  */
 export const readMacProcessArguments = Effect.fn("process.readMacProcessArguments")(function* (
   pids: ReadonlyArray<number>,
+  marker?: string,
 ) {
   const processes = new Map<number, string>();
   if (pids.length === 0) return processes;
@@ -68,7 +69,13 @@ export const readMacProcessArguments = Effect.fn("process.readMacProcessArgument
         });
         // The buffer starts with the 32-bit argument count.
         if (result === 0) {
-          processes.set(pid, output.toString("utf8", 4, Number(size.readBigUInt64LE())));
+          const raw = output.toString("utf8", 4, Number(size.readBigUInt64LE()));
+          if (marker !== undefined) {
+            const argc = output.readInt32LE();
+            const args = raw.replace(/^[^\0]*\0+/, "").split("\0");
+            if (argc < 1 || !raw.includes("\0") || !args.includes(marker, argc)) continue;
+          }
+          processes.set(pid, raw);
         }
       }
     } catch {
