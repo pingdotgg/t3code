@@ -50,7 +50,10 @@ runs:
       if: steps.vp_cache.outputs.cache-hit == 'true'
       shell: bash
       run: |
-        echo "$HOME/.vite-plus/bin" >> "$GITHUB_PATH"
+        vp_bin="$HOME/.vite-plus/bin"
+        # Git Bash's /c/... paths mean nothing to the other shells on Windows.
+        if [[ "$RUNNER_OS" == Windows ]]; then vp_bin="$(cygpath -w "$vp_bin")"; fi
+        echo "$vp_bin" >> "$GITHUB_PATH"
         "$HOME/.vite-plus/bin/vp" env use "${{ steps.vp.outputs.node }}"
 
     # vp gives each Node.js download attempt 10 minutes by default, so one
@@ -104,9 +107,11 @@ runs:
     # Blacksmith sticky disk mounts in under a second, but pnpm then copies every
     # package across filesystems instead of hard-linking it: install took 28-49s
     # against 9s plus an 11s restore.
+    # Windows skips the store: unpacking it takes longer than downloading the
+    # packages (server install: 38s restored, 25s without).
     - name: Restore pnpm store
       id: pnpm_cache
-      if: inputs.install == 'true'
+      if: inputs.install == 'true' && runner.os != 'Windows'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.pnpm_store.outputs.path }}
@@ -131,8 +136,12 @@ runs:
       shell: bash
       env:
         INSTALL_ARGS: ${{ inputs.install-args }}
-      # Unquoted so each filter is its own argument.
-      run: vp install $INSTALL_ARGS
+      # Git Bash puts its GNU tar first, which reads C:\... as a remote host and
+      # breaks postinstall scripts. INSTALL_ARGS is unquoted so each filter is its
+      # own argument.
+      run: |
+        if [[ "$RUNNER_OS" == Windows ]]; then PATH="$(cygpath -S):$PATH"; fi
+        vp install $INSTALL_ARGS
 
     - name: Save lockfile verification
       if: inputs.install == 'true' && steps.pnpm_verified.outputs.cache-hit != 'true'
@@ -149,7 +158,7 @@ runs:
     # compress the store for nothing; all but one pass save-pnpm-store: false.
     - name: Save pnpm store
       if: >-
-        inputs.install == 'true' && inputs.save-pnpm-store == 'true' &&
+        inputs.install == 'true' && inputs.save-pnpm-store == 'true' && runner.os != 'Windows' &&
         github.event_name != 'pull_request' &&
         steps.pnpm_cache.outputs.cache-hit != 'true' &&
         (steps.pnpm_store.outputs.namespace == 'full' ||

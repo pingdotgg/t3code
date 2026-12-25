@@ -8,40 +8,34 @@ import {
   accessPlacesKey,
   accessPlaceSummary,
   clientPageNote,
+  clientPermissions,
   type DeviceRevocation,
   deviceRevocation,
   deviceRevocationCopy,
-  grantedPermissionsLabel,
-  grantedScopes,
   sessionRevocationCopy,
   withUnansweredPlaces,
 } from "@t3tools/client-runtime/access-matrix";
-import { toServerClock } from "@t3tools/client-runtime/clock";
-import { formatExpiresInLabel } from "@t3tools/client-runtime/relative-time";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { AuthAccessWriteScope, type AuthEnvironmentScope } from "@t3tools/contracts/auth";
-import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
+import { AuthAccessWriteScope } from "@t3tools/contracts/auth";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
-import { View } from "react-native";
 
 import { EnvironmentMachineSymbol } from "../../../components/EnvironmentMachineSymbol";
-import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
 import * as Dialog from "../../../components/ui/Dialog";
 import { ListActionRow } from "../../../components/ui/ListActionRow";
-import { RowPressable } from "../../../components/ui/RowPressable";
 import { appAtomRegistry } from "../../../state/atom-registry";
 import { authEnvironment } from "../../../state/auth";
 import { readEnvironmentScope } from "../../../state/session";
-import { useVisibleSecondClock } from "../../threads/use-visible-second-clock";
 import { MatrixListRow } from "../components/EnvironmentMatrix";
 import { SettingsSection } from "../components/SettingsSection";
 import { runDeviceRevoke, useAccessClients } from "./accessClients";
+import { PairingLinkDetails } from "./PairingLinkDetails";
+import { PermissionTable } from "./PermissionTable";
 import { AccessPage } from "./SettingsAccessRouteScreen";
 
 const formatDate = (iso: string) =>
@@ -56,6 +50,7 @@ export function SettingsAccessClientRouteScreen({
   readonly everywhere?: boolean;
 }>) {
   const gt = useGT();
+  const navigation = useNavigation();
   const access = useAccessClients(route.params.everywhere);
   const listed = access.rows.find(({ key }) => key === route.params.clientKey);
   const [seen, setSeen] = useState(listed);
@@ -65,7 +60,10 @@ export function SettingsAccessClientRouteScreen({
   const [name, setName] = useState(row?.name);
   if (row !== undefined && row.name !== name) setName(row.name);
   return (
-    <AccessPage title={name ?? gt`Client`}>
+    <AccessPage
+      title={row?.kind === "link" ? gt`Pairing link` : (name ?? gt`Client`)}
+      subtitle={row != null && row.machine !== null ? gt`Linked machine` : null}
+    >
       {row === undefined ? (
         <Text className="px-2 text-base text-foreground-muted">
           {route.params.clientKey.startsWith("link:")
@@ -73,7 +71,22 @@ export function SettingsAccessClientRouteScreen({
             : gt`This client isn't listed by any connected environment.`}
         </Text>
       ) : (
-        <>{row.kind === "link" ? <OpenLink row={row} /> : <Client row={row} {...access} />}</>
+        <>
+          {row.kind !== "link" ? (
+            <Client row={row} {...access} />
+          ) : row.link === null ? null : (
+            <PairingLinkDetails
+              environment={row.places[0]!.environment}
+              link={row.link}
+              onRevoked={() => {
+                if (navigation.isFocused()) navigation.goBack();
+              }}
+              onCreateLink={(environmentId) =>
+                navigation.navigate("SettingsPairingLink", { environmentId })
+              }
+            />
+          )}
+        </>
       )}
     </AccessPage>
   );
@@ -149,12 +162,17 @@ function Client({
     });
   };
   const footer = clientPageNote(row, revocation, messages);
+  const permissions = clientPermissions(row);
 
   return (
     <>
       <SettingsSection
         separated
-        title={row.kind === "sessions" && row.places.length > 1 ? gt`Sessions` : gt`Has access to`}
+        title={
+          row.kind === "sessions" && row.machine === null && row.places.length > 1
+            ? gt`Sessions`
+            : gt`Has access to`
+        }
         {...(footer === null ? {} : { footer })}
       >
         {row.places.map((place) => {
@@ -180,7 +198,9 @@ function Client({
           );
         })}
       </SettingsSection>
-      <GrantedScopes row={row} />
+      {permissions.length === 0 ? null : (
+        <PermissionTable title={gt`Permissions`} environments={permissions} />
+      )}
       {revocation !== null && revocation.targets.length > 1 ? (
         <SettingsSection>
           <ListActionRow
@@ -198,142 +218,6 @@ function Client({
         </SettingsSection>
       ) : null}
     </>
-  );
-}
-
-/** A pairing link nobody has used yet, with the time it has left. */
-function OpenLink({ row }: { readonly row: AccessClientRow }) {
-  const gt = useGT();
-  const messages = useMessages();
-  const [busy, setBusy] = useState(false);
-  const nowMs = useVisibleSecondClock(true);
-  const { link } = row;
-  const environment = row.places[0]?.environment;
-  if (link === null || environment === undefined) return null;
-  const { environmentId, label } = environment;
-  const revoke = async () => {
-    if (!readEnvironmentScope(environmentId, AuthAccessWriteScope)) return;
-    setBusy(true);
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      authEnvironment.revokePairingLink,
-      { environmentId, input: { id: link.id } },
-      { reportFailure: false },
-    );
-    setBusy(false);
-    // The page then says that the link is gone.
-    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
-    Dialog.alert(
-      gt`Could not revoke pairing link`,
-      accessFailureMessage(squashAtomCommandFailure(result), label, messages) ??
-        gt`The action could not be completed. Try again.`,
-    );
-  };
-  return (
-    <>
-      <SettingsSection separated title={gt`Pairing link`}>
-        <PlaceRow
-          environment={environment}
-          details={null}
-          value={formatExpiresInLabel(
-            link.expiresAt,
-            toServerClock(environmentId, nowMs),
-            messages,
-          )}
-          onRevoke={undefined}
-        />
-      </SettingsSection>
-      <GrantedScopes row={row} />
-      {environment.canWrite ? (
-        <SettingsSection>
-          <ListActionRow
-            icon="xmark.circle"
-            tone="danger"
-            label={busy ? gt`Revoking…` : gt`Revoke`}
-            loading={busy}
-            onPress={() =>
-              void Dialog.confirm({
-                title: gt`Revoke ${{ name: row.name }}?`,
-                message: gt`Nobody can pair with this link anymore.`,
-                confirmText: gt`Revoke`,
-                destructive: true,
-                onConfirm: () => void revoke(),
-              })
-            }
-          />
-        </SettingsSection>
-      ) : null}
-    </>
-  );
-}
-
-/** What the client may do, in a word that opens to the list. */
-function GrantedScopes({ row }: { readonly row: AccessClientRow }) {
-  const gt = useGT();
-  const groups = grantedScopes(row);
-  if (groups.length === 0) return null;
-  return (
-    <SettingsSection {...(groups.length === 1 ? {} : { title: gt`Permissions` })}>
-      {groups.map(({ environments, scopes }) => (
-        <PermissionsRow
-          key={environments[0]!.environmentId}
-          environment={
-            groups.length === 1 ? null : environments.map(({ label }) => label).join(", ")
-          }
-          scopes={scopes}
-        />
-      ))}
-    </SettingsSection>
-  );
-}
-
-function PermissionsRow(props: {
-  readonly environment: string | null;
-  readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
-}) {
-  const gt = useGT();
-  const messages = useMessages();
-  const [open, setOpen] = useState(false);
-  const label = props.environment ?? gt`Permissions`;
-  const granted = messages(grantedPermissionsLabel(props.scopes));
-  return (
-    <View>
-      <RowPressable
-        accessibilityRole="button"
-        accessibilityLabel={[label, granted].join(", ")}
-        accessibilityState={{ expanded: open }}
-        onPress={() => setOpen((value) => !value)}
-        className="bg-grouped-card active:opacity-60"
-      >
-        <MatrixListRow
-          title={label}
-          oneLine
-          value={granted}
-          trailing={
-            <View className="min-h-11 justify-center pr-3">
-              <SymbolView
-                name={open ? "chevron.up" : "chevron.down"}
-                size={14}
-                tintColorClassName="accent-chevron"
-                type="monochrome"
-              />
-            </View>
-          }
-        />
-      </RowPressable>
-      {open ? (
-        <View className="gap-1 px-4 pb-3">
-          {props.scopes.map((scope) => {
-            const title = AUTH_SCOPE_OPTIONS.find((option) => option.scope === scope)?.title;
-            return (
-              <Text key={scope} textRole="footnote" className="text-foreground-muted">
-                {title === undefined ? scope : messages(title)}
-              </Text>
-            );
-          })}
-        </View>
-      ) : null}
-    </View>
   );
 }
 

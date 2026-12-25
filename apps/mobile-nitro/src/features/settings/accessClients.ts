@@ -13,11 +13,14 @@ import {
   revokeOnEnvironments,
   waitingDevicesNote,
 } from "@t3tools/client-runtime/access-matrix";
+import { toServerClock } from "@t3tools/client-runtime/clock";
+import { forgetEndedPairingLinks } from "@t3tools/client-runtime/created-pairing-links";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthAccessWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
+import { useEffect } from "react";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
@@ -39,7 +42,7 @@ export const CLIENT_ICONS: Record<AccessClientRow["deviceType"], string> = {
   unknown: "globe",
 };
 
-const accessEnvironmentsAtom = createAccessEnvironmentsAtom({
+export const accessEnvironmentsAtom = createAccessEnvironmentsAtom({
   presentationsAtom: environmentPresentations.presentationsAtom,
   sessionStateAtom: environmentSession.sessionStateAtom,
   accessChanges: authEnvironment.accessChanges,
@@ -59,12 +62,36 @@ export function useAccessClients(everywhere = false) {
   // Reads 0 while the page is covered or no link is counting down.
   const secondMs = useSecondClock(useIsFocused() && hasOpenAccessLinks(environments));
   const nowMs = secondMs || minuteMs;
+  useForgetEndedPairingLinks(nowMs);
   return {
     environments,
     deviceKey,
     nowMs,
     rows: buildAccessClientRows(environments, deviceKey, nowMs, m),
   };
+}
+
+/** Drops the codes of links made here that were used, revoked or have expired. */
+export function useForgetEndedPairingLinks(nowMs: number) {
+  const environments = useAtomValue(accessEnvironmentsAtom);
+  useEffect(() => {
+    forgetEndedPairingLinks(appAtomRegistry, (environmentId) => {
+      const readable = environments.some(
+        (environment) =>
+          environment.environmentId === environmentId && environment.read === "ready",
+      );
+      const event = readable
+        ? AsyncResult.getOrElse(
+            appAtomRegistry.get(authEnvironment.accessChanges({ environmentId, input: null })),
+            () => null,
+          )
+        : null;
+      return {
+        snapshot: event?.type === "snapshot" ? event.payload : null,
+        serverNowMs: toServerClock(environmentId, nowMs),
+      };
+    });
+  }, [environments, nowMs]);
 }
 
 export const refreshAccess = (environmentId: EnvironmentId) =>
@@ -119,7 +146,7 @@ export async function confirmRevokeOthers(
 ): Promise<void> {
   const confirmed = await confirmAlert({
     ...otherClientsRevocationCopy(environments, mNow),
-    confirmTitle: mNow(msg("Revoke others")),
+    confirmTitle: mNow(msg("Sign out")),
     destructive: true,
   });
   if (!confirmed) return;
