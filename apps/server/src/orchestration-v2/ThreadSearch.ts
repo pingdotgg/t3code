@@ -53,14 +53,15 @@ import {
 import { loadOlderSettledThreadsPage } from "./ShellStream.ts";
 import { withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 
-// When the user last wrote in the thread aliased `threads`, as the clients
-// rank recency; agent notices and scheduled task prompts in the user role do not count.
+// Matches `orchestration_v2_projection_messages_latest_authored_idx` (migration 184) so SQLite
+// seeks the covering partial index instead of parsing `payload_json` for every user-role message.
 const latestUserMessageAt = (sql: SqlClient.SqlClient) => sql`(
   SELECT messages.updated_at
   FROM orchestration_v2_projection_messages AS messages
   WHERE messages.thread_id = threads.thread_id
     AND messages.role = 'user'
-    AND COALESCE(json_extract(messages.payload_json, '$.createdBy'), 'user') = 'user'
+    AND json_valid(messages.payload_json)
+    AND json_extract(messages.payload_json, '$.createdBy') = 'user'
     AND json_extract(messages.payload_json, '$.scheduledTaskId') IS NULL
   ORDER BY messages.updated_at DESC, messages.message_id DESC
   LIMIT 1
