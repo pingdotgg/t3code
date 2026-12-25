@@ -9,8 +9,9 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   type RuntimeMode,
@@ -74,6 +75,8 @@ export type NewChatDraft = {
   readonly repositories: ReadonlyArray<string> | null;
   /** A pull request the thread starts from, in its own worktree at the PR's head. */
   readonly pullRequestReference?: string;
+  /** The group the thread joins; it stays when the draft moves to another project. */
+  readonly group?: ThreadGroup;
 };
 
 const freshDraft = (previous?: NewChatDraft): NewChatDraft => ({
@@ -261,6 +264,16 @@ export function beginNewChatFromPullRequest(input: {
   return draft;
 }
 
+/** Opens a draft on one of a group's projects, for a thread that joins the group. */
+export function beginNewChatInGroup(projectRef: ScopedProjectRef, group: ThreadGroup): void {
+  appAtomRegistry.set(newChatDraftAtom, {
+    ...freshDraft(),
+    environmentId: projectRef.environmentId,
+    projectId: projectRef.projectId,
+    group,
+  });
+}
+
 export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): void {
   const current = appAtomRegistry.get(newChatDraftAtom);
   if (current === null) return;
@@ -401,6 +414,7 @@ export async function startNewChat(input: {
     ...(workspaceMode === "worktree" && draft.pullRequestReference
       ? { pullRequestReference: draft.pullRequestReference }
       : {}),
+    ...(draft.group ? { group: draft.group } : {}),
     attachments: input.attachments,
     title,
     modelSelection,
