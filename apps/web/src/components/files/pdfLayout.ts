@@ -290,6 +290,8 @@ export function pdfFindMatchRuns(runs: readonly string[], query: string) {
       });
     }
   }
+  // Most pages hold no match, and mapping characters back to runs costs far more than a check.
+  if (!pdfFindIncludes(foldPdfPageText(page), query)) return runs.map(() => false);
   // Remove only the line breaks, preserving run indices even for a standalone <br>.
   const breaks = new Set(Array.from(page.matchAll(COMPOUND_WRAP), (match) => match.index));
   let offset = 0;
