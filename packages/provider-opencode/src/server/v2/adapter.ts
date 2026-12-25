@@ -4409,10 +4409,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             for (const [index, part] of message.content.entries()) {
               if (part.type === "text" || part.type === "reasoning") {
                 const block = { assistantMessageID: message.id, ordinal: ordinals[part.type]++ };
-                // OpenCode saves a block's text only when the block ends, so the last block of a
-                // response still streaming stays open and keeps the text that already arrived.
+                // OpenCode saves a block's text only when the block ends, and several can be open at
+                // once, so one without saved text stays open and keeps the text that already arrived.
                 const open =
-                  message.time.streamed === undefined && index === message.content.length - 1;
+                  part.text === "" ||
+                  (message.time.streamed === undefined && index === message.content.length - 1);
                 yield* emitText(
                   state,
                   turn,
