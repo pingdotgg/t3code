@@ -55,18 +55,24 @@ import {
   threadComposerProps,
   composerApp,
   editorChips,
+  ONE_PIXEL_PNG,
+  pngFile,
   surface,
 } from "../testkit/ComposerHost.ts";
 import {
   firePageEvent,
+  localStorageWrites,
   setStorageUnreadable,
   storedLocally,
   writeFromAnotherTab,
 } from "../testkit/FakeBrowser.ts";
 import {
+  APPS_WEB_DRAFT_IMAGE_PREFIX,
   APPS_WEB_STASH_KEY,
   appsWebComposerDrafts,
   appsWebPromptStash,
+  imageChip,
+  withSavedPictures,
 } from "../testkit/fixtures/AppsWebDrafts.ts";
 
 const repliedCitation: AssistantCitation = {
@@ -1128,7 +1134,9 @@ const OTHER_TAB_IMAGE = {
 const savedEntry = (key: string) =>
   Effect.map(storedLocally, (stored) => {
     const raw = stored.local?.[DRAFTS_KEY];
-    return raw === undefined ? null : (decodeSavedFile(raw).state.draftsByThreadKey?.[key] ?? null);
+    if (raw === undefined) return null;
+    const entry = decodeSavedFile(raw).state.draftsByThreadKey?.[key] ?? null;
+    return withSavedPictures(stored.local, entry);
   });
 const savedDraft = savedEntry(THREAD_DRAFT);
 const promptOf = (entry: unknown) =>
@@ -1360,5 +1368,118 @@ it.effect("a prompt stashed with a thread mention keeps it in the stash both app
     assert.deepStrictEqual(entry?.context?.threadMentions, [
       { ...mention, environmentId: PRIMARY_ENVIRONMENT_ID },
     ]);
+  }).pipe(Effect.provide(playComposer())),
+);
+
+const PNG_DATA_URL = `data:image/png;base64,${btoa(String.fromCharCode(...ONE_PIXEL_PNG))}`;
+const PICTURE_KEY = `${APPS_WEB_DRAFT_IMAGE_PREFIX}picture-1`;
+/** The keys of apps/web's picture entries the page's storage holds. */
+const pictureKeys = (local: Readonly<Record<string, string>> | undefined) =>
+  Object.keys(local ?? {}).filter((key) => key.startsWith(APPS_WEB_DRAFT_IMAGE_PREFIX));
+/** The picture key the thread's saved draft names, as saved. */
+const savedPictureKey = Effect.map(storedLocally, (stored) => {
+  const entry = decodeSavedFile(stored.local?.[DRAFTS_KEY] ?? "").state.draftsByThreadKey?.[
+    THREAD_DRAFT
+  ] as { readonly attachments?: ReadonlyArray<{ readonly dataUrl?: string }> } | undefined;
+  return entry?.attachments?.[0]?.dataUrl;
+});
+
+it.effect(
+  "a picture apps/web saved in its own storage entry comes back and uploads, and one whose entry is gone is dropped, as apps/web (#65463)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      yield* TestClock.adjust("1 second");
+      assert.deepStrictEqual(
+        (yield* PlayServers).primary.attachments.uploads.map(({ contentType, size }) => ({
+          contentType,
+          size,
+        })),
+        [{ contentType: "image/png", size: ONE_PIXEL_PNG.length }],
+      );
+      assert.include(yield* chipTitles, "shot.png");
+      yield* play.mounted(MountPromptEditor, edited(`Look at ${imageChip} now`));
+      yield* TestClock.adjust("1 second");
+      const saved = (yield* savedDraft) as {
+        readonly attachments: ReadonlyArray<{ readonly name: string; readonly dataUrl: unknown }>;
+      };
+      assert.deepStrictEqual(
+        saved.attachments.map(({ name, dataUrl }) => ({ name, dataUrl })),
+        [{ name: "shot.png", dataUrl: PNG_DATA_URL }],
+      );
+    }).pipe(
+      Effect.provide(
+        composerApp({
+          url: "/threads/thread-1",
+          storage: {
+            local: {
+              [DRAFTS_KEY]: savedDrafts({
+                [THREAD_DRAFT]: {
+                  prompt: `Look at ${imageChip}`,
+                  attachments: [
+                    {
+                      id: "img-1",
+                      name: "shot.png",
+                      mimeType: "image/png",
+                      sizeBytes: ONE_PIXEL_PNG.length,
+                      dataUrl: PICTURE_KEY,
+                    },
+                    {
+                      id: "img-2",
+                      name: "gone.png",
+                      mimeType: "image/png",
+                      sizeBytes: ONE_PIXEL_PNG.length,
+                      dataUrl: `${APPS_WEB_DRAFT_IMAGE_PREFIX}missing`,
+                    },
+                  ],
+                },
+              }),
+              [PICTURE_KEY]: PNG_DATA_URL,
+            },
+          },
+        }),
+      ),
+    ),
+);
+
+it.effect(
+  "a picture is saved once in its own storage entry, which text edits leave alone, as apps/web (#65463)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.mounted(MountPromptEditor, edited("Look "));
+      yield* play.drop(surface, { files: [pngFile("shot.png")] });
+      yield* play.expect(HtmlLocator.role("button", { name: "Remove shot.png" })).toExist();
+      yield* TestClock.adjust("1 second");
+      const key = (yield* savedPictureKey) ?? "";
+      assert.isTrue(key.startsWith(APPS_WEB_DRAFT_IMAGE_PREFIX));
+      assert.strictEqual((yield* storedLocally).local?.[key], PNG_DATA_URL);
+
+      for (const text of ["Look at", "Look at this", "Look at this one"]) {
+        yield* play.mounted(MountPromptEditor, edited(text));
+        yield* TestClock.adjust("1 second");
+      }
+      assert.match(promptOf(yield* savedDraft) ?? "", /^Look at this one/);
+      assert.strictEqual(yield* savedPictureKey, key);
+      assert.lengthOf(
+        (yield* localStorageWrites).filter((written) => written === key),
+        1,
+      );
+    }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect("removing a draft's picture removes its storage entry, as apps/web (#65463)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("Look "));
+    yield* play.drop(surface, { files: [pngFile("shot.png")] });
+    yield* play.expect(HtmlLocator.role("button", { name: "Remove shot.png" })).toExist();
+    yield* TestClock.adjust("1 second");
+    assert.lengthOf(pictureKeys((yield* storedLocally).local), 1);
+
+    yield* play.click(HtmlLocator.role("button", { name: "Remove shot.png" }));
+    yield* TestClock.adjust("1 second");
+    assert.deepStrictEqual(pictureKeys((yield* storedLocally).local), []);
   }).pipe(Effect.provide(playComposer())),
 );
