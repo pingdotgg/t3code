@@ -12,7 +12,8 @@ async function readComposerPaste(): Promise<DataTransfer | null> {
   } else if (type === "text/plain") {
     const text = await (await item.getType(type)).text();
     // Chromium can hide text/uri-list and expose only a file URL or an absolute path.
-    // Let native paste distinguish a copied file from a path copied as text.
+    // Even /command could be a copied file at the root. Keep slash-prefixed text
+    // on the native path despite the second clipboard read so files stay attachments.
     if (text.startsWith("file://") || text.startsWith("/")) return null;
     data.setData(type, text);
   } else {
@@ -21,7 +22,7 @@ async function readComposerPaste(): Promise<DataTransfer | null> {
   return data;
 }
 
-export function installWaylandComposerPaste(pasteNative: () => Promise<void>) {
+export function installWaylandComposerPaste(pasteNative: () => Promise<boolean>) {
   window.addEventListener("keydown", (event) => {
     const editor = event.target;
     if (
@@ -85,10 +86,10 @@ export function installWaylandComposerPaste(pasteNative: () => Promise<void>) {
         };
         window.addEventListener("paste", guard, true);
         try {
-          await pasteNative();
-          // The IPC reply can precede the paste event. Bound the wait if Electron
-          // skipped the paste (for example, the window lost focus).
-          window.setTimeout(finish, 1_000);
+          // A scheduled paste can arrive after the IPC reply. If Electron skipped
+          // it, release the guard now so it cannot consume the next menu paste.
+          if (await pasteNative()) window.setTimeout(finish, 1_000);
+          else finish();
         } catch {
           finish();
         }
