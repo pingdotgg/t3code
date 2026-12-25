@@ -603,6 +603,39 @@ describe("JiraIssueTracker", () => {
       expect((yield* connecting.probeCredential(scoped)).scopes).toEqual([
         { key: "ENG", name: "Engineering" },
       ]);
+
+      // A token neither route takes is an error, not the site's empty list.
+      const revoked = yield* fakeJira(
+        {
+          ...answers,
+          [`GET ${gateway}/rest/api/3/myself`]: () => new Response(null, { status: 401 }),
+        },
+        scoped,
+      ).tracker;
+      expect((yield* revoked.listIssues(listInput).pipe(Effect.flip)).reason).toBe(
+        "unauthenticated",
+      );
+
+      // A lookup that fails once does not leave the token on the site.
+      for (const lookup of [
+        `GET ${site}/_edge/tenant_info`,
+        `GET ${site}/rest/api/3/myself`,
+      ] as const) {
+        let failed = false;
+        const flaky = yield* fakeJira(
+          {
+            ...answers,
+            [lookup]: () => {
+              if (failed) return answers[lookup]();
+              failed = true;
+              return new Response(null, { status: 503 });
+            },
+          },
+          scoped,
+        ).tracker;
+        yield* flaky.listIssues(listInput).pipe(Effect.ignore);
+        expect((yield* flaky.listIssues(listInput)).items).toHaveLength(1);
+      }
     }),
   );
 });

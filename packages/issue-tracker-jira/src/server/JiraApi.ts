@@ -370,14 +370,20 @@ export const make = Effect.gen(function* () {
             )
             .pipe(Effect.mapError(unreachable));
         base = site.origin;
-        if ((yield* whoami(site.origin)).status === 401) {
+        const onSite = yield* whoami(site.origin);
+        if (onSite.status === 401) {
           const gateway = yield* gatewayBase(site.origin);
-          if (Option.isSome(gateway) && (yield* whoami(gateway.value)).status !== 401) {
-            base = gateway.value;
+          // With no route that takes the token, the site could still answer with an empty list.
+          if (Option.isNone(gateway) || (yield* whoami(gateway.value)).status === 401) {
+            return yield* refusal(operation, onSite);
           }
+          base = gateway.value;
         }
-        if (gatewayRoutes.size >= MAX_GATEWAY_ROUTES) gatewayRoutes.clear();
-        gatewayRoutes.set(routeKey, base);
+        // Any other failure says nothing about the route, so the next request asks again.
+        if (onSite.status === 200 || onSite.status === 401) {
+          if (gatewayRoutes.size >= MAX_GATEWAY_ROUTES) gatewayRoutes.clear();
+          gatewayRoutes.set(routeKey, base);
+        }
       }
       const response = yield* executeRequest(base);
       if (response.status === 401) gatewayRoutes.delete(routeKey);
