@@ -23,6 +23,7 @@ import { threadWorkspaceRoot } from "../project/threadWorkspaceRoot.ts";
 import * as ArtifactShares from "./artifacts/ArtifactShares.ts";
 import * as ArtifactStore from "./artifacts/ArtifactStore.ts";
 import { makeCompanyMemberFence } from "./companyMemberFence.ts";
+import * as ConnectorGuard from "./connectors/ConnectorGuard.ts";
 import * as PolicyKernelService from "./policy/PolicyKernelService.ts";
 import * as WebsiteAccessService from "./websiteAccess/WebsiteAccessService.ts";
 
@@ -179,6 +180,7 @@ export const layer = (options: {
       const browserCredentials = yield* BrowserCredentials.BrowserCredentials;
       const companyChannels = yield* CompanyChannels.CompanyChannels;
       const connectors = yield* Connectors.Connectors;
+      const connectorGuard = yield* ConnectorGuard.ConnectorGuard;
       const policyKernel = yield* PolicyKernelService.PolicyKernelService;
       const websiteAccess = yield* WebsiteAccessService.WebsiteAccessService;
       const museBridge = yield* MuseBridge.MuseBridge;
@@ -280,15 +282,24 @@ export const layer = (options: {
           changeArtifact(artifactId, artifactShares.link(artifactId)),
         [WS_METHODS.artifactsUnshare]: ({ artifactId }) =>
           changeArtifact(artifactId, artifactShares.unshare(artifactId)),
-        [WS_METHODS.decisionQueueList]: (input) =>
-          policyKernel.listDecisions({ ...input, viewerRole: "owner" }).pipe(
-            Effect.map((decisions) => ({ decisions })),
+        [WS_METHODS.decisionQueueList]: ({ decisionId, ...input }) =>
+          (decisionId === undefined
+            ? policyKernel.listDecisions({ ...input, viewerRole: "owner" })
+            : policyKernel
+                .getDecision({ decisionId, viewerRole: "owner" })
+                .pipe(Effect.map(Option.toArray))
+          ).pipe(
+            Effect.map((decisions) => ({ decisions: decisions.map(ConnectorGuard.shownToOwner) })),
             Effect.mapError(toDecisionQueueError),
           ),
         [WS_METHODS.decisionQueueResolve]: (input) =>
-          policyKernel
-            .resolveDecision({ ...input, decidedBy: "owner" })
-            .pipe(Effect.mapError(toDecisionQueueError)),
+          policyKernel.resolveDecision({ ...input, decidedBy: "owner" }).pipe(
+            Effect.mapError(toDecisionQueueError),
+            Effect.flatMap(connectorGuard.settle),
+            Effect.map(ConnectorGuard.shownToOwner),
+            // Closing the app right after approving must not leave the request approved and not done.
+            Effect.uninterruptible,
+          ),
         [WS_METHODS.decisionQueueListPolicies]: () =>
           policyKernel.listPolicies().pipe(
             Effect.map((policies) => ({ policies })),
@@ -332,6 +343,7 @@ export const shared = Effect.gen(function* () {
     | BrowserCredentials.BrowserCredentials
     | CompanyChannels.CompanyChannels
     | Connectors.Connectors
+    | ConnectorGuard.ConnectorGuard
     | PolicyKernelService.PolicyKernelService
     | WebsiteAccessService.WebsiteAccessService
     | ArtifactShares.ArtifactShares
@@ -348,6 +360,7 @@ export const shared = Effect.gen(function* () {
         BrowserCredentials.BrowserCredentials,
         CompanyChannels.CompanyChannels,
         Connectors.Connectors,
+        ConnectorGuard.ConnectorGuard,
         PolicyKernelService.PolicyKernelService,
         WebsiteAccessService.WebsiteAccessService,
         ArtifactShares.ArtifactShares,

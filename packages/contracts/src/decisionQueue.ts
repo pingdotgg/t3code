@@ -206,6 +206,8 @@ export class DecisionQueueError extends Schema.TaggedError<DecisionQueueError>()
 ) {}
 
 export const DecisionQueueRpcListInput = Schema.Struct({
+  /** Only this one, whatever the other filters say. */
+  decisionId: Schema.optionalKey(DecisionItemId),
   companyId: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
   actorAgent: Schema.optionalKey(TrimmedNonEmptyString),
   kind: Schema.optionalKey(DecisionKind),

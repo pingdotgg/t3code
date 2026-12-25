@@ -340,6 +340,7 @@ describe("McpProviderSessions approval requests", () => {
         state: "digest-1 1",
       });
       const docs = yield* sessions.recordApprovalRequest(threadId, { message: "Push docs?" });
+      const same = yield* sessions.recordApprovalRequest(threadId, { message: "Push docs?" });
       const elsewhere = yield* sessions.recordApprovalRequest(ThreadId.make("another-thread"), {
         message: "Push tools?",
       });
@@ -347,6 +348,9 @@ describe("McpProviderSessions approval requests", () => {
       yield* sessions.answerApprovalRequests(threadId, "Push tools?", true);
       // The first answer stands.
       yield* sessions.answerApprovalRequests(threadId, "Push tools?", false);
+      // One yes is for one request, however many ask the same.
+      yield* sessions.answerApprovalRequests(threadId, "Push docs?", true);
+      assert.deepInclude(yield* sessions.takeApprovalRequest(threadId, same), { approved: true });
       // Asked after the answer: not answered by it.
       const later = yield* sessions.recordApprovalRequest(threadId, { message: "Push tools?" });
 

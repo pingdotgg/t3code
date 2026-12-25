@@ -1,27 +1,22 @@
 import type { Connector } from "@t3tools/contracts/connectors";
+import {
+  type GOOGLE_SERVICE,
+  MCP_CONNECTOR_SERVICES,
+  type McpConnectorServiceId,
+  normalizeConnectorUrl,
+} from "@t3tools/shared/connectorServices";
 import { msg, type Msg } from "gt-react";
 
-export type McpConnectorPresetId =
-  | "linear"
-  | "notion"
-  | "stripe"
-  | "vercel"
-  | "supabase"
-  | "atlassian"
-  | "sentry"
-  | "posthog"
-  | "intercom";
-
-export type ConnectorBrandId = "google" | McpConnectorPresetId;
+export type ConnectorBrandId = (typeof GOOGLE_SERVICE)["id"] | McpConnectorServiceId;
 
 export interface McpConnectorPreset {
-  readonly id: McpConnectorPresetId;
+  readonly id: McpConnectorServiceId;
   readonly name: string;
   readonly url: string;
   readonly description: string | Msg;
 }
 
-const MCP_BRAND_HOST_SUFFIXES: ReadonlyArray<readonly [McpConnectorPresetId, string]> = [
+const MCP_BRAND_HOST_SUFFIXES: ReadonlyArray<readonly [McpConnectorServiceId, string]> = [
   ["linear", "linear.app"],
   ["notion", "notion.com"],
   ["stripe", "stripe.com"],
@@ -35,67 +30,21 @@ const MCP_BRAND_HOST_SUFFIXES: ReadonlyArray<readonly [McpConnectorPresetId, str
   ["intercom", "intercom.io"],
 ];
 
-/** Remote MCP servers verified to support browser OAuth dynamic client registration. */
-export const MCP_CONNECTOR_PRESETS: ReadonlyArray<McpConnectorPreset> = [
-  {
-    id: "linear",
-    name: "Linear",
-    url: "https://mcp.linear.app/mcp",
-    description: msg("Issues, projects, and cycles"),
-  },
-  {
-    id: "notion",
-    name: "Notion",
-    url: "https://mcp.notion.com/mcp",
-    description: msg("Pages, databases, and docs"),
-  },
-  {
-    id: "stripe",
-    name: "Stripe",
-    url: "https://mcp.stripe.com",
-    description: msg("Customers, payments, and subscriptions"),
-  },
-  {
-    id: "vercel",
-    name: "Vercel",
-    url: "https://mcp.vercel.com",
-    description: msg("Projects, deployments, and logs"),
-  },
-  {
-    id: "supabase",
-    name: "Supabase",
-    url: "https://mcp.supabase.com/mcp",
-    description: msg("Databases, tables, and Edge Functions"),
-  },
-  {
-    id: "atlassian",
-    name: "Atlassian",
-    url: "https://mcp.atlassian.com/v1/mcp",
-    description: msg("Jira issues and Confluence pages"),
-  },
-  {
-    id: "sentry",
-    name: "Sentry",
-    url: "https://mcp.sentry.dev/mcp",
-    description: msg("Errors, traces, and releases"),
-  },
-  {
-    id: "posthog",
-    name: "PostHog",
-    url: "https://mcp.posthog.com/mcp",
-    description: msg("Product analytics and feature flags"),
-  },
-  {
-    id: "intercom",
-    name: "Intercom",
-    url: "https://mcp.intercom.com/mcp",
-    description: msg("Conversations, contacts, and help center"),
-  },
-];
+const DESCRIPTIONS: Readonly<Record<McpConnectorServiceId, string | Msg>> = {
+  linear: msg("Issues, projects, and cycles"),
+  notion: msg("Pages, databases, and docs"),
+  stripe: msg("Customers, payments, and subscriptions"),
+  vercel: msg("Projects, deployments, and logs"),
+  supabase: msg("Databases, tables, and Edge Functions"),
+  atlassian: msg("Jira issues and Confluence pages"),
+  sentry: msg("Errors, traces, and releases"),
+  posthog: msg("Product analytics and feature flags"),
+  intercom: msg("Conversations, contacts, and help center"),
+};
 
-export function normalizeConnectorUrl(url: string): string {
-  return url.trim().replace(/\/+$/, "").toLowerCase();
-}
+export const MCP_CONNECTOR_PRESETS: ReadonlyArray<McpConnectorPreset> = MCP_CONNECTOR_SERVICES.map(
+  ({ id, name, url }) => ({ id, name, url, description: DESCRIPTIONS[id] }),
+);
 
 export function findMatchingPresetConnector(
   preset: McpConnectorPreset,

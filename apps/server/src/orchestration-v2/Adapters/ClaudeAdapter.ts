@@ -15795,10 +15795,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             nativeRequestId,
             requestKind: "mcp-elicitation",
             prompt: request.message,
-            // T3 Code asking is the app itself, so there is no other app to name.
+            // T3 Code asking is the app itself, so it names only the service it asks about, if any.
             ...(ownRequest === undefined
               ? { appName: request.displayName ?? request.title ?? request.serverName }
-              : { pushHooks: ownRequest.pushHooks }),
+              : {
+                  pushHooks: ownRequest.pushHooks,
+                  ...(ownRequest.appName === undefined ? {} : { appName: ownRequest.appName }),
+                }),
             options: sessionGrantOffered
               ? CLAUDE_MCP_ELICITATION_OPTIONS
               : CLAUDE_MCP_ELICITATION_OPTIONS.filter(

@@ -10,6 +10,7 @@ import {
   ConnectorSource,
   ConnectorTool,
 } from "@t3tools/contracts/connectors";
+import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -109,6 +110,12 @@ const REFUSED: Record<SignInKind, (name: string) => string> = {
   key: (name) => `${name} refused T4's credentials. Check the header in Settings → Connectors.`,
 };
 
+/** The service got the call and may still have done it. */
+const NO_ANSWER: ReadonlySet<number> = new Set([
+  ErrorCode.RequestTimeout,
+  ErrorCode.ConnectionClosed,
+]);
+
 const upstreamFailure = (name: string, cause: unknown, kind: SignInKind = "key") => {
   const status = httpStatus(cause);
   if (
@@ -117,6 +124,9 @@ const upstreamFailure = (name: string, cause: unknown, kind: SignInKind = "key")
     (cause instanceof Error && cause.name === "GoogleAuthError")
   ) {
     return connectorError("auth_failed", REFUSED[kind](name));
+  }
+  if (cause instanceof McpError && NO_ANSWER.has(cause.code)) {
+    return connectorError("unreachable", `${name} did not answer.`);
   }
   if (cause instanceof TypeError || status === 404 || (status !== undefined && status >= 500)) {
     return connectorError(

@@ -1,6 +1,6 @@
 // Plain promises over fetch, called through the promise-based ConnectorClient like the MCP SDK.
 // oxlint-disable effecttsgo/global-date -- Token expiry and calendar ranges use the wall clock outside Effect.
-import type { ConnectorClient, UpstreamTool } from "../connectorClient.ts";
+import { type ConnectorClient, httpStatus, type UpstreamTool } from "../connectorClient.ts";
 import { type GoogleBroker, refreshTokens } from "./googleOAuth.ts";
 
 const MAX_TEXT_CHARS = 100_000;
@@ -14,6 +14,22 @@ const object = (properties: Record<string, unknown>, required: ReadonlyArray<str
 const str = (description: string) => ({ type: "string", description });
 const limit = { type: "integer", minimum: 1, maximum: 50, description: "At most this many." };
 const emails = (description: string) => ({ type: "array", items: { type: "string" }, description });
+
+/**
+ * Whether a Google tool that writes reaches anyone but the account's owner. A draft or a document
+ * stays with them; mail and invitations go to other people.
+ */
+export const googleToolReachesOthers = (tool: string, args: Record<string, unknown>) => {
+  switch (tool) {
+    case "gmail_draft":
+    case "docs_create":
+      return false;
+    case "calendar_create_event":
+      return argList(args, "attendees").length > 0;
+    default:
+      return true;
+  }
+};
 
 export const GOOGLE_TOOLS: ReadonlyArray<UpstreamTool> = [
   {
@@ -124,6 +140,16 @@ const base64UrlDecode = (data: string) =>
 const encodeHeader = (value: string) =>
   /^[\x20-\x7e]*$/.test(value) ? value : `=?UTF-8?B?${Buffer.from(value).toString("base64")}?=`;
 
+/**
+ * A header is one line. A break in it would start another, such as a Bcc nobody sees, and a
+ * direction control would make one address read as another.
+ */
+export const headerLine = (value: string) =>
+  value
+    .replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ")
+    .replace(/[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, "")
+    .trim();
+
 /** An RFC 5322 message Gmail accepts as `raw`, base64url-encoded. */
 export const buildRawMessage = (input: {
   readonly to: ReadonlyArray<string>;
@@ -133,9 +159,9 @@ export const buildRawMessage = (input: {
 }) =>
   base64UrlEncode(
     [
-      `To: ${input.to.join(", ")}`,
-      ...(input.cc && input.cc.length > 0 ? [`Cc: ${input.cc.join(", ")}`] : []),
-      `Subject: ${encodeHeader(input.subject)}`,
+      `To: ${input.to.map(headerLine).join(", ")}`,
+      ...(input.cc && input.cc.length > 0 ? [`Cc: ${input.cc.map(headerLine).join(", ")}`] : []),
+      `Subject: ${encodeHeader(headerLine(input.subject))}`,
       "MIME-Version: 1.0",
       "Content-Type: text/plain; charset=UTF-8",
       "Content-Transfer-Encoding: 8bit",
@@ -185,8 +211,19 @@ const truncate = (text: string) =>
 type Args = Record<string, unknown>;
 const argString = (args: Args, key: string) =>
   typeof args[key] === "string" ? (args[key] as string) : undefined;
-const argList = (args: Args, key: string) =>
-  Array.isArray(args[key]) ? (args[key] as unknown[]).filter((v) => typeof v === "string") : [];
+/** The entries of a list. Agents often give a lone address as text, which is a list of one. */
+export const argList = (args: Args, key: string): ReadonlyArray<string> => {
+  const value = args[key];
+  return (Array.isArray(value) ? (value as unknown[]) : [value]).filter(
+    (entry): entry is string => typeof entry === "string" && headerLine(entry) !== "",
+  );
+};
+/** What a call leaves out or blank that its tool cannot work without, such as who a mail goes to. */
+export const googleMissingArguments = (name: string, args: Args): ReadonlyArray<string> => {
+  const tool = GOOGLE_TOOLS.find((candidate) => candidate.name === name);
+  const { required = [] } = (tool?.inputSchema ?? {}) as { readonly required?: string[] };
+  return required.filter((key) => argList(args, key).length === 0);
+};
 const argLimit = (args: Args) =>
   typeof args.limit === "number"
     ? Math.min(Math.max(1, Math.floor(args.limit)), 50)
@@ -354,17 +391,18 @@ export const makeGoogleClient = (input: {
       }));
     },
     calendar_create_event: async (args) => {
-      const attendees = argList(args, "attendees");
+      const attendees = argList(args, "attendees").map(headerLine);
+      const location = argString(args, "location");
       const event = (await request(
         `https://www.googleapis.com/calendar/v3/calendars/primary/events?sendUpdates=${attendees.length > 0 ? "all" : "none"}`,
         {
           method: "POST",
           body: {
-            summary: required(args, "summary"),
+            summary: headerLine(required(args, "summary")),
             start: eventTime(required(args, "start")),
             end: eventTime(required(args, "end")),
             description: argString(args, "description"),
-            location: argString(args, "location"),
+            location: location === undefined ? undefined : headerLine(location),
             attendees: attendees.map((email) => ({ email })),
           },
         },
@@ -461,14 +499,22 @@ export const makeGoogleClient = (input: {
     callTool: async (name, args) => {
       const handler = handlers[name];
       if (handler === undefined) throw new Error(`Google has no tool named ${name}.`);
+      const missing = googleMissingArguments(name, args);
+      if (missing.length > 0) {
+        return {
+          content: [{ type: "text", text: `${name} needs ${missing.join(" and ")}.` }],
+          isError: true,
+        };
+      }
       try {
         const result = await handler(args);
         return { content: [{ type: "text", text: JSON.stringify(result) }], isError: false };
       } catch (error) {
         // Lost access goes up so the connector shows Not working; a 403 on one file stays a result.
-        if (typeof error === "object" && error !== null && "code" in error) {
-          if ((error as { code: unknown }).code === 401) throw error;
-        }
+        // No answer goes up too: Google may have done it, so it must not read as a refusal.
+        const status = httpStatus(error);
+        if (status === 401 || (status !== undefined && status >= 500)) throw error;
+        if (error instanceof TypeError) throw error;
         if (error instanceof Error && error.name === "GoogleAuthError") throw error;
         return {
           content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }],

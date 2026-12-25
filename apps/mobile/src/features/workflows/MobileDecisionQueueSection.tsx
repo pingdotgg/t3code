@@ -6,12 +6,15 @@ import type {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { useAtomValue } from "@effect/atom-react";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { approvalPlainText } from "@t3tools/client-runtime/state/thread-requests";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import * as Dialog from "../../components/ui/Dialog";
 import { decisionQueueEnvironment } from "../../state/decisionQueue";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -67,19 +70,19 @@ function EnvironmentDecisionQueueList(props: {
 
   async function resolve(item: DecisionItem, resolution: DecisionResolution) {
     setBusyId(item.id);
-    try {
-      await resolveCommand({
-        environmentId: props.environmentId,
-        input: {
-          decisionId: item.id,
-          resolution,
-          expectedPayloadHash: item.payloadHash,
-        },
-      });
-    } catch {
-      // Command toast/error reporting is handled by the runtime command wrapper.
-    }
+    const result = await resolveCommand({
+      environmentId: props.environmentId,
+      input: {
+        decisionId: item.id,
+        resolution,
+        expectedPayloadHash: item.payloadHash,
+      },
+    });
     setBusyId(null);
+    if (result._tag === "Failure") {
+      const error = squashAtomCommandFailure(result);
+      Dialog.alert(item.summary, error instanceof Error ? error.message : String(error));
+    }
   }
 
   return (
@@ -98,8 +101,8 @@ function EnvironmentDecisionQueueList(props: {
               {item.actorAgent} · {item.targetLabel} · {item.proposedAction}
             </Text>
             {item.payloadPreview ? (
-              <Text className="text-xs text-foreground" numberOfLines={4}>
-                {item.payloadPreview}
+              <Text className="text-xs text-foreground">
+                {approvalPlainText(item.payloadPreview)}
               </Text>
             ) : null}
             {item.privateContent ? (

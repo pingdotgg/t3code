@@ -94,6 +94,7 @@
     "./qrCode": "./src/qrCode.ts",
     "./cliArgs": "./src/cliArgs.ts",
     "./connectAuth": "./src/connectAuth.ts",
+    "./connectorServices": "./src/connectorServices.ts",
     "./symlink": "./src/symlink.ts",
     "./path": "./src/path.ts",
     "./keybindings": "./src/keybindings.ts",

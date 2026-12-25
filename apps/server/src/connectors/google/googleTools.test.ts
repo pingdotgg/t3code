@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { buildRawMessage, messageText } from "./googleTools.ts";
+import { buildRawMessage, headerLine, messageText } from "./googleTools.ts";
 
 const b64 = (text: string) => Buffer.from(text, "utf8").toString("base64url");
 
@@ -27,6 +27,22 @@ describe("buildRawMessage", () => {
         "Hola 👋",
       ].join("\r\n"),
     );
+  });
+});
+
+describe("a line break in a header", () => {
+  it("cannot add a recipient nobody sees", () => {
+    const raw = Buffer.from(
+      buildRawMessage({
+        to: ["a@x.test\r\nBcc: b@x.test"],
+        subject: "Hi\r\nBcc: c@x.test",
+        body: "Body",
+      }),
+      "base64url",
+    ).toString("utf8");
+    expect(raw.split("\r\n").filter((line) => /^bcc:/i.test(line))).toEqual([]);
+    // Shown as dana@example.com, sent to someone else.
+    expect(headerLine("\u202emoc.elpmaxe@anad\u202c")).toBe("moc.elpmaxe@anad");
   });
 });
 

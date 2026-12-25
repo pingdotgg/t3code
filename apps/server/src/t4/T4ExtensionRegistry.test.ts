@@ -82,6 +82,7 @@ describe("T4ExtensionRegistry", () => {
       "t3_team_activity",
       "t4_artifact_publish",
       "t4_artifact_read",
+      "t4_connector_offer",
       "t4_decision_request",
       "t4_decision_status",
       "t4_policy_check",

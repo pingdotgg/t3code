@@ -361,6 +361,11 @@ export class PolicyKernelService extends Context.Service<
       | DecisionAlreadyExecutedError
       | DecisionPayloadHashMismatchError
     >;
+    /** Says on a decision what became of it, where its agent and its owner look. */
+    readonly noteOutcome: (input: {
+      readonly decisionId: DecisionItemId;
+      readonly note: string;
+    }) => Effect.Effect<void, DecisionQueueStore.DecisionQueueStoreError>;
     readonly listDecisions: (
       input?: Partial<DecisionQueueListInput>,
     ) => Effect.Effect<ReadonlyArray<DecisionItem>, DecisionQueueStore.DecisionQueueStoreError>;
@@ -640,6 +645,7 @@ const make = Effect.gen(function* () {
     enqueueDecision,
     resolveDecision,
     claimApprovedExecution,
+    noteOutcome: store.setDecisionNote,
     listDecisions,
     getDecision,
   });

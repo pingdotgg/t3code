@@ -89,6 +89,7 @@
     "./sourceControl": "./src/sourceControl.ts",
     "./speech": "./src/speech.ts",
     "./t3ProjectFile": "./src/t3ProjectFile.ts",
+    "./t4Notice": "./src/t4Notice.ts",
     "./terminal": "./src/terminal.ts",
     "./threadMetadataMcp": "./src/threadMetadataMcp.ts",
     "./threadPullRequest": "./src/threadPullRequest.ts",

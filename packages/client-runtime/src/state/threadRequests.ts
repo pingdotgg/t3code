@@ -289,6 +289,17 @@ export function approvalTextParts(
   };
 }
 
+/** All of `text` as one string, with the characters a screen would not draw shown by name. */
+export const approvalPlainText = (text: string) =>
+  approvalTextParts(text, {
+    length: Number.POSITIVE_INFINITY,
+    namedRuns: Number.POSITIVE_INFINITY,
+    tailLength: 0,
+    tailNamedRuns: 0,
+  })
+    .parts.map((part) => part.text)
+    .join("");
+
 export const PUSH_HOOKS_APPROVAL_LABEL = msg("Push hooks approval");
 export const PROJECT_APPROVAL_LABEL = msg("Always allow in this project");
 export const PUSH_HOOKS_APPROVAL_QUESTION = msg("Run this repository's push hooks?");

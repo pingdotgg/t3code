@@ -114,7 +114,9 @@ import { CompanyBrain } from "../companyBrain/CompanyBrain.ts";
 import { CompanyChannels } from "../companyChannels/CompanyChannels.ts";
 import { Connectors } from "../connectors/Connectors.ts";
 import { ArtifactStore } from "../t4/artifacts/ArtifactStore.ts";
+import { ConnectorGuard } from "../t4/connectors/ConnectorGuard.ts";
 import { PolicyKernelService } from "../t4/policy/PolicyKernelService.ts";
+import { ThreadNotices } from "../t4/ThreadNotices.ts";
 import { WebsiteAccessService } from "../t4/websiteAccess/WebsiteAccessService.ts";
 import { BrowserCredentials } from "../browserCredentials/BrowserCredentials.ts";
 import { WorkspaceFileSystem } from "../workspace/WorkspaceFileSystem.ts";
@@ -327,8 +329,10 @@ const layerT4Services = Layer.mergeAll(
   Layer.mock(BrowserCredentials)({}),
   Layer.mock(CompanyBrain)({}),
   Layer.mock(CompanyChannels)({}),
+  Layer.mock(ConnectorGuard)({}),
   Layer.mock(Connectors)({}),
   Layer.mock(PolicyKernelService)({}),
+  Layer.mock(ThreadNotices)({}),
   Layer.mock(WebsiteAccessService)({}),
   Layer.mock(WorkspaceFileSystem)({}),
 );

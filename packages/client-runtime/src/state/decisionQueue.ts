@@ -1,4 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DecisionItemId } from "@t3tools/contracts/decisionQueue";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import type * as Atom from "effect/reactivity/Atom";
@@ -26,6 +27,26 @@ export function createDecisionQueueEnvironmentAtoms<R, E>(
     registry: AtomRegistry.AtomRegistry,
   ) => Effect.sync(() => registry.refresh(decisions({ environmentId, input: {} })));
 
+  const refreshAnswered = (
+    target: {
+      readonly environmentId: EnvironmentId;
+      readonly input: { readonly decisionId: DecisionItemId };
+    },
+    registry: AtomRegistry.AtomRegistry,
+  ) =>
+    refreshDecisions(target, registry).pipe(
+      Effect.andThen(
+        Effect.sync(() =>
+          registry.refresh(
+            decisions({
+              environmentId: target.environmentId,
+              input: { decisionId: target.input.decisionId },
+            }),
+          ),
+        ),
+      ),
+    );
+
   const refreshPolicies = (
     { environmentId }: { readonly environmentId: EnvironmentId },
     registry: AtomRegistry.AtomRegistry,
@@ -41,7 +62,8 @@ export function createDecisionQueueEnvironmentAtoms<R, E>(
         mode: "singleFlight",
         key: ({ environmentId, input }) => JSON.stringify([environmentId, input.decisionId]),
       },
-      onSuccess: refreshDecisions,
+      // A refusal often means it was answered elsewhere, so the lists are read again either way.
+      onSettled: refreshAnswered,
     }),
     setPolicy: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:decision-queue:set-policy",

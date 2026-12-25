@@ -1,3 +1,4 @@
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -10,13 +11,17 @@ import * as SignInCallbackRoute from "../connectors/signInCallbackRoute.ts";
 import * as HostedSite from "../muse/HostedSite.ts";
 import * as MuseBridge from "../muse/MuseBridge.ts";
 import * as MuseRoutes from "../muse/museRoutes.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as ServerBrowser from "../preview/ServerBrowser.ts";
 import * as ArtifactFrameRoute from "./artifacts/artifactFrameRoute.ts";
 import * as ArtifactShareRoutes from "./artifacts/artifactShareRoutes.ts";
 import * as ArtifactShares from "./artifacts/ArtifactShares.ts";
 import * as ArtifactStore from "./artifacts/ArtifactStore.ts";
+import * as ConnectorGuard from "./connectors/ConnectorGuard.ts";
 import * as DecisionQueueStore from "./policy/DecisionQueueStore.ts";
 import * as PolicyKernelService from "./policy/PolicyKernelService.ts";
+import * as ThreadNotices from "./ThreadNotices.ts";
 import * as WebsiteAccessService from "./websiteAccess/WebsiteAccessService.ts";
 import * as WebsiteActionExecutor from "./websiteAccess/WebsiteActionExecutor.ts";
 import * as WebsiteGrantStore from "./websiteAccess/WebsiteGrantStore.ts";
@@ -44,12 +49,27 @@ export const layerServices = CompanyChannels.layer.pipe(
   Layer.provideMerge(
     Layer.mergeAll(
       ArtifactShares.layer.pipe(Layer.provideMerge(ArtifactStore.layer)),
-      Connectors.layer,
+      ConnectorGuard.layer.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            Connectors.layer,
+            PolicyKernelService.layer.pipe(Layer.provide(DecisionQueueStore.layer)),
+            ThreadNotices.layer.pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  ProjectionStore.layer,
+                  RuntimeLayer.layerEventSink,
+                  IdAllocator.layer,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
       WebsiteAccessService.layer.pipe(
         Layer.provide(WebsiteGrantStore.layer),
         Layer.provide(WebsiteActionExecutor.layerPreviewBroker),
       ),
-      PolicyKernelService.layer.pipe(Layer.provide(DecisionQueueStore.layer)),
     ),
   ),
   Layer.provideMerge(MuseBridge.layer),

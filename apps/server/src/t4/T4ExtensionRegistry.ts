@@ -366,7 +366,7 @@ const connectorsExtension = defineT4Extension({
     }),
   ],
   metadata: {
-    services: ["Connectors"],
+    services: ["Connectors", "ConnectorGuard", "ThreadNotices"],
     httpRoutes: ["/api/connectors/oauth/callback"],
   },
 });

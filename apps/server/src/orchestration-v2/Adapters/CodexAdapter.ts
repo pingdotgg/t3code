@@ -7785,10 +7785,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               nativeRequestId,
               requestKind: "mcp-elicitation",
               prompt: payload.message,
-              // T3 Code asking is the app itself, so there is no other app to name.
+              // T3 Code asking is the app itself, so it names only the service it asks about, if any.
               ...(ownRequest === undefined
                 ? { appName: described.appName }
-                : { pushHooks: ownRequest.pushHooks }),
+                : {
+                    pushHooks: ownRequest.pushHooks,
+                    ...(ownRequest.appName === undefined ? {} : { appName: ownRequest.appName }),
+                  }),
               options: described.options.flatMap((option) =>
                 option.decision !== "acceptAlways" || !CODEX_T3_MCP_SERVERS.has(server)
                   ? [option]

@@ -52,6 +52,8 @@ interface KeptToolResult {
 export interface T3ApprovalRequest {
   /** The whole question, as the provider's client hands it on. */
   readonly message: string;
+  /** The outside service it is about, when there is one. */
+  readonly appName?: string | undefined;
   readonly pushHooks?: ProviderApprovalPushHooks | undefined;
   /** What an answer is given for; an answer to another state does not count for this request. */
   readonly state?: string | undefined;
@@ -159,9 +161,9 @@ export class McpProviderSessions extends Context.Service<
     ) => Effect.Effect<KeptApprovalRequest | undefined>;
     readonly forgetApprovalRequest: (threadId: ThreadId, id: string) => Effect.Effect<void>;
     // An adapter that shows T3's own requests says so for its provider instance and passes on
-    // each answer the person gave in the app. It is handed the message and no id, so the answer
-    // counts for every request of the thread asking `message` that has none yet. For those
-    // instances that answer, not the client's reply, is what T3 goes by.
+    // each answer the person gave in the app, which T3 goes by instead of the client's reply. It is
+    // handed the message and no id, so the answer is for the thread's latest request asking
+    // `message` that has none yet, and only that one: a yes to one email sends one.
     readonly showsApprovalRequests: (providerInstanceId: ProviderInstanceId) => Effect.Effect<void>;
     // An adapter that recovers T3 tool results says so for its provider instance, so screenshot
     // results are kept only where something will take them back out.
@@ -636,14 +638,15 @@ const make = Effect.gen(function* () {
         return Ref.update(store, (current) => {
           const kept = current.approvalRequests.get(threadId);
           // A request's first answer stands.
-          const waits = (request: KeptApprovalRequest) =>
-            request.message === message && request.approved === undefined;
-          if (kept === undefined || !kept.some(waits)) return current;
+          const answered = kept?.findLast(
+            (request) => request.message === message && request.approved === undefined,
+          );
+          if (kept === undefined || answered === undefined) return current;
           return {
             ...current,
             approvalRequests: new Map(current.approvalRequests).set(
               threadId,
-              kept.map((request) => (waits(request) ? { ...request, approved } : request)),
+              kept.map((request) => (request === answered ? { ...request, approved } : request)),
             ),
           };
         });

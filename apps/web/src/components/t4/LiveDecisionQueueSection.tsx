@@ -1,6 +1,7 @@
 import type { DecisionItemId } from "@t3tools/contracts/decisionQueue";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, T, Var } from "gt-react";
@@ -61,6 +62,7 @@ function EnvironmentDecisionQueue(props: {
   );
   const resolveCommand = useAtomCommand(decisionQueueEnvironment.resolve, {
     label: "resolve decision",
+    reportFailure: false,
   });
   const [busyIds, setBusyIds] = useState<ReadonlySet<DecisionItemId>>(() => new Set());
   const groups = useSettingsProjectGroups();
@@ -83,17 +85,17 @@ function EnvironmentDecisionQueue(props: {
       next.add(payload.decisionId);
       return next;
     });
-    try {
-      await resolveCommand({
-        environmentId: props.environmentId,
-        input: {
-          decisionId: payload.decisionId,
-          resolution: payload.resolution,
-          decisionNote: payload.decisionNote,
-          expectedPayloadHash: payload.expectedPayloadHash,
-        },
-      });
-    } catch (error) {
+    const result = await resolveCommand({
+      environmentId: props.environmentId,
+      input: {
+        decisionId: payload.decisionId,
+        resolution: payload.resolution,
+        decisionNote: payload.decisionNote,
+        expectedPayloadHash: payload.expectedPayloadHash,
+      },
+    });
+    if (result._tag === "Failure") {
+      const error = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
         title: m(msg("Could not resolve decision")),

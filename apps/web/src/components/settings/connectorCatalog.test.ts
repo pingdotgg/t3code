@@ -1,11 +1,11 @@
 import { type Connector, ConnectorId } from "@t3tools/contracts/connectors";
+import { normalizeConnectorUrl } from "@t3tools/shared/connectorServices";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   findMatchingPresetConnector,
   MCP_CONNECTOR_PRESETS,
-  normalizeConnectorUrl,
   resolveConnectorBrand,
 } from "./connectorCatalog";
 

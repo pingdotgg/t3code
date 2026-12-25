@@ -9,6 +9,7 @@ import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import { CheckIcon, InboxIcon, LockIcon, ShieldAlertIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 
+import { ApprovalText } from "../chat/ApprovalText";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
@@ -403,9 +404,13 @@ export function DecisionQueuePanel({
                               </span>
                             </T>
                           </p>
-                          <pre className="max-h-44 overflow-auto rounded-md border border-border bg-muted/40 p-2.5 font-mono text-xs whitespace-pre-wrap break-words text-foreground">
-                            {item.payloadPreview}
-                          </pre>
+                          <div className="flex min-w-0 flex-col gap-2 rounded-md border border-border bg-muted/40 p-2.5">
+                            <ApprovalText
+                              text={item.payloadPreview}
+                              label={item.summary}
+                              className="max-h-96"
+                            />
+                          </div>
                         </div>
 
                         {item.privateContent !== undefined ? (

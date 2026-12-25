@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { approvalPlainText } from "@t3tools/client-runtime/state/thread-requests";
 import type {
   DecisionItem,
   DecisionItemId,
@@ -18,6 +19,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { alert } from "../../ui/uikit.ts";
 
 export function NitroDecisionQueueSection(props: {
   readonly environments: ReadonlyArray<{
@@ -76,19 +78,19 @@ function NitroEnvironmentDecisionQueueList(props: {
 
   async function resolve(item: DecisionItem, resolution: DecisionResolution) {
     setBusyId(item.id);
-    try {
-      await runAtomCommand(appAtomRegistry, decisionQueueEnvironment.resolve, {
-        environmentId: props.environmentId,
-        input: {
-          decisionId: item.id,
-          resolution,
-          expectedPayloadHash: item.payloadHash,
-        },
-      });
-    } catch {
-      // Keep UI interactive if resolution fails; server state remains authoritative.
-    }
+    const result = await runAtomCommand(appAtomRegistry, decisionQueueEnvironment.resolve, {
+      environmentId: props.environmentId,
+      input: {
+        decisionId: item.id,
+        resolution,
+        expectedPayloadHash: item.payloadHash,
+      },
+    });
     setBusyId(null);
+    if (result._tag === "Failure") {
+      const error = squashAtomCommandFailure(result);
+      alert(item.summary, error instanceof Error ? error.message : String(error));
+    }
   }
 
   return (
@@ -113,8 +115,8 @@ function NitroEnvironmentDecisionQueueList(props: {
               {`${item.actorAgent} · ${item.targetLabel} · ${item.proposedAction}`}
             </Text>
             {item.payloadPreview ? (
-              <Text fontSize={12} color={theme.foreground} numberOfLines={4}>
-                {item.payloadPreview}
+              <Text fontSize={12} color={theme.foreground} numberOfLines={0}>
+                {approvalPlainText(item.payloadPreview)}
               </Text>
             ) : null}
             {item.privateContent ? (

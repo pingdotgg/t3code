@@ -195,6 +195,10 @@ export class DecisionQueueStore extends Context.Service<
       readonly expectedPayloadHash: string;
       readonly executedAt: IsoDateTime;
     }) => Effect.Effect<Option.Option<DecisionItem>, DecisionQueueStoreError>;
+    readonly setDecisionNote: (input: {
+      readonly decisionId: DecisionItemId;
+      readonly note: string;
+    }) => Effect.Effect<void, DecisionQueueStoreError>;
   }
 >()("t3/t4/policy/DecisionQueueStore") {}
 
@@ -724,6 +728,14 @@ const make = Effect.gen(function* () {
     return Option.some(yield* decodeDecision(rows[0]));
   });
 
+  const setDecisionNote: DecisionQueueStore["Service"]["setDecisionNote"] = Effect.fn(
+    "DecisionQueueStore.setDecisionNote",
+  )(function* ({ decisionId, note }) {
+    yield* sql`UPDATE t4_decision_queue SET decision_note = ${note} WHERE id = ${decisionId}`.pipe(
+      Effect.mapError(mapSqlError("note what became of a decision")),
+    );
+  });
+
   return DecisionQueueStore.of({
     upsertPolicy: upsertPolicyRow,
     findPolicyById,
@@ -735,6 +747,7 @@ const make = Effect.gen(function* () {
     listDecisions,
     resolvePendingDecision,
     claimApprovedExecution,
+    setDecisionNote,
   });
 });
 

@@ -56,6 +56,7 @@ import {
   RotateCcwIcon,
 } from "lucide-react";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
+import { T4NoticeCard } from "../t4/T4NoticeCard";
 import { Button, InlineButton } from "../ui/button";
 import { SideThreadsOpenContext, useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useAssetUrls } from "../../assets/assetUrls";
@@ -503,6 +504,16 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         providerThreadId={notice.providerThreadId}
         server={notice.mcpSignIn.server}
         noticeAt={DateTime.toEpochMillis(notice.updatedAt)}
+      />
+    );
+  }
+  if (notice?.type === "system_notice" && notice.t4Action !== undefined) {
+    return (
+      <T4NoticeCard
+        environmentId={ctx.activeThreadEnvironmentId}
+        threadId={notice.threadId}
+        message={notice.message}
+        action={notice.t4Action}
       />
     );
   }

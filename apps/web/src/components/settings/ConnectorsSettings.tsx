@@ -1,17 +1,15 @@
-import type { Connector, ConnectorAuthInput, ConnectorId } from "@t3tools/contracts/connectors";
+import type { Connector, ConnectorAuthInput } from "@t3tools/contracts/connectors";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
-import * as Cause from "effect/Cause";
 import * as Redacted from "effect/Redacted";
 import { msg, part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { ChevronDownIcon, PlusIcon, RefreshCwIcon, Trash2Icon } from "lucide-react";
-import { useRef, useState } from "react";
+import { useState } from "react";
 
 import { m } from "~/t4/messages";
 import { cn } from "~/lib/utils";
 import { ensureLocalApi } from "~/localApi";
 import { connectorEnvironment } from "~/state/connectors";
-import { useEnvironmentHttpBaseUrl } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Alert, AlertDescription } from "../ui/alert";
@@ -33,6 +31,7 @@ import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { MuseTokenSettings } from "../muse/MuseTokenSettings";
 import { WebsiteAccessSettingsSection } from "../t4/WebsiteAccessSettingsSection";
+import { ConnectorAccess } from "./ConnectorAccess";
 import { ConnectorLogo } from "./ConnectorLogo";
 import { SecretInput } from "./SecretInput";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -44,6 +43,12 @@ import {
 } from "./connectorCatalog";
 import { useSearchableSetting } from "./settingsSearch";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import {
+  connectorFailureMessage,
+  type ConnectorSignInState,
+  type OAuthSignInTarget,
+  useConnectorSignIn,
+} from "./useConnectorSignIn";
 
 export function ConnectorsSettingsPanel() {
   const gt = useGT();
@@ -80,7 +85,7 @@ function EnvironmentConnectors({ environmentId }: { readonly environmentId: Envi
   }>({ open: false, connector: null, session: 0 });
   const openDialog = (connector: Connector | null) =>
     setDialog((current) => ({ open: true, connector, session: current.session + 1 }));
-  const signIn = useBrowserSignIn(environmentId);
+  const signIn = useConnectorSignIn(environmentId);
   const savedConnectors = connectors.data?.connectors ?? [];
   const connectGoogle = () =>
     void signIn.start("google").then((failure) => {
@@ -313,6 +318,9 @@ Agents lose its tools and its saved credentials are deleted from this machine.`,
         ) : null
       }
     >
+      {props.canManage ? (
+        <ConnectorAccess environmentId={props.environmentId} connector={connector} />
+      ) : null}
       {toolsOpen && toolCount > 0 ? (
         <ul className="mt-2 mb-2 max-h-72 divide-y divide-border/50 overflow-y-auto rounded-lg border border-border/60 bg-muted/20">
           {connector.tools.map((tool) => (
@@ -420,7 +428,7 @@ function ConnectorDialog(props: {
       });
       props.onOpenChange(false);
     } else {
-      setError(failureMessage(result.cause));
+      setError(connectorFailureMessage(result.cause));
     }
   };
 
@@ -565,96 +573,9 @@ function ConnectorDialog(props: {
   );
 }
 
-/** An MCP server to sign in to on its own page. */
-interface OAuthSignInTarget {
-  readonly connectorId?: ConnectorId;
-  readonly name: string;
-  readonly url: string;
-}
-
-type SignInState =
-  | { readonly status: "idle" }
-  | { readonly status: "starting"; readonly service: string }
-  | { readonly status: "waiting"; readonly service: string; readonly authUrl: string };
-
-const failureMessage = (cause: Cause.Cause<unknown>) => {
-  const error = Cause.squash(cause);
-  return error instanceof Error ? error.message : String(error);
-};
-
-/** Opens a service's consent screen and waits for the server to finish the sign-in. */
-function useBrowserSignIn(environmentId: EnvironmentId) {
-  const httpBaseUrl = useEnvironmentHttpBaseUrl(environmentId);
-  const startGoogle = useAtomCommand(connectorEnvironment.startGoogleSignIn, {
-    reportFailure: false,
-  });
-  const startOAuth = useAtomCommand(connectorEnvironment.startOAuthSignIn, {
-    reportFailure: false,
-  });
-  const waitForSignIn = useAtomCommand(connectorEnvironment.waitForSignIn, {
-    reportFailure: false,
-  });
-  const [state, setState] = useState<SignInState>({ status: "idle" });
-  // Bumped by cancel, so a sign-in that settles afterwards leaves the page alone.
-  const attempt = useRef(0);
-
-  /** Resolves with why the sign-in could not start, or null once the service's page is open. */
-  const start = async (target: "google" | OAuthSignInTarget): Promise<string | null> => {
-    if (httpBaseUrl === null) return m(msg("T3 Code is not connected to this machine."));
-    const service = target === "google" ? "Google" : target.name;
-    const mine = ++attempt.current;
-    setState({ status: "starting", service });
-    const started =
-      target === "google"
-        ? await startGoogle({ environmentId, input: { httpBaseUrl } })
-        : await startOAuth({ environmentId, input: { ...target, httpBaseUrl } });
-    if (attempt.current !== mine) return null;
-    if (started._tag !== "Success") {
-      setState({ status: "idle" });
-      return failureMessage(started.cause);
-    }
-    setState({ status: "waiting", service, authUrl: started.value.authUrl });
-    void ensureLocalApi()
-      .shell.openExternal(started.value.authUrl)
-      .catch(() => undefined);
-    void waitForSignIn({ environmentId, input: { state: started.value.state } }).then(
-      (finished) => {
-        if (attempt.current !== mine) return;
-        setState({ status: "idle" });
-        if (finished._tag === "Success") {
-          toastManager.add({
-            type: "success",
-            title: m(msg`${{ name: finished.value.name }} connected`),
-          });
-        } else {
-          toastManager.add({
-            type: "error",
-            title: m(msg`${{ service }} not connected`),
-            description: failureMessage(finished.cause),
-          });
-        }
-      },
-    );
-    return null;
-  };
-
-  const cancel = () => {
-    attempt.current += 1;
-    setState({ status: "idle" });
-  };
-
-  return {
-    status: state.status,
-    service: state.status === "idle" ? "" : state.service,
-    authUrl: state.status === "waiting" ? state.authUrl : "",
-    start,
-    cancel,
-  };
-}
-
 function QuickConnectSection(props: {
   readonly connectors: ReadonlyArray<Connector>;
-  readonly signInStatus: SignInState["status"];
+  readonly signInStatus: ConnectorSignInState["status"];
   readonly signInService: string;
   readonly onConnectGoogle: () => void;
   readonly onConnectPreset: (preset: McpConnectorPreset, existing?: Connector) => void;

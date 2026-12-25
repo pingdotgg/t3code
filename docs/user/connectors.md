@@ -21,6 +21,9 @@ example `https://mcp.linear.app/mcp`.
 - **Saving checks it works.** T4 connects and lists the server's tools before it
   saves, so a wrong URL or key shows up right away. The key stays on the machine
   running T4 and is never shown again.
+- **Or connect from a chat.** Ask for something a service covers, such as
+  "What's on my calendar tomorrow?" If it isn't connected yet, the agent shows a
+  **Connect** button in the chat and carries on once you've signed in.
 - **Agents find tools by searching.** Agents search your connectors when they
   need a service, so adding many connectors doesn't slow down every chat. If an
   agent says it can't reach a service you've connected, ask it to search
@@ -40,10 +43,38 @@ connection marked **Not working**, choose **Reconnect**. Removing the connector
 deletes its saved access from your T4. You can also revoke it from your Google
 Account's security settings.
 
-Agents act as your connected account, including tools that change things, such
-as creating an issue. In supervised threads your provider asks before each
-call. In full-access threads it doesn't, so connect only what you trust those
-agents to use.
+## What agents may do
+
+Agents act as your connected account. They can read by themselves, and T4 asks
+you before they change anything, in every permission mode, including full access.
+With Google, drafts, new documents and events without guests don't ask, because
+only you see them. Email and invitations always do.
+
+The question appears in the chat and shows who it goes to and all it says. If you
+decline, nothing happens and the agent is told not to try another way. You can
+answer Claude and Codex from any device. For other agents, T4 keeps the request
+in the chat and does it itself once you approve in a browser or the desktop app.
+
+Under each connector in **Settings → Connectors**, choose what agents can do:
+
+- **Read, and ask before changes** is the default. For Google it's **Read and
+  draft, and ask before sending**.
+- **Only read** keeps agents from changing anything.
+- **Everything, without asking** suits services where a wrong change is easy to
+  undo.
+
+The menu beside it sets which projects can use the connector. Teammates' agents
+can read it too, so turn it off for projects you share if it holds private mail.
+What their agents want to send waits in their chat for you.
+
+Apps outside T4 that work through it, such as Claude Desktop, can read but can't
+make changes T4 would ask about, because T4 can't show you the question there.
+
+These rules stop mistakes and most tricks, such as an email that tells an agent
+to forward your mail. They aren't a wall against an agent that sets out to get
+around them: with full access it can run any command on the machine T4 runs on,
+or start a chat in another project. Teammates you made admins can answer in your
+chats too.
 
 ## Muse personal agent
 
