@@ -1,3 +1,5 @@
+import "~/index.css";
+
 import {
   EnvironmentId,
   SourceControlProviderKind,
@@ -102,27 +104,25 @@ it("keeps composition Enter in the repository path from publishing", async () =>
   expect(publish.run).toHaveBeenCalledOnce();
 });
 
+const changedFiles = (...paths: ReadonlyArray<string>): VcsStatusResult => ({
+  isRepo: true,
+  hasPrimaryRemote: false,
+  isDefaultRef: true,
+  refName: "main",
+  hasWorkingTreeChanges: true,
+  workingTree: {
+    files: paths.map((path) => ({ path, insertions: 1, deletions: 0 })),
+    insertions: paths.length,
+    deletions: 0,
+  },
+  hasUpstream: false,
+  aheadCount: 0,
+  behindCount: 0,
+  pr: null,
+});
+
 it("keeps edits to a retry selection when branch status arrives after the failure", async () => {
-  const status: VcsStatusResult = {
-    isRepo: true,
-    hasPrimaryRemote: false,
-    isDefaultRef: true,
-    refName: "main",
-    hasWorkingTreeChanges: true,
-    workingTree: {
-      files: ["include.txt", "later.txt", "also-later.txt"].map((path) => ({
-        path,
-        insertions: 1,
-        deletions: 0,
-      })),
-      insertions: 3,
-      deletions: 0,
-    },
-    hasUpstream: false,
-    aheadCount: 0,
-    behindCount: 0,
-    pr: null,
-  };
+  const status = changedFiles("include.txt", "later.txt", "also-later.txt");
   commit.status = status;
   commit.run.mockReset();
   commit.run.mockImplementation(async ({ actionId, onProgress }: RunVcsStackedActionInput) => {
@@ -171,4 +171,60 @@ it("keeps edits to a retry selection when branch status arrives after the failur
   await expect
     .element(page.getByRole("checkbox", { name: "Include also-later.txt" }))
     .not.toBeChecked();
+});
+
+it("keeps the message and left-out files of a commit that fails after you left the folder", async () => {
+  const status = changedFiles("now.txt", "later.txt");
+  commit.status = status;
+  commit.run.mockReset();
+  const commitHook = Promise.withResolvers<void>();
+  const failed = Promise.withResolvers<void>();
+  commit.run.mockImplementation(async ({ actionId, onProgress }: RunVcsStackedActionInput) => {
+    await commitHook.promise;
+    onProgress?.({
+      actionId,
+      cwd: "/failed-commit",
+      action: "commit",
+      kind: "action_failed",
+      phase: "commit",
+      message: "Rejected by hook",
+      createdBranch: "new",
+    });
+    failed.resolve();
+    return AsyncResult.failure(Cause.fail(new Error("Rejected by hook")));
+  });
+  const gitActions = (
+    <GitActionsControl
+      threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
+      target={{ key: "failed-commit", cwd: "/failed-commit", name: "Repo" }}
+      showChanges={false}
+    />
+  );
+  const openCommitDialog = async () => {
+    await page.getByRole("button", { name: "Git action options" }).click();
+    await page.getByRole("menuitem", { name: "Commit", exact: true }).click();
+  };
+  const message = page.getByPlaceholder("Leave empty to auto-generate");
+
+  await using screen = await render(gitActions);
+  await openCommitDialog();
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.getByRole("checkbox", { name: "Include later.txt" }).click();
+  await message.fill("Explain the change");
+  await page.getByRole("button", { name: "Commit on new branch", exact: true }).click();
+  await expect.element(message).not.toBeInTheDocument();
+  await screen.unmount();
+  commitHook.resolve();
+  await failed.promise;
+
+  commit.status = { ...status, refName: "new", isDefaultRef: false };
+  await using _returned = await render(gitActions);
+  await openCommitDialog();
+  await expect.element(message).toHaveValue("Explain the change");
+  await expect.element(page.getByText("Excluded", { exact: true })).toBeInTheDocument();
+
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect.element(message).not.toBeInTheDocument();
+  await openCommitDialog();
+  await expect.element(message).toHaveValue("");
 });
