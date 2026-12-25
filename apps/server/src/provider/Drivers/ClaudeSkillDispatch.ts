@@ -1,5 +1,6 @@
 import type { ServerProviderSkill } from "@t3tools/contracts/server";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
+import { SLASH_COMMAND_PATTERN } from "@t3tools/shared/model";
 
 /**
  * Claude expands one skill per message only when `/name` starts the text block.
@@ -18,6 +19,29 @@ export interface ClaudeSkillDispatch {
   readonly leadingText: string | undefined;
   /** `/name` plus the trailing text, ready to be the message's last text block. */
   readonly commandText: string;
+}
+
+/**
+ * Mentions as inline `/name`, for Claude's Skill tool to load during the running turn. `undefined`
+ * when the message needs its own turn: the tool refuses user-only skills, which only native
+ * expansion runs, and Claude Code holds slash commands until the turn ends.
+ */
+export function claudeSkillSteerText(
+  text: string,
+  skills: ReadonlyMap<string, ClaudeSkillTarget>,
+): string | undefined {
+  let mentionsSkill = false;
+  let mentionsUserOnlySkill = false;
+  const steerText = text.replace(SKILL_MENTION_PATTERN, (match, lead: string, name: string) => {
+    const skill = skills.get(name);
+    if (!skill) return match;
+    mentionsSkill = true;
+    mentionsUserOnlySkill ||= skill.userInvocationOnly === true;
+    return `${lead}/${name}`;
+  });
+  return mentionsUserOnlySkill || (mentionsSkill && SLASH_COMMAND_PATTERN.test(text.trimStart()))
+    ? undefined
+    : steerText;
 }
 
 export function planClaudeSkillDispatch(
