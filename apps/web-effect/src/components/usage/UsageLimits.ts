@@ -140,8 +140,8 @@ const AccountName = (h: H, m: M, account: LimitAccount, className: string) =>
       : h.span.class(className).children(providerLabel(account.driver));
 
 /**
- * The pace mark: a notch at the bar's top and bottom edges, clear of the label in the middle,
- * clamped so it stays inside at 0% and 100%.
+ * The pace mark: a notch at the bar's top and bottom edges, or a full-height line on a wide
+ * single-account bar, clamped so it stays inside at 0% and 100%.
  */
 const paceMark = (timeLeft: number | null) =>
   timeLeft === null ? null : { tick: `left:clamp(3px, ${timeLeft}%, calc(100% - 3px))` };
@@ -317,7 +317,9 @@ const PoolSegment = (h: H, context: LimitsContext, segment: Segment) => {
   const remaining = remainingPercent(window);
   const displayed = usageLimitDisplayPercent(remaining, showUsed);
   const timeLeft = paceRemainingPercent(window, now);
-  const mark = paceMark(timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed));
+  const pacePercent = timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed);
+  const mark = paceMark(pacePercent);
+  const fullHeightMarker = !segment.showAccountName && pacePercent !== null;
   const resetsIn = formatResetsIn(window, now, m);
   const refillIn = formatResetsIn(window, now, m, "refill");
   const credits = account.limits.resetCredits?.availableCount ?? 0;
@@ -382,19 +384,30 @@ const PoolSegment = (h: H, context: LimitsContext, segment: Segment) => {
                       .attr("style", `width:${hatchWidth}%;${hatchPattern}`)
                       .class("absolute inset-y-0 right-0 opacity-20")
                   : null,
-                ...(mark === null
-                  ? []
-                  : (["top", "bottom"] as const).map((edge) =>
-                      h.span
-                        .key(edge)
-                        .attr("style", mark.tick)
-                        .class(
-                          edge === "top"
-                            ? "absolute top-0 flex h-1 w-1.5 -translate-x-1/2 justify-center rounded-b-xs bg-background pb-px @2xl/pool:h-1.5 @2xl/pool:py-px"
-                            : "absolute bottom-0 flex h-1 w-1.5 -translate-x-1/2 justify-center rounded-t-xs bg-background pt-px @2xl/pool:h-1.5 @2xl/pool:py-px",
-                        )
-                        .children(h.span.class("h-full w-0.5 rounded-full bg-foreground")),
-                    )),
+                mark === null
+                  ? null
+                  : h.span
+                      .attr("style", mark.tick)
+                      .class(
+                        "absolute inset-y-0 flex w-1.5 -translate-x-1/2 flex-col justify-between",
+                      )
+                      .children(
+                        // Keep the middle clear when the bar carries an account name or a number.
+                        h.span
+                          .class(
+                            fullHeightMarker
+                              ? "flex h-1 justify-center rounded-b-xs bg-background pb-px @2xl/pool:h-full @2xl/pool:rounded-none @2xl/pool:py-0.5"
+                              : "flex h-1 justify-center rounded-b-xs bg-background pb-px @2xl/pool:h-1.5 @2xl/pool:py-px",
+                          )
+                          .children(h.span.class("w-0.5 rounded-full bg-foreground")),
+                        h.span
+                          .class(
+                            fullHeightMarker
+                              ? "flex h-1 justify-center rounded-t-xs bg-background pt-px @2xl/pool:hidden"
+                              : "flex h-1 justify-center rounded-t-xs bg-background pt-px @2xl/pool:h-1.5 @2xl/pool:py-px",
+                          )
+                          .children(h.span.class("w-0.5 rounded-full bg-foreground")),
+                      ),
               ),
             h.span
               .attr("aria-hidden", "true")
@@ -419,7 +432,11 @@ const PoolSegment = (h: H, context: LimitsContext, segment: Segment) => {
                 resetsIn || credits
                   ? h.span
                       .class(
-                        "ms-auto flex min-w-0 items-center gap-1.5 overflow-hidden rounded-sm bg-background/85 px-1.5 py-0.5 text-2xs whitespace-nowrap text-foreground tabular-nums",
+                        "flex min-w-0 items-center gap-1.5 overflow-hidden rounded-sm bg-background/85 px-1.5 py-0.5 text-2xs whitespace-nowrap text-foreground tabular-nums",
+                        // The marker uses physical left even in RTL. Keep the badge in the opposite half.
+                        fullHeightMarker
+                          ? `max-w-[calc(50%-0.5rem)] ${pacePercent > 50 ? "mr-auto" : "ml-auto"}`
+                          : "ms-auto",
                       )
                       .children(
                         refillIn ?? "",
