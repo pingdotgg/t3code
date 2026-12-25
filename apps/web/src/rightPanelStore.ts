@@ -11,6 +11,7 @@ import { persist } from "zustand/middleware";
 import { useClosedViewStore } from "./closedViewStore";
 import { m } from "./i18n/messages";
 import { createTabMergedStorage } from "./lib/storage";
+import { selectIsPoppedOutForRef, usePopoutStore } from "./popout/popoutStore";
 import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
 import {
   decodeLinkedThreadSurface,
@@ -1622,6 +1623,14 @@ export function selectThreadRightPanelState(
 ): ThreadRightPanelState {
   if (!ref) return EMPTY_THREAD_STATE;
   return byThreadKey[scopedThreadKey(ref)] ?? EMPTY_THREAD_STATE;
+}
+
+/** Whether the panel shows in this window; a popped-out one stays open in the store. */
+export function isRightPanelOpen(ref: ScopedThreadRef | null): boolean {
+  return (
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).isOpen &&
+    !selectIsPoppedOutForRef(usePopoutStore.getState(), "right-panel", ref)
+  );
 }
 
 export function selectThreadPanelVisibility(

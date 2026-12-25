@@ -18,10 +18,18 @@ const mocks = vi.hoisted(() => ({
   consumeStartupState: vi.fn<DesktopPopoutWindowsBridge["consumeStartupState"]>(),
   setBrowserStream: vi.fn<DesktopPopoutWindowsBridge["setBrowserStream"]>(),
   sendBrowserInput: vi.fn<DesktopPopoutWindowsBridge["sendBrowserInput"]>(),
+  closeDevTools: vi.fn(async () => undefined),
   frameListeners: new Set<(frame: DesktopPopoutBrowserFrameEvent) => void>(),
 }));
 
 vi.mock(import("~/env"), () => ({ isElectron: true }));
+vi.mock(import("~/components/preview/previewBridge"), async (original) => ({
+  ...(await original()),
+  previewBridge: {
+    openDevTools: async () => undefined,
+    closeDevTools: mocks.closeDevTools,
+  } as never,
+}));
 vi.mock("./SharedListRightPanelPopout", () => ({
   SharedListRightPanelPopout: () => {
     throw new Error("Panel render failed");
@@ -29,6 +37,7 @@ vi.mock("./SharedListRightPanelPopout", () => ({
 }));
 
 import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
+import { toggleDesktopTabDevTools } from "~/browser/desktopTabLifetime";
 import { useBrowserSurfaceStore } from "~/browser/browserSurfaceStore";
 import { terminalThemeFromApp } from "~/components/ThreadTerminalDrawer";
 import { Button } from "~/components/ui/button";
@@ -38,6 +47,7 @@ import { useComposerDraftStore } from "~/composerDraftStore";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { getThemeSnapshot, setAppearanceMode } from "~/hooks/useTheme";
 import {
+  isRightPanelOpen,
   PULL_REQUESTS_PANEL_REF,
   selectThreadRightPanelState,
   useRightPanelStore,
@@ -184,6 +194,8 @@ describe("Desktop pop-out child windows", () => {
       expect(openPopoutWindow("right-panel", THREAD_A)).toBe(true);
     });
     expect(openSpy).toHaveBeenCalledOnce();
+    // The main window's shortcuts see no open panel while it shows elsewhere.
+    expect(isRightPanelOpen(THREAD_A)).toBe(false);
 
     await vi.waitFor(() => {
       expect(rightHost.childDoc.querySelector('[data-popout-window="right-panel"]')).not.toBeNull();
@@ -229,9 +241,7 @@ describe("Desktop pop-out child windows", () => {
       await Promise.resolve();
     });
     expect(appAtomRegistry.get(popoutChildWindowsAtom)["right-panel"]).toBeNull();
-    expect(
-      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, THREAD_A).isOpen,
-    ).toBe(true);
+    expect(isRightPanelOpen(THREAD_A)).toBe(true);
 
     // Reopen and close via native OS × (pagehide): collapses inline open flag while retaining tabs.
     using secondHost = createChildWindowHost("right-panel-root");
@@ -244,7 +254,9 @@ describe("Desktop pop-out child windows", () => {
         secondHost.childDoc.querySelector('[data-popout-window="right-panel"]'),
       ).not.toBeNull();
     });
+    await toggleDesktopTabDevTools(THREAD_A, "tab-with-devtools");
     await act(async () => secondHost.childWin.close());
+    await vi.waitFor(() => expect(mocks.closeDevTools).toHaveBeenCalledWith("tab-with-devtools"));
     const afterClose = selectThreadRightPanelState(
       useRightPanelStore.getState().byThreadKey,
       THREAD_A,

@@ -1,4 +1,5 @@
-import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { AnyRouter } from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -10,7 +11,9 @@ import * as settings from "../hooks/useSettings";
 import * as storage from "../hooks/useLocalStorage";
 import * as threadActions from "../lib/chatThreadActions";
 import * as previewFocus from "../lib/previewFocus";
+import { PULL_REQUESTS_PANEL_REF, useRightPanelStore } from "../rightPanelStore";
 import * as entities from "../state/entities";
+import * as pagePanel from "../state/pagePanel";
 import * as projectsState from "../state/projects";
 import * as session from "../state/session";
 import { useUiStateStore } from "../uiStateStore";
@@ -133,6 +136,38 @@ describe("new thread commands", () => {
 });
 
 describe("preview commands", () => {
+  it("reads the active thread's or page's right panel visibility at shortcut time", () => {
+    const threadRef = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("panel-thread"));
+    const state: { matches: unknown[]; location: { pathname: string } } = {
+      matches: [{ params: threadRef }],
+      location: { pathname: "/local/panel-thread" },
+    };
+    const router = { state } as unknown as AnyRouter;
+    using _page = vi
+      .spyOn(pagePanel, "readPagePanelRef")
+      .mockImplementation((path) => (path === "/pull-requests" ? PULL_REQUESTS_PANEL_REF : null));
+    using register = vi.spyOn(dispatcher, "registerCommands").mockReturnValue(() => {});
+    using stack = new DisposableStack();
+    const panels = useRightPanelStore.getState();
+    stack.defer(() => useRightPanelStore.setState(panels, true));
+    stack.defer(installChatRouteCommands(router));
+    const readContext = register.mock.calls[0]![1]!.context!;
+
+    panels.toggle(threadRef, "diff");
+    expect(readContext()).toMatchObject({ rightPanelOpen: true, previewOpen: false });
+
+    panels.close(threadRef);
+    expect(readContext()).toMatchObject({ rightPanelOpen: false, previewOpen: false });
+
+    state.matches = [{ params: {} }];
+    state.location = { pathname: "/pull-requests" };
+    expect(readContext()).toMatchObject({ rightPanelOpen: false });
+    panels.toggle(PULL_REQUESTS_PANEL_REF, "diff");
+    expect(readContext()).toMatchObject({ rightPanelOpen: true });
+    state.location = { pathname: "/workflows" };
+    expect(readContext()).toMatchObject({ rightPanelOpen: false });
+  });
+
   it.each([
     { command: "preview.find", action: "find" },
     { command: "preview.refresh", action: "refresh" },
