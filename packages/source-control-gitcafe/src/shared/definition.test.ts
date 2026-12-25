@@ -1,4 +1,7 @@
-import { recognizeRemoteWith } from "@t3tools/source-control-core/shared/definition";
+import {
+  recognizeRemoteWith,
+  type SourceControlDefinition,
+} from "@t3tools/source-control-core/shared/definition";
 import { describe, expect, it } from "vite-plus/test";
 
 import { canonicalizePullRequestUrl, definition, parsePullRequestUrl } from "./definition.ts";
@@ -77,5 +80,14 @@ describe("GitCafe issue URLs", () => {
     ]) {
       expect(definition.parseIssueUrl(new URL(url)), url).toBeNull();
     }
+  });
+});
+
+describe("GitCafe media URLs", () => {
+  // regression: private repositories' attachments were requested without the viewer's token
+  it("claims attachments, which a private repository serves only with a token", () => {
+    const url = "https://git.cafe/api/attachments/attach_00000000000000000000000000";
+    const { mediaUrl }: SourceControlDefinition = definition;
+    expect(mediaUrl?.(new URL(url))).toMatchObject({ fetchUrl: url });
   });
 });
