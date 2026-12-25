@@ -3528,7 +3528,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const continuationClosed = yield* Ref.make(false);
         // Quarantine stopped-run events so they cannot wake or attach to later runs.
         const stoppedRunQuarantine = yield* Ref.make(false);
-        // Foreground tools terminated by a non-stop interrupt; their late cancel/end updates are not wakes.
+        // Tools a steering restart already settled; their late end is not new work to wake for.
         const interruptedToolCallIds = yield* Ref.make<{
           readonly sessionId: string;
           readonly ids: ReadonlySet<string>;
@@ -7520,21 +7520,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           ) {
             return false;
           }
-          if (update.sessionUpdate === "tool_call") {
-            const startsFreshTool = parseSessionUpdateEvent(notification).events.some((event) => {
-              if (event._tag !== "ToolCallUpdated") return false;
-              const toolCall = flavor.normalizeToolCall?.(event.toolCall) ?? event.toolCall;
-              return toolCall.status !== "completed" && toolCall.status !== "failed";
-            });
-            if (startsFreshTool) {
-              yield* Ref.update(interruptedToolCallIds, (current) => {
-                if (current === null || !current.ids.has(update.toolCallId)) return current;
-                const next = new Set(current.ids);
-                next.delete(update.toolCallId);
-                return next.size === 0 ? null : { sessionId: current.sessionId, ids: next };
-              });
-              return false;
-            }
+          // An unfinished tool_call reuses the id for a new tool, whose completion may wake.
+          if (
+            update.sessionUpdate === "tool_call" &&
+            !acpPostSettleContinuationOfferEvidence(notification, flavor)
+          ) {
+            const ids = new Set(tracked.ids);
+            ids.delete(update.toolCallId);
+            yield* Ref.set(interruptedToolCallIds, { ...tracked, ids });
+            return false;
           }
           return true;
         });
@@ -10489,17 +10483,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             if (options.keepUnawaitedTools && context.unawaitedToolCallIds.has(tool.toolCallId)) {
               continue;
             }
-            const isSubagent = extractSubagentUpdate(tool) !== undefined;
             const status = toolStatus(tool.status);
             if (status === "pending" || status === "running" || status === "waiting") {
               yield* emitTool(context, tool, "interrupted");
-              if (!isSubagent) interruptedForegroundIds.add(tool.toolCallId);
-            } else if (!isSubagent && context.stoppedToolCallIds.has(tool.toolCallId)) {
-              interruptedForegroundIds.add(tool.toolCallId);
+              if (extractSubagentUpdate(tool) === undefined) {
+                interruptedForegroundIds.add(tool.toolCallId);
+              }
             }
           }
-          if (!options.terminalizeSubagents) return interruptedForegroundIds;
-          yield* terminalizeOpenSubagents(context, "interrupted");
+          if (options.terminalizeSubagents) yield* terminalizeOpenSubagents(context, "interrupted");
           return interruptedForegroundIds;
         });
 
@@ -10681,28 +10673,24 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               subagent.wakeTranscript = undefined;
             }
             yield* terminalizeOpenForegroundTools(context);
-            yield* Ref.set(interruptedToolCallIds, null);
           } else if (settledStatus === "interrupted" || settledStatus === "cancelled") {
             // Nothing owns a cancelled turn's open tools afterwards, not even the agent's exit.
             const interruptedIds = yield* terminalizeOpenRunOwnedItems(context, {
               terminalizeSubagents: directStopQuarantine,
               keepUnawaitedTools: keepsHeldWork,
             });
-            const trackInterruptedTools =
+            if (
               context.interrupted &&
               !directStopQuarantine &&
               options?.keepsBackgroundWork !== true &&
               postSettleContinuationEnabled &&
-              !followsAgentWorkState &&
-              interruptedIds.size > 0;
-            yield* Ref.set(
-              interruptedToolCallIds,
-              trackInterruptedTools
-                ? { sessionId: context.nativeThreadId, ids: interruptedIds }
-                : null,
-            );
-          } else {
-            yield* Ref.set(interruptedToolCallIds, null);
+              !followsAgentWorkState
+            ) {
+              yield* Ref.set(interruptedToolCallIds, {
+                sessionId: context.nativeThreadId,
+                ids: interruptedIds,
+              });
+            }
           }
           if (directStopQuarantine) {
             yield* Effect.forEach(context.subagents.values(), stopSubagentTranscriptFollower, {
