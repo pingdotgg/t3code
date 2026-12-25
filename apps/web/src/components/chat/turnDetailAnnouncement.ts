@@ -1,5 +1,6 @@
 import { graphemePrefixByCodePoints } from "@t3tools/shared/graphemes";
-import type { RunId, ScreenReaderAnnouncements } from "@t3tools/contracts";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
+import type { ScreenReaderAnnouncements } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
 import { workEntryFileAction } from "@t3tools/client-runtime/work-log/presentation";
 import { searchToolLabelParts } from "@t3tools/shared/toolActivity";

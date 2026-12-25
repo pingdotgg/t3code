@@ -102,6 +102,24 @@ describe("VS Code theme import", () => {
     expect(
       contrastRatio(colors.messageActionForeground, colors.messageAction),
     ).toBeGreaterThanOrEqual(4.5);
+    expect(asHex(colors.messageActionHover)).not.toBe(asHex(colors.messageAction));
+    expect(
+      contrastRatio(colors.messageActionForeground, colors.messageActionHover),
+    ).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("replaces a button hover color the button label is unreadable on", () => {
+    const { colors } = parseVsCodeThemeFile({
+      name: "Light",
+      type: "light",
+      colors: {
+        "editor.background": "#ffffff",
+        "button.background": "#007acc",
+        "button.foreground": "#ffffff",
+        "button.hoverBackground": "#b8b5df",
+      },
+    });
+    expect(asHex(colors.messageActionHover)).toBe("#006bb4");
   });
 
   it("falls back to the editor background when the type is missing or odd", () => {
@@ -130,6 +148,8 @@ describe("VS Code theme import", () => {
         { scope: "markup.heading", settings: { fontStyle: "bold" } },
         { scope: "variable", settings: { fontStyle: "italic bold" } },
         { scope: "variable.parameter", settings: { fontStyle: "" } },
+        { scope: "markup.inserted.diff", settings: { foreground: "#a6e3a1" } },
+        { scope: "markup.deleted", settings: { foreground: "#f38ba8" } },
       ],
     });
     expect(theme.syntax?.dark).toMatchObject({
@@ -137,6 +157,8 @@ describe("VS Code theme import", () => {
       operator: { color: "#ff00ff" },
       string: { color: "#00ff00" },
       comment: { color: "#888c10", font_style: "italic", font_weight: 700 },
+      "diff.plus": { color: "#a6e3a1" },
+      "diff.minus": { color: "#f38ba8" },
       foreground: { color: "#aabbcc" },
     });
     expect(theme.syntax?.dark?.title).toEqual({ font_weight: 700 });

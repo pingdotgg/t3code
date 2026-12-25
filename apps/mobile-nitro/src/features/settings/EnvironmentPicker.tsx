@@ -8,20 +8,18 @@ import {
   isSettingsConfigPending,
   isSettingsScopeConfigPending,
 } from "@t3tools/client-runtime/state/shared-settings";
-import { hasToolsSettings } from "@t3tools/client-runtime/tools-settings";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
-import { msg } from "gt-i18n";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
+import { msg, part, plural } from "gt-i18n";
 import { useMemo } from "react";
 
 import { useLocale, useMessages } from "../../i18n/messages.ts";
+import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
-import { GroupedSection } from "../../ui/Grouped.tsx";
-import type { NavigationFilter } from "../../ui/NavigationBar.tsx";
-import { ChoiceRow } from "./controls.tsx";
+import { NavigationBar, type NavigationFilter } from "../../ui/NavigationBar.tsx";
 import { toggleSettingsEnvironment } from "./scopedServerSettings.ts";
 
 export interface SettingsTarget {
@@ -64,17 +62,16 @@ const selectedSettingsProjectKeyAtom = Atom.make<string | null>(null).pipe(
   Atom.withLabel("nitro:settings-project-key"),
 );
 
-const chosenEnvironmentAtom = Atom.make<EnvironmentId | null>(null).pipe(
-  Atom.keepAlive,
-  Atom.withLabel("nitro:settings-environment"),
-);
-
 export function selectSettingsProject(projectKey: string | null): void {
   appAtomRegistry.set(selectedSettingsProjectKeyAtom, projectKey);
 }
 
 export function selectAllSettingsEnvironments(): void {
   appAtomRegistry.set(selectedEnvironmentIdsAtom, null);
+}
+
+export function selectOnlySettingsEnvironment(environmentId: EnvironmentId): void {
+  appAtomRegistry.set(selectedEnvironmentIdsAtom, new Set([environmentId]));
 }
 
 export function toggleSettingsScopeEnvironment(
@@ -90,7 +87,6 @@ export function toggleSettingsScopeEnvironment(
     Array.from(presentations.values(), (presentation) => presentation.entry.target),
   );
   appAtomRegistry.set(selectedEnvironmentIdsAtom, next);
-  appAtomRegistry.set(chosenEnvironmentAtom, environmentId);
 }
 
 /** Multi-environment + project-group scope filter for Settings and Server Settings, matching RN. */
@@ -163,35 +159,29 @@ export function useSettingsScopeFilter() {
   };
 }
 
-/** The environment single-target pages edit: the one picked last, else the first connected. */
-export function useSettingsTarget(): {
-  readonly targets: ReadonlyArray<SettingsTarget>;
-  readonly target: SettingsTarget | null;
-} {
-  const targets = useAtomValue(settingsTargetsAtom);
-  const chosen = useAtomValue(chosenEnvironmentAtom);
-  const target = targets.find((entry) => entry.environmentId === chosen) ?? targets[0] ?? null;
-  return { targets, target };
-}
-
 /**
  * The Settings header filter menu: chooses which connected environments and optional project scope
- * server-backed pages edit.
+ * server-backed pages edit. A page without project settings passes `projects: false`, which leaves
+ * a picked project alone and doesn't show it.
  */
-export function useSettingsEnvironmentMenu(): {
+export function useSettingsEnvironmentMenu({
+  projects = true,
+}: { readonly projects?: boolean } = {}): {
   readonly filters: {
     readonly items: ReadonlyArray<NavigationFilter>;
     readonly onSelect: (id: string) => void;
   } | null;
+  /** What the filter is narrowed to, for the header's second line; null for everything. */
+  readonly scope: string | null;
   readonly noServerTargets: boolean;
   readonly hasAgentFeedback: boolean;
-  readonly hasToolsSettings: boolean;
 } {
   const m = useMessages();
   const {
     availableTargets,
     selectedIds,
     selectedTargets,
+    projectGroups,
     selectableProjectGroups,
     selectedProjectKey,
     selectAll,
@@ -199,6 +189,7 @@ export function useSettingsEnvironmentMenu(): {
     selectProject,
   } = useSettingsScopeFilter();
 
+  const symbolOf = useEnvironmentSymbol();
   const envGroup = m(msg({ context: "filter menu heading" })`Environment`);
   const projectGroup = m(msg({ context: "filter menu heading" })`Project`);
   const items: NavigationFilter[] = [];
@@ -218,13 +209,14 @@ export function useSettingsEnvironmentMenu(): {
       items.push({
         id: `env:${entry.environmentId}`,
         title: entry.label,
+        systemImage: symbolOf(entry.environmentId),
         group: envGroup,
         on: selectedIds === null || selectedIds.has(entry.environmentId),
       });
     }
   }
 
-  if (selectableProjectGroups.length > 0) {
+  if (projects && selectableProjectGroups.length > 0) {
     items.push({
       id: "project:all",
       title: m(msg("All projects")),
@@ -241,12 +233,33 @@ export function useSettingsEnvironmentMenu(): {
     }
   }
 
+  const project = projects
+    ? projectGroups.find((group) => group.key === selectedProjectKey)
+    : undefined;
+  // With every connected environment picked, one that is offline still isn't "all".
+  const narrowed = selectedIds !== null && selectedTargets.length < availableTargets.length;
+  const scope = [
+    ...(!narrowed
+      ? []
+      : selectedTargets.length === 1
+        ? [selectedTargets[0]!.label]
+        : [
+            m(
+              msg`${plural(
+                { count: selectedTargets.length },
+                {
+                  one: part`${{ count: selectedTargets.length }} environment`,
+                  other: part`${{ count: selectedTargets.length }} environments`,
+                },
+              )}`,
+            ),
+          ]),
+    ...(project === undefined ? [] : [project.label]),
+  ].join(" · ");
+
   return {
+    scope: scope === "" ? null : scope,
     noServerTargets: selectedTargets.length === 0,
-    // As on web, Tools shows once an environment has MCP servers or the Labs gateway on.
-    hasToolsSettings: selectedTargets.some((target) =>
-      hasToolsSettings(target.serverConfig.settings),
-    ),
     hasAgentFeedback:
       selectedProjectKey === null &&
       selectedTargets.some((target) => target.serverConfig.environment.capabilities.agentFeedback),
@@ -278,23 +291,14 @@ export function useSettingsEnvironmentMenu(): {
   };
 }
 
-/** Lists the connected environments when there is more than one to pick from. */
-export function EnvironmentPicker(props: {
-  readonly targets: ReadonlyArray<SettingsTarget>;
-  readonly selected: SettingsTarget | null;
-}) {
-  const m = useMessages();
-  if (props.targets.length < 2) return null;
+/** The header of a settings page the filter narrows: its button, and what it is narrowed to. */
+export function SettingsFilterBar(props: { readonly title: string; readonly projects?: boolean }) {
+  const { filters, scope } = useSettingsEnvironmentMenu(props);
   return (
-    <GroupedSection title={m(msg("Environment"))}>
-      {props.targets.map((target) => (
-        <ChoiceRow
-          key={target.environmentId}
-          title={target.label}
-          selected={target.environmentId === props.selected?.environmentId}
-          onPress={() => appAtomRegistry.set(chosenEnvironmentAtom, target.environmentId)}
-        />
-      ))}
-    </GroupedSection>
+    <NavigationBar
+      itemStyle="standard"
+      title={{ text: props.title, ...(scope === null ? {} : { subtitle: scope }) }}
+      {...(filters === null ? {} : { filters })}
+    />
   );
 }
