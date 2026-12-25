@@ -253,6 +253,40 @@ it.effect("re-probes an npm bin symlink after a restart only when its payload ch
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
+it.effect("does not re-probe an npm Codex whose files a restore gave new inodes", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-install-test-" });
+    const packageDirectory = `${baseDir}/npm/lib/node_modules/@openai/codex`;
+    const payload = `${packageDirectory}/bin/codex.js`;
+    yield* fs.makeDirectory(`${packageDirectory}/bin`, { recursive: true });
+    yield* fs.writeFileString(
+      `${packageDirectory}/package.json`,
+      '{"name":"@openai/codex","version":"0.156.1"}',
+    );
+    yield* fs.writeFileString(
+      payload,
+      `#!/bin/sh\nprintf '%s\\n' "$*" >> '${baseDir}/local-probes.txt'\ncase "$1" in --version) printf 'codex-cli 0.156.1\\n';; esac\n`,
+      { mode: 0o755 },
+    );
+    yield* fs.makeDirectory(`${baseDir}/local`);
+    yield* fs.symlink(payload, `${baseDir}/local/codex`);
+    const first = yield* makeHarness({ baseDir, local: { version: "0.156.1" } });
+    expect((yield* first.installation.resolve()).source).toBe("local");
+    const before = yield* fs.stat(payload);
+
+    const modified = Option.getOrThrow(before.mtime);
+    yield* fs.copyFile(payload, `${payload}.restored`);
+    yield* fs.utimes(`${payload}.restored`, modified, modified);
+    yield* fs.rename(`${payload}.restored`, payload);
+    expect((yield* fs.stat(payload)).ino).not.toEqual(before.ino);
+
+    const restored = yield* makeHarness({ baseDir, local: { version: "0.156.1" } });
+    expect((yield* restored.installation.resolve()).version).toBe("0.156.1");
+    expect((yield* fs.readFileString(first.probeLog)).trim().split("\n")).toHaveLength(2);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
 it.effect("rechecks compatibility after the local executable is replaced", () =>
   Effect.gen(function* () {
     const h = yield* makeHarness({ local: { version: "0.156.1" } });

@@ -508,7 +508,13 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
         kind === "launcher" ? yield* npmCodexVersion(executablePath, realExecutablePath) : null;
       const persists = kind === "native" || npmVersion !== null;
       const info = yield* fs.stat(executablePath);
-      const fingerprint = localBinaryFingerprint({ realExecutablePath, info, extra: npmVersion });
+      // The package version tells one npm Codex from another. Its inode would only make a disk
+      // restored from a snapshot, where every inode is new, start Codex again before the server is up.
+      const fingerprint = localBinaryFingerprint({
+        realExecutablePath,
+        info: npmVersion === null ? info : { ...info, ino: Option.none() },
+        extra: npmVersion,
+      });
       const version = yield* localProbeCache.probe({
         executablePath,
         fingerprint,
