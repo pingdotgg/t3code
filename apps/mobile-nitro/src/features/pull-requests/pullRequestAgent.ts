@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { canResolvePullRequestConflicts } from "@t3tools/client-runtime/pull-request-actions";
 import {
   appendPullRequestAgentPrompt,
   pullRequestAgentThread,
@@ -72,7 +73,7 @@ export function pullRequestAgentActions(
       task: "conflicts",
       title: resolve(msg("Resolve conflicts")),
       icon: "arrow.triangle.branch",
-      disabled: pr.state !== "open" || pr.mergeability !== "conflicting",
+      disabled: !canResolvePullRequestConflicts(pr),
     },
     {
       task: "watch",
