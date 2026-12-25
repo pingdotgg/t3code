@@ -135,6 +135,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg("Speech API key"),
   ],
   SettingsTools: [
+    msg("Found in your agents"),
     "mcp",
     msg({ context: "settings search keyword" })`MCP servers`,
     msg({ context: "settings search keyword" })`sign in`,
