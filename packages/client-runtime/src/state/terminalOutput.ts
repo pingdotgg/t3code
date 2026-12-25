@@ -286,11 +286,8 @@ function appendRetainedOutput(
       textStartOffset: current.textStartOffset,
     };
   }
-  const appended = splitOutputChunks(
-    data,
-    current.nextOffset,
-    Math.min(DEFAULT_TERMINAL_CHUNK_BYTES, Math.max(1, maxBufferBytes)),
-  );
+  const maxChunkBytes = Math.min(DEFAULT_TERMINAL_CHUNK_BYTES, Math.max(1, maxBufferBytes));
+  const appended = splitOutputChunks(data, current.nextOffset, maxChunkBytes);
 
   const currentLen = current.chunks.length;
   const appendedLen = appended.chunks.length;
@@ -334,13 +331,47 @@ function appendRetainedOutput(
     if (replacedFirst !== undefined) retainedChunks[0] = replacedFirst;
   } else {
     const fromCurrent = currentLen - firstRetainedIndex;
-    retainedChunks = new Array<TerminalOutputChunk>(fromCurrent + appendedLen);
-    for (let i = 0; i < fromCurrent; i += 1) {
-      retainedChunks[i] = current.chunks[firstRetainedIndex + i]!;
-    }
-    if (replacedFirst !== undefined) retainedChunks[0] = replacedFirst;
-    for (let i = 0; i < appendedLen; i += 1) {
-      retainedChunks[fromCurrent + i] = appended.chunks[i]!;
+    const lastCurrent =
+      fromCurrent === 1 && replacedFirst !== undefined
+        ? replacedFirst
+        : current.chunks[currentLen - 1]!;
+    const firstAppended = appendedLen > 0 ? appended.chunks[0] : undefined;
+    // Avoid joining a split UTF-16 surrogate pair whose combined UTF-8 length would be 4 bytes instead of 3 + 3.
+    const lastTailChar = lastCurrent.data.charCodeAt(lastCurrent.data.length - 1);
+    const firstNextChar = firstAppended !== undefined ? firstAppended.data.charCodeAt(0) : 0;
+    const joinsSplitSurrogatePair =
+      lastTailChar >= 0xd800 &&
+      lastTailChar <= 0xdbff &&
+      firstNextChar >= 0xdc00 &&
+      firstNextChar <= 0xdfff;
+    const canCoalesceTail =
+      firstAppended !== undefined &&
+      !joinsSplitSurrogatePair &&
+      lastCurrent.startOffset + lastCurrent.data.length === firstAppended.startOffset &&
+      lastCurrent.byteLength + firstAppended.byteLength <= maxChunkBytes;
+    if (canCoalesceTail) {
+      retainedChunks = new Array<TerminalOutputChunk>(fromCurrent + appendedLen - 1);
+      for (let i = 0; i < fromCurrent - 1; i += 1) {
+        retainedChunks[i] = current.chunks[firstRetainedIndex + i]!;
+      }
+      if (replacedFirst !== undefined && fromCurrent > 1) retainedChunks[0] = replacedFirst;
+      retainedChunks[fromCurrent - 1] = {
+        startOffset: lastCurrent.startOffset,
+        data: `${lastCurrent.data}${firstAppended.data}`,
+        byteLength: lastCurrent.byteLength + firstAppended.byteLength,
+      };
+      for (let i = 1; i < appendedLen; i += 1) {
+        retainedChunks[fromCurrent - 1 + i] = appended.chunks[i]!;
+      }
+    } else {
+      retainedChunks = new Array<TerminalOutputChunk>(fromCurrent + appendedLen);
+      for (let i = 0; i < fromCurrent; i += 1) {
+        retainedChunks[i] = current.chunks[firstRetainedIndex + i]!;
+      }
+      if (replacedFirst !== undefined) retainedChunks[0] = replacedFirst;
+      for (let i = 0; i < appendedLen; i += 1) {
+        retainedChunks[fromCurrent + i] = appended.chunks[i]!;
+      }
     }
   }
   if (retainedChunks.length > MAX_TERMINAL_OUTPUT_CHUNKS) {
@@ -439,10 +470,11 @@ export function readTerminalOutputUpdate(
     offset: output.nextOffset,
   };
   const firstChunk = output.chunks[0];
+  const firstStartOffset = firstChunk?.startOffset ?? output.nextOffset;
   if (
     cursor.generation !== output.generation ||
     cursor.resetVersion !== output.resetVersion ||
-    cursor.offset < (firstChunk?.startOffset ?? output.nextOffset)
+    cursor.offset < firstStartOffset
   ) {
     const text = output.chunks.map((chunk) => chunk.data).join("");
     const start = terminalSequenceEnd(output.sequenceState, text);
@@ -458,15 +490,31 @@ export function readTerminalOutputUpdate(
 
   // Appends and compaction preserve offset order, so unread chunks form a suffix.
   let firstUnread = output.chunks.length;
+  let firstUnreadStartOffset = output.nextOffset;
   while (firstUnread > 0) {
-    const chunk = output.chunks[firstUnread - 1]!;
-    if (!(chunk.startOffset + chunk.data.length > cursor.offset)) break;
-    firstUnread -= 1;
+    const index = firstUnread - 1;
+    const chunk = output.chunks[index]!;
+    const startOffset = index === 0 ? firstStartOffset : chunk.startOffset;
+    if (!(startOffset + chunk.data.length > cursor.offset)) break;
+    firstUnread = index;
+    firstUnreadStartOffset = startOffset;
   }
-  const text = output.chunks
-    .slice(firstUnread)
-    .map((chunk) => chunk.data.slice(Math.max(0, cursor.offset - chunk.startOffset)))
-    .join("");
+  const unreadCount = output.chunks.length - firstUnread;
+  let text = "";
+  if (unreadCount === 1) {
+    const only = output.chunks[firstUnread]!;
+    const sliceStart = Math.max(0, cursor.offset - firstUnreadStartOffset);
+    text = sliceStart === 0 ? only.data : only.data.slice(sliceStart);
+  } else if (unreadCount > 1) {
+    const parts = new Array<string>(unreadCount);
+    const first = output.chunks[firstUnread]!;
+    const sliceStart = Math.max(0, cursor.offset - firstUnreadStartOffset);
+    parts[0] = sliceStart === 0 ? first.data : first.data.slice(sliceStart);
+    for (let i = 1; i < unreadCount; i += 1) {
+      parts[i] = output.chunks[firstUnread + i]!.data;
+    }
+    text = parts.join("");
+  }
   const start = terminalSequenceEnd(cursor.sequenceState, text);
   const nextCursor = {
     ...position,
