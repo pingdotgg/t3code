@@ -60,6 +60,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
@@ -985,6 +986,34 @@ describe("CodexAdapter session lifecycle & initialize", () => {
 });
 
 describe("CodexAdapter model, approvals, MCP & steering", () => {
+  // regression: #26156 Codex refuses a sandbox whose writable root is reached through a symlink
+  it.effect("runs a sandboxed macOS turn in the physical folder of a symlinked workspace", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-codex-symlink-" });
+      yield* fileSystem.makeDirectory(`${root}/physical`);
+      yield* fileSystem.symlink(`${root}/physical`, `${root}/alias`);
+      const { thread, controller } = yield* openCodexHarness({
+        scenario: "symlinked-workspace",
+        runtimePolicy: { runtimeMode: "auto", cwd: `${root}/alias` },
+      });
+      yield* thread.turn("Run /usr/bin/true.", {
+        runtimePolicy: {
+          ...CODEX_TEST_RUNTIME_POLICY,
+          runtimeMode: "auto",
+          cwd: `${root}/alias`,
+        },
+      });
+      const start = controller.requests().find((request) => request.method === "turn/start");
+      assert.nestedPropertyVal(start?.params, "sandboxPolicy.type", "workspaceWrite");
+      assert.propertyVal(start?.params, "cwd", yield* fileSystem.realPath(`${root}/physical`));
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(layerAdapterTest),
+      Effect.provideService(HostProcess.Platform, "darwin"),
+    ),
+  );
+
   // regression: #53556 a resume that moves a thread to another model sends no thread/settings/updated
   it.effect("records the model Codex resumed the thread on over an older settings update", () =>
     Effect.gen(function* () {
