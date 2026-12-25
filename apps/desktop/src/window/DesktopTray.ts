@@ -146,10 +146,10 @@ export const make = Effect.gen(function* () {
   return DesktopTray.of({
     initialize: clientSettings.get.pipe(
       Effect.flatMap((stored) =>
-        Option.isSome(stored) && stored.value.keepRunningInTray
-          ? configureMutex.withPermits(1)(applyEnabled)
-          : Effect.void,
+        Option.isSome(stored) && stored.value.keepRunningInTray ? applyEnabled : Effect.void,
       ),
+      // Covers the read too, so a toggle made meanwhile is applied after it, not overwritten.
+      configureMutex.withPermits(1),
       Effect.catch((error) =>
         logWarning("could not read client settings for the tray toggle", {
           message: error.message,
