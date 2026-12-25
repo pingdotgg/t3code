@@ -740,11 +740,12 @@ function delegatedTaskRun(
 function hasPendingChildRuns(
   childProjection: Pick<OrchestrationV2ThreadProjection, "runs">,
   delegatedRun: OrchestrationV2Run | undefined,
+  limitedRunIds: ReadonlySet<RunId>,
 ): boolean {
   return childProjection.runs.some(
     (run) =>
       !ThreadManagementService.isTerminalRunStatus(run.status) &&
-      !(run.status === "queued" && run.queueHeld === true) &&
+      !(run.status === "queued" && (run.queueHeld === true || limitedRunIds.has(run.id))) &&
       (delegatedRun === undefined || run.ordinal > delegatedRun.ordinal),
   );
 }
@@ -2348,8 +2349,12 @@ const make = Effect.gen(function* () {
       )
       .pipe(Effect.mapError(threadManagementFailure));
     const childRun = delegatedTaskRun(childControls, task);
+    const limitedRunIds = yield* threadManagement
+      .usageLimitedRunIds(task.childThreadId, childControls.runs)
+      .pipe(Effect.mapError(threadManagementFailure));
     const progress = delegatedTaskProgress(childControls, {
       unsettled: task.result === null && task.cancelledRunId === undefined,
+      limitedRunIds,
     });
     const followupRuns =
       childRun?.delegatedTaskId === task.id ? delegatedTaskRuns(childControls, task.id) : undefined;
@@ -2359,6 +2364,7 @@ const make = Effect.gen(function* () {
         : delegatedTaskResultRun(
             followupRuns,
             task.cancelledRunId === undefined ? childControls.messages : [],
+            limitedRunIds,
           );
     const taskWorkState =
       followupRuns === undefined
@@ -2486,7 +2492,7 @@ const make = Effect.gen(function* () {
       childNodeId: task.id,
       status,
       workState,
-      hasPendingChildRuns: hasPendingChildRuns(childControls, childRun),
+      hasPendingChildRuns: hasPendingChildRuns(childControls, childRun, limitedRunIds),
       providerInstanceId: modelSelection.instanceId,
       model: modelSelection.model,
       executedModel: runExecutedModel(childControls, executionRun),
