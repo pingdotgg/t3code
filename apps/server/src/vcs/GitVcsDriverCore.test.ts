@@ -12001,6 +12001,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(cwd, ["push", "upstream", "HEAD:refs/heads/base"]);
         yield* git(cwd, ["checkout", "-b", "topic", "--track", "upstream/base"]);
         assert.equal((yield* driver.pushCurrentBranch(cwd, null)).status, "skipped_up_to_date");
+        // Create PR asks for the target even when it has nothing to push.
+        yield* driver.resolvePushTarget(cwd, { branch: "topic", hasUpstream: true });
         yield* writeTextFile(cwd, "topic.txt", "topic\n");
         yield* git(cwd, ["add", "-A"]);
         yield* driver.commit(cwd, "Add topic", "");
