@@ -3078,6 +3078,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         } | null>(null);
         const activeSessionSetup =
           yield* Ref.make<AcpSessionRuntime.AcpSessionRuntimeStartResult | null>(null);
+        const prewarmedSession = yield* Ref.make<{
+          readonly sessionId: string;
+          readonly threadId: ThreadId;
+          readonly mcpSignature: string;
+          readonly terminalEnvSignature: string;
+        } | null>(null);
+        const prewarmFiber = yield* Ref.make<{
+          readonly threadId: ThreadId;
+          readonly fiber: Fiber.Fiber<void, never>;
+        } | null>(null);
         const recordSessionModel = (model: string) =>
           Ref.update(activeSessionSetup, (setup) => {
             const models = setup?.sessionSetupResult.models;
@@ -9938,6 +9948,87 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           return started;
         });
 
+        const encodePrewarmSignature = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+        const readPrewarmSignatures = Effect.fnUntraced(function* (threadId: ThreadId) {
+          const mcp = yield* readSessionMcpContext(threadId);
+          const terminalEnv = yield* readSessionTerminalEnvironment(threadId);
+          return {
+            mcpSignature: yield* encodePrewarmSignature(mcp).pipe(Effect.orElseSucceed(() => "")),
+            terminalEnvSignature: yield* encodePrewarmSignature(terminalEnv).pipe(
+              Effect.orElseSucceed(() => ""),
+            ),
+            terminalEnv,
+          };
+        });
+
+        const claimPrewarmedSession = Effect.fnUntraced(function* (threadId: ThreadId) {
+          const claimed = yield* Ref.getAndSet(prewarmedSession, null);
+          if (claimed === null) return null;
+          const activeId = yield* Ref.get(activeSessionId);
+          const current = yield* readPrewarmSignatures(threadId);
+          if (
+            claimed.threadId === threadId &&
+            activeId === claimed.sessionId &&
+            !(yield* Ref.get(runtimeRestartRequired)) &&
+            current.mcpSignature === claimed.mcpSignature &&
+            current.terminalEnvSignature === claimed.terminalEnvSignature
+          ) {
+            return claimed.sessionId;
+          }
+          if (activeId === claimed.sessionId) {
+            yield* Ref.set(activeSessionId, null);
+            yield* Ref.set(activeSessionSetup, null);
+          }
+          return null;
+        });
+
+        const scheduleRollbackPrewarm = Effect.fnUntraced(function* (threadId: ThreadId) {
+          if (threadId !== runtimeThreadId) return;
+          const existingWarm = yield* Ref.get(prewarmedSession);
+          if (existingWarm?.threadId === threadId) return;
+          const existingFiber = yield* Ref.get(prewarmFiber);
+          if (existingFiber?.threadId === threadId) return;
+          if (existingFiber !== null) {
+            yield* Ref.set(prewarmFiber, null);
+            yield* Fiber.interrupt(existingFiber.fiber);
+          }
+          const prewarmWork = Effect.gen(function* () {
+            if ((yield* Ref.get(activeTurn)) !== null) return;
+            if ((yield* Ref.get(activeSessionId)) !== null) return;
+            if (threadId !== runtimeThreadId) return;
+            if (yield* sessionHasPendingBackgroundWork) return;
+            const { mcpSignature, terminalEnvSignature, terminalEnv } =
+              yield* readPrewarmSignatures(threadId);
+            itemIdentityVersion = 2;
+            prepareTerminalEnvironment(terminalEnv);
+            const fresh = yield* startFreshSession(threadId);
+            yield* Ref.set(prewarmedSession, {
+              sessionId: fresh.sessionId,
+              threadId,
+              mcpSignature,
+              terminalEnvSignature,
+            });
+          });
+          // Debounce briefly so rapid double-reverts or immediate sends avoid redundant work,
+          // while hiding session/new and post-Stop restarts behind user prompt editing time.
+          const fiber = yield* Effect.sleep(Duration.millis(150)).pipe(
+            Effect.andThen(runtimeTransitionPermit.withPermit(prewarmWork)),
+            Effect.catchCause(() =>
+              Ref.set(activeSessionId, null).pipe(
+                Effect.andThen(Ref.set(activeSessionSetup, null)),
+                Effect.andThen(Ref.set(prewarmedSession, null)),
+              ),
+            ),
+            Effect.ensuring(
+              Ref.update(prewarmFiber, (current) =>
+                current?.threadId === threadId ? null : current,
+              ),
+            ),
+            Effect.forkIn(sessionScope),
+          );
+          yield* Ref.set(prewarmFiber, { threadId, fiber });
+        });
+
         // Read before the session exists: its own config updates replace what the client showed.
         const unsetOptionDefaults = yield* flavor.unsetOptionDefaults ?? Effect.succeed([]);
         const initialStart = yield* Effect.result(
@@ -12101,11 +12192,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             latestRuntimePolicy = turnInput.runtimePolicy;
             let requestedSessionId: string;
             if (turnInput.providerThread.nativeThreadRef === null) {
-              itemIdentityVersion = 2;
-              prepareTerminalEnvironment(yield* readSessionTerminalEnvironment(turnInput.threadId));
-              const fresh = yield* startFreshSession(turnInput.threadId);
-              requestedSessionId = fresh.sessionId;
+              const prewarmedId = yield* claimPrewarmedSession(turnInput.threadId);
+              if (prewarmedId !== null) {
+                requestedSessionId = prewarmedId;
+              } else {
+                itemIdentityVersion = 2;
+                prepareTerminalEnvironment(
+                  yield* readSessionTerminalEnvironment(turnInput.threadId),
+                );
+                const fresh = yield* startFreshSession(turnInput.threadId);
+                requestedSessionId = fresh.sessionId;
+              }
             } else {
+              yield* Ref.set(prewarmedSession, null);
               requestedSessionId = yield* nativeThreadId(driver, turnInput.providerThread);
             }
             const restartAfterInterrupt = yield* restartRuntimeAfterTeardownIfRequired(
@@ -13095,9 +13194,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             function* (threadInput: ProviderAdapter.ProviderAdapterEnsureThreadInput) {
               return yield* runtimeTransitionPermit.withPermit(
                 Effect.gen(function* () {
+                  const prewarmedId = yield* claimPrewarmedSession(threadInput.threadId);
                   if (
-                    threadInput.forceNewNativeThread ||
-                    (yield* Ref.get(activeSessionId)) === null
+                    prewarmedId === null &&
+                    (threadInput.forceNewNativeThread || (yield* Ref.get(activeSessionId)) === null)
                   ) {
                     const currentTurn = yield* Ref.get(activeTurn);
                     const pendingWork = yield* (
@@ -13181,6 +13281,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               return yield* runtimeTransitionPermit.withPermit(
                 Effect.gen(function* () {
                   const sessionId = yield* nativeThreadId(driver, threadInput.providerThread);
+                  yield* Ref.set(prewarmedSession, null);
                   const previousItemIdentityVersion = itemIdentityVersion;
                   useProviderThreadIdentity(threadInput.providerThread);
                   const restorePreviousItemIdentity = Effect.sync(() => {
@@ -13713,23 +13814,23 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ),
           readThreadSnapshot: Effect.fn("AcpAdapter.readThreadSnapshot")(
             function* (snapshotInput) {
+              if (snapshotInput.providerThread.nativeThreadRef === null) {
+                const now = yield* DateTime.now;
+                return {
+                  providerThread: {
+                    ...snapshotInput.providerThread,
+                    providerSessionId: input.providerSessionId,
+                    status: "not_loaded" as const,
+                    updatedAt: now,
+                  },
+                  messages: [],
+                  reasoningMessageIds: [],
+                  runtimeRequests: [],
+                };
+              }
               return yield* runtimeTransitionPermit.withPermit(
                 Effect.gen(function* () {
                   useProviderThreadIdentity(snapshotInput.providerThread);
-                  if (snapshotInput.providerThread.nativeThreadRef === null) {
-                    const now = yield* DateTime.now;
-                    return {
-                      providerThread: {
-                        ...snapshotInput.providerThread,
-                        providerSessionId: input.providerSessionId,
-                        status: "not_loaded" as const,
-                        updatedAt: now,
-                      },
-                      messages: [],
-                      reasoningMessageIds: [],
-                      runtimeRequests: [],
-                    };
-                  }
                   yield* restartRuntimeAfterTeardownIfRequired(
                     snapshotInput.providerThread.appThreadId,
                   ).pipe(Effect.ensuring(Effect.suspend(() => reportStartupPhase(undefined))));
@@ -13807,9 +13908,38 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 ),
               ),
           ),
-          rollbackThread: (rollbackInput) =>
-            runtimeTransitionPermit
-              .withPermit(
+          rollbackThread: Effect.fn("AcpAdapter.rollbackThread")(
+            function* (rollbackInput) {
+              const rollbackThreadId = rollbackInput.providerThread.appThreadId;
+              const inFlightPrewarm = yield* Ref.get(prewarmFiber);
+              if (
+                inFlightPrewarm !== null &&
+                rollbackThreadId !== null &&
+                inFlightPrewarm.threadId === rollbackThreadId &&
+                (yield* Ref.get(activeTurn)) === null &&
+                (yield* Ref.get(activeSessionId)) === null
+              ) {
+                // Keep the clean session pre-warming on a back-to-back revert without blocking.
+                const now = yield* DateTime.now;
+                const { deliveredInstructions: _discarded, ...nativeMetadata } =
+                  rollbackInput.providerThread.nativeMetadata ?? {};
+                return {
+                  providerThread: {
+                    ...rollbackInput.providerThread,
+                    nativeThreadRef: null,
+                    nativeConversationHeadRef: null,
+                    nativeMetadata: {
+                      ...nativeMetadata,
+                      itemIdentityVersion: 2 as const,
+                    },
+                    status: "not_loaded" as const,
+                    updatedAt: now,
+                  },
+                  messages: [],
+                  runtimeRequests: [],
+                };
+              }
+              return yield* runtimeTransitionPermit.withPermit(
                 Effect.gen(function* () {
                   const currentTurn = yield* Ref.get(activeTurn);
                   if (currentTurn !== null) {
@@ -13818,29 +13948,43 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       detail: `Cannot roll back ACP provider thread ${rollbackInput.providerThread.id} while turn ${currentTurn.providerTurnId} is active`,
                     });
                   }
-                  // Defer session/new and any runtime restart to the next turn so revert does
-                  // not block on process startup or authentication.
+                  const rolledBackSessionId = yield* Ref.get(activeSessionId);
+                  const rolledBackNativeId =
+                    rollbackInput.providerThread.nativeThreadRef?.nativeId ?? null;
+                  const existingWarm = yield* Ref.get(prewarmedSession);
+                  const keepPrewarmed =
+                    existingWarm !== null &&
+                    rollbackThreadId !== null &&
+                    existingWarm.threadId === rollbackThreadId &&
+                    rolledBackSessionId === existingWarm.sessionId;
+                  // Defer session/new and any runtime restart out of the revert critical path;
+                  // warm a fresh empty session in the background while the user edits.
                   itemIdentityVersion = 2;
                   agentWork = null;
                   agentBackgroundWork = null;
                   rootForegroundWork = undefined;
                   agentRequests.clear();
                   nativeChildren.clear();
-                  const rolledBackSessionId = yield* Ref.get(activeSessionId);
-                  const rolledBackNativeId =
-                    rollbackInput.providerThread.nativeThreadRef?.nativeId ?? null;
-                  yield* Ref.set(activeSessionId, null);
-                  yield* Ref.set(activeSessionSetup, null);
-                  yield* resetPublishedCatalogKey;
+                  if (!keepPrewarmed) {
+                    yield* Ref.set(prewarmedSession, null);
+                    yield* Ref.set(activeSessionId, null);
+                    yield* Ref.set(activeSessionSetup, null);
+                    yield* resetPublishedCatalogKey;
+                  }
                   yield* cancelPendingRuntimeRequests();
                   yield* clearConversationState;
                   if (rolledBackSessionId !== null || rolledBackNativeId !== null) {
                     yield* Ref.update(providerThreadByNativeSessionId, (current) => {
                       const next = new Map(current);
-                      if (rolledBackSessionId !== null) next.delete(rolledBackSessionId);
+                      if (!keepPrewarmed && rolledBackSessionId !== null) {
+                        next.delete(rolledBackSessionId);
+                      }
                       if (rolledBackNativeId !== null) next.delete(rolledBackNativeId);
                       return next;
                     });
+                  }
+                  if (rollbackThreadId !== null && !keepPrewarmed) {
+                    yield* scheduleRollbackPrewarm(rollbackThreadId);
                   }
                   const now = yield* DateTime.now;
                   const { deliveredInstructions: _discarded, ...nativeMetadata } =
@@ -13861,8 +14005,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     runtimeRequests: [],
                   };
                 }),
-              )
-              .pipe(
+              );
+            },
+            (effect, rollbackInput) =>
+              effect.pipe(
                 Effect.mapError(
                   (cause) =>
                     new ProviderAdapter.ProviderAdapterRollbackThreadError({
@@ -13873,10 +14019,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     }),
                 ),
               ),
+          ),
           forkThread: Effect.fn("AcpAdapter.forkThread")(
             function* (forkInput) {
               return yield* runtimeTransitionPermit.withPermit(
                 Effect.gen(function* () {
+                  yield* Ref.set(prewarmedSession, null);
                   useProviderThreadIdentity(forkInput.sourceProviderThread);
                   yield* restartRuntimeAfterTeardownIfRequired(
                     forkInput.sourceProviderThread.appThreadId,

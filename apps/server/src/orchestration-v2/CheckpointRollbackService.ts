@@ -460,7 +460,8 @@ export const layer: Layer.Layer<
       // Non-truncating providers (ACP) discard the native session instead of rewriting it, so
       // rollback never needs to cold-spawn or reload the outgoing process.
       const nonTruncatingProvider =
-        existingSession?.capabilities.checkpointing.providerCanRollbackConversation === false;
+        existingSession?.capabilities.threads.canRollbackThread === true &&
+        existingSession.capabilities.checkpointing.providerCanRollbackConversation === false;
       let session: ProviderAdapter.ProviderAdapterSessionRuntime | undefined;
       if (nonTruncatingProvider) {
         yield* ensureProviderCanOpen;
@@ -697,25 +698,30 @@ export const layer: Layer.Layer<
 
       // After the rewind commits: these wait on the folder's lock, which a turn-end capture can
       // hold until its Git timeout. Still before this effect ends, so the next turn's baseline
-      // is taken after them.
+      // is taken after them. Run root and repository cleanup concurrently to shorten the lock hold.
       const staleScopeCheckpoints = committed.staleCheckpoints.filter(
         (stale) => stale.scopeId === scope.id && stale.status !== "missing",
       );
-      if (staleScopeCheckpoints.length > 0) {
-        yield* checkpoints.deleteStaleRefs({ scope, checkpoints: staleScopeCheckpoints }).pipe(
-          Effect.catch((cause) =>
-            Effect.logWarning("Edit from here kept stale checkpoint refs", {
-              threadId: input.threadId,
-              cause,
-            }),
-          ),
-        );
-      }
-      yield* checkpoints.discardRepositorySnapshots({
-        rootScope: scope,
-        thread: committed.thread,
-        ordinals: committed.runsToRollback.map((run) => run.ordinal),
-      });
+      yield* Effect.all(
+        [
+          staleScopeCheckpoints.length > 0
+            ? checkpoints.deleteStaleRefs({ scope, checkpoints: staleScopeCheckpoints }).pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("Edit from here kept stale checkpoint refs", {
+                    threadId: input.threadId,
+                    cause,
+                  }),
+                ),
+              )
+            : Effect.void,
+          checkpoints.discardRepositorySnapshots({
+            rootScope: scope,
+            thread: committed.thread,
+            ordinals: committed.runsToRollback.map((run) => run.ordinal),
+          }),
+        ],
+        { concurrency: 2, discard: true },
+      );
     }, Effect.scoped);
 
     return CheckpointRollbackServiceV2.of({

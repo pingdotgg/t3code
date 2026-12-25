@@ -4300,6 +4300,127 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "pre-warms a clean ACP session after rollback, keeps back-to-back reverts non-blocking, and invalidates on MCP changes",
+    () =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("acp-test-rollback-prewarm");
+        const prewarmStarted = yield* Deferred.make<void>();
+        const releasePrewarm = yield* Deferred.make<void>();
+        let newSessionCount = 0;
+        const acp = yield* openAcpHarness({
+          instanceId,
+          runtime: () => ({
+            onNewSession: () =>
+              Effect.gen(function* () {
+                newSessionCount += 1;
+                if (newSessionCount === 1) {
+                  yield* Deferred.succeed(prewarmStarted, undefined);
+                  yield* Deferred.await(releasePrewarm);
+                }
+                return {
+                  sessionId: `prewarmed-session-${newSessionCount}`,
+                  initializeResult: defaultAcpInitializeResult(),
+                  sessionSetupResult: {},
+                  modelConfigId: undefined,
+                };
+              }),
+          }),
+        });
+        yield* setMcpSession({
+          id: "prewarm-mcp-1",
+          threadId: acp.threadId,
+          instanceId,
+          endpoint: "http://127.0.0.1:43124/mcp",
+          token: "Bearer prewarm-token-1",
+          browserToolsAvailable: false,
+        });
+
+        const firstRollback = yield* acp.harness.session.rollbackThread({
+          providerThread: acp.thread.currentProviderThread(),
+          providerThreadTurns: [],
+          target: {
+            type: "thread_start",
+            checkpointId: CheckpointId.make("checkpoint-acp-prewarm-1"),
+            appRunOrdinal: 0,
+          },
+        });
+        assert.isNull(firstRollback.providerThread.nativeThreadRef);
+        assert.equal(newSessionCount, 0);
+
+        yield* TestClock.adjust("150 millis");
+        yield* Deferred.await(prewarmStarted);
+        assert.equal(newSessionCount, 1);
+
+        // A second rollback while pre-warm is mid-flight returns immediately without blocking.
+        const secondRollback = yield* acp.harness.session.rollbackThread({
+          providerThread: firstRollback.providerThread,
+          providerThreadTurns: [],
+          target: {
+            type: "thread_start",
+            checkpointId: CheckpointId.make("checkpoint-acp-prewarm-2"),
+            appRunOrdinal: 0,
+          },
+        });
+        assert.isNull(secondRollback.providerThread.nativeThreadRef);
+
+        yield* Deferred.succeed(releasePrewarm, undefined);
+        yield* Effect.yieldNow;
+
+        // A third rollback after pre-warm finishes keeps the empty pre-warmed session ready.
+        const thirdRollback = yield* acp.harness.session.rollbackThread({
+          providerThread: secondRollback.providerThread,
+          providerThreadTurns: [],
+          target: {
+            type: "thread_start",
+            checkpointId: CheckpointId.make("checkpoint-acp-prewarm-3"),
+            appRunOrdinal: 0,
+          },
+        });
+        assert.isNull(thirdRollback.providerThread.nativeThreadRef);
+
+        const ensured = yield* acp.harness.session.ensureThread({
+          threadId: acp.threadId,
+          modelSelection: acp.modelSelection,
+          runtimePolicy: acp.runtimePolicy,
+          existingProviderThread: thirdRollback.providerThread,
+        });
+        assert.equal(ensured.nativeThreadRef?.nativeId, "prewarmed-session-1");
+        assert.equal(newSessionCount, 1);
+
+        // Rotating MCP credentials after pre-warm invalidates it so the next turn opens fresh.
+        const fourthRollback = yield* acp.harness.session.rollbackThread({
+          providerThread: ensured,
+          providerThreadTurns: [],
+          target: {
+            type: "thread_start",
+            checkpointId: CheckpointId.make("checkpoint-acp-prewarm-4"),
+            appRunOrdinal: 0,
+          },
+        });
+        yield* TestClock.adjust("150 millis");
+        yield* Effect.yieldNow;
+        assert.equal(newSessionCount, 2);
+
+        yield* setMcpSession({
+          id: "prewarm-mcp-2",
+          threadId: acp.threadId,
+          instanceId,
+          endpoint: "http://127.0.0.1:43124/mcp",
+          token: "Bearer prewarm-token-2",
+          browserToolsAvailable: false,
+        });
+        const ensuredAfterMcpChange = yield* acp.harness.session.ensureThread({
+          threadId: acp.threadId,
+          modelSelection: acp.modelSelection,
+          runtimePolicy: acp.runtimePolicy,
+          existingProviderThread: fourthRollback.providerThread,
+        });
+        assert.equal(ensuredAfterMcpChange.nativeThreadRef?.nativeId, "prewarmed-session-3");
+        assert.equal(newSessionCount, 3);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("closes the ACP runtime when the agent never answers session/close", () =>
     Effect.gen(function* () {
       const closeCalled = yield* Deferred.make<void>();
