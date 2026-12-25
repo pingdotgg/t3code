@@ -1448,8 +1448,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const [isComposerPrimaryActionsCompact, setIsComposerPrimaryActionsCompact] = useState(false);
   const [isComposerModelPickerOpen, setIsComposerModelPickerOpen] = useState(false);
   const isMobileViewport = useMediaQuery("max-sm");
-  // A tablet in split view can be narrower than a phone breakpoint; its screen still is not one.
-  const isTabletScreen = useMediaQuery("(min-device-width: 600px)");
+  // Both screen dimensions keep landscape phones out while allowing narrow tablet windows.
+  const isTabletScreen = useMediaQuery("(min-device-width: 600px) and (min-device-height: 600px)");
   const isSoftwareKeyboardOpen = useSoftwareKeyboardOpen();
   const hasSoftwareKeyboard = useHasSoftwareKeyboard();
   const [isComposerFocused, setIsComposerFocused] = useState(false);

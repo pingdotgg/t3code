@@ -114,7 +114,12 @@ const preventPointerFocus: PointerEventHandler<HTMLElement> = (event) => {
 
 // Losing composer focus closes the on-screen keyboard, which Electron gives no way to detect.
 const preventTouchFocus: PointerEventHandler<HTMLElement> = (event) => {
-  if (event.pointerType !== "mouse") event.preventDefault();
+  if (
+    event.pointerType !== "mouse" &&
+    event.currentTarget.closest("form")?.contains(event.currentTarget.ownerDocument.activeElement)
+  ) {
+    event.preventDefault();
+  }
 };
 
 type StopPhase = "pending" | "timedOut" | "landed" | null;

@@ -1485,6 +1485,7 @@ function ThreadDetailBody(
   );
   const layoutVariant = props.layoutVariant ?? "compact";
   const isSplitLayout = layoutVariant !== "compact";
+  const currentIsSplitLayout = useStableCallback(() => isSplitLayout);
   const contentMaxWidth =
     Platform.OS === "android"
       ? ANDROID_READING_MAX_WIDTH
@@ -1605,7 +1606,7 @@ function ThreadDetailBody(
     const messageId = await props.onSendMessage(followUp, declineBeforeDispatch, () => {
       if (
         scope.aborted ||
-        isSplitLayout ||
+        currentIsSplitLayout() ||
         Platform.OS !== "ios" ||
         !hasUserMessage ||
         !isAtEnd ||
@@ -1631,7 +1632,7 @@ function ThreadDetailBody(
     });
     setAnchorMessageId(nextAnchorMessageId);
     // A split layout has room for the keyboard, so it stays up for the next message.
-    if (!dismissingKeyboard && !isSplitLayout) composerEditorRef.current?.blur();
+    if (!dismissingKeyboard && !currentIsSplitLayout()) composerEditorRef.current?.blur();
     const followSubmission =
       contentPresentationKind === "ready" &&
       (dismissingKeyboard || nextAnchorMessageId === messageId);
@@ -1640,7 +1641,7 @@ function ThreadDetailBody(
       requestAnimationFrame(() => {
         if (scope.aborted) return;
         // Scrolling freezes the keyboard inset, so wait until any dismissal has removed it.
-        void (isSplitLayout ? Promise.resolve() : KeyboardController.dismiss())
+        void (currentIsSplitLayout() ? Promise.resolve() : KeyboardController.dismiss())
           .then(() => {
             if (!followSubmission || scope.aborted) return;
             return scrollMessageToEnd({ animated: !reduceMotion, closeKeyboard: false });
