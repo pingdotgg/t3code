@@ -816,7 +816,13 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
   // Reading every pull request that waits for an approval on each sweep drains the account's quota.
   it.effect.each([
     { held: "a commit status", pendingStatuses: 1, reads: 1 },
-    { held: "a commit status beside a check run", pendingStatuses: 1, running: true, reads: 3 },
+    { held: "a commit status that can hide a check run", pendingStatuses: null, reads: 3 },
+    {
+      held: "a commit status beside a run without jobs",
+      pendingStatuses: 1,
+      running: true,
+      reads: 3,
+    },
     {
       held: "a commit status beside a workflow approval",
       pendingStatuses: 1,

@@ -81,8 +81,8 @@ export interface ProviderChangeRequestWatchFingerprint {
   readonly remarks: string;
   /** True when `status` changes with every check and mergeability change, so pending work needs no detail read. */
   readonly coversDetail?: boolean;
-  /** Pending commit statuses `status` counts. While no other check is pending, a detail read can wait for it to move. */
-  readonly pendingStatuses?: number;
+  /** Pending commit statuses in `status`, null while a check run is unfinished. While they are all that is pending, a detail read can wait for `status` to move. */
+  readonly pendingStatuses?: number | null;
 }
 
 export interface PullRequestProviderFailure {

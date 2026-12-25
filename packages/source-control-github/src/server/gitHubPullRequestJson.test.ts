@@ -1296,7 +1296,8 @@ describe("pull request watch fingerprints", () => {
     const summaryEdited = fingerprint({ ...base, commentEditedAt: "2026-10-05T23:47:43Z" });
     const replied = fingerprint({ ...base, reviews: 2 });
 
-    expect(before.pendingStatuses).toBe(1);
+    expect(before.pendingStatuses).toBeNull();
+    expect(fingerprint({ ...base, running: 0 }).pendingStatuses).toBe(1);
     expect(checkFinished.status).not.toBe(before.status);
     expect(checkFinished.remarks).toBe(before.remarks);
     expect(summaryEdited.remarks).not.toBe(before.remarks);

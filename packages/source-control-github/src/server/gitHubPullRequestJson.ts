@@ -1162,7 +1162,7 @@ export function toPullRequestSummary(
 export interface GitHubPullRequestWatchFingerprint {
   readonly status: string;
   readonly remarks: string;
-  readonly pendingStatuses: number;
+  readonly pendingStatuses: number | null;
 }
 
 type EditedConnection = WatchedPullRequest["comments"] | WatchedPullRequest["reviews"];
@@ -1181,6 +1181,14 @@ const stateCounts = (counts: StateCounts) =>
     .map(({ state, count }) => `${state}:${count}`)
     .toSorted()
     .join(",");
+
+const UNFINISHED_STATES = new Set(["EXPECTED", "IN_PROGRESS", "PENDING", "QUEUED", "WAITING"]);
+
+const unfinishedCount = (counts: StateCounts | undefined) =>
+  (counts ?? []).reduce(
+    (total, { state, count }) => (UNFINISHED_STATES.has(state) ? total + count : total),
+    0,
+  );
 
 export function toPullRequestWatchFingerprint(
   pr: WatchedPullRequest,
@@ -1202,10 +1210,11 @@ export function toPullRequestWatchFingerprint(
       newestEdit(pr.reviews),
       pr.reviewThreads.totalCount,
     ].join(" "),
-    // Check runs stay out: they are running CI, while a commit status can wait days for a person.
-    pendingStatuses: (contexts?.statusContextCountsByState ?? [])
-      .filter(({ state }) => state === "PENDING" || state === "EXPECTED")
-      .reduce((total, { count }) => total + count, 0),
+    // The detail merges a check run and a commit status of one name, so its count can hide the run.
+    pendingStatuses:
+      unfinishedCount(contexts?.checkRunCountsByState) > 0
+        ? null
+        : unfinishedCount(contexts?.statusContextCountsByState),
   };
 }
 

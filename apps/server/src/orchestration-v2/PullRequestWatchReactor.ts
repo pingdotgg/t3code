@@ -894,7 +894,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       detailAt: now,
       fingerprint: group.fingerprint,
       inFlight: unsettled || running,
-      // A placeholder stands for a failed read, which the next pass retries.
+      // A placeholder stands for a failed read, so it must not put off the next one.
       onlyPending:
         unsettled || detail.checks.some((check) => check.placeholder) ? null : pendingChecks,
       ...(running &&
