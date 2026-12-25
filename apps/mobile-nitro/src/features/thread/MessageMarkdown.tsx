@@ -745,11 +745,12 @@ function runLinkMenuAction(
 }
 
 function useThreadWorkspaceRoot(threadRef: ScopedThreadRef): string | null {
-  const thread = useAtomValue(environmentThreadDetails.threadAtom(threadRef));
-  const worktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
-  const project = useAtomValue(
-    projectAtomOrNone(threadRef.environmentId, thread?.projection.thread.projectId),
+  const projectId = useAtomValue(
+    environmentThreadDetails.threadOutlineAtom(threadRef),
+    (thread) => thread?.projection.thread.projectId,
   );
+  const worktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
+  const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, projectId));
   return worktreePath ?? project?.workspaceRoot ?? null;
 }
 

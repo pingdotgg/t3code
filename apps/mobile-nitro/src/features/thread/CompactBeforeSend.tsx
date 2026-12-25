@@ -60,11 +60,12 @@ export function useCompactBeforeSend(
   inputs: CompactionInputs & { readonly enabled: boolean },
 ) {
   const nowMs = useNowMinuteMs();
-  // A selector, so a streaming thread re-renders the composer only when the count changes.
+  const active = inputs.enabled && inputs.idle;
+  // Subscribe only while idle: compact-before-send is null during active turns, so skipping
+  // threadAtom while streaming avoids walking turnItems on every delta.
   const tokens = useAtomValue(
-    inputs.enabled ? environmentThreadDetails.threadAtom(threadRef) : NO_THREAD,
-    (thread) =>
-      inputs.enabled ? tokensFor(thread, inputs, "", new Date(nowMs).toISOString()) : null,
+    active ? environmentThreadDetails.threadAtom(threadRef) : NO_THREAD,
+    (thread) => (active ? tokensFor(thread, inputs, "", new Date(nowMs).toISOString()) : null),
   );
   const keepFullHistory = useAtomValue(keepFullHistoryAtom(composerKey));
   return {
