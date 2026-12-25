@@ -1,17 +1,241 @@
 diff --git a/android/src/main/java/expo/modules/audio/AudioModule.kt b/android/src/main/java/expo/modules/audio/AudioModule.kt
-index 6c81fce3dd518d3b82e3280940a001c7be84dd0a..16125c679c870e2eae48f8db953dedd3fc842c3d 100644
+index 6c81fce3dd518d3b82e3280940a001c7be84dd0a..16700b5292a695eacfb385cc3f0acf19f334e220 100644
 --- a/android/src/main/java/expo/modules/audio/AudioModule.kt
 +++ b/android/src/main/java/expo/modules/audio/AudioModule.kt
-@@ -677,7 +677,7 @@ class AudioModule : Module() {
+@@ -544,33 +544,28 @@ class AudioModule : Module() {
+       Constructor { source: AudioSource?, updateInterval: Double, keepAudioSessionActive: Boolean, preferredForwardBufferDuration: Double, /* allowsExternalPlayback - iOS only */ _: Boolean? ->
+         val mediaSource = createMediaItem(source)
+         val bufferDurationMs = (preferredForwardBufferDuration * 1000).toLong()
+-        runOnMain {
+-          val player = AudioPlayer(
+-            context,
+-            appContext,
+-            mediaSource,
+-            updateInterval,
+-            bufferDurationMs
+-          )
+-          player.keepAudioSessionActive = keepAudioSessionActive
+-
+-          val playerId = player.id
+-          player.onRelease = {
+-            // The app context's main queue is cancelled during reload, so release bookkeeping must
+-            // use the same reload-safe scope as BaseAudioPlayer.sharedObjectDidRelease().
+-            GlobalScope.launch(Dispatchers.Main) {
+-              removePlayer(playerId)
+-            }
++        val player = AudioPlayer(context, appContext, updateInterval, bufferDurationMs)
++        player.keepAudioSessionActive = keepAudioSessionActive
++
++        val playerId = player.id
++        player.onRelease = {
++          // The app context's main queue is cancelled during reload, so release bookkeeping must
++          // use the same reload-safe scope as BaseAudioPlayer.sharedObjectDidRelease().
++          GlobalScope.launch(Dispatchers.Main) {
++            removePlayer(playerId)
+           }
+-          player.onPlaybackStateChange = { isPlaying ->
+-            if (!isPlaying) {
+-              releaseAudioFocusIfUnused()
+-            }
++        }
++        player.onPlaybackStateChange = { isPlaying ->
++          if (!isPlaying) {
++            releaseAudioFocusIfUnused()
+           }
+-          player.onPlayRequest = { playWithAudioFocus(player) }
+-          players[player.id] = player
+-          player
+         }
++        player.onPlayRequest = { playWithAudioFocus(player) }
++        players[player.id] = player
++        if (mediaSource != null) {
++          player.post { player.setMediaSource(mediaSource) }
++        }
++        player
+       }
+ 
+       Property("id") { player ->
+@@ -578,15 +573,11 @@ class AudioModule : Module() {
+       }
+ 
+       Property("isBuffering") { player ->
+-        runOnMain {
+-          player.ref.playbackState == Player.STATE_BUFFERING
+-        }
++        player.snapshot.playbackState == Player.STATE_BUFFERING
+       }
+ 
+       Property("currentStatus") { player ->
+-        runOnMain {
+-          player.currentStatus()
+-        }
++        player.snapshot.currentStatus
+       }
+ 
+       Property("isAudioSamplingSupported") { _ ->
+@@ -594,11 +585,9 @@ class AudioModule : Module() {
+       }
+ 
+       Property("loop") { player ->
+-        runOnMain {
+-          player.ref.repeatMode == Player.REPEAT_MODE_ONE
+-        }
++        player.snapshot.isLooping
+       }.set { player, isLooping: Boolean ->
+-        runOnMain {
++        player.post({ it.copy(isLooping = isLooping) }) {
+           player.ref.repeatMode = if (isLooping) {
+             Player.REPEAT_MODE_ONE
+           } else {
+@@ -608,21 +597,15 @@ class AudioModule : Module() {
+       }
+ 
+       Property("isLoaded") { player ->
+-        runOnMain {
+-          player.ref.playbackState == Player.STATE_READY
+-        }
++        player.snapshot.playbackState == Player.STATE_READY
+       }
+ 
+       Property("playing") { player ->
+-        runOnMain {
+-          player.ref.isPlaying
+-        }
++        player.snapshot.isPlaying
+       }
+ 
+       Property("paused") { player ->
+-        runOnMain {
+-          !player.ref.isPlaying
+-        }
++        !player.snapshot.isPlaying
+       }
+ 
+       Property("muted") { player ->
+@@ -646,39 +629,31 @@ class AudioModule : Module() {
+       }
+ 
+       Property("currentTime") { player ->
+-        runOnMain {
+-          player.currentTime
+-        }
++        player.snapshot.currentTime
+       }
+ 
+       Property("duration") { player ->
+-        runOnMain {
+-          player.duration
+-        }
++        player.snapshot.duration
+       }
+ 
+       Property("playbackRate") { player ->
+-        runOnMain {
+-          player.ref.playbackParameters.speed
+-        }
++        player.snapshot.playbackRate
+       }
+ 
+       Property("volume") { player ->
+-        runOnMain {
+-          player.ref.volume
+-        }
++        player.snapshot.volume
+       }.set { ref, volume: Float? ->
+         ref.setVolume(volume)
+       }
+ 
+       Function("play") { player: AudioPlayer ->
+-        runOnMain {
++        player.post {
+           playWithAudioFocus(player)
          }
        }
  
 -      Function("pause") { player: AudioPlayer ->
+-        runOnMain {
 +      Function("pause") { player: AudioPlayer, /* deactivateSession - iOS only */ _: Boolean? ->
-         runOnMain {
++        player.post {
            player.isPaused = false
            player.ref.pause()
-@@ -824,10 +824,14 @@ class AudioModule : Module() {
+           releaseAudioFocusIfUnused()
+@@ -686,24 +661,24 @@ class AudioModule : Module() {
+       }
+ 
+       Function("replace") { player: AudioPlayer, source: AudioSource? ->
+-        runOnMain {
++        val mediaSource = createMediaItem(source)
++        player.post({ it.withNewSource() }) {
+           if (player.ref.availableCommands.contains(Player.COMMAND_CHANGE_MEDIA_ITEMS)) {
+             if (source == null) {
+               player.clearMediaSource()
+               player.isPaused = false
+               releaseAudioFocusIfUnused()
+-              return@runOnMain
++              return@post
+             }
+-            val mediaSource = createMediaItem(source)
+             val wasPlaying = player.ref.isPlaying
+             mediaSource?.let {
+               player.setMediaSource(it)
+               if (wasPlaying) {
+                 if (!shouldPlayInSilentMode()) {
+-                  return@runOnMain
++                  return@post
+                 }
+                 if (!focusAcquired && requestAudioFocus() == AudioFocusResult.FAILED) {
+-                  return@runOnMain
++                  return@post
+                 }
+                 player.ref.play()
+               }
+@@ -713,25 +688,25 @@ class AudioModule : Module() {
+       }
+ 
+       Function("setActiveForLockScreen") { ref: AudioPlayer, active: Boolean, metadata: Metadata?, options: AudioLockScreenOptions? ->
+-        runOnMain {
++        ref.post {
+           ref.setActiveForLockScreen(active, metadata, options)
+         }
+       }
+ 
+       Function("updateLockScreenMetadata") { ref: AudioPlayer, metadata: Metadata ->
+-        runOnMain {
++        ref.post {
+           ref.updateLockScreenMetadata(metadata)
+         }
+       }
+ 
+       Function("clearLockScreenControls") { ref: AudioPlayer ->
+-        runOnMain {
++        ref.post {
+           ref.clearLockScreenControls()
+         }
+       }
+ 
+       Function("setAudioSamplingEnabled") { player: AudioPlayer, enabled: Boolean ->
+-        runOnMain {
++        player.post {
+           player.setSamplingEnabled(enabled)
+         }
+       }
+@@ -741,13 +716,13 @@ class AudioModule : Module() {
+       }.runOnQueue(Queues.MAIN)
+ 
+       Function("setPlaybackRate") { player: AudioPlayer, rate: Float ->
+-        appContext.mainQueue.launch {
++        player.post({ it.withPlaybackRate(AudioPlayer.boundedPlaybackRate(rate)) }) {
+           player.setPlaybackRate(rate)
+         }
+       }
+ 
+       Function("remove") { player: AudioPlayer ->
+-        runOnMain {
++        player.post {
+           removePlayer(player.id)
+         }
+       }
+@@ -824,10 +799,14 @@ class AudioModule : Module() {
          return@Function recorder.getAvailableInputs(audioManager)
        }
  
@@ -27,6 +251,215 @@ index 6c81fce3dd518d3b82e3280940a001c7be84dd0a..16125c679c870e2eae48f8db953dedd3
        Function("startRecordingAtTime") { recorder: AudioRecorder, seconds: Double ->
          checkRecordingPermission()
          if (recorder.isPrepared) {
+diff --git a/android/src/main/java/expo/modules/audio/AudioPlayer.kt b/android/src/main/java/expo/modules/audio/AudioPlayer.kt
+index fb2d0b57fb8718df04e5c073b70837b2658f2c16..184c916998c7d45b0284701ff04ce0a1fbdc6b06 100644
+--- a/android/src/main/java/expo/modules/audio/AudioPlayer.kt
++++ b/android/src/main/java/expo/modules/audio/AudioPlayer.kt
+@@ -19,6 +19,7 @@ import androidx.media3.session.MediaSession
+ import expo.modules.audio.service.AudioPlaybackServiceConnection
+ import expo.modules.kotlin.AppContext
+ import expo.modules.kotlin.exception.Exceptions
++import kotlinx.coroutines.launch
+ import java.lang.ref.WeakReference
+ 
+ private const val PLAYBACK_STATUS_UPDATE = "playbackStatusUpdate"
+@@ -29,7 +30,6 @@ private const val SEEK_JUMP_INTERVAL_MS: Long = 10_000
+ class AudioPlayer(
+   context: Context,
+   appContext: AppContext,
+-  source: MediaSource?,
+   updateInterval: Double,
+   bufferDurationMs: Long = 0
+ ) : BaseAudioPlayer(
+@@ -89,10 +89,75 @@ class AudioPlayer(
+       ?: throw Exceptions.ReactContextLost()
+   }
+ 
++  private val snapshotLock = Any()
++  private var pendingWrites = 0
++  private var statusHeldBack = false
++
++  /**
++   * What JS reads. The JS thread must never wait for the main thread, which can itself be waiting for
++   * JS in a synchronous Fabric event.
++   */
++  @Volatile
++  var snapshot = AudioPlayerSnapshot(id)
++    private set
++
++  // Runs on the JS thread: building the player and adding a listener are allowed off the main thread.
+   init {
+     installPlayerListeners()
+-    source?.let {
+-      setMediaSource(source)
++  }
++
++  /**
++   * Runs [command] on the main thread without waiting for it, in call order. Until it has run, JS
++   * reads the state [predict] returns, so a read right after a write does not see the old value.
++   */
++  fun post(
++    predict: (AudioPlayerSnapshot) -> AudioPlayerSnapshot = { it },
++    command: () -> Unit
++  ) {
++    synchronized(snapshotLock) {
++      pendingWrites++
++      snapshot = predict(snapshot)
++    }
++    appContext?.mainQueue?.launch {
++      synchronized(snapshotLock) { pendingWrites-- }
++      val failure = runCatching(command).exceptionOrNull()
++      updateSnapshot()
++      if (statusHeldBack) {
++        sendStatusUpdate()
++      }
++      if (failure != null) {
++        Log.e(TAG, "Audio player command failed", failure)
++        sendStatusUpdate(mapOf("error" to (failure.message ?: failure.toString())))
++      }
++    }
++  }
++
++  private fun updateSnapshot(status: Map<String, Any?> = buildStatus()) {
++    val next = AudioPlayerSnapshot(
++      status = status,
++      playbackState = ref.playbackState,
++      isPlaying = ref.isPlaying,
++      position = currentTime,
++      duration = duration,
++      playbackRate = ref.playbackParameters.speed,
++      volume = ref.volume,
++      isLooping = ref.repeatMode == Player.REPEAT_MODE_ONE
++    )
++    synchronized(snapshotLock) {
++      if (pendingWrites == 0) {
++        snapshot = next
++      }
++    }
++  }
++
++  override fun onPlayerEvents() = updateSnapshot()
++
++  // A status from before a queued command would tell JS that, say, a player it just paused still plays.
++  override fun sendStatusUpdate(map: Map<String, Any?>?) {
++    val isFinal = map != null && ("didJustFinish" in map || "error" in map)
++    statusHeldBack = !isFinal && synchronized(snapshotLock) { pendingWrites > 0 }
++    if (!statusHeldBack) {
++      super.sendStatusUpdate(map)
+     }
+   }
+ 
+@@ -146,7 +211,7 @@ class AudioPlayer(
+   }
+ 
+   override fun setPlaybackRate(rate: Float) {
+-    val playbackRate = rate.coerceIn(0.1f, 2.0f)
++    val playbackRate = boundedPlaybackRate(rate)
+     val pitch = if (preservesPitch) {
+       1f
+     } else {
+@@ -160,7 +225,9 @@ class AudioPlayer(
+     ((unsignedByte - 128).toDouble() / 128.0).toFloat()
+   }
+ 
+-  override fun currentStatus(): Map<String, Any?> {
++  override fun currentStatus(): Map<String, Any?> = buildStatus().also(::updateSnapshot)
++
++  private fun buildStatus(): Map<String, Any?> {
+     val isMuted = ref.volume == 0f
+     val isLooping = ref.repeatMode == Player.REPEAT_MODE_ONE
+     val isLoaded = ref.playbackState == Player.STATE_READY
+@@ -269,5 +336,7 @@ class AudioPlayer(
+ 
+   companion object {
+     val TAG = AudioPlayer::class.simpleName
++
++    fun boundedPlaybackRate(rate: Float) = rate.coerceIn(0.1f, 2.0f)
+   }
+ }
+diff --git a/android/src/main/java/expo/modules/audio/AudioPlayerSnapshot.kt b/android/src/main/java/expo/modules/audio/AudioPlayerSnapshot.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..d0189f91208f252eb393e1dccbcc835b8f7b4141
+--- /dev/null
++++ b/android/src/main/java/expo/modules/audio/AudioPlayerSnapshot.kt
+@@ -0,0 +1,77 @@
++package expo.modules.audio
++
++import android.os.SystemClock
++import androidx.media3.common.Player
++
++/** The state of an [AudioPlayer] as the main thread last saw it, readable from any thread. */
++data class AudioPlayerSnapshot(
++  private val status: Map<String, Any?>,
++  val playbackState: Int = Player.STATE_IDLE,
++  val isPlaying: Boolean = false,
++  private val position: Double = 0.0,
++  val duration: Double = 0.0,
++  val playbackRate: Float = 1f,
++  val volume: Float = 1f,
++  val isLooping: Boolean = false,
++  private val takenAt: Long = SystemClock.elapsedRealtime()
++) {
++  constructor(id: String) : this(
++    status = mapOf(
++      "id" to id,
++      "currentTime" to 0.0,
++      "playbackState" to "idle",
++      "timeControlStatus" to "paused",
++      "reasonForWaitingToPlay" to null,
++      "mute" to false,
++      "duration" to 0.0,
++      "playing" to false,
++      "loop" to false,
++      "didJustFinish" to false,
++      "isLoaded" to false,
++      "playbackRate" to 1f,
++      "shouldCorrectPitch" to true,
++      "isBuffering" to false,
++      "isLive" to false,
++      "currentOffsetFromLive" to null,
++      "error" to null
++    )
++  )
++
++  /** Advances with the clock between updates, as ExoPlayer estimates its own position. */
++  val currentTime: Double
++    get() {
++      if (!isPlaying) {
++        return position
++      }
++      val now = position + (SystemClock.elapsedRealtime() - takenAt) / 1000.0 * playbackRate
++      return if (duration > 0) now.coerceAtMost(maxOf(duration, position)) else now
++    }
++
++  val currentStatus: Map<String, Any?>
++    get() = status + mapOf(
++      "currentTime" to currentTime,
++      "playbackRate" to playbackRate,
++      "loop" to isLooping
++    )
++
++  fun withPlaybackRate(rate: Float) = copy(
++    position = currentTime,
++    playbackRate = rate,
++    takenAt = SystemClock.elapsedRealtime()
++  )
++
++  fun withNewSource() = copy(
++    status = status + mapOf(
++      "playbackState" to "idle",
++      "timeControlStatus" to "paused",
++      "duration" to 0.0,
++      "playing" to false,
++      "isLoaded" to false,
++      "isBuffering" to false
++    ),
++    playbackState = Player.STATE_IDLE,
++    isPlaying = false,
++    position = 0.0,
++    duration = 0.0
++  )
++}
 diff --git a/android/src/main/java/expo/modules/audio/AudioRecorder.kt b/android/src/main/java/expo/modules/audio/AudioRecorder.kt
 index 2ff4a474fdea3efa652436a8a3960c3669ad298b..1ced279991294d3d81cb20fa339ca73e5d6d6c01 100644
 --- a/android/src/main/java/expo/modules/audio/AudioRecorder.kt
@@ -263,6 +696,39 @@ index 81819c1d771bdeec093bb35a65a5e1e1af0cf9d7..b52d0cd0622c233b45115b90057c1765
  @OptIn(UnstableApi::class)
  fun buildBasicMediaSession(context: Context, player: Player, onPlay: () -> Unit): MediaSession {
    return MediaSession.Builder(context, PlayRequestingPlayer(player, onPlay))
+diff --git a/android/src/main/java/expo/modules/audio/BaseAudioPlayer.kt b/android/src/main/java/expo/modules/audio/BaseAudioPlayer.kt
+index 53571c6ffa7037091a5a8e7ccef15b2bfe0da3df..53d5d00fafb07fc8b91e852c71adb1c9918ffe1c 100644
+--- a/android/src/main/java/expo/modules/audio/BaseAudioPlayer.kt
++++ b/android/src/main/java/expo/modules/audio/BaseAudioPlayer.kt
+@@ -70,7 +70,7 @@ abstract class BaseAudioPlayer(
+       .launchIn(playerScope)
+   }
+ 
+-  protected fun sendStatusUpdate(map: Map<String, Any?>? = null) {
++  protected open fun sendStatusUpdate(map: Map<String, Any?>? = null) {
+     val data = currentStatus()
+     val body = map?.let { data + it } ?: data
+     emit(statusEventName, body)
+@@ -126,6 +126,10 @@ abstract class BaseAudioPlayer(
+       override fun onPlayerError(error: PlaybackException) {
+         this@BaseAudioPlayer.onPlayerError(error)
+       }
++
++      override fun onEvents(player: Player, events: Player.Events) {
++        this@BaseAudioPlayer.onPlayerEvents()
++      }
+     }
+     playerListener = listener
+     ref.addListener(listener)
+@@ -152,6 +156,8 @@ abstract class BaseAudioPlayer(
+     // Override in subclasses to handle errors.
+   }
+ 
++  protected open fun onPlayerEvents() = Unit
++
+   @OptIn(DelicateCoroutinesApi::class)
+   override fun sharedObjectDidRelease() {
+     onRelease?.invoke()
 diff --git a/android/src/main/java/expo/modules/audio/RecordingInputRoute.kt b/android/src/main/java/expo/modules/audio/RecordingInputRoute.kt
 new file mode 100644
 index 0000000000000000000000000000000000000000..372ab7554df73f043b9cb832a6b1d769d2ed69bf
