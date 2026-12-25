@@ -499,3 +499,22 @@ it.effect(
       yield* orchestrator.awaitActiveSteerDelivery(interrupted.threadId);
     }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect("archiving a thread dismisses its pending secret card", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const seeded = yield* seedRunningTurn("secret-archive-dismiss");
+    const card = TurnItemId.make("turn-item:secret:archive");
+    yield* seeded.record("open:archive", seeded.rootNodeId, card);
+
+    yield* orchestrator.dispatch({
+      type: "thread.archive",
+      commandId: CommandId.make("archive-while-secret"),
+      threadId: seeded.threadId,
+    });
+
+    const archived = yield* seeded.readCard(card);
+    assert.equal(archived?.secretStatus, "cancelled");
+    assert.equal(archived?.status, "cancelled");
+  }).pipe(Effect.provide(layerTest)),
+);
