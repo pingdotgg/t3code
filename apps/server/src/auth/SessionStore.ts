@@ -29,6 +29,7 @@ import type {
   ServerAuthInternalError,
   ServerAuthInvalidCredentialError,
 } from "./EnvironmentAuth.ts";
+import { isStorageFullError } from "../storageFull.ts";
 import * as PayloadSigner from "./PayloadSigner.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 import {
@@ -1038,7 +1039,6 @@ const make = Effect.gen(function* () {
         });
       }
       yield* input.consumeProof;
-      const expiresAt = DateTime.add(now, { milliseconds: Duration.toMillis(input.ttl) });
       const extended = yield* authSessions
         .extend({
           sessionId: claims.sid,
@@ -1046,25 +1046,31 @@ const make = Effect.gen(function* () {
           now,
         })
         .pipe(
+          // A full disk costs the extension, not the access: the row read next still decides.
+          Effect.catchIf(isStorageFullError, () => Effect.succeed(true)),
           Effect.mapError(
             (cause) => new SessionCredentialIssueError({ sessionId: claims.sid, cause }),
           ),
         );
-      // A revoke can land between the read above and the update.
-      if (!extended) {
-        return yield* new SessionTokenNotRenewableError({ sessionId: claims.sid });
-      }
-      const renewedToken = yield* signClaims({
-        ...claims,
-        iat: now.epochMilliseconds,
-        exp: expiresAt.epochMilliseconds,
-      });
       const session = yield* loadActiveSession(claims.sid).pipe(
         Effect.mapError(
           (cause) => new SessionCredentialVerificationError({ sessionId: claims.sid, cause }),
         ),
       );
-      if (Option.isSome(session)) yield* emitUpsert(session.value);
+      // A revoke can land between the first read and the update.
+      if (!extended || Option.isNone(session)) {
+        return yield* new SessionTokenNotRenewableError({ sessionId: claims.sid });
+      }
+      const expiresAt = DateTime.min(
+        DateTime.add(now, { milliseconds: Duration.toMillis(input.ttl) }),
+        session.value.expiresAt,
+      );
+      const renewedToken = yield* signClaims({
+        ...claims,
+        iat: now.epochMilliseconds,
+        exp: expiresAt.epochMilliseconds,
+      });
+      yield* emitUpsert(session.value);
       return {
         sessionId: claims.sid,
         token: renewedToken,
