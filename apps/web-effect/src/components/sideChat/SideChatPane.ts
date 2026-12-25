@@ -613,7 +613,10 @@ const hasMessages = (snapshot: ThreadSnapshot | null) =>
 const listedIn = (shells: AsyncResult.AsyncResult<ShellState, unknown>, threadId: ThreadId) =>
   Option.match(AsyncResult.value(shells), {
     onNone: () => false,
-    onSome: (shell) => shell.threads.some((thread) => thread.id === threadId),
+    // Side chats and subagents sit in the unlisted rows, out of the sidebar's list.
+    onSome: (shell) =>
+      shell.threads.some((thread) => thread.id === threadId) ||
+      shell.unlistedThreads?.some((thread) => thread.id === threadId),
   });
 
 const snapshotOf = (result: AsyncResult.AsyncResult<ThreadSnapshot, unknown>) =>
