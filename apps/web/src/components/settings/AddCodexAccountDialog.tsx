@@ -1,6 +1,7 @@
+import { newChatGptAccount, newChatGptAccountId } from "@t3tools/client-runtime/new-provider";
 import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { useAtomValue } from "@effect/atom-react";
@@ -42,7 +43,8 @@ export function AddCodexAccountDialog({
   const [name, setName] = useState(
     () => gt({ context: "default name for a ChatGPT account" })`Personal`,
   );
-  const displayName = `ChatGPT - ${name.trim()}`;
+  const account = newChatGptAccount(name);
+  const displayName = account.displayName!;
   const [instanceId, setInstanceId] = useState<ProviderInstanceId | null>(null);
   const [pending, setPending] = useState(false);
   const provider = useAtomValue(providersIgnoringCheckedAtAtom(environmentId), (providers) =>
@@ -56,19 +58,14 @@ export function AddCodexAccountDialog({
     if (pending || !name.trim() || !readEnvironmentScope(environmentId, AuthProvidersManageScope))
       return;
     setPending(true);
-    const id = ProviderInstanceId.make(`codex_${randomUUID()}`);
+    const id = newChatGptAccountId(randomUUID());
     const result = await update({
       environmentId,
       input: {
         patch: {
           providerInstances: {
             ...settings.providerInstances,
-            [id]: {
-              driver: CODEX_DRIVER_KIND,
-              displayName,
-              enabled: true,
-              config: { enabled: true, setupMode: "managed" },
-            },
+            [id]: account,
           },
         },
       },
