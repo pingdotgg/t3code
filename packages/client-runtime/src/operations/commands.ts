@@ -1,5 +1,5 @@
 import { msg } from "gt-i18n";
-import { translatableMessage } from "../errors/translatable.ts";
+import { translatableMessage, withI18nMessage } from "../errors/translatable.ts";
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import type { ThreadToolOverrides } from "@t3tools/contracts/agentTools";
 import {
@@ -19,8 +19,10 @@ import type { ChatAttachment, UploadChatAttachment } from "@t3tools/contracts/ch
 import type { ThreadEnvMode } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
+  ORCHESTRATION_V2_THREAD_NOT_FOUND_CODE,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2CheckpointUnavailableError,
+  OrchestrationV2DispatchCommandError,
   type OrchestrationV2Command,
   type OrchestrationV2CreationSource,
   type OrchestrationV2GetThreadProjectionInput,
@@ -46,6 +48,7 @@ import * as Effect from "effect/Effect";
 import * as Context from "effect/Context";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
@@ -361,6 +364,20 @@ export function withCommandDispatch<A, E, R, D>(
   });
 }
 
+const isDispatchCommandError = Schema.is(OrchestrationV2DispatchCommandError);
+
+/** Replaces the server's internal text when the command's thread is gone. */
+function explainMissingThread<E>(error: E) {
+  if (!isDispatchCommandError(error) || error.code !== ORCHESTRATION_V2_THREAD_NOT_FOUND_CODE) {
+    return error;
+  }
+  const { message, i18nMessage } = translatableMessage(msg("This thread no longer exists."));
+  return withI18nMessage(
+    new OrchestrationV2DispatchCommandError({ ...error, message }),
+    ...i18nMessage,
+  );
+}
+
 const dispatch = Effect.fnUntraced(function* (command: OrchestrationV2Command) {
   const observe = yield* CommandDispatchObserver;
   if (observe === undefined)
@@ -368,7 +385,7 @@ const dispatch = Effect.fnUntraced(function* (command: OrchestrationV2Command) {
   const session = yield* currentSession();
   observe(session);
   return yield* requestInSession(session, ORCHESTRATION_V2_WS_METHODS.dispatchCommand, command);
-});
+}, Effect.mapError(explainMissingThread));
 
 // The socket can close after the server accepted the frame but before it answered.
 // The server replays an accepted commandId from its receipt, so the same command
