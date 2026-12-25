@@ -17,8 +17,7 @@ import { WorkspaceFileWebPreview } from "./WorkspaceFileWebPreview";
 export function nativeViewerKind(kind: ReturnType<typeof useAttachmentDocument>["kind"]) {
   if (kind === "image") return "image" as const;
   if (kind === "pdf") return "pdf" as const;
-  if (kind === "video" || kind === "archive" || kind === "sqlite" || kind === "unsupported")
-    return "document" as const;
+  if (kind === "video" || kind === "unsupported") return "document" as const;
   return null;
 }
 

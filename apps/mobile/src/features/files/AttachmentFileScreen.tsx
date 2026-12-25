@@ -84,8 +84,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     attachment: localAttachment,
   });
   const [nativeOpen, setNativeOpen] = useState(false);
-  const isZip = document.kind === "archive" && isZipFile(params);
-  const nativeKind = isZip ? null : nativeViewerKind(document.kind);
+  const nativeKind = nativeViewerKind(document.kind);
   const [nativeViewer, setNativeViewer] = useState<"pending" | "open" | "unavailable" | null>(
     nativeKind ? "pending" : null,
   );
@@ -249,7 +248,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
   const refresh = useRefreshAssetUrl(environmentId, resource);
   const capabilities = useEnvironmentServerConfig(environmentId)?.environment.capabilities;
 
-  if (isZip && !document.error) {
+  if (document.kind === "archive" && isZipFile(params) && !document.error) {
     return (
       <ZipArchiveView
         name={params.name}

@@ -78,6 +78,9 @@ export function filePreviewKind(
     if (richDocuments) return office;
     return office === "ipynb" || mime.startsWith("text/") ? "text" : "unsupported";
   }
+  // Windows Chrome labels picked tarballs this way. Keep mobile's text-to-native fallback.
+  if (richDocuments && mime === "application/x-compressed" && extension === ".tgz")
+    return "archive";
   const binary = binaryPreviewKind(file);
   if (binary) return binary;
   if (mime === "application/pdf") return "pdf";
@@ -134,8 +137,6 @@ export function binaryPreviewKind(file: {
   const mime = file.mimeType?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
   if (["application/vnd.sqlite3", "application/x-sqlite3", "application/x-sqlite"].includes(mime))
     return "sqlite";
-  // Chrome on Windows uses this generic compression label for picked tarballs.
-  if (mime === "application/x-compressed" && /\.tgz$/i.test(file.name)) return "archive";
   if (
     [
       "application/zip",
