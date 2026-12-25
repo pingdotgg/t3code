@@ -1,4 +1,8 @@
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
+import {
+  beginAttachmentAddition,
+  endAttachmentAddition,
+} from "@t3tools/client-runtime/state/attachments";
 import { createEnvironmentThreadShellAtoms } from "@t3tools/client-runtime/state/threads";
 import {
   applyShellStreamEvent,
@@ -244,6 +248,28 @@ describe("composerDraftStore addImages", () => {
     const draft = draftFor(threadId, TEST_ENVIRONMENT_ID);
     expect(draft?.images.map((image) => image.id)).toEqual(["img-a", "img-c"]);
     expect(revokeSpy).toHaveBeenCalledWith("blob:b");
+  });
+
+  it("keeps images in the order they were added when an earlier one is ready last", () => {
+    const store = useComposerDraftStore.getState();
+    const slow = beginAttachmentAddition();
+    const fast = beginAttachmentAddition();
+    store.addImages(threadRef, [makeImage({ id: "fast", previewUrl: "blob:fast" })], {
+      addition: fast,
+    });
+    endAttachmentAddition(fast);
+    store.addImages(threadRef, [makeImage({ id: "slow", previewUrl: "blob:slow", sizeBytes: 6 })], {
+      addition: slow,
+    });
+    endAttachmentAddition(slow);
+    // No addition, like the preview element picker's screenshot: appended.
+    store.addImage(threadRef, makeImage({ id: "picked", previewUrl: "blob:picked", sizeBytes: 7 }));
+
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.images.map((image) => image.id)).toEqual([
+      "slow",
+      "fast",
+      "picked",
+    ]);
   });
 
   it("replaces an edited image in place and keeps its last save on disk when moved", () => {
@@ -536,6 +562,19 @@ describe("composerDraftStore terminal contexts", () => {
   });
 });
 
+/** The saved drafts, with each picture read from the entry its draft names. */
+function readSavedDrafts(storage: ReturnType<typeof createMemoryStorage>) {
+  const { state } = JSON.parse(storage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
+  for (const draft of Object.values<{ attachments: Array<{ dataUrl: unknown }> }>(
+    state.draftsByThreadKey,
+  )) {
+    for (const attachment of draft.attachments) {
+      attachment.dataUrl = storage.getItem(attachment.dataUrl as string);
+    }
+  }
+  return state.draftsByThreadKey;
+}
+
 describe("composerDraftStore context persistence", () => {
   const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("context-persistence"));
   const annotation: PreviewAnnotationPayload = {
@@ -646,9 +685,7 @@ describe("composerDraftStore context persistence", () => {
       vi.resetModules();
       return (await import("./composerDraftStore")).useComposerDraftStore;
     };
-    const savedDraft = () =>
-      JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string).state
-        .draftsByThreadKey[scopedThreadKey(threadRef)];
+    const savedDraft = () => readSavedDrafts(sharedStorage)[scopedThreadKey(threadRef)];
     const saveFirstImage = async (uploader: DraftActions) => {
       uploader.setPrompt(threadRef, "uploader draft");
       uploader.addImages(threadRef, hydrateImagesFromPersisted([image]));
@@ -742,6 +779,51 @@ describe("composerDraftStore context persistence", () => {
       expect(savedDraft()).toMatchObject({ prompt: "uploader draft", attachments: [image] });
     });
 
+    // regression: #65246 every pause in typing wrote the pictures of all unsent drafts again
+    it("moves pictures out of an older save once, then writes only text", async () => {
+      const key = scopedThreadKey(threadRef);
+      const otherRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("no-picture"));
+      const older = JSON.stringify({
+        version: 9,
+        state: {
+          draftsByThreadKey: { [key]: { prompt: "older", attachments: [image] } },
+          draftThreadsByThreadKey: {},
+          logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+        },
+      });
+      sharedStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, older);
+      const save = sharedStorage.setItem;
+      const write = vi.spyOn(sharedStorage, "setItem");
+      const pictureWrites = () =>
+        write.mock.calls.filter(([, value]) => value.includes(image.dataUrl));
+      const editor = (await openStore()).getState();
+
+      // A full storage refuses the picture's own entry: the older save must stay whole.
+      write.mockImplementation((name, value) => {
+        if (value === image.dataUrl) throw new Error("QuotaExceededError");
+        save(name, value);
+      });
+      editor.setPrompt(otherRef, "a");
+      await vi.advanceTimersByTimeAsync(300);
+      expect(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY)).toBe(older);
+
+      write.mockClear();
+      write.mockImplementation(save);
+      for (const prompt of ["ab", "abc", "abcd"]) {
+        editor.setPrompt(otherRef, prompt);
+        await vi.advanceTimersByTimeAsync(300);
+      }
+      expect(pictureWrites()).toHaveLength(1);
+      expect(savedDraft()).toMatchObject({ prompt: "older", attachments: [image] });
+
+      const [pictureKey] = pictureWrites()[0]!;
+      const reloaded = (await openStore()).getState();
+      expect(reloaded.getComposerDraft(threadRef)?.persistedAttachments).toEqual([image]);
+      reloaded.clearComposerContent(threadRef);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(sharedStorage.getItem(pictureKey)).toBeNull();
+    });
+
     it("leaves the other tab's draft alone after a send with no follow-up", async () => {
       const editor = await openEditorBeforeUpload(seedSettings);
       editor.setPrompt(threadRef, "sent message");
@@ -783,8 +865,7 @@ describe("composerDraftStore context persistence", () => {
       expect(draft()?.nonPersistedImageIds).toEqual([image.id]);
       window.dispatchEvent(new Event("beforeunload"));
       expect(draft()?.nonPersistedImageIds).toEqual([]);
-      const saved = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
-      expect(saved.state.draftsByThreadKey[scopedThreadKey(threadRef)]?.attachments).toEqual([
+      expect(readSavedDrafts(sharedStorage)[scopedThreadKey(threadRef)]?.attachments).toEqual([
         attachment,
       ]);
     } finally {

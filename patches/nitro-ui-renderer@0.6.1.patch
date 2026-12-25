@@ -826,7 +826,7 @@ index 7a200d3d72630a7b0c61063fe0391c5630e8ee88..6d091eecbb207aa358b17ccd8c5845a1
    }
  
 diff --git a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
-index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..131d4ac12232323bd8f4fa8b0bb85700035bef24 100644
+index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef45d025af 100644
 --- a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 +++ b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 @@ -1,9 +1,22 @@
@@ -1038,7 +1038,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..131d4ac12232323bd8f4fa8b0bb85700
      applyGeneration += 1
      let generation = applyGeneration
      var nativeSnapshot = NSDiffableDataSourceSnapshot<Int, String>()
-@@ -174,30 +212,429 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -174,30 +212,430 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        cellRenderer = renderer
        onApplied = completion
        animated = shouldAnimate
@@ -1074,9 +1074,10 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..131d4ac12232323bd8f4fa8b0bb85700
 +  private var pinnedToEnd = false
 +  public var isPinnedToEnd: Bool { anchorsToEnd && pinnedToEnd }
 +
-+  /// Tracks whether the user left the end; programmatic offsets (ours, UIKit's) don't count.
++  /// Tracks whether the user left the end; programmatic offsets (ours, UIKit's) don't count. Nor does a
++  /// finger that rests without dragging: a reply streaming in under it grows the content, not the scroll.
 +  private func updatePinnedFromScroll() {
-+    guard anchorsToEnd, isTracking || isDragging || isDecelerating else { return }
++    guard anchorsToEnd, isDragging || isDecelerating else { return }
 +    pinnedToEnd = contentOffset.y >= endOffset - 4
 +  }
 +
@@ -1478,7 +1479,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..131d4ac12232323bd8f4fa8b0bb85700
      layoutIfNeeded()
    }
  
-@@ -205,19 +642,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -205,19 +643,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      guard bindingCell !== cell else { return }
      let mainAxisChanged = isHorizontal ? size.width != previousSize.width : size.height != previousSize.height
      guard mainAxisChanged else { return }
@@ -1505,7 +1506,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..131d4ac12232323bd8f4fa8b0bb85700
      }
    }
  
-@@ -227,9 +659,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -227,9 +660,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        itemsById = snapshot.itemsById
        indices = snapshot.indices
        renderableIds = Set(snapshot.indices.keys)
@@ -1519,7 +1520,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..131d4ac12232323bd8f4fa8b0bb85700
      }
      let completion = onApplied
      onApplied = nil
-@@ -267,14 +703,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -267,14 +704,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      } else {
        width = width ?? Double(crossAxisSize)
      }
@@ -1585,10 +1586,10 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..131d4ac12232323bd8f4fa8b0bb85700
  }
 diff --git a/Sources/NitroUIRenderer/Components/List/NativeListLayout.swift b/Sources/NitroUIRenderer/Components/List/NativeListLayout.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..b03f677ae7c9b8d88c6f87a2374bd384752db765
+index 0000000000000000000000000000000000000000..37929c1078a73e2e46f08cfaf5f8ab77d2bf1802
 --- /dev/null
 +++ b/Sources/NitroUIRenderer/Components/List/NativeListLayout.swift
-@@ -0,0 +1,167 @@
+@@ -0,0 +1,174 @@
 +internal import UIKit
 +
 +/// Stacks rows vertically at the heights the list last measured, or its estimate for new rows.
@@ -1599,6 +1600,9 @@ index 0000000000000000000000000000000000000000..b03f677ae7c9b8d88c6f87a2374bd384
 +  /// `heights[i]` is row i's height and `starts[i]` its top edge. `starts` has one more entry, the content's end.
 +  private var heights: [CGFloat] = []
 +  private var starts: [CGFloat] = [0]
++  /// Row i's attributes, made when first asked for. UIKit asks for the visible rows on every scroll
++  /// frame, so they are kept until the row moves or resizes.
++  private var attributes: [UICollectionViewLayoutAttributes?] = []
 +  private var needsReload = true
 +
 +  var insets = UIEdgeInsets.zero {
@@ -1624,11 +1628,13 @@ index 0000000000000000000000000000000000000000..b03f677ae7c9b8d88c6f87a2374bd384
 +    heights = list.rowHeights()
 +    starts = [insets.top]
 +    starts.reserveCapacity(heights.count + 1)
++    attributes = Array(repeating: nil, count: heights.count)
 +    updateStarts(from: 0)
 +  }
 +
 +  private func updateStarts(from row: Int) {
 +    starts.removeSubrange((row + 1)...)
++    for index in row..<attributes.count { attributes[index] = nil }
 +    var end = starts[row]
 +    for height in heights[row...] {
 +      end += height
@@ -1651,10 +1657,12 @@ index 0000000000000000000000000000000000000000..b03f677ae7c9b8d88c6f87a2374bd384
 +  override func layoutAttributesForItem(at indexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
 +    reloadIfNeeded()
 +    let row = indexPath.item
-+    guard heights.indices.contains(row) else { return nil }
-+    let attributes = UICollectionViewLayoutAttributes(forCellWith: indexPath)
-+    attributes.frame = CGRect(x: insets.left, y: starts[row], width: list?.crossAxisSize ?? 0, height: heights[row])
-+    return attributes
++    guard heights.indices.contains(row), attributes.indices.contains(row) else { return nil }
++    if let kept = attributes[row] { return kept }
++    let made = UICollectionViewLayoutAttributes(forCellWith: indexPath)
++    made.frame = CGRect(x: insets.left, y: starts[row], width: list?.crossAxisSize ?? 0, height: heights[row])
++    attributes[row] = made
++    return made
 +  }
 +
 +  override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {

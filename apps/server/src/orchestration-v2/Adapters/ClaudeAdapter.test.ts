@@ -8329,6 +8329,44 @@ describe("ClaudeAdapter rollback", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("forks from a turn that replied before a worktree handoff detached its session", () =>
+    Effect.gen(function* () {
+      const uuid = "00000000-0000-4000-8000-0000000009aa";
+      const h = yield* makeClaudeHarness();
+      const side = yield* makeClaudeHarness({
+        query: { onForkSession: () => Effect.succeed({ sessionId: "forked" }) },
+      });
+      yield* h.startTurn("Move to a worktree.");
+      yield* h.claude.emitAndWait(F.assistantText("Moving.", { uuid }));
+      // No terminal follows a detach, so RunExecutionService settles the last running snapshot.
+      const { providerTurn: live } = yield* h.harness.awaitEventOf(
+        "provider_turn.updated",
+        (e) => e.providerTurn.tokenUsage !== undefined,
+      );
+      const settled = {
+        ...live,
+        status: "interrupted" as const,
+        completedAt: live.startedAt,
+      };
+      yield* side.runtime.forkThread({
+        sourceProviderThread: h.providerThread,
+        sourceProviderTurns: [
+          settled,
+          {
+            ...settled,
+            id: ProviderTurnId.make("next"),
+            ordinal: settled.ordinal + 1,
+            status: "running",
+            completedAt: null,
+          },
+        ],
+        providerTurnId: settled.id,
+        targetThreadId: ThreadId.make("side"),
+      });
+      assert.equal(side.claude.forkCalls()[0]?.options.upToMessageId, uuid);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "uses only main-thread assistant uuids for rollback cursors, supports /compact rewind, and bounds forks",
     () =>
@@ -9608,6 +9646,66 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       );
       yield* h.awaitTerminal(4);
       assert.isFalse(yield* h.hasPendingBackgroundWork);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps a replayed wake running when only the earlier wake's result is buffered", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const commands = ["first", "second"].map((name) => ({
+        taskId: `task-${name}`,
+        toolUseId: `toolu_${name}`,
+        runId: `run-${name}`,
+      }));
+      yield* h.startTurn("Run both commands in the background, then reply.");
+      yield* h.claude.emitAll([
+        ...commands.map((command) =>
+          F.taskStarted({
+            ...command,
+            description: WAKE_TASK_DESCRIPTION,
+            isBackgrounded: true,
+            taskType: "local_bash",
+          }),
+        ),
+        ...commands.map((command) => F.taskNotification({ ...command, summary: WAKE_SUMMARY })),
+        turnOneResult,
+      ]);
+      yield* h.awaitTerminal(1);
+
+      yield* h.claude.emitAndWait(F.init());
+      yield* h.claude.emitAndWait(F.assistantText("First done."));
+      yield* h.claude.emitAndWait(
+        F.result({
+          result: "First done.",
+          origin: { kind: "task-notification", runId: "run-first" },
+        }),
+      );
+      yield* h.claude.emitAndWait(F.init());
+      yield* h.claude.emitAndWait(F.assistantText("Second is being handled."));
+      yield* h.awaitContinuation(1);
+      const wake = yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
+      yield* h.claude.emitAndWait(F.assistantText("Second done."));
+      yield* h.claude.emitAndWait(
+        F.result({
+          result: "Second done.",
+          origin: { kind: "task-notification", runId: "run-second" },
+        }),
+      );
+      yield* h.awaitTerminal(2);
+      assert.deepEqual(
+        {
+          texts: h.harness
+            .eventsOf("message.updated")
+            .flatMap((e) => (e.message.runId === wake.runId ? [e.message.text] : [])),
+          roster: h.publishedRoster().map((task) => task.taskId),
+          pending: yield* h.hasPendingBackgroundWork,
+        },
+        {
+          texts: ["First done.", "Second is being handled.", "Second done."],
+          roster: [],
+          pending: false,
+        },
+      );
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
@@ -12576,6 +12674,45 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
           ),
         );
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps a workflow member's command when Claude moves it to the background", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const h = yield* makeWorkflowHarness();
+      const command = "cd /repo\nvp run build";
+      yield* fileSystem.writeFileString(
+        NodePath.join(h.transcriptDir, "agent-a1.jsonl"),
+        memberAssistantLine("line-build", "msg_a1", [
+          { type: "tool_use", id: "toolu_a1_build", name: "Bash", input: { command } },
+        ]),
+      );
+      yield* h.startTurn("Run the alpha workflow.");
+      yield* launchWorkflow(h);
+      const threadId = wfMemberEvents(h, 1)[0]?.subagent.childThreadId;
+      const item = wfMemberItems(h, threadId).find((i) => i.type === "command_execution");
+      assert.isDefined(item);
+
+      yield* h.claude.emitAll([
+        F.taskStarted({
+          taskId: "member-build",
+          toolUseId: "toolu_a1_build",
+          description: command,
+          isBackgrounded: false,
+          taskType: "local_bash",
+        }),
+        F.bgTasksChanged([
+          { task_id: "member-build", task_type: "local_bash", description: command },
+        ]),
+      ]);
+      yield* h.harness.awaitMatchingEvent(() =>
+        h.publishedRoster().some((t) => t.taskId === "member-build"),
+      );
+      assert.deepInclude(
+        h.publishedRoster().find((t) => t.taskId === "member-build"),
+        { command, itemId: item!.id, sourceThreadId: threadId! },
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect("gives a resumed run's reused answer its own message, without the earlier work", () =>
