@@ -31,7 +31,7 @@ import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
 import { useAndroidWorkspaceRoot } from "./AndroidWorkspaceTabsProvider";
 import { useNavigationTabOrder, useHiddenNavigationTabs } from "./navigation-tabs";
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
-import { useOpenFeedback } from "../../home/FeedbackSheet";
+import { useOpenFeedback } from "../../home/useOpenFeedback";
 import {
   FLOATING_TABS,
   floatingTabsBarWidth,

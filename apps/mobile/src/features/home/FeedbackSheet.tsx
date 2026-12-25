@@ -15,16 +15,9 @@ import { Button } from "../../components/ui/Button";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { SheetScrollView } from "../../components/ui/SheetScrollView";
-import { rootNavigationRef } from "../../lib/rootNavigation";
 import { uuidv4 } from "../../lib/uuid";
 import { ScheduledTaskPromptField } from "../settings/components/ScheduledTaskPromptField";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
-
-/** Opens feedback from the workspace tab bars, or undefined while no S3 Connect account is signed in. */
-export function useOpenFeedback() {
-  const signedIn = useAtomValue(managedRelaySessionAtom) !== null;
-  return signedIn ? () => rootNavigationRef.navigate("Feedback") : undefined;
-}
 
 /** The Feedback route. A route rather than a sheet in the workspace, since every tab bar opens it. */
 export function FeedbackSheet() {

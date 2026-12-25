@@ -16,7 +16,7 @@ vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
 vi.mock("../../components/ui/EmptyState", () => ({ EmptyState: () => null }));
 vi.mock("../../state/entities", () => ({ useEnvironmentPreviewTunnelOff: () => false }));
 vi.mock("../../state/environments", () => ({
-  useEnvironments: () => ({ presentationById: new Map() }),
+  useEnvironments: () => ({ environments: [], presentationById: new Map() }),
 }));
 vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeVariables: {} }),

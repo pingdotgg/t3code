@@ -144,6 +144,7 @@ vi.mock("../../state/entities", () => ({
     ]),
 }));
 vi.mock("../../state/use-remote-environment-registry", () => ({
+  useSavedEnvironmentLabels: () => new Map(),
   useRemoteEnvironmentRuntime: () => ({ connectionState: "connected" }),
   useRemoteConnectionStatus: () => ({
     connectedEnvironments: state.environments.map((environment) => ({

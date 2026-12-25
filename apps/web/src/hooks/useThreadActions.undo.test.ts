@@ -121,6 +121,7 @@ vi.mock("../state/sandbox", () => ({
   readSandboxEnvironmentIds: () => new Set(),
   resolveWakeableSandboxForEnvironment: () => sandboxMocks.wakeable,
   resolveWakeableSandboxForEnvironmentAsync: sandboxMocks.resolveWakeableSandboxForEnvironmentAsync,
+  shownSandboxName: (name: string) => name,
   wakeExistingSandboxEnvironment: sandboxMocks.wakeExistingSandboxEnvironment,
 }));
 vi.mock("../state/presentation", async (original) => {

@@ -101,10 +101,14 @@ export class PlatformEnvironmentRemovalError extends Schema.TaggedError<Platform
 }
 
 /** Stops a deleted sandbox's connection retrying while its threads stay readable here. */
-const DELETED_SANDBOX_PAUSE = new ConnectionBlockedError({
-  reason: "unsupported",
-  ...translatableDetail(msg("This sandbox was deleted. Its threads stay readable on this device.")),
-});
+// Made when it is needed: the desktop app loads this module before its translations are set up.
+const deletedSandboxPause = () =>
+  new ConnectionBlockedError({
+    reason: "unsupported",
+    ...translatableDetail(
+      msg("This sandbox was deleted. Its threads stay readable on this device."),
+    ),
+  });
 
 /** A connection's last use is saved at most this often while it stays connected. */
 const ACTIVITY_WRITE_INTERVAL_MS = 60 * 60 * 1000;
@@ -1578,13 +1582,13 @@ export const make = Effect.gen(function* () {
     );
     yield* Effect.forEach(
       stale.pause,
-      (environmentId) => setCompatibility(environmentId, DELETED_SANDBOX_PAUSE),
+      (environmentId) => setCompatibility(environmentId, deletedSandboxPause()),
       { discard: true },
     );
     // A sandbox listed again, or no longer known to be gone, may connect again.
     for (const [environmentId, entry] of yield* SubscriptionRef.get(entries)) {
       if (
-        entry.unsupportedReason === DELETED_SANDBOX_PAUSE.message &&
+        entry.unsupportedReason === deletedSandboxPause().message &&
         options.isGone?.(environmentId) !== true
       ) {
         yield* setCompatibility(environmentId, null);

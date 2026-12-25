@@ -15,7 +15,7 @@ import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { useFloatingWorkspaceTabs, useSidebarWorkspaceTabs } from "./useSystemWorkspaceTabBar";
 import { useWorkspaceCompose } from "./useWorkspaceCompose";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
-import { useOpenFeedback } from "../../home/FeedbackSheet";
+import { useOpenFeedback } from "../../home/useOpenFeedback";
 
 const NativeSidebarTabBar = requireNativeView<
   ViewProps & {

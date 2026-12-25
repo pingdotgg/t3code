@@ -32,6 +32,10 @@ vi.mock("../../connection/catalog", () => ({
   },
 }));
 
+vi.mock("../../state/sandbox", () => ({
+  setS3ConnectAccountEmail: vi.fn(),
+  syncControlPlaneS3ConnectAccount: vi.fn(async () => {}),
+}));
 vi.mock("./cloud-drafts", () => ({ removeCloudEnvironments: {} }));
 vi.mock("./connectOnboarding", () => ({
   clearConnectOnboardingRequest: vi.fn(),

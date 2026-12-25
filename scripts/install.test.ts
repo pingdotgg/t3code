@@ -93,7 +93,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer feed
     const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-feed-"));
     const target = NodePath.join(root, "home/runtime/versions", version);
     const server = NodeHttp.createServer((request, response) => {
-      if (request.url === "/desktop/latest-linux.yml") {
+      // latest-linux.yml, or latest-linux-arm64.yml on an arm64 machine.
+      if (/^\/desktop\/latest-linux(-arm64)?\.yml$/.test(request.url ?? "")) {
         return response.end(`version: ${version}\nfiles: []\n`);
       }
       response.writeHead(404).end();
@@ -102,6 +103,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer feed
       // An existing completed install isolates release resolution from archive downloads.
       await NodeFSP.mkdir(target, { recursive: true });
       await NodeFSP.writeFile(NodePath.join(target, ".install-complete"), `${version}\n`);
+      await NodeFSP.writeFile(NodePath.join(target, "t3"), "#!/bin/sh\n", { mode: 0o755 });
       await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
       const address = server.address();
       if (!address || typeof address === "string") throw new Error("Expected a TCP listener");
