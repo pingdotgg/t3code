@@ -876,7 +876,24 @@ describe("CodexAdapter session lifecycle & initialize", () => {
                     };
                   }),
                 )
-              : fallback(),
+              : method.startsWith("thread/goal/")
+                ? // The list loads again once the old goal is gone.
+                  Ref.set(known, ["gpt-5.4"]).pipe(
+                    Effect.when(Effect.succeed(method === "thread/goal/clear")),
+                    Effect.as({
+                      goal: {
+                        threadId: "fake-codex-thread-1",
+                        objective: "Ship the feature",
+                        status: "paused",
+                        tokenBudget: null,
+                        tokensUsed: 0,
+                        timeUsedSeconds: 3,
+                        createdAt: 1_782_622_440,
+                        updatedAt: 1_782_622_450,
+                      },
+                    }),
+                  )
+                : fallback(),
         },
       });
       const sent = (method: string) =>
@@ -905,6 +922,11 @@ describe("CodexAdapter session lifecycle & initialize", () => {
       yield* Ref.set(known, []);
       yield* thread.turn("work", { modelSelection });
       assert.equal(turnStarts(), 3);
+
+      // The new goal has replaced the old one, so its turn must not be refused any more.
+      yield* thread.startTurn("/goal Another feature", { modelSelection });
+      assert.equal(sent("thread/goal/clear"), 1);
+      assert.equal(turnStarts(), 4);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

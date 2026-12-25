@@ -9500,11 +9500,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const knownModels = new Set(
           readCustomModelEntries(adapterOptions.settings.customModels).map((entry) => entry.slug),
         );
+        // Not asked twice: by the second time `/goal` has replaced the thread's goal.
+        const unlistedTurns = new WeakSet<ProviderAdapter.ProviderAdapterTurnInput>();
         const requireKnownModel = Effect.fn("CodexAdapter.requireKnownModel")(function* (
           turnInput: ProviderAdapter.ProviderAdapterTurnInput,
         ) {
           const { model } = turnInput.modelSelection;
           if (resolvedRuntime === undefined || knownModels.has(model)) return;
+          if (unlistedTurns.has(turnInput)) return;
           // The provider check already asked this version, so most turns wait for no request here.
           const probed = yield* adapterOptions.probedModels ?? Effect.succeed(null);
           if (
@@ -9522,6 +9525,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             Effect.orElseSucceed((): ReadonlyArray<string> => []),
           );
           if (codexKnowsModel(listed, model)) knownModels.add(model);
+          if (listed.length === 0) unlistedTurns.add(turnInput);
           if (listed.length === 0 || knownModels.has(model)) return;
           return yield* new ProviderAdapter.ProviderAdapterTurnStartError({
             driver: CODEX_PROVIDER,

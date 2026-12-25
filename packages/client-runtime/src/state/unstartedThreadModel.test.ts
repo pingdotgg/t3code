@@ -39,12 +39,13 @@ describe("resolveUnstartedThreadModelSelection", () => {
       updateRequiredModels: [{ slug: codex.model, name: "GPT-5.4", minVersion: "2.0.0" }],
     });
     const own = { ...codex, model: "gpt-older" };
-    const resolve = (ownDefault: typeof own | null) =>
-      resolveUnstartedThreadModelSelection(unstarted, [outdated], (instanceId) =>
+    const resolve = (ownDefault: typeof own | null, models: ServerProvider["models"] = []) =>
+      resolveUnstartedThreadModelSelection(unstarted, [{ ...outdated, models }], (instanceId) =>
         instanceId === codex.instanceId ? ownDefault : claude,
       );
     expect(resolve(own)).toBe(own);
     expect(resolve(null)).toBe(claude);
+    expect(resolve(own, [{ slug: codex.model, isCustom: true } as never])).toBe(codex);
   });
 
   it("keeps the seed while its agent is still being checked, or once the thread started", () => {
