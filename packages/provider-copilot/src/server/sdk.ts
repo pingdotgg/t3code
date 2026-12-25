@@ -4,6 +4,10 @@ import {
   type ProviderInstanceEnvironment,
 } from "@t3tools/contracts/providerInstance";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import {
+  parseCliVersionResult,
+  spawnAndCollect,
+} from "@t3tools/provider-core/server/snapshotProbe";
 import { AgentScope, createScopeStopper, trackAgentProcess } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
@@ -25,6 +29,14 @@ type SdkSession = Awaited<ReturnType<SdkClient["createSession"]>>;
 type SdkRpc = SdkClient["rpc"];
 
 type SdkAgents = Awaited<ReturnType<SdkRpc["agents"]["discover"]>>["agents"];
+
+type SdkSignIn = SdkRpc["account"]["authenticate"];
+type SdkSignInRequest = Parameters<SdkSignIn["begin"]>[0];
+export type CopilotSignInRequest = Extract<
+  SdkSignInRequest,
+  { readonly kind: "gitHub" | "gitHubEnterpriseCloud" }
+>;
+export type CopilotSignInStep = Awaited<ReturnType<SdkSignIn["advance"]>>;
 
 export type CopilotEvent = CopilotSdkModule.SessionEvent;
 export type CopilotEventOf<Type extends CopilotEvent["type"]> = Extract<
@@ -54,6 +66,7 @@ export type CopilotTask = Awaited<ReturnType<SdkSession["rpc"]["tasks"]["list"]>
 export type CopilotPermissionHandler = NonNullable<
   NonNullable<CopilotSessionOptions["permissions"]>["onRequest"]
 >;
+export type CopilotPermissionRequest = Parameters<CopilotPermissionHandler>[0];
 export type CopilotPermissionInvocation = Parameters<CopilotPermissionHandler>[1];
 export type CopilotPermissionResult = Awaited<ReturnType<CopilotPermissionHandler>>;
 export type CopilotPermissionMode = NonNullable<
@@ -80,6 +93,96 @@ export interface CopilotSessionRules {
   readonly deniedUrls: ReadonlyArray<string>;
   /** The user's own guidance for the review behind the assisted permission mode. */
   readonly assistedApprovalInstructions?: string | undefined;
+}
+
+type SavedProviders = Awaited<ReturnType<SdkRpc["providers"]["config"]["read"]>>;
+type SavedModel = SavedProviders["models"][number];
+type SessionProviders = NonNullable<
+  Parameters<SdkSession["rpc"]["provider"]["add"]>[0]["providers"]
+>;
+
+const savedModelId = ({ provider, id }: SavedModel) => `${provider}/${id}`;
+
+/** A model from Copilot's `providers.json`, in the shape of the account's own. */
+const savedModel = (model: SavedModel): CopilotModel => {
+  const maxPromptTokens = model.maxPromptTokens ?? model.capabilities?.limits?.max_prompt_tokens;
+  return {
+    id: savedModelId(model),
+    name: model.name?.trim() || savedModelId(model),
+    capabilities: {
+      limits: maxPromptTokens === undefined ? {} : { max_prompt_tokens: maxPromptTokens },
+    },
+  };
+};
+
+const ENVIRONMENT_PROVIDER = "custom";
+
+/**
+ * The provider Copilot's CLI takes from its environment variables. Its runtime leaves them to the
+ * host. As in the CLI, they replace `providers.json` unless `COPILOT_PROVIDERS_CONFIG` names one.
+ */
+export function copilotEnvironmentProvider(
+  environment: NodeJS.ProcessEnv,
+): SavedProviders | undefined {
+  const read = (name: string) => environment[name]?.trim() || undefined;
+  const limit = (name: string) => {
+    const tokens = Number(read(name));
+    return Number.isSafeInteger(tokens) && tokens > 0 ? tokens : undefined;
+  };
+  const baseUrl = read("COPILOT_PROVIDER_BASE_URL");
+  if (baseUrl === undefined || read("COPILOT_PROVIDERS_CONFIG") !== undefined) return undefined;
+  const modelId = read("COPILOT_PROVIDER_MODEL_ID");
+  const wireModel = read("COPILOT_PROVIDER_WIRE_MODEL");
+  const id = read("COPILOT_MODEL") ?? modelId;
+  const type = read("COPILOT_PROVIDER_TYPE");
+  const wireApi = read("COPILOT_PROVIDER_WIRE_API");
+  const transport = read("COPILOT_PROVIDER_TRANSPORT");
+  const apiKey = read("COPILOT_PROVIDER_API_KEY");
+  const apiKeyCommand = read("COPILOT_PROVIDER_API_KEY_COMMAND");
+  const bearerToken = read("COPILOT_PROVIDER_BEARER_TOKEN");
+  const apiVersion = read("COPILOT_PROVIDER_AZURE_API_VERSION");
+  const headers = Object.fromEntries(
+    (read("COPILOT_PROVIDER_HEADERS") ?? "").split(/\r?\n|\\n/u).flatMap((line) => {
+      const colon = line.indexOf(":");
+      return colon < 1 ? [] : [[line.slice(0, colon).trim(), line.slice(colon + 1).trim()]];
+    }),
+  );
+  const maxPromptTokens = limit("COPILOT_PROVIDER_MAX_PROMPT_TOKENS");
+  const maxOutputTokens = limit("COPILOT_PROVIDER_MAX_OUTPUT_TOKENS");
+  const vision = read("COPILOT_PROVIDER_VISION");
+  const provider = {
+    name: ENVIRONMENT_PROVIDER,
+    baseUrl,
+    ...(type === undefined ? {} : { type }),
+    ...(wireApi === undefined ? {} : { wireApi }),
+    ...(transport === undefined ? {} : { transport }),
+    ...(apiKey === undefined ? {} : { apiKey }),
+    ...(apiKeyCommand === undefined ? {} : { apiKeyCommand }),
+    ...(bearerToken === undefined ? {} : { bearerToken }),
+    ...(apiVersion === undefined ? {} : { azure: { apiVersion } }),
+    ...(Object.keys(headers).length === 0 ? {} : { headers }),
+  };
+  return {
+    // Copilot reads these variables too, and does not start with a value it does not take.
+    providers: [{ provider } as SavedProviders["providers"][number]],
+    models:
+      id === undefined
+        ? []
+        : [
+            {
+              provider: ENVIRONMENT_PROVIDER,
+              id,
+              name: id,
+              ...(modelId === undefined ? {} : { modelId }),
+              ...(wireModel === undefined ? {} : { wireModel }),
+              ...(maxPromptTokens === undefined ? {} : { maxPromptTokens }),
+              ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
+              ...(vision === undefined
+                ? {}
+                : { capabilities: { supports: { vision: vision.toLowerCase() === "true" } } }),
+            },
+          ],
+  };
 }
 
 type AutoCatalog = NonNullable<Awaited<ReturnType<SdkRpc["models"]["list"]>>["auto"]>;
@@ -118,7 +221,8 @@ export interface CopilotSessionHandle {
     options: {
       readonly reasoningEffort?: string;
       readonly contextTier?: "default" | "long_context";
-      readonly autoTier?: CopilotAutoTier["id"];
+      /** Null returns Auto to Copilot's default; left out, the session keeps the tier it has. */
+      readonly autoTier?: CopilotAutoTier["id"] | null;
     },
   ) => Promise<void>;
   readonly rename: (name: string) => Promise<void>;
@@ -152,13 +256,13 @@ export interface CopilotSessionHandle {
   readonly endShells: () => Promise<void>;
   /** Drops `eventId` and everything after it from the conversation. */
   readonly truncate: (eventId: string) => Promise<void>;
-  readonly compact: () => Promise<boolean>;
+  readonly compact: (instructions?: string) => Promise<boolean>;
   /** `abort` leaves a running `compact` alone. */
   readonly abortCompaction: () => Promise<void>;
   /** The skills, and those of Copilot's own commands that T3 offers. */
   readonly commandNames: () => Promise<ReadonlyArray<string>>;
   /** The prompt a skill or command stands for, as when it is invoked in Copilot's own CLI. */
-  readonly commandPrompt: (name: string, input: string) => Promise<string | undefined>;
+  readonly commandPrompt: (name: string, input: string) => Promise<string>;
 }
 
 export interface CopilotClientHandle {
@@ -168,14 +272,28 @@ export interface CopilotClientHandle {
   readonly auth: () => Promise<{
     readonly isAuthenticated: boolean;
     readonly login?: string | undefined;
+    /** Where the login comes from: `user` is one Copilot saved itself. */
+    readonly authType?: Awaited<ReturnType<SdkClient["getAuthStatus"]>>["authType"];
   }>;
+  readonly beginSignIn: (request: CopilotSignInRequest) => Promise<string>;
+  /** Waits for the user once their page or code is out. `allowPlaintext` answers only that step. */
+  readonly advanceSignIn: (flowId: string, allowPlaintext?: boolean) => Promise<CopilotSignInStep>;
+  readonly cancelSignIn: (flowId: string) => Promise<void>;
+  /** Makes a saved account the one new runtimes use; signing in alone keeps the previous one. */
+  readonly useAccount: (accountId: string) => Promise<void>;
+  /** Removes the login Copilot saved. It refuses one that belongs to `gh` or a token. */
+  readonly signOut: () => Promise<void>;
   readonly account: () => Promise<{
     readonly plan: string | undefined;
     readonly quotaReset: string | undefined;
+    readonly chatEnabled: boolean | undefined;
+    readonly canSignUp: boolean | undefined;
   }>;
   readonly settings: () => Promise<CopilotSettingsDocument>;
   readonly models: () => Promise<ReadonlyArray<CopilotModel>>;
-  /** What the Auto model can be told to favor, for the tiers this account may use. */
+  /** The user's own models, which need no GitHub account. `models` includes them. */
+  readonly ownModels: () => Promise<ReadonlyArray<CopilotModel>>;
+  /** The tiers of the Auto model that Copilot shows this account, including ones its plan lacks. */
   readonly autoTiers: () => Promise<ReadonlyArray<CopilotAutoTier>>;
   readonly quota: () => Promise<CopilotQuota>;
   readonly skills: (cwd: string) => Promise<ReadonlyArray<CopilotSkill>>;
@@ -188,6 +306,8 @@ export interface CopilotClientHandle {
     sessionId: string,
     options: CopilotSessionOptions,
   ) => Promise<CopilotSessionHandle>;
+  /** Whether another process, such as Copilot's own CLI, has the session open. */
+  readonly isOpenElsewhere: (sessionId: string) => Promise<boolean>;
   /** Copies a session up to, but not including, `toEventId`; all of it without one. */
   readonly forkSession: (sessionId: string, toEventId?: string) => Promise<string>;
   /** One answer from a session that is deleted again. */
@@ -214,6 +334,8 @@ export class CopilotSdkError extends Schema.TaggedError<CopilotSdkError>()("Copi
     "session_missing",
     "request_failed",
   ]),
+  /** The version that ran, when `unsupported_version` could still read it. */
+  version: Schema.optional(Schema.String),
   cause: Schema.optional(Schema.Defect()),
 }) {
   override get message(): string {
@@ -221,14 +343,21 @@ export class CopilotSdkError extends Schema.TaggedError<CopilotSdkError>()("Copi
   }
 }
 
-export function copilotFailureMessage({ reason, operation }: CopilotSdkError): string {
+/**
+ * The SDK starts the CLI with `--no-auto-update`, which runs the installed binary even when Copilot
+ * has downloaded a newer version beside it. A plain `copilot update` runs as that newer version,
+ * finds nothing to do and leaves the binary alone, so the update needs the flag too.
+ */
+export const COPILOT_UPDATE_ARGS = ["--no-auto-update", "update"] as const;
+
+export function copilotFailureMessage({ reason, operation, version }: CopilotSdkError): string {
   switch (reason) {
     case "not_installed":
-      return "GitHub Copilot CLI (`copilot`) was not found. Install it, or set its binary path in Settings > Providers.";
+      return "GitHub Copilot CLI (`copilot`) was not found. Install it, or set its Command in Settings > Providers.";
     case "unsupported_version":
-      return "This GitHub Copilot CLI version is not compatible with T3 Code. Run `copilot update`, then try again.";
+      return `${version === undefined ? "This GitHub Copilot CLI version" : `GitHub Copilot CLI ${version}`} is not compatible with T3 Code. Update it in Settings > Providers or run \`copilot ${COPILOT_UPDATE_ARGS.join(" ")}\`, then try again.`;
     case "not_signed_in":
-      return "GitHub Copilot is not signed in. Run `copilot login` in a terminal, then try again.";
+      return "GitHub Copilot is not signed in. Sign in from Settings > Providers, then try again.";
     case "session_missing":
       return "GitHub Copilot no longer has this conversation.";
     case "request_failed":
@@ -270,6 +399,9 @@ export const acceptAssistedApproval = async (): Promise<CopilotPermissionResult>
 // The SDK gives up after a minute by default; callers here set their own limit.
 const COMPLETE_TIMEOUT_MS = 10 * 60_000;
 
+// Copilot refuses a longer name instead of shortening it.
+const MAX_NAME_LENGTH = 100;
+
 const isWindowsShim = (command: string) => /\.(?:cmd|bat|ps1)$/iu.test(command);
 
 /**
@@ -280,15 +412,20 @@ const resolveCopilotExecutable = Effect.fn("CopilotSdk.resolveExecutable")(funct
   binaryPath: string,
   environment: NodeJS.ProcessEnv,
 ) {
-  const command = yield* resolveCommandPath(binaryPath, { env: environment }).pipe(
+  const resolved = yield* resolveCommandPath(binaryPath, { env: environment }).pipe(
     Effect.orElseSucceed(() => null),
   );
-  if (command === null) {
+  if (resolved === null) {
     return yield* new CopilotSdkError({ operation: "resolve", reason: "not_installed" });
   }
+  const path = yield* Path.Path;
+  // Startup and the version probe can run in different directories. Keep symlink/.. intact.
+  const root = path.parse(resolved).root;
+  const command = path.isAbsolute(resolved)
+    ? resolved
+    : `${path.resolve(root)}${path.sep}${resolved.slice(root.length)}`;
   if ((yield* HostProcess.Platform) !== "win32" || !isWindowsShim(command)) return command;
   const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
   const directory = path.dirname(command);
   // A global install puts the shim beside node_modules; a project install puts it in `.bin`.
   const modules =
@@ -311,25 +448,34 @@ const resolveCopilotExecutable = Effect.fn("CopilotSdk.resolveExecutable")(funct
   return yield* new CopilotSdkError({ operation: "resolve", reason: "not_installed" });
 });
 
+const GITHUB_TOKEN = /^(?:COPILOT_GITHUB_TOKEN|GH_TOKEN|GITHUB_TOKEN)$/iu;
+
+/** Whether an instance's environment brings its own token, which Copilot puts before any login. */
+export const hasGitHubToken = (environment: NodeJS.ProcessEnv): boolean =>
+  Object.entries(environment).some(([name, value]) => GITHUB_TOKEN.test(name) && value?.trim());
+
 export const copilotInstanceEnvironment = Effect.fn("CopilotSdk.instanceEnvironment")(function* (
   environment: ProviderInstanceEnvironment | undefined,
 ) {
   // A token inherited from the server would override the CLI login on every instance.
   const baseEnv = Object.fromEntries(
-    Object.entries(yield* HostProcess.Environment).filter(
-      ([name]) => !/^(?:COPILOT_GITHUB_TOKEN|GH_TOKEN|GITHUB_TOKEN)$/iu.test(name),
-    ),
+    Object.entries(yield* HostProcess.Environment).filter(([name]) => !GITHUB_TOKEN.test(name)),
   );
   return yield* mergeProviderInstanceEnvironment(environment, baseEnv);
 });
 
+const WITHHELD_VARIABLES: ReadonlySet<string> = new Set([
+  // Copilot refuses to start when this is set outside its own prompt mode.
+  "COPILOT_ASSISTED_APPROVAL",
+  // The desktop app runs the server through Electron. An Electron app the agent starts would
+  // inherit this, run as plain Node and exit.
+  "ELECTRON_RUN_AS_NODE",
+]);
+
 function runtimeEnvironment(environment: NodeJS.ProcessEnv): Record<string, string> {
   return Object.fromEntries(
     Object.entries(environment).flatMap(([name, value]) =>
-      // Copilot refuses to start when this is set outside its own prompt mode.
-      value === undefined || name.toUpperCase() === "COPILOT_ASSISTED_APPROVAL"
-        ? []
-        : [[name, value]],
+      value === undefined || WITHHELD_VARIABLES.has(name.toUpperCase()) ? [] : [[name, value]],
     ),
   );
 }
@@ -345,10 +491,41 @@ const projectAgentServers = (agents: SdkAgents): ReadonlyArray<string> => [
   ),
 ];
 
+/** Copilot runs the higher Fusion tiers only in its experimental mode. */
+export const needsExperimentalMode = (autoTier: string | undefined) =>
+  autoTier?.startsWith("hydrafusion") === true;
+
 type EndProcessTree = (pid: number) => Promise<void>;
 
-function sessionHandle(
+interface OpenedSession {
+  readonly session: SdkSession;
+  /** Makes a model from `providers.json` selectable; the account's own always are. */
+  readonly registerModel: (model: string) => Promise<void>;
+}
+
+const switchModel = async (
   session: SdkSession,
+  model: string,
+  options: Parameters<CopilotSessionHandle["switchModel"]>[1],
+) => {
+  if (needsExperimentalMode(options.autoTier ?? undefined)) {
+    await session.rpc.options.update({ experiments: { enableExperimentalMode: true } });
+  }
+  const { status } = await session.rpc.model.switchTo({
+    modelId: model,
+    ...options,
+    // Left out, the previous model's effort would stay.
+    reasoningEffort: options.reasoningEffort ?? null,
+    // Without a decision, a conversation too large for the new model stays on the old one.
+    compactionDecision: "compact",
+  });
+  if (status !== "applied" && status !== "unchanged") {
+    throw new Error("GitHub Copilot did not switch to the chosen model.");
+  }
+};
+
+function sessionHandle(
+  { session, registerModel }: OpenedSession,
   endProcessTree: EndProcessTree | undefined,
 ): CopilotSessionHandle {
   // Copilot ends only the shell. What a Microsoft Store PowerShell started then keeps running, and
@@ -386,21 +563,11 @@ function sessionHandle(
       await session.rpc.interruptMainTurn({});
     },
     switchModel: async (model, options) => {
-      const { status } = await session.rpc.model.switchTo({
-        modelId: model,
-        ...options,
-        // Omitting these fields keeps the previous model's overrides.
-        reasoningEffort: options.reasoningEffort ?? null,
-        ...(model === "auto" ? { autoTier: options.autoTier ?? null } : {}),
-        // Without a decision, a conversation too large for the new model stays on the old one.
-        compactionDecision: "compact",
-      });
-      if (status !== "applied" && status !== "unchanged") {
-        throw new Error("GitHub Copilot did not switch to the chosen model.");
-      }
+      await registerModel(model);
+      await switchModel(session, model, options);
     },
     rename: async (name) => {
-      await session.rpc.name.set({ name });
+      await session.rpc.name.set({ name: Array.from(name).slice(0, MAX_NAME_LENGTH).join("") });
     },
     mcpConnected: async (server) =>
       (await session.rpc.mcp.list()).servers.some(
@@ -491,7 +658,19 @@ function sessionHandle(
     truncate: async (eventId) => {
       await session.rpc.history.truncate({ eventId });
     },
-    compact: async () => (await session.rpc.history.compact()).success,
+    compact: async (customInstructions) => {
+      try {
+        return (
+          await session.rpc.history.compact(
+            customInstructions === undefined ? {} : { customInstructions },
+          )
+        ).success;
+      } catch (cause) {
+        // The compaction event already tells the user, and the conversation is intact.
+        if (/nothing to compact/iu.test(errorText(cause))) return true;
+        throw cause;
+      }
+    },
     abortCompaction: async () => {
       await session.rpc.history.abortManualCompaction();
     },
@@ -503,16 +682,65 @@ function sessionHandle(
       ),
     commandPrompt: async (name, input) => {
       const result = await session.rpc.commands.invoke({ name, input });
-      return result.kind === "agent-prompt" ? result.prompt : undefined;
+      switch (result.kind) {
+        case "agent-prompt":
+          return result.prompt;
+        // Copilot answers this way when it cannot run the command, such as without its topic.
+        case "text":
+          throw new Error(result.text);
+        case "completed":
+          throw new Error(result.message ?? `/${name} gave the agent nothing to do.`);
+        default:
+          throw new Error(`/${name} works only in Copilot's own CLI.`);
+      }
     },
   };
 }
+
+/** For helpers that need only their prompt: no tools, and nothing from the user's setup. */
+export const COPILOT_ISOLATED_SESSION: CopilotSessionOptions = {
+  enableConfigDiscovery: false,
+  tools: { availableTools: [] },
+  mcp: { disabledServers: ["github-mcp-server"] },
+  skills: { enabled: false },
+  hooks: { enableRepositoryHooks: false, enableHostHooks: false },
+  instructions: { skipCustomInstructions: true },
+  state: {
+    memory: { enabled: false },
+    infiniteSessions: { enabled: false },
+    skipEmbeddingRetrieval: true,
+    enableCrossSessionStore: false,
+  },
+  systemMessage: {
+    mode: "replace",
+    content:
+      "You write short pieces of text for a coding app. Reply with only what the request asks for.",
+  },
+};
 
 /** Without this flag the runtime ignores the rules a company sets for its Copilot users. */
 const underCompanyPolicy = <Options extends CopilotSessionOptions>(options: Options) => ({
   ...options,
   github: { ...options.github, fetchManagedSettings: true },
 });
+
+function parseCopilotVersion(output: string): string | null {
+  return output.match(/\bv?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/)?.[1] ?? null;
+}
+
+/** The version the SDK gets from `executable`; a plain `--version` can name a newer download. */
+const installedVersion = (executable: string, input: CopilotClientInput) =>
+  spawnAndCollect(
+    executable,
+    ChildProcess.make(executable, ["--no-auto-update", "--version"], {
+      cwd: input.cwd,
+      env: runtimeEnvironment(input.environment),
+    }),
+  ).pipe(
+    Effect.map((result) => parseCliVersionResult(result, parseCopilotVersion) ?? undefined),
+    Effect.timeout("5 seconds"),
+    Effect.orElseSucceed(() => undefined),
+  );
 
 const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientInput) {
   const executable = yield* resolveCopilotExecutable(input.binaryPath, input.environment);
@@ -567,7 +795,15 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
         Effect.catchCause((cause) => Effect.logWarning("copilot.client-stop-failed", { cause })),
       ),
   );
-  yield* copilotCall("start", () => client.start());
+  yield* copilotCall("start", () => client.start()).pipe(
+    Effect.catchIf(
+      (error) => error.reason === "unsupported_version",
+      ({ operation, reason, cause }) =>
+        installedVersion(executable, input).pipe(
+          Effect.flatMap((version) => new CopilotSdkError({ operation, reason, version, cause })),
+        ),
+    ),
+  );
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
   const endProcessTree: EndProcessTree | undefined =
@@ -584,6 +820,102 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
             )
             .pipe(Effect.ignore({ log: true }), runPromise)
       : undefined;
+  const environmentProvider = copilotEnvironmentProvider(input.environment);
+  const savedProviders = async (): Promise<SavedProviders> => {
+    if (environmentProvider !== undefined) return environmentProvider;
+    try {
+      return await client.rpc.providers.config.read();
+    } catch {
+      // The cause is left out: it can quote the file, which holds API keys.
+      await runPromise(Effect.logWarning("copilot.saved-providers-failed"));
+      return { providers: [], models: [] };
+    }
+  };
+  const modelRegistrar = (session: SdkSession): OpenedSession["registerModel"] => {
+    const models = new Set<string>();
+    const providers = new Set<string>();
+    return async (selected) => {
+      if (!selected.includes("/") || models.has(selected)) return;
+      const saved = await savedProviders();
+      const model = saved.models.find((candidate) => savedModelId(candidate) === selected);
+      if (model === undefined) return;
+      // Copilot refuses a provider the session already has.
+      const added = providers.has(model.provider)
+        ? []
+        : saved.providers
+            .map(({ provider }) => provider)
+            .filter(({ name }) => name === model.provider);
+      await session.rpc.provider.add({
+        // The runtime takes every saved type; the SDK's types leave out `local_model`.
+        providers: added as SessionProviders,
+        models: [model],
+      });
+      models.add(selected);
+      providers.add(model.provider);
+    };
+  };
+  /**
+   * The runtime refuses to create a session on a model from `providers.json`, and takes the saved
+   * credentials only through `provider.add`. Such a session opens without the model, then switches.
+   */
+  const openOnModel = async (
+    { model, ...options }: CopilotSessionOptions,
+    open: (options: CopilotSessionOptions) => Promise<SdkSession>,
+    discard: (session: SdkSession) => Promise<void>,
+  ): Promise<OpenedSession> => {
+    const isSaved =
+      model?.includes("/") === true &&
+      (await savedProviders()).models.some((candidate) => savedModelId(candidate) === model);
+    if (!isSaved) {
+      const session = await open(
+        underCompanyPolicy({ ...options, ...(model === undefined ? {} : { model }) }),
+      );
+      return { session, registerModel: modelRegistrar(session) };
+    }
+    const { reasoningEffort, contextTier, ...inference } = options.inference ?? {};
+    const session = await open(underCompanyPolicy({ ...options, inference }));
+    const registerModel = modelRegistrar(session);
+    try {
+      await registerModel(model);
+      await switchModel(session, model, {
+        ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+        ...(contextTier === undefined ? {} : { contextTier }),
+      });
+    } catch (cause) {
+      await discard(session).catch(() => undefined);
+      throw cause;
+    }
+    return { session, registerModel };
+  };
+  const deleteSession = async (session: SdkSession) => {
+    try {
+      await session.disconnect();
+    } finally {
+      await client.deleteSession(session.sessionId);
+    }
+  };
+  /** The user's own MCP servers start in every session that does not name them as disabled. */
+  const createIsolatedSession = async (options: CopilotSessionOptions) => {
+    const { servers } = await client.rpc.mcp.discover(
+      options.workingDirectory === undefined ? {} : { workingDirectory: options.workingDirectory },
+    );
+    const { session } = await openOnModel(
+      {
+        ...options,
+        mcp: {
+          ...options.mcp,
+          disabledServers: [
+            ...(options.mcp?.disabledServers ?? []),
+            ...servers.map(({ name }) => name),
+          ],
+        },
+      },
+      (isolated) => client.createSession(isolated),
+      deleteSession,
+    );
+    return session;
+  };
+  const ownModels = async () => (await savedProviders()).models.map(savedModel);
   const handle: CopilotClientHandle = {
     ping: async () => {
       await client.ping();
@@ -591,7 +923,32 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
     version: async () => (await client.getStatus()).version,
     auth: async () => {
       const auth = await client.getAuthStatus();
-      return { isAuthenticated: auth.isAuthenticated, login: auth.login };
+      return {
+        isAuthenticated: auth.isAuthenticated,
+        login: auth.login,
+        authType: auth.authType,
+      };
+    },
+    beginSignIn: async (request) => (await client.rpc.account.authenticate.begin(request)).flowId,
+    advanceSignIn: (flowId, allowPlaintext) =>
+      client.rpc.account.authenticate.advance({
+        flowId,
+        ...(allowPlaintext === undefined ? {} : { allowPlaintext }),
+      }),
+    cancelSignIn: async (flowId) => {
+      await client.rpc.account.authenticate.cancel({ flowId });
+    },
+    useAccount: async (accountId) => {
+      // Only a session can select an account, and Copilot remembers the choice.
+      const session = await createIsolatedSession(COPILOT_ISOLATED_SESSION);
+      try {
+        await session.rpc.account.setActive({ accountId });
+      } finally {
+        await deleteSession(session);
+      }
+    },
+    signOut: async () => {
+      await client.rpc.account.logoutCurrent();
     },
     account: async () => {
       const { authInfo } = await client.rpc.account.getCurrentAuth();
@@ -600,14 +957,25 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
       return {
         plan: user?.copilot_plan,
         quotaReset: user?.quota_reset_date_utc ?? user?.quota_reset_date,
+        chatEnabled: user?.chat_enabled,
+        canSignUp: user?.can_signup_for_limited,
       };
     },
     settings: async () => (await client.rpc.user.settings.get()).settings,
-    models: () => client.listModels(),
+    models: async () => {
+      const own = await ownModels();
+      try {
+        return [...(await client.listModels()), ...own];
+      } catch (cause) {
+        if (own.length > 0 && failureReason(cause) === "not_signed_in") return own;
+        throw cause;
+      }
+    },
+    ownModels,
     autoTiers: async () => {
       const { auto } = await client.rpc.models.list({});
       return (auto?.tiers ?? []).flatMap((tier) =>
-        tier.status?.enabled === true && tier.status.pickerVisible !== false
+        tier.status?.pickerVisible !== false && (tier.type === "auto" || tier.type === "fusion")
           ? [{ ...tier, isDefault: tier.id === auto?.defaultTier }]
           : [],
       );
@@ -617,13 +985,31 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
     agents: async (cwd) => (await client.rpc.agents.discover({ projectPaths: [cwd] })).agents,
     projectAgentServers: async (cwd) =>
       projectAgentServers((await client.rpc.agents.discover({ projectPaths: [cwd] })).agents),
-    createSession: async (options) =>
-      sessionHandle(await client.createSession(underCompanyPolicy(options)), endProcessTree),
-    resumeSession: async (sessionId, options) =>
+    createSession: async ({ sessionId, ...options }) =>
       sessionHandle(
-        await client.resumeSession(sessionId, underCompanyPolicy(options)),
+        await openOnModel(
+          options,
+          (opened) => client.createSession({ ...opened, sessionId }),
+          deleteSession,
+        ),
         endProcessTree,
       ),
+    resumeSession: async (sessionId, options) =>
+      sessionHandle(
+        await openOnModel(
+          options,
+          // Otherwise it resumes on its last model, which cannot be left while unregistered.
+          (opened) =>
+            client.resumeSession(sessionId, {
+              ...opened,
+              ...(options.model === undefined ? {} : { model: options.model }),
+            }),
+          (session) => session.disconnect(),
+        ),
+        endProcessTree,
+      ),
+    isOpenElsewhere: async (sessionId) =>
+      (await client.rpc.sessions.checkInUse({ sessionIds: [sessionId] })).inUse.includes(sessionId),
     forkSession: async (sessionId, toEventId) =>
       (
         await client.rpc.sessions.fork({
@@ -632,12 +1018,11 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
         })
       ).sessionId,
     complete: async (options, message) => {
-      const session = await client.createSession(underCompanyPolicy(options));
+      const session = await createIsolatedSession(options);
       try {
         return (await session.sendAndWait(message, COMPLETE_TIMEOUT_MS))?.data.content ?? "";
       } finally {
-        await session.disconnect();
-        await client.deleteSession(session.sessionId);
+        await deleteSession(session);
       }
     },
   };
