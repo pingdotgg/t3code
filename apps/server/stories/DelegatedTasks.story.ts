@@ -338,6 +338,42 @@ describe("Spec: Delegated Completion Delivery", () => {
       Story.runs(parent, ["completed", "completed"]),
     );
   });
+
+  it.effect("tracks a follow-up another child starts without waking the parent", () => {
+    const parent = Thread.ref("peer-followup-parent");
+    const child = Thread.ref("peer-followup-child");
+    return story(
+      Story.runningTurn(parent, "delegate a build"),
+      Story.when(Thread.delegate(parent, "build it", { as: child, completionWake: "always" })),
+      Story.turnStarts(child, /build it/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(Provider.assistantMessage(child, "BUILT")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(parent, /BUILT/),
+      Story.emit(Provider.turnCompleted(parent)),
+
+      Story.when(
+        Thread.send(child, "clear the old copies", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: Thread.ref("peer-followup-sender"),
+        }),
+      ),
+      Story.turnStarts(child, /clear the old copies/),
+      Story.projection(parent, (p) => {
+        assert.lengthOf(p.subagents, 2);
+        assert.equal(p.subagents[1]?.status, "running");
+      }),
+      Story.emit(Provider.assistantMessage(child, "CLEARED")),
+      Story.emit(Provider.turnCompleted(child)),
+
+      Story.projection(parent, (p) => {
+        assert.equal(p.subagents[1]?.status, "completed");
+        assert.equal(p.subagents[1]?.result, "CLEARED");
+      }),
+      Story.runs(parent, ["completed", "completed"]),
+    );
+  });
 });
 
 /**
