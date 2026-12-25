@@ -406,6 +406,17 @@ export const abort = Effect.fn("SpacesAssetCatalog.abort")(function* (
   yield* releaseCounts(row, expired);
   yield* sql`UPDATE spaces_asset_uploads SET state = ${expired ? "expired" : "reserved"},attempt_id = NULL,staging_identity=NULL,attempt_owner=NULL WHERE upload_id = ${row.upload_id}`;
 });
+/** Ends a reservation its caller will not send again, ahead of its expiry. */
+export const discard = Effect.fn("SpacesAssetCatalog.discard")(function* (
+  callerId: string,
+  uploadId: string,
+) {
+  const sql = yield* SpacesSql.SpacesSql;
+  const row = yield* getUpload(callerId, uploadId);
+  if (row.state !== "reserved") return;
+  yield* releaseCounts(row, true);
+  yield* sql`UPDATE spaces_asset_uploads SET state = 'expired' WHERE upload_id = ${row.upload_id}`;
+});
 export const readyAsset = Effect.fn("SpacesAssetCatalog.readyAsset")(function* (assetId: string) {
   if (!uuid.test(assetId)) return yield* error("invalid_input");
   const sql = yield* SpacesSql.SpacesSql;

@@ -241,7 +241,7 @@ Bring files from Google Drive into Spaces. A Google Doc can stay in sync with it
 4. Create an OAuth client of type **Desktop app**.
 5. Enter its client ID and secret under **Google Drive** in Labs and choose **Save Google app**.
 
-Each environment keeps its own Google app and accounts, and never shows the client secret again. Adding or removing the app and disconnecting accounts need permission to manage providers on your connection.
+Each environment keeps its own Google app and accounts, and never shows the client secret again. Adding or removing the app, and connecting or disconnecting accounts, need permission to manage providers on your connection. Without it, you can import and reconnect only with accounts that are already connected.
 
 ### Import files
 
@@ -263,7 +263,7 @@ These sync both ways: paragraphs, headings 1 to 3, bulleted, numbered and to-do 
 - A line holding something Spaces cannot read, such as a smart chip, is never written to the Doc. If you change it in Spaces, the conflict offers only **Keep Google**. The same goes for a Doc image or divider you replaced on the page.
 - Rewriting a paragraph can lose special styling, or where a Google comment is attached, inside that paragraph.
 
-A page edit is sent about 10 seconds after you stop typing. Doc edits arrive within about half a minute while the page is open, and about five minutes otherwise. Opening the page or choosing **Sync now** checks at once. Sync runs only while T2 Code is running on that environment. Synced changes show as **Google Drive** in **Edited by** and version history.
+A page edit is sent about 10 seconds after you stop typing. Doc edits arrive within about half a minute while the page is open on web or desktop, and about five minutes otherwise. Opening the page there or choosing **Sync now** checks at once. Opening it on mobile does not. Sync runs only while T2 Code is running on that environment. Synced changes show as **Google Drive** in **Edited by** and version history.
 
 If you can only view a Doc, its changes still reach the page. Once you change synced text on the page, sync pauses.
 
@@ -282,13 +282,13 @@ Sync also pauses when:
 
 Pausing never deletes the page or the Doc. After fixing the cause, choose **Resume**. **Stop syncing** ends the link and leaves both as they are.
 
-If the header shows **Reconnect**, or the account was disconnected, choose **Reconnect…** in the sync menu and sign in to the same account.
+If the header shows **Reconnect**, or the account was disconnected, choose **Reconnect…** in the sync menu and sign in to the same account. A disconnected account can only be connected again with permission to manage providers.
 
 ### Disconnect and turn off
 
 **Disconnect**, beside an account in Labs, revokes T2 Code's access and pauses that account's pages. To bring them back, choose **Reconnect…** in a linked page's sync menu, or **Import from Google Drive…**, and sign in to the same account again.
 
-**Remove Google app** stops sync until you add an app again. Turning **Google Drive** off stops sync and hides it; your pages and links are kept, and sync resumes when you turn it on.
+**Remove Google app** stops sync until you add an app again; until then, the sync menu of a linked page offers **Open Labs settings**. Turning **Google Drive** off stops sync and hides it; your pages and links are kept, and sync resumes when you turn it on.
 
 ### Shared links and mobile
 

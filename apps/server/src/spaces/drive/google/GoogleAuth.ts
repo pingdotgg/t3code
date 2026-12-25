@@ -3,6 +3,7 @@
 // Account rows and links are the caller's; nothing here is logged or returned but access tokens.
 import * as NodeHttp from "node:http";
 import {
+  SPACE_DRIVE_LIMITS,
   SpaceDriveAccountId,
   SpaceDriveAttemptId,
   SpaceDriveError,
@@ -43,7 +44,6 @@ const PICKER_MIME_TYPES = [
 ] as const;
 const ATTEMPT_TTL = Duration.minutes(10);
 const MAX_ATTEMPTS = 10;
-const MAX_PICKED_FILES = 100;
 const REFRESH_MARGIN_MS = 60_000;
 const APP_SECRET = "spaces-google-drive-app";
 
@@ -315,7 +315,7 @@ const make = Effect.gen(function* () {
         accountId: account.accountId,
         label: account.label,
         fileIds: [...new Set(picked)]
-          .slice(0, MAX_PICKED_FILES)
+          .slice(0, SPACE_DRIVE_LIMITS.maxPickedFiles)
           .map((id) => SpaceDriveFileId.make(id)),
       } satisfies GoogleSignIn;
       const save = accountLock.withLock(

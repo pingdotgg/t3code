@@ -97,6 +97,8 @@ export interface DriveMergeInput {
   readonly base: ReadonlyArray<DriveBaseEntry>;
   readonly page: ReadonlyArray<DrivePageElement>;
   readonly doc: ReadonlyArray<DriveDocElement>;
+  /** Image objects anywhere in the Doc, also on a line that is not read as an image. */
+  readonly heldImages?: ReadonlySet<string>;
   /** Ids for blocks new from the Doc; injected so the merge stays pure. */
   readonly newBlockId: () => SpaceBlockId;
   /** Set once after the user confirmed what the guard stopped. */
@@ -168,8 +170,11 @@ export interface GoogleParagraphElement {
     readonly suggestedInsertionIds?: ReadonlyArray<string>;
     readonly suggestedDeletionIds?: ReadonlyArray<string>;
   };
-  readonly inlineObjectElement?: { readonly inlineObjectId?: string };
-  readonly horizontalRule?: object;
+  readonly inlineObjectElement?: {
+    readonly inlineObjectId?: string;
+    readonly suggestedInsertionIds?: ReadonlyArray<string>;
+  };
+  readonly horizontalRule?: { readonly suggestedInsertionIds?: ReadonlyArray<string> };
   /** Other element kinds are kept by name, so their paragraph can be locked. */
   readonly [key: string]: unknown;
 }
@@ -184,8 +189,11 @@ export interface GoogleStructuralElement {
     readonly positionedObjectIds?: ReadonlyArray<string>;
   };
   readonly table?: {
+    readonly suggestedInsertionIds?: ReadonlyArray<string>;
     readonly tableRows?: ReadonlyArray<{
+      readonly suggestedInsertionIds?: ReadonlyArray<string>;
       readonly tableCells?: ReadonlyArray<{
+        readonly suggestedInsertionIds?: ReadonlyArray<string>;
         readonly startIndex?: number;
         readonly endIndex?: number;
         readonly content?: ReadonlyArray<GoogleStructuralElement>;

@@ -5,7 +5,7 @@ import {
 import { spaceDriveErrorMessage } from "@t2code/client-runtime/state/spaces";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceDriveAccountId, SpaceDriveAttemptId, SpaceId } from "@t2code/contracts/spaces";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { ensureLocalApi } from "~/localApi";
@@ -27,11 +27,14 @@ export function SpaceDriveSyncReconnect({
   environmentId,
   spaceId,
   accountId,
+  accountLabel,
   onClose,
 }: {
   readonly environmentId: EnvironmentId;
   readonly spaceId: SpaceId;
   readonly accountId: SpaceDriveAccountId;
+  /** Unknown once the account is disconnected. */
+  readonly accountLabel: string | undefined;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -101,10 +104,17 @@ export function SpaceDriveSyncReconnect({
             <T>Reconnect Google Drive</T>
           </DialogTitle>
           <DialogDescription>
-            <T>
-              Sign in to the same Google account again. If the page your browser opens does not
-              load, copy its address and paste it here.
-            </T>
+            {accountLabel === undefined ? (
+              <T>
+                Sign in to the same Google account again. If the page your browser opens does not
+                load, copy its address and paste it here.
+              </T>
+            ) : (
+              <T>
+                Sign in to <Var>{accountLabel}</Var> again. If the page your browser opens does not
+                load, copy its address and paste it here.
+              </T>
+            )}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>

@@ -13,7 +13,7 @@ import type * as Redacted from "effect/Redacted";
 import { withSpaceActor } from "../Actor.ts";
 import { fileLimits } from "../assets/Policy.ts";
 import { elementBlockContent, pageElements } from "./doc/blocks.ts";
-import { docElements } from "./doc/fromGoogle.ts";
+import { docElements, docImageIds } from "./doc/fromGoogle.ts";
 import { docRequests } from "./doc/requests.ts";
 import type * as GoogleAuth from "./google/GoogleAuth.ts";
 import { mergeDrive } from "./merge/Merge.ts";
@@ -38,19 +38,23 @@ const isGoogleError = Schema.is(GoogleApiError);
 const ROUNDS = 3;
 const WRITES_PER_MINUTE = 60;
 
-/** Docs allows a list item to skip a level; the page's tree cannot, so the depth is clamped. */
+/**
+ * Docs allows a list item to skip a level; the page's tree cannot. An item's depth is how many
+ * items it is nested under, so siblings in the Doc stay siblings on the page.
+ */
 export function syncedDocElements(document: GoogleDocument): ReadonlyArray<DriveDocElement> {
-  let previous = -1;
+  /** The Doc levels of the items the next one can nest under. */
+  const open: Array<number> = [];
   return docElements(document).map((item) => {
     const { element } = item;
     if (!("depth" in element)) {
-      previous = -1;
+      open.length = 0;
       return item;
     }
-    previous = Math.min(element.depth, previous + 1);
-    return previous === element.depth
-      ? item
-      : { ...item, element: { ...element, depth: previous } };
+    while (open.length > 0 && open.at(-1)! >= element.depth) open.pop();
+    const depth = open.length;
+    open.push(element.depth);
+    return depth === element.depth ? item : { ...item, element: { ...element, depth } };
   });
 }
 
@@ -90,6 +94,12 @@ export const importDocImage = Effect.fnUntraced(
         ? Effect.succeed(null)
         : Effect.fail(error),
     SpaceValidationError: () => Effect.succeed(null),
+    SpaceAssetError: (error) =>
+      ["unsupported_content", "media_mismatch", "image_dimensions", "image_pixels"].includes(
+        error.reason,
+      )
+        ? Effect.succeed(null)
+        : Effect.fail(error),
   }),
 );
 
@@ -188,8 +198,16 @@ export const makeSync = (deps: SyncDependencies) => {
         doc.filter((item) => item.element.kind === "divider").length,
         pendingImages,
       );
+      const heldImages = docImageIds(document);
       const merge = (allowMassDeletion: boolean) =>
-        mergeDrive({ base, page: projected.elements, doc, newBlockId, allowMassDeletion });
+        mergeDrive({
+          base,
+          page: projected.elements,
+          doc,
+          heldImages,
+          newBlockId,
+          allowMassDeletion,
+        });
       let result = merge(false);
       const approved = deps.confirmed.get(link.pageId);
       if (
@@ -280,10 +298,9 @@ export const makeSync = (deps: SyncDependencies) => {
             () => Effect.succeed(null),
           ),
         );
-        if (written === null) {
-          yield* store.setPendingBase(link.pageId, null);
-          continue;
-        }
+        // The record stays: a retried request is refused too when its first try landed, and only
+        // the next read's marker tells which.
+        if (written === null) continue;
         revisionId = written.revisionId;
       }
 

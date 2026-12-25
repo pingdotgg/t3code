@@ -1,4 +1,4 @@
-import { T, useGT, useMessages, Var } from "gt-react";
+import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import {
@@ -31,7 +31,7 @@ import { Switch } from "~/components/ui/switch";
 import { readLocalApi } from "~/localApi";
 import { useEnvironment } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
-import { spacesEnvironment } from "~/state/spaces";
+import { spacesEnvironment, useSpacesDriveAccess } from "~/state/spaces";
 import { useAtomCommand } from "~/state/use-atom-command";
 import type { SpaceDriveImportTarget } from "./spaceDriveImport";
 
@@ -64,6 +64,7 @@ export default function SpaceDriveImportDialog({
   const spaceId = target.spaceId ?? catalog.data?.defaultSpaceId;
   const spaceTitle = catalog.data?.items.find((space) => space.id === spaceId)?.title;
   const environmentName = useEnvironment(environmentId)?.label;
+  const { canManage } = useSpacesDriveAccess(environmentId);
   const importFiles = useAtomCommand(spacesEnvironment.drive.importFiles, { reportFailure: false });
   const submitCallback = useAtomCommand(spacesEnvironment.drive.submitCallback, {
     reportFailure: false,
@@ -76,6 +77,11 @@ export default function SpaceDriveImportDialog({
   const running =
     stage.name === "starting" || stage.name === "waiting" || stage.name === "importing";
   const needsSetup = status.data !== null && (!status.data.enabled || !status.data.appConfigured);
+  // Without the manage scope the server takes only accounts that are already connected.
+  const usableAccounts = canManage
+    ? null
+    : (status.data?.accounts.map((account) => account.label).join(", ") ?? null);
+  const noUsableAccount = usableAccounts === "";
 
   const start = async (into: SpaceId) => {
     const controller = new AbortController();
@@ -168,6 +174,21 @@ export default function SpaceDriveImportDialog({
                     <T>Checking Google Drive…</T>
                   </p>
                 ) : null}
+                {noUsableAccount ? (
+                  <p role="alert">
+                    <T>
+                      No Google account is connected. Connecting one needs permission to manage
+                      providers, which your connection does not have.
+                    </T>
+                  </p>
+                ) : usableAccounts !== null ? (
+                  <p>
+                    <T>
+                      Sign in with an account that is already connected: <Var>{usableAccounts}</Var>
+                      . Connecting another needs permission to manage providers.
+                    </T>
+                  </p>
+                ) : null}
                 <label className="flex items-center justify-between gap-3">
                   <span>
                     <T>Keep Google Docs in sync</T>
@@ -250,7 +271,7 @@ export default function SpaceDriveImportDialog({
               </Button>
               {stage.name === "setup" && !needsSetup ? (
                 <Button
-                  disabled={status.data === null || spaceId === undefined}
+                  disabled={status.data === null || spaceId === undefined || noUsableAccount}
                   onClick={() => spaceId !== undefined && void start(spaceId)}
                 >
                   <T>Choose files</T>
@@ -360,6 +381,7 @@ function ResultRow({
             : file.outcome === "skipped"
               ? gt`Skipped`
               : gt`Failed`;
+  const omitted = file.omittedImages ?? 0;
   return (
     <li className="flex flex-col">
       {file.pageId !== undefined && spaceId !== undefined ? (
@@ -387,6 +409,17 @@ function ResultRow({
       >
         {outcome}
       </span>
+      {omitted > 0 ? (
+        <span className="text-muted-foreground text-xs">
+          {gt`${plural(
+            { omitted },
+            {
+              one: part`${{ omitted }} image could not be copied`,
+              other: part`${{ omitted }} images could not be copied`,
+            },
+          )}`}
+        </span>
+      ) : null}
     </li>
   );
 }

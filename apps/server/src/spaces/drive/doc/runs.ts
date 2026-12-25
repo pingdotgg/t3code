@@ -1,3 +1,5 @@
+import { diffWordsWithSpace } from "diff";
+
 import type { DriveRun } from "../types.ts";
 
 // Docs strips these from inserted text, which would shift every later index.
@@ -28,21 +30,86 @@ export function normalizeRuns(runs: ReadonlyArray<DriveRun>): ReadonlyArray<Driv
 export const runsText = (runs: ReadonlyArray<DriveRun>): string =>
   runs.map((run) => run.text).join("");
 
+const graphemes = new Intl.Segmenter();
+
 /**
- * Lengths of the common start and end of two strings in UTF-16 units, never splitting a surrogate
- * pair and never overlapping.
+ * Lengths of the common start and end of two strings in UTF-16 units, never overlapping and never
+ * inside a grapheme cluster of either: Docs moves an insert made inside one to after it.
  */
 export function commonEnds(before: string, after: string): { prefix: number; suffix: number } {
   const limit = Math.min(before.length, after.length);
-  const high = (code: number) => code >= 0xd800 && code <= 0xdbff;
-  const low = (code: number) => code >= 0xdc00 && code <= 0xdfff;
+  const oldSegments = graphemes.segment(before);
+  const newSegments = graphemes.segment(after);
+  const starts = (segments: Intl.Segments, length: number, index: number) =>
+    index === length || segments.containing(index)!.index === index;
   let prefix = 0;
   while (prefix < limit && before[prefix] === after[prefix]) prefix++;
-  if (prefix > 0 && high(before.charCodeAt(prefix - 1))) prefix--;
+  while (
+    prefix > 0 &&
+    !(starts(oldSegments, before.length, prefix) && starts(newSegments, after.length, prefix))
+  )
+    prefix--;
   let suffix = 0;
   while (suffix < limit - prefix && before.at(-1 - suffix) === after.at(-1 - suffix)) suffix++;
-  if (suffix > 0 && low(before.charCodeAt(before.length - suffix))) suffix--;
+  while (
+    suffix > 0 &&
+    !(
+      starts(oldSegments, before.length, before.length - suffix) &&
+      starts(newSegments, after.length, after.length - suffix)
+    )
+  )
+    suffix--;
   return { prefix, suffix };
+}
+
+/** Past this many word edits, everything between the common ends counts as rewritten. */
+const MAX_WORD_EDITS = 2_000;
+
+export interface UnchangedSpan {
+  readonly from: number;
+  readonly to: number;
+  readonly length: number;
+}
+
+/** The stretches of `before` that are still in `after`: where each was and where it is now. */
+export function unchangedSpans(before: string, after: string): ReadonlyArray<UnchangedSpan> {
+  const changes = diffWordsWithSpace(before, after, { maxEditLength: MAX_WORD_EDITS }) ?? [
+    { value: before, removed: true, added: false },
+    { value: after, removed: false, added: true },
+  ];
+  const spans: Array<UnchangedSpan> = [];
+  const keep = (from: number, to: number, length: number) => {
+    if (length === 0) return;
+    const last = spans.at(-1);
+    if (last && last.from + last.length === from && last.to + last.length === to)
+      spans[spans.length - 1] = { ...last, length: last.length + length };
+    else spans.push({ from, to, length });
+  };
+  let from = 0;
+  let to = 0;
+  let removed = "";
+  let added = "";
+  // A rewritten word still keeps the ends it shares with what replaced it.
+  const rewritten = () => {
+    const { prefix, suffix } = commonEnds(removed, added);
+    keep(from, to, prefix);
+    keep(from + removed.length - suffix, to + added.length - suffix, suffix);
+    from += removed.length;
+    to += added.length;
+    removed = added = "";
+  };
+  for (const change of changes) {
+    if (change.removed) removed += change.value;
+    else if (change.added) added += change.value;
+    else {
+      rewritten();
+      keep(from, to, change.value.length);
+      from += change.value.length;
+      to += change.value.length;
+    }
+  }
+  rewritten();
+  return spans;
 }
 
 type Rows = ReadonlyArray<ReadonlyArray<ReadonlyArray<DriveRun>>>;

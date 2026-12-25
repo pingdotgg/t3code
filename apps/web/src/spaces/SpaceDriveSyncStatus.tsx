@@ -12,6 +12,7 @@ import type {
   SpaceId,
   SpacePageId,
 } from "@t2code/contracts/spaces";
+import { useNavigate } from "@tanstack/react-router";
 import { msg, part, plural, T, useGT, useMessages } from "gt-react";
 import {
   CheckIcon,
@@ -21,12 +22,14 @@ import {
   PauseIcon,
   PlayIcon,
   RefreshCwIcon,
+  SettingsIcon,
   TriangleAlertIcon,
   UnlinkIcon,
 } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { ensureLocalApi } from "~/localApi";
+import { useEnvironmentQuery } from "~/state/query";
 import { spacesEnvironment, useSpacesDriveAccess } from "~/state/spaces";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../components/ui/button";
@@ -73,8 +76,10 @@ interface Props {
 /** Header chip for a page linked to a Google Doc. Other pages show nothing. */
 export function SpaceDriveSyncStatus(props: Props) {
   const link = useSpaceDriveLink(props.environmentId, props.pageId);
-  const { canOperate } = useSpacesDriveAccess(props.environmentId);
-  return link ? <Chip key={props.pageId} {...props} link={link} canOperate={canOperate} /> : null;
+  const { canOperate, canManage } = useSpacesDriveAccess(props.environmentId);
+  return link ? (
+    <Chip key={props.pageId} {...props} link={link} canOperate={canOperate} canManage={canManage} />
+  ) : null;
 }
 
 function Chip({
@@ -83,7 +88,12 @@ function Chip({
   pageId,
   link,
   canOperate,
-}: Props & { readonly link: SpaceDriveLink; readonly canOperate: boolean }) {
+  canManage,
+}: Props & {
+  readonly link: SpaceDriveLink;
+  readonly canOperate: boolean;
+  readonly canManage: boolean;
+}) {
   const gt = useGT();
   const m = useMessages();
   const options = { reportFailure: false };
@@ -94,11 +104,24 @@ function Chip({
   const [dialog, setDialog] = useState<"conflicts" | "reconnect" | null>(null);
   const [busy, setBusy] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
+  const navigate = useNavigate();
   const target = { environmentId, input: { environmentId, pageId } };
-  const { label, Icon } = STATES[link.state];
   const paused = link.state === "paused";
   // Resuming cannot bring back a removed account; only signing in again can.
   const needsSignIn = link.state === "reconnect" || link.pauseReason === "account_disconnected";
+  const status = useEnvironmentQuery(
+    needsSignIn
+      ? spacesEnvironment.drive.status({ environmentId, input: { environmentId } })
+      : null,
+  );
+  // Without the app no sign-in can work, so it has to be added first.
+  const appRemoved = needsSignIn && status.data?.appConfigured === false;
+  // A disconnected account is no longer listed, and listing one takes the manage scope.
+  const needsManager = link.pauseReason === "account_disconnected" && !canManage;
+  const accountLabel = status.data?.accounts.find(
+    (account) => account.accountId === link.accountId,
+  )?.label;
+  const { label, Icon } = STATES[appRemoved ? "paused" : link.state];
   const localOnly = link.localOnlyBlockIds.length;
 
   const run = async <A, E>(command: () => Promise<AtomCommandResult<A, E>>) => {
@@ -153,7 +176,21 @@ function Chip({
                   <T>Google Drive</T>
                 </p>
                 {paused && link.pauseReason ? <p>{m(PAUSE_REASONS[link.pauseReason])}</p> : null}
-                {link.state === "reconnect" ? (
+                {appRemoved ? (
+                  <p>
+                    <T>
+                      The Google app was removed. Add it again in Settings, under Labs, to continue
+                      syncing.
+                    </T>
+                  </p>
+                ) : needsManager ? (
+                  <p>
+                    <T>
+                      Connecting this account again needs permission to manage providers, which your
+                      connection does not have.
+                    </T>
+                  </p>
+                ) : link.state === "reconnect" ? (
                   <p>
                     <T>Sign in to Google again to continue syncing.</T>
                   </p>
@@ -178,8 +215,13 @@ function Chip({
               <T>Resolve conflicts…</T>
             </MenuItem>
           ) : null}
-          {needsSignIn ? (
-            <MenuItem disabled={!canOperate} onClick={() => setDialog("reconnect")}>
+          {appRemoved ? (
+            <MenuItem onClick={() => void navigate({ to: "/settings/labs" })}>
+              <SettingsIcon />
+              <T>Open Labs settings</T>
+            </MenuItem>
+          ) : needsSignIn ? (
+            <MenuItem disabled={!canOperate || needsManager} onClick={() => setDialog("reconnect")}>
               <KeyRoundIcon />
               <T>Reconnect…</T>
             </MenuItem>
@@ -191,8 +233,9 @@ function Chip({
             </MenuItem>
           ) : needsSignIn ? null : (
             <>
+              {/* Also "syncing" while only waiting to retry, so this stays available. */}
               <MenuItem
-                disabled={!canOperate || busy || link.state === "syncing"}
+                disabled={!canOperate || busy}
                 onClick={() => void run(() => syncNow(target))}
               >
                 <RefreshCwIcon />
@@ -232,6 +275,7 @@ function Chip({
           environmentId={environmentId}
           spaceId={spaceId}
           accountId={link.accountId}
+          accountLabel={accountLabel}
           onClose={() => setDialog(null)}
         />
       ) : null}

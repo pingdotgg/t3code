@@ -550,6 +550,8 @@ const make = Effect.gen(function* () {
       results.push(result);
       if (result.pageId !== undefined) yield* publish(result.pageId);
     }
+    for (const fileId of signedIn.fileIds.slice(fileIds.length))
+      results.push(yield* importer.overLimit({ accountId, fileId }));
     yield* reconcile;
     // In the background: the import is done, and catching up can take minutes.
     for (const link of resumed) forget(link.pageId);

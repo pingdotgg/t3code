@@ -11,6 +11,8 @@ import { SpaceBlockId, SpaceId, SpacePageId, StableId } from "./spacesCore.ts";
 export const SPACE_DRIVE_LIMITS = {
   maxAccounts: 10,
   maxImportFiles: 100,
+  /** Files one sign-in can return; those past `maxImportFiles` are reported as skipped. */
+  maxPickedFiles: 500,
   maxConflicts: 100,
   maxLocalOnlyBlockIds: 500,
   maxNameChars: 500,
@@ -110,6 +112,8 @@ export const SpaceDriveImportFileResult = Schema.Struct({
   pageId: Schema.optionalKey(SpacePageId),
   linked: Schema.Boolean,
   reason: Schema.optionalKey(SpaceDriveImportReason),
+  /** Images of an imported Doc that could not be copied to the page. */
+  omittedImages: Schema.optionalKey(NonNegativeInt),
 });
 export type SpaceDriveImportFileResult = typeof SpaceDriveImportFileResult.Type;
 
@@ -131,7 +135,7 @@ export const SpaceDriveImportEvent = Schema.Union([
     type: Schema.Literal("completed"),
     accountId: SpaceDriveAccountId,
     results: Schema.Array(SpaceDriveImportFileResult).check(
-      Schema.isMaxLength(SPACE_DRIVE_LIMITS.maxImportFiles),
+      Schema.isMaxLength(SPACE_DRIVE_LIMITS.maxPickedFiles),
     ),
   }),
 ]);

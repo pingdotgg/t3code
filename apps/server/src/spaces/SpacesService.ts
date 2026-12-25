@@ -94,6 +94,10 @@ export class SpacesService extends Context.Service<
       input: unknown,
       callerId: string,
     ) => Effect.Effect<C.SpaceAssetUploadStatus, C.SpaceServiceError>;
+    readonly discardAssetUpload: (
+      input: unknown,
+      callerId: string,
+    ) => Effect.Effect<void, C.SpaceServiceError>;
     readonly finalizeAssetUpload: (
       input: unknown,
       callerId: string,
@@ -526,6 +530,7 @@ const make = Effect.fn("SpacesService.make")(function* (
     maintainAssets: maintenance.maintainAssets,
     createAssetUpload: assets.createAssetUpload,
     getAssetUpload: assets.getAssetUpload,
+    discardAssetUpload: assets.discardAssetUpload,
     finalizeAssetUpload: assets.finalizeAssetUpload,
     getAssetMetadata: assets.getAssetMetadata,
     resolveAssetFile: assets.resolveAssetFile,

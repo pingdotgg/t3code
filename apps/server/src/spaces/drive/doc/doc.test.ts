@@ -23,6 +23,8 @@ function replay(document: GoogleDocument, requests: ReadonlyArray<unknown>) {
     if (request.insertText) {
       const at = request.insertText.location.index - 1;
       assert.isTrue(at >= 0 && at < body.length, "insert outside the body");
+      // Docs moves an insert made inside a grapheme cluster to after it.
+      assert.strictEqual(new Intl.Segmenter().segment(body).containing(at)?.index, at);
       body = body.slice(0, at) + request.insertText.text + body.slice(at);
     } else if (request.deleteContentRange) {
       const { startIndex, endIndex } = request.deleteContentRange.range;
@@ -132,6 +134,37 @@ describe("docRequests", () => {
       { insertText: { location: { index: 4 }, text: "😃" } },
     ]);
     assert.deepStrictEqual(replay(document, requests), ["hi 😃 there", "keep"]);
+    const hindi = googleDoc(para("मी"), para("क"));
+    const widened = docRequests(hindi, [
+      update(hindi, 0, text("मरी")),
+      update(hindi, 1, text("की")),
+    ]);
+    assert.deepStrictEqual(replay(hindi, widened), ["मरी", "की"]);
+  });
+
+  it("leaves out suggested rows, images and rules, and writes no table that has them", () => {
+    const suggested = { suggestedInsertionIds: ["s1"] };
+    const rows: ReturnType<typeof table> = (start) => {
+      const element = table([["kept"], ["proposed"]])(start);
+      const [first, second] = element.table!.tableRows!;
+      return { ...element, table: { tableRows: [first!, { ...second!, ...suggested }] } };
+    };
+    const elements = docElements(
+      googleDoc(
+        rows,
+        para([{ inlineObjectElement: { inlineObjectId: "img-1", ...suggested } }]),
+        para([{ horizontalRule: suggested }]),
+      ),
+    );
+    assert.deepStrictEqual(
+      elements.map((item) => [item.element, item.locked]),
+      [
+        [{ kind: "table", headerRow: false, rows: [[[{ text: "kept" }]]] }, true],
+        [{ kind: "paragraph", runs: [] }, true],
+        [{ kind: "paragraph", runs: [] }, true],
+      ],
+    );
+    assert.isTrue(elements.at(-1)!.filler);
   });
 
   it("emits nothing when the text and styles already match, or the target is locked", () => {
@@ -412,6 +445,22 @@ describe("page projection", () => {
     const code = after.get(blockId("code"))!;
     assert.strictEqual(code.parentId, blockId("one"));
     assert.isTrue(code.order < after.get(blockId("two"))!.order);
+  });
+
+  it("keeps marks on the text between two edits", () => {
+    const marked = (first: string, last: string) => [
+      { text: `${first}alk to `, marks: [] },
+      { text: "@Roadmap", marks: [{ type: "page_mention", version: 1 }] },
+      { text: ` on friday${last}`, marks: [] },
+    ];
+    const previous = block("p", "paragraph", { runs: marked("t", "") }, "a");
+    const next = elementBlockContent(text("Talk to @Roadmap on friday."), previous)!;
+    assert.deepStrictEqual(
+      (
+        next.content as { runs: ReadonlyArray<{ text: string; marks: ReadonlyArray<unknown> }> }
+      ).runs.filter((run) => run.marks.length > 0),
+      [marked("T", ".")[1]!],
+    );
   });
 
   it("keeps page-only marks on unchanged text when the Doc rewrites a paragraph", () => {

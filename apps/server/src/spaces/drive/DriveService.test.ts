@@ -171,10 +171,14 @@ it.effect("imports each picked file on its own and keeps only Docs linked", () =
     { runs: ["Nested"], bullet: { kind: "bulleted", level: 1 } },
     { image: { objectId: "image-1", contentUri: IMAGE_URI } },
     { image: { objectId: "image-2", contentUri: `${IMAGE_URI}-gone` } },
+    { image: { objectId: "image-3", contentUri: `${IMAGE_URI}-bad` } },
   ]);
   fake.addFile("photo", "photo.png", "image/png", PNG);
   fake.addFile("sheet", "Budget", "application/vnd.google-apps.spreadsheet", new Uint8Array());
   fake.addFile("broken", "broken.png", "image/png", new Uint8Array([1, 2, 3]));
+  // Refused uploads must not keep the two upload slots from the files after them.
+  fake.addFile("broken-2", "broken-2.png", "image/png", new Uint8Array([4, 5, 6]));
+  fake.addImage(`${IMAGE_URI}-bad`, new Uint8Array([7, 8, 9]));
   return harness(
     fake,
     Effect.gen(function* () {
@@ -190,18 +194,21 @@ it.effect("imports each picked file on its own and keeps only Docs linked", () =
       assert.deepStrictEqual((yield* drive.status(env)).accounts, []);
       const { results, accountId } = yield* runImport(fake, [
         "doc",
+        "broken",
+        "broken-2",
         "photo",
         "sheet",
-        "broken",
         "gone",
       ]);
+      assert.strictEqual(results[0]!.omittedImages, 2);
       assert.deepStrictEqual(
         results.map((result) => [result.outcome, result.linked, result.reason]),
         [
           ["imported", true, undefined],
+          ["failed", false, "write_failed"],
+          ["failed", false, "write_failed"],
           ["copied", false, undefined],
           ["skipped", false, "unsupported_type"],
-          ["failed", false, "write_failed"],
           ["failed", false, "access_denied"],
         ],
       );
@@ -330,6 +337,20 @@ it.effect("converges when the Doc moves on mid-write or the write's answer is lo
         "Alpha 2\nBeta 2 and more\nvery new Gamma\n",
         ["Alpha 2", "Beta 2 and more", "very new Gamma"],
       ]);
+
+      // The write lands with a 503, so the client's own retry of it is refused.
+      yield* editPage(pageId, "Alpha 2", "Alpha 3");
+      fake.fail({ match: ":batchUpdate", status: 503, afterApply: true });
+      fake.fail({ match: ":batchUpdate", before: () => void editDoc(fake, "Alpha 3", "so ") });
+      const syncing = yield* Effect.forkChild(drive.syncNow(target));
+      yield* advanceUntil(Fiber.join(syncing), "10 seconds");
+      yield* drive.syncNow(target);
+      assert.deepStrictEqual((yield* drive.listConflicts(target)).conflicts, []);
+      assert.deepStrictEqual(yield* pageText(pageId), [
+        "so Alpha 3",
+        "Beta 2 and more",
+        "very new Gamma",
+      ]);
     }),
   );
 });
@@ -434,6 +455,73 @@ it.effect("does not add a Doc image twice after a crash before the base was save
       yield* sql`DROP TRIGGER crash`;
       assert.strictEqual((yield* drive.syncNow(target)).link?.state, "synced");
       assert.deepStrictEqual(yield* images, added);
+
+      // Typing on the image's line must not take the image off the page.
+      const end = fake.text("doc").length;
+      fake.edit("doc", [{ insertText: { location: { index: end }, text: " Figure 1" } }]);
+      assert.strictEqual((yield* drive.syncNow(target)).link?.state, "synced");
+      assert.deepStrictEqual(yield* images, added);
+      assert.include(yield* pageText(pageId), " Figure 1");
+    }),
+  );
+});
+
+it.effect("keeps the order when the Doc only changes how list items nest", () => {
+  const fake = FakeGoogle.makeFakeGoogle();
+  return harness(
+    fake,
+    Effect.gen(function* () {
+      const drive = yield* DriveService.SpacesDrive;
+      yield* drive.configureApp({
+        ...env,
+        clientId: fake.app.clientId,
+        clientSecret: fake.app.clientSecret,
+      });
+      const item = (text: string, level: number) => ({
+        runs: [text],
+        bullet: { kind: "bulleted" as const, level },
+      });
+      fake.addDocument("doc", "Notes", [
+        item("Groceries", 0),
+        item("milk", 1),
+        item("eggs", 1),
+        item("bread", 1),
+      ]);
+      const pageId = (yield* runImport(fake, ["doc"])).results[0]!.pageId!;
+      const target = { ...env, pageId };
+      /** The page in reading order, indented by nesting. */
+      const outline = Effect.map(readBlocks(pageId), ({ blocks }) => {
+        const under = (parent: C.SpaceBlockId | null, indent: string): Array<string> =>
+          blocks
+            .filter((block) => block.parentId === parent)
+            .sort((a, b) => (a.order < b.order ? -1 : 1))
+            .flatMap((block) => [indent + textOf(block), ...under(block.id, `${indent}  `)]);
+        return under(null, "");
+      });
+      const range = (text: string) => {
+        const startIndex = fake.text("doc").indexOf(text) + 1;
+        return { startIndex, endIndex: startIndex + text.length };
+      };
+      const sync = Effect.fnUntraced(function* () {
+        yield* drive.syncNow(target);
+        // A second round must find nothing to push back to the Doc.
+        yield* drive.syncNow(target);
+        assert.strictEqual(writes(fake), 0);
+        return yield* outline;
+      });
+
+      // Shift+Tab on the first sub-item: the ones after it are now under it.
+      fake.edit("doc", [
+        { deleteParagraphBullets: { range: range("milk") } },
+        { createParagraphBullets: { range: range("milk"), bulletPreset: "BULLET_DISC" } },
+      ]);
+      assert.deepStrictEqual(yield* sync(), ["Groceries", "milk", "  eggs", "  bread"]);
+
+      // A plain line typed between an item and what is nested under it.
+      const at = range("eggs").startIndex;
+      fake.edit("doc", [{ insertText: { location: { index: at }, text: "Note\n" } }]);
+      fake.edit("doc", [{ deleteParagraphBullets: { range: range("Note") } }]);
+      assert.deepStrictEqual(yield* sync(), ["Groceries", "milk", "Note", "eggs", "bread"]);
     }),
   );
 });

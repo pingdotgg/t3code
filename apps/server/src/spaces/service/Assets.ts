@@ -98,6 +98,15 @@ export const make = (rt: Runtime) => {
         (row.state === "receiving" || row.state === "verified" || row.cleanup_pending === 1),
     };
   });
+  const discardAssetUpload = Effect.fn("SpacesService.discardAssetUpload")(function* (
+    raw: unknown,
+    callerId: string,
+  ) {
+    const environmentId = yield* admit();
+    const input = yield* decodeAsset(raw, decodeAssetUpload);
+    yield* checkEnvironment(environmentId, input.environmentId);
+    yield* run(environmentId, () => Catalog.discard(callerId, input.uploadId).pipe(assetErrors));
+  });
   const getAssetMetadata = Effect.fn("SpacesService.getAssetMetadata")(function* (raw: unknown) {
     const environmentId = yield* admit();
     const input = yield* decodeAsset(raw, decodeAssetGet);
@@ -352,6 +361,7 @@ export const make = (rt: Runtime) => {
   return {
     createAssetUpload,
     getAssetUpload,
+    discardAssetUpload,
     getAssetMetadata,
     resolveAssetFile,
     openAssetFile,

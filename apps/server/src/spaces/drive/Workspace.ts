@@ -113,11 +113,20 @@ export const make = Effect.fnUntraced(function* (
           },
           UPLOAD_CALLER,
         );
-        const asset = yield* spaces.receiveAssetUpload(
-          upload.relativeUrl.slice(UPLOAD_ROUTE_PREFIX.length + 1),
-          String(input.bytes.byteLength),
-          Stream.make(input.bytes),
-        );
+        const asset = yield* spaces
+          .receiveAssetUpload(
+            upload.relativeUrl.slice(UPLOAD_ROUTE_PREFIX.length + 1),
+            String(input.bytes.byteLength),
+            Stream.make(input.bytes),
+          )
+          .pipe(
+            // A refused or cancelled upload would hold one of the two slots until it expired.
+            Effect.onError(() =>
+              spaces
+                .discardAssetUpload({ environmentId, uploadId: upload.uploadId }, UPLOAD_CALLER)
+                .pipe(Effect.ignore),
+            ),
+          );
         return asset.assetId;
       }).pipe(Effect.provideService(ServerSecretStore.ServerSecretStore, secrets)),
     );

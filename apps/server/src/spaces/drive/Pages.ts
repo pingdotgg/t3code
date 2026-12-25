@@ -89,32 +89,6 @@ export function pageMutations(input: {
     nodes.delete(id);
   }
 
-  const chainOf = (id: C.SpaceBlockId) => {
-    const chain = [id];
-    for (let at = nodes.get(id)!.parent; at !== null; at = nodes.get(at)!.parent) chain.push(at);
-    return chain;
-  };
-  /** Puts a detached block right after `anchor` in reading order, at list depth `depth`. */
-  const place = (id: C.SpaceBlockId, anchor: C.SpaceBlockId | null, depth: number) => {
-    if (anchor === null || !nodes.has(anchor)) {
-      attach(id, null, anchor === null ? 0 : childrenOf(null).length);
-      return;
-    }
-    const chain = chainOf(anchor);
-    const anchorDepth = chain.length - 1;
-    const anchorIsList = isListKind(nodes.get(anchor)!.block.type);
-    const target = isListKind(nodes.get(id)!.block.type)
-      ? Math.min(depth, anchorIsList ? anchorDepth + 1 : 0)
-      : 0;
-    if (target === anchorDepth + 1) {
-      attach(id, anchor, 0);
-      return;
-    }
-    const sibling = chain[anchorDepth - target]!;
-    const parent = nodes.get(sibling)!.parent;
-    attach(id, parent, childrenOf(parent).indexOf(sibling) + 1);
-  };
-
   const apply = (node: Node, element: DriveElement) => {
     const body = input.body(node.block.id, element, node.block);
     if (!body) return;
@@ -126,22 +100,34 @@ export function pageMutations(input: {
     if (op.kind !== "update") continue;
     const node = nodes.get(op.blockId);
     if (!node) continue;
-    const wasList = isListKind(node.block.type);
     apply(node, op.element);
     if (!C.spaceHoldsChildren(node.block.type)) lift(op.blockId, () => true);
-    else if (wasList && !isListKind(node.block.type))
-      lift(op.blockId, (child) => isListKind(nodes.get(child)!.block.type));
   }
+
+  // The Doc is a flat list with a depth per item, so moves and depths are applied to the reading
+  // order and the tree is rebuilt from it: a depth change alone never reorders anything.
+  let order: Array<C.SpaceBlockId> = [];
+  /** The parent a page-only subtree is under. */
+  const home = new Map<C.SpaceBlockId, C.SpaceBlockId | null>();
+  const flatten = (parent: C.SpaceBlockId | null) => {
+    for (const id of children.get(parent) ?? []) {
+      order.push(id);
+      if (depths.has(id)) flatten(id);
+      else home.set(id, parent);
+    }
+  };
+  flatten(null);
 
   for (const op of input.ops) {
     if (op.kind !== "insert") continue;
     const existing = nodes.get(op.blockId);
+    let carried = [op.blockId];
     if (existing) {
-      // Synced children stay where they are; the merge moves them itself if the Doc did.
-      lift(op.blockId, (child) => depths.has(child));
-      detach(op.blockId);
       apply(existing, op.element);
-      place(op.blockId, op.afterBlockId, listDepth(op.element));
+      existing.dirty = true;
+      // Page-only blocks under a list item travel with it; synced ones have their own ops.
+      carried = order.filter((id) => id === op.blockId || home.get(id) === op.blockId);
+      order = order.filter((id) => !carried.includes(id));
     } else {
       const body = input.body(op.blockId, op.element, undefined);
       if (!body) continue;
@@ -157,10 +143,46 @@ export function pageMutations(input: {
         parent: null,
         dirty: true,
       });
-      depths.set(op.blockId, listDepth(op.element));
-      place(op.blockId, op.afterBlockId, listDepth(op.element));
     }
+    const depth = listDepth(op.element);
+    depths.set(op.blockId, depth);
+    const anchor = op.afterBlockId === null ? -1 : order.indexOf(op.afterBlockId);
+    let at = op.afterBlockId !== null && anchor < 0 ? order.length : anchor + 1;
+    // Past the page-only blocks of items the new one does not go inside.
+    while (at < order.length) {
+      const owner = home.get(order[at]!);
+      if (owner === undefined || owner === null || (depths.get(owner) ?? 0) < depth) break;
+      at++;
+    }
+    order.splice(at, 0, ...carried);
   }
+
+  /** The depth of the next block the Doc holds after each position. */
+  const following: Array<number> = [];
+  for (let index = order.length - 1, below = 0; index >= 0; index--) {
+    following[index] = below;
+    below = depths.get(order[index]!) ?? below;
+  }
+  for (const id of order) if (depths.has(id)) children.delete(id);
+  children.delete(null);
+  /** The list items the next block can go under, outermost first. */
+  const open: Array<C.SpaceBlockId> = [];
+  order.forEach((id, index) => {
+    const node = nodes.get(id)!;
+    // A page-only block stays under its parent, unless the next item has to nest past it.
+    const wanted =
+      depths.get(id) ??
+      Math.max(following[index]!, open.indexOf(home.get(id) as C.SpaceBlockId) + 1);
+    const level = Math.min(wanted, open.length);
+    const parent = level === 0 ? null : open[level - 1]!;
+    if (node.parent !== parent) {
+      node.parent = parent;
+      node.dirty = true;
+    }
+    childrenOf(parent).push(id);
+    open.length = level;
+    if (depths.has(id) && isListKind(node.block.type)) open.push(id);
+  });
 
   const preorder = () => {
     const out: Array<C.SpaceBlockId> = [];
@@ -173,40 +195,6 @@ export function pageMutations(input: {
     visit(null);
     return out;
   };
-
-  // A block the Doc holds at another depth than the tree gives it is moved under the right one.
-  let previous: C.SpaceBlockId | null = null;
-  /** The last block the Doc holds, and the ones only the page has since it. */
-  let held: C.SpaceBlockId | null = null;
-  let local: Array<C.SpaceBlockId> = [];
-  for (const id of preorder()) {
-    const depth = depths.get(id);
-    const level = chainOf(id).length - 1;
-    if (depth !== undefined && previous !== null && level !== depth) {
-      const parent = nodes.get(id)!.parent;
-      const index = childrenOf(parent).indexOf(id);
-      const dirty = nodes.get(id)!.dirty;
-      // A local block cannot be nested under: those in between go down with the item instead.
-      const deeper = held !== null && depth > level;
-      const between = deeper
-        ? local.filter((block) => !local.includes(nodes.get(block)!.parent!))
-        : [];
-      detach(id);
-      place(id, deeper ? held : previous, depth);
-      const node = nodes.get(id)!;
-      if (node.parent === parent && childrenOf(parent).indexOf(id) === index) node.dirty = dirty;
-      for (const block of between) {
-        detach(block);
-        attach(block, node.parent, childrenOf(node.parent).indexOf(id));
-      }
-    }
-    previous = id;
-    if (depth === undefined) local.push(id);
-    else {
-      held = id;
-      local = [];
-    }
-  }
 
   for (const siblings of children.values()) {
     let low = 0n;

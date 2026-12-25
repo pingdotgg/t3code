@@ -8,7 +8,7 @@ import type {
   DrivePendingImage,
   DriveRun,
 } from "../types.ts";
-import { alignRows, commonEnds, driveLink, normalizeRuns, sanitizeDriveText } from "./runs.ts";
+import { alignRows, driveLink, normalizeRuns, sanitizeDriveText, unchangedSpans } from "./runs.ts";
 
 const isKnown = Schema.is(C.SpaceKnownBlock);
 const isTable = Schema.is(C.SpaceTableBlock);
@@ -133,10 +133,11 @@ export function pageElements(
 
 /** Rebuilds rich text, keeping the marks the Doc cannot express on text that did not change. */
 function richText(runs: ReadonlyArray<DriveRun>, previous: C.SpaceRichText = []): C.SpaceRichText {
-  const before = previous.map((run) => run.text).join("");
-  const after = runs.map((run) => run.text).join("");
-  const { prefix, suffix } = commonEnds(before, after);
-  const kept: Array<{ start: number; end: number; run: C.SpaceRichRun }> = [];
+  const spans = unchangedSpans(
+    previous.map((run) => run.text).join(""),
+    runs.map((run) => run.text).join(""),
+  );
+  const kept: Array<{ start: number; end: number; marks: C.SpaceRichRun["marks"] }> = [];
   let at = 0;
   for (const run of previous) {
     const start = at;
@@ -146,15 +147,11 @@ function richText(runs: ReadonlyArray<DriveRun>, previous: C.SpaceRichText = [])
     const local = run.marks.filter((m) => m.type === "link" && driveLink(m.href) === undefined);
     const marks = [...extra, ...local];
     if (marks.length === 0) continue;
-    if (start < prefix) kept.push({ start, end: Math.min(at, prefix), run: { text: "", marks } });
-    const tail = before.length - suffix;
-    if (at > tail) {
-      const shift = after.length - before.length;
-      kept.push({
-        start: Math.max(start, tail) + shift,
-        end: at + shift,
-        run: { text: "", marks },
-      });
+    for (const span of spans) {
+      const from = Math.max(start, span.from);
+      const to = Math.min(at, span.from + span.length);
+      const shift = span.to - span.from;
+      if (from < to) kept.push({ start: from + shift, end: to + shift, marks });
     }
   }
   const out: Array<C.SpaceRichRun> = [];
@@ -168,7 +165,7 @@ function richText(runs: ReadonlyArray<DriveRun>, previous: C.SpaceRichText = [])
       const from = cuts[i - 1]!;
       const to = cuts[i]!;
       if (from === to) continue;
-      const extra = (kept.find((k) => k.start <= from && k.end >= to)?.run.marks ?? []).filter(
+      const extra = (kept.find((k) => k.start <= from && k.end >= to)?.marks ?? []).filter(
         (mark) => mark.type !== "link" || run.link === undefined,
       );
       out.push({

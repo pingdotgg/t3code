@@ -197,7 +197,10 @@ export function mergeDrive(input: DriveMergeInput): DriveMergeResult {
     } else if (p) {
       // A page-only block; a new divider or image stays local and never enters the base.
       if (!entry) continue;
-      if (p.hash === entry.hash) pageDeletes++;
+      // Typing on an image's line stops it reading as an image; it is still in the Doc.
+      if (entry.element.kind === "image" && input.heldImages?.has(entry.element.objectId))
+        frozen.add(item);
+      else if (p.hash === entry.hash) pageDeletes++;
       else conflict();
     } else if (d) {
       if (d.hash !== entry!.hash) conflict();

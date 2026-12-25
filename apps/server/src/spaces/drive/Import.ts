@@ -110,6 +110,7 @@ export const makeImport = (deps: ImportDependencies) => {
       body: (blockId, element) => elementBlockContent(element, undefined, assets.get(blockId)),
     });
     const pageId = yield* fillPage(input.spaceId, file.name, mutations);
+    const omittedImages = elements.length - shown.length;
     if (keepInSync) {
       const syncedAt = DateTime.formatIso(yield* DateTime.now);
       yield* store
@@ -137,7 +138,7 @@ export const makeImport = (deps: ImportDependencies) => {
         )
         .pipe(Effect.onError(() => workspace.trashPage(pageId).pipe(Effect.ignore)));
     }
-    return pageId;
+    return { pageId, ...(omittedImages === 0 ? {} : { omittedImages }) };
   });
 
   const importMedia = Effect.fnUntraced(function* (input: {
@@ -213,8 +214,8 @@ export const makeImport = (deps: ImportDependencies) => {
             pageId: linked.pageId,
             linked: true,
           });
-        const pageId = yield* importDoc({ ...input, file });
-        return result({ outcome: "imported", pageId, linked: input.keepInSync });
+        const imported = yield* importDoc({ ...input, file });
+        return result({ outcome: "imported", linked: input.keepInSync, ...imported });
       }
       const { mimeType } = file;
       if (!isMediaType(mimeType)) return result({ outcome: "skipped", reason: "unsupported_type" });
@@ -236,5 +237,25 @@ export const makeImport = (deps: ImportDependencies) => {
     );
   };
 
-  return { importFile };
+  /** The row for a picked file past the import limit; its name is best effort. */
+  const overLimit = Effect.fnUntraced(function* (input: {
+    readonly accountId: C.SpaceDriveAccountId;
+    readonly fileId: C.SpaceDriveFileId;
+  }) {
+    const name = yield* sync
+      .withToken(input.accountId, (token) => google.fileMetadata(token, input.fileId))
+      .pipe(
+        Effect.map((file) => file.name),
+        Effect.orElseSucceed(() => input.fileId),
+      );
+    return {
+      fileId: input.fileId,
+      name: C.clipUtf16(name, C.SPACE_DRIVE_LIMITS.maxNameChars),
+      outcome: "skipped",
+      reason: "limit_exceeded",
+      linked: false,
+    } satisfies Result;
+  });
+
+  return { importFile, overLimit };
 };
