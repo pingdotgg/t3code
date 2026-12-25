@@ -190,7 +190,7 @@ const readAntigravityPluginManifest = Effect.fn("readAntigravityPluginManifest")
     const agentPlugins =
       typeof $schema === "string" && $schema.startsWith(AGENT_PLUGINS_SCHEMA_PREFIX);
     return {
-      disabled: disabled === true,
+      disabledByDefault: disabled === true,
       agentPlugins,
       skillPaths: agentPlugins ? [] : (skills ?? []),
     };
@@ -279,13 +279,8 @@ const readAntigravityPluginsFromConfig = Effect.fn("readAntigravityPluginsFromCo
     if (enabled === false) continue;
     const manifest = yield* readAntigravityPluginManifest(directory, budget);
     // A plugin shipping `"disabled": true` loads only when config.json enables it by folder name.
-    if (manifest === undefined || (manifest.disabled && enabled !== true)) continue;
-    plugins.set(name, {
-      directory,
-      disabledByDefault: manifest.disabled,
-      agentPlugins: manifest.agentPlugins,
-      skillPaths: manifest.skillPaths,
-    });
+    if (manifest === undefined || (manifest.disabledByDefault && enabled !== true)) continue;
+    plugins.set(name, { directory, ...manifest });
   }
   // The profile linker carries enabled overrides only into a profile-owned config file.
   let carriesOverrides: boolean | undefined;

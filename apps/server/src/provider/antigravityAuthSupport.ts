@@ -587,9 +587,7 @@ const enableAntigravityProfilePlugins = Effect.fn("enableAntigravityProfilePlugi
     const fs = yield* FileSystem.FileSystem;
     if (yield* isSymlink(fs, configPath)) return;
     const raw = yield* readAntigravityBoundedFile(configPath);
-    const config = yield* decodeProfileConfig(
-      raw === undefined || raw.trim().length === 0 ? "{}" : raw,
-    );
+    const config = yield* decodeProfileConfig(raw?.trim() ? raw : "{}");
     const plugins = { ...config.plugins };
     const missing = names.filter((name) => plugins[name]?.enabled == null);
     if (missing.length === 0) return;
