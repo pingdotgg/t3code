@@ -210,6 +210,7 @@ export function ProviderConfigSections({
       {description.hasCommandArguments ? (
         <ArgumentsSection
           rows={providerArgumentRows(draft, instance)}
+          keepsBlankRows
           managedReason={locks?.configKeys.has("commandArgs") ? locks.reason : undefined}
           locked={locked}
           onChange={onChangeArguments}

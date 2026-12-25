@@ -3724,7 +3724,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
        val shell = ListViewShell(AndroidHost.context)
        val state = ViewState(shell)
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
-index c9b2da4d758a340dc79f65dce072599e1d92e8fa..4a6f255d174fdac89523b4421ecbbdadcfcabb0f 100644
+index c9b2da4d758a340dc79f65dce072599e1d92e8fa..e1dc56dcdd4d3b0aeeb10c725c180db3aacc7478 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
 @@ -1,6 +1,5 @@
@@ -3734,7 +3734,21 @@ index c9b2da4d758a340dc79f65dce072599e1d92e8fa..4a6f255d174fdac89523b4421ecbbdad
  import android.text.InputType
  import android.view.Gravity
  import android.view.inputmethod.InputMethodManager
-@@ -67,6 +66,14 @@ private constructor(
+@@ -40,6 +39,13 @@ private constructor(
+       }
+     }
+     editor.onNativeChange = ::didChange
++    // iOS offers Return in a one-line input to `onBeforeTextChange` as a line break. Android sends an
++    // action instead, which moves the focus or hides the keyboard unless the callback took it.
++    editor.setOnEditorActionListener { _, _, _ ->
++      val current = text
++      val proposed = current + "\n"
++      multiline == false && editor.decideEdit?.invoke(current, proposed) != proposed
++    }
+   }
+ 
+   override val text: String
+@@ -67,6 +73,14 @@ private constructor(
        contentSizeChanged()
      }
  
@@ -3749,7 +3763,7 @@ index c9b2da4d758a340dc79f65dce072599e1d92e8fa..4a6f255d174fdac89523b4421ecbbdad
    override val isFocused: Boolean
      get() = editor.hasFocus()
  
-@@ -162,7 +169,6 @@ private constructor(
+@@ -162,7 +176,6 @@ private constructor(
    companion object : HybridTextInputSpec.Companion {
      fun create(multiline: Boolean): HybridTextInput {
        val editor = NativeTextInputView(AndroidHost.context)

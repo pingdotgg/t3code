@@ -27,6 +27,8 @@ type ListInputRowProps = {
   readonly multiline?: boolean;
   /** Puts the cursor here as the row appears. Not for a value that can be secret. */
   readonly autoFocus?: boolean;
+  /** Hands over the input, for a form that moves the cursor between rows. */
+  readonly onMount?: (input: { readonly focus: () => void } | null) => void;
   /** Adds a remove button at the end of the row, for one of a list of values. */
   readonly remove?: { readonly label: string; readonly onPress: () => void };
   readonly returnKeyType?: "next" | "done";
@@ -80,6 +82,7 @@ export function ListInputRow(props: ListInputRowProps) {
           <AppTextInput
             ref={(view) => {
               input.current = view;
+              props.onMount?.(view);
             }}
             accessibilityLabel={accessibilityLabel}
             accessibilityState={{ disabled }}
@@ -92,6 +95,7 @@ export function ListInputRow(props: ListInputRowProps) {
             // The row grows with its text and the form scrolls.
             scrollEnabled={!multiline}
             returnKeyType={props.returnKeyType}
+            submitBehavior={props.returnKeyType === "next" ? "submit" : undefined}
             onSubmitEditing={(event) => props.onSubmit?.(event.nativeEvent.text)}
             onEndEditing={(event) => props.onEndEditing?.(event.nativeEvent.text)}
             className={cn(

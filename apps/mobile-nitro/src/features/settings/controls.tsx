@@ -387,6 +387,11 @@ export function ActionRow(props: {
   return inert ? content : <Pressable onPress={props.onPress}>{content}</Pressable>;
 }
 
+export interface FieldInput {
+  readonly focus: () => boolean;
+  readonly blur: () => boolean;
+}
+
 /**
  * A text field as a row of a grouped card, with its label leading. The input is uncontrolled: give
  * the row a new key to replace its text.
@@ -405,6 +410,8 @@ export function FieldRow(props: {
   readonly stored?: boolean;
   /** Puts the cursor here as the row appears. */
   readonly autoFocus?: boolean;
+  /** Hands over the input, for a form that moves the cursor between rows. Not for a secret. */
+  readonly onMount?: (input: FieldInput | null) => void;
   /** Adds a remove button at the end of a row without a label, for one of a list of values. */
   readonly onRemove?: () => void;
   /** Asked before an edit applies. True leaves the input as it was: the owner handles the edit. */
@@ -438,6 +445,7 @@ export function FieldRow(props: {
       <TextInput
         ref={(view) => {
           focus.current = view === null ? null : () => void view.focus();
+          props.onMount?.(view);
         }}
         defaultValue={props.defaultValue}
         placeholder={placeholder}

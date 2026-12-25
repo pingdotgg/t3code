@@ -35,5 +35,29 @@ export function editArgumentRow(
   };
 }
 
+/** Whether an edit only typed a line break, as Return does where an input offers it as text. */
+export const typesLineBreak = (previous: string, next: string): boolean =>
+  next.length === previous.length + 1 &&
+  next.split("\n").length === previous.split("\n").length + 1;
+
+/**
+ * Where Enter in a row goes: the next row, or a new one after a last row with text. Null at the
+ * end otherwise, and where the form keeps blank rows, which would save an empty argument.
+ */
+export function enterArgumentRow(
+  rows: ReadonlyArray<ArgumentRow>,
+  id: string,
+  { keepsBlankRows }: { readonly keepsBlankRows: boolean },
+): { readonly rows: ReadonlyArray<ArgumentRow>; readonly focus: string } | null {
+  const index = rows.findIndex((row) => row.id === id);
+  const row = rows[index];
+  if (row === undefined) return null;
+  const next = rows[index + 1];
+  if (next !== undefined) return { rows, focus: next.id };
+  if (keepsBlankRows || row.value.trim() === "") return null;
+  const added = newArgumentRow();
+  return { rows: [...rows, added], focus: added.id };
+}
+
 export const commandArgumentsEqual = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
   left.length === right.length && left.every((argument, index) => argument === right[index]);

@@ -114,7 +114,8 @@ Release builds compile part of the JavaScript into the binary, so they are not s
   `ViewState.invalidateLayout()`. It also adds `TextInput.verbatim`, whose generated bindings come
   from running `nitrogen` in the patched package. The same goes for `List`'s `onReorder`: rows with a
   `reorderGroup` are dragged by `UICollectionView`'s interactive movement and Android's
-  `ItemTouchHelper`, and a snapshot that arrives during a drag waits for the drop.
+  `ItemTouchHelper`, and a snapshot that arrives during a drag waits for the drop. On Android,
+  Return in a one-line `TextInput` reaches `onBeforeTextChange` as a line break, as on iOS.
 - Simulator builds: `nitro-ui ios --build-only` passes `CODE_SIGNING_ALLOWED=NO`. That drops
   the simulator's linked entitlements, and Keychain reads then fail with `-34018`. Build with
   xcodebuild instead:

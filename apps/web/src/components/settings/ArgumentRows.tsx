@@ -2,6 +2,7 @@ import {
   addsArgumentLines,
   type ArgumentRow,
   editArgumentRow,
+  enterArgumentRow,
   newArgumentRow,
 } from "@t3tools/client-runtime/argument-rows";
 import { T, useGT } from "gt-react";
@@ -59,14 +60,19 @@ export function ArgumentRows({
   // Left to the browser, Enter submits the form around the list with the arguments typed so far.
   const goToNextRow = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
-    const input = event.target;
-    if (!(input instanceof HTMLInputElement)) return;
-    event.preventDefault();
     const inputs = [...event.currentTarget.querySelectorAll("input")];
-    const next = inputs[inputs.indexOf(input) + 1];
-    if (next !== undefined) next.focus();
-    // A form that saves at once would save the blank row as an empty argument.
-    else if (!commitOnBlur && input.value.trim() !== "") add();
+    const index = inputs.findIndex((input) => input === event.target);
+    const row = rows[index];
+    if (row === undefined) return;
+    event.preventDefault();
+    const next = enterArgumentRow(rows, row.id, { keepsBlankRows: commitOnBlur });
+    if (next === null) return;
+    if (next.rows === rows) {
+      inputs[index + 1]?.focus();
+    } else {
+      setAddedId(next.focus);
+      onChange(next.rows);
+    }
   };
   return children({
     title: gt`Arguments`,

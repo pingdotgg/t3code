@@ -2,14 +2,16 @@ import {
   addsArgumentLines,
   type ArgumentRow,
   editArgumentRow,
+  enterArgumentRow,
   newArgumentRow,
+  typesLineBreak,
 } from "@t3tools/client-runtime/argument-rows";
 import { msg } from "gt-i18n";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
-import { ActionRow, FieldRow } from "./controls.tsx";
+import { ActionRow, type FieldInput, FieldRow } from "./controls.tsx";
 
 /** A command's arguments, one row each. A direct child of a page. */
 export function ArgumentsSection(props: {
@@ -18,6 +20,8 @@ export function ArgumentsSection(props: {
   readonly revision?: number;
   readonly managedReason?: string | undefined;
   readonly locked: boolean;
+  /** For a form that saves blank rows as empty arguments. */
+  readonly keepsBlankRows?: boolean;
   readonly onChange: (rows: ReadonlyArray<ArgumentRow>) => void;
 }) {
   const m = useMessages();
@@ -33,6 +37,18 @@ export function ArgumentsSection(props: {
     if (next.focus !== null) setAddedKey(keyOf(next.focus));
     props.onChange(next.rows);
   };
+  const inputs = useRef(new Map<string, FieldInput>());
+  const goToNextRow = (id: string) => {
+    const next = enterArgumentRow(rows, id, { keepsBlankRows: props.keepsBlankRows === true });
+    if (next === null) {
+      inputs.current.get(id)?.blur();
+    } else if (next.rows === rows) {
+      inputs.current.get(next.focus)?.focus();
+    } else {
+      setAddedKey(keyOf(next.focus));
+      props.onChange(next.rows);
+    }
+  };
   return (
     <GroupedSection
       title={m(msg("Arguments"))}
@@ -47,7 +63,15 @@ export function ArgumentsSection(props: {
           verbatim
           autoFocus={keyOf(row.id) === addedKey}
           disabled={locked}
+          onMount={(input) => {
+            if (input === null) inputs.current.delete(row.id);
+            else inputs.current.set(row.id, input);
+          }}
           takesEdit={(previous, next) => {
+            if (typesLineBreak(previous, next)) {
+              setTimeout(() => goToNextRow(row.id), 0);
+              return true;
+            }
             if (!addsArgumentLines(previous, next)) return false;
             // The rows replace this input, which can't happen while it asks about the edit.
             setTimeout(() => edit(row.id, next), 0);
