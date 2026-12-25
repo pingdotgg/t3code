@@ -5024,16 +5024,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           execStart(),
           execOk(),
           ...req("rpc.call", "<any>", { output: null }),
-          // OpenCode never stored a message for the bare /goal.
-          ...req("session.message.get", "<any>", {
-            status: 404,
-            body: {
-              _tag: "MessageNotFoundError",
-              sessionID: SESSION,
-              messageID: "msg_goal",
-              message: "Not found: msg_goal",
-            },
-          }),
           ...reqData("session.fork", { sessionID: SESSION }, sessionInfo({ id: FORK })),
           ...req("session.update", "<any>"),
         ],

@@ -202,6 +202,8 @@ interface ActiveTurn {
   interruptAttempts: number;
   interruptConfirmed: boolean;
   unsent: boolean;
+  /** `ThreadState.starts` when a bare `/goal` began on an idle session. */
+  goalShowStarts: number | undefined;
   readonly steers: Map<string, SteerAdmission>;
   readonly settledInbox: Set<string>;
   steerReconciliation: Fiber.Fiber<void> | undefined;
@@ -650,6 +652,10 @@ const isContinuation = (turnInput: ProviderAdapter.ProviderAdapterTurnInput) =>
 const wakeTurnId = (sessionId: string, attemptId: string) => `${sessionId}:wake:${attemptId}`;
 const isWakeTurn = (turn: OrchestrationV2ProviderTurn) =>
   turn.nativeTurnRef?.nativeId?.includes(":wake:") === true;
+
+const GOAL_SHOW = "goal-show:";
+const isGoalShowTurn = (turn: OrchestrationV2ProviderTurn) =>
+  turn.nativeTurnRef?.nativeId?.startsWith(GOAL_SHOW) === true;
 
 // OpenCode's claude-agent reports a spent Claude plan as provider.unknown with Claude's own text.
 const claudeUsageLimit = (message: string | undefined) =>
@@ -1956,6 +1962,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       interruptAttempts: 0,
       interruptConfirmed: false,
       unsent: false,
+      goalShowStarts: undefined,
       steers: new Map(),
       settledInbox: new Set(),
       steerReconciliation: undefined,
@@ -2809,6 +2816,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const promptDropped = terminal.status === "interrupted" && turn.unsent;
       // Background subagents have their own sessions, so only losing OpenCode's session ends them.
       const endsBackground = terminal.status === "failed" && threadDisposition === "broken";
+      // A bare /goal adds nothing to OpenCode's history unless an execution joined its turn.
+      if (turn.goalShowStarts === state.starts && !turn.missedEvents) {
+        turn.providerTurn = {
+          ...turn.providerTurn,
+          nativeTurnRef: ref(GOAL_SHOW + turn.providerTurn.id, "weak"),
+        };
+      }
       state.active = undefined;
       yield* stopSteerReconciliation(turn);
       for (const [inboxID, steer] of turn.steers) {
@@ -5272,7 +5286,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             turn.providerThreadId === providerThreadId &&
             turn.ordinal > (kept?.ordinal ?? 0) &&
             !turn.promptDropped &&
-            !isWakeTurn(turn),
+            !isWakeTurn(turn) &&
+            !isGoalShowTurn(turn),
         )
         .toSorted((left, right) => left.ordinal - right.ordinal);
       for (const turn of later) {
@@ -5911,6 +5926,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const goalCommand = supportsNativeGoals() ? parseGoalCommand(turnInput.message) : null;
       if (goalCommand?.type === "show") {
         if (!sending()) return;
+        if (!busy.has(sessionId)) turn.goalShowStarts = state.starts;
         yield* readGoal(state);
         return yield* finishControl;
       }
