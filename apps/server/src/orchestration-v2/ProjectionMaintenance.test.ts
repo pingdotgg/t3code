@@ -738,6 +738,83 @@ it.effect("clients see the same thread after finished step nodes are dropped", (
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("a finished step under a subagent keeps its parent", () =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:nested-step");
+    const runId = RunId.make("run:nested-step");
+    const root = NodeId.make("node:root");
+    const subagent = NodeId.make("node:subagent");
+    const step = (name: string, parentNodeId: NodeId, ordinal: number) => {
+      const nodeId = NodeId.make(`node:${name}`);
+      return [
+        nodeUpdatedEvent(
+          `event:node:${name}`,
+          makeNode(threadId, nodeId, now, {
+            runId,
+            parentNodeId,
+            rootNodeId: root,
+            kind: "tool_call",
+            status: "completed",
+          }),
+        ),
+        turnItemUpdatedEvent(
+          `event:item:${name}`,
+          makeDynamicToolItem(threadId, TurnItemId.make(name), now, { runId, nodeId, ordinal }),
+        ),
+      ];
+    };
+    yield* ingest([
+      threadCreatedEvent("event:nested-step", makeFixtureThread(threadId, now)),
+      runEvent("event:run", "run.created", makeRun(threadId, runId, now)),
+      {
+        id: EventId.make("event:attempt"),
+        type: "run-attempt.created",
+        threadId,
+        runId,
+        occurredAt: now,
+        payload: {
+          id: RunAttemptId.make("attempt:nested-step"),
+          runId,
+          attemptOrdinal: 1,
+          providerInstanceId: TEST_PROVIDER_INSTANCE_ID,
+          providerThreadId: ProviderThreadId.make("provider-thread:nested-step"),
+          providerTurnId: null,
+          rootNodeId: root,
+          reason: "initial",
+          status: "completed",
+          startedAt: now,
+          completedAt: now,
+        },
+      },
+      nodeUpdatedEvent(
+        "event:root",
+        makeNode(threadId, root, now, { runId, kind: "root_turn", status: "completed" }),
+      ),
+      nodeUpdatedEvent(
+        "event:subagent",
+        makeNode(threadId, subagent, now, {
+          runId,
+          parentNodeId: root,
+          rootNodeId: root,
+          kind: "subagent",
+          status: "completed",
+        }),
+      ),
+      ...step("root-step", root, 1),
+      ...step("subagent-step", subagent, 2),
+    ]);
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const parents = Effect.map(projections.getThreadProjection(threadId), ({ nodes }) =>
+      Object.fromEntries(nodes.map((node) => [node.id, node.parentNodeId])),
+    );
+    const before = yield* parents;
+    assert.equal(before["node:subagent-step"], subagent);
+    yield* pruneSteps;
+    assert.deepEqual(yield* parents, before);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("a subagent that ended without an answer keeps its status", () =>
   Effect.gen(function* () {
     const now = yield* DateTime.now;
