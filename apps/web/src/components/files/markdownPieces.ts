@@ -1,5 +1,10 @@
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
-import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
+import {
+  groupMarkdownPieces as groups,
+  isLargeMarkdownWrapper as isLargeWrapper,
+  isMarkdownBlockTag,
+  MARKDOWN_PIECE_MAX_SIZE as PIECE_MAX_SIZE,
+} from "@t3tools/shared/markdownPieceGroups";
 import type { ElementContent, Nodes, Root, RootContent } from "hast";
 
 import {
@@ -12,18 +17,7 @@ import { markdownUrlTransform } from "~/components/chat/markdownUrlTransform";
 import { hastSize } from "~/markdown/htmlBlocks";
 import { wordsBlocks } from "~/markdown/wordsHast";
 
-// About one screen of rendered Markdown.
-const PIECE_TARGET_SIZE = 4 * 1024;
-// One block past this is too slow to render at once.
-const PIECE_MAX_SIZE = 128 * 1024;
-
-// Elements that look the same cut in two, so a README in one `<div>` is still many pieces.
-const WRAPPERS = new Set(
-  "a article aside b center div em footer header i main section small span strong".split(" "),
-);
-const HEADING = /^h[1-6]$/;
-const isBlockTag = (tagName: string) => tagName !== "br" && THREAD_FIND_BLOCK_TAGS.has(tagName);
-const isBlock = (node: Nodes) => node.type === "element" && isBlockTag(node.tagName);
+const isBlock = (node: Nodes) => node.type === "element" && isMarkdownBlockTag(node.tagName);
 
 export interface MarkdownPiece {
   /** Some of the file's top-level blocks. Positions in it are offsets into `source`. */
@@ -39,42 +33,6 @@ export interface MarkdownPiece {
   /** The text of a block that is too large to render, to show in its place. */
   readonly plainText: string | undefined;
 }
-
-interface Sized {
-  readonly tagName?: string | undefined;
-  readonly size: number;
-}
-
-/** Fills pieces of about one screen, each `[first, last)` in `nodes`. */
-function groups(nodes: readonly Sized[], isAlone: (index: number) => boolean): [number, number][] {
-  const pieces: [number, number][] = [];
-  let first = 0;
-  let size = 0;
-  const finish = (last: number) => {
-    if (last > first) pieces.push([first, last]);
-    first = last;
-    size = 0;
-  };
-  for (const [index, node] of nodes.entries()) {
-    if (isAlone(index)) {
-      finish(index);
-      finish(index + 1);
-      continue;
-    }
-    // Text and inline HTML share a line with what is before them.
-    if (node.tagName !== undefined && isBlockTag(node.tagName)) {
-      // The space between two pieces is the space above a heading, so one is worth waiting for.
-      const limit = HEADING.test(node.tagName) ? PIECE_TARGET_SIZE : 2 * PIECE_TARGET_SIZE;
-      if (size + node.size > limit) finish(index);
-    }
-    size += node.size;
-  }
-  finish(nodes.length);
-  return pieces;
-}
-
-const isLargeWrapper = ({ tagName, size }: Sized) =>
-  size > PIECE_TARGET_SIZE && tagName !== undefined && WRAPPERS.has(tagName);
 
 /** The parts of a tree, going into the wrappers that hold too much of it. */
 function cut(nodes: readonly RootContent[]): RootContent[][] {
