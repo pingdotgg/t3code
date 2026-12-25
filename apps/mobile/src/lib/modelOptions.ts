@@ -332,6 +332,7 @@ export function resolveThreadModelSelection(
 export function withStoredThreadModelOptions(
   option: ModelOption,
   stored: ModelSelection,
+  current: ModelSelection,
 ): ModelSelection {
   const { selection } = option;
   const pick =
@@ -340,7 +341,7 @@ export function withStoredThreadModelOptions(
     selection.model === stored.model
       ? stored
       : selection;
-  return normalizeSelectionOptions(pick, option.providerDriver, option.capabilities);
+  return normalizeSelectionOptions(pick, option.providerDriver, option.capabilities, current);
 }
 
 // A config is replaced, never changed, when the server pushes one. Thread screens, drafts and
