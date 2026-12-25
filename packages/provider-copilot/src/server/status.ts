@@ -56,6 +56,8 @@ const PLAN_LABELS: Readonly<Record<string, string>> = {
   free: "Copilot Free",
   individual: "Copilot Pro",
   individual_pro: "Copilot Pro+",
+  individual_max: "Copilot Max",
+  access_pay_as_you_go: "Copilot Access",
   business: "Copilot Business",
   enterprise: "Copilot Enterprise",
 };
@@ -132,6 +134,8 @@ const optional = <A>(operation: string, call: () => Promise<A>) =>
     Effect.orElseSucceed(() => undefined),
   );
 
+const NO_ACCESS = "This GitHub account cannot use GitHub Copilot.";
+
 const readAccount = Effect.fnUntraced(function* (client: CopilotClientHandle, cwd: string) {
   const auth = yield* copilotCall("auth.status", () => client.auth());
   if (!auth.isAuthenticated) {
@@ -139,8 +143,9 @@ const readAccount = Effect.fnUntraced(function* (client: CopilotClientHandle, cw
   }
   const [models, autoTiers, quota, account, skills, agents] = yield* Effect.all(
     [
-      copilotCall("models.list", () => client.models()),
-      optional("models.autoTiers", () => client.autoTiers()),
+      copilotCall("models.list", () => client.models()).pipe(Effect.result),
+      // Without its tiers Fusion would turn back into "Auto", so a failure fails the check.
+      copilotCall("models.autoTiers", () => client.autoTiers()).pipe(Effect.result),
       optional("account.getQuota", () => client.quota()),
       optional("account.getCurrentAuth", () => client.account()),
       optional("skills.discover", () => client.skills(cwd)),
@@ -148,7 +153,18 @@ const readAccount = Effect.fnUntraced(function* (client: CopilotClientHandle, cw
     ],
     { concurrency: "unbounded" },
   );
-  return { auth, models, autoTiers, quota, account, skills, agents };
+  const listed = Result.all({ models, autoTiers });
+  if (Result.isFailure(listed) || listed.success.models.length === 0) {
+    if (account?.chatEnabled === false) {
+      return {
+        noAccess: account.canSignUp
+          ? `${NO_ACCESS} Sign up at https://github.com/features/copilot, then refresh.`
+          : `${NO_ACCESS} Check your plan, or ask your company for access.`,
+      };
+    }
+    if (Result.isFailure(listed)) return yield* listed.failure;
+  }
+  return { auth, ...listed.success, quota, account, skills, agents };
 });
 
 /** `models` holds the full catalog, and is absent when Copilot could not list it. */
@@ -218,6 +234,9 @@ export const checkCopilotProvider = Effect.fn("checkCopilotProvider")(function* 
   }
   const found = result.success.value;
   if (found.broken !== undefined) return failed(found.broken);
+  if (found.noAccess !== undefined) {
+    return failed(found.noAccess, { auth: { status: "authenticated" } });
+  }
   const { auth, models, autoTiers, quota, account, skills, agents } = found;
   const plan = account?.plan;
   const label = plan === undefined ? undefined : PLAN_LABELS[plan];
@@ -241,7 +260,7 @@ export const checkCopilotProvider = Effect.fn("checkCopilotProvider")(function* 
   return {
     provider: snapshot(settings, checkedAt, probe, {
       models,
-      ...(autoTiers === undefined ? {} : { autoTiers }),
+      autoTiers,
       ...(skills === undefined ? {} : { skills }),
       ...(agents === undefined ? {} : { agents }),
     }),
