@@ -8,13 +8,21 @@ const unpatchedFs = () =>
   process.getBuiltinModule("node:fs");
 
 /**
- * Removes a worktree's folder, or leaves it as it was. Deleting in place cannot be undone when
- * it stops partway, so every file is first moved into a folder beside the worktree and each
- * emptied directory removed. A file that cannot move, or a directory a running process keeps
- * writing into, stops that, and everything moves back. Only a folder that is gone is deleted.
+ * Removes a worktree's folder whole or not at all. Every file first moves into a folder beside it;
+ * one that cannot move, or a directory still being written into, moves everything back. `mark`
+ * names that folder, so `undoStoppedRemoval` can move the files back for a killed worker.
  */
-export function removeWorktreeContents(worktreePath: string) {
+export function removeWorktreeContents(worktreePath: string, mark: string, serverPid: number) {
   const fs = unpatchedFs();
+  // A crashed server does not take this process with it, and its successor may already be undoing
+  // the move. Leave the rest to that.
+  const stopWithServer = () => {
+    try {
+      process.kill(serverPid, 0);
+    } catch {
+      process.exit(1);
+    }
+  };
   // Links move as links, so nothing outside the tree is followed. `from` goes only once empty.
   const movedLinks: string[] = [];
   const moveTree = (from: string, to: string) => {
@@ -25,6 +33,7 @@ export function removeWorktreeContents(worktreePath: string) {
     // `.git` moves last, so a worktree whose move was killed is still one.
     entries.sort((a, b) => Number(a.name === ".git") - Number(b.name === ".git"));
     for (const entry of entries) {
+      stopWithServer();
       const source = NodePath.join(from, entry.name);
       const target = NodePath.join(to, entry.name);
       if (entry.isDirectory()) moveTree(source, target);
@@ -39,10 +48,18 @@ export function removeWorktreeContents(worktreePath: string) {
   // Beside the worktree, so the moves stay on its filesystem.
   const aside = fs.mkdtempSync(`${worktreePath}.removing-`);
   try {
+    fs.writeFileSync(mark, aside, { flush: true });
     moveTree(worktreePath, aside);
   } catch (cause) {
     try {
+      // First, because the mark is only found through it.
+      const gitFile = NodePath.join(aside, ".git");
+      if (fs.existsSync(gitFile)) {
+        fs.mkdirSync(worktreePath, { recursive: true });
+        fs.renameSync(gitFile, NodePath.join(worktreePath, ".git"));
+      }
       moveTree(aside, worktreePath);
+      fs.rmSync(mark, { force: true });
     } catch (restoreCause) {
       // oxlint-disable-next-line eslint/preserve-caught-error -- the AggregateError below carries both this error and the original
       throw new Error(`could not put back the files moved to '${aside}'`, {

@@ -436,6 +436,30 @@ it.live("gives the next turn a whole checkout after a worktree removal is stoppe
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 
+it.effect("keeps files written since a worktree removal was stopped", () =>
+  Effect.gen(function* () {
+    const { fs, path, workspaceRoot, worktreePath, git, restore, thread } = yield* fixture;
+    yield* git(workspaceRoot, ["worktree", "add", "-b", thread.branch, worktreePath]);
+    const aside = `${worktreePath}.removing-abc123`;
+    yield* fs.makeDirectory(path.join(worktreePath, "src"));
+    yield* fs.makeDirectory(path.join(aside, "src"), { recursive: true });
+    yield* fs.writeFileString(path.join(worktreePath, "src", "both.txt"), "new\n");
+    yield* fs.writeFileString(path.join(aside, "src", "both.txt"), "old\n");
+    yield* fs.writeFileString(path.join(aside, "src", "moved.txt"), "moved\n");
+    yield* fs.writeFileString(path.join(aside, ".env"), "SECRET=1\n");
+    const adminDir = yield* git(worktreePath, ["rev-parse", "--absolute-git-dir"]);
+    yield* fs.writeFileString(path.join(adminDir, "t3-removing"), aside);
+
+    yield* restore.restore(thread);
+    const read = (...file: string[]) => fs.readFileString(path.join(...file));
+    assert.equal(yield* read(worktreePath, "src", "both.txt"), "new\n");
+    assert.equal(yield* read(worktreePath, "src", "moved.txt"), "moved\n");
+    assert.equal(yield* read(worktreePath, ".env"), "SECRET=1\n");
+    assert.equal(yield* read(aside, "src", "both.txt"), "old\n");
+    assert.isFalse(yield* fs.exists(path.join(adminDir, "t3-removing")));
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("leaves setup pending when a task folder's own folder is recreated", () =>
   Effect.gen(function* () {
     const { fs, path, workspaceRoot, worktreePath, restore, thread } = yield* fixture;

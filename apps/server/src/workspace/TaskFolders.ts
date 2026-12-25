@@ -44,6 +44,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Hex from "effect/encoding/Hex";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -465,6 +466,7 @@ const make = Effect.gen(function* () {
   const hostEnvironment = yield* HostProcess.Environment;
   const hostPlatform = yield* HostProcess.Platform;
   const onWindows = yield* HostProcess.isWindows;
+  const removalScope = yield* Effect.scope;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const approvals = yield* LayoutCommandApprovals.LayoutCommandApprovals;
   const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
@@ -1956,9 +1958,14 @@ const make = Effect.gen(function* () {
   )(function* (input) {
     const target = path.resolve(input.cwd, input.path);
     const found = yield* store.findContaining(target);
-    if (found === null)
-      return yield* withWorkspaceLease(target, removeWorktreeLocked(input, target, null));
-    return yield* locked(found, removeWorktreeLocked(input, target, found));
+    // A client that disconnects interrupts its request. The removal goes on with its lease, and
+    // only a stopping server cuts it short.
+    const removal = yield* (
+      found === null
+        ? withWorkspaceLease(target, removeWorktreeLocked(input, target, null))
+        : locked(found, removeWorktreeLocked(input, target, found))
+    ).pipe(Effect.forkIn(removalScope));
+    return yield* Fiber.join(removal);
   });
 
   // One rename at a time per repository: parallel launches can pick the same branch name.
