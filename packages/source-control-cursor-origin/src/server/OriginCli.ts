@@ -32,7 +32,11 @@ import type { SourceControlProviderContext } from "@t3tools/source-control-core/
 import { repositoryPathFromRemoteUrl } from "@t3tools/source-control-core/server/SourceControlProvider";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
-const MISSING_SESSION_TTL_MS = 10_000;
+/**
+ * How long a failed sign-in is shared. A burst of requests, or one lookup across many checkouts,
+ * then asks once, and `origin auth login` is still noticed right away.
+ */
+const FAILED_SESSION_TTL_MS = 2_000;
 /**
  * How long a session is trusted before the CLI is asked again, as the GitHub and GitCafe
  * credentials are. Reading it also renews a token that expires within five minutes, so a longer
@@ -50,6 +54,7 @@ const OriginAuthStatusSchema = Schema.Struct({
   account: Schema.optional(
     Schema.NullOr(Schema.Struct({ email: Schema.optional(Schema.NullOr(Schema.String)) })),
   ),
+  sessionBinding: Schema.optional(Schema.NullOr(Schema.String)),
 });
 type OriginAuthStatus = typeof OriginAuthStatusSchema.Type;
 
@@ -58,10 +63,6 @@ type OriginAuthStatus = typeof OriginAuthStatusSchema.Type;
  * never asked for: a token lapses within about a day, and the CLI renews it on the next request.
  */
 export const originAuthStatusArgs = (fields: string) => ["auth", "status", "--json", fields];
-
-const OriginSessionBindingSchema = Schema.Struct({
-  sessionBinding: Schema.NullOr(Schema.String),
-});
 
 export function parseOriginAuthStatus(raw: string): OriginAuthStatus | null {
   const decoded = decodeJsonResult(OriginAuthStatusSchema)(raw);
@@ -207,10 +208,9 @@ const make = Effect.gen(function* () {
     const status = yield* run({
       cwd,
       operation: "authStatus",
-      args: originAuthStatusArgs("sessionBinding"),
+      args: originAuthStatusArgs("authenticated,sessionBinding"),
     });
-    const binding = decodeJsonResult(OriginSessionBindingSchema)(status.stdout);
-    if (Result.isSuccess(binding) && binding.success.sessionBinding === "dpop")
+    if (parseOriginAuthStatus(status.stdout)?.sessionBinding === "dpop")
       return { kind: "cli" } satisfies OriginSession;
     return yield* OriginCliError.fromExit({ ...read, ...result });
   });
@@ -224,7 +224,7 @@ const make = Effect.gen(function* () {
   const keepSession = (read: Result.Result<OriginSession, OriginCliError>) =>
     Effect.map(Clock.currentTimeMillis, (now) => {
       session = read;
-      sessionExpiresAt = now + (Result.isSuccess(read) ? SESSION_TTL_MS : MISSING_SESSION_TTL_MS);
+      sessionExpiresAt = now + (Result.isSuccess(read) ? SESSION_TTL_MS : FAILED_SESSION_TTL_MS);
     });
   const currentSession = (cwd: string) =>
     sessionLock.withPermits(1)(
@@ -236,12 +236,12 @@ const make = Effect.gen(function* () {
         return yield* Effect.fromResult(read);
       }),
     );
-  const forgetSession = (
-    isStale: (kept: Result.Result<OriginSession, OriginCliError>) => boolean,
-  ) =>
+  const forgetSession = (refused: OriginSession) =>
     sessionLock.withPermits(1)(
       Effect.sync(() => {
-        if (session !== null && isStale(session)) session = null;
+        // A late 401 from an old request must not discard another request's fresh session.
+        if (session !== null && Result.isSuccess(session) && session.success === refused)
+          session = null;
       }),
     );
   // A login refused again after a fresh read is kept as a failed one, unless another request has
@@ -250,8 +250,6 @@ const make = Effect.gen(function* () {
     sessionLock.withPermits(1)(
       Effect.suspend(() => (session === null ? keepSession(Result.fail(refusal)) : Effect.void)),
     );
-  // Asking who is signed in starts afresh, as `origin auth login` may have ended a kept failure.
-  const forgetFailedSession = forgetSession(Result.isFailure);
 
   const sendWithToken = (input: OriginRequest, token: Redacted.Redacted<string>) => {
     const request = HttpClientRequest.make(input.method)(`${API_BASE_URL}${input.path}`).pipe(
@@ -304,10 +302,7 @@ const make = Effect.gen(function* () {
     (effect, _input, current) =>
       effect.pipe(
         Effect.tapError((error) =>
-          error.reason === "unauthenticated"
-            ? // A late 401 from an old request must not discard another request's fresh session.
-              forgetSession((kept) => Result.isSuccess(kept) && kept.success === current)
-            : Effect.void,
+          error.reason === "unauthenticated" ? forgetSession(current) : Effect.void,
         ),
       ),
   );
@@ -370,7 +365,6 @@ const make = Effect.gen(function* () {
     );
 
   const viewer: OriginCli["Service"]["viewer"] = Effect.fn("OriginCli.viewer")(function* (cwd) {
-    yield* forgetFailedSession;
     const [, early] = yield* Effect.all(
       [
         currentSession(cwd).pipe(
@@ -423,8 +417,7 @@ const make = Effect.gen(function* () {
   });
 
   const personalNamespace: OriginCli["Service"]["personalNamespace"] = (cwd) =>
-    forgetFailedSession.pipe(
-      Effect.andThen(listNamespaces(cwd)),
+    listNamespaces(cwd).pipe(
       Effect.flatMap((list) => {
         const slug = list.namespaces?.find((entry) => entry.namespace.type === "user")?.namespace
           .slug;

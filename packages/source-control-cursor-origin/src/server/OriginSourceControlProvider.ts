@@ -30,11 +30,6 @@ import {
 
 const isOriginCliError = Schema.is(OriginCliError);
 
-const signedOut = providerAuth({
-  status: "unauthenticated",
-  detail: "Run `origin auth login` to sign in to Cursor Origin.",
-});
-
 const discovery = {
   type: "cli",
   kind: SourceControlProviderKind.make("cursor-origin"),
@@ -50,7 +45,10 @@ const discovery = {
           status: "authenticated",
           host: "origin.cursor.com",
         })
-      : signedOut;
+      : providerAuth({
+          status: "unauthenticated",
+          detail: "Run `origin auth login` to sign in to Cursor Origin.",
+        });
   },
   installHint:
     "Install the Origin CLI with `curl -fsSL https://downloads.cursor.com/origin/install.sh | sh`, then run `origin auth login`.",
@@ -74,7 +72,10 @@ export const makeDiscovery = Effect.gen(function* () {
       // The status only says that a login is stored. A request shows whether it still works.
       const namespace = yield* Effect.result(cli.personalNamespace(cwd));
       if (Result.isFailure(namespace) && namespace.failure.reason === "unauthenticated")
-        return { ...item, auth: signedOut };
+        return {
+          ...item,
+          auth: providerAuth({ status: "unauthenticated", detail: namespace.failure.detail }),
+        };
       return { ...item, auth: { ...item.auth, account: Result.getSuccess(namespace) } };
     }),
     // `origin.cursor.com` is recognised from the remote alone, so there is nothing to refine.

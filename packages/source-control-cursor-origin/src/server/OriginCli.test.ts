@@ -50,15 +50,13 @@ const keyBoundOrigin = (
             if (command === "api") return api(input);
             if (command === "--version") return Effect.succeed(processOutput("2026.12.10"));
             if (subcommand === "token")
-              return Effect.yieldNow.pipe(
-                Effect.map(() => {
-                  renewed = true;
-                  return failed(
-                    2,
-                    "Error: This login's access token is bound to a DPoP key on this machine and cannot be used as a standalone bearer token.\nUse `origin api` for authenticated Origin API requests, or authenticate with `origin auth login --no-dpop`.",
-                  );
-                }),
-              );
+              return Effect.sync(() => {
+                renewed = true;
+                return failed(
+                  2,
+                  "Error: This login's access token is bound to a DPoP key on this machine and cannot be used as a standalone bearer token.\nUse `origin api` for authenticated Origin API requests, or authenticate with `origin auth login --no-dpop`.",
+                );
+              });
             if (flag === "--json" && fields !== undefined)
               return Effect.succeed(
                 processOutput(
@@ -214,11 +212,11 @@ describe("a login bound to a key on this machine", () => {
 
   it.effect("is signed out once Origin refuses it", () =>
     Effect.gen(function* () {
+      const cli = yield* OriginCli.OriginCli;
+      assert.strictEqual((yield* Effect.flip(cli.viewer("/repo"))).reason, "unauthenticated");
       const discovery = yield* OriginSourceControlProvider.makeDiscovery;
       const { auth } = yield* discovery.probe("/repo");
       assert.strictEqual(auth.status, "unauthenticated");
-      const cli = yield* OriginCli.OriginCli;
-      assert.strictEqual((yield* Effect.flip(cli.viewer("/repo"))).reason, "unauthenticated");
     }).pipe(
       Effect.provide(
         keyBoundOrigin(

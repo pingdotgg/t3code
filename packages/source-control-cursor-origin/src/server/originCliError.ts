@@ -102,6 +102,15 @@ export class OriginCliError extends Schema.TaggedError<OriginCliError>()("Origin
         reason: "failed",
         detail: cliMessage,
       });
+    // `origin auth login` does not help here, as either variable overrides the login.
+    if (/failed to exchange api key|CURSOR_AUTH_TOKEN [\w ]+ has expired/iu.test(text))
+      return new OriginCliError({
+        operation: input.operation,
+        cwd: input.cwd,
+        reason: "unauthenticated",
+        detail:
+          "Cursor Origin did not accept `CURSOR_API_KEY` or `CURSOR_AUTH_TOKEN`. Replace or unset it.",
+      });
     const reason: OriginCliError["reason"] =
       /not authenticated|not (?:logged|signed) in|origin auth login|unauthenticated|unauthorized/iu.test(
         text,
