@@ -2,22 +2,25 @@ import { reviewTurnDiffText } from "@t3tools/client-runtime/state/thread-reposit
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationGetTurnDiffResult } from "@t3tools/contracts/checkpointDiff";
 import * as Effect from "effect/Effect";
-import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+
+import { createReviewAnswers } from "./reviewAnswers";
 
 const EMPTY_TURN_DIFFS = Object.freeze<Readonly<Record<number, string>>>({});
 
 // The last answered diff of each single turn, keyed by its turn count, so review keeps showing
 // turns it already loaded while the environment is disconnected and no turn query is mounted.
-const lastTurnDiffsFamily = Atom.family((key: string) =>
-  Atom.make(EMPTY_TURN_DIFFS).pipe(
-    Atom.keepAlive,
-    Atom.withLabel(`mobile:review:turn-diffs:${key}`),
-  ),
-);
+const lastTurnDiffs = createReviewAnswers({
+  label: "mobile:review:turn-diffs",
+  empty: EMPTY_TURN_DIFFS,
+  chars: (diffs) => Object.values(diffs).reduce((total, diff) => total + diff.length, 0),
+});
+
+const threadKey = (environmentId: EnvironmentId, threadId: ThreadId) =>
+  JSON.stringify([environmentId, threadId]);
 
 export function lastReviewTurnDiffsAtom(environmentId: EnvironmentId, threadId: ThreadId) {
-  return lastTurnDiffsFamily(JSON.stringify([environmentId, threadId]));
+  return lastTurnDiffs.answerAtom(threadKey(environmentId, threadId));
 }
 
 export const recordReviewTurnDiffAnswer = (
@@ -34,9 +37,11 @@ export const recordReviewTurnDiffAnswer = (
     if (target.input.ignoreWhitespace === true || value.fromTurnCount !== value.toTurnCount - 1) {
       return;
     }
-    const atom = lastReviewTurnDiffsAtom(target.environmentId, value.threadId);
-    const current = registry.get(atom);
+    const current = registry.get(lastReviewTurnDiffsAtom(target.environmentId, value.threadId));
     const diff = reviewTurnDiffText(value);
-    if (current[value.toTurnCount] === diff) return;
-    registry.set(atom, { ...current, [value.toTurnCount]: diff });
+    lastTurnDiffs.record(
+      registry,
+      threadKey(target.environmentId, value.threadId),
+      current[value.toTurnCount] === diff ? current : { ...current, [value.toTurnCount]: diff },
+    );
   });

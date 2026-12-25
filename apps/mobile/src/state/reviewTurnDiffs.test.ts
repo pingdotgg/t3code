@@ -106,4 +106,35 @@ describe("recordReviewTurnDiffAnswer", () => {
       registry.dispose();
     }),
   );
+
+  it.effect("lets go of the threads answered longest ago once their diffs grow too large", () =>
+    Effect.gen(function* () {
+      const registry = AtomRegistry.make();
+      const record = (thread: string, chars: number) =>
+        recordReviewTurnDiffAnswer(
+          { environmentId, input: {} },
+          {
+            threadId: ThreadId.make(thread),
+            fromTurnCount: 0,
+            toTurnCount: 1,
+            diff: "x".repeat(chars),
+          },
+          registry,
+        );
+      const kept = () =>
+        ["a", "b", "c", "huge"].filter(
+          (thread) =>
+            1 in registry.get(lastReviewTurnDiffsAtom(environmentId, ThreadId.make(thread))),
+        );
+      yield* record("a", 3_000_000);
+      yield* record("b", 3_000_000);
+      // Answering again makes a thread the newest, even with the same diff.
+      yield* record("a", 3_000_000);
+      yield* record("c", 3_000_000);
+      expect(kept()).toEqual(["a", "c"]);
+      yield* record("huge", 10_000_000);
+      expect(kept()).toEqual(["huge"]);
+      registry.dispose();
+    }),
+  );
 });
