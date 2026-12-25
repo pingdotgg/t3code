@@ -1,5 +1,7 @@
 import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -16,6 +18,7 @@ import * as ConnectionOnboarding from "./onboarding.ts";
 import { connectionRoutes, hasRelayRoute, isRelayLearnedRoute } from "./routes.ts";
 import * as PlatformConnectionSource from "../platform/source.ts";
 import * as RelayEnvironmentDiscovery from "../relay/discovery.ts";
+import { connectMachineAccess } from "../relay/tunnels.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as RpcSession from "../rpc/session.ts";
 
@@ -145,6 +148,7 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
           const saved = yield* SubscriptionRef.get(registry.entries);
           for (const { environment, availability, status } of current.environments.values()) {
             const environmentId = environment.environmentId;
+            if (connectMachineAccess(environment) === "none") continue;
             // A machine saved over another route gets no T3 Connect route. An incompatible host
             // is saved when a later health check accepts it.
             const descriptor = Option.getOrUndefined(status)?.descriptor;
@@ -177,6 +181,91 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
     );
   },
 );
+
+/**
+ * Gives saved machines the addresses their T3 Connect account lists, so the first connection needs
+ * no tunnel. Follows the catalog too: a machine the user adds back is listed long before.
+ */
+const offerListedRoutes = Effect.fn("connection.offerListedRoutes")(function* () {
+  const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+  const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+  const offered = new Map<string, unknown>();
+  yield* Stream.merge(
+    SubscriptionRef.changes(discovery.state),
+    SubscriptionRef.changes(registry.entries),
+  ).pipe(
+    Stream.runForEach(
+      Effect.fnUntraced(function* () {
+        const listed = (yield* SubscriptionRef.get(discovery.state)).environments;
+        const saved = yield* SubscriptionRef.get(registry.entries);
+        for (const { environment } of listed.values()) {
+          const { environmentId, routes } = environment;
+          if (!saved.has(environmentId)) {
+            offered.delete(environmentId);
+          } else if (offered.get(environmentId) !== routes) {
+            offered.set(environmentId, routes);
+            yield* registry.offerRoutes(environmentId, routes);
+          }
+        }
+      }),
+    ),
+  );
+});
+
+const LOST_MACHINE_CHECK_INTERVAL = Duration.seconds(15);
+const RELIST_MAX_DELAY_MS = Duration.toMillis(Duration.minutes(5));
+
+/**
+ * Lists the account again while a machine without a tunnel cannot be reached: it may have moved to
+ * another network, and only the account knows its new address. The check itself is local, and each
+ * listing that does not help doubles the wait for the next.
+ */
+const relistLostMachines = Effect.fn("connection.relistLostMachines")(function* () {
+  const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+  const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+  const anyLost = Effect.gen(function* () {
+    const listed = (yield* SubscriptionRef.get(discovery.state)).environments;
+    for (const [environmentId, entry] of yield* SubscriptionRef.get(registry.entries)) {
+      if (!entry.enabled || !hasRelayRoute(entry)) continue;
+      const state = Option.getOrUndefined(yield* registry.state(environmentId).pipe(Effect.option));
+      if (state?.phase !== "backoff") continue;
+      const machine = listed.get(environmentId)?.environment;
+      if (
+        state.lastFailure?.failureCause === "tunnel_not_enabled" ||
+        (machine !== undefined && connectMachineAccess(machine) === "direct")
+      ) {
+        return true;
+      }
+    }
+    return false;
+  });
+  let delayMs = 0;
+  let nextAtMs = 0;
+  yield* SubscriptionRef.changes(registry.entries).pipe(
+    Stream.map((saved) =>
+      Array.from(saved.values()).some((entry) => entry.enabled && hasRelayRoute(entry)),
+    ),
+    Stream.changes,
+    Stream.switchMap((any) => (any ? Stream.tick(LOST_MACHINE_CHECK_INTERVAL) : Stream.empty)),
+    Stream.runForEach(
+      Effect.fnUntraced(function* () {
+        if (!(yield* anyLost)) {
+          delayMs = 0;
+          nextAtMs = 0;
+          return;
+        }
+        const now = yield* Clock.currentTimeMillis;
+        if (now < nextAtMs) return;
+        delayMs = Math.min(
+          delayMs === 0 ? Duration.toMillis(LOST_MACHINE_CHECK_INTERVAL) : delayMs * 2,
+          RELIST_MAX_DELAY_MS,
+        );
+        nextAtMs = now + delayMs;
+        yield* discovery.refresh;
+      }),
+    ),
+  );
+});
 
 export type ConnectionLayerOptions = RpcSession.RpcSessionOptions &
   RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorizationOptions & {
@@ -217,6 +306,8 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
       yield* watchDiscoveredCompatibility().pipe(Effect.forkScoped);
       yield* registry.start;
       yield* wakeBackedOffDiscoveredEnvironments().pipe(Effect.forkScoped);
+      yield* offerListedRoutes().pipe(Effect.forkScoped);
+      yield* relistLostMachines().pipe(Effect.forkScoped);
       // Platform environments are applied first, or this machine's own environment, which the
       // account also lists, would be saved as a T3 Connect one. An empty scan is a local backend
       // that has not answered yet. The wait is bounded so a dead one does not block the rest.

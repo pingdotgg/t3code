@@ -8,6 +8,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import {
   exchangeRemoteDpopAccessToken,
+  redeemConnectGrant,
   type RemoteEnvironmentAuthError,
   resolveDirectBearerWebSocketConnection,
   resolveRemoteDpopWebSocketConnectionUrl,
@@ -148,6 +149,17 @@ const NEARBY_DESCRIPTOR_TIMEOUT_MS = 3_000;
 interface IssuedDpopToken {
   readonly token: TokenStore.RemoteDpopAccessToken;
   readonly descriptor?: ExecutionEnvironmentDescriptor;
+}
+
+/** The environment has no tunnel, or does not answer through the one it has. */
+function tunnelCannotCarry(error: ManagedRelay.ManagedRelayClientError) {
+  const refusal = error._tag === "ManagedRelayRequestFailedError" ? error.relayError : undefined;
+  return (
+    refusal?._tag === "RelayEnvironmentEndpointUnavailableError" ||
+    refusal?._tag === "RelayEnvironmentEndpointTimedOutError" ||
+    (refusal?._tag === "RelayEnvironmentConnectNotAuthorizedError" &&
+      refusal.reason === "endpoint_provider_not_managed")
+  );
 }
 
 const pendingTokenKey = (environmentId: EnvironmentId, directHttpBaseUrl: string | undefined) =>
@@ -390,9 +402,40 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     }
   });
 
+  /**
+   * Fetches the credential from the environment itself, where T3 Connect has no tunnel to do it:
+   * T3 Connect signs the request, this client carries it, and T3 Connect checks the answer.
+   */
+  const carryGrant = Effect.fn("relay.connection.grant.carry")(function* (
+    request: Parameters<typeof relay.createConnectGrant>[0],
+    httpBaseUrl: string,
+    tunnelError: ManagedRelay.ManagedRelayClientError,
+  ) {
+    const granted = yield* relay.createConnectGrant(request).pipe(
+      // A T3 Connect from before grants only knows tunnels, so its first answer stands.
+      Effect.mapError((error) =>
+        mapManagedRelayError(
+          error._tag === "ManagedRelayRequestFailedError" && error.status === 404
+            ? tunnelError
+            : error,
+        ),
+      ),
+    );
+    const answer = yield* redeemConnectGrant({ httpBaseUrl, grant: granted.grant }).pipe(
+      Effect.mapError((error) => mapRemoteDpopEnvironmentError(error, "direct")),
+      Effect.provideService(HttpClient.HttpClient, httpClient),
+      Effect.withSpan("environment.authorization.grant.redeem"),
+    );
+    yield* relay
+      .verifyConnectGrant({ ...request, answer: { grant: granted.grant, ...answer } })
+      .pipe(Effect.mapError(mapManagedRelayError));
+    return { ...granted, credential: answer.credential };
+  });
+
   const obtainBootstrap = Effect.fn("relay.connection.bootstrap.obtain")(function* (
     environmentId: EnvironmentId,
     identity: ClientCapabilities.CloudSessionIdentity,
+    directHttpBaseUrl: string | undefined,
   ) {
     yield* assertSession(identity);
     const clerkToken = yield* cloudSession.clerkToken.pipe(
@@ -402,14 +445,21 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       Effect.withSpan("relay.connection.deviceIdentity.resolve"),
     );
     yield* assertSession(identity);
+    const request = {
+      clerkToken,
+      scopes: [RelayEnvironmentConnectScope],
+      environmentId,
+      ...(Option.isSome(deviceId) ? { deviceId: deviceId.value } : {}),
+    };
     const connected = yield* relay
-      .connectEnvironment({
-        clerkToken,
-        scopes: [RelayEnvironmentConnectScope],
-        environmentId,
-        ...(Option.isSome(deviceId) ? { deviceId: deviceId.value } : {}),
-      })
-      .pipe(Effect.mapError(mapManagedRelayError));
+      .connectEnvironment(request)
+      .pipe(
+        Effect.catch((error) =>
+          directHttpBaseUrl !== undefined && tunnelCannotCarry(error)
+            ? carryGrant(request, directHttpBaseUrl, error)
+            : Effect.fail(mapManagedRelayError(error)),
+        ),
+      );
     if (connected.environmentId !== environmentId) {
       return yield* environmentMismatchError({
         expected: environmentId,
@@ -427,7 +477,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       identity: ClientCapabilities.CloudSessionIdentity,
       directHttpBaseUrl?: string,
     ) {
-      const bootstrap = yield* obtainBootstrap(environmentId, identity);
+      const bootstrap = yield* obtainBootstrap(environmentId, identity, directHttpBaseUrl);
       // A LAN address can change hosts during the cloud call. Check it again before signing.
       const httpBaseUrl = directHttpBaseUrl ?? bootstrap.endpoint.httpBaseUrl;
       const connectionMethod = directHttpBaseUrl === undefined ? "relay" : "direct";
@@ -518,6 +568,9 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           token.dpopThumbprint === thumbprint &&
           token.expiresAtEpochMs > now + DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS &&
           token.accessToken !== input.rejectedAccessToken &&
+          // One minted without a tunnel names no address the T3 Connect route could use.
+          (input.directHttpBaseUrl !== undefined ||
+            token.endpoint.providerKind === "cloudflare_tunnel") &&
           (owner?.accessToken !== token.accessToken || owner.identity === identity),
       );
     });

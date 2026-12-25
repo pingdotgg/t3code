@@ -391,6 +391,24 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
     ),
   );
 
+  it.effect("does not sign in where T3 Connect does not recognize who answered", () =>
+    learnedLan("learned-lan-impostor")(
+      Story.Relay.linkHost(lanBox, { withoutTunnel: true }),
+      Story.do("another host signs the answer", (state) => {
+        state.relay.environments.get(lanBox.environmentId)!.rejectGrantAnswer = true;
+      }),
+      Auth.rememberCounts(lanBox),
+      Auth.authorize(lanBox, {
+        mode: "dpop",
+        directEndpoint: lanEndpoint,
+        expectFailure: { failureCause: "invalid_response" },
+      }),
+      // The credential is never spent on the impostor.
+      Auth.expectCounts(lanBox, { tokenExchangesDelta: 0, wsTicketFetchesDelta: 0 }),
+      Auth.expectDpopCache(lanBox, { relayAbsent: true }),
+    ),
+  );
+
   it.effect("withholds the bootstrap credential when the LAN host changes during bootstrap", () =>
     learnedLan("learned-lan-changed-host")(
       Story.Relay.linkHost(lanBox),
@@ -471,6 +489,60 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
       Auth.expectCounts(lanBox, { relayConnectsDelta: 1, tokenExchangesDelta: 1, socketsDelta: 0 }),
     ),
   );
+
+  it.effect("signs in to a machine without a tunnel at the address its account lists", () => {
+    const tailnet = "http://100.64.0.9:3773";
+    const box = Story.Host.define("env-no-tunnel", {
+      label: "No Tunnel Box",
+      httpBaseUrl: tailnet,
+      dpopEnabled: true,
+    });
+    return Story.make({ name: "tunnelless-first-sign-in", hosts: [box] })(
+      Story.advance("10 seconds"),
+      Story.Relay.signIn("account-1"),
+      Story.Relay.linkHost(box, {
+        withoutTunnel: true,
+        routes: [{ kind: "tailnet", httpBaseUrl: tailnet }],
+      }),
+      Story.Relay.refreshDiscovery(),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      Story.do("nothing asked the relay to reach the machine", (state) => {
+        expect(state.relay.statusCalls).toEqual([]);
+        expect(state.relay.bootstrapCredentials).toEqual([]);
+      }),
+      Story.Relay.signOut(),
+      Auth.expectRegistryState({ absent: [box] }),
+    );
+  });
+
+  it.effect("finds a machine without a tunnel again after it moved to another network", () => {
+    const moved = "http://192.168.7.20:3773";
+    const box = Story.Host.define("env-moved", {
+      label: "Laptop",
+      httpBaseUrl: moved,
+      dpopEnabled: true,
+    });
+    return Story.make({ name: "tunnelless-moved", hosts: [box] })(
+      Story.advance("10 seconds"),
+      Story.Relay.signIn("account-1"),
+      Story.Relay.linkHost(box, {
+        withoutTunnel: true,
+        routes: [{ kind: "lan", httpBaseUrl: "http://192.168.1.20:3773" }],
+      }),
+      Story.Relay.refreshDiscovery(),
+      Story.Client.awaitPhase(box, "backoff"),
+      Story.do("the laptop reports its new address", (state) => {
+        state.relay.environments.get(box.environmentId)!.routes = [
+          { kind: "lan", httpBaseUrl: moved },
+        ];
+      }),
+      Story.advance("30 seconds"),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      Story.do("the account was not asked on every retry", (state) => {
+        expect(state.relay.listCalls.length).toBeLessThanOrEqual(5);
+      }),
+    );
+  });
 
   it.effect(
     "recovers from cached relay 401 eviction and 503 rotated tunnel refresh, and blocks wrong-envId relay connect",

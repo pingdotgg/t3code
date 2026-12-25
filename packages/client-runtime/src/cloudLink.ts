@@ -38,7 +38,7 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "./state/runtime.ts";
-import { cloudChangeReplacesLink } from "./t3ConnectState.ts";
+import { cloudChangeReplacesLink, type RelayMachine } from "./t3ConnectState.ts";
 
 export class CloudEnvironmentLinkError extends Schema.TaggedError<CloudEnvironmentLinkError>()(
   "CloudEnvironmentLinkError",
@@ -172,7 +172,8 @@ const MANAGED_ENDPOINT_PROVIDER_KIND =
 function ensureLinkedEnvironmentMatches(
   input: {
     readonly expectedEnvironmentId: string;
-    readonly expectedProviderKind: RelayManagedEndpointProviderKind;
+    /** Null accepts any: at the tunnel limit a link asking for a tunnel is saved without one. */
+    readonly expectedProviderKind: RelayManagedEndpointProviderKind | null;
     readonly link: RelayEnvironmentLinkResponse;
   },
   m: M,
@@ -182,7 +183,10 @@ function ensureLinkedEnvironmentMatches(
       message: m(msg("Relay returned credentials for a different environment.")),
     });
   }
-  if (input.link.endpoint.providerKind !== input.expectedProviderKind) {
+  if (
+    input.expectedProviderKind !== null &&
+    input.link.endpoint.providerKind !== input.expectedProviderKind
+  ) {
     return new CloudEnvironmentLinkError({
       message: m(msg("Relay returned credentials for a different endpoint provider.")),
     });
@@ -371,6 +375,8 @@ const linkEnvironmentToCloud = Effect.fn("linkEnvironment.linkEnvironmentToCloud
         ),
       ),
     );
+  // An older relay rejects a proof that names access it does not know.
+  const directAccessEnabled = managedTunnelsEnabled && challenge.directAccess === true;
   const proof = yield* connectRequest(
     input.target,
     {
@@ -384,6 +390,7 @@ const linkEnvironmentToCloud = Effect.fn("linkEnvironment.linkEnvironmentToCloud
             relayIssuer: relayUrl,
             endpoint: { ...endpoint, providerKind },
             origin: endpointOrigin(endpoint.httpBaseUrl),
+            directAccess: directAccessEnabled,
           },
         }),
     },
@@ -401,6 +408,7 @@ const linkEnvironmentToCloud = Effect.fn("linkEnvironment.linkEnvironmentToCloud
         notificationsEnabled: true,
         liveActivitiesEnabled: true,
         managedTunnelsEnabled,
+        directAccessEnabled,
       },
     })
     .pipe(
@@ -414,7 +422,7 @@ const linkEnvironmentToCloud = Effect.fn("linkEnvironment.linkEnvironmentToCloud
   yield* ensureLinkedEnvironmentMatches(
     {
       expectedEnvironmentId: input.target.environmentId,
-      expectedProviderKind: providerKind,
+      expectedProviderKind: link.tunnelLimitReached === undefined ? providerKind : null,
       link,
     },
     m,
@@ -435,6 +443,7 @@ const linkEnvironmentToCloud = Effect.fn("linkEnvironment.linkEnvironmentToCloud
             environmentCredential: link.environmentCredential,
             cloudMintPublicKey: link.cloudMintPublicKey,
             endpointRuntime: link.endpointRuntime,
+            ...(link.directAccess === undefined ? {} : { directAccess: link.directAccess }),
           },
         }),
     },
@@ -444,6 +453,7 @@ const linkEnvironmentToCloud = Effect.fn("linkEnvironment.linkEnvironmentToCloud
         msg`Could not configure environment relay access: ${{ detail }}`,
     },
   );
+  return { tunnelLimitReached: link.tunnelLimitReached ?? null };
 });
 
 type CloudLinkRuntime<R, E> = Atom.AtomRuntime<
@@ -511,14 +521,17 @@ export function createCloudLinkCommands<R, E>(
 }
 
 export interface CloudLinkDesiredState {
-  readonly managedTunnel: boolean;
+  /** Lets signed-in devices connect, with a tunnel when the account has one left. */
+  readonly connect: boolean;
   readonly publish: boolean;
   readonly holdWebhooksWhileOffline?: boolean;
 }
 
 export type CloudLinkChange =
-  | { readonly kind: "saved" | "interrupted" }
-  /** The account has no tunnel left. */
+  | { readonly kind: "interrupted" }
+  /** `tunnelLimitReached` is set when it was linked without a tunnel, as the account had none left. */
+  | { readonly kind: "saved"; readonly tunnelLimitReached: number | null }
+  /** The account has no tunnel left, and an older server cannot link without one. */
   | { readonly kind: "tunnel-limit"; readonly maxTunnels: number }
   | {
       readonly kind: "failed";
@@ -542,9 +555,9 @@ function tunnelLimitFromLinkFailure(cause: unknown): number | null {
 }
 
 type CloudLinkCommands = ReturnType<typeof createCloudLinkCommands>;
-type CommandRun<Command extends keyof CloudLinkCommands> = (
+type CommandRun<Command extends keyof CloudLinkCommands, Result = unknown> = (
   input: Parameters<CloudLinkCommands[Command]["run"]>[1],
-) => Promise<AtomCommandResult<unknown, unknown>>;
+) => Promise<AtomCommandResult<Result, unknown>>;
 
 /**
  * Links, unlinks or updates an environment until it matches `desired`. Permissions and the link
@@ -554,7 +567,8 @@ export async function reconcileCloudLink(
   input: {
     readonly environmentId: EnvironmentId;
     readonly desired: CloudLinkDesiredState;
-    readonly relayProviderKind: RelayManagedEndpointProviderKind | undefined;
+    /** What the account lists for the environment. */
+    readonly relayMachine: RelayMachine | undefined;
     readonly throughTunnel?: boolean;
   },
   client: {
@@ -565,7 +579,7 @@ export async function reconcileCloudLink(
     readonly readState: () => EnvironmentCloudLinkStateResult | null;
     readonly refreshState: () => void;
     readonly readClerkToken: () => Promise<string | null>;
-    readonly link: CommandRun<"link">;
+    readonly link: CommandRun<"link", { readonly tunnelLimitReached: number | null }>;
     readonly unlink: CommandRun<"unlink">;
     readonly updatePreferences: CommandRun<"updatePreferences">;
     readonly refreshRelayEnvironments: () => Promise<AtomCommandResult<unknown, unknown>>;
@@ -573,7 +587,7 @@ export async function reconcileCloudLink(
     readonly onTunnelsChanged: () => void;
   },
 ): Promise<CloudLinkChange> {
-  const { environmentId, desired, relayProviderKind } = input;
+  const { environmentId, desired, relayMachine } = input;
   const target = { environmentId };
   const refused = (message: string | Msg): CloudLinkChange => ({
     kind: "failed",
@@ -596,7 +610,8 @@ export async function reconcileCloudLink(
     "This connection needs permission to view and manage T3 Connect settings.",
   );
   const unread = msg("Wait until the current T3 Connect settings can be read.");
-  const wantsLink = desired.managedTunnel || desired.publish;
+  const wantsLink = desired.connect || desired.publish;
+  let tunnelLimitReached: number | null = null;
 
   if (!canManageLink()) return refused(noPermission);
   if (wantsLink && client.readState() === null) return refused(unread);
@@ -627,7 +642,7 @@ export async function reconcileCloudLink(
     if (state === null) return refused(unread);
     if (token._tag === "Failure") return failure(token);
     if (!token.value) return refused(msg("Sign in to T3 Connect before enabling this."));
-    if (cloudChangeReplacesLink(state, relayProviderKind, desired)) {
+    if (cloudChangeReplacesLink(state, relayMachine, desired)) {
       if (!client.canConfigureRelay()) {
         return refused(
           msg("This connection needs the relay configuration permission to configure T3 Connect."),
@@ -636,7 +651,7 @@ export async function reconcileCloudLink(
       const linked = await client.link({
         target,
         clerkToken: token.value,
-        mode: desired.managedTunnel ? "managed" : "publish_only",
+        mode: desired.connect ? "managed" : "publish_only",
       });
       // Any link attempt can change the account's tunnel count.
       client.onTunnelsChanged();
@@ -647,6 +662,7 @@ export async function reconcileCloudLink(
           : tunnelLimitFromLinkFailure(squashAtomCommandFailure(linked));
         return limit === null ? failure(linked) : { kind: "tunnel-limit", maxTunnels: limit };
       }
+      ({ tunnelLimitReached } = linked.value);
     }
     if (!canManageLink() || client.readState() === null) {
       client.refreshState();
@@ -669,7 +685,7 @@ export async function reconcileCloudLink(
   const refreshed = await client.refreshRelayEnvironments();
   return refreshed._tag === "Failure" && !isAtomCommandInterrupted(refreshed)
     ? failure(refreshed)
-    : { kind: "saved" };
+    : { kind: "saved", tunnelLimitReached };
 }
 
 /** Why a change didn't happen, or null when it did. */

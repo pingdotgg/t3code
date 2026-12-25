@@ -80,6 +80,7 @@
     "reviewGuideModelSelection": { "value": null, "locked": true },
     "reviewGuidesEnabled": { "value": false, "locked": true },
     "secretProviders": { "value": {}, "locked": true },
+    "shareConnectAddresses": { "value": false, "locked": true },
     "sidebarAutoSettleAfterDays": { "value": 7, "locked": true },
     "sidebarAutoSettleKeepPullRequests": { "value": false, "locked": true },
     "sidebarAutoSettleOnMerge": { "value": true, "locked": true },

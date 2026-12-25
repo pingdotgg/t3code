@@ -227,7 +227,7 @@ const acquireLiveClerkSession = Effect.fn("LiveStage.acquireLiveClerkSession")(f
 const send = Effect.fn("LiveStage.send")(function* (
   url: string,
   options?: {
-    readonly method?: "GET" | "POST" | "DELETE";
+    readonly method?: "GET" | "POST" | "PUT" | "DELETE";
     readonly headers?: Record<string, string>;
     readonly body?: string;
     readonly contentType?: string;
@@ -437,7 +437,85 @@ const runLiveRelayE2e = Effect.fn("LiveStage.runLiveRelayE2e")(function* (rawBas
       status: "offline",
     });
 
-    // 6. Unlink revokes link and tears down the real Cloudflare Tunnel & DNS CNAME.
+    // 6. The machine goes on without its tunnel, a device signs in directly, and turning the tunnel
+    // on again makes a real one at the same address.
+    const origin = { localHttpHost: "127.0.0.1", localHttpPort: 3773 };
+    const asHost = (path: string, body: unknown) =>
+      sendJson(`${baseUrl}/v1/environments/${host.environmentId}/${path}`, {
+        method: "PUT",
+        headers: { authorization: `Bearer ${linked.environmentCredential}` },
+        body: encodeBody(body),
+      });
+    const setTunnel = Effect.fnUntraced(function* (enabled: boolean) {
+      const proof = yield* Crypto.signRecoveryProof({
+        host,
+        cloudUserId: linked.cloudUserId,
+        nowSeconds: Math.floor((yield* Clock.currentTimeMillis) / 1_000),
+        action: "recover",
+        origin,
+        relayIssuer: baseUrl,
+      });
+      return yield* asHost("tunnel", { cloudUserId: linked.cloudUserId, enabled, origin, proof });
+    });
+    const listedRow = sendJson(`${baseUrl}/v2/environments`, {
+      headers: { authorization: `Bearer ${clerkSession.token}` },
+    }).pipe(
+      Effect.map((res) =>
+        (
+          res.body as { readonly environments: ReadonlyArray<{ readonly environmentId: string }> }
+        ).environments.find((env) => env.environmentId === host.environmentId),
+      ),
+    );
+    const routes = [{ kind: "tailnet", httpBaseUrl: "http://100.64.0.4:3773/" }];
+    expect((yield* asHost("routes", { routes })).body).toEqual({ ok: true });
+    const off = yield* setTunnel(false);
+    expect(off.status).toBe(200);
+    expect(off.body).toMatchObject({ endpointRuntime: null });
+    expect(yield* listedRow).toMatchObject({ directAccess: true, tunnelActive: false, routes });
+
+    const asDevice = Effect.fnUntraced(function* (path: string, body: unknown) {
+      const url = `${baseUrl}/v1/environments/${host.environmentId}/${path}`;
+      const iat = Math.floor((yield* Clock.currentTimeMillis) / 1_000);
+      return yield* sendJson(url, {
+        method: "POST",
+        headers: {
+          authorization: `DPoP ${accessToken}`,
+          dpop: dpopKey.signProof({ method: "POST", url, iat, accessToken }),
+        },
+        body: encodeBody(body),
+      });
+    });
+    const clientProofKeyThumbprint = dpopKey.thumbprint;
+    expect((yield* asDevice("connect", { clientProofKeyThumbprint })).status).toBe(403);
+    const granted = yield* asDevice("connect-grant", { clientProofKeyThumbprint });
+    expect(granted.status).toBe(200);
+    const { grant } = granted.body as { readonly grant: string };
+    const { nonce } = Crypto.decodeBase64UrlJson(grant.split(".")[1] ?? "") as {
+      readonly nonce: string;
+    };
+    const impostor = Crypto.makeTestHost(host.environmentId);
+    for (const [signer, status] of [
+      [impostor, 502],
+      [host, 200],
+    ] as const) {
+      const answer = yield* Crypto.signMintResponse({
+        host,
+        signer,
+        nowSeconds: Math.floor((yield* Clock.currentTimeMillis) / 1_000),
+        clientProofKeyThumbprint,
+        requestNonce: nonce,
+        relayIssuer: baseUrl,
+      });
+      const verified = yield* asDevice("connect-grant/verify", { grant, ...answer });
+      expect(verified.status).toBe(status);
+    }
+
+    const on = yield* setTunnel(true);
+    expect(on.status).toBe(200);
+    expect(on.body).toMatchObject({ endpoint: linked.endpoint });
+    expect(yield* listedRow).toMatchObject({ tunnelActive: true });
+
+    // 7. Unlink revokes link and tears down the real Cloudflare Tunnel & DNS CNAME.
     const unlinkRes = yield* sendJson(
       `${baseUrl}/v1/client/environment-links/${host.environmentId}`,
       {
@@ -465,7 +543,7 @@ const runLiveRelayE2e = Effect.fn("LiveStage.runLiveRelayE2e")(function* (rawBas
 
 describe.skipIf(!ENABLED || LIVE_DEPLOY)("Live relay stage E2E (existing stage)", () => {
   it.live(
-    "exercises health, Clerk auth, real Cloudflare tunnel + DNS provisioning, DPoP replay, and unlink cleanup",
+    "exercises health, Clerk auth, real Cloudflare tunnel + DNS provisioning, DPoP replay, direct sign-in, and unlink cleanup",
     () => runLiveRelayE2e(LIVE_URL!).pipe(Effect.provide(FetchHttpClient.layer)),
   );
 });

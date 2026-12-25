@@ -245,21 +245,21 @@ export const make = Effect.gen(function* () {
       : (latestBoundCapture = { seq: captureSeq, endpoints: bound }).endpoints;
   });
 
-  // The tunnel already publishes this whole server behind the same sign-in, so a device on a
-  // shared network may skip it. Each read follows the machine's current addresses.
-  let tunnelWanted = false;
+  // Turning T3 Connect on lets the account's devices in, so a device on a shared network may skip
+  // the tunnel, or do without one. Each read follows the machine's current addresses.
+  let accessWanted = false;
   const connectLock = yield* Semaphore.make(1);
   const resolveConnectOnly = Effect.gen(function* () {
-    const endpoints = tunnelWanted ? yield* resolveBound("0.0.0.0") : [];
+    const endpoints = accessWanted ? yield* resolveBound("0.0.0.0") : [];
     const listening = yield* listener.listen(
       endpoints.map((endpoint) => new URL(endpoint.httpBaseUrl).hostname),
     );
     return endpoints.filter((endpoint) => listening.has(new URL(endpoint.httpBaseUrl).hostname));
   }).pipe(connectLock.withPermits(1));
   if (config.loopbackByDefault) {
-    yield* endpointRuntime.tunnelWanted.pipe(
+    yield* endpointRuntime.accessWanted.pipe(
       Stream.runForEach((wanted) => {
-        tunnelWanted = wanted;
+        accessWanted = wanted;
         return resolveConnectOnly;
       }),
       Effect.forkScoped,

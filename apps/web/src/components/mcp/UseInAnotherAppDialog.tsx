@@ -27,6 +27,7 @@ import { isManagedTunnelActive } from "@t3tools/client-runtime/t3-connect-state"
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { readCachedCloudLinkState } from "~/cloud/cloudLinkState";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
+import { useConnectTunnelSwitch } from "~/cloud/useConnectTunnelSwitch";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isElectron } from "~/env";
 import { useT3ConnectTurnOn } from "~/cloud/useT3ConnectTurnOn";
@@ -238,6 +239,7 @@ function useGate(environment: EnvironmentPresentation) {
   const environmentId = environment.environmentId;
   const { isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
   const controller = useCloudLinkController(environmentId);
+  const tunnel = useConnectTunnelSwitch();
   const canReadRelay = useEnvironmentScope(environmentId, AuthRelayReadScope);
   const thisMachine =
     environmentId === usePrimaryEnvironmentId() ||
@@ -309,10 +311,14 @@ function useGate(environment: EnvironmentPresentation) {
   };
   const turnOn = async () => {
     setConnecting(true);
-    const ok = await controller.reconcileCloudState({
-      managedTunnel: true,
-      publish: controller.publishAgentActivity,
-    });
+    // Cloud apps need the public address, so a machine that is linked without a tunnel gets one.
+    const ok = controller.connectOn
+      ? await tunnel.switchTunnel({ environmentId, enabled: true })
+      : await controller.reconcileCloudState({
+          connect: true,
+          publish: controller.publishAgentActivity,
+        });
+    controller.linkState.refresh();
     if (!ok) setConnecting(false);
   };
   // A cached link state can name a tunnel on a disconnected machine; checking it would fail and
@@ -361,7 +367,7 @@ function useGate(environment: EnvironmentPresentation) {
     refreshList: () => void refreshDiscovery(),
     turnOn,
     operationError: controller.operationError,
-    tunnelLimit: controller.tunnelLimit,
+    tunnelLimit: tunnel.limitReached?.limit ?? controller.tunnelLimit,
   };
 }
 

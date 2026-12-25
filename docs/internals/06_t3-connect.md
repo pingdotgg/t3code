@@ -2,7 +2,14 @@
 
 T3 Connect uses Clerk for cloud identity. The relay manages environment links, bootstrap
 credentials, and managed tunnel allocations. Regular HTTP and WebSocket traffic goes directly from
-clients to the environment's tunnel hostname—the relay Worker is not in the data path.
+clients to the environment, at its own LAN or tailnet address or at its tunnel hostname—the relay
+Worker is not in the data path.
+
+A link and a tunnel are separate. The link puts a machine on the account; a tunnel is one route to
+it, capped per account because each costs money. A link comes in three kinds: with a tunnel,
+without one (`directAccess`), and one that only publishes agent activity and lets no device in.
+Never treat a missing tunnel as the third kind, or a publish-only host starts listening on its
+network.
 
 The one forwarded exception is automation webhooks
 ([`HookForwarder.ts`](../../infra/relay/src/hooks/HookForwarder.ts)), which give senders a stable
@@ -19,6 +26,17 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   one-time bootstrap credential bound to the client's DPoP key. The client redeems it directly with
   the environment for an [environment session](./04_environment-auth.md). The relay never sees session
   tokens, and a bootstrap credential is useless without the client's proof key.
+- **The client carries the mint request where no tunnel can.** The relay reaches a host only
+  through its tunnel. When there is none, or it does not answer, the relay hands a client on a
+  direct route the same signed request (a connect grant) to deliver itself. The host cannot tell
+  the difference. The relay then checks the host's signed answer, because mobile clients have no
+  fast Ed25519, and only after that does the client spend the credential. This proves who issued
+  the credential, not who is on the wire: plain HTTP on a LAN stays open to an active attacker.
+- **Clients learn addresses from the account.** A host without a tunnel reports its LAN and tailnet
+  addresses to the relay, which lists them only to the owner and forgets them on unlink. A host
+  with a tunnel reports none: a new device connects through the tunnel and gets them from the host.
+  They are private network details, so keep them out of logs and spans, and never have the relay
+  fetch one. A connected host's own report always wins over the list.
 - **Mutual authentication.** The environment accepts only bounded, replay-guarded relay proofs for
   its own identity, linked user, and operation; the relay verifies signed environment responses
   bound to the request nonce and client proof key so nothing behind the tunnel can impersonate the
@@ -91,8 +109,8 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   so a code read off a plain-HTTP LAN is useless to anyone else, and redeems it on the found
   address. The result is an ordinary renewable pairing the host lists and revokes, and the client
   marks the route `pairedOver: "t3-connect"` so a Connect sign-out or account switch removes it.
-- **Linked hosts also listen on private networks.** The tunnel already publishes the host's whole
-  HTTP surface, so while T3 Connect is on,
+- **Linked hosts also listen on private networks.** Turning T3 Connect on lets the account's
+  devices use the host's whole HTTP surface, so while it is on, with or without a tunnel,
   [`PrivateNetworkListener`](../../apps/server/src/environment/PrivateNetworkListener.ts) serves the
   same port on this machine's LAN and tailnet addresses and nowhere else. On a Linux VM it serves
   only the tailnet: a provider can put other customers on the VM's private network, and not every
@@ -106,6 +124,27 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   and never follows redirects on health or mint requests.
 
 ## Link, allocation, and tunnel lifetimes
+
+- The relay cannot contact a host without a tunnel, so a tunnel turns on only from the host: its
+  API, reached by a connected client, or its CLI. Turning off is a relay call that works from any
+  device. The host learns of it when its connector drops and it asks to recover, so recovery
+  answers "off", never 401: a host takes 401 to mean its link was removed.
+- A client that cannot reach a machine without a tunnel lists the account again, slower each time.
+  Such a machine may have moved to another network, and no tunnel stands in until its new address
+  is known.
+- Moving a tunnel from one machine to another turns the old one off last, once the new one is
+  connected. The old tunnel can be the only way back to its machine, and a new one can fail to
+  start. The account is one tunnel over its limit meanwhile, and at most one if the client never
+  finishes.
+- A host that learns its link was removed stops listening on private networks, and a restart does
+  not link it again even where the CLI asked for a link. It asks the relay once at startup, because
+  a wrong clock can look like a removed link.
+- Hosts older than direct access become unreachable without a tunnel, so the relay refuses to turn
+  theirs off. Hosts and clients also work with a relay older than direct access, so it can be rolled
+  back: the relay says in its link challenge whether it takes the `direct_access` scope, and
+  clients fall back to the v1 list. Only machines without a tunnel stay unreachable. The v1
+  environment list leaves out machines without a tunnel, because the clients
+  that read it save every machine listed and could never connect.
 
 - CLI authorization, desired exposure, and a running connector have separate lifetimes: linking can
   record intent while stopped, and logout revokes cloud credentials without uninstalling the

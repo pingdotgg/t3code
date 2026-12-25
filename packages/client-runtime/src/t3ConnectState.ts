@@ -1,9 +1,12 @@
 import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts/environmentHttp";
 import type {
+  RelayClientEnvironmentRecord,
   RelayManagedEndpoint,
   RelayManagedEndpointProviderKind,
 } from "@t3tools/contracts/relay";
 import { parseUrl } from "@t3tools/shared/url";
+
+import { connectMachineAccess } from "./relay/tunnels.ts";
 
 // Require managed discovery: stale tunnel config after a publish-only switch causes endpoint_provider_not_managed.
 export function isManagedTunnelActive(
@@ -18,20 +21,37 @@ export function isManagedTunnelActive(
   );
 }
 
+export type RelayMachine = Pick<RelayClientEnvironmentRecord, "endpoint" | "directAccess">;
+
+/**
+ * Whether signed-in devices may connect, with or without a tunnel. `machine` is what the account
+ * lists for the environment: a link there that only publishes activity lets no device in.
+ */
+export function isConnectOn(
+  linkState: EnvironmentCloudLinkStateResult,
+  machine: RelayMachine | undefined,
+) {
+  return (
+    linkState.linkRevoked !== true &&
+    (linkState.directAccess ?? linkState.managedTunnelActive ?? linkState.linked) &&
+    (machine === undefined || connectMachineAccess(machine) !== "none")
+  );
+}
+
 /**
  * Whether reaching `desired` links or relinks the environment, which needs `relay:configure`.
  * Unlinking and preference changes on the current link only need `relay:write`.
  */
 export function cloudChangeReplacesLink(
   linkState: EnvironmentCloudLinkStateResult,
-  relayProviderKind: RelayManagedEndpointProviderKind | undefined,
-  desired: { readonly managedTunnel: boolean; readonly publish: boolean },
+  machine: RelayMachine | undefined,
+  desired: { readonly connect: boolean; readonly publish: boolean },
 ) {
   return (
-    (desired.managedTunnel || desired.publish) &&
+    (desired.connect || desired.publish) &&
     (!linkState.linked ||
       linkState.linkRevoked === true ||
-      isManagedTunnelActive(linkState, relayProviderKind) !== desired.managedTunnel)
+      isConnectOn(linkState, machine) !== desired.connect)
   );
 }
 

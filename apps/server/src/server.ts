@@ -1,6 +1,5 @@
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as DatabaseMigrationProgress from "./persistence/DatabaseMigrationProgress.ts";
-import * as Random from "effect/Random";
 import * as EnvironmentKeys from "./cloud/environmentKeys.ts";
 import * as AssetSigner from "./assets/AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "./assets/WorkspacePreviewRevisions.ts";
@@ -235,9 +234,10 @@ import * as RelayTracing from "./cloud/relayTracing.ts";
 import * as CloudManagedEndpointRuntime from "./cloud/ManagedEndpointRuntime.ts";
 import * as RelayClientLedger from "./cloud/RelayClientLedger.ts";
 import {
-  MANAGED_TUNNEL_FIRST_REGISTRATION_JITTER,
+  firstRegistrationJitter,
   makeManagedTunnelRecovery,
   managedTunnelStartupAction,
+  publishDirectRoutes,
   retryDesiredLinkReconcile,
   retryManagedTunnelRegistration,
   watchManagedTunnelOrigin,
@@ -1288,6 +1288,23 @@ export const layerApplication = Layer.unwrap(
             if (typeof address === "string" || !("port" in address)) return;
             const localOrigin = `http://${loopbackUrlHostForAddress(address)}:${address.port}`;
             const endpointRuntime = yield* CloudManagedEndpointRuntime.CloudManagedEndpointRuntime;
+            const directEndpoints = yield* DirectEndpoints.DirectEndpoints;
+            const resumed = yield* cloudLink
+              .resumeDirectAccess()
+              .pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("Failed to let T3 Connect devices in again", { cause }).pipe(
+                    Effect.as(false),
+                  ),
+                ),
+              );
+            yield* publishDirectRoutes({
+              accessWanted: endpointRuntime.accessWanted,
+              startAfter: resumed ? yield* firstRegistrationJitter : Duration.zero,
+              resolve: directEndpoints.resolve(),
+              resolveAvailable: directEndpoints.resolveAvailable(),
+              publish: cloudLink.publishRoutes,
+            }).pipe(Effect.forkScoped);
             const runManagedTunnelRecovery = yield* makeManagedTunnelRecovery({
               recover: (config, { onRelayRequest }) =>
                 cloudLink.recoverManagedTunnel(localOrigin, config, {
@@ -1402,12 +1419,12 @@ export const layerApplication = Layer.unwrap(
               ),
             );
             if (hasCloudPublicConfig) {
-              yield* HostEnrollment.runHostEnrollment((record, challenge) =>
+              yield* HostEnrollment.runHostEnrollment((record, approval) =>
                 cloudLink
                   .linkFromHostRequest(localOrigin, {
                     relayUrl: record.relayUrl,
                     requestId: record.requestId,
-                    challenge,
+                    ...approval,
                   })
                   .pipe(
                     // A failed install can still leave a usable link; let registration recover it.
@@ -1424,11 +1441,7 @@ export const layerApplication = Layer.unwrap(
             }
             // Jitter registrations so update waves do not hit the relay simultaneously.
             if (!startedConfirmed && desiredCliLinkMode !== "publish_only") {
-              const jitter = yield* Random.nextIntBetween(
-                0,
-                Duration.toMillis(MANAGED_TUNNEL_FIRST_REGISTRATION_JITTER),
-              );
-              yield* Effect.sleep(Duration.millis(jitter));
+              yield* Effect.sleep(yield* firstRegistrationJitter);
             }
             const registration =
               desiredCliLinkMode === "publish_only"

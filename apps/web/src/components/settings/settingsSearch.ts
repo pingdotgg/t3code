@@ -74,6 +74,7 @@ export interface SettingsSearchItem {
   readonly primaryEnvironmentOnly?: boolean;
   readonly wslAvailableOnly?: boolean;
   readonly managedTunnelOnly?: boolean;
+  readonly connectOnly?: boolean;
   readonly peerLinksOnly?: boolean;
   readonly fastWorktreeCheckoutOnly?: boolean;
   readonly deleteOldToolCallsOnly?: boolean;
@@ -92,6 +93,8 @@ export interface SettingsSearchAvailability {
   readonly isWslSettingsRowVisible: boolean;
   readonly hasThreadAutoSettlement: boolean;
   readonly managedTunnelActive?: boolean;
+  /** Signed-in devices may connect, with or without a tunnel. */
+  readonly connectOn?: boolean;
   readonly hasPeerLinkHost?: boolean;
   readonly hasFastWorktreeCheckoutEnvironment?: boolean;
   readonly hasDeleteOldToolCallsEnvironment?: boolean;
@@ -1659,6 +1662,26 @@ const SETTINGS_SEARCH_ITEMS = [
     cloudOnly: true,
   },
   {
+    id: "t3-connect-tunnel",
+    localEnvironmentOnly: true,
+    title: msg("Tunnel"),
+    to: "/settings/access",
+    targetId: "connections-environment",
+    searchTerms: [msg("t3 connect tunnel reach from anywhere cellular limit swap cloudflared")],
+    cloudOnly: true,
+    connectOnly: true,
+  },
+  {
+    id: "share-connect-addresses",
+    localEnvironmentOnly: true,
+    title: msg("Share this machine's addresses"),
+    to: "/settings/access",
+    targetId: "connections-environment",
+    searchTerms: [msg("t3 connect lan tailscale ip private network privacy routes")],
+    cloudOnly: true,
+    connectOnly: true,
+  },
+  {
     id: "mcp-url",
     localEnvironmentOnly: true,
     title: msg("MCP URL"),
@@ -1675,7 +1698,7 @@ const SETTINGS_SEARCH_ITEMS = [
       msg("t3 connect devices approve deny trust revoke pairing code security account"),
     ],
     cloudOnly: true,
-    managedTunnelOnly: true,
+    connectOnly: true,
   },
   {
     id: "hold-webhooks-while-offline",
@@ -1932,6 +1955,7 @@ export function filterAvailableSettingsSearchItems(
       (!item.wslAvailableOnly || availability.isWslSettingsRowVisible) &&
       (!item.requiresThreadAutoSettlement || availability.hasThreadAutoSettlement) &&
       (!item.managedTunnelOnly || availability.managedTunnelActive === true) &&
+      (!item.connectOnly || availability.connectOn === true) &&
       (!item.peerLinksOnly || availability.hasPeerLinkHost === true) &&
       (!item.fastWorktreeCheckoutOnly ||
         availability.hasFastWorktreeCheckoutEnvironment === true) &&

@@ -60,6 +60,32 @@ describe("ManagedRelayClient", () => {
     }).pipe(Effect.provide(layerManagedRelayTest(fetchFn, "http://relay.example.test")));
   });
 
+  it.effect("lists machines from a relay that only knows tunnels", () => {
+    const environment = {
+      environmentId: "env-1",
+      label: "Studio",
+      endpoint: {
+        httpBaseUrl: "https://studio.example.test/",
+        wsBaseUrl: "wss://studio.example.test/ws",
+        providerKind: "cloudflare_tunnel",
+      },
+      linkedAt: "2026-12-01T00:00:00.000Z",
+    };
+    const fetchFn = ((input) =>
+      Promise.resolve(
+        new URL(input instanceof Request ? input.url : input).pathname === "/v1/environments"
+          ? Response.json({ environments: [environment] })
+          : new Response("Not found", { status: 404 }),
+      )) satisfies typeof globalThis.fetch;
+
+    return Effect.gen(function* () {
+      const relayClient = yield* ManagedRelay.ManagedRelayClient;
+      expect(yield* relayClient.listEnvironments({ clerkToken: "clerk-token" })).toEqual([
+        { ...environment, directAccess: false, tunnelActive: true, routes: [] },
+      ]);
+    }).pipe(Effect.provide(layerManagedRelayTest(fetchFn)));
+  });
+
   it.effect("uses a cached token while another scope waits for an exchange", () => {
     const exchangeStarted = Promise.withResolvers<void>();
     const releaseExchange = Promise.withResolvers<void>();

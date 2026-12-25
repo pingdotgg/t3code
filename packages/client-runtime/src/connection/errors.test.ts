@@ -34,9 +34,9 @@ describe("mapManagedRelayError", () => {
       traceId: "trace-connect-refused",
     });
     expect(mapConnectRefusal("endpoint_provider_not_managed")).toMatchObject({
-      _tag: "ConnectionBlockedError",
-      reason: "permission",
-      detail: expect.stringContaining("turn T3 Connect on"),
+      _tag: "ConnectionTransientError",
+      reason: "endpoint-unavailable",
+      detail: expect.stringContaining("has no tunnel"),
     });
     expect(mapConnectRefusal(undefined)).toMatchObject({
       _tag: "ConnectionBlockedError",

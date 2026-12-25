@@ -1229,6 +1229,8 @@ function connectAvailabilityText(
       return gt`Checking relay status…`;
     case "error":
       return gt`Relay status unavailable`;
+    case "unchecked":
+      return gt`No tunnel`;
   }
 }
 

@@ -1,4 +1,11 @@
+import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  connectMachineAccess,
+  connectMachineNetworks,
+  tunnelOffMessage,
+  tunnelsToFree,
+} from "@t3tools/client-runtime/relay";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import { findErrorTraceId } from "@t3tools/client-runtime/errors";
 import {
@@ -16,14 +23,20 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import * as Dialog from "../../components/ui/Dialog";
 import { Menu } from "../../components/ui/Menu";
+import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { MessageResolver } from "../../i18n/messages";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentPresentations } from "../../state/presentation";
 import { relayEnvironmentDiscovery } from "../../state/relay";
+import { environmentSession } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { HostRequestsSection } from "./HostRequestsSection";
 import {
   deregisterManagedRelayEnvironmentCommand,
+  switchEnvironmentTunnelCommand,
+  useConnectTunnelLimit,
   useManagedRelayEnvironments,
   useManagedRelayHostRequests,
 } from "./managedRelayState";
@@ -37,13 +50,21 @@ function linkedAtLabel(value: string, locale: string, resolve: MessageResolver):
       );
 }
 
-function endpointLabel(
+/** "Linked Dec 1 · LAN, Tailscale": how devices reach the machine besides its tunnel. */
+function machineDetails(
   environment: RelayClientEnvironmentRecord,
+  locale: string,
   resolve: MessageResolver,
 ): string {
-  return environment.endpoint.providerKind === "cloudflare_tunnel"
-    ? resolve(msg("Managed tunnel"))
-    : resolve(msg("Activity publishing only"));
+  const networks = connectMachineNetworks(environment);
+  return [
+    linkedAtLabel(environment.linkedAt, locale, resolve),
+    ...(connectMachineAccess(environment) === "none"
+      ? [resolve(msg("Activity publishing only"))]
+      : networks.length > 0
+        ? [networks.join(", ")]
+        : []),
+  ].join(" · ");
 }
 
 function confirmDeregister(
@@ -53,7 +74,7 @@ function confirmDeregister(
 ) {
   const title = m(msg("Deregister server?"));
   const message = m(
-    msg`“${{ environment: environment.label }}” will be removed from this account. ${{ product: "T3 Connect" }} access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.`,
+    msg`“${{ environment: environment.label }}” will be removed from this account. ${{ product: "T3 Connect" }} access will be revoked and any tunnel will be removed. Local connections on your devices are not changed.`,
   );
   Dialog.confirm({
     title,
@@ -79,6 +100,9 @@ export function T3ConnectProfilePage() {
   const [deregisteringEnvironmentId, setDeregisteringEnvironmentId] =
     useState<EnvironmentId | null>(null);
   const mutationPendingRef = useRef(false);
+  const switchTunnel = useAtomCommand(switchEnvironmentTunnelCommand, { reportFailure: false });
+  const tunnelLimit = useConnectTunnelLimit();
+  const [switchingEnvironmentId, setSwitchingEnvironmentId] = useState<EnvironmentId | null>(null);
   // Hide cached rows by linkedAt until refresh; re-linking changes linkedAt and restores visibility.
   const [removedEnvironments, setRemovedEnvironments] = useState<{
     readonly accountId: string | null;
@@ -141,6 +165,67 @@ Trace ID: ${{ traceId }}`
     );
   };
 
+  const runTunnelSwitch = async (
+    environment: RelayClientEnvironmentRecord,
+    enabled: boolean,
+    insteadOf?: EnvironmentId,
+  ) => {
+    const accountId = environmentsState.accountId;
+    if (!accountId || mutationPendingRef.current) return;
+    mutationPendingRef.current = true;
+    setSwitchingEnvironmentId(environment.environmentId);
+    const result = await switchTunnel({
+      accountId,
+      environmentId: environment.environmentId,
+      enabled,
+      ...(insteadOf === undefined ? {} : { insteadOf }),
+    });
+    mutationPendingRef.current = false;
+    setSwitchingEnvironmentId(null);
+    environmentsState.refresh();
+    void refreshRelayEnvironments();
+    if (result._tag === "Success") {
+      if (result.value._tag === "Switched") return;
+      const candidates = tunnelsToFree(environments, environment.environmentId);
+      if (candidates.length === 0) {
+        Dialog.alert(
+          gt`All ${{ limit: result.value.limit }} tunnels are in use`,
+          gt`The machines using them need a ${{ product: "T3 Code" }} update before they can work without a tunnel.`,
+        );
+        return;
+      }
+      void Dialog.choose(
+        gt`All ${{ limit: result.value.limit }} tunnels are in use. Turn one off for ${{ machine: environment.label }}?`,
+        candidates.map((candidate) => ({
+          text: gt`Turn off ${{ machine: candidate.label }}`,
+          onPress: () => void runTunnelSwitch(environment, true, candidate.environmentId),
+        })),
+      );
+      return;
+    }
+    if (isAtomCommandInterrupted(result)) return;
+    const cause = squashAtomCommandFailure(result);
+    Dialog.alert(
+      enabled ? gt`Could not turn on the tunnel` : gt`Could not turn off the tunnel`,
+      cause instanceof Error
+        ? (errorDisplayMessage(cause, m) ?? cause.message)
+        : gt`Try again in a moment.`,
+    );
+  };
+
+  const confirmTunnelOff = (environment: RelayClientEnvironmentRecord) =>
+    Dialog.confirm({
+      title: gt`Turn off the tunnel for ${{ machine: environment.label }}?`,
+      message: tunnelOffMessage(
+        appAtomRegistry.get(
+          environmentSession.preparedConnectionValueAtom(environment.environmentId),
+        ),
+        m,
+      ),
+      confirmText: gt`Turn off tunnel`,
+      onConfirm: () => void runTunnelSwitch(environment, false),
+    });
+
   const removedEnvironmentLinkedAt =
     removedEnvironments.accountId === environmentsState.accountId
       ? removedEnvironments.linkedAtById
@@ -149,6 +234,7 @@ Trace ID: ${{ traceId }}`
     (environment) =>
       removedEnvironmentLinkedAt.get(environment.environmentId) !== environment.linkedAt,
   );
+  const tunnelsInUse = environments.filter((environment) => environment.tunnelActive).length;
   const isInitialLoad =
     !environmentsState.accountId || (environmentsState.data === null && !environmentsState.error);
   const errorTraceId = environmentsState.errorTraceId;
@@ -178,6 +264,13 @@ Trace ID: ${{ traceId }}`
     >
       <HostRequestsSection />
       <ClerkSectionHeader>{gt`Registered servers`}</ClerkSectionHeader>
+      {environments.length > 0 ? (
+        <Text className="border-b border-clerk-border px-6 py-3 text-sm text-clerk-foreground-muted">
+          {tunnelLimit === null
+            ? gt`Turn on a server's tunnel to reach it from anywhere.`
+            : gt`Turn on a server's tunnel to reach it from anywhere. ${{ used: tunnelsInUse }} of ${{ limit: tunnelLimit }} tunnels in use.`}
+        </Text>
+      ) : null}
 
       {environmentsState.error ? (
         <>
@@ -206,15 +299,28 @@ Trace ID: ${{ traceId }}`
           <ClerkRow
             key={environment.environmentId}
             title={environment.label}
-            subtitle={`${linkedAtLabel(environment.linkedAt, locale, m)} · ${endpointLabel(environment, m)}`}
+            subtitle={machineDetails(environment, locale, m)}
             accessory={
-              deregisteringEnvironmentId === environment.environmentId ? (
+              deregisteringEnvironmentId === environment.environmentId ||
+              switchingEnvironmentId === environment.environmentId ? (
                 <AppActivityIndicator
                   colorClassName={"accent-clerk-foreground-muted"}
                   size="small"
                 />
               ) : (
-                <View pointerEvents={deregisteringEnvironmentId === null ? "auto" : "none"}>
+                <View
+                  className="flex-row items-center gap-2"
+                  pointerEvents={
+                    deregisteringEnvironmentId === null && switchingEnvironmentId === null
+                      ? "auto"
+                      : "none"
+                  }
+                >
+                  <TunnelSwitch
+                    environment={environment}
+                    onTurnOn={() => void runTunnelSwitch(environment, true)}
+                    onTurnOff={() => confirmTunnelOff(environment)}
+                  />
                   <Menu
                     actions={environmentMenuActions}
                     isAnchoredToRight
@@ -254,6 +360,45 @@ Trace ID: ${{ traceId }}`
         <T>Connections on this device are managed in Settings.</T>
       </Text>
     </ScrollView>
+  );
+}
+
+/** Turning a tunnel on asks the machine, so this device has to be connected to it. */
+function TunnelSwitch(props: {
+  readonly environment: RelayClientEnvironmentRecord;
+  readonly onTurnOn: () => void;
+  readonly onTurnOff: () => void;
+}) {
+  const gt = useGT();
+  const { environment } = props;
+  const connected =
+    useAtomValue(environmentPresentations.connectionPhaseAtom(environment.environmentId)) ===
+    "connected";
+  const access = connectMachineAccess(environment);
+  if (access === "none") return null;
+  const machine = environment.label;
+  return (
+    <ThemedSwitch
+      accessibilityLabel={gt`Tunnel for ${{ machine }}`}
+      value={access === "tunnel"}
+      onValueChange={(enabled) => {
+        if (!enabled && !environment.directAccess) {
+          Dialog.alert(
+            gt`Update ${{ product: "T3 Code" }} first`,
+            gt`The version on ${{ machine }} only accepts devices through a tunnel.`,
+          );
+        } else if (enabled && !connected) {
+          Dialog.alert(
+            gt`Connect to ${{ machine }} first`,
+            gt`Only the machine can start its tunnel, so this device has to reach it over LAN or Tailscale.`,
+          );
+        } else if (enabled) {
+          props.onTurnOn();
+        } else {
+          props.onTurnOff();
+        }
+      }}
+    />
   );
 }
 

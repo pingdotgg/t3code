@@ -65,9 +65,13 @@ export function isSupportedLinkProviderKind(request: RelayLinkProofRequest): boo
 export function linkProofScopes(
   request: RelayLinkProofRequest,
 ): RelayEnvironmentLinkProofPayload["scopes"] {
-  return request.endpoint.providerKind === "cloudflare_tunnel"
-    ? ["agent_activity_notifications", "managed_tunnels"]
-    : ["agent_activity_notifications"];
+  return [
+    "agent_activity_notifications",
+    ...(request.endpoint.providerKind === "cloudflare_tunnel"
+      ? (["managed_tunnels"] as const)
+      : []),
+    ...(request.directAccess === true ? (["direct_access"] as const) : []),
+  ];
 }
 
 export function hasExactScope(input: {

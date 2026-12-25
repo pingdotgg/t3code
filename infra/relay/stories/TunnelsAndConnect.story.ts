@@ -7,6 +7,7 @@ import * as Result from "effect/Result";
 import * as ManagedEndpointProvider from "../src/environments/ManagedEndpointProvider.ts";
 import * as ManagedEndpointReaper from "../src/environments/ManagedEndpointReaper.ts";
 import * as RelaySchema from "../src/persistence/schema.ts";
+import type * as Boundaries from "../testkit/story/Boundaries.ts";
 import * as Crypto from "../testkit/story/Crypto.ts";
 import * as Story from "../testkit/story/Story.ts";
 
@@ -313,6 +314,132 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
             expect(state.ctx.cloudflare.dnsRecords.size).toBe(0);
           }),
         ),
+      );
+    },
+  );
+
+  it.effect(
+    "links past the tunnel limit, signs in without a tunnel, and moves a tunnel between machines",
+    () => {
+      const alice = Story.User.ref("user_routes");
+      const direct = { directAccessEnabled: true };
+      const machine = (name: string) => Story.Host.ref(`env-routes-${name}`);
+      const [first, second, third] = [machine("one"), machine("two"), machine("three")];
+      const [fourth, fifth] = [machine("four"), machine("five")];
+      const oldHost = Story.Host.ref("env-routes-old");
+      const activityOnly = Story.Host.ref("env-routes-activity");
+      const tailnet = { kind: "tailnet", httpBaseUrl: "http://100.64.0.4:3773/" };
+      const savedRoutes = Effect.fnUntraced(function* (
+        ctx: Boundaries.RelayTestContext,
+        host: Story.HostRef,
+      ) {
+        const { routes, routesUpdatedAt } = RelaySchema.relayEnvironmentLinks;
+        return yield* Effect.promise(() =>
+          ctx.db
+            .select({ routes, routesUpdatedAt })
+            .from(RelaySchema.relayEnvironmentLinks)
+            .where(eq(RelaySchema.relayEnvironmentLinks.environmentId, host.id)),
+        );
+      });
+      const listed = (environmentId: string, fields: Record<string, unknown>) =>
+        Story.response(`${environmentId} is listed as ${JSON.stringify(fields)}`, (res) => {
+          const { environments } = res.body as {
+            readonly environments: ReadonlyArray<{ readonly environmentId: string }>;
+          };
+          expect(environments.find((row) => row.environmentId === environmentId)).toMatchObject(
+            fields,
+          );
+        });
+
+      return story(
+        Story.User.link(alice, first, direct),
+        Story.User.link(alice, second, direct),
+        Story.User.link(alice, third, direct),
+        Story.User.link(alice, fourth, direct),
+        Story.ok({
+          endpointRuntime: null,
+          endpoint: { providerKind: "manual" },
+          directAccess: true,
+          tunnelLimitReached: 3,
+        }),
+
+        // Clients that can only use a tunnel never see the fourth machine.
+        Story.User.listEnvironments(alice),
+        Story.response("the old list has only the tunnels", (res) => {
+          expect(
+            (res.body as { readonly environments: ReadonlyArray<unknown> }).environments,
+          ).toHaveLength(3);
+        }),
+        Story.Host.publishRoutes(fourth, [tailnet]),
+        Story.ok({ ok: true }),
+        Story.expect("the report is dated", ({ ctx }) =>
+          savedRoutes(ctx, fourth).pipe(
+            Effect.map((rows) =>
+              expect(rows).toEqual([{ routes: [tailnet], routesUpdatedAt: expect.any(String) }]),
+            ),
+          ),
+        ),
+        Story.User.listEnvironments(alice, { version: 2 }),
+        listed(fourth.id, { directAccess: true, tunnelActive: false, routes: [tailnet] }),
+        listed(first.id, { directAccess: true, tunnelActive: true, routes: [] }),
+
+        // The relay vouches only for an answer the linked host signed.
+        Story.User.connectDirectly(alice, fourth),
+        Story.ok({ ok: true }),
+        Story.User.connectDirectly(alice, fourth, { answeredBy: first }),
+        Story.status(502),
+
+        // One machine's tunnel makes room for another, and keeps working until that one is up.
+        Story.Host.setTunnel(fourth, true),
+        Story.status(403, { maxTunnels: 3 }),
+        Story.Cloudflare.setConnections(first, 2),
+        Story.Host.setTunnel(fourth, true, { insteadOf: first }),
+        Story.ok({ endpoint: { providerKind: "cloudflare_tunnel" } }),
+        Story.User.listEnvironments(alice, { version: 2 }),
+        listed(first.id, { tunnelActive: true }),
+        // Never giving it up buys one tunnel, not one per machine.
+        Story.User.link(alice, fifth, direct),
+        Story.ok({ tunnelLimitReached: 3 }),
+        Story.Host.setTunnel(fifth, true, { insteadOf: second }),
+        Story.status(403, { maxTunnels: 3 }),
+        Story.User.turnOffTunnel(alice, first),
+        Story.ok({ ok: true }),
+        Story.User.listEnvironments(alice, { version: 2 }),
+        listed(fourth.id, { tunnelActive: true, routes: [tailnet] }),
+        listed(first.id, { tunnelActive: false, endpoint: { providerKind: "manual" } }),
+
+        // The first host learns its tunnel is off, which must not read as a revoked link.
+        Story.Host.registerRecovery(first),
+        Story.ok({ status: "tunnel_off" }),
+        Story.Host.recoverTunnel(first),
+        Story.ok({ endpointRuntime: null }),
+        Story.User.connectDirectly(alice, first),
+        Story.ok({ ok: true }),
+
+        // Unlinking forgets the machine's private addresses.
+        Story.User.unlink(alice, fourth),
+        Story.ok(),
+        Story.expect("no routes kept for a revoked link", ({ ctx }) =>
+          savedRoutes(ctx, fourth).pipe(
+            Effect.map((rows) => expect(rows).toEqual([{ routes: null, routesUpdatedAt: null }])),
+          ),
+        ),
+
+        // A host too old to work without its tunnel keeps it.
+        Story.User.link(alice, oldHost),
+        Story.User.turnOffTunnel(alice, oldHost),
+        Story.ok({ ok: false }),
+        Story.Host.registerRecovery(oldHost),
+        Story.ok({ status: "ready" }),
+
+        // Publishing agent activity never lets devices in.
+        Story.User.link(alice, activityOnly, { managedTunnelsEnabled: false }),
+        Story.Host.publishRoutes(activityOnly, [tailnet]),
+        Story.ok({ ok: false }),
+        Story.User.connectDirectly(alice, activityOnly),
+        Story.status(403, { reason: "endpoint_provider_not_managed" }),
+        Story.Host.setTunnel(activityOnly, true),
+        Story.status(401),
       );
     },
   );

@@ -3,6 +3,7 @@ import type {
   RelayAgentActivityAggregateState,
   RelayAgentActivityState,
   RelayAgentAwarenessPreferences,
+  RelayEnvironmentRoute,
   RelayHostRequestObserved,
   RelayHostRequestReported,
   RelayHostRequestStatus,
@@ -80,6 +81,13 @@ export const relayEnvironmentLinks = pgTable(
     liveActivitiesEnabled: boolean("live_activities_enabled").notNull().default(true),
     managedTunnelsEnabled: boolean("managed_tunnels_enabled").notNull().default(false),
     holdWebhooksWhileOffline: boolean("hold_webhooks_while_offline").notNull().default(false),
+    // The host accepts signed-in devices without a tunnel. A link with neither this nor a tunnel
+    // only publishes agent activity.
+    directAccessEnabled: boolean("direct_access_enabled").notNull().default(false),
+    // Where the host itself answers. Null until it reports, and again once the link is revoked.
+    routes: jsonb("routes").$type<ReadonlyArray<RelayEnvironmentRoute>>(),
+    // When the host last reported them. It repeats an unchanged report only every few hours.
+    routesUpdatedAt: varchar("routes_updated_at", { length: 64 }),
     createdByDeviceId: varchar("created_by_device_id", { length: 191 }),
     revokedAt: varchar("revoked_at", { length: 64 }),
     createdAt: varchar("created_at", { length: 64 }).notNull(),

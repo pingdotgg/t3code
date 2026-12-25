@@ -26,6 +26,7 @@ import {
 import { readCachedCloudLinkState, useCloudLinkState } from "./cloudLinkState";
 import {
   cloudChangeReplacesLink,
+  isConnectOn,
   isManagedTunnelActive,
 } from "@t3tools/client-runtime/t3-connect-state";
 import { resolveRelayClerkTokenOptions } from "./publicConfig";
@@ -47,8 +48,8 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
   });
   const cloudLinkState = useCloudLinkState(environmentId);
   const relayEnvironments = useAtomValue(relayEnvironmentDiscovery.stateValueAtom).environments;
-  const relayProviderKind = environmentId
-    ? relayEnvironments.get(environmentId)?.environment.endpoint.providerKind
+  const relayMachine = environmentId
+    ? relayEnvironments.get(environmentId)?.environment
     : undefined;
   const [operationError, setOperationError] = useState<string | null>(null);
   const [tunnelLimit, setTunnelLimit] = useState<number | null>(null);
@@ -79,9 +80,11 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
 
   const linkData = cloudLinkState.data;
   const linkRevoked = linkData?.linkRevoked ?? false;
-  const managedTunnelActive = linkData ? isManagedTunnelActive(linkData, relayProviderKind) : false;
-  const managedTunnelOutOfSync =
-    linkData !== null && !managedTunnelActive && isManagedTunnelActive(linkData, undefined);
+  const connectOn = linkData ? isConnectOn(linkData, relayMachine) : false;
+  const connectOutOfSync = linkData !== null && !connectOn && isConnectOn(linkData, undefined);
+  const managedTunnelActive = linkData
+    ? isManagedTunnelActive(linkData, relayMachine?.endpoint.providerKind)
+    : false;
   const publishAgentActivity = cloudLinkState.data?.publishAgentActivity ?? false;
   const holdWebhooksWhileOffline = cloudLinkState.data?.holdWebhooksWhileOffline ?? false;
   const linked = !linkRevoked && (cloudLinkState.data?.linked ?? false);
@@ -89,7 +92,7 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
   const needsRelayConfiguration = (desired: CloudLinkDesiredState) =>
     !canConfigureRelay &&
     linkData !== null &&
-    cloudChangeReplacesLink(linkData, relayProviderKind, desired);
+    cloudChangeReplacesLink(linkData, relayMachine, desired);
 
   const reconcileCloudState = async (
     desired: CloudLinkDesiredState,
@@ -104,7 +107,7 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
       return false;
     }
     const change = await reconcileCloudLink(
-      { environmentId: target.environmentId, desired, relayProviderKind, throughTunnel },
+      { environmentId: target.environmentId, desired, relayMachine, throughTunnel },
       {
         resolve: m,
         hasScope: (scope) => readEnvironmentScope(target.environmentId, scope),
@@ -119,8 +122,9 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
         onTunnelsChanged: refreshManagedTunnelUsage,
       },
     );
+    if (change.kind === "saved") setTunnelLimit(change.tunnelLimitReached);
     // The caller shows an upgrade prompt instead of an error.
-    if (change.kind === "tunnel-limit") setTunnelLimit(change.maxTunnels);
+    else if (change.kind === "tunnel-limit") setTunnelLimit(change.maxTunnels);
     else if (change.kind === "failed") {
       reportUpdateFailure(change.cause, change.reason === undefined ? undefined : m(change.reason));
     }
@@ -132,8 +136,9 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
     linkState: cloudLinkState,
     linked,
     linkRevoked,
+    connectOn,
+    connectOutOfSync,
     managedTunnelActive,
-    managedTunnelOutOfSync,
     publishAgentActivity,
     holdWebhooksWhileOffline,
     operationError,

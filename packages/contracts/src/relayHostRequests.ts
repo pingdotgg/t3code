@@ -115,6 +115,8 @@ export const RelayHostRequestHostView = Schema.Struct({
   expiresAt: TrimmedNonEmptyString,
   /** A link challenge for the approving account, present only while approved. */
   challenge: Schema.NullOr(TrimmedNonEmptyString),
+  /** The relay takes proofs with the direct_access scope. An older one rejects them. */
+  directAccess: Schema.optional(Schema.Boolean),
 });
 export type RelayHostRequestHostView = typeof RelayHostRequestHostView.Type;
 

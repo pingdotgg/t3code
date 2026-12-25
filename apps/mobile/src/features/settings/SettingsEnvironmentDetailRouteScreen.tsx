@@ -5,7 +5,11 @@ import { T, useGT, useMessages, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { AuthProvidersManageScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import {
+  AuthAccessWriteScope,
+  AuthProvidersManageScope,
+  AuthOrchestrationReadScope,
+} from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -24,6 +28,7 @@ import { ProviderIcon } from "../../components/ProviderIcon";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentPresentations } from "../../state/presentation";
+import { relayEnvironmentDiscovery } from "../../state/relay";
 import { serverEnvironment } from "../../state/server";
 import { environmentSession, useEnvironmentScope, readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -75,6 +80,10 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
   const updateServer = useAtomCommand(serverEnvironment.updateServer);
   const updateProvider = useAtomCommand(serverEnvironment.updateProvider);
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders);
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
+  const reportsAddresses =
+    useAtomValue(relayEnvironmentDiscovery.stateValueAtom).environments.get(environmentId)
+      ?.environment.directAccess === true;
   const [connectionExpanded, setConnectionExpanded] = useState(false);
   const [pending, setPending] = useState<string | null>(null);
   const pendingRef = useRef(false);
@@ -100,6 +109,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
     ) ?? false;
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const canWriteAccess = useEnvironmentScope(environmentId, AuthAccessWriteScope);
   // Provider updates run concurrently on the server; only environment-wide actions wait for them.
   const providerUpdateBlocked = !connected || pending !== null || running;
   const busy = providerUpdateBlocked || providerBusy || updatingProviders.size > 0;
@@ -244,6 +254,24 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                   void connections.onSetEnvironmentPinned(environmentId, pinned)
                 }
               />
+              {config && connected && reportsAddresses ? (
+                <SettingsSwitchRow
+                  icon="wifi"
+                  label={gt`Share this machine's addresses`}
+                  subtitle={gt`While this machine has no tunnel, T3 Connect stores its LAN and Tailscale addresses, so a newly signed-in device can find it. Only your account can see them.`}
+                  value={config.settings.shareConnectAddresses}
+                  disabled={!canWriteAccess || pending !== null}
+                  onValueChange={(shareConnectAddresses) =>
+                    void run("share-addresses", async () => {
+                      const result = await updateSettings({
+                        environmentId,
+                        input: { patch: { shareConnectAddresses } },
+                      });
+                      if (AsyncResult.isFailure(result)) throw squashAtomCommandFailure(result);
+                    })
+                  }
+                />
+              ) : null}
             </SettingsSection>
             <EnvironmentRoutesSection
               environmentId={environmentId}

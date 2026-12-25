@@ -4,6 +4,7 @@ import {
   RelayAccessTokenType,
   RelayMobileClientId,
   type RelayClientEnvironmentRecord,
+  type RelayEnvironmentConnectGrantResponse,
   type RelayEnvironmentConnectResponse,
   type RelayEnvironmentStatusResponse,
   type RelayManagedEndpoint,
@@ -80,6 +81,10 @@ export interface LinkedRelayEnvironment {
   status: "online" | "offline";
   checkedAt: string;
   descriptor: ExecutionEnvironmentDescriptor | undefined;
+  /** Addresses the host published. The relay lists them; only `endpoint` is its tunnel. */
+  routes: RelayClientEnvironmentRecord["routes"];
+  /** Set when the relay finds that another host signed the answer to a grant. */
+  rejectGrantAnswer?: boolean;
   /** Optional override returned on `/connect` (e.g. testing mismatched environmentId). */
   connectEnvironmentIdOverride?: EnvironmentId | undefined;
   /** Optional fault returned on `/connect`. */
@@ -109,6 +114,9 @@ export interface FakeRelay {
       readonly status?: "online" | "offline";
       readonly checkedAt?: string;
       readonly descriptor?: ExecutionEnvironmentDescriptor;
+      readonly routes?: RelayClientEnvironmentRecord["routes"];
+      /** Links the host without a tunnel, so the relay itself can never reach it. */
+      readonly withoutTunnel?: boolean;
     },
   ) => LinkedRelayEnvironment;
   unlinkHost: (environmentId: EnvironmentId) => void;
@@ -185,12 +193,13 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
       endpoint: {
         httpBaseUrl,
         wsBaseUrl,
-        providerKind: "cloudflare_tunnel",
+        providerKind: options?.withoutTunnel ? "manual" : "cloudflare_tunnel",
       },
       linkedAt: "2026-06-06T00:00:00.000Z",
       status: options?.status ?? "online",
       checkedAt: options?.checkedAt ?? "2026-06-06T00:00:00.000Z",
       descriptor: options?.descriptor ?? host.descriptor,
+      routes: options?.routes ?? [],
     };
     environments.set(host.environmentId, record);
     return record;
@@ -226,7 +235,7 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
         });
       }
 
-      if (url.pathname === "/v1/environments") {
+      if (url.pathname === "/v2/environments") {
         listCalls.push({ atMillis: now });
         if (listGate !== null) {
           yield* Deferred.await(listGate);
@@ -237,6 +246,9 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
             label: env.label,
             endpoint: env.endpoint,
             linkedAt: env.linkedAt,
+            directAccess: true,
+            tunnelActive: env.endpoint.providerKind === "cloudflare_tunnel",
+            routes: env.routes,
           }),
         );
         return Response.json({ environments: records });
@@ -268,8 +280,27 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
         return Response.json(payload);
       }
 
-      const connectMatch = /^\/v1\/environments\/([^/]+)\/connect$/u.exec(url.pathname);
+      const verifyMatch = /^\/v1\/environments\/([^/]+)\/connect-grant\/verify$/u.exec(
+        url.pathname,
+      );
+      if (verifyMatch?.[1] !== undefined) {
+        const env = environments.get(EnvironmentId.make(decodeURIComponent(verifyMatch[1])));
+        return env === undefined || env.rejectGrantAnswer
+          ? Response.json(
+              {
+                _tag: "RelayEnvironmentEndpointUnavailableError",
+                code: "environment_endpoint_unavailable",
+                reason: "endpoint_response_invalid",
+                traceId: "trace-grant-answer-rejected",
+              },
+              { status: 502 },
+            )
+          : Response.json({ ok: true });
+      }
+
+      const connectMatch = /^\/v1\/environments\/([^/]+)\/connect(-grant)?$/u.exec(url.pathname);
       if (connectMatch?.[1] !== undefined) {
+        const isGrant = connectMatch[2] !== undefined;
         const environmentId = EnvironmentId.make(decodeURIComponent(connectMatch[1]));
         connectCalls.push({ environmentId, count: connectCalls.length + 1 });
         const env = environments.get(environmentId);
@@ -284,7 +315,11 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
             { status: 403 },
           );
         }
-        const fault = env.connectFault;
+        const fault =
+          env.connectFault ??
+          (!isGrant && env.endpoint.providerKind === "manual"
+            ? ({ kind: "tunnel_not_enabled" } as const)
+            : null);
         if (fault !== undefined && fault !== null) {
           if (fault.kind === "silent") {
             return yield* Effect.never;
@@ -293,7 +328,7 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
             yield* Effect.sleep(fault.delay);
           } else if (fault.kind === "gate") {
             yield* Deferred.await(fault.gate);
-          } else if (fault.kind === "tunnel_not_enabled") {
+          } else if (fault.kind === "tunnel_not_enabled" && !isGrant) {
             return Response.json(
               {
                 _tag: "RelayEnvironmentConnectNotAuthorizedError",
@@ -313,6 +348,13 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
               { status: fault.status ?? 503 },
             );
           }
+        }
+        if (isGrant) {
+          return Response.json({
+            environmentId: env.connectEnvironmentIdOverride ?? env.environmentId,
+            endpoint: env.endpoint,
+            grant: `relay-grant-${connectCalls.length}`,
+          } satisfies RelayEnvironmentConnectGrantResponse);
         }
         const response: RelayEnvironmentConnectResponse = {
           environmentId: env.connectEnvironmentIdOverride ?? env.environmentId,

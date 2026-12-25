@@ -175,6 +175,8 @@ export class ManagedEndpointProvider extends Context.Service<
        * liveness check and a fresh token, skipping ingress and DNS repair.
        */
       readonly reuseReadyTunnel?: boolean;
+      /** A tunnel of the same user that is turned off next, so the limit does not count it. */
+      readonly insteadOf?: string | undefined;
     }) => Effect.Effect<ManagedEndpointProvisioningResult, ManagedEndpointProviderError>;
     readonly reconcileOrigin: (input: {
       readonly userId: string;
@@ -1369,7 +1371,11 @@ const make = Effect.gen(function* () {
         );
       const allocation = yield* tunnelLimits
         .withCapacity(
-          { userId: input.userId, environmentId: input.environmentId },
+          {
+            userId: input.userId,
+            environmentId: input.environmentId,
+            insteadOf: input.insteadOf,
+          },
           reserveAllocation,
         )
         .pipe(

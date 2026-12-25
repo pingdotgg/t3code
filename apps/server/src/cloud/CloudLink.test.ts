@@ -81,12 +81,15 @@ const makeEndpointRuntimeLayer = (appliedConfigs: Array<unknown>) =>
           return { status: "disabled" };
         }),
       inspectConnector: Effect.succeed(null),
+      prepareConnector: Effect.succeed(null),
+      awaitConnected: () => Effect.succeed(true),
       readinessChanged: Stream.never,
       recoveryRequests: Stream.never,
       requestRecovery: () => Effect.void,
       restartConnector: () => Effect.succeed(false),
       tunnelConnected: Stream.never,
-      tunnelWanted: Stream.empty,
+      accessWanted: Stream.empty,
+      setAccessWanted: () => Effect.void,
       withLinkStateLock: (effect) => effect,
     }),
   );

@@ -94,7 +94,10 @@ it.effect("links once after a delayed approval using only the saved record", () 
   const relay = makeFakeRelay();
   const challenges: Array<string> = [];
   // Like the server's link: install under `activateHostRequest`, which spends the approval.
-  const link = (record: HostEnrollment.LocalHostRequest, challenge: string) =>
+  const link = (
+    record: HostEnrollment.LocalHostRequest,
+    { challenge }: { readonly challenge: string },
+  ) =>
     HostEnrollment.activateHostRequest(
       record.requestId,
       Effect.sync(() => {

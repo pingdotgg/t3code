@@ -122,6 +122,14 @@ export class EnvironmentRegistry extends Context.Service<
       registration: ConnectionRegistration,
       options?: RegistrationOptions,
     ) => Effect.Effect<boolean, Persistence.ConnectionPersistenceError | ConnectionBlockedError>;
+    /**
+     * Saves the addresses the T3 Connect account lists for a machine, so the first connection needs
+     * no tunnel. Ignored while connected, when the machine reports them itself.
+     */
+    readonly offerRoutes: (
+      environmentId: EnvironmentId,
+      listed: ReadonlyArray<ReportedEndpoint>,
+    ) => Effect.Effect<void>;
     /** Counts sign-out cleanups, each of which ends the T3 Connect listings before it. */
     readonly relayGeneration: Effect.Effect<number>;
     /**
@@ -1156,6 +1164,37 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  const offerRoutes = Effect.fn("EnvironmentRegistry.offerRoutes")(
+    function* (environmentId: EnvironmentId, listed: ReadonlyArray<ReportedEndpoint>) {
+      // Nothing listed says nothing: the machine may be older, or keep its addresses to itself.
+      if (listed.length === 0) return;
+      const entry = (yield* SubscriptionRef.get(entries)).get(environmentId);
+      const activeRoute =
+        entry &&
+        connectionRoutes(entry).find((route) => route.target._tag === "RelayConnectionTarget");
+      if (activeRoute === undefined) return;
+      const readPhase = Effect.gen(function* () {
+        const supervisor = (yield* SubscriptionRef.get(serviceScopes)).get(
+          environmentId,
+        )?.supervisor;
+        return supervisor === undefined
+          ? undefined
+          : { supervisor, phase: (yield* SubscriptionRef.get(supervisor.state)).phase };
+      });
+      if ((yield* readPhase)?.phase === "connected") return;
+      const learned = yield* learnRoutes({ environmentId, activeRoute, reported: listed });
+      if (Option.isNone(learned)) return;
+      // Read again: a machine just added gets its supervisor while learnRoutes waits for the lock.
+      const current = yield* readPhase;
+      // An attempt under way started without these addresses, and may have no other way in.
+      if (current?.phase === "backoff" || current?.phase === "connecting") {
+        yield* current.supervisor.retryNow;
+      }
+    },
+    // learnRoutes logs its own failures.
+    (effect) => Effect.ignore(effect),
+  );
+
   const removeRoute = Effect.fn("EnvironmentRegistry.removeRoute")(function* (
     environmentId: EnvironmentId,
     routeId: string,
@@ -1463,6 +1502,7 @@ export const make = Effect.gen(function* () {
     reconcilePlatform,
     remove,
     removeRoute,
+    offerRoutes,
     reorderRoutes,
     followServerLabel,
     removeRelayEnvironments,

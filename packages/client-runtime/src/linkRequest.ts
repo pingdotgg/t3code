@@ -19,6 +19,7 @@ import {
 } from "./connection/presentation.ts";
 import { connectionRoutes, routeHttpBaseUrl } from "./connection/routes.ts";
 import type { RelayDiscoveredEnvironment } from "./relay/discovery.ts";
+import { connectMachineAccess } from "./relay/tunnels.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -123,11 +124,16 @@ const isLoopbackUrl = (url: string) => {
   return hostname !== undefined && isLocalLoopbackHost(hostname);
 };
 
+/** A server reaches a machine at its tunnel as a browser does, and at its own addresses if it can. */
+const connectUrls = (environment: RelayDiscoveredEnvironment["environment"]) => [
+  ...(connectMachineAccess(environment) === "tunnel" ? [environment.endpoint.httpBaseUrl] : []),
+  ...environment.routes.map((route) => route.httpBaseUrl),
+];
+
 /**
  * The catalog's machines other than the thread's own, in catalog order, then those only T3
  * Connect knows. `links` are the thread environment's; an expired one no longer counts as
- * linked. `connect` is what relay discovery found, and a server reaches a machine there as a
- * browser does, so its Connect address is usable.
+ * linked. `connect` is what relay discovery found.
  */
 export function linkableMachines(input: {
   readonly environments: ReadonlyArray<
@@ -151,7 +157,7 @@ export function linkableMachines(input: {
         const url = route.target._tag === "RelayConnectionTarget" ? null : routeHttpBaseUrl(route);
         return url === null ? [] : [url];
       });
-      const connect = input.connect.get(environment.environmentId)?.environment.endpoint;
+      const connect = input.connect.get(environment.environmentId)?.environment;
       return {
         environmentId: environment.environmentId,
         label: environment.entry.target.label,
@@ -164,7 +170,7 @@ export function linkableMachines(input: {
           ...new Set([
             ...reported,
             ...routes,
-            ...(connect === undefined ? [] : [connect.httpBaseUrl]),
+            ...(connect === undefined ? [] : connectUrls(connect)),
           ]),
         ].filter((url) => !isLoopbackUrl(url)),
       };
@@ -188,7 +194,7 @@ export function linkableMachines(input: {
         connectOnly: true,
         linked: linkedIds.has(environment.environmentId),
         saved: null,
-        urls: [environment.endpoint.httpBaseUrl].filter((url) => !isLoopbackUrl(url)),
+        urls: connectUrls(environment).filter((url) => !isLoopbackUrl(url)),
       };
     });
   return [...saved, ...connectOnly];

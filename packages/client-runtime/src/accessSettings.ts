@@ -14,7 +14,6 @@ import {
   managedCapabilityDenial,
   type ManagedPolicySummary,
 } from "@t3tools/contracts/managedPolicy";
-import type { RelayManagedEndpointProviderKind } from "@t3tools/contracts/relay";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -22,7 +21,7 @@ import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { type M, msg, type Msg } from "gt-i18n";
+import { type M, mSource, msg, type Msg } from "gt-i18n";
 
 import type { AccessEnvironment } from "./accessMatrix.ts";
 import {
@@ -42,9 +41,14 @@ import {
 import { managedRelaySessionAtom } from "./relay/index.ts";
 import type { SwitchTarget } from "./scopedSwitch.ts";
 import { type AtomCommand, type AtomCommandResult, runAtomCommand } from "./state/runtime.ts";
-import { cloudChangeReplacesLink, isManagedTunnelActive } from "./t3ConnectState.ts";
+import {
+  cloudChangeReplacesLink,
+  isConnectOn,
+  isManagedTunnelActive,
+  type RelayMachine,
+} from "./t3ConnectState.ts";
 
-export type AccessSettingId = "approval" | "tunnel" | "preview" | "activity" | "webhooks";
+export type AccessSettingId = "approval" | "connect" | "preview" | "activity" | "webhooks";
 
 /** The switches of Sharing & access in their order, with one line that says what each is for. */
 export const ACCESS_SETTINGS: ReadonlyArray<{
@@ -58,9 +62,9 @@ export const ACCESS_SETTINGS: ReadonlyArray<{
     description: msg("New T3 Connect devices wait"),
   },
   {
-    id: "tunnel",
-    label: msg("Managed tunnel"),
-    description: msg("Connect from any network"),
+    id: "connect",
+    label: mSource("T3 Connect"),
+    description: msg("Use it from your other devices"),
   },
   {
     id: "preview",
@@ -88,7 +92,8 @@ export interface AccessSettingsEnvironment {
   /** The first answer is still on its way. */
   readonly linkPending: boolean;
   readonly linkFailure: { readonly error: unknown; readonly retrying: boolean } | null;
-  readonly relayProviderKind: RelayManagedEndpointProviderKind | undefined;
+  /** What the T3 Connect account lists for it. */
+  readonly relayMachine: RelayMachine | undefined;
   readonly connection: TunnelUse;
   /** Values picked here that the environment hasn't reported back yet. */
   readonly pending?: ReadonlyMap<
@@ -170,9 +175,7 @@ export function createAccessSettingsAtom(input: {
     readonly environments: ReadonlyMap<
       string,
       {
-        readonly environment: {
-          readonly endpoint: { readonly providerKind: RelayManagedEndpointProviderKind };
-        };
+        readonly environment: RelayMachine;
       }
     >;
   }>;
@@ -204,7 +207,7 @@ export function createAccessSettingsAtom(input: {
               result?._tag === "Failure"
                 ? { error: Cause.squash(result.cause), retrying: result.waiting }
                 : null,
-            relayProviderKind: discovery.get(environmentId)?.environment.endpoint.providerKind,
+            relayMachine: discovery.get(environmentId)?.environment,
             connection: tunnelUse(
               presentation.entry,
               Option.getOrNull(get(input.preparedConnectionValueAtom(environmentId))),
@@ -233,7 +236,7 @@ const HOST_ONLY = msg("Turn it on at the computer");
 
 /**
  * An environment's value for a switch, or null where the switch means nothing: an older server
- * without the setting, no tunnel to approve devices or hold webhooks for, or no answer yet.
+ * without the setting, no devices to approve or tunnel to hold webhooks for, or no answer yet.
  */
 export function accessSettingTarget(
   id: AccessSettingId,
@@ -253,7 +256,7 @@ function reportedTarget(
   id: AccessSettingId,
   input: AccessSettingsEnvironment,
 ): SwitchTarget<AccessEnvironment> | null {
-  const { environment, config, link, relayProviderKind } = input;
+  const { environment, config, link, relayMachine } = input;
   const scopes = environment.scopes ?? [];
   const both = (on: boolean, blocked: string | Msg | null) => ({
     environment,
@@ -271,37 +274,36 @@ function reportedTarget(
   }
   if (link === null) return null;
   const denied = policyLock(config?.managedPolicy, "connect");
-  const tunnel = isManagedTunnelActive(link, relayProviderKind);
+  const connect = isConnectOn(link, relayMachine);
   const publish = link.publishAgentActivity;
   const relay = scopes.includes(AuthRelayWriteScope) ? null : NOT_YOURS;
   // Only a session with the relay configuration permission can link, and phones rarely have it.
-  const relinks = (desired: { readonly managedTunnel: boolean; readonly publish: boolean }) =>
+  const relinks = (desired: { readonly connect: boolean; readonly publish: boolean }) =>
     !scopes.includes(AuthRelayConfigureScope) &&
-    cloudChangeReplacesLink(link, relayProviderKind, desired);
+    cloudChangeReplacesLink(link, relayMachine, desired);
   switch (id) {
     case "approval": {
       const on = config?.settings.requireConnectDeviceApproval;
       // Older servers list no devices and can't hold one back.
-      if (on === undefined || !tunnel || environment.lists?.connectDevices === null) return null;
+      if (on === undefined || !connect || environment.lists?.connectDevices === null) return null;
       return both(
         on,
         policyLock(config?.managedPolicy, "connect", "requireConnectDeviceApproval") ??
           (environment.canWrite ? null : NOT_YOURS),
       );
     }
-    case "tunnel":
+    case "connect":
       return {
         environment,
-        on: tunnel,
+        on: connect,
         blocked: {
-          on: denied ?? relay ?? (relinks({ managedTunnel: true, publish }) ? HOST_ONLY : null),
+          on: denied ?? relay ?? (relinks({ connect: true, publish }) ? HOST_ONLY : null),
           // Keeping activity on means a new link, which can't be finished through the old tunnel.
           off:
             relay ??
             (publish && denied !== null
               ? denied
-              : publish &&
-                  (input.connection.throughTunnel || relinks({ managedTunnel: false, publish }))
+              : publish && (input.connection.throughTunnel || relinks({ connect: false, publish }))
                 ? msg("Turn off Agent activity first")
                 : null),
         },
@@ -311,15 +313,13 @@ function reportedTarget(
         environment,
         on: publish,
         blocked: {
-          on:
-            denied ??
-            relay ??
-            (relinks({ managedTunnel: tunnel, publish: true }) ? HOST_ONLY : null),
+          on: denied ?? relay ?? (relinks({ connect, publish: true }) ? HOST_ONLY : null),
           off: denied ?? relay,
         },
       };
     case "webhooks":
-      return tunnel && link.holdWebhooksWhileOffline !== undefined
+      return isManagedTunnelActive(link, relayMachine?.endpoint.providerKind) &&
+        link.holdWebhooksWhileOffline !== undefined
         ? both(link.holdWebhooksWhileOffline, denied ?? relay)
         : null;
   }
@@ -331,13 +331,13 @@ export function accessSettingPresence(
   settings: ReadonlyArray<AccessSettingsEnvironment>,
 ): "hidden" | "checking" | "shown" {
   if (settings.some((entry) => accessSettingTarget(id, entry) !== null)) return "shown";
-  return (id === "tunnel" || id === "activity") && settings.some(({ linkPending }) => linkPending)
+  return (id === "connect" || id === "activity") && settings.some(({ linkPending }) => linkPending)
     ? "checking"
     : "hidden";
 }
 
-/** Asked before a tunnel goes away that this client needs or can't turn on again, or null. */
-export function tunnelOffQuestion(
+/** Asked before T3 Connect goes off where this client needs it or can't turn it on again, or null. */
+export function connectOffQuestion(
   environments: ReadonlyArray<AccessSettingsEnvironment>,
   resolve: M,
 ): { readonly title: string; readonly message: string; readonly confirm: string } | null {
@@ -349,7 +349,7 @@ export function tunnelOffQuestion(
   );
   if (lost.length === 0 && final.length === 0) return null;
   return {
-    title: resolve(msg("Turn off the managed tunnel?")),
+    title: resolve(msg`Turn off ${{ product: "T3 Connect" }}?`),
     message: [
       ...(lost.length === 0
         ? []
@@ -376,12 +376,12 @@ export const tunnelProblems = (
   readonly message: string;
   readonly helpUrl: string;
 }> =>
-  environments.flatMap(({ environment: { environmentId, label }, link, relayProviderKind }) => {
+  environments.flatMap(({ environment: { environmentId, label }, link, relayMachine }) => {
     const found = link?.reachability;
     if (
       !link ||
       found?.status !== "unreachable" ||
-      !isManagedTunnelActive(link, relayProviderKind)
+      !isManagedTunnelActive(link, relayMachine?.endpoint.providerKind)
     ) {
       return [];
     }
@@ -501,7 +501,7 @@ export function createAccessSettingWriter(app: {
         quiet,
       );
     }
-    const { link, relayProviderKind } = current;
+    const { link, relayMachine } = current;
     if (link === null) {
       return { refused: msg("Wait until the current T3 Connect settings can be read.") };
     }
@@ -511,12 +511,12 @@ export function createAccessSettingWriter(app: {
       {
         environmentId,
         desired: {
-          managedTunnel: id === "tunnel" ? on : isManagedTunnelActive(link, relayProviderKind),
+          connect: id === "connect" ? on : isConnectOn(link, relayMachine),
           publish: id === "activity" ? on : link.publishAgentActivity,
           ...(id === "webhooks" ? { holdWebhooksWhileOffline: on } : {}),
         },
-        relayProviderKind,
-        throughTunnel: id === "tunnel" && !on && current.connection.throughTunnel,
+        relayMachine,
+        throughTunnel: id === "connect" && !on && current.connection.throughTunnel,
       },
       {
         resolve,

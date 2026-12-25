@@ -223,7 +223,7 @@ const serveProbeResponse = (request: HttpClientRequest.HttpClientRequest, status
   );
 
 const layerConnect = (
-  tunnelWanted: Stream.Stream<boolean> = Stream.empty,
+  accessWanted: Stream.Stream<boolean> = Stream.empty,
   listen: PrivateNetworkListener.PrivateNetworkListener["Service"]["listen"] = () =>
     Effect.die("unused"),
 ) =>
@@ -232,12 +232,15 @@ const layerConnect = (
     Layer.succeed(ManagedEndpointRuntime.CloudManagedEndpointRuntime, {
       applyConfig: () => Effect.die("unused"),
       inspectConnector: Effect.succeed(null),
+      prepareConnector: Effect.succeed(null),
+      awaitConnected: () => Effect.succeed(true),
       readinessChanged: Stream.empty,
       recoveryRequests: Stream.empty,
       requestRecovery: () => Effect.void,
       restartConnector: () => Effect.succeed(false),
       tunnelConnected: Stream.empty,
-      tunnelWanted,
+      accessWanted,
+      setAccessWanted: () => Effect.void,
       withLinkStateLock: (effect) => effect,
     }),
   );
@@ -428,7 +431,7 @@ describe("DirectEndpoints over T3 Connect", () => {
     platform: NodeJS.Platform,
     files: Readonly<Record<string, string>> = {},
   ) {
-    const tunnelWanted = yield* Queue.unbounded<boolean>();
+    const accessWanted = yield* Queue.unbounded<boolean>();
     const listened = yield* Queue.unbounded<ReadonlyArray<string>>();
     const service = yield* DirectEndpoints.make.pipe(
       Effect.provide(
@@ -447,7 +450,7 @@ describe("DirectEndpoints over T3 Connect", () => {
             getDescriptor: Effect.die("unused"),
           }),
           // Another process holds the port on the tailnet address.
-          layerConnect(Stream.fromQueue(tunnelWanted), (addresses) =>
+          layerConnect(Stream.fromQueue(accessWanted), (addresses) =>
             Queue.offer(listened, addresses).pipe(
               Effect.as(new Set(addresses.filter((address) => address === "192.168.1.10"))),
             ),
@@ -466,7 +469,7 @@ describe("DirectEndpoints over T3 Connect", () => {
         ),
       ),
     );
-    return { service, tunnelWanted, listened };
+    return { service, accessWanted, listened };
   });
 
   effectIt.effect("opens a loopback server to private networks only while T3 Connect is on", () =>
@@ -482,19 +485,19 @@ describe("DirectEndpoints over T3 Connect", () => {
         ),
         (spy) => Effect.sync(() => spy.mockRestore()),
       );
-      const { service, tunnelWanted, listened } = yield* makeLinked("darwin");
+      const { service, accessWanted, listened } = yield* makeLinked("darwin");
       expect(yield* service.resolve()).toEqual([]);
       expect(yield* Queue.take(listened)).toEqual([]);
 
       // The listeners open with the link, before any device asks for an address.
-      yield* Queue.offer(tunnelWanted, true);
+      yield* Queue.offer(accessWanted, true);
       expect(yield* Queue.take(listened)).toEqual(["192.168.1.10", "100.101.102.103"]);
       expect(yield* service.resolve()).toEqual([
         { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
       ]);
       yield* Queue.take(listened);
 
-      yield* Queue.offer(tunnelWanted, false);
+      yield* Queue.offer(accessWanted, false);
       expect(yield* Queue.take(listened)).toEqual([]);
       expect(yield* service.resolve()).toEqual([]);
     }),
@@ -508,8 +511,8 @@ describe("DirectEndpoints over T3 Connect", () => {
     ["the CPU flag alone", { "/proc/cpuinfo": "flags\t\t: fpu sse2 hypervisor lahf_lm\n" }],
   ] as const)("opens only Tailscale on a virtual machine, told by %s", ([, files]) =>
     Effect.gen(function* () {
-      const { tunnelWanted, listened } = yield* makeLinked("linux", files);
-      yield* Queue.offer(tunnelWanted, true);
+      const { accessWanted, listened } = yield* makeLinked("linux", files);
+      yield* Queue.offer(accessWanted, true);
       expect(yield* Queue.take(listened)).toEqual(["100.101.102.103"]);
     }),
   );

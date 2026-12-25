@@ -152,12 +152,15 @@ const layerCloudManagedEndpointRuntime = Layer.succeed(
   CloudManagedEndpointRuntime.CloudManagedEndpointRuntime.of({
     applyConfig: () => Effect.succeed({ status: "disabled" }),
     inspectConnector: Effect.succeed(null),
+    prepareConnector: Effect.succeed(null),
+    awaitConnected: () => Effect.succeed(true),
     readinessChanged: Stream.empty,
     recoveryRequests: Stream.empty,
     requestRecovery: () => Effect.void,
     restartConnector: () => Effect.succeed(false),
     tunnelConnected: Stream.empty,
-    tunnelWanted: Stream.empty,
+    accessWanted: Stream.empty,
+    setAccessWanted: () => Effect.void,
     withLinkStateLock: (effect) => effect,
   }),
 );

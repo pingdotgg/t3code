@@ -20,7 +20,7 @@ import {
   type AccessSettingsEnvironment,
   createAccessSettingsAtom,
   createAccessSettingWriter,
-  tunnelOffQuestion,
+  connectOffQuestion,
   tunnelUse,
 } from "./accessSettings.ts";
 import { BearerConnectionProfile, type ConnectionRoute } from "./connection/catalog.ts";
@@ -155,7 +155,7 @@ describe("createAccessSettingWriter", () => {
         settingsAtom,
         linkStateAtom: () => linkState,
         commands: {
-          link: command("link", () => undefined),
+          link: command("link", () => ({ tunnelLimitReached: null })),
           unlink: command("unlink", () => current),
           updatePreferences: command("preferences", ({ target: _, ...changed }) => {
             if (preferencesFail) throw new Error("Refused");
@@ -216,7 +216,7 @@ describe("createAccessSettingWriter", () => {
   );
 });
 
-describe("the managed tunnel", () => {
+describe("turning T3 Connect off", () => {
   const id = EnvironmentId.make("mini");
   const relay: ConnectionRoute = {
     target: new RelayConnectionTarget({ environmentId: id, label: "mini" }),
@@ -254,7 +254,14 @@ describe("the managed tunnel", () => {
     },
     linkPending: false,
     linkFailure: null,
-    relayProviderKind: "cloudflare_tunnel",
+    relayMachine: {
+      endpoint: {
+        httpBaseUrl: "https://mini.example.test",
+        wsBaseUrl: "wss://mini.example.test",
+        providerKind: "cloudflare_tunnel",
+      },
+      directAccess: true,
+    },
     connection,
   });
 
@@ -267,8 +274,8 @@ describe("the managed tunnel", () => {
     expect(use(relay, paired)).toEqual({ throughTunnel: true, needsTunnel: true });
 
     const admin = [...PHONE, AuthRelayConfigureScope];
-    expect(tunnelOffQuestion([settings(use(paired, relay), false, admin)], mSource)).toBeNull();
-    expect(tunnelOffQuestion([settings(use(relay), false)], mSource)?.message).toBe(
+    expect(connectOffQuestion([settings(use(paired, relay), false, admin)], mSource)).toBeNull();
+    expect(connectOffQuestion([settings(use(relay), false)], mSource)?.message).toBe(
       "This device loses its connection to mini. You can't turn it back on from here for mini.",
     );
   });
@@ -276,7 +283,7 @@ describe("the managed tunnel", () => {
   it("isn't replaced by a new link through itself", () => {
     const admin = [...PHONE, AuthRelayConfigureScope];
     const off = (publish: boolean) =>
-      accessSettingTarget("tunnel", settings(use(relay), publish, admin))?.blocked.off;
+      accessSettingTarget("connect", settings(use(relay), publish, admin))?.blocked.off;
     expect(off(true)).toBe("Turn off Agent activity first");
     expect(off(false)).toBeNull();
   });

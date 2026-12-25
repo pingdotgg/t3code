@@ -1,6 +1,7 @@
 import {
   RelayEnvironmentLinkProofPayload,
   RelayEnvironmentLinkProofInvalidReason,
+  ENVIRONMENT_LINK_LIMIT,
   type RelayEnvironmentLinkRequest,
 } from "@t3tools/contracts/relay";
 import {
@@ -66,7 +67,18 @@ export class EnvironmentLinkProofInvalid extends Schema.TaggedError<EnvironmentL
   }
 }
 
+export class EnvironmentLinkCountExceeded extends Schema.TaggedError<EnvironmentLinkCountExceeded>()(
+  "EnvironmentLinkCountExceeded",
+  { userId: Schema.String, environmentId: Schema.String },
+) {
+  override get message(): string {
+    return `User '${this.userId}' already has ${ENVIRONMENT_LINK_LIMIT} linked environments`;
+  }
+}
+
 export type EnvironmentLinkError =
+  | EnvironmentLinkCountExceeded
+  | EnvironmentLinks.EnvironmentLinkListPersistenceError
   | EnvironmentLinkProofExpired
   | EnvironmentLinkProofInvalid
   | DpopProofs.DpopProofReplayPersistenceError
@@ -90,6 +102,9 @@ export class EnvironmentLinker extends Context.Service<
           | ManagedEndpointProvider.ManagedEndpointProvisioningResult["runtime"]
           | null;
         readonly environmentCredential: string;
+        readonly directAccess: boolean;
+        /** Set when the account had no tunnel left, so the link was saved without one. */
+        readonly tunnelLimitReached?: number;
       },
       EnvironmentLinkError
     >;
@@ -104,6 +119,14 @@ function proofAuthorizesRequestedCapabilities(
 ): boolean {
   const scopes = new Set(proof.scopes);
   if (request.managedTunnelsEnabled && !scopes.has("managed_tunnels")) {
+    return false;
+  }
+  // An older host signs no direct_access scope. It can still have a tunnel, but not go without one.
+  if (
+    request.directAccessEnabled === true &&
+    !request.managedTunnelsEnabled &&
+    !scopes.has("direct_access")
+  ) {
     return false;
   }
   return !(
@@ -314,6 +337,13 @@ const make = Effect.gen(function* () {
       // it could turn tunnels on and inherit the old one. Forced, because a host whose link was
       // revoked keeps its connector up, and Cloudflare refuses to delete a connected tunnel.
       if (existing === null) {
+        // Two links racing here can pass together, which an abuse guard can afford.
+        if ((yield* links.countForUser({ userId: input.userId })) >= ENVIRONMENT_LINK_LIMIT) {
+          return yield* new EnvironmentLinkCountExceeded({
+            userId: input.userId,
+            environmentId: verified.environmentId,
+          });
+        }
         const key = { userId: input.userId, environmentId: verified.environmentId };
         const leftover = yield* managedEndpointProvider.prepareDeprovision(key);
         const removed = yield* managedEndpointProvider.deprovision({
@@ -346,16 +376,32 @@ const make = Effect.gen(function* () {
             Effect.ignore,
           );
       }
+      const directAccess =
+        input.request.directAccessEnabled === true && verified.scopes.includes("direct_access");
+      let tunnelLimitReached: number | undefined;
       const provisioned = input.request.managedTunnelsEnabled
-        ? yield* managedEndpointProvider.provision({
-            userId: input.userId,
-            environmentId: verified.environmentId,
-            origin: verified.origin,
-          })
+        ? yield* managedEndpointProvider
+            .provision({
+              userId: input.userId,
+              environmentId: verified.environmentId,
+              origin: verified.origin,
+            })
+            .pipe(
+              Effect.catchTags({
+                ManagedTunnelLimitExceeded: (error) => {
+                  if (!directAccess) return Effect.fail(error);
+                  tunnelLimitReached = error.maxTunnels;
+                  return Effect.succeed(null);
+                },
+              }),
+            )
         : null;
-      const endpoint = provisioned?.endpoint ?? verified.endpoint;
-      // Only advertised managed endpoints need secure URLs; publish-only links route out of band.
-      if (input.request.managedTunnelsEnabled && !isSecureManagedEndpoint(endpoint)) {
+      const endpoint = provisioned?.endpoint ?? {
+        ...verified.endpoint,
+        providerKind: "manual" as const,
+      };
+      // Only advertised managed endpoints need secure URLs; a link without a tunnel routes out of band.
+      if (provisioned !== null && !isSecureManagedEndpoint(endpoint)) {
         return yield* new EnvironmentLinkProofInvalid({
           userId: input.userId,
           environmentId: verified.environmentId,
@@ -365,14 +411,22 @@ const make = Effect.gen(function* () {
       }
       const environmentCredential = yield* transactions
         .withTransaction(
-          links.upsert({ ...input, proof: verified, endpoint }).pipe(
-            Effect.andThen(
-              credentials.create({
-                environmentId: verified.environmentId,
-                environmentPublicKey: verified.environmentPublicKey,
-              }),
+          links
+            .upsert({
+              userId: input.userId,
+              request: { ...input.request, managedTunnelsEnabled: provisioned !== null },
+              proof: verified,
+              endpoint,
+              directAccess,
+            })
+            .pipe(
+              Effect.andThen(
+                credentials.create({
+                  environmentId: verified.environmentId,
+                  environmentPublicKey: verified.environmentPublicKey,
+                }),
+              ),
             ),
-          ),
         )
         .pipe(
           Effect.mapError((cause) =>
@@ -390,6 +444,8 @@ const make = Effect.gen(function* () {
         endpoint,
         endpointRuntime: provisioned?.runtime ?? null,
         environmentCredential,
+        directAccess,
+        ...(tunnelLimitReached === undefined ? {} : { tunnelLimitReached }),
       };
     }),
   });

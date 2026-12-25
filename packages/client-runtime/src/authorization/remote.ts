@@ -8,6 +8,13 @@ import {
   type AuthWebSocketTicketUse,
 } from "@t3tools/contracts/auth";
 import type { ClientConnectionMethod } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentHttpBadRequestError,
+  EnvironmentHttpConflictError,
+  EnvironmentHttpForbiddenError,
+  EnvironmentHttpInternalServerError,
+  EnvironmentHttpUnauthorizedError,
+} from "@t3tools/contracts/environmentConnectHttp";
 import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import * as Effect from "effect/Effect";
@@ -29,6 +36,15 @@ export type RemoteEnvironmentAuthError = RemoteEnvironmentRequestError;
 
 const DEFAULT_REMOTE_REQUEST_TIMEOUT_MS = 10_000;
 const isUndeclaredStatusError = Schema.is(RemoteEnvironmentAuthUndeclaredStatusError);
+const isGrantRefusal = Schema.is(
+  Schema.Union([
+    EnvironmentHttpBadRequestError,
+    EnvironmentHttpConflictError,
+    EnvironmentHttpForbiddenError,
+    EnvironmentHttpInternalServerError,
+    EnvironmentHttpUnauthorizedError,
+  ]),
+);
 
 const clientMetadataTokenExchangeFields = (
   clientMetadata: AuthClientPresentationMetadata | undefined,
@@ -171,6 +187,26 @@ export const exchangeRemoteDpopAccessToken = Effect.fn(
   );
   return response;
 });
+
+/** Delivers a T3 Connect grant to the environment, which answers with a credential for this client's key. */
+export const redeemConnectGrant = Effect.fn("clientRuntime.authorization.redeemConnectGrant")(
+  function* (input: { readonly httpBaseUrl: string; readonly grant: string }) {
+    const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "connect");
+    const requestUrl = environmentEndpointUrl(input.httpBaseUrl, "/api/t3-connect/mint-credential");
+    return yield* executeEnvironmentHttpRequest(
+      requestUrl,
+      DEFAULT_REMOTE_REQUEST_TIMEOUT_MS,
+      client.t3MintCredential({ payload: { proof: input.grant } }),
+    ).pipe(
+      // The environment answered and refused, which must not read as a network failure.
+      Effect.mapError((error) =>
+        error._tag === "RemoteEnvironmentAuthFetchError" && isGrantRefusal(error.cause)
+          ? new RemoteEnvironmentAuthUndeclaredStatusError({ requestUrl, status: 401 })
+          : error,
+      ),
+    );
+  },
+);
 
 export const bootstrapRemoteBearerSession = Effect.fn(
   "clientRuntime.authorization.bootstrapRemoteBearerSession",

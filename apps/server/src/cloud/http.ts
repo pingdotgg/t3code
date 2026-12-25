@@ -160,6 +160,12 @@ export const layer = HttpApiBuilder.group(
           Effect.andThen(toHttpError(cloudLink.updatePreferences(payload))),
         ),
       )
+      .handle("tunnel", ({ payload }) =>
+        // Not relay:configure, which phones never get: the link and whom it trusts stay the same.
+        requireEnvironmentScope(AuthRelayWriteScope).pipe(
+          Effect.andThen(toHttpErrorOrUnavailable(cloudLink.setTunnel(payload))),
+        ),
+      )
       .handle("liveActivityPreference", ({ payload }) =>
         requireEnvironmentScope(AuthRelayWriteScope).pipe(
           Effect.andThen(
