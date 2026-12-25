@@ -547,6 +547,7 @@ export function SourceControlSettingsPanel() {
                 definition={definition}
                 credentials={credentials}
                 auth={item.auth}
+                environmentLabel={aggregate ? environment?.label : undefined}
                 onSaved={handleScan}
               />
             ) : null}

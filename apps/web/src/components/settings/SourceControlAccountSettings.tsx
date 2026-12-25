@@ -12,6 +12,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { sourceControlEnvironment } from "../../state/sourceControl";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { textDirection } from "../../textDirection";
 import { Button } from "../ui/button";
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -250,12 +251,15 @@ export function SourceControlAccountSettings({
   definition,
   credentials,
   auth,
+  environmentLabel,
   onSaved,
 }: {
   readonly environmentId: EnvironmentId;
   readonly definition: SourceControlDefinition;
   readonly credentials: SourceControlHostCredentials;
   readonly auth: SourceControlProviderAuth;
+  /** Set when several environments are in view, so each host names the one it applies to. */
+  readonly environmentLabel?: string | undefined;
   readonly onSaved: () => void;
 }) {
   const gt = useGT();
@@ -347,7 +351,15 @@ export function SourceControlAccountSettings({
           <div key={group.host} className="grid gap-2">
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0 space-y-0.5">
-                <span className="text-xs font-medium text-foreground">{group.host}</span>
+                <span className="text-xs font-medium text-foreground">
+                  {group.host}
+                  {environmentLabel === undefined ? null : (
+                    <>
+                      {" · "}
+                      <span dir={textDirection(environmentLabel)}>{environmentLabel}</span>
+                    </>
+                  )}
+                </span>
                 {group.selectable.length === 1 && group.selectable[0] !== undefined ? (
                   <p className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
                     <span>
@@ -364,7 +376,7 @@ export function SourceControlAccountSettings({
               <Switch
                 checked={enabled}
                 disabled={saving}
-                aria-label={gt`Use ${{ label }} on ${{ host: group.host }}`}
+                aria-label={`${gt`Use ${{ label }} on ${{ host: group.host }}`}${environmentLabel === undefined ? "" : ` · ${environmentLabel}`}`}
                 onCheckedChange={(checked) => void save(group.host, { enabled: checked })}
               />
             </div>
