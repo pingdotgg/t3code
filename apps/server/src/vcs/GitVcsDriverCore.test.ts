@@ -922,6 +922,33 @@ it.effect("reads the project's own repository when the server inherited GIT_DIR"
   ).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("hands a worktree created ahead to the next thread, or deletes it", () =>
+  Effect.gen(function* () {
+    const cwd = yield* makeTmpDir();
+    const options = { worktreesDirectory: yield* makeTmpDir() };
+    const { initialBranch: refName } = yield* initRepoWithCommit(cwd);
+    const driver = yield* GitVcsDriver.GitVcsDriver;
+    const createAhead = Effect.gen(function* () {
+      const ready = yield* Deferred.make<string>();
+      const progress = { onWorktreeClaimed: (path: string) => Deferred.succeed(ready, path) };
+      const fiber = yield* driver
+        .createWorktree({ cwd, refName, path: null, ahead: true }, { ...options, progress })
+        .pipe(Effect.forkChild);
+      return { fiber, path: yield* Deferred.await(ready) };
+    });
+    const used = yield* createAhead;
+    const input = { cwd, refName, newRefName: "topic", path: null };
+    const { worktree } = yield* driver.createWorktree(input, options);
+    assert.isFalse(NodeFS.existsSync(used.path));
+    assert.equal(yield* git(worktree.path, ["status", "--porcelain", "--branch"]), "## topic");
+    yield* Fiber.join(used.fiber);
+
+    const unused = yield* createAhead;
+    yield* Fiber.interrupt(unused.fiber);
+    assert.isFalse(NodeFS.existsSync(unused.path));
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
 it.effect("starts a worktree from a branch that shares its name with a tag", () =>
   Effect.scoped(
     Effect.gen(function* () {

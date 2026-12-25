@@ -410,6 +410,8 @@ function settingsSections(input: {
           icon: "mic",
           title: m(msg("Voice")),
           terms: [
+            msg("Model memory"),
+            msg("Unload now"),
             msg("Raw audio"),
             msg({ context: "settings search keyword" })`microphone`,
             msg({ context: "settings search keyword" })`dictation`,
