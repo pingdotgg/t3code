@@ -26,6 +26,7 @@ export { ContextMenuView, type MenuItem } from "./ContextMenuView.nitro";
 export { SecureTextFieldView } from "./SecureTextFieldView.nitro";
 export { SegmentedControlView } from "./SegmentedControlView.nitro";
 export { SwipeActionsView, type SwipeAction } from "./SwipeActionsView.nitro";
+export { SwitchView } from "./SwitchView.nitro";
 export { SymbolIconView } from "./SymbolIconView.nitro";
 export { WebView, type WebViewSource } from "./WebView.nitro";
 export { TunnelWebView, type TunnelLoadError, type TunnelNavigation } from "./TunnelWebView.nitro";
