@@ -133,7 +133,10 @@ export function t3AcpInstructions(state: T3AcpInstructionState): string {
   ].join("\n\n");
 }
 
-/** ACP lacks system/developer fields; inject context on first prompt and tool/mode changes. */
+/**
+ * ACP lacks system/developer fields; inject context on first prompt and tool/mode changes.
+ * The request goes first: Antigravity's compaction keeps only the start of each user message.
+ */
 export function t3AcpPromptWithInstructions(input: {
   readonly prompt: string;
   readonly state: T3AcpInstructionState;
@@ -148,12 +151,16 @@ export function t3AcpPromptWithInstructions(input: {
   ) {
     return input.prompt;
   }
-  return `<t3_code_instructions>\n${t3AcpInstructions(input.state)}\n</t3_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
+  return `<user_request>\n${input.prompt}\n</user_request>\n\n<t3_code_instructions>\n${t3AcpInstructions(input.state)}\n</t3_code_instructions>`;
 }
 
-const T3_PROMPT_START = /^<t3_code(?:_orchestration)?_instructions>/;
+const T3_PROMPT_START = /^<(?:user_request|t3_code(?:_orchestration)?_instructions)>/;
+// Matches the heading T3's instructions open with, so a user's own tags stay.
+const T3_REQUEST_FIRST_ENVELOPE =
+  /^<user_request>\r?\n([\s\S]*)\r?\n<\/user_request>\r?\n\r?\n<t3_code_instructions>\r?\n## T3 Code interaction mode: [\s\S]*?<\/t3_code_instructions>/d;
+// Instructions-first: Cursor's envelope, and ACP conversations from before the request went first.
 const T3_PROMPT_INSTRUCTIONS_ENVELOPE =
-  /^<t3_code(?:_orchestration)?_instructions>[\s\S]*?<\/t3_code(?:_orchestration)?_instructions>\s*<user_request>(?:\r?\n([\s\S]*)\r?\n|([\s\S]*))<\/user_request>(?=\s*$|\s*<runtime_info>)/;
+  /^<t3_code(?:_orchestration)?_instructions>[\s\S]*?<\/t3_code(?:_orchestration)?_instructions>\s*<user_request>(?:\r?\n([\s\S]*)\r?\n|([\s\S]*))<\/user_request>(?=\s*$|\s*<runtime_info>)/d;
 const T3_RUNTIME_START = "<runtime_info>In case you're asked: you are running in T3 Code";
 const FEEDBACK_LINES = Object.values(AGENT_FEEDBACK_INSTRUCTIONS).filter((line) => line !== "");
 
@@ -166,6 +173,7 @@ const skipSection = (text: string, open: string, close: string): string | null =
 
 /** Whether `text` is exactly a buildRuntimeInstructions block; a quoted one with more text after is not. */
 function isT3RuntimeBlock(text: string): boolean {
+  if (!text.startsWith(T3_RUNTIME_START)) return false;
   const infoEnd = text.indexOf("</runtime_info>");
   if (infoEnd === -1 || /[\r\n]/.test(text.slice(0, infoEnd))) return false;
   const rest = skipSection(
@@ -184,32 +192,30 @@ function isT3RuntimeBlock(text: string): boolean {
   );
 }
 
-/** Whether text opens like T3's prompt envelope, before its end has been seen. */
-export function startsWithT3PromptInstructions(text: string): boolean {
-  return T3_PROMPT_START.test(text);
-}
-
 /** The display cut can split the envelope or a trailing runtime block. */
 export function mayContainT3PromptInstructions(text: string): boolean {
   return T3_PROMPT_START.test(text) || text.includes(T3_RUNTIME_START);
 }
 
-/** Where the user's text ends before a trailing runtime block, or -1 when the text ends otherwise. */
-export function t3RuntimeSuffixStart(text: string): number {
+/** Where the user's own text sits in an echoed or replayed prompt; all of `text` when T3 added nothing. */
+export function t3UserTextRange(text: string): readonly [start: number, end: number] {
+  const [envelope, request] = T3_REQUEST_FIRST_ENVELOPE.exec(text)?.indices ?? [];
+  if (envelope !== undefined && request !== undefined) {
+    const rest = text.slice(envelope[1]).trimStart();
+    if (rest === "" || isT3RuntimeBlock(rest)) return request;
+  }
+  const instructionsFirst = T3_PROMPT_INSTRUCTIONS_ENVELOPE.exec(text)?.indices;
+  const instructionsFirstRequest = instructionsFirst?.[1] ?? instructionsFirst?.[2];
+  if (instructionsFirstRequest !== undefined) return instructionsFirstRequest;
+  // ACP can append changed runtime instructions to a plain follow-up without a separator.
   const start = text.lastIndexOf(T3_RUNTIME_START);
-  if (start === -1 || !isT3RuntimeBlock(text.slice(start))) return -1;
-  return text.slice(0, start).replace(/(?:^\s+|\r?\n)$/, "").length;
+  if (start === -1 || !isT3RuntimeBlock(text.slice(start))) return [0, text.length];
+  return [0, text.slice(0, start).replace(/(?:^\s+|\r?\n)$/, "").length];
 }
 
 /** Unwraps T3's prompt envelope and drops its runtime block when a provider echoes or replays a user prompt. */
 export function stripT3PromptInstructions(text: string): string {
-  if (T3_PROMPT_START.test(text)) {
-    const match = T3_PROMPT_INSTRUCTIONS_ENVELOPE.exec(text);
-    return match?.[1] ?? match?.[2] ?? text;
-  }
-  // ACP can append changed runtime instructions to a plain follow-up without a separator.
-  const end = t3RuntimeSuffixStart(text);
-  return end === -1 ? text : text.slice(0, end);
+  return text.slice(...t3UserTextRange(text));
 }
 
 const orchestrationInstructions = (hasDeviceTools: boolean, hasBrowserTools: boolean) =>
