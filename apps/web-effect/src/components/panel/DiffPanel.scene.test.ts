@@ -6,7 +6,7 @@ import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { I18n } from "../../i18n/I18n.ts";
-import { DesktopWindow } from "../../lib/desktop.ts";
+import { DesktopCopyFile, DesktopWindow } from "../../lib/desktop.ts";
 import { DraftReviewComments } from "../composer/reviewComments.ts";
 import { PersistStoredValue } from "../../lib/storage.ts";
 import { DiffPanelMessage, DiffPanelNoDeps, RefreshDiff } from "./DiffPanel.ts";
@@ -27,6 +27,7 @@ const scene = (p: ReturnType<typeof props>) =>
     s
       .shared(I18n, { locale: "en" })
       .shared(DesktopWindow, false)
+      .shared(DesktopCopyFile, false)
       .shared(DiffWhitespaceOverride, null)
       .shared(DiffViewSession, EMPTY_DIFF_VIEW_SESSION)
       .shared(DraftReviewComments, [])

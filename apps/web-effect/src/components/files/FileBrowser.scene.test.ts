@@ -5,7 +5,7 @@ import * as Story from "effect/ui/testing/Story";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
-import { DesktopWindow } from "../../lib/desktop.ts";
+import { DesktopCopyFile, DesktopWindow } from "../../lib/desktop.ts";
 import { PersistStoredValue } from "../../lib/storage.ts";
 import { FilesRequestError } from "../../services/FilesApi.ts";
 import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
@@ -44,6 +44,7 @@ it.effect("a folder that can no longer be read closes instead of failing the tre
   Effect.gen(function* () {
     const s = (yield* HtmlScene.make(FileBrowserNoDeps, props))
       .shared(DesktopWindow, false)
+      .shared(DesktopCopyFile, false)
       .keepPending("clientHost");
     s.loaded("dirs", at(""), root).click(HtmlLocator.role("treeitem", { name: "src" }));
     // Saving which folders are open is not what this covers.
@@ -66,6 +67,7 @@ it.effect("expand all skips ignored folders and keeps opening folders as they li
   Effect.gen(function* () {
     const s = (yield* HtmlScene.make(FileBrowserNoDeps, props))
       .shared(DesktopWindow, false)
+      .shared(DesktopCopyFile, false)
       .keepPending("clientHost");
     s.loaded("dirs", at(""), {
       entries: [
@@ -97,6 +99,7 @@ it.effect("a double click's second press on the tree keeps the file open only wi
   Effect.gen(function* () {
     const s = (yield* HtmlScene.make(FileBrowserNoDeps, props))
       .shared(DesktopWindow, false)
+      .shared(DesktopCopyFile, false)
       .keepPending("clientHost");
     s.loaded("dirs", at(""), root)
       .click(HtmlLocator.role("treeitem", { name: "README.md" }))
@@ -137,6 +140,7 @@ it.effect(
     Effect.gen(function* () {
       const s = (yield* HtmlScene.make(FileBrowserNoDeps, props))
         .shared(DesktopWindow, false)
+        .shared(DesktopCopyFile, false)
         .keepPending("clientHost");
       s.loaded("dirs", at(""), {
         entries: [{ path: "~", kind: "directory", ignored: false }],

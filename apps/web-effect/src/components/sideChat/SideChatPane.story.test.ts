@@ -528,6 +528,7 @@ it.effect(
             cwd: "/scratch/side",
             lookupPath: "user.ts",
             agentDirectories: [],
+            gitDirectories: [],
             families: false,
           }),
         )
