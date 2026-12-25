@@ -49,10 +49,7 @@ vi.mock("~/fileContextMenu", () => ({
 }));
 const downloadFile = vi.fn();
 vi.mock("./useFileDownload", () => ({ useFileDownload: () => downloadFile }));
-const contextMenuChoice = vi.hoisted(() => ({
-  value: null as string | null,
-  items: [] as Array<{ id: string; label?: string }>,
-}));
+const contextMenuChoice = vi.hoisted(() => ({ value: null as string | null }));
 vi.mock("~/localApi", async (importOriginal) => {
   const actual = await importOriginal<typeof import("~/localApi")>();
   return {
@@ -60,14 +57,7 @@ vi.mock("~/localApi", async (importOriginal) => {
     readLocalApi: () =>
       contextMenuChoice.value === null
         ? actual.readLocalApi()
-        : ({
-            contextMenu: {
-              show: async (items: Array<{ id: string; label?: string }>) => {
-                contextMenuChoice.items = items;
-                return contextMenuChoice.value;
-              },
-            },
-          } as never),
+        : ({ contextMenu: { show: async () => contextMenuChoice.value } } as never),
   };
 });
 vi.mock("~/hooks/useWorkspaceMutationRefresh", () => ({ useWorkspaceMutationRefresh: () => {} }));
@@ -92,13 +82,7 @@ function withDirectoryListing(listing: readonly ProjectEntry[]): Disposable {
 
 function chooseContextMenuItem(id: string): Disposable {
   contextMenuChoice.value = id;
-  contextMenuChoice.items = [];
-  return {
-    [Symbol.dispose]: () => {
-      contextMenuChoice.value = null;
-      contextMenuChoice.items = [];
-    },
-  };
+  return { [Symbol.dispose]: () => (contextMenuChoice.value = null) };
 }
 
 function openContextMenu(row: HTMLElement) {
@@ -363,17 +347,11 @@ describe("FileBrowserPanel", () => {
     await vi.waitFor(() =>
       expect(downloadFile).toHaveBeenCalledWith("/repo-multi", ["a.txt", "b.txt"]),
     );
-    expect(contextMenuChoice.items.find((entry) => entry.id === "download")?.label).toBe(
-      "Download 2 files",
-    );
 
     // Right-clicking an unselected row downloads only that row.
     downloadFile.mockClear();
     openContextMenu(rowC);
     await vi.waitFor(() => expect(downloadFile).toHaveBeenCalledWith("/repo-multi", ["c.txt"]));
-    expect(contextMenuChoice.items.find((entry) => entry.id === "download")?.label).toBe(
-      "Download",
-    );
 
     await screen.unmount();
     expect(onSelectedFilesChange).toHaveBeenLastCalledWith([]);

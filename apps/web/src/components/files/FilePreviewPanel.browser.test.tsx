@@ -1624,7 +1624,7 @@ it("saves every file selected in the explorer and carries on past one that fails
   const save = screen.getByRole("button", { name: "Save 3 files" });
   await userEvent.dblClick(save);
   await vi.waitFor(() => expect(saved).toContain("c.txt"));
-  await expect.element(save).toBeEnabled();
+  await expect.element(save).not.toHaveAttribute("aria-disabled");
   // The second click lands while the first batch is still saving.
   expect(saved).toEqual(["b.txt", "c.txt"]);
 });

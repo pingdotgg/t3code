@@ -1699,7 +1699,7 @@ function FilePreviewPanelContent({
   const previewPath = isFolder ? null : relativePath;
   const [explorerOpen, setExplorerOpen] = useState(() => !dialog && initialExplorerOpen());
   const [selectedFiles, setSelectedFiles] = useState<readonly string[]>([]);
-  const [saving, setSaving] = useState(false);
+  const [savingFiles, setSavingFiles] = useState<readonly string[] | null>(null);
   const [documentActionsSlot, setDocumentActionsSlot] = useState<HTMLElement | null>(null);
   const showExplorer = shouldShowFileExplorer({
     relativePath: previewPath,
@@ -2125,10 +2125,13 @@ function FilePreviewPanelContent({
                   ? gt`${plural({ count }, { one: part`Save ${{ count }} file`, other: part`Save ${{ count }} files` })}`
                   : gt`Save file`
               }
-              disabled={saving}
+              disabled={savesSelection && savingFiles === selectedFiles}
+              focusableWhenDisabled
               onPress={() => {
-                setSaving(true);
-                void handleSave().finally(() => setSaving(false));
+                setSavingFiles(selectedFiles);
+                void handleSave().finally(() =>
+                  setSavingFiles((files) => (files === selectedFiles ? null : files)),
+                );
               }}
             >
               <DownloadIcon className="size-3.5" />

@@ -55,7 +55,7 @@ export function useFileDownload(environmentId: EnvironmentId | null) {
           type: "error",
           title:
             count > 1
-              ? gt`Could not download ${{ name: failed.join(", ") }}`
+              ? gt`Could not download ${{ name: failed.slice(0, 3).join(", ") + (failed.length > 3 ? "…" : "") }}`
               : gt`Could not download file`,
           description: thrownErrorMessage(cause, m) ?? gt`Please try again.`,
         }),
