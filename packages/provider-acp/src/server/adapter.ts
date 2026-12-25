@@ -2902,7 +2902,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         >();
         const toolCallIdsByAgentTerminalId = new Map<string, Set<string>>();
         const agentTerminalsById = new Map<string, AcpAgentTerminalState>();
-        // Open agent terminals → the turn that started them and owns their card.
+        // Exit can precede the last output chunk, even across turns.
         const agentTerminalOwners = new Map<string, ActiveAcpTurn>();
         const rememberEmbeddedTerminals = (input: {
           readonly sessionId: string;
@@ -7324,12 +7324,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (next.exitStatus !== undefined && agentBackgroundWork !== null) {
             yield* refreshSettledBackgroundRoster(notification.sessionId);
           }
-          const terminalOwner = agentTerminalOwners.get(terminalKey) ?? context;
-          if (next.exitStatus !== undefined) agentTerminalOwners.delete(terminalKey);
-          if (context === null || notification.sessionId !== context.nativeThreadId) return true;
-          if (next.exitStatus === undefined && terminalOwner !== null) {
-            agentTerminalOwners.set(terminalKey, terminalOwner);
-          }
+          const terminalOwner = agentTerminalOwners.get(terminalKey);
+          if (context !== null && notification.sessionId !== context.nativeThreadId) return true;
           const status =
             next.exitStatus === undefined
               ? ("inProgress" as const)
@@ -7344,6 +7340,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const output = next.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS);
           for (const toolCallId of projectedToolCallIds) {
             const owner = terminalOwner?.tools.has(toolCallId) ? terminalOwner : context;
+            if (owner === null) continue;
             const existing = owner.tools.get(toolCallId);
             const seeded: AcpToolCallState =
               existing ??
@@ -7366,7 +7363,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             );
             // Output must not reopen a settled turn's card: nothing ends it if the agent exits.
             const settledStatus =
-              owner === context || tool.status === "completed" || tool.status === "failed"
+              owner === context ||
+              (linked && owner.unawaitedToolCallIds.has(toolCallId)) ||
+              tool.status === "completed" ||
+              tool.status === "failed"
                 ? undefined
                 : owner.finalizedStatus === "cancelled"
                   ? "interrupted"
@@ -7963,6 +7963,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                             `${textFromUnknown(previous.data.content) ?? ""}${text}`,
                           )
                         : appendToolOutputText(previous, text),
+                  undefined,
+                  undefined,
+                  owner !== context,
                 );
               }
               break;
@@ -8794,6 +8797,26 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   ...embedded,
                   sessionId: rawNotification.sessionId,
                 });
+              }
+              const { update, sessionId } = rawNotification;
+              const terminalIds =
+                embedded?.terminalIds ??
+                (update.sessionUpdate === "terminal_update" ||
+                update.sessionUpdate === "terminal_output_chunk"
+                  ? [update.terminalId]
+                  : undefined);
+              if (terminalIds !== undefined) {
+                const context = yield* Ref.get(activeTurn);
+                if (context?.nativeThreadId === sessionId) {
+                  for (const terminalId of terminalIds) {
+                    const key = sessionScopedId(sessionId, terminalId);
+                    if (!agentTerminalOwners.has(key)) agentTerminalOwners.set(key, context);
+                  }
+                  for (const oldest of agentTerminalOwners.keys()) {
+                    if (agentTerminalOwners.size <= 256) break;
+                    agentTerminalOwners.delete(oldest);
+                  }
+                }
               }
               const notification =
                 clientTerminals === undefined
