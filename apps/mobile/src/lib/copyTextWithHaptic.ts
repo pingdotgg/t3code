@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
+import { canWriteClipboard } from "./clipboardWriteAccess";
 import { notifyClipboardWriteStart } from "./clipboardWriteObserver";
 
 export class CopyTextClipboardWriteError extends Schema.TaggedError<CopyTextClipboardWriteError>()(
@@ -43,6 +44,7 @@ export async function tryCopyTextWithHaptic(
 
   try {
     await Clipboard.setStringAsync(value);
+    if (!canWriteClipboard()) throw new Error("Android blocked the clipboard write.");
   } catch (cause) {
     const error = new CopyTextClipboardWriteError({ target, cause });
     console.error(error.message, { _tag: error._tag, target, stack: error.stack });

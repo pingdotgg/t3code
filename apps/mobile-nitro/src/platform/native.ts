@@ -41,7 +41,7 @@ export function notifyClipboardWriteStart(): void {
   }
 }
 
-/** Copies `text` with a success haptic, like apps/mobile's copyTextWithHaptic. */
+/** Copies `text` with a light haptic, like apps/mobile's copyTextWithHaptic. */
 export function copyText(text: string): void {
   notifyClipboardWriteStart();
   t3Platform().copyText(text);
