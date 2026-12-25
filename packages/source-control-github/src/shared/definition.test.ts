@@ -130,7 +130,7 @@ describe("GitHub CLI commands", () => {
 describe("GitHub repository pages", () => {
   it("leaves the tree route on other hosts to them", () => {
     expect(
-      definition.repositoryUrlFromPage?.(new URL("https://scm.example.test/o/r/tree/main")),
+      definition.repositoryUrlFromPage(new URL("https://scm.example.test/o/r/tree/main"), false),
     ).toBeNull();
   });
 });
@@ -267,7 +267,7 @@ describe("GitHub media URLs", () => {
 });
 
 describe("GitHub repository page URLs", () => {
-  const repositoryUrl = (url: string) => definition.repositoryUrlFromPage(new URL(url));
+  const repositoryUrl = (url: string) => definition.repositoryUrlFromPage(new URL(url), false);
 
   it("normalizes repository pages and bare URLs while leaving reserved and unknown paths alone", () => {
     expect(repositoryUrl("https://github.com/o/r?tab=readme-ov-file#readme")).toBe(
