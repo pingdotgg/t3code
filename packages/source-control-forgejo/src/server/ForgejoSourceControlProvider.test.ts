@@ -1480,24 +1480,40 @@ it.effect.each([
 ] as const)(
   "sends the fj token over %s when HTTPS fails with %s and the server gives %s over SSH",
   ([scheme, code, address]) => {
-    const requests: string[] = [];
+    const baseUrl = "https://forgejo.local:3000";
+    const sshRemote = "ssh://git@forgejo.local:2222/maria/project.git";
+    const apiUrls: string[] = [];
+    let sshCalls = 0;
+    let tlsAvailable = false;
     return Effect.gen(function* () {
       const cli = yield* ForgejoCli.make;
-      yield* cli.listLogins!({
-        cwd: "/repo",
-        command: "fj",
-        remoteUrl: "ssh://git@forgejo.local:2222/maria/project.git",
-      });
-      yield* cli.api({ cwd: "/repo", host: "forgejo.local:3000", path: "user" });
-      assert.strictEqual(requests.at(-1), `${scheme}://forgejo.local:3000/api/v1/user`);
+      const viewer = { cwd: "/repo", host: "forgejo.local:3000", path: "user" };
+      yield* cli.api(viewer);
+      assert.strictEqual(sshCalls, code === "ERR_SSL_WRONG_VERSION_NUMBER" ? 1 : 0);
+      yield* cli.api({ ...viewer, cwd: "/https" });
+      yield* cli.api({ ...viewer, cwd: "/no-remotes" });
+      tlsAvailable = true;
+      yield* cli.api(viewer);
+      assert.deepStrictEqual(apiUrls, [
+        `${scheme}://forgejo.local:3000/api/v1/user`,
+        `${baseUrl}/api/v1/user`,
+        `${baseUrl}/api/v1/user`,
+        `${baseUrl}/api/v1/user`,
+      ]);
+      assert.strictEqual(sshCalls, code === "ERR_SSL_WRONG_VERSION_NUMBER" ? 1 : 0);
     }).pipe(
       Effect.provideService(
         HttpClient.HttpClient,
         HttpClient.make((request) => {
-          requests.push(request.url);
-          if (request.method !== "HEAD")
+          if (request.method !== "HEAD") {
+            assert.strictEqual(request.headers.authorization, "token test-token");
+            apiUrls.push(request.url);
             return Effect.succeed(HttpClientResponse.fromWeb(request, new Response("{}")));
+          }
           assert.isUndefined(request.headers.authorization);
+          assert.strictEqual(request.url, baseUrl);
+          if (tlsAvailable)
+            return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null)));
           const cause = new TypeError("fetch failed", {
             cause: Object.assign(new Error("tls"), { code }),
           });
@@ -1523,14 +1539,31 @@ it.effect.each([
       Effect.provide(
         TestSourceControlHost.layer({
           process: {
-            run: ({ command }) =>
-              Effect.succeed(
-                processOutput(
-                  command === "ssh"
-                    ? encodeJson({ href: `${address}/maria/project.git/info/lfs` })
-                    : "",
-                ),
-              ),
+            run: ({ command, cwd, args }) => {
+              if (command === "git") {
+                const remote = cwd === "/https" ? `${baseUrl}/maria/project.git` : sshRemote;
+                return Effect.succeed(
+                  processOutput(cwd === "/no-remotes" ? "" : `origin\t${remote} (fetch)\n`),
+                );
+              }
+              if (command === "ssh") {
+                sshCalls++;
+                assert.deepStrictEqual(args, [
+                  "-oBatchMode=yes",
+                  "-oStrictHostKeyChecking=yes",
+                  "--",
+                  "ssh://git@forgejo.local:2222",
+                  "git-lfs-authenticate",
+                  "maria/project.git",
+                  "download",
+                ]);
+                return Effect.succeed(
+                  processOutput(encodeJson({ href: `${address}/maria/project.git/info/lfs` })),
+                );
+              }
+              assert.strictEqual(command, "fj");
+              return Effect.succeed(processOutput(""));
+            },
           },
         }),
       ),

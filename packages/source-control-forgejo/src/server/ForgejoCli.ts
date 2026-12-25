@@ -330,8 +330,6 @@ export const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const authLock = yield* Semaphore.make(1);
   const authenticated = new Map<string, { token: string; time: number }>();
-  // Login hosts whose server has no TLS and gave an HTTP address over SSH.
-  const httpHosts = new Set<string>();
   const execute: ForgejoCli["Service"]["execute"] = (input) =>
     process
       .run({
@@ -417,11 +415,9 @@ export const make = Effect.gen(function* () {
       const url = parseForgejoRemote(`https://${host}`);
       // fj drops URL mounts during whoami and OAuth renewal; gt supports them.
       if (!url || url.path) return [];
-      // fj omits the scheme in storage. Only an explicit matching HTTP remote or the server itself
-      // opts into HTTP.
+      // fj omits the scheme in storage. Only an explicit matching HTTP remote opts into HTTP.
       const scheme =
-        httpHosts.has(host) ||
-        (remote && !remote.ssh && remote.host === url.host && /^http:\/\//i.test(remoteUrl ?? ""))
+        remote && !remote.ssh && remote.host === url.host && /^http:\/\//i.test(remoteUrl ?? "")
           ? "http"
           : "https";
       const login = { name: host, url: `${scheme}://${host}`, user: "", default: "false" };
@@ -432,33 +428,46 @@ export const make = Effect.gen(function* () {
     });
   };
 
-  // An SSH remote does not say whether the web server uses TLS. One that answers without it is
-  // asked for its address over SSH, through Git LFS. The network cannot forge that answer, so
-  // tampering with HTTPS never moves a token to HTTP.
+  // Accept HTTP only when the SSH server with a trusted host key confirms the login's address.
   const detectHttp = Effect.fn("ForgejoCli.detectHttp")(function* (
-    keys: typeof ForgejoKeysSchema.Type,
+    logins: ReturnType<typeof parseForgejoLogins>,
     remoteUrl: string,
   ) {
     const remote = parseForgejoRemote(remoteUrl);
-    const host = remote?.ssh ? matchForgejoLogin(publicLogins(keys), remote)?.name : undefined;
-    const [, destination, path] = /^(ssh:\/\/[^/]+|[^:]+)[/:]([\w./-]+)$/i.exec(remoteUrl) ?? [];
-    if (!host || !destination || !path) return;
+    const login = remote?.ssh ? matchForgejoLogin(logins, remote) : undefined;
+    const [, uri, scpHost, path] =
+      /^(?:(ssh:\/\/[^/\s]+)\/|([^:/\s]+):)([\w./-]+)$/i.exec(remoteUrl) ?? [];
+    const destination = uri ?? scpHost;
+    if (!login || !destination || !path) return;
     const https = yield* httpClient
-      .head(`https://${host}`)
-      .pipe(Effect.timeout(5_000), Effect.result);
-    if (Result.isSuccess(https)) httpHosts.delete(host);
-    else if (nodeErrorCode(https.failure) === "ERR_SSL_WRONG_VERSION_NUMBER") {
-      const answer = yield* process.run({
-        operation: "ForgejoCli.detectHttp",
-        command: "ssh",
-        args: ["-oBatchMode=yes", "--", destination, "git-lfs-authenticate", path, "download"],
-        cwd: yield* HostProcess.HomeDirectory,
-        timeoutMs: 10_000,
-      });
-      const lfs = decodeJsonResult(Schema.Struct({ href: Schema.String }))(answer.stdout);
-      if (Result.isSuccess(lfs) && lfs.success.href.startsWith(`http://${host}/`))
-        httpHosts.add(host);
-    }
+      .head(login.url)
+      .pipe(
+        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+        Effect.timeout(5_000),
+        Effect.result,
+      );
+    if (Result.isSuccess(https) || nodeErrorCode(https.failure) !== "ERR_SSL_WRONG_VERSION_NUMBER")
+      return;
+    const answer = yield* process.run({
+      operation: "ForgejoCli.detectHttp",
+      command: "ssh",
+      args: [
+        "-oBatchMode=yes",
+        "-oStrictHostKeyChecking=yes",
+        "--",
+        destination,
+        "git-lfs-authenticate",
+        path,
+        "download",
+      ],
+      cwd: yield* HostProcess.HomeDirectory,
+      timeoutMs: 10_000,
+      maxOutputBytes: 8_000,
+    });
+    const httpUrl = `http://${login.name}`;
+    const lfs = decodeJsonResult(Schema.Struct({ href: Schema.String }))(answer.stdout);
+    if (Result.isSuccess(lfs) && lfs.success.href.startsWith(`${httpUrl}/`))
+      return { name: login.name, url: httpUrl };
   });
 
   const listLogins: NonNullable<ForgejoCli["Service"]["listLogins"]> = Effect.fn(
@@ -474,8 +483,14 @@ export const make = Effect.gen(function* () {
         if (Result.isFailure(available) && available.failure.reason === "missing-cli") return [];
         return yield* keys.failure;
       }
-      if (input.remoteUrl) yield* detectHttp(keys.success, input.remoteUrl).pipe(Effect.ignore);
-      return publicLogins(keys.success, input.remoteUrl);
+      const logins = publicLogins(keys.success, input.remoteUrl);
+      if (!input.remoteUrl) return logins;
+      const http = yield* detectHttp(logins, input.remoteUrl).pipe(
+        Effect.orElseSucceed(() => undefined),
+      );
+      return http
+        ? logins.map((login) => (login.name === http.name ? { ...login, url: http.url } : login))
+        : logins;
     }
     const accounts = yield* execute({
       cwd: input.cwd,
@@ -713,6 +728,7 @@ export const make = Effect.gen(function* () {
     let remoteUrl = [input.reference, input.repository, input.context?.remoteUrl].find(
       (value) => value && parseForgejoRemote(value),
     );
+    let sshOrigin: string | undefined;
     let remote =
       referenceRemote ??
       (input.repository ? parseForgejoRemote(input.repository) : null) ??
@@ -758,6 +774,10 @@ export const make = Effect.gen(function* () {
             : origins.length === 1
               ? origins[0]
               : undefined;
+        if (matchingUrls.length === 0) {
+          const origin = /^origin[ \t]+(\S+)[ \t]+\(fetch\)/m.exec(result.stdout)?.[1];
+          if (origin && parseForgejoRemote(origin)?.ssh) sshOrigin = origin;
+        }
       } else {
         remoteUrl = result.stdout.trim();
       }
@@ -778,10 +798,10 @@ export const make = Effect.gen(function* () {
     // A reference or repository URL names the host; the project's own remote decides the scheme.
     const callerNamedRemote =
       referenceRemote ?? (input.repository ? parseForgejoRemote(input.repository) : null);
-    const schemeSource = callerNamedRemote ? input.context?.remoteUrl : remoteUrl;
+    const schemeSource = callerNamedRemote ? input.context?.remoteUrl : (remoteUrl ?? sshOrigin);
     const schemeRemoteUrl =
       schemeSource && parseForgejoRemote(schemeSource)?.ssh
-        ? input.context?.provider.baseUrl
+        ? (input.context?.provider.baseUrl ?? schemeSource)
         : schemeSource;
     const fjLogins = yield* listLogins({
       cwd: input.cwd,
