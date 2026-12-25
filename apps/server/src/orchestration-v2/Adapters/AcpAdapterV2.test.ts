@@ -13084,6 +13084,131 @@ describe("AcpAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("a task whose end only an interrupted wait reports no longer counts as running", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const mockAgentPath = yield* bundledMockAgentPath;
+      const continuationRequests: Array<ProviderContinuationRequests.ProviderContinuationRequest> =
+        [];
+      const waiting = yield* Deferred.make<void>();
+      const cancelled = yield* Deferred.make<void>();
+      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      let sessionUpdateHandler: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+      const update = (toolCallId: string, status: "in_progress" | "completed", first = false) =>
+        sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: first ? "tool_call" : "tool_call_update",
+            toolCallId,
+            title: toolCallId,
+            kind: "other",
+            status,
+          },
+        });
+      let promptOrdinal = 0;
+      const instanceId = ProviderInstanceId.make("acp-test");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          enablePostSettleContinuation: true,
+          extractBackgroundTaskId: (toolCall) =>
+            toolCall.toolCallId === "shell" ? "task-shell" : undefined,
+          extractBackgroundTaskCompletion: (toolCall) =>
+            toolCall.toolCallId === "wait" && toolCall.status === "completed"
+              ? [{ taskId: "task-shell", status: "completed", appendOutput: "" }]
+              : [],
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner,
+            mockAgentPath,
+            wrapRuntime: (runtime) => ({
+              ...runtime,
+              handleSessionUpdate: (handler) =>
+                Effect.sync(() => {
+                  sessionUpdateHandler = handler;
+                }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+              prompt: (payload) =>
+                Effect.gen(function* () {
+                  promptOrdinal += 1;
+                  if (promptOrdinal === 1) {
+                    yield* update("shell", "in_progress", true).pipe(Effect.orDie);
+                    return yield* runtime.prompt(payload);
+                  }
+                  yield* update("wait", "in_progress", true).pipe(Effect.orDie);
+                  yield* Deferred.succeed(waiting, undefined);
+                  yield* Deferred.await(cancelled);
+                  return { stopReason: "cancelled" as const };
+                }),
+              cancel: Deferred.succeed(cancelled, undefined).pipe(Effect.asVoid),
+            }),
+          }),
+        },
+        selfInvocation,
+        continuationRequests: {
+          offer: (request) => Effect.sync(() => void continuationRequests.push(request)),
+        },
+      });
+      const threadId = ThreadId.make("thread-acp-interrupted-wait");
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-interrupted-wait"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+      yield* runtime.events.pipe(
+        Stream.runForEach((event) => Queue.offer(events, event)),
+        Effect.forkScoped,
+      );
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const now = yield* DateTime.now;
+      const turnId = (ordinal: number) =>
+        idAllocator.derive.providerTurn({
+          driver: ACP_TEST_DRIVER,
+          nativeTurnId: acpScopedNativeId(instanceId, `mock-session-1:turn:${ordinal}`),
+        });
+      const terminalOf = Effect.fnUntraced(function* (ordinal: number) {
+        while (true) {
+          const event = yield* Queue.take(events);
+          if (event.type === "turn.terminal" && event.providerTurnId === turnId(ordinal))
+            return event.status;
+        }
+      });
+      yield* runtime.startTurn(
+        makeTurnInput({ threadId, providerThread, instanceId, runtimePolicy, now }),
+      );
+      assert.equal(yield* terminalOf(1), "completed");
+      assert.isTrue(yield* runtime.hasPendingBackgroundWork!);
+
+      yield* runtime
+        .startTurn(
+          makeTurnInput({ threadId, providerThread, instanceId, runtimePolicy, now, ordinal: 2 }),
+        )
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(waiting);
+      yield* runtime.interruptTurn({ providerThread, providerTurnId: turnId(2) });
+      assert.equal(yield* terminalOf(2), "interrupted");
+      assert.isTrue(yield* runtime.hasPendingBackgroundWork!);
+
+      yield* update("wait", "completed");
+      assert.isFalse(yield* runtime.hasPendingBackgroundWork!);
+      assert.lengthOf(continuationRequests, 0, "the interrupted wait itself must not wake");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("keeps a buffered continuation current when a user turn starts before dispatch", () =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;

@@ -545,6 +545,123 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("does not wake for the late end of tools a steering restart cancelled", () =>
+    Effect.gen(function* () {
+      const gate = makeProviderReplayGate(["late", "reused", "reply"]);
+      const tool = (toolCallId: string, fields: Record<string, unknown>) =>
+        claudeFrames.update(CLAUDE_ROOT_SESSION, {
+          sessionUpdate: "tool_call_update",
+          toolCallId,
+          ...fields,
+        });
+      const toolCall = (toolCallId: string, title: string, kind = "other") =>
+        claudeFrames.update(CLAUDE_ROOT_SESSION, {
+          sessionUpdate: "tool_call",
+          toolCallId,
+          title,
+          kind,
+          status: "in_progress",
+        });
+      const session = yield* openClaudeReplaySession(
+        [
+          claudeFrames.open[0],
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "initialize",
+              result: {
+                protocolVersion: 1,
+                agentInfo: { name: "Antigravity ACP Server", version: "1.5.9" },
+                agentCapabilities: { loadSession: true },
+                authMethods: [],
+              },
+            },
+          },
+          claudeFrames.open[2],
+          claudeFrames.open[3],
+          claudeFrames.prompt(1)[0],
+          toolCall("sched-1", "schedule"),
+          toolCall("sched-2", "schedule"),
+          toolCall("sched-3", "sleep", "execute"),
+          claudeMarker("tools started"),
+          {
+            type: "expect_outbound",
+            frame: {
+              kind: "notification",
+              method: "session/cancel",
+              params: { sessionId: CLAUDE_ROOT_SESSION },
+            },
+          },
+          // agy ends a cancelled command before its prompt returns, then again after.
+          tool("sched-3", { status: "failed" }),
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "session/prompt",
+              result: { stopReason: "cancelled" },
+            },
+          },
+          { ...tool("sched-1", { status: "cancelled" }), label: "late" },
+          tool("sched-2", { status: "completed" }),
+          tool("sched-3", { status: "failed", rawOutput: { stdout: "cancelled" } }),
+          claudeMarker("late cancelled updates received"),
+          { ...toolCall("sched-1", "fresh tool"), label: "reused" },
+          tool("sched-1", { status: "completed" }),
+          claudeMarker("reused tool completed"),
+          {
+            ...claudeFrames.update(CLAUDE_ROOT_SESSION, {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Background work finished." },
+            }),
+            label: "reply",
+          },
+          claudeFrames.update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "usage_update",
+            used: 100,
+            size: 1000,
+          }),
+          claudeMarker("background reply finished"),
+        ],
+        gate,
+        true,
+        { source: "local", commandPath: "/root/.local/bin/agy", commandArgs: ["acp"] },
+      );
+      const starting = yield* session.runtime
+        .startTurn(session.turnInput(1))
+        .pipe(Effect.forkScoped);
+      const started = yield* session.throughMarker("tools started");
+      const running = started.findLast((event) => event.type === "provider_turn.updated");
+      if (running?.type !== "provider_turn.updated") throw new Error("Missing active turn");
+      yield* session.runtime.interruptTurn({
+        providerThread: session.providerThread,
+        providerTurnId: running.providerTurn.id,
+      });
+      assert.equal((yield* session.terminal).status, "interrupted");
+      yield* Fiber.join(starting);
+
+      gate.release("late");
+      yield* session.throughMarker("late cancelled updates received");
+      assert.lengthOf(session.offers, 0, "cancelled tools must not trigger a wake");
+
+      // A new tool reusing the same id still wakes when it completes.
+      gate.release("reused");
+      yield* session.throughMarker("reused tool completed");
+      assert.lengthOf(session.offers, 1);
+
+      gate.release("reply");
+      yield* session.throughMarker("background reply finished");
+      yield* session.offers[0]!.dispatchIfCurrent!(Effect.void);
+      yield* session.runtime.startTurn(session.turnInput(2, { continuation: true }));
+      yield* TestClock.adjust("3 seconds");
+      const continued = yield* session.until((event) => event.type === "turn.terminal");
+      assert.include(JSON.stringify(continued), "Background work finished.");
+      const terminal = continued.at(-1)!;
+      assert.equal(terminal.type === "turn.terminal" ? terminal.status : null, "completed");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each(["approval-required", "full-access"] as const)(
     "continues an agy permission request after the prompt settles (%s)",
     (runtimeMode) =>
