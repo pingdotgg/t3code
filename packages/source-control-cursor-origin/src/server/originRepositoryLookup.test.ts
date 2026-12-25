@@ -55,6 +55,7 @@ describe("OriginSourceControlProvider.getRepositoryCloneUrls", () => {
         "https://cursor.com/codebase/bedair81/mic-mute-tray/pull/42/files",
         "https://cursor.com/codebase/bedair81/mic-mute-tray/commits",
         "https://cursor.com/codebase/bedair81/mic-mute-tray/commit/abc1234",
+        "https://cursor.com/origin/bedair81/mic-mute-tray/pull/42",
       ];
 
       for (const repository of validInputs) {

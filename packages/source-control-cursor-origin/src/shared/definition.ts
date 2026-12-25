@@ -8,14 +8,17 @@ import {
 } from "@t3tools/source-control-core/shared/definition";
 import { icon } from "./icon.ts";
 
-/** Origin's git host; its browser pages live under `cursor.com/codebase` instead. */
+/**
+ * Origin's git host; its browser pages live under `cursor.com/codebase` instead. The CLI prints
+ * them under `cursor.com/origin`, which redirects there.
+ */
 export const CURSOR_ORIGIN_GIT_HOST = "origin.cursor.com";
 export const CURSOR_ORIGIN_WEB_BASE_URL = "https://cursor.com/codebase";
 
 const CHECKOUT_COMMAND = /^origin\s+pr\s+checkout\s+(.+)$/i;
-const CHANGE_REQUEST_PATH = /^\/codebase\/([^/]+\/[^/]+)\/pull\/(\d+)(?:\/|$)/u;
+const CHANGE_REQUEST_PATH = /^\/(?:codebase|origin)\/([^/]+\/[^/]+)\/pull\/(\d+)(?:\/|$)/u;
 export const CURSOR_ORIGIN_REPOSITORY_PAGE_PATH =
-  /^\/codebase\/([^/]+\/[^/]+?)(?:\/(?:tree|blob|commits?|pulls?)(?:\/|$)|\/?$)/u;
+  /^\/(?:codebase|origin)\/([^/]+\/[^/]+?)(?:\/(?:tree|blob|commits?|pulls?)(?:\/|$)|\/?$)/u;
 
 const KIND = SourceControlProviderKind.make("cursor-origin");
 
