@@ -489,7 +489,7 @@ export function moveDraftAttachments(from: string, to: string, environmentId: En
   moveDraftImports(from, to, environmentId);
   const attachments = readDraftAttachments(from);
   if (attachments.length === 0) return;
-  setDraft(to, environmentId, insertInAddedOrder(readDraftAttachments(to), attachments));
+  setDraft(to, environmentId, [...readDraftAttachments(to), ...attachments]);
   setDraft(from, environmentId, EMPTY);
 }
 

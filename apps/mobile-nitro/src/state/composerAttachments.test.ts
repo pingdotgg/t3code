@@ -238,6 +238,44 @@ it("keeps a pasted picture ahead of a text pasted while the picture was copied",
   ]);
 });
 
+it("keeps a moved draft's text ahead of a picture still being copied when it moved", async () => {
+  const { environmentId } = environment("moved-order", "reconnecting", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+  });
+  await addPastedTextAttachment({ key: "moved-order-edit", environmentId, text: "a long paste" });
+  const copied = Promise.withResolvers<unknown>();
+  importAttachmentFiles.mockReturnValueOnce(copied.promise);
+  const picture = addPastedImages({
+    key: "moved-order-edit",
+    environmentId,
+    existingCount: 0,
+    fileURLs: ["file:///tmp/picture.png"],
+    providerFailed: false,
+    onFailure: () => {},
+  });
+  moveDraftAttachments("moved-order-edit", "moved-order-thread", environmentId);
+  copied.resolve({
+    attachments: [
+      {
+        path: "attachments/picture.png",
+        name: "picture.png",
+        mimeType: "image/png",
+        sizeBytes: 12,
+        width: 1,
+        height: 1,
+        thumbnailPath: "",
+      },
+    ],
+    failedNames: [],
+  });
+  await picture;
+
+  expect(readDraftAttachments("moved-order-thread").map(({ name }) => name)).toEqual([
+    "pasted-text.txt",
+    "picture.png",
+  ]);
+});
+
 it("lands a paste still being written in the draft its queued edit moved to", async () => {
   const { environmentId } = environment("paste-moved", "reconnecting", {
     environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },

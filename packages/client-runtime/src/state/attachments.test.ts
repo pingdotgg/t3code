@@ -143,7 +143,7 @@ describe("insertInAddedOrder", () => {
     const fast = beginAttachmentAddition();
     let held = insertInAddedOrder([item("before")], [item("fast")], fast);
     endAttachmentAddition(fast);
-    // Added with no addition, like a path nobody wired up: it is the newest, so it goes last.
+    // With no addition, like a path nobody wired up, it is appended.
     held = insertInAddedOrder(held, [item("unprepared")]);
     expect(ids(held)).toEqual(["before", "fast", "unprepared"]);
     // A preparing tile is drawn where its attachment will land.
@@ -155,6 +155,15 @@ describe("insertInAddedOrder", () => {
     endAttachmentAddition(slow);
 
     expect(ids(held)).toEqual(["before", "slow", "slower-1", "slower-2", "fast", "unprepared"]);
+  });
+
+  it("keeps a preparing attachment behind ones moved or restored into the draft meanwhile", () => {
+    const slow = beginAttachmentAddition();
+    // Added before `slow`, and only now back in the draft: a move or a restore has no addition.
+    const held = insertInAddedOrder([], [item("earlier")]);
+
+    expect(ids(insertInAddedOrder(held, [item("slow")], slow))).toEqual(["earlier", "slow"]);
+    endAttachmentAddition(slow);
   });
 
   it("appends when nothing was added meanwhile, also after its addition has ended", () => {

@@ -262,7 +262,7 @@ describe("composerDraftStore addImages", () => {
       addition: slow,
     });
     endAttachmentAddition(slow);
-    // No addition, like the preview element picker's screenshot: newest, so last.
+    // No addition, like the preview element picker's screenshot: appended.
     store.addImage(threadRef, makeImage({ id: "picked", previewUrl: "blob:picked", sizeBytes: 7 }));
 
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.images.map((image) => image.id)).toEqual([

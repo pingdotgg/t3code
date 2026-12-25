@@ -374,16 +374,19 @@ export function addedOrderIndex(
 
 /**
  * `held` with `added` in the order the user added them, however long each took to prepare.
- * Without an `addition` they were added just now and go last, behind anything still preparing.
+ * Without an `addition` they are appended and noted nowhere: that is how attachments the user
+ * added earlier come back (a move between drafts, a restore after a failed send), and those are
+ * not later than what is still preparing.
  */
 export function insertInAddedOrder<T extends { readonly id: string }>(
   held: ReadonlyArray<T>,
   added: ReadonlyArray<T>,
   addition?: AttachmentAddition,
 ): T[] {
+  if (addition === undefined) return [...held, ...added];
   // Every addition still preparing that began before this one sees these as later than itself.
   for (const open of openAdditions) {
-    if (addition !== undefined && open.began >= addition.began) break;
+    if (open.began >= addition.began) break;
     for (const attachment of added) open.later.add(attachment.id);
   }
   const at = addedOrderIndex(held, addition);
