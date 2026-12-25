@@ -98,6 +98,7 @@ export const turnMessage = (
   messageId: overrides.messageId ?? MessageId.make("message:adapter-harness:1"),
   text,
   attachments: overrides.attachments ?? [],
+  ...(overrides.attachedTexts === undefined ? {} : { attachedTexts: overrides.attachedTexts }),
   createdBy: overrides.createdBy ?? "user",
   creationSource: overrides.creationSource ?? "web",
   ...(overrides.scheduledTaskId === undefined
@@ -204,6 +205,7 @@ export interface StartTurnOptions {
   readonly runOrdinal?: number;
   readonly providerTurnOrdinal?: number;
   readonly attachments?: ProviderAdapter.ProviderAdapterTurnMessage["attachments"];
+  readonly attachedTexts?: ProviderAdapter.ProviderAdapterTurnMessage["attachedTexts"];
   readonly createdBy?: ProviderAdapter.ProviderAdapterTurnMessage["createdBy"];
   readonly creationSource?: ProviderAdapter.ProviderAdapterTurnMessage["creationSource"];
   readonly scheduledTaskId?: ProviderAdapter.ProviderAdapterTurnMessage["scheduledTaskId"];
@@ -241,6 +243,7 @@ export interface TurnHandle {
     text: string,
     options?: {
       readonly messageId?: MessageId;
+      readonly attachedTexts?: ProviderAdapter.ProviderAdapterTurnMessage["attachedTexts"];
       readonly requeuedIfUnread?: boolean;
       readonly providerTurnId?: ProviderTurnId;
       readonly modelSelection?: ModelSelection;
@@ -745,6 +748,9 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
             ...(turnOptions.attachments === undefined
               ? {}
               : { attachments: turnOptions.attachments }),
+            ...(turnOptions.attachedTexts === undefined
+              ? {}
+              : { attachedTexts: turnOptions.attachedTexts }),
             ...(turnOptions.createdBy === undefined ? {} : { createdBy: turnOptions.createdBy }),
             ...(turnOptions.creationSource === undefined
               ? {}
@@ -871,7 +877,10 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
                     runId: input.runId,
                     providerThread: refreshProviderThread(),
                     providerTurnId,
-                    message: turnMessage(steerText, { messageId }),
+                    message: turnMessage(steerText, {
+                      messageId,
+                      attachedTexts: steerOptions.attachedTexts,
+                    }),
                     ...(steerOptions.requeuedIfUnread === undefined
                       ? {}
                       : { requeuedIfUnread: steerOptions.requeuedIfUnread }),

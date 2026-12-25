@@ -38,6 +38,7 @@ export interface StoryProviderConfig {
   readonly supportsResumeTurn?: boolean;
   readonly reportsSteerAcceptance?: boolean;
   readonly prefersMessageReferences?: boolean;
+  readonly attachesMessageText?: boolean;
   readonly backgroundTasksEndWithProcess?: true;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   readonly hasRunningDetachedCommand?: Effect.Effect<boolean>;
@@ -183,6 +184,7 @@ export const make = (input: {
           capabilities,
         }),
         prefersMessageReferences: input.config.prefersMessageReferences === true,
+        canAttachMessageText: () => input.config.attachesMessageText === true,
         supportsRestartSteerReceipts: () => driver === "codex",
         reportsSteerAcceptance: input.config.reportsSteerAcceptance === true,
         ...(input.config.backgroundTasksEndWithProcess === true

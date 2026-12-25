@@ -1615,6 +1615,71 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("attaches agent text beside the turn's context on turn/start and turn/steer", () =>
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "attached-agent-text",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Deferred.await(release).pipe(
+              Effect.andThen(controller.completeTurn({ threadId, turnId, status: "completed" })),
+            ),
+        },
+      });
+      const body = "状态正常 ok\n".repeat(1_000);
+      const appContext = [{ key: "mcp_app_todos", text: "Filtered to overdue" }];
+      const turn = yield* thread.startTurn("Attached.", {
+        appContext,
+        attachedTexts: [{ key: "t3_message_one", text: body }],
+      });
+      yield* turn.awaitStarted();
+      for (const key of ["t3_message_two", "t3_message_three"]) {
+        yield* turn.steer("Attached.", { appContext, attachedTexts: [{ key, text: body }] });
+      }
+      yield* turn.steer("From a person.", { appContext });
+      yield* Deferred.succeed(release, undefined);
+      yield* turn.awaitTerminal();
+
+      const contexts = controller
+        .requests()
+        .filter(({ method }) => method === "turn/start" || method === "turn/steer")
+        .map(
+          ({ params }) =>
+            (
+              params as {
+                readonly additionalContext?: Record<
+                  string,
+                  { readonly kind: string; readonly value: string }
+                >;
+              }
+            ).additionalContext,
+        );
+      assert.lengthOf(contexts, 4);
+      // Leaving the map out keeps the thread's entries from Codex 0.173; earlier versions clear them.
+      assert.isUndefined(contexts[3]);
+      for (const [index, key] of ["one", "two", "three"].entries()) {
+        const { mcp_app_todos: note, ...parts } = contexts[index] ?? {};
+        assert.deepEqual(note, { kind: "untrusted", value: "Filtered to overdue" });
+        assert.isTrue(Object.keys(parts).every((name) => name.startsWith(`t3_message_${key}_`)));
+        assert.isTrue(
+          Object.values(parts).every(
+            ({ kind, value }) => kind === "untrusted" && Buffer.byteLength(value) <= 4_000,
+          ),
+        );
+        assert.equal(
+          Object.entries(parts)
+            .toSorted(([left], [right]) => (left < right ? -1 : 1))
+            .map(([, { value }]) => value)
+            .join(""),
+          body,
+        );
+      }
+      assert.isTrue(harness.session.canAttachMessageText?.(body));
+      assert.isFalse(harness.session.canAttachMessageText?.(body.repeat(3)));
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("a skill mentioned in a steer is not sent to Codex as plain text", () =>
     Effect.gen(function* () {
       const release = yield* Deferred.make<void>();
@@ -4089,7 +4154,9 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
               }),
           },
         });
-        const turn = yield* thread.startTurn("Continue.");
+        const turn = yield* thread.startTurn("Continue.", {
+          attachedTexts: [{ key: "t3_message_one", text: "Recorded with the first prompt." }],
+        });
         for (let attempt = 1; attempt <= maxRetries; attempt++) {
           yield* harness
             .awaitEventOf(
@@ -4162,6 +4229,8 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
           const params = start.params as { readonly input: unknown };
           assert.deepEqual(params.input, []);
           assert.notProperty(params, "turnTrigger");
+          // A steer can have replaced the first prompt's entries, so Codex would record it twice.
+          assert.notNestedProperty(params, "additionalContext.t3_message_one_01");
         }
         const retryItems = harness.turnItems().filter((item) => item.type === "error");
         if (progress) {

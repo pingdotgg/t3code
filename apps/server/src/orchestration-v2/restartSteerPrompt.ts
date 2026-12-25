@@ -3,7 +3,10 @@ import {
   type OrchestrationV2RunAttempt,
   withMessageSenderNote,
 } from "@t3tools/contracts/orchestrationV2";
-import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
+import type {
+  ProviderAdapterSessionRuntime,
+  ProviderAdapterTurnMessage,
+} from "@t3tools/provider-core/server/ProviderAdapter";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 
@@ -16,7 +19,8 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
   function* (input: {
     readonly attempt: OrchestrationV2RunAttempt;
     readonly attempts: ReadonlyArray<OrchestrationV2RunAttempt>;
-    readonly providerMessage: OrchestrationV2ConversationMessage;
+    readonly providerMessage: OrchestrationV2ConversationMessage &
+      Pick<ProviderAdapterTurnMessage, "attachedTexts">;
     readonly manualResume: boolean;
     readonly session: ProviderAdapterSessionRuntime;
   }) {
@@ -48,7 +52,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
               !item.textOmitted &&
               !isSlashCommandMessage({ role: "user", text: item.text }) &&
               (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
-                ? [withMessageReferences(item, input.session, false)]
+                ? [withMessageReferences(item, input.session, false, attempt.id)]
                 : [],
             )
             .toSorted((a, b) => a.ordinal - b.ordinal)
@@ -72,6 +76,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
     return {
       promptText,
       promptAttachments,
+      attachedTexts: promptMessages.flatMap((part) => part.attachedTexts ?? []),
       carriedSteerMessageIds: carriedSteers.map((steer) => steer.messageId),
     };
   },
