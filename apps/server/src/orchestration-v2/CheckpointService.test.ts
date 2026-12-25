@@ -292,7 +292,15 @@ it.effect("a failed background preparation can retry only after a checkpoint suc
       timeoutMs: 30_000,
     });
     const attempts = yield* Ref.make(0);
-    const prepare = Ref.update(attempts, (n) => n + 1).pipe(Effect.andThen(Effect.fail(timeout)));
+    const tooLarge = new VcsCheckpointSizeLimitError({
+      operation: "test.capture",
+      cwd,
+      limit: 1,
+      observed: 2,
+    });
+    const prepare = Ref.updateAndGet(attempts, (n) => n + 1).pipe(
+      Effect.flatMap((attempt) => Effect.fail(attempt === 1 ? timeout : tooLarge)),
+    );
     let canStage = false;
     const layerTest = CheckpointService.layer.pipe(
       Layer.provide(
@@ -339,6 +347,7 @@ it.effect("a failed background preparation can retry only after a checkpoint suc
       assert.strictEqual((yield* capture(2)).status, "error");
       yield* TestClock.adjust(0);
       assert.strictEqual(yield* Ref.get(attempts), 1);
+      assert.isFalse(yield* checkpoints.isOversized(scope.id));
 
       canStage = true;
       assert.strictEqual((yield* capture(3)).status, "ready");
@@ -346,6 +355,13 @@ it.effect("a failed background preparation can retry only after a checkpoint suc
       assert.strictEqual((yield* capture(4)).status, "error");
       yield* TestClock.adjust(0);
       assert.strictEqual(yield* Ref.get(attempts), 2);
+
+      // Only the preparation got to measure the folder, so its refusal explains the next timeout.
+      assert.strictEqual((yield* capture(5)).status, "error");
+      assert.isTrue(yield* checkpoints.isOversized(scope.id));
+      canStage = true;
+      assert.strictEqual((yield* capture(6)).status, "ready");
+      assert.isFalse(yield* checkpoints.isOversized(scope.id));
     }).pipe(Effect.provide(layerTest));
   }),
 );

@@ -433,10 +433,11 @@ export const layer: Layer.Layer<
     const preparations = yield* FiberMap.make<string>();
     const writers = yield* Semaphore.make(2);
     // If even the long add fails, or hashing alone exceeds the deadline, repeating it
-    // just rewrites the same data. Only a real capture earns another attempt.
-    const preparationAttempts = yield* Cache.make<string, void>({
+    // just rewrites the same data. Only a real capture earns another attempt. The value says
+    // whether the attempt was over the size limit, which a capture that times out never measures.
+    const preparationAttempts = yield* Cache.make<string, boolean>({
       capacity: 128,
-      lookup: () => Effect.void,
+      lookup: () => Effect.succeed(false),
     });
     const prepareObjects = Effect.fn("CheckpointService.prepareObjects")(function* (
       cwd: string,
@@ -446,8 +447,11 @@ export const layer: Layer.Layer<
       yield* FiberMap.run(
         preparations,
         cwd,
-        Cache.set(preparationAttempts, cwd, undefined).pipe(
+        Cache.set(preparationAttempts, cwd, false).pipe(
           Effect.andThen(prepare),
+          Effect.tapErrorTag("VcsCheckpointSizeLimitError", () =>
+            Cache.set(preparationAttempts, cwd, true),
+          ),
           // Also bound waits for process permits and publication after the five-minute add.
           Effect.timeout("6 minutes"),
           Effect.onInterrupt(() => Cache.invalidate(preparationAttempts, cwd)),
@@ -831,8 +835,17 @@ export const layer: Layer.Layer<
                 { scopeId: input.scope.id, checkpointRef },
               ).pipe(Effect.as({ status: "error" as const }))
             : yield* snapshot.pipe(
-                Effect.tapErrorTag("VcsCheckpointSizeLimitError", () =>
-                  Effect.sync(() => oversizedScopes.add(input.scope.id)),
+                Effect.tapError((error) =>
+                  Effect.gen(function* () {
+                    const attempt = yield* Cache.getOption(preparationAttempts, input.scope.cwd);
+                    if (
+                      error._tag === "VcsCheckpointSizeLimitError" ||
+                      (error._tag === "VcsProcessTimeoutError" &&
+                        Option.getOrElse(attempt, () => false))
+                    ) {
+                      oversizedScopes.add(input.scope.id);
+                    }
+                  }),
                 ),
                 Effect.catchTags({
                   VcsUnsupportedOperationError: () =>
