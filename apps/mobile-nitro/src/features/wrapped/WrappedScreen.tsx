@@ -28,6 +28,7 @@ import { environmentCatalog } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { useWrapped } from "../../state/wrapped.ts";
+import { markWrappedOpened } from "../../state/wrappedNotice.ts";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
@@ -147,6 +148,10 @@ export function WrappedScreen() {
   const connectable = useConnectableMachines(live);
   // The story keeps the report it started with, whatever connects while it plays.
   const [playing, setPlaying] = useState<WrappedReport | null>(null);
+
+  useEffect(() => {
+    markWrappedOpened();
+  }, []);
 
   const isBusy = live.isPending || connectable.connectingIds.size > 0;
   const hasStory = playing !== null && playing.prompts >= WRAPPED_MIN_PROMPTS;

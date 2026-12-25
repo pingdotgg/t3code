@@ -31,6 +31,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useWrapped } from "../../state/wrapped";
+import { markWrappedOpened } from "../../state/wrapped-notice";
 import { UsageAccessCard } from "../usage/UsageAccessCard";
 import { T3Reflection } from "./WrappedHorizonVisuals";
 import wrappedBundle from "./wrappedWebBundle.generated.json";
@@ -238,6 +239,11 @@ export function WrappedRouteScreen() {
   // The story keeps the report it started with, whatever connects while it plays.
   const [playing, setPlaying] = useState<WrappedReport | null>(null);
   const [statusBarDark, setStatusBarDark] = useState(false);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a deep link or /wrapped opens this screen without the Usage card
+  useEffect(() => {
+    markWrappedOpened();
+  }, []);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sync native stack statusBarStyle with active Wrapped screen tone on iOS
   useEffect(() => {
