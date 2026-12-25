@@ -226,7 +226,7 @@ const settingSource = (id: AccessSettingId, { config, link }: AccessSettingsEnvi
   id === "approval" || id === "preview" ? (config?.settings ?? null) : link;
 
 /** apps/web's createAccessSettingsAtom: each connected environment, with the values picked here. */
-const settingsEntries = (input: {
+export const settingsEntries = (input: {
   readonly members: ReadonlyArray<AccessMember>;
   readonly settings: ReadonlyArray<AccessSettingsMember>;
   readonly links: AsyncResult.AsyncResult<ReadonlyArray<CloudLinkRead>, unknown>;

@@ -582,3 +582,41 @@ it.effect("searching for a setting the switches change opens them, not one envir
     yield* play.expect(previewSwitch(true)).toExist();
   }).pipe(Effect.provide(previewTunnelApp(true, true, "/settings/general"))),
 );
+
+it.effect("one environment's own T3 Connect switch asks before turning its tunnel off too", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const servers = yield* PlayServers;
+    const toggle = (checked: boolean) =>
+      HtmlLocator.role("switch", { name: "Enable T3 Connect", checked });
+    const confirm = HtmlLocator.role("alertdialog", { name: "Turn off the managed tunnel?" });
+    yield* play.click(toggle(true));
+    yield* play
+      .expect(
+        Locator.inside(confirm, Locator.text("You can't turn it back on from here for Local.")),
+      )
+      .toExist();
+    yield* play.click(Locator.inside(confirm, HtmlLocator.role("button", { name: "Cancel" })));
+    yield* play.expect(toggle(true)).toExist();
+    assert.lengthOf(servers.primary.connect.unlinks, 0);
+
+    yield* play.click(toggle(true));
+    yield* play.click(Locator.inside(confirm, HtmlLocator.role("button", { name: "Turn off" })));
+    // This session can't link, so only the host can turn it on again.
+    yield* play
+      .expect(Locator.text("Run `t3 connect link` on the host", { exact: false }))
+      .toExist();
+    assert.lengthOf(servers.primary.connect.unlinks, 1);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        makePlayApp({
+          url: "/settings/access",
+          connectAccountId: "user_owner",
+          primary: { connect: { link: tunnelOn } },
+        }),
+        TestGlobalEvents.layer,
+      ),
+    ),
+  ),
+);

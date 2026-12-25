@@ -18,7 +18,6 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
 import {
   cloudChangeReplacesLink,
   isManagedTunnelActive,
@@ -42,6 +41,18 @@ import {
   relayProviderKind,
 } from "../cloud/t3ConnectCommands.ts";
 import { agentsResult } from "./agentsResult.ts";
+import { settingsEntries } from "./AccessSettingsSection.ts";
+import { accessSettingTarget, tunnelOffQuestion } from "@t3tools/client-runtime/access-settings";
+import {
+  type AccessMember,
+  GetAccessAcrossEnvironments,
+} from "../../queries/settings/GetAccessAcrossEnvironments.ts";
+import {
+  type AccessSettingsMember,
+  GetAccessSettings,
+} from "../../queries/settings/GetAccessSettings.ts";
+import { CloudConfigured } from "../../cloud/publicConfig.ts";
+import { ConfirmDialog } from "../../ui/index.ts";
 import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
 import { AgentsEnvironmentTag } from "../../domain/settings/AgentsModel.ts";
 import * as Effect from "effect/Effect";
@@ -75,6 +86,8 @@ const T3ConnectAccessRowsMessage = UiSchema.TaggedEnum({
   ReceivedDiscovery: { discovery: RelayDiscoveryView },
   PressedSignIn: {},
   ToggledCloudLink: { change: Change, enabled: Schema.Boolean },
+  ConfirmedTunnelOff: {},
+  CancelledTunnelOff: {},
   CompletedReconcile: { change: Change, enabled: Schema.Boolean, outcome: CloudLinkOutcome },
   ToggledDeviceApproval: { enabled: Schema.Boolean },
   CompletedSaveDeviceApproval: { error: Schema.NullOr(Schema.String) },
@@ -94,6 +107,7 @@ const T3ConnectAccessRowsModel = Schema.Struct({
   busy: Schema.Boolean,
   operationError: Schema.NullOr(MarkedTextSchema),
   tunnelLimit: Schema.NullOr(Schema.Number),
+  confirmTunnelOff: ConfirmDialog.State(Schema.Struct({})),
 });
 
 const successToast = (change: typeof Change.Type, enabled: boolean, publish: boolean) => {
@@ -192,13 +206,74 @@ const reachabilityStatus = (
   );
 };
 
+type RowQueries = {
+  readonly accessMembers: AsyncResult.AsyncResult<ReadonlyArray<AccessMember>, unknown>;
+  readonly accessSettings: AsyncResult.AsyncResult<ReadonlyArray<AccessSettingsMember>, unknown>;
+  readonly linkState: AsyncResult.AsyncResult<EnvironmentCloudLinkStateResult | null, unknown>;
+};
+
+/** This environment as the Sharing & access switches see it, once everything has answered. */
+const accessEntryOf = (queries: RowQueries, environmentId: EnvironmentId, m: M) => {
+  const link = Option.getOrNull(AsyncResult.value(queries.linkState));
+  return settingsEntries({
+    members: Option.getOrElse(AsyncResult.value(queries.accessMembers), () => []).filter(
+      (member) => member.environmentId === environmentId,
+    ),
+    settings: Option.getOrElse(AsyncResult.value(queries.accessSettings), () => []),
+    links: AsyncResult.success([{ environmentId, link, failure: null }]),
+    pending: [],
+    cloud: true,
+    resolve: m,
+  })[0];
+};
+
+const tunnelOffQuestionOf = (queries: RowQueries, environmentId: EnvironmentId, locale: string) => {
+  const m = messagesFor(locale);
+  const entry = accessEntryOf(queries, environmentId, m);
+  return entry === undefined ? null : tunnelOffQuestion([entry], m);
+};
+
+const reconcileCommand = (
+  $: {
+    readonly props: { readonly environmentId: EnvironmentId };
+    readonly model: { readonly discovery: RelayDiscoveryView | null };
+    readonly queries: RowQueries;
+    readonly reads: { readonly i18n: { readonly locale: string } };
+  },
+  change: typeof Change.Type,
+  enabled: boolean,
+) => {
+  const linkState = Option.getOrNull(AsyncResult.value($.queries.linkState));
+  if (linkState === null) return null;
+  const providerKind = relayProviderKind($.model.discovery, $.props.environmentId);
+  const throughTunnel =
+    accessEntryOf($.queries, $.props.environmentId, messagesFor($.reads.i18n.locale))?.connection
+      .throughTunnel === true;
+  return ReconcileCloudLink.make({
+    environmentId: $.props.environmentId,
+    managedTunnel: change === "tunnel" ? enabled : isManagedTunnelActive(linkState, providerKind),
+    publish: change === "publish" ? enabled : (linkState.publishAgentActivity ?? false),
+    ...(change === "webhooks" ? { holdWebhooksWhileOffline: enabled } : {}),
+    ...(change === "tunnel" && !enabled && throughTunnel ? { throughTunnel: true } : {}),
+  }).pipe(
+    Command.map((outcome) =>
+      T3ConnectAccessRowsMessage.CompletedReconcile({ change, enabled, outcome }),
+    ),
+  );
+};
+
 export const T3ConnectAccessRows = Html.component({
   name: "T3ConnectAccessRows",
   props: T3ConnectAccessRowsProps,
   model: T3ConnectAccessRowsModel,
   message: T3ConnectAccessRowsMessage,
-  reads: { i18n: I18n },
+  reads: { i18n: I18n, cloud: CloudConfigured },
   queries: {
+    accessMembers: { query: GetAccessAcrossEnvironments, args: () => ({ connected: [] }) },
+    accessSettings: {
+      query: GetAccessSettings,
+      args: ({ props }) => ({ connected: [props.environmentId] }),
+    },
     linkState: {
       query: GetCloudLinkState,
       args: ({ props }) => ({ environmentId: props.environmentId }),
@@ -216,6 +291,7 @@ export const T3ConnectAccessRows = Html.component({
       busy: false,
       operationError: null,
       tunnelLimit: null,
+      confirmTunnelOff: null,
     }),
     subscriptions: () => [
       cloudAuthSubscription("t3-connect-auth", (auth) =>
@@ -231,24 +307,41 @@ export const T3ConnectAccessRows = Html.component({
       PressedSignIn: ($) => $.run(OpenCloudSignIn.make({})),
       ToggledCloudLink: ($, { change, enabled }) => {
         if ($.model.busy) return $.model;
-        const linkState = Option.getOrNull(AsyncResult.value($.queries.linkState));
-        if (linkState === null) return $.model;
-        const providerKind = relayProviderKind($.model.discovery, $.props.environmentId);
-        const managedTunnel = isManagedTunnelActive(linkState, providerKind);
-        const publish = linkState.publishAgentActivity ?? false;
-        return $.evolve({ busy: true, operationError: null, tunnelLimit: null }).run(
-          ReconcileCloudLink.make({
-            environmentId: $.props.environmentId,
-            managedTunnel: change === "tunnel" ? enabled : managedTunnel,
-            publish: change === "publish" ? enabled : publish,
-            ...(change === "webhooks" ? { holdWebhooksWhileOffline: enabled } : {}),
-          }).pipe(
-            Command.map((outcome) =>
-              T3ConnectAccessRowsMessage.CompletedReconcile({ change, enabled, outcome }),
+        const question =
+          change === "tunnel" && !enabled
+            ? tunnelOffQuestionOf($.queries, $.props.environmentId, $.reads.i18n.locale)
+            : null;
+        if (question !== null) {
+          return $.evolve({
+            confirmTunnelOff: ConfirmDialog.opened(
+              {
+                title: question.title,
+                description: question.message,
+                confirmLabel: question.confirm,
+                destructive: true,
+              },
+              {},
             ),
-          ),
-        );
+          });
+        }
+        const command = reconcileCommand($, change, enabled);
+        return command === null
+          ? $.model
+          : $.evolve({ busy: true, operationError: null, tunnelLimit: null }).run(command);
       },
+      ConfirmedTunnelOff: ($) => {
+        const confirm = $.model.confirmTunnelOff;
+        const command = reconcileCommand($, "tunnel", false);
+        if (confirm === null || !confirm.open || $.model.busy || command === null) return $.model;
+        return $.evolve({
+          busy: true,
+          operationError: null,
+          tunnelLimit: null,
+          confirmTunnelOff: ConfirmDialog.closed(confirm),
+        }).run(command);
+      },
+      CancelledTunnelOff: ($) =>
+        $.evolve({ confirmTunnelOff: (confirm) => ConfirmDialog.closed(confirm) }),
       CompletedReconcile: ($, { change, enabled, outcome }) => {
         const m = messagesFor($.reads.i18n.locale);
         const next = $.evolve({
@@ -302,7 +395,7 @@ export const T3ConnectAccessRows = Html.component({
       const rows = (...children: Array<View.Input<Msg>>) =>
         h.div.class("contents *:rounded-none! *:border-t *:border-border/50").children(...children);
       const access = Option.getOrNull(AsyncResult.value(h.queries.access));
-      if (!hasCloudPublicConfig() || access === null || model.auth?.status === "disabled") {
+      if (!h.reads.cloud || access === null || model.auth?.status === "disabled") {
         return rows();
       }
       if (!access.canReadRelay) {
@@ -363,6 +456,11 @@ export const T3ConnectAccessRows = Html.component({
         linkState === null ||
         AsyncResult.isWaiting(linkResult) ||
         model.busy;
+      const accessEntry = accessEntryOf(h.queries, h.props.environmentId, m);
+      const tunnelOffBlocked =
+        accessEntry?.connection.throughTunnel === true
+          ? (accessSettingTarget("tunnel", accessEntry)?.blocked.off ?? null)
+          : null;
       const configureReason = m(
         msg("This connection needs the relay configuration permission to configure T3 Connect."),
       );
@@ -440,8 +538,17 @@ export const T3ConnectAccessRows = Html.component({
               ? signInButton("sign-in-tunnel")
               : CloudLinkSwitch(h, "tunnel-switch", {
                   checked: managedTunnelActive,
-                  disabled: switchDisabled || tunnelNeedsConfigure,
-                  disabledReason: disabledReason ?? (tunnelNeedsConfigure ? configureReason : null),
+                  disabled:
+                    switchDisabled ||
+                    tunnelNeedsConfigure ||
+                    (managedTunnelActive && tunnelOffBlocked !== null),
+                  disabledReason:
+                    disabledReason ??
+                    (tunnelNeedsConfigure
+                      ? configureReason
+                      : managedTunnelActive && tunnelOffBlocked !== null
+                        ? m(tunnelOffBlocked)
+                        : null),
                   label: m(msg("Enable T3 Connect")),
                   managed: managedTunnelActive ? undefined : connectDenial,
                   onCheckedChange: (enabled) =>
@@ -539,6 +646,13 @@ export const T3ConnectAccessRows = Html.component({
               }),
             })
           : null,
+        ConfirmDialog.Root(h, {
+          key: "t3-connect-tunnel-off",
+          m,
+          state: model.confirmTunnelOff,
+          onConfirm: T3ConnectAccessRowsMessage.ConfirmedTunnelOff(),
+          onCancel: T3ConnectAccessRowsMessage.CancelledTunnelOff(),
+        }),
       );
     },
   })
@@ -546,6 +660,8 @@ export const T3ConnectAccessRows = Html.component({
     Component.provide([
       GetCloudLinkState.layer,
       GetCloudLinkAccess.layer,
+      GetAccessAcrossEnvironments.layer,
+      GetAccessSettings.layer,
       ReconcileCloudLink.layer,
       OpenCloudSignIn.layer,
       SaveServerSettings.layer,
