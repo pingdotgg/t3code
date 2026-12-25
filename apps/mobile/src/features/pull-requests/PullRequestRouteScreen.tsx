@@ -65,7 +65,6 @@ import {
   pullRequestArtifactPage,
   type PullRequestArtifactPage,
   type PullRequestArtifactSelection,
-  withNewerPullRequestStatus,
 } from "@t3tools/client-runtime/state/pull-requests";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -611,15 +610,8 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const pullRefresh = usePullToRefresh(detailAtom);
   const { refresh: refreshDetail } = result;
   useFocusEffect(refreshDetail);
+  const pr = usePullRequestLiveChecks(params, result.data);
   const summary = params.initialSummary;
-  const pr = usePullRequestLiveChecks(
-    params,
-    // The summary can come from another server, whose clock does not order this one's reads.
-    withNewerPullRequestStatus(
-      result.data,
-      summary?.projectId === params.projectId ? summary : null,
-    ),
-  );
   const identity = pr ?? summary;
   const [pickedArtifact, setPickedArtifact] = useState<PullRequestArtifactSelection | null>(null);
   const artifacts = useMemo(

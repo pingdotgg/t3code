@@ -1,6 +1,6 @@
 import { resolvePullRequestDetailChecks } from "@t3tools/client-runtime/pull-request-checks";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { withNewerPullRequestStatus } from "@t3tools/client-runtime/state/pull-requests";
+import { comparePullRequestSummaries } from "@t3tools/client-runtime/state/pull-requests";
 import { changeRequestTermKind } from "../pullRequest/changeRequestTerm";
 import { T, useGT, useMessages, Var, select, plural, part as gtPart } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -150,12 +150,15 @@ export function ThreadDetailsPrRow({
   const checksSettledEmpty = useEnvironmentQuerySelector(checksAtom, isSettledWithoutChecks);
   const checksQuery = useEnvironmentQueryRefresh(checksAtom);
   const checksAreNewer = useEnvironmentQueryIsNewer(checksAtom, detailAtom);
+  const readDetail = resolvePullRequestDetailChecks(detailData, checksData, checksAreNewer);
   const shared = useSharedPullRequestSummary(environmentId, reference);
-  const detail = resolvePullRequestDetailChecks(
-    withNewerPullRequestStatus(detailData, shared),
-    checksData,
-    checksAreNewer,
-  );
+  // A detail restored from storage can predate the thread's saved link while its re-read runs.
+  const detail =
+    readDetail?.state === "open" &&
+    shared?.state === "open" &&
+    comparePullRequestSummaries(readDetail, shared) > 0
+      ? { ...readDetail, isDraft: shared.isDraft ?? readDetail.isDraft }
+      : readDetail;
   const terminology = sourceControlClients.get(
     detail?.provider ?? project?.repositoryIdentity?.provider,
   ).changeRequest;

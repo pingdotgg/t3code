@@ -411,8 +411,7 @@ export function knownPullRequestSummary(
     | { readonly summary: PullRequestSummary; readonly updatedAt: number; readonly readAt: number }
     | undefined;
   // Checks and reviews change without moving `updatedAt`, so equal versions prefer the later read.
-  const consider = (summary: PullRequestSummary) => {
-    const readAt = summary.observedAt ?? Number.NEGATIVE_INFINITY;
+  const consider = (summary: PullRequestSummary, readAt = Number.NEGATIVE_INFINITY) => {
     const updatedAt = Date.parse(summary.updatedAt);
     if (
       newest === undefined ||
@@ -424,7 +423,7 @@ export function knownPullRequestSummary(
   };
   for (const summary of summaries) {
     if (threadPullRequestKeyOf(legacyThreadPullRequestKey(summary)) === key) {
-      consider(summary);
+      consider(summary, summary.observedAt);
     }
   }
   for (const thread of threads) {
@@ -432,19 +431,21 @@ export function knownPullRequestSummary(
       if (link.source === "stack-dismissed") continue;
       const snapshot = link.snapshot;
       if (snapshot?.updatedAt == null || threadPullRequestKeyOf(link) !== key) continue;
-      consider({
-        ...snapshot,
-        updatedAt: snapshot.updatedAt,
-        observedAt: Date.parse(snapshot.syncedAt),
-        provider: (
-          sourceControlClients.findByChangeRequestUrl(link.url) ??
-          sourceControlClients.get(undefined)
-        ).kind,
-        projectId: thread.projectId,
-        repository: link.repository,
-        number: link.number,
-        url: link.url,
-      });
+      consider(
+        {
+          ...snapshot,
+          updatedAt: snapshot.updatedAt,
+          provider: (
+            sourceControlClients.findByChangeRequestUrl(link.url) ??
+            sourceControlClients.get(undefined)
+          ).kind,
+          projectId: thread.projectId,
+          repository: link.repository,
+          number: link.number,
+          url: link.url,
+        },
+        Date.parse(snapshot.syncedAt),
+      );
     }
   }
   return newest?.summary;
