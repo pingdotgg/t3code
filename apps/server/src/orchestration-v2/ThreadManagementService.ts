@@ -849,7 +849,6 @@ const make = Effect.gen(function* () {
     );
   const getThreadTranscript = Effect.fn("orchestrationV2.threadManagement.getThreadTranscript")(
     function* (threadId: ThreadId) {
-      yield* ensureProjectionTranscript(threadId);
       const byteFloor = yield* orchestrator.getTranscriptByteFloor(
         threadId,
         PROVIDER_SEND_TURN_MAX_FILE_BYTES,
@@ -882,6 +881,8 @@ const make = Effect.gen(function* () {
       return transcript;
     },
     wholeThreadReadPermits.withPermits(1),
+    // Importing an old transcript is slow and must not hold a permit.
+    (read, threadId) => Effect.andThen(ensureProjectionTranscript(threadId), read),
   );
   const getThreadSnapshotWindow: ThreadManagementServiceShape["getThreadSnapshotWindow"] = (
     threadId,
