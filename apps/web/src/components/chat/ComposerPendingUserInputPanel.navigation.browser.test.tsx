@@ -269,6 +269,16 @@ function PanelProbe(props: ProbeProps) {
   return (
     <>
       <button type="button">Elsewhere</button>
+      <input
+        aria-label="Answer"
+        value={state.activePendingProgress?.customAnswer ?? ""}
+        onChange={(event) =>
+          state.onChangeActivePendingUserInputCustomAnswer(
+            `question-${state.activePendingQuestionIndex}`,
+            event.target.value,
+          )
+        }
+      />
       <ComposerPendingUserInputPanel
         pendingUserInputs={state.pendingUserInputs}
         cwd={undefined}
@@ -308,6 +318,27 @@ it("keeps keyboard focus on the options when an answer moves to the next questio
   await act(() => vi.advanceTimersByTime(200));
   await expect.element(screen.getByText("Choose for question 3")).toBeVisible();
   await expect.element(elsewhere).toHaveFocus();
+});
+
+it("stays on the question when an own answer is typed right after picking an option", async () => {
+  await using screen = await render(
+    <PanelProbe
+      environmentId={EnvironmentId.make("typed-after-pick-environment")}
+      projection={questionProjection(threadRef.threadId)}
+    />,
+  );
+  const option = screen.getByRole("button", { name: /Incremental/ }).element() as HTMLElement;
+  const answer = screen.getByRole("textbox", { name: "Answer" }).element() as HTMLElement;
+  using _timers = fakeTimers();
+  // A slow userEvent call moves the fake clock by itself, which would fire the timer under test.
+  await act(() => option.click());
+  await act(() => {
+    answer.focus();
+    document.execCommand("insertText", false, "s");
+  });
+  await act(() => vi.advanceTimersByTime(200));
+  await expect.element(screen.getByText("Choose for question 1")).toBeVisible();
+  await expect.element(screen.getByRole("textbox", { name: "Answer" })).toHaveValue("s");
 });
 
 it("isolates drafts by environment, thread and request and discards only resolved requests", async () => {
