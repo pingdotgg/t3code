@@ -28,6 +28,7 @@ import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
@@ -340,13 +341,28 @@ function ProjectDetail({
     group.memberProjects.every((member) => member.isScratch) &&
     group.memberProjects.some((member) => member.title !== SCRATCH_PROJECT_TITLE);
 
-  const removeMembers = async (members: ReadonlyArray<SidebarProjectGroupMember>) => {
-    if (await removeProjectMembers(members, group, allMembers)) {
-      void navigate({
-        to: "/settings/projects",
-        search: ({ machine }) => ({ project: undefined, machine, checkout: undefined }),
-        replace: true,
-      });
+  const [removingTarget, setRemovingTarget] = useState<string | null>(null);
+  const removingRef = useRef(false);
+  const isRemoving = removingTarget !== null;
+
+  const removeMembers = async (
+    members: ReadonlyArray<SidebarProjectGroupMember>,
+    target: string,
+  ) => {
+    if (removingRef.current) return;
+    removingRef.current = true;
+    setRemovingTarget(target);
+    try {
+      if (await removeProjectMembers(members, group, allMembers)) {
+        void navigate({
+          to: "/settings/projects",
+          search: ({ machine }) => ({ project: undefined, machine, checkout: undefined }),
+          replace: true,
+        });
+      }
+    } finally {
+      removingRef.current = false;
+      setRemovingTarget(null);
     }
   };
 
@@ -367,10 +383,14 @@ function ProjectDetail({
         <Button
           size="sm"
           variant="outline"
-          disabled={!editableIds.has(member.environmentId)}
-          onClick={() => void removeMembers([member])}
+          disabled={isRemoving || !editableIds.has(member.environmentId)}
+          aria-busy={removingTarget === `checkout:${member.physicalProjectKey}`}
+          onClick={() => void removeMembers([member], `checkout:${member.physicalProjectKey}`)}
           aria-label={gt`Remove checkout ${{ path: member.workspaceRoot }}`}
         >
+          {removingTarget === `checkout:${member.physicalProjectKey}` ? (
+            <Spinner aria-hidden />
+          ) : null}
           {gt({ context: "verb, removes a checkout" })`Remove`}
         </Button>
       ) : null}
@@ -645,10 +665,11 @@ function ProjectDetail({
               <Button
                 size="sm"
                 variant="destructive-outline"
-                disabled={!canEditGroup}
-                onClick={() => void removeMembers(group.memberProjects)}
+                disabled={isRemoving || !canEditGroup}
+                aria-busy={removingTarget === "group"}
+                onClick={() => void removeMembers(group.memberProjects, "group")}
               >
-                <Trash2Icon />
+                {removingTarget === "group" ? <Spinner aria-hidden /> : <Trash2Icon aria-hidden />}
                 {hasOtherMembers
                   ? gt`Remove checkout`
                   : group.memberProjects.length > 1

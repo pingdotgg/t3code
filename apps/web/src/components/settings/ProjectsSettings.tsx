@@ -3,13 +3,19 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Link } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { FolderOpenIcon, FolderPlusIcon, LayersIcon, Trash2Icon } from "lucide-react";
+import { useRef, useState } from "react";
 
 import { openCommandPalette } from "../../commandPaletteBus";
 import { useRemoveProjectMembers } from "../../hooks/useRemoveProjectMembers";
+import type {
+  SidebarProjectGroupMember,
+  SidebarProjectSnapshot,
+} from "../../sidebarProjectGrouping";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { PageEmptyState } from "../PageEmptyState";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Spinner } from "../ui/spinner";
 import { ProjectActionsSettings } from "./ProjectActionsSettings";
 import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
 import { scopeProjectSettingsGroup } from "./ProjectSettingsPanel.logic";
@@ -101,6 +107,37 @@ function ProjectList() {
     groups.flatMap((group) => group.memberProjects),
     AuthOrchestrationOperateScope,
   );
+  const [removingProjectKeys, setRemovingProjectKeys] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const removingProjectKeysRef = useRef(new Set<string>());
+
+  const removeProject = async (
+    projectKey: string,
+    members: ReadonlyArray<SidebarProjectGroupMember>,
+    scopedGroup: SidebarProjectSnapshot,
+    allMembers: ReadonlyArray<SidebarProjectGroupMember>,
+  ) => {
+    if (removingProjectKeysRef.current.has(projectKey)) return;
+    removingProjectKeysRef.current.add(projectKey);
+    setRemovingProjectKeys((current) => {
+      const next = new Set(current);
+      next.add(projectKey);
+      return next;
+    });
+    try {
+      await removeProjectMembers(members, scopedGroup, allMembers);
+    } finally {
+      removingProjectKeysRef.current.delete(projectKey);
+      setRemovingProjectKeys((current) => {
+        if (!current.has(projectKey)) return current;
+        const next = new Set(current);
+        next.delete(projectKey);
+        return next;
+      });
+    }
+  };
+
   return (
     <SettingsScopeNotice
       inline
@@ -111,15 +148,18 @@ function ProjectList() {
         );
         if (!members.every((member) => editableIds.has(member.environmentId))) return null;
         const scopedGroup = scopeProjectSettingsGroup(group, members);
+        const isRemoving = removingProjectKeys.has(group.projectKey);
         return (
           <SharedTooltipTrigger
             render={
               <Button
                 size="icon-xs"
                 variant="ghost-destructive"
+                disabled={isRemoving}
+                aria-busy={isRemoving}
                 aria-label={gt`Remove ${{ name: scopedGroup.displayName }}`}
                 onClick={() =>
-                  void removeProjectMembers(members, scopedGroup, group.memberProjects)
+                  void removeProject(group.projectKey, members, scopedGroup, group.memberProjects)
                 }
               />
             }
@@ -129,7 +169,7 @@ function ProjectList() {
                 : gt`Remove project`
             }
           >
-            <Trash2Icon />
+            {isRemoving ? <Spinner aria-hidden /> : <Trash2Icon aria-hidden />}
           </SharedTooltipTrigger>
         );
       }}
