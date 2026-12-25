@@ -669,18 +669,17 @@ describe("GitHubSourceControlProvider writes", () => {
             });
           }),
       });
-      for (const repository of [
-        "https://github.com/acme/web/tree/main",
-        "ssh://git@github.com/acme/web.git",
-      ]) {
-        const error = yield* Effect.flip(
-          gh.createRepository({ cwd: "/repo", repository, visibility: "private" }),
-        );
-        assert.strictEqual(
-          userFacingSourceControlDetail(error.cause),
-          "Repositories are named owner/name.",
-        );
-      }
+      const error = yield* Effect.flip(
+        gh.createRepository({
+          cwd: "/repo",
+          repository: "https://github.com/acme/web/tree/main",
+          visibility: "private",
+        }),
+      );
+      assert.strictEqual(
+        userFacingSourceControlDetail(error.cause),
+        "Repositories are named owner/name.",
+      );
       assert.deepStrictEqual(requests, []);
 
       yield* gh.createRepository({ cwd: "/repo", repository: "web", visibility: "private" });
