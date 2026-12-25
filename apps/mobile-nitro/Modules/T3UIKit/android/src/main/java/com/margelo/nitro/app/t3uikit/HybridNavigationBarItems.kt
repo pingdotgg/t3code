@@ -105,6 +105,9 @@ private constructor(
       dirty = true
     }
 
+  // Android's bar doesn't shorten the title, so the menu needs no header.
+  override var titleMenuTitle: String? = null
+
   // Android places Compose in the floating FAB or Material NavigationRail, never in the top header.
   override var railCompose: Boolean = false
   override var materialBackground: Boolean = false

@@ -42,6 +42,10 @@ final class HybridNavigationBarItems: HybridNavigationBarItemsSpec {
     didSet { view.titleMenu = titleMenu }
   }
 
+  var titleMenuTitle: String? {
+    didSet { view.titleMenuTitle = titleMenuTitle }
+  }
+
   var leadingSubtitle: String? {
     didSet { view.leadingSubtitle = leadingSubtitle }
   }
@@ -133,6 +137,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
   var leadingTitle: String? { didSet { if leadingTitle != oldValue { dirty = true } } }
   var leadingTitleBrand = false { didSet { if leadingTitleBrand != oldValue { dirty = true } } }
   var titleMenu: [NavigationFilter] = [] { didSet { dirty = true } }
+  var titleMenuTitle: String? { didSet { if titleMenuTitle != oldValue { dirty = true } } }
   var leadingSubtitle: String? { didSet { if leadingSubtitle != oldValue { dirty = true } } }
   var railCompose = false { didSet { if railCompose != oldValue { dirty = true } } }
   var materialBackground = false { didSet { if materialBackground != oldValue { dirty = true } } }
@@ -888,11 +893,13 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
       appliedTitleView = nil
     }
     let choices = titleMenu
+    let menuTitle = titleMenuTitle ?? ""
     item.titleMenuProvider =
       choices.isEmpty
       ? nil
       : { [weak self] _ in
         UIMenu(
+          title: menuTitle,
           children: choices.map { choice in
             UIAction(title: choice.title, state: choice.on ? .on : .off) { _ in
               self?.onTitleMenuSelected?.callAndForget(choice.id)

@@ -1372,7 +1372,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           title={{
             text: header.title,
             subtitle: header.subtitle,
-            ...(titleMenu ? { menu: titleMenu } : {}),
+            ...(titleMenu
+              ? {
+                  menu: {
+                    ...titleMenu,
+                    // A shortened title is readable in full as the menu's header.
+                    ...(header.title === title ? {} : { title }),
+                  },
+                }
+              : {}),
           }}
           {...(inspectorPreview !== undefined
             ? { menu: { title: m(msg("More actions")), items: activityMenuItems } }
