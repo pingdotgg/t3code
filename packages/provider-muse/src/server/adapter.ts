@@ -1991,6 +1991,8 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                 ...existing,
                 providerSessionId: input.providerSessionId,
                 nativeThreadRef: nativeRef(result.session.sessionId),
+                // Work ends with its host, and this one is new.
+                pendingBackgroundTasks: [],
                 status: "idle",
                 updatedAt: createdAt,
               }
@@ -2148,7 +2150,11 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           compact,
         };
         yield* Effect.gen(function* () {
-          thread = turnInput.providerThread;
+          // The caller's roster can list work whose end is still queued behind the last run's events.
+          thread = {
+            ...turnInput.providerThread,
+            pendingBackgroundTasks: thread?.pendingBackgroundTasks,
+          };
           active = turn;
           yield* emit({
             type: "provider_turn.updated",
@@ -2284,6 +2290,9 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           providerPayload: items,
         };
       });
+      const hasPendingBackgroundWork = Effect.sync(
+        () => observedChildren.size > 0 || wake !== undefined,
+      );
       const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
         instanceId: options.instanceId,
         driver: MUSE_PROVIDER,
@@ -2292,9 +2301,9 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         events: Stream.fromQueue(events),
         backgroundTasksEndWithProcess: true,
         // A running workflow or a held Muse turn keeps the host: idle release must wait.
-        hasPendingBackgroundWork: Effect.sync(
-          () => observedChildren.size > 0 || wake !== undefined,
-        ),
+        hasPendingBackgroundWork,
+        // Muse's Stop ends the turn, not a workflow an earlier turn left running.
+        hasPendingBackgroundWorkForThread: () => hasPendingBackgroundWork,
         ensureThread: (args) =>
           register(args).pipe(
             commands.withPermits(1),

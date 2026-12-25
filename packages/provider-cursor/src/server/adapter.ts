@@ -3670,7 +3670,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               });
               const now = yield* DateTime.now;
               return {
-                ...threadInput.providerThread,
+                ...withBackgroundShells(threadInput.providerThread),
                 nativeMetadata: {
                   ...threadInput.providerThread.nativeMetadata,
                   cursorStoreCwd: opened.storeCwd,
