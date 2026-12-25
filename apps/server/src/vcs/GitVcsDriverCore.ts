@@ -72,6 +72,7 @@ import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { CHECKPOINT_REFS_PREFIX } from "./VcsDriver.ts";
 import {
   gitConfigEnv,
+  gitConfigLoadRetryDelayMs,
   serverGitConfigEnv,
   unsetInheritedRepositoryEnv,
   WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
@@ -1902,7 +1903,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const maxOutputBytes = input.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
       const appendTruncationMarker = input.appendTruncationMarker ?? false;
 
-      const runGitCommand = Effect.fn("runGitCommand")(function* () {
+      const runGitCommand = Effect.fn("runGitCommand")(function* (attempt: number) {
         // With allowNonZeroExit the caller classifies the failure, so it watches the hook itself.
         const prePush =
           input.pushes && !input.allowNonZeroExit ? watchPrePushHook(input.progress) : null;
@@ -2061,6 +2062,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ).pipe(Effect.map(([stdout, stderr, exitCode]) => [stdout, stderr, exitCode] as const));
         yield* trace2Monitor.flush;
 
+        const retryDelayMs = gitConfigLoadRetryDelayMs(
+          attempt,
+          commandInput.args,
+          exitCode,
+          stdout.text,
+          stderr.text,
+        );
+        if (retryDelayMs !== null) return retryDelayMs;
         if (!input.allowNonZeroExit && exitCode !== 0) {
           const detail = prePush?.failedDetail() ?? null;
           const reason = detail === null ? classifyGitFailure(stderr.text) : "push_hook_failed";
@@ -2083,7 +2092,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         } satisfies GitVcsDriver.ExecuteGitResult;
       });
 
-      const execution = runGitCommand().pipe(Effect.scoped);
+      const execution = Effect.gen(function* () {
+        for (let attempt = 0; ; attempt += 1) {
+          const result = yield* runGitCommand(attempt).pipe(Effect.scoped);
+          if (typeof result !== "number") return result;
+          yield* Effect.sleep(result);
+        }
+      });
       if (timeoutMs === null) {
         return yield* execution;
       }

@@ -127,11 +127,11 @@ const makeSuccessfulHandle = (stdout: string) =>
     getOutputFd: () => Stream.empty,
   });
 
-const makeFailedHandle = (stderr: string) =>
+const makeFailedHandle = (stderr: string, code = 1) =>
   ChildProcessSpawner.makeHandle({
     ...makeNonRepositoryHandle(),
-    exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)),
-    exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(1) }),
+    exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(code)),
+    exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(code) }),
     stderr: Stream.encodeText(Stream.make(stderr)),
   });
 
@@ -10122,6 +10122,83 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
         assert.equal(yield* Ref.get(failures), 1);
         assert.equal(yield* git(cwd, ["config", "t3.test"]), "written");
+      }),
+    );
+
+    it.effect("retries Git commands that fail while another process replaces .git/config", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["config", "t3.test", "read"]);
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const warning = "warning: unable to access '/repo/.git/config': Permission denied\n";
+        const fatal = "fatal: unknown error occurred while reading the configuration files\n";
+        const failures = new Map<string, number>();
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (!ChildProcess.isStandardCommand(command)) return delegate.spawn(command);
+          const key = command.args.map(String).join(" ");
+          if (key !== "config --get t3.test" && key !== "rev-parse --show-prefix") {
+            return delegate.spawn(command);
+          }
+          const seen = failures.get(key) ?? 0;
+          failures.set(key, seen + 1);
+          return seen === 0
+            ? Effect.succeed(
+                // git config can also skip the file, which looks like a key that is not set.
+                command.args[0] === "config"
+                  ? makeFailedHandle(warning, 1)
+                  : makeFailedHandle(warning + fatal, 128),
+              )
+            : delegate.spawn(command);
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provide(layerServerConfig),
+        );
+
+        const [configValue, prefix] = yield* Effect.all([
+          driver.readConfigValue(cwd, "t3.test"),
+          driver.execute({
+            operation: "test.showPrefix",
+            cwd,
+            args: ["rev-parse", "--show-prefix"],
+          }),
+        ]).pipe(TestClock.withLive);
+
+        assert.equal(configValue, "read");
+        assert.equal(prefix.exitCode, 0);
+        assert.deepEqual([...failures.values()], [2, 2]);
+      }),
+    );
+
+    it.effect("runs a failing hook once even when it prints Git's config-load failure", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const hookLog = path.join(cwd, "hook.log");
+        for (const hook of ["pre-commit", "post-checkout"]) {
+          yield* writeTextFile(
+            cwd,
+            `.git/hooks/${hook}`,
+            `#!/bin/sh\necho ${hook} >> '${hookLog}'\n` +
+              "echo 'fatal: unknown error occurred while reading the configuration files' >&2\n" +
+              "exit 128\n",
+          );
+          yield* fs.chmod(path.join(cwd, ".git/hooks", hook), 0o755);
+        }
+        yield* writeTextFile(cwd, "other.txt", "other\n");
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+
+        yield* driver
+          .commit(cwd, "Add other", "", { stage: { filePaths: ["other.txt"] } })
+          .pipe(Effect.flip, TestClock.withLive);
+        yield* driver
+          .execute({ operation: "test.restore", cwd, args: ["restore", "--", "README.md"] })
+          .pipe(Effect.flip, TestClock.withLive);
+
+        assert.equal(yield* fs.readFileString(hookLog), "pre-commit\npost-checkout\n");
       }),
     );
 
