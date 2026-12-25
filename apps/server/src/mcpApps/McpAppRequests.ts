@@ -50,6 +50,15 @@ const utf8 = new TextEncoder();
 const readOnlyHint = (tool: ProviderAdapter.ProviderAdapterMcpTool) =>
   Predicate.isObject(tool.annotations) && tool.annotations.readOnlyHint === true;
 
+function canApproveRepeats(tool: ProviderAdapter.ProviderAdapterMcpTool) {
+  if (tool.requiresApproval || readOnlyHint(tool)) return false;
+  const { _meta, annotations } = tool;
+  if (Predicate.isObject(annotations) && annotations.destructiveHint === true) return false;
+  const visibility =
+    Predicate.isObject(_meta) && Predicate.isObject(_meta.ui) ? _meta.ui.visibility : undefined;
+  return Array.isArray(visibility) && visibility.length === 1 && visibility[0] === "app";
+}
+
 const toolTitle = (tool: ProviderAdapter.ProviderAdapterMcpTool) =>
   Predicate.isObject(tool.annotations) && typeof tool.annotations.title === "string"
     ? tool.annotations.title
@@ -123,13 +132,17 @@ const make = Effect.gen(function* () {
 
   const toolInfo = Effect.fn("McpAppRequests.toolInfo")(function* (input: McpAppToolInfoInput) {
     const resolved = yield* resolve(input);
-    const tool = yield* findTool(input.threadId, resolved, input.name);
-    const title = tool === undefined ? undefined : toolTitle(tool);
+    const found = yield* findTool(input.threadId, resolved, input.name);
+    if (found === undefined) return { callable: false, readOnly: false };
+    const { requiresApproval, ...tool } = found;
+    const title = toolTitle(tool);
+    const readOnly = !requiresApproval && readOnlyHint(tool);
     return {
-      callable: tool !== undefined && mcpAppToolCallableByApp(tool._meta),
-      readOnly: tool !== undefined && readOnlyHint(tool),
+      callable: mcpAppToolCallableByApp(tool._meta),
+      readOnly,
+      ...(canApproveRepeats(found) ? { canApproveRepeats: true } : {}),
       ...(title === undefined ? {} : { title }),
-      ...(tool === undefined ? {} : { tool }),
+      tool,
     } satisfies McpAppToolInfo;
   });
 
@@ -140,12 +153,20 @@ const make = Effect.gen(function* () {
     if (tool === undefined || !mcpAppToolCallableByApp(tool._meta)) {
       return yield* fail(input.threadId, "tool-not-callable");
     }
+    const reusingApproval = input.repeatApprovalTitle !== undefined;
+    if (
+      reusingApproval &&
+      (!canApproveRepeats(tool) || input.repeatApprovalTitle !== (toolTitle(tool) ?? input.name))
+    ) {
+      return yield* fail(input.threadId, "tool-not-callable");
+    }
     return yield* resolved.mcpApps
       .callTool({
         providerThread: resolved.providerThread,
         server: resolved.app.server,
         tool: input.name,
         arguments: input.arguments,
+        reusingApproval,
       })
       .pipe(Effect.mapError(adapterFailure(input.threadId)));
   });

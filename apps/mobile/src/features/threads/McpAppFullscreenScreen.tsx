@@ -10,6 +10,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { AppBar } from "../../components/ui/AppBar";
+import { useBarOverlap } from "../../components/ui/useBarInset";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useThreadShell, useThreadShells } from "../../state/entities";
@@ -98,6 +99,7 @@ function McpAppFullscreen({
   const gt = useGT();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  const barOverlap = useBarOverlap();
   // Wait for focus before goBack; an exit under another screen must not pop that screen.
   const focused = useIsFocused();
   const exitPending = useRef(false);
@@ -152,11 +154,11 @@ function McpAppFullscreen({
       />
       <View
         className="flex-1"
-        style={{ paddingBottom: insets.bottom }}
+        style={{ marginTop: barOverlap, marginBottom: insets.bottom }}
         onLayout={(event) =>
           setSize({
             width: Math.round(event.nativeEvent.layout.width),
-            height: Math.round(event.nativeEvent.layout.height - insets.bottom),
+            height: Math.round(event.nativeEvent.layout.height),
           })
         }
       >

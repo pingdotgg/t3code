@@ -17,6 +17,7 @@ import {
   type McpAppHost,
   type McpAppHostContext,
 } from "@t3tools/client-runtime/mcp-apps";
+import type { McpAppToolReview } from "@t3tools/client-runtime/state/mcp-apps";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -119,6 +120,9 @@ export function ThreadMcpApp(props: {
   const m = useMessages();
   const gt = useGT();
   const [height, setHeight] = useState(MCP_APP_INLINE_MAX_HEIGHT);
+  const fullscreenHeight = useRef<number | undefined>(undefined);
+  const [review, setReview] = useState<McpAppToolReview | null>(null);
+  const reviewing = useRef(false);
   const [documentIdentity, setDocumentIdentity] = useState(() => ({
     id: uuidv4(),
     relaySecret: uuidv4(),
@@ -304,7 +308,7 @@ export function ThreadMcpApp(props: {
         containerDimensions: isFullscreen
           ? {
               width: current.props.width,
-              height: current.props.height ?? MCP_APP_INLINE_MAX_HEIGHT,
+              height: fullscreenHeight.current ?? current.props.height ?? MCP_APP_INLINE_MAX_HEIGHT,
             }
           : {
               // A framed row's border sits inside its width.
@@ -327,6 +331,7 @@ export function ThreadMcpApp(props: {
           : { toolInfo: { tool: current.toolDefinition } }),
       };
     };
+    const reviews = mcpAppEnvironment.attachToolReviews(() => latest.current.props, setReview);
     const documentHost: McpAppHost = makeMcpAppHost({
       app,
       hostVersion: Constants.expoConfig?.version ?? "0.0.0",
@@ -337,26 +342,24 @@ export function ThreadMcpApp(props: {
       hostContext,
       callTool: async ({ name, arguments: args }) => {
         const { environmentId, input } = scope();
-        const info = await latest.current.toolInfo({ environmentId, input: { ...input, name } });
-        requireCurrentDocument();
-        if (info._tag !== "Success") throw commandFailure(info);
-        if (!info.value.callable)
-          throw new McpAppHostRefusal({ message: "This app cannot call that tool." });
-        if (
-          !info.value.readOnly &&
-          !(await confirm(
-            m(msg`Allow ${{ server: app.server }} to run ${{ tool: info.value.title ?? name }}?`),
+        const lookup = async () => {
+          const info = await latest.current.toolInfo({ environmentId, input: { ...input, name } });
+          requireCurrentDocument();
+          if (info._tag !== "Success") throw commandFailure(info);
+          return info.value;
+        };
+        const call = await reviews.authorize(name, args, lookup, (info) =>
+          confirm(
+            m(msg`Allow ${{ server: app.server }} to run ${{ tool: info.title ?? name }}?`),
             JSON.stringify(args, null, 2),
             m(msg({ context: "verb, confirm button" })`Allow`),
             m,
-          ))
-        ) {
-          throw new McpAppHostRefusal({ message: "Declined by the user." });
-        }
+          ),
+        );
         requireCurrentDocument();
         const result = await latest.current.callTool({
           environmentId,
-          input: { ...input, name, arguments: args },
+          input: { ...input, ...call },
         });
         if (result._tag !== "Success") throw commandFailure(result);
         return result.value;
@@ -543,6 +546,7 @@ export function ThreadMcpApp(props: {
     currentHost.current = { id: documentIdentity.id, host: documentHost };
     return () => {
       if (currentHost.current?.host === documentHost) currentHost.current = null;
+      reviews.dispose();
       // An unmount cannot wait: the request goes out before the view does.
       void documentHost.teardown();
       documentHost.dispose();
@@ -606,9 +610,17 @@ export function ThreadMcpApp(props: {
   }
 
   const framed = app.prefersBorder === true && !fullscreen && !unsupported;
-  return (
+  const content = (
     <View
       style={fullscreen ? { flex: 1 } : { height: framedHeight, marginBottom: ROW_BOTTOM_MARGIN }}
+      onLayout={
+        fullscreen
+          ? (event) => {
+              fullscreenHeight.current = Math.round(event.nativeEvent.layout.height);
+              currentHost.current?.host.updateHostContext();
+            }
+          : undefined
+      }
       className={framed ? "overflow-hidden rounded-lg border border-border" : undefined}
     >
       {unsupported ? (
@@ -695,5 +707,41 @@ export function ThreadMcpApp(props: {
         </View>
       ) : null}
     </View>
+  );
+  const { request, allowed } = review ?? {};
+  return (
+    <>
+      {request ? (
+        <Button
+          label={m(msg`Review ${{ tool: request.title }}`)}
+          onPress={() => {
+            if (reviewing.current) return;
+            reviewing.current = true;
+            const respond = (choice: Parameters<typeof request.respond>[0]) => {
+              reviewing.current = false;
+              request.respond(choice);
+            };
+            Dialog.alert(
+              m(msg`Allow ${{ server: app.server }} to run ${{ tool: request.name }}?`),
+              `${m(msg("If you allow repeats, this card can run this tool again with any arguments until you reload."))}\n\n${JSON.stringify(request.args, null, 2)}`,
+              [
+                { text: m(msg("Cancel")), style: "cancel", onPress: () => respond("deny") },
+                { text: m(msg("Allow repeats")), onPress: () => respond("repeat") },
+                { text: m(msg("Allow once")), onPress: () => respond("once") },
+              ],
+              { cancelable: true, onDismiss: () => respond("deny") },
+            );
+          }}
+        />
+      ) : null}
+      {allowed ? (
+        <Button
+          label={m(msg`Revoke approval for ${{ tool: allowed.title }}`)}
+          tone="text"
+          onPress={allowed.revoke}
+        />
+      ) : null}
+      {content}
+    </>
   );
 }

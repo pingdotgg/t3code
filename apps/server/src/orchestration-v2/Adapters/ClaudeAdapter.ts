@@ -1247,18 +1247,19 @@ function claudeRulesMayCoverMcpTool(input: {
 
 /**
  * Claude reports `annotations` as `readOnly`/`destructive`/`openWorld`; apps expect MCP's `*Hint` names.
- * Card calls skip Claude's permission check, so `readOnlyHint`, which skips T3's prompt, needs readable
- * rules with no ask or deny rule that may cover the tool.
+ * Card calls skip Claude's permission check. Neither read-only hints nor prior approvals may
+ * suppress a prompt when an ask or deny rule could cover the tool.
  */
 function claudeMcpToolForApps(
   tool: NonNullable<ClaudeMcpServerStatus["tools"]>[number],
   rulesMayCover: (tool: string) => boolean,
 ) {
   const annotations = tool.annotations ?? {};
-  const readOnlyHint =
-    annotations.readOnly !== true || !rulesMayCover(tool.name) ? annotations.readOnly : undefined;
+  const requiresApproval = rulesMayCover(tool.name);
+  const readOnlyHint = requiresApproval && annotations.readOnly ? undefined : annotations.readOnly;
   return {
     name: tool.name,
+    requiresApproval,
     ...(tool.description === undefined ? {} : { description: tool.description }),
     // The CLI reports no input schemas; apps require one in `hostContext.toolInfo.tool`.
     inputSchema: { type: "object" },
@@ -19024,7 +19025,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   detail: "Another tool on this MCP server has the same Claude tool name.",
                 });
               }
-              // mcp_call skips Claude's permission check, so its deny rules are applied here.
+              // mcp_call skips Claude's permission check. Rules can change after the card read toolInfo.
               const rules = yield* liveQuery.query.listPermissionRules.pipe(
                 Effect.mapError(
                   (cause) =>
@@ -19035,16 +19036,23 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     }),
                 ),
               );
-              const denied = claudeRulesMayCoverMcpTool({
-                rules,
-                behaviors: ["deny"],
-                statuses,
-                server: call.server,
-              });
-              if (denied(call.tool)) {
+              const ruleMayCover = (behavior: "ask" | "deny") =>
+                claudeRulesMayCoverMcpTool({
+                  rules,
+                  behaviors: [behavior],
+                  statuses,
+                  server: call.server,
+                })(call.tool);
+              if (ruleMayCover("deny")) {
                 return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                   driver: CLAUDE_PROVIDER,
                   detail: `A Claude deny rule may cover ${tool}, so it was not called.`,
+                });
+              }
+              if (call.reusingApproval && ruleMayCover("ask")) {
+                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver: CLAUDE_PROVIDER,
+                  detail: `A Claude ask rule may cover ${tool}, so it needs a fresh approval.`,
                 });
               }
               return claudeMcpCallToolResult(

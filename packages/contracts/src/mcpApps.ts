@@ -12,6 +12,8 @@ export const McpAppCallToolInput = Schema.Struct({
   ...McpAppTarget,
   name: TrimmedNonEmptyString,
   arguments: Schema.Record(Schema.String, Schema.Unknown),
+  // Only a call relying on an earlier decision must still match that approval at dispatch.
+  repeatApprovalTitle: Schema.optional(Schema.String),
 });
 export type McpAppCallToolInput = typeof McpAppCallToolInput.Type;
 
@@ -32,6 +34,7 @@ export type McpAppToolInfoInput = typeof McpAppToolInfoInput.Type;
 export const McpAppToolInfo = Schema.Struct({
   callable: Schema.Boolean,
   readOnly: Schema.Boolean,
+  canApproveRepeats: Schema.optional(Schema.Boolean),
   title: Schema.optional(Schema.String),
   tool: Schema.optional(Schema.Unknown),
 });

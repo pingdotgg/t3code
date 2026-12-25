@@ -5533,17 +5533,19 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
   );
 
   it.effect.each([
-    { case: "no permission rules", rules: [], called: true, readOnly: true },
+    { case: "no permission rules", rules: [], called: true, repeated: true, readOnly: true },
     {
       case: "a tool glob ask rule",
       rules: [{ behavior: "ask", rule: "mcp__probe_server__refresh_*" }],
       called: true,
+      repeated: false,
       readOnly: false,
     },
     {
       case: "a server wildcard deny rule",
       rules: [{ behavior: "deny", rule: "mcp__probe_server__*" }],
       called: false,
+      repeated: false,
       readOnly: false,
     },
     {
@@ -5556,6 +5558,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
         { behavior: "deny", rule: "mcp__grafana__*" },
       ],
       called: true,
+      repeated: true,
       readOnly: true,
     },
     {
@@ -5563,12 +5566,14 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
       case: "a deny rule for the server's URL host, which another server is named after",
       rules: [{ behavior: "deny", rule: "mcp__probe_example_com" }],
       called: false,
+      repeated: false,
       readOnly: false,
     },
     {
       case: "a deny wildcard that starts before the server name",
       rules: [{ behavior: "deny", rule: "*__probe_*" }],
       called: false,
+      repeated: false,
       readOnly: false,
     },
     {
@@ -5576,6 +5581,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
       server: "@probe/server",
       rules: [{ behavior: "deny", rule: "mcp___probe_server" }],
       called: false,
+      repeated: false,
       readOnly: false,
     },
     {
@@ -5583,6 +5589,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
       server: "plugin:probe:Server",
       rules: [{ behavior: "deny", rule: "mcp__plugin_*_server__refresh_weather" }],
       called: false,
+      repeated: false,
       readOnly: false,
     },
     {
@@ -5592,12 +5599,14 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
         { behavior: "ask", rule: "mcp__probe_server", notInEffect: true },
       ],
       called: true,
+      repeated: true,
       readOnly: true,
     },
     {
       case: "unreadable permission rules (fail closed)",
       rules: "unreadable",
       called: false,
+      repeated: false,
       readOnly: false,
     },
   ] as const)("applies Claude's permission rules to MCP app calls with $case", (row) =>
@@ -5622,17 +5631,18 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
       const mcpApps = h.runtime.mcpApps!;
       const target = { providerThread: h.providerThread, server };
       const [listed] = yield* mcpApps.listTools(target);
+      assert.equal(listed?.requiresApproval, !row.readOnly);
       assert.deepEqual(
         listed?.annotations,
         row.readOnly ? { readOnlyHint: true, destructiveHint: false } : { destructiveHint: false },
       );
-      const exit = yield* Effect.exit(
-        mcpApps.callTool({ ...target, tool: "refresh_weather", arguments: {} }),
-      );
-      assert.equal(Exit.isSuccess(exit), row.called);
+      const call = { ...target, tool: "refresh_weather", arguments: {} };
+      assert.equal(yield* Effect.isSuccess(mcpApps.callTool(call)), row.called);
+      const repeat = mcpApps.callTool({ ...call, reusingApproval: true });
+      assert.equal(yield* Effect.isSuccess(repeat), row.repeated);
       assert.equal(
-        mcpRequests.some((r) => typeof r === "object" && r !== null && "arguments" in r),
-        row.called,
+        mcpRequests.filter((r) => typeof r === "object" && r !== null && "arguments" in r).length,
+        Number(row.called) + Number(row.repeated),
       );
     }).pipe(Effect.provide(layerAdapterTest)),
   );
