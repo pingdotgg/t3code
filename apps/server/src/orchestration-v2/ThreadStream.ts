@@ -28,7 +28,11 @@ import {
   projectThreadProjectionForWire,
 } from "./WireProjection.ts";
 
+/** Events a resume may send, after coalescing. */
 export const THREAD_RESUME_MAX_REPLAY_EVENTS = 128;
+
+/** Events a resume may read. Streaming stores many updates that coalesce into a few. */
+export const THREAD_RESUME_MAX_RAW_EVENTS = 1_024;
 
 export const THREAD_RESUME_MAX_REPLAY_ENCODED_BYTES = 1_048_576;
 
