@@ -70,6 +70,7 @@ function codexContinuesOnCredits(snapshot: CodexRateLimitSnapshot): boolean {
     // A model-specific snapshot says nothing about the main allowance.
     (!snapshot.limitId || snapshot.limitId === "codex") &&
     credits != null &&
+    // Codex can report usable credits while hiding their balance.
     (credits.unlimited || (credits.hasCredits && !(Number(credits.balance ?? NaN) <= 0))) &&
     snapshot.spendControlReached === false &&
     !snapshot.rateLimitReachedType?.startsWith("workspace_") &&
