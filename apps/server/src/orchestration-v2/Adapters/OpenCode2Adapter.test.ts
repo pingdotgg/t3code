@@ -68,7 +68,8 @@ const threadId = ThreadId.make("thread:opencode2-adapter");
 const providerSessionId = ProviderSessionId.make("provider-session:opencode2-adapter");
 const STEER_MSG_ID = MessageId.make(`message:${threadId}:steer:1`);
 const STEER_ID = `msg_t3_steer_${SESSION}:${STEER_MSG_ID}`;
-const turnNativeId = (n: number) => `msg_t3_turn_${SESSION}:attempt:${threadId}:${n}`;
+const turnNativeId = (n: number, sentAt: DateTime.Utc) =>
+  `msg_t3_turn_${SESSION}:attempt:${threadId}:${n}:${DateTime.toEpochMillis(sentAt)}`;
 const bigPickle: ModelSelection = { instanceId, model: "opencode/big-pickle" };
 const defaultModel = { id: "big-pickle", providerID: "opencode", variant: "default" };
 const testLayer = AdapterHarness.testLayer();
@@ -1779,6 +1780,27 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       gate.release("late-end");
       assert.equal((yield* t1.awaitTerminal()).status, "interrupted");
       assert.equal((yield* thread.turn("hi")).terminal.failure?.message, "second turn failed");
+    }),
+  );
+
+  it.effect("sends a prompt under a new ID when a restored database repeats its attempt", () =>
+    Effect.gen(function* () {
+      const prompts: Array<{ readonly id?: unknown }> = [];
+      const run = [...promptSeq("<any>", "<any>"), execStart(), execOk()];
+      const { harness, thread } = yield* openResumed([...run, ...run], {
+        onPrompt: (input) => prompts.push(input as { readonly id?: unknown }),
+      });
+      const attemptId = RunAttemptId.make(`attempt:${threadId}:1`);
+      for (const text of ["Reply with TWO", "Reply with THREE"]) {
+        const turn = yield* thread.startTurn(text, { attemptId });
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        // Rollback and fork cut at the stored ID, so it must be the one OpenCode was sent.
+        const stored = harness.eventsOf("provider_turn.updated").at(-1)?.providerTurn.nativeTurnRef;
+        assert.equal(stored?.nativeId, prompts.at(-1)?.id);
+        yield* TestClock.adjust("1 second");
+      }
+      assert.lengthOf(prompts, 2);
+      assert.notEqual(prompts[0]?.id, prompts[1]?.id);
     }),
   );
 
@@ -4279,8 +4301,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ...promptSeq(),
             execStart(),
             execOk(),
-            ...messageGet(turnNativeId(2)),
-            ...revertSeq(turnNativeId(2), turnNativeId(1)),
+            ...messageGet(turnNativeId(2, now)),
+            ...revertSeq(turnNativeId(2, now), turnNativeId(1, now)),
             ...messageGet("msg_lost", "missing"),
             ...messageGet("msg_next"),
             ...revertSeq("msg_next", "msg_kept"),
@@ -4327,7 +4349,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         yield* thread.turn("hi");
         const [first, second] = harness.providerTurns();
         const snap = yield* thread.rollback(turnTarget("cp:first", first!), [first!, second!]);
-        assert.equal(snap.providerThread.nativeConversationHeadRef?.nativeId, turnNativeId(1));
+        assert.equal(snap.providerThread.nativeConversationHeadRef?.nativeId, turnNativeId(1, now));
         assert.deepEqual(snap.messages, []);
         const ptId = thread.currentProviderThread().id;
         const skipTurns = ["msg_kept", "msg_lost", "msg_next"].map((id, i) =>
