@@ -1,6 +1,7 @@
 import { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Config from "effect/Config";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -106,13 +107,14 @@ const readOptionalFile = Effect.fn("readOptionalFile")(function* (path: string) 
 const runProbe = Effect.fn("runMachineProbe")(function* (input: {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
+  readonly timeout?: Duration.Input;
 }) {
   const processRunner = yield* ProcessRunner.ProcessRunner;
   return yield* processRunner
     .run({
       command: input.command,
       args: input.args,
-      timeout: "5 seconds",
+      timeout: input.timeout ?? "5 seconds",
       timeoutBehavior: "timedOutResult",
     })
     .pipe(
@@ -134,6 +136,9 @@ const detectDarwinMachineKind = Effect.fn("detectDarwinMachineKind")(function* (
   return model === null ? null : machineKindFromAppleProductName(model);
 });
 
+const isWslKernel = (kernelRelease: string | null): boolean =>
+  kernelRelease?.toLowerCase().includes("microsoft") === true;
+
 const detectLinuxMachineKind = Effect.fn("detectLinuxMachineKind")(function* () {
   const [kernelRelease, chassisType, sysVendor, productName] = yield* Effect.all([
     readOptionalFile(KERNEL_RELEASE_PATH),
@@ -142,15 +147,27 @@ const detectLinuxMachineKind = Effect.fn("detectLinuxMachineKind")(function* () 
     readOptionalFile(`${DMI_ROOT}/product_name`),
   ]);
   // Check WSL first; WSL 2 presents as a Hyper-V VM in DMI.
-  if (kernelRelease?.toLowerCase().includes("microsoft")) {
+  if (isWslKernel(kernelRelease)) {
     return "linux";
   }
   return machineKindFromDmi({ chassisType, sysVendor, productName });
 });
 
+// Only WSL modes sharing the Windows network (mirrored, bridged, wsl1) are LAN-reachable; NAT and missing wslinfo fail closed.
+const isWslNetworkingLanReachable = Effect.fn("isWslNetworkingLanReachable")(function* () {
+  const networkingMode = yield* runProbe({
+    command: "wslinfo",
+    args: ["--networking-mode"],
+    timeout: "2 seconds",
+  });
+  const normalized = networkingMode?.toLowerCase();
+  return normalized === "mirrored" || normalized === "bridged" || normalized === "wsl1";
+});
+
 /**
- * Whether this is a Linux virtual machine. Unlike the machine kind, no setting overrides it, because
- * it decides what the server exposes. The CPU flag catches x86 hosts whose DMI names no known vendor.
+ * Whether to keep this Linux host off the LAN by default: any virtual machine, except WSL sharing
+ * the Windows network. Unlike the machine kind, no setting overrides it, because it decides what
+ * the server exposes. The CPU flag catches x86 hosts whose DMI names no known vendor.
  */
 export const isLinuxVirtualMachine = Effect.fn("isLinuxVirtualMachine")(function* () {
   const [kernelRelease, sysVendor, productName, cpuInfo] = yield* Effect.all([
@@ -159,8 +176,7 @@ export const isLinuxVirtualMachine = Effect.fn("isLinuxVirtualMachine")(function
     readOptionalFile(`${DMI_ROOT}/product_name`),
     readOptionalFile("/proc/cpuinfo"),
   ]);
-  // WSL runs on the user's own Windows machine.
-  if (kernelRelease?.toLowerCase().includes("microsoft")) return false;
+  if (isWslKernel(kernelRelease)) return !(yield* isWslNetworkingLanReachable());
   // Every Linux host can read its CPU info, so a failed read must not open the LAN.
   return (
     cpuInfo === null ||

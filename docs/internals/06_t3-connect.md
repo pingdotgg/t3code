@@ -96,7 +96,9 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   [`PrivateNetworkListener`](../../apps/server/src/environment/PrivateNetworkListener.ts) serves the
   same port on this machine's LAN and tailnet addresses and nowhere else. On a Linux VM it serves
   only the tailnet: a provider can put other customers on the VM's private network, and not every
-  provider answers the metadata check that recognizes a cloud. The server's own host
+  provider answers the metadata check that recognizes a cloud. WSL counts as such a VM unless it
+  shares the Windows network (mirrored, bridged, or WSL 1), since no other device can reach WSL 2's
+  NAT address. The server's own host
   stays loopback: session cookies, pairing URLs, and the auth policy follow that value, so widening
   it instead would sign browsers out. An explicit `T3CODE_HOST` turns this off; `T3CODE_LAN=false`
   does not, because every new service is installed with it.
