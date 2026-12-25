@@ -44,8 +44,14 @@ import {
   useQuietThreadShells,
   useServerConfigEnvironmentIds,
 } from "../state/entities";
+import { readLocalApi } from "../localApi";
+import {
+  readEnvironmentScope,
+  useEnvironmentScope,
+  useEnvironmentsWithScope,
+} from "../state/session";
 import { projectFaviconUrlAtom } from "../state/assets";
-import { useEnvironmentIdentities } from "../state/environments";
+import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../state/environments";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -870,6 +876,132 @@ describe("sidebar settle sweep", () => {
     });
 
     expect(settle).not.toHaveBeenCalled();
+  });
+});
+
+describe("sidebar unpin confirmation", () => {
+  it("asks once for a settle sweep and for a drag to Active, and keeps the pins on cancel", async () => {
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      sidebarWorkingShelfEnabled: false,
+      confirmThreadUnpin: true,
+    });
+
+    const activeProject = project("active");
+    const threads = ["aa", "ba", "ca", "da"].map((orderKey, index) => ({
+      ...threadShell(activeProject.id, index),
+      ...(index < 2
+        ? { pinnedAt: "2026-01-01T00:00:00.000Z", pinOrderKey: orderKey }
+        : { activeOrderKey: orderKey }),
+    }));
+    const command = vi.fn().mockResolvedValue(AsyncResult.success(undefined));
+    const confirm = vi.fn().mockResolvedValue(false);
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(
+      new Set([activeProject.environmentId]),
+    );
+    vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
+    vi.mocked(readEnvironmentScope).mockReturnValue(true);
+    vi.mocked(useEnvironmentScope).mockReturnValue(true);
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([activeProject.environmentId]);
+    vi.mocked(useEnvironmentsWithScope).mockReturnValue(new Set([activeProject.environmentId]));
+    vi.mocked(readThreadShell).mockImplementation(
+      (ref) => threads.find((thread) => thread.id === ref.threadId) ?? null,
+    );
+    vi.mocked(useOrchestrationCommand).mockReturnValue(command);
+    vi.mocked(readLocalApi).mockReturnValue({ dialogs: { confirm } } as never);
+    stack.defer(() => {
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useServerConfigEnvironmentIds).mockReset();
+      vi.mocked(readEnvironmentServerConfigLoaded).mockReset();
+      vi.mocked(readEnvironmentScope).mockReset();
+      vi.mocked(useEnvironmentScope).mockReset();
+      vi.mocked(useConnectedEnvironmentIds).mockReset();
+      vi.mocked(useEnvironmentsWithScope).mockReset();
+      vi.mocked(readThreadShell).mockReset();
+      vi.mocked(useOrchestrationCommand).mockReset();
+      vi.mocked(readLocalApi).mockReset();
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+      { router: "/" },
+    );
+    const threadRefAt = (index: number) =>
+      scopeThreadRef(threads[index]!.environmentId, threads[index]!.id);
+    const rowAt = (index: number) =>
+      screen.container.querySelector<HTMLElement>(
+        `[data-sidebar-row="${scopedThreadKey(threadRefAt(index))}"]`,
+      )!;
+    const rowOrder = () => {
+      const top = (index: number) => rowAt(index).getBoundingClientRect().top;
+      return [0, 1, 2, 3].toSorted((a, b) => top(a) - top(b));
+    };
+    await expect.element(page.elementLocator(rowAt(3))).toBeInTheDocument();
+    const pointer = (type: string, x: number, y: number, buttons: number) =>
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        isPrimary: true,
+        pointerId: 1,
+        button: 0,
+        buttons,
+        clientX: x,
+        clientY: y,
+      });
+
+    const button = rowAt(0).querySelector<HTMLElement>('button[aria-label="Settle thread"]')!;
+    const start = button.getBoundingClientRect();
+    const second = rowAt(1).getBoundingClientRect();
+    await act(() => {
+      button.dispatchEvent(pointer("pointerdown", start.x + 4, start.y + 4, 1));
+      document.dispatchEvent(pointer("pointermove", start.x + 4, start.y + 14, 1));
+      document.dispatchEvent(pointer("pointermove", start.x + 4, second.y + 10, 1));
+      document.dispatchEvent(pointer("pointerup", start.x + 4, second.y + 10, 0));
+    });
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("Unpin 2 threads?"));
+
+    confirm.mockClear();
+    const dragToActive = async () => {
+      const handle = screen.getByText("Thread 1", { exact: true }).element();
+      const from = handle.getBoundingClientRect();
+      const to = rowAt(3).getBoundingClientRect();
+      const step = (target: EventTarget, type: string, y: number, buttons: number) =>
+        act(() => {
+          target.dispatchEvent(pointer(type, from.x + 4, y, buttons));
+        });
+      await step(handle, "pointerdown", from.y + 4, 1);
+      await step(document, "pointermove", from.y + 20, 1);
+      await step(document, "pointermove", to.bottom - 4, 1);
+      await step(document, "pointerup", to.bottom - 4, 0);
+    };
+    await dragToActive();
+    await expect.poll(() => confirm.mock.calls.length).toBe(1);
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Unpin thread "Thread 1"?'));
+    await expect.poll(rowOrder).toEqual([0, 1, 2, 3]);
+    expect(command).not.toHaveBeenCalled();
+
+    confirm.mockClear().mockResolvedValue(true);
+    stack.defer(() => ThreadUndo.invalidate("pin", scopedThreadKey(threadRefAt(1))));
+    await dragToActive();
+    await expect
+      .poll(() => command.mock.calls[0]?.[0])
+      .toEqual({
+        environmentId: activeProject.environmentId,
+        input: { threadId: threads[1]!.id },
+      });
+    expect(confirm).toHaveBeenCalledOnce();
   });
 });
 

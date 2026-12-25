@@ -1027,7 +1027,11 @@ export function useThreadActions() {
     return result;
   };
 
-  const settleThread = async (target: ScopedThreadRef) => {
+  /** Settling clears the pin, so a pinned thread asks first unless the caller already did. */
+  const settleThread = async (
+    target: ScopedThreadRef,
+    confirmation?: ReturnType<typeof requestUnpinConfirmation>,
+  ) => {
     if (!readEnvironmentServerConfigLoaded(target.environmentId)) {
       return AsyncResult.failure(
         Cause.fail(
@@ -1037,6 +1041,16 @@ export function useThreadActions() {
           }),
         ),
       );
+    }
+    const pending =
+      confirmation ??
+      (readThreadShell(target)?.pinnedAt != null && threadTriagePermitted(target.environmentId)
+        ? requestSingleThreadUnpinConfirmation(target)
+        : null);
+    if (pending) {
+      const confirmationResult = await pending;
+      if (confirmationResult._tag === "Failure") return confirmationResult;
+      if (!confirmationResult.value) return AsyncResult.success(undefined);
     }
     const resolved = resolveThreadTarget(target);
     const nowIso = new Date().toISOString();
@@ -1076,6 +1090,18 @@ export function useThreadActions() {
     });
   };
 
+  const requestSingleThreadUnpinConfirmation = (target: ScopedThreadRef) => {
+    const title = resolveThreadTarget(target)?.thread.title;
+    return requestUnpinConfirmation(
+      [
+        title === undefined
+          ? m(msg('Unpin thread "this thread"?'))
+          : m(msg`Unpin thread "${{ title }}"?`),
+        m(msg("This will move the thread out of your pinned section.")),
+      ].join("\n"),
+    );
+  };
+
   /** Asks once for a whole group; pass the result to confirmAndUnpinThread for each member. */
   const requestThreadGroupUnpinConfirmation = (groupName: string) =>
     requestUnpinConfirmation(
@@ -1104,16 +1130,7 @@ export function useThreadActions() {
   ) => {
     const permissionFailure = threadOperationFailure(target, m);
     if (permissionFailure) return permissionFailure;
-    const title = resolveThreadTarget(target)?.thread.title;
-    const confirmationResult = await (confirmation ??
-      requestUnpinConfirmation(
-        [
-          title === undefined
-            ? m(msg('Unpin thread "this thread"?'))
-            : m(msg`Unpin thread "${{ title }}"?`),
-          m(msg("This will move the thread out of your pinned section.")),
-        ].join("\n"),
-      ));
+    const confirmationResult = await (confirmation ?? requestSingleThreadUnpinConfirmation(target));
     if (confirmationResult._tag === "Failure") {
       return confirmationResult;
     }
@@ -1304,6 +1321,7 @@ export function useThreadActions() {
     pinThread,
     unpinThread,
     confirmAndUnpinThread,
+    requestSingleThreadUnpinConfirmation,
     requestThreadGroupUnpinConfirmation,
     requestThreadsUnpinConfirmation,
     reorderPinnedThread,
