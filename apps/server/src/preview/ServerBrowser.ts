@@ -3838,25 +3838,19 @@ const make = Effect.gen(function* () {
       runFork(ack);
       return "dropped" as const;
     };
-    const scheduleSettle = (kind: "initial" | "settle" = "settle") => {
+    const scheduleSettle = () => {
       if (viewerClosed || streamPaused) return;
       if (settleTimer !== null) clearTimeout(settleTimer);
-      const delay = kind === "initial" ? SCREENCAST_ACK_INTERVAL_MS : SCREENCAST_SETTLE_MS;
       settleTimer = setTimeout(() => {
         settleTimer = null;
-        if (viewerClosed || streamPaused) return;
-        if (kind === "initial") {
-          void pushStill(false);
-          return;
-        }
-        if (!motion && !mayHaveDropped) return;
+        if (viewerClosed || streamPaused || (!motion && !mayHaveDropped)) return;
         mayHaveDropped = false;
         if (motion) {
           recentFrames.length = 0;
           void startScreencast(1);
         }
         void pushStill(true);
-      }, delay);
+      }, SCREENCAST_SETTLE_MS);
     };
     const pushStill = async (crispRecovery: boolean) => {
       const requestedGeneration = liveFrameGeneration;
@@ -4053,14 +4047,10 @@ const make = Effect.gen(function* () {
     if (!streamPaused) {
       const generationBeforeStart = liveFrameGeneration;
       yield* Effect.promise(() => startScreencast(1));
+      // An idle page does not repaint for a new screencast, so the viewer
+      // starts from a still unless a live frame beat it.
       if (!viewerClosed && !streamPaused && liveFrameGeneration === generationBeforeStart) {
-        // Headless Chromium often sends a frame just after startScreencast resolves.
-        // Racing it with a screenshot can trigger duplicate frames and two more captures.
-        if (tab.desktop) {
-          yield* Effect.forkScoped(Effect.promise(() => pushStill(false)));
-        } else {
-          scheduleSettle("initial");
-        }
+        yield* Effect.forkScoped(Effect.promise(() => pushStill(false)));
       }
     }
     const setPaused: ServerBrowserViewer["setPaused"] = Effect.fn("ServerBrowser.setPaused")(
@@ -4113,10 +4103,6 @@ const make = Effect.gen(function* () {
           nextWidth = Math.max(1, Math.round(nextWidth));
           nextHeight = Math.max(1, Math.round(nextHeight));
           if (viewerClosed || (nextWidth === maxWidth && nextHeight === maxHeight)) return;
-          const watchingShrink =
-            tab.control.controller !== viewer.id &&
-            nextWidth <= maxWidth &&
-            nextHeight <= maxHeight;
           maxWidth = nextWidth;
           maxHeight = nextHeight;
           if (streamPaused) return;
@@ -4132,10 +4118,6 @@ const make = Effect.gen(function* () {
           ) {
             return;
           }
-          if (liveFrameGeneration === 0 && settleTimer !== null) {
-            clearTimeout(settleTimer);
-            settleTimer = null;
-          }
           const currentStreamGeneration = streamGeneration;
           const generationBeforeStart = liveFrameGeneration;
           await startScreencast(screencastScale);
@@ -4145,13 +4127,7 @@ const make = Effect.gen(function* () {
             streamGeneration === currentStreamGeneration &&
             liveFrameGeneration === generationBeforeStart
           ) {
-            // A fitted restart can race its first frame just like the initial connection.
-            // Leave an existing motion or recovery timer in charge of the final still.
-            if (watchingShrink && !tab.desktop && !motion && !mayHaveDropped) {
-              scheduleSettle("initial");
-            } else {
-              void pushStill(false);
-            }
+            void pushStill(false);
           }
         }),
     );

@@ -1103,11 +1103,16 @@ it.effect("drops duplicate screencast frames while still acking Chromium", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const { browser, tabId } = yield* ready;
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
       const viewer = yield* browser.attachViewer(viewerInput(tabId, false));
       const session = contexts[0]!.sessions.at(-1)!;
-      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(10));
+      yield* Stream.fromQueue(viewer.output).pipe(
+        Stream.filter((item) => item._tag === "frame"),
+        Stream.runHead,
+      );
+      yield* Queue.clear(viewer.output);
+      session.send.mockClear();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
 
       const frameA = Buffer.from("frame-A").toString("base64");
       const frameB = Buffer.from("frame-B").toString("base64");
@@ -1121,7 +1126,6 @@ it.effect("drops duplicate screencast frames while still acking Chromium", () =>
       expect(delivered.map((item) => item.data.toString())).toEqual(["frame-A", "frame-B"]);
       for (const item of delivered) yield* Effect.forkScoped(item.ack);
       yield* Effect.promise(() => vi.advanceTimersByTimeAsync(100));
-      expect(session.send).not.toHaveBeenCalledWith("Page.captureScreenshot", expect.anything());
       const ackedIds = session.send.mock.calls
         .filter(([method]) => method === "Page.screencastFrameAck")
         .map(([, payload]) => (payload as { sessionId: number }).sessionId);
@@ -1382,7 +1386,7 @@ it.effect("falls back to the unshrunk still when isolated-world shrinking stalls
         Stream.runHead,
         Effect.forkScoped,
       );
-      yield* Effect.promise(() => vi.advanceTimersToNextTimerAsync());
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(1));
       yield* Effect.promise(() => vi.advanceTimersByTimeAsync(505));
       const frame = yield* Fiber.join(frameFiber);
       expect(Option.isSome(frame)).toBe(true);
@@ -1494,7 +1498,6 @@ it.effect(
           Stream.runHead,
           Effect.forkScoped,
         );
-        yield* Effect.promise(() => vi.advanceTimersToNextTimerAsync());
         yield* Effect.promise(() => captureEntered.promise);
         // Capture completes at 1700ms; only 300ms remain before the 2000ms viewer deadline.
         yield* Effect.promise(() => vi.advanceTimersByTimeAsync(1_700));
@@ -1643,7 +1646,6 @@ it.effect.each(["offer-failure", "compaction"] as const)(
           maxHeight: 800,
           quality: 70,
         });
-        yield* Effect.promise(() => vi.advanceTimersToNextTimerAsync());
         yield* Effect.promise(() => shrinkEntered.promise);
         yield* Queue.clear(viewer.output);
         const output = viewer.output as Queue.Queue<ServerBrowser.ServerBrowserViewerOutput>;
