@@ -68,7 +68,7 @@ export const make = Effect.gen(function* () {
       const next = URL.parse(location, target);
       if (
         next === null ||
-        (next.protocol !== "https:" && next.protocol !== server.protocol) ||
+        (next.protocol !== "https:" && next.protocol !== target.protocol) ||
         next.username ||
         next.password
       ) {

@@ -7,7 +7,8 @@ const ATTACHMENT_PATH_PATTERN = new RegExp(`^((?:/[^/]+)*)/attachments/(${UUID})
 const REPOSITORY_RELATIVE_ATTACHMENT_PATTERN = new RegExp(`^attachments/${UUID}$`, "iu");
 
 export function forgejoMediaUrl(url: URL): SourceControlMediaUrl | null {
-  if (url.username || url.password) return null;
+  // Uploads carry no query, so one, such as a signature, belongs to another host's URL.
+  if (url.username || url.password || url.search) return null;
   const match = ATTACHMENT_PATH_PATTERN.exec(url.pathname);
   if (match === null) return null;
   const uuid = match[2]!.toLowerCase();

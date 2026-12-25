@@ -13,6 +13,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -1883,12 +1884,17 @@ const fetchAttachments = (
     ),
     Effect.provideService(
       HttpClient.HttpClient,
-      HttpClient.make((request) => {
-        requests.push([request.url, request.headers.authorization]);
-        return Effect.succeed(
-          HttpClientResponse.fromWeb(request, respond(request.url, request.headers.authorization)),
-        );
-      }),
+      HttpClient.make((request) =>
+        Effect.gen(function* () {
+          const init = yield* Effect.serviceOption(FetchHttpClient.RequestInit);
+          assert.strictEqual(Option.getOrUndefined(init)?.redirect, "manual");
+          requests.push([request.url, request.headers.authorization]);
+          return HttpClientResponse.fromWeb(
+            request,
+            respond(request.url, request.headers.authorization),
+          );
+        }),
+      ),
     ),
     Effect.provide(
       TestSourceControlHost.layer({
@@ -1924,6 +1930,8 @@ it.effect("asks only signed-in servers for an attachment and keeps the token on 
         `https://evil.example/${ATTACHMENT}`,
         `https://mount.example/git/maria/app/${ATTACHMENT}`,
         `https://mount.example/other/${ATTACHMENT}`,
+        // Uploads have no query; the client loads a signed URL itself.
+        `https://forge.example/${ATTACHMENT}?signature=s`,
       ],
       { gtHosts: ["https://forge.example", "https://mount.example/git"] },
       (url) =>
@@ -1931,7 +1939,15 @@ it.effect("asks only signed-in servers for an attachment and keeps the token on 
           ? new Response(null, { status: 303, headers: { location: "https://objects.example/s" } })
           : ok(),
     );
-    assert.deepStrictEqual(gt.statuses, [200, 200, undefined, undefined, 200, undefined]);
+    assert.deepStrictEqual(gt.statuses, [
+      200,
+      200,
+      undefined,
+      undefined,
+      200,
+      undefined,
+      undefined,
+    ]);
     assert.deepStrictEqual(gt.requests, [
       [`https://forge.example/${ATTACHMENT}`, "token gt-1"],
       ["https://objects.example/s", undefined],
@@ -1963,6 +1979,23 @@ it.effect("asks only signed-in servers for an attachment and keeps the token on 
     );
     assert.deepStrictEqual(downgraded.statuses, [undefined]);
     assert.strictEqual(downgraded.requests.length, 1);
+
+    // Nor may an HTTP server's redirect go back to HTTP once it has reached HTTPS.
+    const bounced = yield* fetchAttachments(
+      [`http://forgejo.local:3000/${ATTACHMENT}`],
+      { fjHosts: ["forgejo.local:3000"] },
+      (url) =>
+        new Response(null, {
+          status: 302,
+          headers: {
+            location: url.startsWith("https:")
+              ? "http://objects.example/s"
+              : "https://objects.example/s",
+          },
+        }),
+    );
+    assert.deepStrictEqual(bounced.statuses, [undefined]);
+    assert.strictEqual(bounced.requests.length, 2);
 
     const expired = yield* fetchAttachments(
       [`https://forge.example/${ATTACHMENT}`],
