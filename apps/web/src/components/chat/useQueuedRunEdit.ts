@@ -89,6 +89,8 @@ import {
   hydrateQueuedEditContext,
   isQueuedFileAttachment,
   prepareQueuedEditAttachments,
+  previewAnnotationRoundTripsLosslessly,
+  reconcilePreviewAnnotationTargetSummary,
   recoverQueuedMessageEdit,
 } from "./queuedMessageEdit";
 import type { EditQueuedRunRequest } from "./QueuedRunsControl";
@@ -238,11 +240,7 @@ async function submitQueuedRunEdit(input: {
         keptImageContextIds.has(original.screenshotContextId)
           ? original.screenshotContextId
           : known.screenshotContextId;
-      // Older records may carry a targetSummary without serialized elements; keep it if empty.
-      const targetSummary =
-        known.targetSummary.length === 0 && original.targetSummary.length > 0
-          ? original.targetSummary
-          : known.targetSummary;
+      const targetSummary = reconcilePreviewAnnotationTargetSummary(known, original);
       if (
         screenshotContextId === known.screenshotContextId &&
         targetSummary === known.targetSummary
@@ -341,10 +339,12 @@ export function useQueuedRunEdit(input: {
   const canMoveEditToStash =
     editing !== null &&
     editing.existingAttachments.length === 0 &&
-    (editing.context?.records ?? []).every(
-      (record) =>
-        isOwnedByEditDraft(record, editing.originalReplyContextId) || "attachmentId" in record,
-    );
+    (editing.context?.records ?? []).every((record) => {
+      if ("attachmentId" in record) return true;
+      if (!isOwnedByEditDraft(record, editing.originalReplyContextId)) return false;
+      const known = asKnownContextRecord(record);
+      return known?.kind !== "preview-annotation" || previewAnnotationRoundTripsLosslessly(known);
+    });
   const editingAttachments =
     editing === null
       ? null

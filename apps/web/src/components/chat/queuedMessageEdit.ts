@@ -53,6 +53,7 @@ import {
   isResponseContextRecord,
   isSameComposerContextPayload,
   previewAnnotationContextId,
+  previewAnnotationContextRecord,
   previewAnnotationContextReference,
   previewAnnotationFromRecord,
   reviewCommentContextId,
@@ -152,6 +153,38 @@ export function draftContextRecords(draft: {
       threadContexts: draft.threadContexts,
       environmentContexts: draft.environmentContexts,
     })?.records ?? []
+  );
+}
+
+const SELECTED_ELEMENTS_SUMMARY_PREFIX = /^(\d+ selected elements?)\b/;
+
+/** Preserves unrepresented element counts from older records while keeping region/drawing edits. */
+export function reconcilePreviewAnnotationTargetSummary(
+  rebuilt: PreviewAnnotationContextRecord,
+  original: PreviewAnnotationContextRecord,
+): string {
+  if ((rebuilt.elements?.length ?? 0) > 0 || original.targetSummary.length === 0) {
+    return rebuilt.targetSummary;
+  }
+  if (rebuilt.targetSummary.length === 0) {
+    return original.targetSummary;
+  }
+  const leadingElements = SELECTED_ELEMENTS_SUMMARY_PREFIX.exec(original.targetSummary)?.[1];
+  if (
+    leadingElements === undefined ||
+    SELECTED_ELEMENTS_SUMMARY_PREFIX.test(rebuilt.targetSummary)
+  ) {
+    return rebuilt.targetSummary;
+  }
+  return `${leadingElements}, ${rebuilt.targetSummary}`;
+}
+
+export function previewAnnotationRoundTripsLosslessly(
+  record: PreviewAnnotationContextRecord,
+): boolean {
+  return (
+    previewAnnotationContextRecord(previewAnnotationFromRecord(record)).targetSummary ===
+    record.targetSummary
   );
 }
 

@@ -640,7 +640,8 @@ describe("useQueuedRunEdit", () => {
       pageUrl: "http://localhost:3000/settings",
       pageTitle: "Settings",
       comment: "Align button",
-      targetSummary: "1 selected element",
+      targetSummary: "2 selected elements, 1 marked region",
+      regionCount: 1,
       styleChanges: [],
       screenshotContextId,
     };
@@ -746,10 +747,10 @@ describe("useQueuedRunEdit", () => {
     expect(hydratedDraft?.prompt).not.toContain(legacyElementRecord.contextId);
     expect(hydratedDraft?.prompt).toContain(previewAnnotationContextId("legacy-1"));
 
-    // Without attachments, a queued edit with draft-owned context records is stashable.
+    // An older annotation with unrepresented targetSummary metadata refuses a lossy stash move.
     expect(requireHook(hook).canMoveEditToStash).toBe(false);
     await act(() => requireHook(hook).removeEditingAttachment(screenshotAttachmentId));
-    expect(requireHook(hook).canMoveEditToStash).toBe(true);
+    expect(requireHook(hook).canMoveEditToStash).toBe(false);
     await act(() => requireHook(hook).restoreEditingAttachment(screenshotAttachment));
     expect(requireHook(hook).canMoveEditToStash).toBe(false);
 
@@ -795,7 +796,7 @@ describe("useQueuedRunEdit", () => {
       savedRecords.find(
         (record) => record.kind === "preview-annotation" && record.annotationId === "ann-1",
       ),
-    ).toMatchObject({ screenshotContextId, targetSummary: "1 selected element" });
+    ).toMatchObject({ screenshotContextId, targetSummary: "2 selected elements, 1 marked region" });
     expect(
       savedRecords.find(
         (record) => record.kind === "preview-annotation" && record.annotationId === "legacy-1",
@@ -893,6 +894,7 @@ describe("useQueuedRunEdit", () => {
     ];
     await using _screen = await render(view(THREAD_A, "queued", hook, messages));
     await act(() => requireHook(hook).beginEdit({ runId: RUN, messageId, text, attachments: [] }));
+    expect(requireHook(hook).canMoveEditToStash).toBe(true);
 
     // Untouched edit closes cleanly when the run starts.
     await act(() => setRuns(THREAD_A, "running"));
