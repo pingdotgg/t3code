@@ -4,6 +4,7 @@ import {
   secretRequestDisplay,
   secretRequestFailureMessage,
   secretRequestInputs,
+  secretRequestPasteTarget,
   secretRequestPrivacyLabel,
   secretRequestPrivacyNote,
   secretRequestReasonParts,
@@ -181,16 +182,13 @@ function PendingSecretRequestForm(props: {
   const formRef = useRef<HTMLFormElement>(null);
   const fill = useEffectEvent((value: string) => {
     if (inFlight.current || source !== null) return false;
-    const index = inputs.findIndex(
-      (input) => input.secret && !secretRequestValue(values, input.key).trim(),
-    );
-    const input = inputs[index];
+    const input = secretRequestPasteTarget(inputs, values);
     if (!input) return false;
     flushSync(() => {
       setError(null);
       setValues((current) => ({ ...current, [input.key]: value }));
     });
-    formRef.current?.ownerDocument.getElementById(inputId(index))?.focus();
+    formRef.current?.ownerDocument.getElementById(inputId(inputs.indexOf(input)))?.focus();
     return true;
   });
   const requestKey = `${props.environmentId}\u0000${item.threadId}`;

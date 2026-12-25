@@ -4,6 +4,7 @@ import {
   secretRequestFailureMessage,
   secretRequestInputs,
   secretRequestLink,
+  secretRequestPasteTarget,
   secretRequestPrivacyLabel,
   secretRequestPrivacyNote,
   secretRequestReference,
@@ -142,9 +143,7 @@ function PendingSecretRequestForm(props: {
   const inputRefs = useRef<Array<SecretTextInputHandle | null>>([]);
   const fill = useEffectEvent((value: string) => {
     if (inFlight.current || source !== null) return false;
-    const input = inputs.find(
-      (candidate) => candidate.secret && !secretRequestValue(values, candidate.key).trim(),
-    );
+    const input = secretRequestPasteTarget(inputs, values);
     if (!input) return false;
     setError(null);
     setValues((current) => ({ ...current, [input.key]: value }));

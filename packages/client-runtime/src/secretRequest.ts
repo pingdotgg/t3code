@@ -360,6 +360,17 @@ export function secretSettingDraftValue(
 export const secretRequestValue = (values: Readonly<Record<string, string>>, key: string) =>
   Object.hasOwn(values, key) ? (values[key] ?? "") : "";
 
+/** The secret a pasted key fills: an empty one first, since spaces alone can be a typed secret. */
+export function secretRequestPasteTarget(
+  inputs: ReadonlyArray<SecretRequestInput>,
+  values: Readonly<Record<string, string>>,
+): SecretRequestInput | undefined {
+  const blank = inputs.filter(
+    (input) => input.secret && !secretRequestValue(values, input.key).trim(),
+  );
+  return blank.find((input) => !secretRequestValue(values, input.key)) ?? blank[0];
+}
+
 export type SecretRequestReply =
   /** Keyed by `SecretRequestInput.key`. */
   | { readonly type: "save"; readonly values: Readonly<Record<string, string>> }
