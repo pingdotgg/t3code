@@ -59,7 +59,7 @@ function ScrollArea({
         // Next to a header or footer, those corners are not the container's and would cut the scrollbar.
         radius === "none"
           ? "rounded-none"
-          : "rounded-[inherit] not-first:rounded-t-none has-[+[data-slot$=dialog-footer]]:rounded-b-none",
+          : "rounded-[inherit] not-first:rounded-t-none has-[~[data-slot$=dialog-footer]]:rounded-b-none",
         className,
       )}
       {...props}
