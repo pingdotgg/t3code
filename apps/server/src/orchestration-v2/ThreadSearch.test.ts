@@ -1579,6 +1579,9 @@ it("preserves multiline inline-code escapes without matching through code blocks
   const blankLine = "See `one\r\rSee \\_two\\_";
   assert.equal(plainSearchText(blankLine), "See `one\r\rSee _two_");
 
+  const loneCrListBoundary = "See `one\r- old\\_name`";
+  assert.equal(plainSearchText(loneCrListBoundary), "See `one\r- old_name`");
+
   const fencedBlock = "See `one\n~~~\nx\n~~~\nSee \\_two\\_`";
   assert.equal(plainSearchText(fencedBlock), "See `one\n~~~\nx\n~~~\nSee _two_`");
 });
