@@ -201,6 +201,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("t3 uninstall com
         const launcher = path.join(binDir, "agentvela");
         yield* fs.makeDirectory(binDir, { recursive: true });
         yield* fs.symlink(installed, launcher);
+        const alias = path.join(home, "alias-bin/agentvela");
+        yield* fs.makeDirectory(path.dirname(alias), { recursive: true });
+        yield* fs.symlink(launcher, alias);
         vi.spyOn(BootService, "layer").mockReturnValue(
           Layer.succeed(
             BootService.BootService,
@@ -225,7 +228,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("t3 uninstall com
           baseDir,
           "--yes",
         ]).pipe(
-          Effect.provideService(HostProcess.Environment, { PATH: binDir }),
+          Effect.provideService(HostProcess.Environment, {
+            PATH: `${path.dirname(alias)}:${binDir}`,
+          }),
           Effect.provideService(HostProcess.HomeDirectory, home),
           Effect.provideService(HostProcess.IsExecutable, true),
           Effect.provideService(HostProcess.InvokedAs, entry(packageJson.version)),
@@ -234,7 +239,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("t3 uninstall com
 
         assert.isFalse(yield* fs.exists(path.join(baseDir, "runtime")));
         assert.isFalse(yield* fs.exists(path.join(baseDir, "userdata")));
-        assert.isFalse(yield* fs.readLink(launcher).pipe(Effect.isSuccess));
+        for (const link of [launcher, alias]) {
+          assert.isFalse(yield* fs.readLink(link).pipe(Effect.isSuccess), link);
+        }
       }),
   );
 });
