@@ -1,3 +1,4 @@
+import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import {
   scopeProjectRef,
   scopeThreadRef,
@@ -1575,4 +1576,27 @@ it("a tool call's start and finish reach the timeline without rendering the chat
   await vi.waitFor(() => expect(delivered()).toContainEqual(["second", "completed"]));
   await expect.element(page.getByText("Ran ls")).toBeVisible();
   expect(renders, "ChatView rendered for a tool status change").not.toHaveBeenCalled();
+});
+
+it("Check again cites the chosen answer in a new turn without sending the draft", async () => {
+  await page.viewport(1200, 850);
+  const thread = threadWithHistory("checkout", 2);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await insertText("Unsent draft");
+  const check = page.getByRole("button", { name: "Check again", exact: true }).first();
+  await check.click();
+  const sent = () => dispatchedCommands().filter((command) => command.type === "message.dispatch");
+  await vi.waitFor(() => expect(sent()).toHaveLength(1));
+  const command = sent()[0]!;
+  expect(command.threadId).toBe(thread.id);
+  expect(command.dispatchMode).toEqual({ type: "queue_after_active" });
+  expect(command.attachments).toEqual([]);
+  expect(command.text).not.toContain("Unsent draft");
+  expect(collectAssistantCitations(command.text).map(({ citation }) => citation.messageId)).toEqual(
+    ["checkout-assistant-0"],
+  );
+  await expect.element(editor).toHaveTextContent("Unsent draft");
 });

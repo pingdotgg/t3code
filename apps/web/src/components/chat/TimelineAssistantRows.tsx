@@ -8,7 +8,11 @@ import {
 } from "../../speech/readAloudHighlight";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { MessageId, type TurnItemId } from "@t3tools/contracts/baseSchemas";
-import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
+import {
+  canCheckAgain,
+  checkAgainPrompt,
+  canForkProjectedAssistantItem,
+} from "@t3tools/client-runtime/state/thread-workflows";
 import {
   agentDelegateWorktrees,
   agentGitDirectories,
@@ -18,7 +22,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
-import { GitForkIcon, LayoutGridIcon, ReplyIcon } from "lucide-react";
+import { GitForkIcon, LayoutGridIcon, RefreshCwIcon, ReplyIcon } from "lucide-react";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
 import { Button } from "../ui/button";
@@ -313,6 +317,9 @@ function AssistantMessageMeta({
           windowsDrivePaths={ctx.windowsDrivePaths}
         />
       )}
+      {ctx.onCheckAgain && ctx.threadRef && canCheckAgain(message, projectedItem) ? (
+        <CheckAgainButton message={message} />
+      ) : null}
       {!message.streaming && (
         <SharedTooltipTrigger
           render={<p className="text-muted-foreground text-xs tabular-nums" />}
@@ -322,6 +329,38 @@ function AssistantMessageMeta({
         </SharedTooltipTrigger>
       )}
     </div>
+  );
+}
+
+function CheckAgainButton({ message }: { message: ChatMessage }) {
+  const { threadRef, onCheckAgain } = use(TimelineRowCtx);
+  const gt = useGT();
+  const [busy, setBusy] = useState(false);
+  const label = gt`Check again`;
+  const check = async () => {
+    if (!threadRef || !onCheckAgain || busy) return;
+    const prompt = checkAgainPrompt(threadRef, message);
+    if (!prompt) return;
+    setBusy(true);
+    await onCheckAgain(prompt).finally(() => setBusy(false));
+  };
+  return (
+    <SharedTooltipTrigger
+      render={
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost-muted"
+          disabled={busy}
+          onClick={() => void check()}
+          aria-label={label}
+        />
+      }
+      side="bottom"
+      label={label}
+    >
+      <RefreshCwIcon className="size-3" />
+    </SharedTooltipTrigger>
   );
 }
 

@@ -2293,7 +2293,7 @@ export default function ChatView(props: ChatViewProps) {
     scheduleComposerFocusStable();
   };
   const insertArtifactTemplateStable = useStableCallback(insertArtifactTemplate);
-  const sendAppMessage = async (text: string) => {
+  const sendTimelineMessage = async (text: string, interactionMode: ProviderInteractionMode) => {
     if (!isServerThread || activeThreadId === null) {
       throw new Error(gt`Messages from apps need a started thread.`);
     }
@@ -2303,7 +2303,7 @@ export default function ChatView(props: ChatViewProps) {
         threadId: activeThreadId,
         message: { messageId: newMessageId(), role: "user", text, attachments: [] },
         runtimeMode,
-        interactionMode: DEFAULT_INTERACTION_MODE,
+        interactionMode,
         dispatchMode: "queue",
       },
     });
@@ -2312,7 +2312,21 @@ export default function ChatView(props: ChatViewProps) {
       throw error instanceof Error ? error : new Error(gt`Could not send the app's message.`);
     }
   };
-  const sendAppMessageStable = useStableCallback(sendAppMessage);
+  const sendAppMessageStable = useStableCallback((text: string) =>
+    sendTimelineMessage(text, DEFAULT_INTERACTION_MODE),
+  );
+  const checkAgainStable = useStableCallback(async (text: string) => {
+    if (!serverThread || !canOperateThread) return;
+    try {
+      await sendTimelineMessage(text, serverThread.interactionMode);
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: gt`Failed to send message.`,
+        description: thrownErrorMessage(error, messages),
+      });
+    }
+  });
   const queuedRunsControlRef = useRef<QueuedRunsControlHandle>(null);
   const steerNextQueuedMessage = (repeat = false) =>
     routeKind !== "draft" && queuedRunsControlRef.current?.steerNext(repeat) === true;
@@ -4317,6 +4331,16 @@ export default function ChatView(props: ChatViewProps) {
                     ? { onAskAssistantTextInSideChat: askInSideChatStable }
                     : {})}
                   onReplyToResponse={replyToResponseStable}
+                  onCheckAgain={
+                    canOperateThread &&
+                    isServerThread &&
+                    !isProviderSubagent &&
+                    !activeEnvironmentUnavailable &&
+                    !activePendingApproval &&
+                    pendingUserInputs.length === 0
+                      ? checkAgainStable
+                      : undefined
+                  }
                   {...(activeProject && !runsOutsideHostCheckout
                     ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
                     : {})}

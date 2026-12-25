@@ -1,3 +1,4 @@
+import { canCheckAgain, checkAgainPrompt } from "@t3tools/client-runtime/state/thread-workflows";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -82,7 +83,11 @@ import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useScheduledTaskTitle } from "../../state/server.ts";
-import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  sendMessage,
+} from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge.ts";
@@ -960,6 +965,45 @@ const UserMessage = memo(function UserMessage(props: {
   );
 });
 
+function CheckAgainButton({
+  message,
+}: {
+  readonly message: Extract<ThreadFeedEntry, { type: "message" }>["message"];
+}) {
+  const { threadRef } = useActions();
+  const theme = useTheme();
+  const m = useMessages();
+  const [busy, setBusy] = useState(false);
+  const check = async () => {
+    if (busy) return;
+    const text = checkAgainPrompt(threadRef, message);
+    if (!text) return;
+    setBusy(true);
+    const result = await sendMessage({ ...threadRef, text, followUp: "queue" }).finally(() =>
+      setBusy(false),
+    );
+    if (!result) {
+      alert(mNow(msg("Could not send queued message")), "");
+    } else if (result._tag !== "Success" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      alert(
+        mNow(msg("Could not send queued message")),
+        errorDisplayMessage(error, mNow) ?? String(error),
+      );
+    }
+  };
+  return (
+    <Pressable
+      onPress={() => void check()}
+      disabled={busy}
+      accessibilityTitle={m(msg("Check again"))}
+      layout={COPY_LAYOUT_30}
+    >
+      <Icon name="arrow.clockwise" size={13} color={theme.iconSubtle} />
+    </Pressable>
+  );
+}
+
 const noStreamingText = Atom.make<string | null>(null);
 
 const AssistantMessage = memo(function AssistantMessage(props: {
@@ -1040,6 +1084,9 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           ) : null}
           {message.projectedItem ? (
             <ForkButton threadRef={threadRef} projectedItem={message.projectedItem} />
+          ) : null}
+          {canQuote && canCheckAgain(message, message.projectedItem) ? (
+            <CheckAgainButton message={message} />
           ) : null}
           <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
             {formatMessageTime(message.updatedAt)}

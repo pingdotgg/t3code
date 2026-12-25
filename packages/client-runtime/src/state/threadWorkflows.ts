@@ -1,9 +1,16 @@
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistantCitations";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import {
   isCompactionCommandMessage,
   type OrchestrationV2ProviderCapabilities,
 } from "@t3tools/contracts/orchestrationV2";
+import {
+  createAssistantTextSelector,
+  serializeAssistantCitation,
+  splitsSurrogatePair,
+} from "@t3tools/shared/assistantCitations";
 import { copySorted } from "@t3tools/shared/Array";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { mSource, msg } from "gt-i18n";
@@ -323,6 +330,38 @@ export function queuedRunMoves(
 
 export function canForkFromRun(run: Pick<Run, "status">): boolean {
   return FORKABLE_RUN_STATUSES.has(run.status);
+}
+
+export function canCheckAgain(
+  message: { readonly streaming: boolean; readonly text: string },
+  projectedItem: Projection["visibleTurnItems"][number] | undefined,
+) {
+  return (
+    projectedItem?.item.type === "assistant_message" &&
+    projectedItem.item.status === "completed" &&
+    !message.streaming &&
+    message.text.trim().length > 0
+  );
+}
+
+export function checkAgainPrompt(
+  thread: ScopedThreadRef,
+  message: { readonly id: MessageId; readonly text: string; readonly updatedAt: string },
+) {
+  const text = message.text.trim();
+  const limit = ASSISTANT_CITATION_MAX_TEXT_LENGTH;
+  const end = Math.min(text.length, limit - (splitsSurrogatePair(text, limit) ? 1 : 0));
+  const opening = createAssistantTextSelector(text, 0, end);
+  if (!opening) return null;
+  const quote = serializeAssistantCitation({
+    version: 1,
+    environmentId: thread.environmentId,
+    threadId: thread.threadId,
+    messageId: message.id,
+    ...opening,
+  });
+  const request = `Check the same sources again using read-only operations. Do not repeat previous actions or make changes. Report only what changed since ${message.updatedAt}. Say if nothing changed or a source could not be checked.`;
+  return `${quote} ${request}`;
 }
 
 export function canForkProjectedAssistantItem(input: {

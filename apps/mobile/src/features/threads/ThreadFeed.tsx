@@ -1,3 +1,6 @@
+import { canCheckAgain, checkAgainPrompt } from "@t3tools/client-runtime/state/thread-workflows";
+import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
+import { uuidv4 } from "../../lib/uuid";
 import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { useAtomValue } from "@effect/atom-react";
@@ -31,12 +34,13 @@ import {
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
   type AssistantCitation,
 } from "@t3tools/contracts/assistantCitations";
-import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import { AuthFilesystemReadScope, AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
   type ThreadId,
   type EnvironmentId,
   type RunId,
   type ScheduledTaskId,
+  CommandId,
   MessageId,
 } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -372,6 +376,7 @@ import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import {
   environmentSession,
   readEnvironmentScope,
+  useEnvironmentScope,
   usePreparedConnection,
 } from "../../state/session";
 import { environmentProjects, projectEnvironment } from "../../state/projects";
@@ -654,6 +659,69 @@ function AssistantForkButton(props: {
           type="monochrome"
         />
       )}
+    </Pressable>
+  );
+}
+
+function CheckAgainButton({
+  environmentId,
+  threadId,
+  message,
+  replyActionSize,
+  iconSubtleColor,
+}: Pick<
+  AssistantMessageRowProps,
+  "environmentId" | "threadId" | "message" | "replyActionSize" | "iconSubtleColor"
+>) {
+  const gt = useGT();
+  const m = useMessages();
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const [busy, setBusy] = useState(false);
+  if (!canOperate) return null;
+
+  const check = async () => {
+    if (busy) return;
+    const text = checkAgainPrompt({ environmentId, threadId }, message);
+    if (!text) return;
+    setBusy(true);
+    await enqueueThreadOutboxMessage({
+      environmentId,
+      threadId,
+      messageId: MessageId.make(uuidv4()),
+      commandId: CommandId.make(uuidv4()),
+      text,
+      attachments: [],
+      dispatchMode: "queue",
+      createdAt: new Date().toISOString(),
+    })
+      .catch((error: unknown) => {
+        Dialog.alert(
+          m(msg("Could not send queued message")),
+          errorDisplayMessage(error, m) ?? String(error),
+        );
+      })
+      .finally(() => setBusy(false));
+  };
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={gt`Check again`}
+      onPress={() => void check()}
+      disabled={busy}
+      className="h-7 w-7 items-center justify-center disabled:opacity-40"
+      style={
+        Platform.OS === "android"
+          ? { width: replyActionSize.button, height: replyActionSize.button }
+          : undefined
+      }
+    >
+      <SymbolView
+        name="arrow.clockwise"
+        size={replyActionSize.icon}
+        tintColor={iconSubtleColor}
+        type="monochrome"
+      />
     </Pressable>
   );
 }
@@ -2311,6 +2379,15 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
             iconSize={props.replyActionSize.icon}
             windowsDrivePaths={props.markdownLinkHandlers.windowsDrivePaths}
           />
+          {props.onCiteAssistantText && canCheckAgain(message, message.projectedItem) ? (
+            <CheckAgainButton
+              environmentId={props.environmentId}
+              threadId={props.threadId}
+              message={message}
+              replyActionSize={props.replyActionSize}
+              iconSubtleColor={iconSubtleColor}
+            />
+          ) : null}
           <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
             {props.formatMessageTime(message.updatedAt)}
           </Text>
