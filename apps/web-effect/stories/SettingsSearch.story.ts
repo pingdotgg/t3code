@@ -152,3 +152,14 @@ it.effect(
       yield* play.expect(HtmlLocator.role("option", { name: /^Source control/ })).toExist();
     }).pipe(Effect.provide(settingsApp("/settings/chat"))),
 );
+
+it.effect("settings search finds Time format by its clock options, as apps/web (#64516)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const field = HtmlLocator.role("combobox", { name: "Search settings" });
+    for (const option of ["12-hour", "24-hour"]) {
+      yield* play.type(field, option);
+      yield* play.expect(HtmlLocator.role("option", { name: /^Time format/ })).toExist();
+    }
+  }).pipe(Effect.provide(settingsApp("/settings/chat"))),
+);
