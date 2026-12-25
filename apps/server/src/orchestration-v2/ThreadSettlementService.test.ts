@@ -157,6 +157,28 @@ describe("isAutoSettlementCandidate", () => {
 });
 
 describe("resolveAutoSettlementAt", () => {
+  it("keeps a thread open when its latest run failed after its PR merged", () => {
+    const input = {
+      thread: shell({
+        latestUserMessageAt: at(-10 * 60_000),
+        latestRunStartedAt: at(-10 * 60_000),
+        latestRunCompletedAt: at(-100),
+        pullRequests: [persistedLink("merged", at(-5 * 60_000))],
+      }),
+      pullRequest: null,
+      nowMs: NOW_MS,
+      autoSettleAfterDays: null,
+      autoSettleOnMerge: true,
+    };
+    expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toEqual(at(-100));
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...input,
+        thread: { ...input.thread, status: "failed" },
+      }),
+    ).toBeNull();
+  });
+
   it("keeps a planning thread active when the agent merges a PR from another checkout", () => {
     const link = { ...persistedLink("merged", at(-5 * 60_000)), source: "agent" as const };
     const thread = shell({
