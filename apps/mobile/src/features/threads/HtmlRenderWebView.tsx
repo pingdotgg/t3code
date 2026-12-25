@@ -9,9 +9,12 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
   HTML_RENDER_NATIVE_SELECTION_SCRIPT,
+  HTML_RENDER_NATIVE_SIZE_SCRIPT,
+  readHtmlRenderNativeSize,
   readHtmlRenderSelection,
   htmlRenderFileName,
-  htmlRenderFrameHeight,
+  htmlRenderFitHeight,
+  htmlRenderHeightFollower,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
   readHtmlRenderImageRequest,
@@ -47,10 +50,6 @@ const ROW_BOTTOM_MARGIN = 8;
 const ACTION_ROW_HEIGHT = 32;
 const FULL_SCREEN_GUTTER = 16;
 
-export function htmlRenderRowHeight(frameHeight: number) {
-  return ACTION_ROW_HEIGHT + frameHeight + ROW_BOTTOM_MARGIN;
-}
-
 export function useHtmlRenderTheme() {
   const { themeId, themeAppearance, themeVariables, systemColorsActive } =
     useAppearancePreferences();
@@ -69,26 +68,7 @@ function postTheme(view: WebView<object> | null, theme: HtmlRenderTheme) {
   );
 }
 
-const OVERFLOW_MESSAGE_TYPE = "t3-html-render-overflow";
-
-const OVERFLOW_SCRIPT = `(function(){var last;function report(){var d=document.documentElement,b=document.body;var x=Math.max(d.scrollWidth,b?b.scrollWidth:0)>window.innerWidth+1,y=Math.max(d.scrollHeight,b?b.scrollHeight:0)>window.innerHeight+1,o=x+","+y;if(o===last)return;last=o;window.ReactNativeWebView.postMessage(JSON.stringify({type:${JSON.stringify(OVERFLOW_MESSAGE_TYPE)},x:x,y:y}));}report();if(window.ResizeObserver){var r=new ResizeObserver(report);r.observe(document.documentElement);if(document.body)r.observe(document.body);}window.addEventListener("resize",report);})();true;`;
-
-type Overflow = { readonly x: boolean; readonly y: boolean };
-
-const NO_OVERFLOW: Overflow = { x: false, y: false };
-
-function readOverflowMessage(message: unknown): Overflow | null {
-  return typeof message === "object" &&
-    message !== null &&
-    "type" in message &&
-    message.type === OVERFLOW_MESSAGE_TYPE &&
-    "x" in message &&
-    typeof message.x === "boolean" &&
-    "y" in message &&
-    typeof message.y === "boolean"
-    ? { x: message.x, y: message.y }
-    : null;
-}
+const NO_OVERFLOW = { x: false, y: false };
 
 function parseMessage(data: string): unknown {
   try {
@@ -117,6 +97,7 @@ export function HtmlRenderWebView(props: {
   readonly title: string;
   readonly onCite?: ((text: string) => boolean) | undefined;
   readonly nested: boolean;
+  readonly onContentHeight?: (height: number) => void;
   readonly onLoad?: () => void;
   readonly onLoadError?: () => void;
 }) {
@@ -132,6 +113,7 @@ export function HtmlRenderWebView(props: {
   const [generation, setGeneration] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [overflow, setOverflow] = useState(NO_OVERFLOW);
+  const [followHeight] = useState(htmlRenderHeightFollower);
   const [preview, setPreview] = useState<FilePreviewSource | null>(null);
   const webView = useRef<WebView<object>>(null);
   const crashes = useRef(0);
@@ -212,7 +194,7 @@ export function HtmlRenderWebView(props: {
         onContentProcessDidTerminate={restart}
         onRenderProcessGone={restart}
         injectedJavaScript={
-          (props.nested ? OVERFLOW_SCRIPT : "") +
+          (props.nested ? HTML_RENDER_NATIVE_SIZE_SCRIPT : "") +
           HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT +
           HTML_RENDER_NATIVE_SELECTION_SCRIPT
         }
@@ -236,8 +218,11 @@ export function HtmlRenderWebView(props: {
               ),
             );
           }
-          const next = props.nested ? readOverflowMessage(message) : null;
-          if (next !== null) setOverflow(next);
+          const size = props.nested ? readHtmlRenderNativeSize(message) : undefined;
+          if (size !== undefined) {
+            setOverflow(size.overflow);
+            props.onContentHeight?.(followHeight(size.height, Date.now()));
+          }
         }}
       />
       <FilePreviewModal source={preview} onRequestClose={() => setPreview(null)} />
@@ -290,12 +275,23 @@ export function ThreadHtmlRender(props: {
   readonly threadId: ThreadId;
   readonly render: HtmlRenderReference;
   readonly frameWidth: number;
+  /** Runs before the page takes a new height after a touch, so the chat can hold its place. */
+  readonly onReaderResize: () => void;
   readonly iconColor: ColorValue;
 }) {
   const gt = useGT();
   const navigation = useNavigation();
   const { attachmentId, title } = props.render;
-  const height = htmlRenderFrameHeight(props.render, props.frameWidth);
+  const [contentHeight, setContentHeight] = useState<number>();
+  const height = htmlRenderFitHeight(props.render, props.frameWidth, contentHeight);
+  const touched = useRef(false);
+  const handleContentHeight = (next: number) => {
+    if (touched.current && contentHeight !== undefined && next !== contentHeight) {
+      touched.current = false;
+      props.onReaderResize();
+    }
+    setContentHeight(next);
+  };
   const fileName = htmlRenderFileName(title);
   const resource = {
     _tag: "attachment" as const,
@@ -362,7 +358,12 @@ export function ThreadHtmlRender(props: {
           </Pressable>
         ) : null}
       </View>
-      <View style={{ height }}>
+      <View
+        style={{ height }}
+        onTouchStart={() => {
+          touched.current = true;
+        }}
+      >
         {uri !== null && !failed ? (
           <HtmlRenderWebView
             key={`${uri}:${attempt}`}
@@ -370,6 +371,7 @@ export function ThreadHtmlRender(props: {
             title={title}
             onCite={props.onCite}
             nested
+            onContentHeight={handleContentHeight}
             onLoadError={handleLoadError}
           />
         ) : failed || asset._tag === "Failure" ? (

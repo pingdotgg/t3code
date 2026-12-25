@@ -25,6 +25,7 @@ import {
   bootstrap,
   escape,
   nativeOpenImage,
+  nativeSize,
   selection,
   filePreviewScroll,
 } from "./htmlRender/assets.generated.ts";
@@ -114,7 +115,7 @@ function measuredHeight(heights: NonNullable<HtmlRenderReference["heights"]>, wi
   return Math.max(heights[low]![1], heights[above]![1]);
 }
 
-/** Mobile frames scroll internally and retain the smaller height limit. */
+/** The height before a page is measured, for a width outside the sampled ones. */
 export function htmlRenderFrameHeight(reference: HtmlRenderReference, width: number) {
   const heights = reference.heights;
   if (heights === undefined || heights.length === 0) {
@@ -320,6 +321,17 @@ export function readHtmlRenderContentSize(data: unknown) {
     width:
       typeof width === "number" && Number.isSafeInteger(width) && width > 0 ? width : undefined,
   };
+}
+
+/** Reports an inline page's size from a native WebView, where the frame bridge stays off. */
+export const HTML_RENDER_NATIVE_SIZE_SCRIPT = `${nativeSize}true;`;
+
+export function readHtmlRenderNativeSize(data: unknown) {
+  const height = readHtmlRenderContentHeight(data);
+  if (height === undefined) return undefined;
+  const { overflow } = (data as { params: { overflow?: { x?: unknown; y?: unknown } | null } })
+    .params;
+  return { height, overflow: { x: overflow?.x === true, y: overflow?.y === true } };
 }
 
 export function readHtmlRenderContentHeight(data: unknown) {
