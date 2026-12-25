@@ -5,6 +5,13 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { editedThreadGroup, groupDraft, threadGroupEdits } from "../threadGroupEditor.ts";
 import { previewThreads } from "../threadRowPreviewThreads.ts";
+import {
+  areAllProjectFoldersCollapsed,
+  canFilterHomeProjectScope,
+  canPinHomeProjectScope,
+  setAllProjectFoldersCollapsed,
+  type HomeProjectScope,
+} from "./homeProjectScopes.ts";
 import { threadGroupEditTargets } from "./threadGroups.ts";
 import { sortActiveThreadsByOrderKey } from "./threadSort.ts";
 // Import through the same entry as the apps so threadList.ts initializes before threadListLayout.ts.
@@ -474,5 +481,136 @@ describe("buildThreadListRowItems time labels", () => {
       before.map((row) => (row.type === "list-thread" ? row.snoozeWakeLabelText : "")),
     ).toEqual([undefined, "5m"]);
     expect(invalidatedRows(before, after)).toBe(2);
+  });
+});
+
+describe("project folders multiline and bulk collapse", () => {
+  it("emits folder-multiline variants without group headings when projectFolders.multiline is enabled", () => {
+    const groupedActive = {
+      ...active!,
+      group: { id: "group-1", name: "Group" },
+    };
+    const groupedSibling = {
+      ...working!,
+      id: ThreadId.make("active-sibling"),
+      projectId: groupedActive.projectId,
+      group: { id: "group-1", name: "Group" },
+    };
+    const baseFolders = {
+      groups: [
+        {
+          key: "project-a",
+          memberProjectRefs: [
+            { environmentId: groupedActive.environmentId, projectId: groupedActive.projectId },
+          ],
+        },
+      ],
+      collapsedKeys: new Set<string>(),
+      showAllKeys: new Set<string>(),
+    };
+    const single = buildThreadListItems({
+      threads: [groupedActive, groupedSibling],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      projectFolders: { ...baseFolders, multiline: false },
+    });
+    const multi = buildThreadListItems({
+      threads: [groupedActive, groupedSibling],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      projectFolders: { ...baseFolders, multiline: true },
+    });
+    expect(single.items.map((item) => item.variant)).toEqual(["folder", "folder"]);
+    expect(multi.items.map((item) => item.variant)).toEqual([
+      "folder-multiline",
+      "folder-multiline",
+    ]);
+    expect(multi.groupHeadings).toEqual([]);
+    const singleRows = buildThreadListRowItems({
+      items: single.items,
+      pendingTasks: [],
+      projectFolders: single.projectFolders,
+    });
+    const multiRows = buildThreadListRowItems({
+      items: multi.items,
+      pendingTasks: [],
+      projectFolders: multi.projectFolders,
+    });
+    expect(threadListRowsAreEqual(singleRows[1]!, multiRows[1]!)).toBe(false);
+  });
+
+  it("tracks and updates bulk project folder collapse without losing hidden folder state", () => {
+    const visible = ["proj-a", "proj-b"];
+    expect(areAllProjectFoldersCollapsed([], new Set(["proj-a"]))).toBe(false);
+    expect(areAllProjectFoldersCollapsed(visible, new Set(["proj-a"]))).toBe(false);
+    expect(areAllProjectFoldersCollapsed(visible, new Set(["proj-a", "proj-b", "hidden"]))).toBe(
+      true,
+    );
+    expect(setAllProjectFoldersCollapsed(visible, ["hidden", "proj-a"], true)).toEqual([
+      "hidden",
+      "proj-a",
+      "proj-b",
+    ]);
+    expect(setAllProjectFoldersCollapsed(visible, ["hidden", "proj-a", "proj-b"], false)).toEqual([
+      "hidden",
+    ]);
+  });
+
+  it("rejects scratch projects when gating folder pin actions and handles archived filtering", () => {
+    const makeProject = (overrides: { isScratch?: boolean; environmentId: EnvironmentId }) =>
+      ({
+        environmentId: overrides.environmentId,
+        id: active!.projectId,
+        title: "t3code",
+        workspaceRoot: "/tmp/t3code",
+        isScratch: overrides.isScratch === true,
+      }) as unknown as HomeProjectScope["representative"];
+    const env1 = EnvironmentId.make("environment-1");
+    const env2 = EnvironmentId.make("environment-2");
+    const regular = makeProject({ environmentId: env1 });
+    const scratch = makeProject({ environmentId: env1, isScratch: true });
+    const secondEnv = makeProject({ environmentId: env2 });
+    const scope = (
+      projects: ReadonlyArray<HomeProjectScope["representative"]>,
+      options: { archived?: boolean; pinned?: boolean } = {},
+    ): HomeProjectScope => ({
+      key: "scope-1",
+      title: "t3code",
+      representative: projects[0]!,
+      projects,
+      projectRefs: projects.map((p) => ({ environmentId: p.environmentId, projectId: p.id })),
+      pinned: options.pinned === true,
+      archived: options.archived === true,
+    });
+    expect(
+      canPinHomeProjectScope({ scope: scope([regular]), canPinEnvironment: (id) => id === env1 }),
+    ).toBe(true);
+    expect(canPinHomeProjectScope({ scope: scope([]), canPinEnvironment: () => true })).toBe(false);
+    expect(canPinHomeProjectScope({ scope: scope([scratch]), canPinEnvironment: () => true })).toBe(
+      false,
+    );
+    expect(
+      canPinHomeProjectScope({
+        scope: scope([regular], { archived: true, pinned: false }),
+        canPinEnvironment: () => true,
+      }),
+    ).toBe(false);
+    expect(
+      canPinHomeProjectScope({
+        scope: scope([regular], { archived: true, pinned: true }),
+        canPinEnvironment: () => true,
+      }),
+    ).toBe(true);
+    expect(
+      canPinHomeProjectScope({
+        scope: scope([regular, secondEnv]),
+        canPinEnvironment: (id) => id === env1,
+      }),
+    ).toBe(false);
+    expect(canFilterHomeProjectScope({ archived: true }, false)).toBe(false);
+    expect(canFilterHomeProjectScope({ archived: true }, true)).toBe(true);
+    expect(canFilterHomeProjectScope({ archived: false }, false)).toBe(true);
   });
 });

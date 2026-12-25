@@ -100,13 +100,17 @@ export function selectGroupDefaultProject<
  * The members a group's icon falls back to, in order, when its representative has no icon.
  * A repository root often has none while a project nested in it does.
  */
+const EMPTY_PROJECT_FALLBACKS: readonly never[] = [];
+
 export function groupIconFallbacks<
   TProject extends Pick<EnvironmentProject, "environmentId" | "id">,
 >(members: ReadonlyArray<TProject>, representative: Pick<TProject, "environmentId" | "id">) {
-  return members.filter(
+  if (members.length <= 1) return EMPTY_PROJECT_FALLBACKS;
+  const fallbacks = members.filter(
     (member) =>
       member.environmentId !== representative.environmentId || member.id !== representative.id,
   );
+  return fallbacks.length === 0 ? EMPTY_PROJECT_FALLBACKS : fallbacks;
 }
 
 /**

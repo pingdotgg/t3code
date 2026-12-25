@@ -703,7 +703,11 @@ it("computes per-row reorderSupported accurately across single pinned, active, s
 
 it("anchors a scrolled thread list only when new active chats are inserted", () => {
   const env = EnvironmentId.make("environment-1");
-  const row = (id: string, variant: "card" | "slim" = "card", pinned = false) => ({
+  const row = (
+    id: string,
+    variant: "card" | "slim" | "folder" | "folder-multiline" = "card",
+    pinned = false,
+  ) => ({
     thread: presentThreadShell(env, makeRawThreadShell({ id: ThreadId.make(id), title: id })),
     variant,
     snoozed: false,
@@ -730,6 +734,15 @@ it("anchors a scrolled thread list only when new active chats are inserted", () 
   expect(isSimpleActiveInsertion(base, list([pinned, row("n1"), row("n2"), a1, a2, settled]))).toBe(
     true,
   );
+  // Folder multiline rows also anchor when new active chats arrive above them.
+  const [f1, f2] = [row("f1", "folder-multiline"), row("f2", "folder-multiline")];
+  const folderMultilineBase = list([f1, f2, settled]);
+  expect(
+    isSimpleActiveInsertion(
+      folderMultilineBase,
+      list([row("fn1", "folder-multiline"), f1, f2, settled]),
+    ),
+  ).toBe(true);
   // A removal, a new pin or a moved row changes rows the reader sees, so the list does not anchor.
   expect(isSimpleActiveInsertion(base, list([pinned, row("n1"), a2, settled]))).toBe(false);
   expect(

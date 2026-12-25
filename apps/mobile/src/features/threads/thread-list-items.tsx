@@ -72,6 +72,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  I18nManager,
   Platform,
   Pressable,
   Text as RNText,
@@ -90,6 +91,7 @@ import { Menu } from "../../components/ui/Menu";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ThreadGroupIcon, ThreadGroupTint } from "./ThreadGroupEditSheet";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
+import { canFilterHomeProjectScope } from "@t3tools/client-runtime/state/home-project-scopes";
 import { groupIconFallbacks, sameProjects } from "@t3tools/client-runtime/state/project-grouping";
 import type {
   ProjectFolderDot,
@@ -139,6 +141,7 @@ import {
 } from "./threadGroupActions";
 import type { BulkThreadListHandlers } from "./ThreadListSelectionBar";
 import {
+  isFolderThreadListVariant,
   layoutThreadListRowMenuActions,
   resolveThreadListProviderStack,
   resolveThreadListRowStatus,
@@ -176,6 +179,7 @@ import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
 import {
+  folderMultilineRowLayout,
   resolveSidebarRowLines,
   type SidebarRowLayout,
   type SidebarRowToken,
@@ -596,6 +600,24 @@ const FOLDER_DOT_CLASS_NAME: Record<ProjectFolderDot, string> = {
   working: "bg-adaptive-sky-600-400",
 };
 
+const FOLDER_MENU_ACTION_IDS = {
+  newThread: "folder:new-thread",
+  filter: "folder:filter",
+  toggle: "folder:toggle",
+  toggleAll: "folder:toggle-all",
+  pin: "folder:pin",
+} as const;
+
+const FOLDER_MENU_STYLE = { minWidth: 0, flex: 1 } as const;
+const FOLDER_CHEVRON_COLLAPSED_STYLE = { transform: [{ rotate: "-90deg" }] } as const;
+const FOLDER_CHEVRON_COLLAPSED_RTL_STYLE = { transform: [{ rotate: "90deg" }] } as const;
+const FOLDER_CHEVRON_EXPANDED_STYLE = { transform: [{ rotate: "0deg" }] } as const;
+const FOLDER_DISABLED_MENU_ATTRS = { disabled: true } as const;
+const PRESSED_OPACITY_STYLE = { opacity: 0.6 } as const;
+const IDLE_OPACITY_STYLE = { opacity: 1 } as const;
+const pressableOpacityStyle = ({ pressed }: { readonly pressed: boolean }) =>
+  pressed ? PRESSED_OPACITY_STYLE : IDLE_OPACITY_STYLE;
+
 const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeader(props: {
   readonly scope: HomeProjectScope;
   readonly collapsed: boolean;
@@ -606,86 +628,196 @@ const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeade
   readonly onToggle: (folderKey: string) => void;
   readonly targetProject?: EnvironmentProject | undefined;
   readonly onNewThreadInProject?: ((project: EnvironmentProject) => void) | undefined;
+  readonly filteredToProject?: boolean;
+  readonly onFilterToProject?: ((folderKey: string | null) => void) | undefined;
+  readonly canToggleAllFolders?: boolean;
+  readonly allFoldersCollapsed?: boolean;
+  readonly onToggleAllFolders?: ((collapsed: boolean) => void) | undefined;
+  readonly onTogglePinProject?: ((scope: HomeProjectScope) => void) | undefined;
 }) {
   const gt = useGT();
-  const { scope, targetProject, onNewThreadInProject } = props;
+  const {
+    scope,
+    collapsed,
+    hiddenCount,
+    dot,
+    disabled,
+    pane,
+    onToggle,
+    targetProject,
+    onNewThreadInProject,
+    filteredToProject,
+    onFilterToProject,
+    canToggleAllFolders,
+    allFoldersCollapsed,
+    onToggleAllFolders,
+    onTogglePinProject,
+  } = props;
   const project = scope.representative;
-  const sidebarPane = props.pane === "sidebar";
+  const sidebarPane = pane === "sidebar";
   const mutedText = sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted";
   const mutedTint = sidebarPane ? "accent-drawer-foreground-muted" : "accent-foreground-muted";
   const folderLabel =
-    props.dot === "attention"
+    dot === "attention"
       ? gt`${{ project: scope.title }}, needs you`
-      : props.dot === "failed"
+      : dot === "failed"
         ? gt`${{ project: scope.title }}, failed`
-        : props.dot === "unread"
+        : dot === "unread"
           ? gt`${{ project: scope.title }}, done`
-          : props.dot === "working"
+          : dot === "working"
             ? gt`${{ project: scope.title }}, working`
             : scope.title;
+  const canFilter =
+    onFilterToProject !== undefined && canFilterHomeProjectScope(scope, Boolean(filteredToProject));
+  const menuActions: MenuAction[] = [];
+  if (targetProject && onNewThreadInProject) {
+    menuActions.push({
+      id: FOLDER_MENU_ACTION_IDS.newThread,
+      title: gt`New thread`,
+      image: "plus",
+    });
+  }
+  if (canFilter) {
+    menuActions.push({
+      id: FOLDER_MENU_ACTION_IDS.filter,
+      title: filteredToProject ? gt`Show all projects` : gt`Filter to project`,
+      image: filteredToProject
+        ? "line.3.horizontal.decrease.circle.fill"
+        : "line.3.horizontal.decrease",
+    });
+  }
+  menuActions.push({
+    id: FOLDER_MENU_ACTION_IDS.toggle,
+    title: collapsed ? gt`Expand folder` : gt`Collapse folder`,
+    image: collapsed ? "chevron.down" : "chevron.up",
+    ...(disabled ? { attributes: FOLDER_DISABLED_MENU_ATTRS } : {}),
+  });
+  if (canToggleAllFolders && onToggleAllFolders) {
+    menuActions.push({
+      id: FOLDER_MENU_ACTION_IDS.toggleAll,
+      title: allFoldersCollapsed ? gt`Expand all folders` : gt`Collapse all folders`,
+      image: allFoldersCollapsed
+        ? "arrow.up.left.and.arrow.down.right"
+        : "arrow.down.right.and.arrow.up.left",
+      ...(disabled ? { attributes: FOLDER_DISABLED_MENU_ATTRS } : {}),
+    });
+  }
+  if (onTogglePinProject) {
+    menuActions.push({
+      id: FOLDER_MENU_ACTION_IDS.pin,
+      title: scope.pinned ? gt`Unpin project` : gt`Pin project`,
+      image: scope.pinned ? "pin.slash" : "pin",
+    });
+  }
+  const onMenuAction = ({ nativeEvent }: { readonly nativeEvent: { readonly event: string } }) => {
+    switch (nativeEvent.event) {
+      case FOLDER_MENU_ACTION_IDS.newThread:
+        if (targetProject && onNewThreadInProject) onNewThreadInProject(targetProject);
+        break;
+      case FOLDER_MENU_ACTION_IDS.filter:
+        if (onFilterToProject && canFilter) {
+          onFilterToProject(filteredToProject ? null : scope.key);
+        }
+        break;
+      case FOLDER_MENU_ACTION_IDS.toggle:
+        if (!disabled) onToggle(scope.key);
+        break;
+      case FOLDER_MENU_ACTION_IDS.toggleAll:
+        if (!disabled && canToggleAllFolders && onToggleAllFolders) {
+          onToggleAllFolders(!allFoldersCollapsed);
+        }
+        break;
+      case FOLDER_MENU_ACTION_IDS.pin:
+        onTogglePinProject?.(scope);
+        break;
+    }
+  };
+  const handleToggle = () => onToggle(scope.key);
+  const accessibilityState = { disabled, expanded: !collapsed };
   return (
     <View className={cn("mt-2 flex-row items-center", sidebarPane ? "pl-3 pr-1" : "pl-5 pr-3")}>
-      <Pressable
+      <Menu
         accessibilityLabel={folderLabel}
         accessibilityRole="button"
-        accessibilityState={{ disabled: props.disabled, expanded: !props.collapsed }}
-        className="min-h-10 flex-1 flex-row items-center gap-2 pr-2"
-        disabled={props.disabled}
-        onPress={() => props.onToggle(scope.key)}
-        style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+        accessibilityState={accessibilityState}
+        actions={menuActions}
+        style={FOLDER_MENU_STYLE}
+        onPressAction={onMenuAction}
+        shouldOpenOnLongPress
       >
-        <ProjectFavicon
-          environmentId={project.environmentId}
-          faviconPath={project.faviconPath}
-          projectIcon={project.projectIcon}
-          size={20}
-          projectTitle={project.title}
-          workspaceRoot={project.workspaceRoot}
-          fallbackProjects={groupIconFallbacks(scope.projects, project)}
-        />
-        <Text
-          className={cn(
-            "min-w-0 flex-1 text-base font-t3-medium",
-            sidebarPane ? "text-drawer-foreground" : "text-foreground",
-          )}
-          numberOfLines={1}
+        <Pressable
+          accessibilityLabel={folderLabel}
+          accessibilityRole="button"
+          accessibilityState={accessibilityState}
+          className="min-h-[44px] flex-row items-center gap-2 pr-2 android:min-h-[48px]"
+          disabled={disabled}
+          onPress={handleToggle}
+          style={pressableOpacityStyle}
         >
-          {scope.title}
-        </Text>
-        {props.dot ? (
-          <View className={cn("h-1.5 w-1.5 rounded-full", FOLDER_DOT_CLASS_NAME[props.dot])} />
-        ) : null}
-        {props.collapsed && props.hiddenCount > 0 ? (
-          <Text className={cn("shrink-0 text-xs tabular-nums", mutedText)}>
-            {props.hiddenCount}
-          </Text>
-        ) : null}
-      </Pressable>
+          <ProjectFavicon
+            environmentId={project.environmentId}
+            faviconPath={project.faviconPath}
+            projectIcon={project.projectIcon}
+            size={20}
+            projectTitle={project.title}
+            workspaceRoot={project.workspaceRoot}
+            fallbackProjects={groupIconFallbacks(scope.projects, project)}
+          />
+          <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
+            <Text
+              className={cn(
+                "min-w-0 shrink text-base font-t3-medium",
+                sidebarPane ? "text-drawer-foreground" : "text-foreground",
+              )}
+              numberOfLines={1}
+            >
+              {scope.title}
+            </Text>
+            {scope.pinned ? (
+              <View className="shrink-0">
+                <SymbolView name="pin" size={11} tintColorClassName={mutedTint} type="monochrome" />
+              </View>
+            ) : null}
+          </View>
+          {dot ? (
+            <View className={cn("h-1.5 w-1.5 rounded-full", FOLDER_DOT_CLASS_NAME[dot])} />
+          ) : null}
+          {collapsed && hiddenCount > 0 ? (
+            <Text className={cn("shrink-0 text-xs tabular-nums", mutedText)}>{hiddenCount}</Text>
+          ) : null}
+        </Pressable>
+      </Menu>
       {targetProject && onNewThreadInProject ? (
         <Pressable
           accessibilityLabel={gt`New thread in ${{ project: scope.title }}`}
           accessibilityRole="button"
-          className="h-10 w-8 items-center justify-center"
+          className="h-[44px] w-[44px] items-center justify-center android:h-[48px] android:w-[48px]"
           onPress={() => onNewThreadInProject(targetProject)}
-          style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+          style={pressableOpacityStyle}
         >
           <SymbolView name="plus" size={14} tintColorClassName={mutedTint} type="monochrome" />
         </Pressable>
       ) : null}
       <Pressable
         accessibilityElementsHidden
-        importantForAccessibility="no"
-        className="h-10 w-7 items-center justify-center"
-        disabled={props.disabled}
-        onPress={() => props.onToggle(scope.key)}
-        style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+        importantForAccessibility="no-hide-descendants"
+        className="h-[44px] w-8 items-center justify-center android:h-[48px]"
+        disabled={disabled}
+        onPress={handleToggle}
+        style={pressableOpacityStyle}
       >
         <SymbolView
           name="chevron.down"
           size={12}
           tintColorClassName={mutedTint}
           type="monochrome"
-          style={{ transform: [{ rotate: props.collapsed ? "-90deg" : "0deg" }] }}
+          style={
+            collapsed
+              ? I18nManager.isRTL
+                ? FOLDER_CHEVRON_COLLAPSED_RTL_STYLE
+                : FOLDER_CHEVRON_COLLAPSED_STYLE
+              : FOLDER_CHEVRON_EXPANDED_STYLE
+          }
         />
       </Pressable>
     </View>
@@ -1083,6 +1215,13 @@ export function renderThreadListProjectFolderRow(input: {
   readonly onToggle: (folderKey: string) => void;
   readonly onToggleShowAll: (folderKey: string) => void;
   readonly pane: "screen" | "sidebar";
+  readonly filteredToProject?: boolean;
+  readonly onFilterToProject?: ((folderKey: string | null) => void) | undefined;
+  readonly canToggleAllFolders?: boolean;
+  readonly allFoldersCollapsed?: boolean;
+  readonly onToggleAllFolders?: ((collapsed: boolean) => void) | undefined;
+  readonly canPinProject?: ((scope: HomeProjectScope) => boolean) | undefined;
+  readonly onTogglePinProject?: ((scope: HomeProjectScope) => void) | undefined;
 }) {
   if (input.item.type === "list-project-folder-more") {
     return (
@@ -1097,6 +1236,10 @@ export function renderThreadListProjectFolderRow(input: {
   const scope = input.scopeByKey.get(input.item.folderKey);
   if (scope === undefined) return null;
   const targetProject = input.resolveNewThreadProject(scope);
+  const onTogglePinProject =
+    input.onTogglePinProject && (input.canPinProject?.(scope) ?? true)
+      ? input.onTogglePinProject
+      : undefined;
   return (
     <ThreadListProjectFolderHeader
       scope={scope}
@@ -1107,6 +1250,12 @@ export function renderThreadListProjectFolderRow(input: {
       onToggle={input.onToggle}
       targetProject={targetProject}
       onNewThreadInProject={input.onNewThreadInProject}
+      filteredToProject={input.filteredToProject}
+      onFilterToProject={input.onFilterToProject}
+      canToggleAllFolders={input.canToggleAllFolders}
+      allFoldersCollapsed={input.allFoldersCollapsed}
+      onToggleAllFolders={input.onToggleAllFolders}
+      onTogglePinProject={onTogglePinProject}
       pane={input.pane}
     />
   );
@@ -1554,7 +1703,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const pinnedRow = props.pinned === true;
   const selectionMode = props.selectionMode === true;
   const multiSelected = selectionMode && props.multiSelected === true;
-  const inFolder = variant === "folder";
+  const inFolder = isFolderThreadListVariant(variant);
+  const isFolderMultiline = variant === "folder-multiline";
   const dormant = useSwipeRowDormant(props.activationKey);
 
   const { providerStack, providerIconUrl } = useMemo(() => {
@@ -2329,6 +2479,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     canOperateThread || (triageOnly && TRIAGE_MENU_ACTION_IDS.has(swipeActions.primary));
 
   const projectIconFallbacks = props.projectIconFallbacks ?? [];
+  const usesCardLines = variant === "card" || isFolderMultiline || grouped;
+  const showsSlimIssues =
+    !usesCardLines &&
+    Boolean(firstIssue) &&
+    !rowLayout.hidden.some((token) => token.id === "issues");
   const muteTitle =
     status === "ready" &&
     recede &&
@@ -2341,87 +2496,103 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     : muteTitle
       ? rowAppearance.mutedForegroundClassName
       : rowAppearance.foregroundClassName;
-  const rowItemContent: ThreadRowItemContent = {
-    environmentId: thread.environmentId,
-    title: thread.title,
-    titleClassName: cn(
-      "text-base",
-      !recede && "font-t3-medium",
-      titleColor,
-      isRegeneratingTitle && "opacity-55",
-    ),
-    project: props.project,
-    projectDisplayName: props.projectDisplayName,
-    projectIconFallbacks,
-    branch: thread.branch,
-    isWorktree: Boolean(thread.worktreePath?.trim()),
-    issues: thread.issues,
-    issueAction:
-      !props.preview && !selectionMode && issueBadgeLabel
-        ? { label: issueBadgeLabel, onPress: handleOpenIssues }
-        : null,
-    pr,
-    pullRequestAction:
-      !props.preview && !selectionMode && prBadgeLabel
-        ? { label: prBadgeLabel, onPress: handleOpenPullRequests }
-        : null,
-    environmentLabel: props.environmentLabel,
-    environmentMachine: props.environmentMachine,
-    agents: providerInstance
+  const rowItemContent: ThreadRowItemContent | null =
+    usesCardLines || showsSlimIssues
       ? {
-          instance: providerInstance,
-          iconUrl: providerIconUrl,
-          nameLabel: providerNameLabel,
-          earlier: providerStack.slice(0, -1),
+          environmentId: thread.environmentId,
+          title: thread.title,
+          titleClassName: cn(
+            "text-base",
+            !recede && "font-t3-medium",
+            titleColor,
+            isRegeneratingTitle && "opacity-55",
+          ),
+          project: props.project,
+          projectDisplayName: props.projectDisplayName,
+          projectIconFallbacks,
+          branch: thread.branch,
+          isWorktree: Boolean(thread.worktreePath?.trim()),
+          issues: thread.issues,
+          issueAction:
+            !props.preview && !selectionMode && issueBadgeLabel
+              ? { label: issueBadgeLabel, onPress: handleOpenIssues }
+              : null,
+          pr,
+          pullRequestAction:
+            !props.preview && !selectionMode && prBadgeLabel
+              ? { label: prBadgeLabel, onPress: handleOpenPullRequests }
+              : null,
+          environmentLabel: props.environmentLabel,
+          environmentMachine: props.environmentMachine,
+          agents: providerInstance
+            ? {
+                instance: providerInstance,
+                iconUrl: providerIconUrl,
+                nameLabel: providerNameLabel,
+                earlier: providerStack.slice(0, -1),
+              }
+            : null,
+          subagents: thread.runningSubagentCount ?? 0,
+          timeLabel,
+          metrics,
+          tone: {
+            text: selected
+              ? selectedThreadRowColors.mutedForegroundClassName
+              : rowAppearance.tertiaryForegroundClassName,
+            icon: selected
+              ? selectedThreadRowColors.mutedIconTintClassName
+              : rowAppearance.tertiaryIconTintClassName,
+            mutedIcon: rowAppearance.mutedIconTintClassName,
+            time: selected
+              ? selectedThreadRowColors.foregroundClassName
+              : rowAppearance.tertiaryForegroundClassName,
+            providerSurfaceColor: rowAppearance.providerIconSurfaceColor,
+          },
         }
-      : null,
-    subagents: thread.runningSubagentCount ?? 0,
-    timeLabel,
-    metrics,
-    tone: {
-      text: selected
-        ? selectedThreadRowColors.mutedForegroundClassName
-        : rowAppearance.tertiaryForegroundClassName,
-      icon: selected
-        ? selectedThreadRowColors.mutedIconTintClassName
-        : rowAppearance.tertiaryIconTintClassName,
-      mutedIcon: rowAppearance.mutedIconTintClassName,
-      time: selected
-        ? selectedThreadRowColors.foregroundClassName
-        : rowAppearance.tertiaryForegroundClassName,
-      providerSurfaceColor: rowAppearance.providerIconSurfaceColor,
-    },
-  };
+      : null;
   const showsError =
     (rawStatus === "failed" || rawStatus === "limited") && Boolean(thread.runtime?.lastError);
   const hasTopTrailing = Boolean(props.hasQueuedMessages || pinnedRow || hostPressure);
-  const statusNode = pendingSync ? (
-    <Text className={cn("text-xs", rowItemContent.tone.time)}>{pendingLabel}</Text>
-  ) : showsWoke ? (
-    <ThreadRowStatus
-      environmentId={thread.environmentId}
-      selected={selected}
-      value={{ kind: "woke", onDismiss: handleAcknowledgeWoke }}
-    />
-  ) : statusEntry ? (
-    <ThreadRowStatus
-      environmentId={thread.environmentId}
-      selected={selected}
-      value={{
-        kind: "run",
-        label: statusEntry,
-        timerStartedAt:
-          status === "preparing" || status === "working"
-            ? resolveThreadWorkingStartedAt(thread)
-            : status === "waiting"
-              ? (thread.latestRun?.completedAt ?? null)
-              : null,
-      }}
-    />
-  ) : undefined;
+  const statusNode =
+    usesCardLines || inFolder ? (
+      pendingSync ? (
+        <Text
+          className={cn(
+            "text-xs",
+            selected
+              ? selectedThreadRowColors.foregroundClassName
+              : rowAppearance.tertiaryForegroundClassName,
+          )}
+        >
+          {pendingLabel}
+        </Text>
+      ) : showsWoke ? (
+        <ThreadRowStatus
+          environmentId={thread.environmentId}
+          selected={selected}
+          value={{ kind: "woke", onDismiss: handleAcknowledgeWoke }}
+        />
+      ) : statusEntry ? (
+        <ThreadRowStatus
+          environmentId={thread.environmentId}
+          selected={selected}
+          value={{
+            kind: "run",
+            label: statusEntry,
+            timerStartedAt:
+              status === "preparing" || status === "working"
+                ? resolveThreadWorkingStartedAt(thread)
+                : status === "waiting"
+                  ? (thread.latestRun?.completedAt ?? null)
+                  : null,
+          }}
+        />
+      ) : undefined
+    ) : undefined;
   const replacesProjectIcon =
     selectionMode &&
     !grouped &&
+    !inFolder &&
     Boolean(props.project) &&
     VISIBLE_ROW_LINES.some((line) => rowLayout[line].some((token) => token.id === "projectIcon"));
   const checkboxSize =
@@ -2435,7 +2606,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       importantForAccessibility="no-hide-descendants"
       className="justify-center"
       style={
-        variant === "card" && !replacesProjectIcon ? { height: metrics.titleLineHeight } : undefined
+        (variant === "card" || isFolderMultiline) && !replacesProjectIcon
+          ? { height: metrics.titleLineHeight }
+          : undefined
       }
     >
       <View
@@ -2463,98 +2636,105 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     </View>
   ) : null;
 
-  const cardContent = (
-    <ThreadRowLines
-      content={rowItemContent}
-      layout={
-        props.outline ? threadGroupRowLayout(props.outline.differences, rowLayout) : rowLayout
-      }
-      projectIconReplacement={replacesProjectIcon ? selectionCheckbox : undefined}
-      error={
-        showsError
-          ? {
-              text: thread.runtime?.lastError ?? "",
-              className: selected
-                ? selectedThreadRowColors.mutedForegroundClassName
-                : status === "limited"
-                  ? "text-warning-foreground"
-                  : "text-danger-foreground",
-            }
-          : null
-      }
-      topTrailing={
-        hasTopTrailing ? (
-          <>
-            {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
-            {pinnedRow ? (
-              <SymbolView
-                name="pin"
-                size={11}
-                tintColorClassName={
-                  selected
-                    ? selectedThreadRowColors.mutedIconTintClassName
-                    : rowAppearance.mutedIconTintClassName
-                }
-                type="monochrome"
-              />
-            ) : null}
-            {hostPressure ? (
-              <ThreadHostPressureIcon
-                note={hostPressure}
-                tintColorClassName={
-                  selected ? selectedThreadRowColors.iconTintClassName : "accent-warning-foreground"
-                }
-              />
-            ) : null}
-          </>
-        ) : undefined
-      }
-      status={statusNode}
-      belowTitle={
-        props.searchMatch ? (
-          <ThreadSearchMatchExcerpt
-            sidebar={sidebarPane}
-            match={props.searchMatch}
-            query={props.searchQuery ?? ""}
-            selected={selected}
-          />
-        ) : null
-      }
-    />
-  );
-
-  // Keep one View around ThreadRowLines so sync/busy opacity changes do not remount its subtree mid-tap.
-  const dimmedCardContent = (
-    <View style={fadeCard ? FADED_CARD_STYLE : syncDimmed ? SYNC_DIMMED_STYLE : undefined}>
-      {cardContent}
-    </View>
-  );
-
-  const fadedCardContent = props.outline ? (
-    <View>
-      <View className="pl-2" style={{ marginLeft: metrics.projectIconSize }}>
-        {dimmedCardContent}
-        {snoozedRow && snoozeWakeLabelText ? (
-          <Text className={cn("text-xs", rowItemContent.tone.text)}>{snoozeWakeLabelText}</Text>
-        ) : null}
-      </View>
-    </View>
-  ) : (
-    dimmedCardContent
-  );
-
-  const selectableCardContent =
-    selectionMode && !replacesProjectIcon ? (
-      <View className="flex-row items-start gap-3">
-        {selectionCheckbox}
-        <View className="min-w-0 flex-1">{fadedCardContent}</View>
-      </View>
-    ) : (
-      fadedCardContent
+  let selectableCardContent: ReactNode = null;
+  if (usesCardLines && rowItemContent !== null) {
+    const cardContent = (
+      <ThreadRowLines
+        content={rowItemContent}
+        layout={
+          props.outline
+            ? threadGroupRowLayout(props.outline.differences, rowLayout)
+            : isFolderMultiline
+              ? folderMultilineRowLayout(rowLayout)
+              : rowLayout
+        }
+        projectIconReplacement={replacesProjectIcon ? selectionCheckbox : undefined}
+        error={
+          showsError
+            ? {
+                text: thread.runtime?.lastError ?? "",
+                className: selected
+                  ? selectedThreadRowColors.mutedForegroundClassName
+                  : status === "limited"
+                    ? "text-warning-foreground"
+                    : "text-danger-foreground",
+              }
+            : null
+        }
+        topTrailing={
+          hasTopTrailing ? (
+            <>
+              {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
+              {pinnedRow ? (
+                <SymbolView
+                  name="pin"
+                  size={11}
+                  tintColorClassName={
+                    selected
+                      ? selectedThreadRowColors.mutedIconTintClassName
+                      : rowAppearance.mutedIconTintClassName
+                  }
+                  type="monochrome"
+                />
+              ) : null}
+              {hostPressure ? (
+                <ThreadHostPressureIcon
+                  note={hostPressure}
+                  tintColorClassName={
+                    selected
+                      ? selectedThreadRowColors.iconTintClassName
+                      : "accent-warning-foreground"
+                  }
+                />
+              ) : null}
+            </>
+          ) : undefined
+        }
+        status={statusNode}
+        belowTitle={
+          props.searchMatch ? (
+            <ThreadSearchMatchExcerpt
+              sidebar={sidebarPane}
+              match={props.searchMatch}
+              query={props.searchQuery ?? ""}
+              selected={selected}
+            />
+          ) : null
+        }
+      />
     );
 
-  const showsSlimIssues =
-    Boolean(firstIssue) && !rowLayout.hidden.some((token) => token.id === "issues");
+    // Keep one View around ThreadRowLines so sync/busy opacity changes do not remount its subtree mid-tap.
+    const dimmedCardContent = (
+      <View style={fadeCard ? FADED_CARD_STYLE : syncDimmed ? SYNC_DIMMED_STYLE : undefined}>
+        {cardContent}
+      </View>
+    );
+
+    const fadedCardContent = props.outline ? (
+      <View>
+        <View className="pl-2" style={{ marginLeft: metrics.projectIconSize }}>
+          {dimmedCardContent}
+          {snoozedRow && snoozeWakeLabelText ? (
+            <Text className={cn("text-xs", rowItemContent.tone.text)}>{snoozeWakeLabelText}</Text>
+          ) : null}
+        </View>
+      </View>
+    ) : (
+      dimmedCardContent
+    );
+
+    selectableCardContent =
+      selectionMode && !replacesProjectIcon ? (
+        <View className="flex-row items-start gap-3">
+          {selectionCheckbox}
+          <View className="min-w-0 flex-1">{fadedCardContent}</View>
+        </View>
+      ) : (
+        fadedCardContent
+      );
+  }
+
   const slimAccessibilityActions = useMemo(
     () => [
       ...(showsSlimIssues && issueBadgeLabel && !props.preview
@@ -2612,7 +2792,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   // iOS exposes the menu around the row to VoiceOver, not the row, so both carry the actions.
   const rowAccessibility = (swipe?: ThreadSwipeAccessibility) => ({
     accessibilityActions: [
-      ...(variant === "card" || props.outline ? rowAccessibilityActions : slimAccessibilityActions),
+      ...(usesCardLines ? rowAccessibilityActions : slimAccessibilityActions),
       ...(swipe?.accessibilityActions ?? []),
     ],
     onAccessibilityAction: (event: AccessibilityActionEvent) => {
@@ -2684,143 +2864,160 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         {...rowPress(close)}
         style={slimStyle}
       >
-        <View
-          style={syncDimmed ? SYNC_DIMMED_STYLE : undefined}
-          className={cn(
-            "flex-row items-center gap-2",
-            inFolder
-              ? cn(
-                  "min-h-[38px] py-1.5",
-                  sidebarPane
-                    ? THREAD_LIST_SIDEBAR_FOLDER_ROW_CONTENT_CLASS_NAME
-                    : THREAD_LIST_FOLDER_ROW_CONTENT_CLASS_NAME,
-                )
-              : cn("min-h-[44px] py-2", THREAD_LIST_ROW_CONTENT_CLASS_NAME, sidebarPane && "px-3"),
-          )}
-        >
-          {selectionMode && !inFolder && props.project ? (
-            selectionCheckbox
-          ) : (
-            <>
-              {selectionCheckbox}
-              {!inFolder &&
-              props.project &&
-              !rowLayout.hidden.some((token) => token.id === "projectIcon") ? (
-                <View className={selected && snoozedRow ? undefined : "opacity-40"}>
-                  <ProjectFavicon
-                    environmentId={thread.environmentId}
-                    faviconPath={props.project.faviconPath}
-                    projectIcon={props.project.projectIcon}
-                    size={metrics.projectIconSize}
-                    projectTitle={props.project.title}
-                    workspaceRoot={props.project.workspaceRoot}
-                    fallbackProjects={projectIconFallbacks}
-                  />
-                </View>
-              ) : null}
-            </>
-          )}
-          <View className="min-w-0 flex-1">
-            <Text
-              className={cn(
-                "text-base",
-                inFolder && !recede && "font-t3-medium",
-                inFolder || selected ? titleColor : rowAppearance.mutedForegroundClassName,
-                (isRegeneratingTitle || (inFolder && fadeCard)) && "opacity-55",
-              )}
-              numberOfLines={1}
-            >
-              {thread.title}
-            </Text>
-            {!inFolder && providerNameLabel ? (
+        {isFolderMultiline ? (
+          <View
+            className={cn(
+              "min-h-[44px] justify-center py-1.5 android:min-h-[48px]",
+              sidebarPane
+                ? THREAD_LIST_SIDEBAR_FOLDER_ROW_CONTENT_CLASS_NAME
+                : THREAD_LIST_FOLDER_ROW_CONTENT_CLASS_NAME,
+            )}
+          >
+            {selectableCardContent}
+          </View>
+        ) : (
+          <View
+            style={syncDimmed ? SYNC_DIMMED_STYLE : undefined}
+            className={cn(
+              "flex-row items-center gap-2",
+              inFolder
+                ? cn(
+                    "min-h-[38px] py-1.5",
+                    sidebarPane
+                      ? THREAD_LIST_SIDEBAR_FOLDER_ROW_CONTENT_CLASS_NAME
+                      : THREAD_LIST_FOLDER_ROW_CONTENT_CLASS_NAME,
+                  )
+                : cn(
+                    "min-h-[44px] py-2",
+                    THREAD_LIST_ROW_CONTENT_CLASS_NAME,
+                    sidebarPane && "px-3",
+                  ),
+            )}
+          >
+            {selectionMode && !inFolder && props.project ? (
+              selectionCheckbox
+            ) : (
+              <>
+                {selectionCheckbox}
+                {!inFolder &&
+                props.project &&
+                !rowLayout.hidden.some((token) => token.id === "projectIcon") ? (
+                  <View className={selected && snoozedRow ? undefined : "opacity-40"}>
+                    <ProjectFavicon
+                      environmentId={thread.environmentId}
+                      faviconPath={props.project.faviconPath}
+                      projectIcon={props.project.projectIcon}
+                      size={metrics.projectIconSize}
+                      projectTitle={props.project.title}
+                      workspaceRoot={props.project.workspaceRoot}
+                      fallbackProjects={projectIconFallbacks}
+                    />
+                  </View>
+                ) : null}
+              </>
+            )}
+            <View className="min-w-0 flex-1">
               <Text
                 className={cn(
-                  "text-xs",
+                  "text-base",
+                  inFolder && !recede && "font-t3-medium",
+                  inFolder || selected ? titleColor : rowAppearance.mutedForegroundClassName,
+                  (isRegeneratingTitle || (inFolder && fadeCard)) && "opacity-55",
+                )}
+                numberOfLines={1}
+              >
+                {thread.title}
+              </Text>
+              {!inFolder && providerNameLabel ? (
+                <Text
+                  className={cn(
+                    "text-xs",
+                    selected
+                      ? selectedThreadRowColors.mutedForegroundClassName
+                      : rowAppearance.tertiaryForegroundClassName,
+                  )}
+                  ellipsizeMode="middle"
+                  numberOfLines={1}
+                >
+                  {providerNameLabel}
+                </Text>
+              ) : null}
+              {props.searchMatch ? (
+                <ThreadSearchMatchExcerpt
+                  sidebar={sidebarPane}
+                  match={props.searchMatch}
+                  query={props.searchQuery ?? ""}
+                  selected={selected}
+                />
+              ) : null}
+            </View>
+            {pinnedRow ? (
+              <SymbolView
+                name="pin"
+                size={11}
+                tintColorClassName={
+                  selected
+                    ? selectedThreadRowColors.mutedIconTintClassName
+                    : rowAppearance.mutedIconTintClassName
+                }
+                type="monochrome"
+              />
+            ) : null}
+            {hostPressure ? (
+              <ThreadHostPressureIcon
+                note={hostPressure}
+                tintColorClassName={
+                  selected ? selectedThreadRowColors.iconTintClassName : "accent-warning-foreground"
+                }
+              />
+            ) : null}
+            {showsSlimIssues && rowItemContent !== null
+              ? threadRowItemNode({ id: "issues", form: null, key: "issues" }, rowItemContent, m)
+              : null}
+            {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
+            {inFolder && statusNode ? (
+              fadeCard ? (
+                <View className="opacity-55">{statusNode}</View>
+              ) : (
+                statusNode
+              )
+            ) : !pendingSync && snoozedRow && snoozeWakeLabelText !== undefined ? (
+              <View className="flex-row items-center gap-1">
+                <SymbolView
+                  name="alarm"
+                  size={12}
+                  tintColorClassName={
+                    selected
+                      ? selectedThreadRowColors.mutedIconTintClassName
+                      : "accent-adaptive-sky-600-400"
+                  }
+                  type="monochrome"
+                />
+                <Text
+                  className={cn(
+                    "font-mono text-sm tabular-nums",
+                    selected
+                      ? selectedThreadRowColors.mutedForegroundClassName
+                      : "text-adaptive-sky-600-400",
+                  )}
+                >
+                  {snoozeWakeLabelText}
+                </Text>
+              </View>
+            ) : (
+              <Text
+                className={cn(
+                  inFolder ? "text-xs tabular-nums" : "font-mono text-sm tabular-nums",
                   selected
                     ? selectedThreadRowColors.mutedForegroundClassName
                     : rowAppearance.tertiaryForegroundClassName,
                 )}
-                ellipsizeMode="middle"
-                numberOfLines={1}
               >
-                {providerNameLabel}
+                {timeLabel}
               </Text>
-            ) : null}
-            {props.searchMatch ? (
-              <ThreadSearchMatchExcerpt
-                sidebar={sidebarPane}
-                match={props.searchMatch}
-                query={props.searchQuery ?? ""}
-                selected={selected}
-              />
-            ) : null}
+            )}
           </View>
-          {pinnedRow ? (
-            <SymbolView
-              name="pin"
-              size={11}
-              tintColorClassName={
-                selected
-                  ? selectedThreadRowColors.mutedIconTintClassName
-                  : rowAppearance.mutedIconTintClassName
-              }
-              type="monochrome"
-            />
-          ) : null}
-          {hostPressure ? (
-            <ThreadHostPressureIcon
-              note={hostPressure}
-              tintColorClassName={
-                selected ? selectedThreadRowColors.iconTintClassName : "accent-warning-foreground"
-              }
-            />
-          ) : null}
-          {showsSlimIssues
-            ? threadRowItemNode({ id: "issues", form: null, key: "issues" }, rowItemContent, m)
-            : null}
-          {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
-          {inFolder && statusNode ? (
-            fadeCard ? (
-              <View className="opacity-55">{statusNode}</View>
-            ) : (
-              statusNode
-            )
-          ) : !pendingSync && snoozedRow && snoozeWakeLabelText !== undefined ? (
-            <View className="flex-row items-center gap-1">
-              <SymbolView
-                name="alarm"
-                size={12}
-                tintColorClassName={
-                  selected
-                    ? selectedThreadRowColors.mutedIconTintClassName
-                    : "accent-adaptive-sky-600-400"
-                }
-                type="monochrome"
-              />
-              <Text
-                className={cn(
-                  "font-mono text-sm tabular-nums",
-                  selected
-                    ? selectedThreadRowColors.mutedForegroundClassName
-                    : "text-adaptive-sky-600-400",
-                )}
-              >
-                {snoozeWakeLabelText}
-              </Text>
-            </View>
-          ) : (
-            <Text
-              className={cn(
-                inFolder ? "text-xs tabular-nums" : "font-mono text-sm tabular-nums",
-                selected
-                  ? selectedThreadRowColors.mutedForegroundClassName
-                  : rowAppearance.tertiaryForegroundClassName,
-              )}
-            >
-              {timeLabel}
-            </Text>
-          )}
-        </View>
+        )}
       </RowPressable>
     );
 
@@ -2861,7 +3058,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           dormant={dormant}
           threadKey={`${thread.environmentId}:${thread.id}`}
           backgroundColor={rowAppearance.swipeBackgroundColor}
-          compactActions={variant !== "card"}
+          compactActions={variant !== "card" && !isFolderMultiline}
           containerStyle={swipeContainerStyle}
           enableTrackpadSwipe
           fullSwipeAction={buttons.primary === null ? "none" : "primary"}

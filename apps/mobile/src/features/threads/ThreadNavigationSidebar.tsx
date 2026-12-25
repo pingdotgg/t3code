@@ -39,9 +39,12 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import * as Dialog from "../../components/ui/Dialog";
 import { useBarInset } from "../../components/ui/useBarInset";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { useProjects } from "../../state/entities";
+import { projectEnvironment } from "../../state/projects";
+import { readEnvironmentScope } from "../../state/session";
 import {
   searchThreadShellsAtom,
   steadyNavigationThreadShellsAtom,
@@ -62,6 +65,7 @@ import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
 import { useWorkspaceState } from "../../state/workspace";
 import { useSavedEnvironmentLabels } from "../../state/use-remote-environment-registry";
 import {
+  useThreadListProjectFolderActions,
   useThreadListProjectFolders,
   useThreadList,
   useThreadListSnoozePresets,
@@ -319,6 +323,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     workingShelfEnabled,
     workingShelfExpanded,
     boringSidebarEnabled,
+    boringSidebarMultilineRows,
     collapsedProjectFolderKeys,
     toggledGroupKeys,
     toggleThreadGroup,
@@ -326,6 +331,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     toggleSnoozedShelf,
     toggleWorkingShelf,
     toggleProjectFolder,
+    setAllProjectFoldersCollapsed,
   } = useThreadListShelfPreferences();
   const [readListedThreadGroups] = useState(createListedThreadGroupsCache);
   const listedThreadGroups = readListedThreadGroups(launchingThreads);
@@ -337,6 +343,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     resolveNewThreadProject,
   } = useThreadListProjectFolders({
     enabled: boringSidebarEnabled,
+    multiline: boringSidebarMultilineRows,
     projectScopes,
     threads: launchingThreads,
     filterScope: selectedProjectScope,
@@ -351,6 +358,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     snoozeEnvironmentIds,
     snoozePresetsByEnvironmentId,
     pinningEnvironmentIds,
+    projectPinningEnvironmentIds,
     autoSettleOptOutEnvironmentIds,
     pinReorderEnvironmentIds,
     activeReorderEnvironmentIds,
@@ -474,6 +482,23 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   };
   // Destructure callback props; capturing all props would invalidate these row-closing handlers on unrelated changes.
   const { onSelectThread, onOpenThreadPullRequests, onNewThreadInProject, searchQuery } = props;
+  const {
+    canToggleAllFolders,
+    allFoldersCollapsed,
+    handleToggleAllFolders,
+    canPinProject,
+    togglePinProject,
+  } = useThreadListProjectFolderActions({
+    enabled: boringSidebarEnabled,
+    projectFolders: threadListLayout.projectFolders,
+    collapsedKeys: collapsedProjectFolderKeys,
+    setAllProjectFoldersCollapsed,
+    projectPinningEnvironmentIds,
+    rowPermissionsByEnvironmentId,
+    updateProjectCommand: projectEnvironment.update,
+    readEnvironmentScope,
+    alert: Dialog.alert,
+  });
   // A row listed for a message match opens the thread at that message, by
   // tap or by shortcut.
   const handleSelectThread = (thread: EnvironmentThreadShell) => {
@@ -519,6 +544,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     selectedThreadKeys,
     preferredFolderProjectKey,
     folderScopeByKey,
+    filteredProjectKey: boringSidebarEnabled ? selectedProjectKey : null,
+    canToggleAllFolders,
+    allFoldersCollapsed,
+    projectPinningEnvironmentIds: boringSidebarEnabled ? projectPinningEnvironmentIds : null,
     projectByKey,
     projectIconFallbacksByKey,
     projectDisplayNameByKey,
@@ -729,6 +758,14 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           onNewThreadInProject,
           onToggle: toggleProjectFolder,
           onToggleShowAll: toggleProjectFolderShowAll,
+          filteredToProject:
+            selectedProjectScope !== null && selectedProjectScope.key === item.folderKey,
+          onFilterToProject: setSelectedProjectKey,
+          canToggleAllFolders,
+          allFoldersCollapsed,
+          onToggleAllFolders: handleToggleAllFolders,
+          canPinProject,
+          onTogglePinProject: togglePinProject,
           pane: "sidebar",
         });
       case "list-working-shelf":

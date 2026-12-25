@@ -284,3 +284,47 @@ export function resolveProjectFolderNewThreadProject(input: {
       : undefined) ?? [input.scope.representative, ...input.scope.projects].find(eligible)
   );
 }
+
+/** True when every listed project folder is currently collapsed. */
+export function areAllProjectFoldersCollapsed(
+  folderKeys: ReadonlyArray<string>,
+  collapsedKeys: ReadonlySet<string>,
+): boolean {
+  return folderKeys.length > 0 && folderKeys.every((key) => collapsedKeys.has(key));
+}
+
+/** Collapse or expand only the listed project folders, preserving any hidden folders' saved state. */
+export function setAllProjectFoldersCollapsed(
+  folderKeys: ReadonlyArray<string>,
+  collapsedKeys: ReadonlyArray<string>,
+  collapsed: boolean,
+): string[] {
+  const next = new Set(collapsedKeys);
+  for (const key of folderKeys) {
+    if (collapsed) next.add(key);
+    else next.delete(key);
+  }
+  return [...next];
+}
+
+/** True when a folder may pin or unpin: non-archived (or already pinned), non-scratch, and pinnable on every checkout's environment. */
+export function canPinHomeProjectScope(input: {
+  readonly scope: HomeProjectScope;
+  readonly canPinEnvironment: (environmentId: EnvironmentId) => boolean;
+}): boolean {
+  return (
+    (!input.scope.archived || input.scope.pinned) &&
+    input.scope.projects.length > 0 &&
+    input.scope.projects.every(
+      (project) => !project.isScratch && input.canPinEnvironment(project.environmentId),
+    )
+  );
+}
+
+/** True when a folder header may offer Filter to project / Show all projects. */
+export function canFilterHomeProjectScope(
+  scope: Pick<HomeProjectScope, "archived">,
+  filteredToProject: boolean,
+): boolean {
+  return filteredToProject || !scope.archived;
+}

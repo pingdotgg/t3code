@@ -56,6 +56,7 @@ import {
   ANDROID_READING_MAX_WIDTH,
   deriveCenteredContentHorizontalPadding,
 } from "../../lib/layout";
+import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { FloatingActionButton } from "../../components/ui/FloatingActionButton";
 import type { WorkspaceEnvironment, WorkspaceState } from "../../state/workspaceModel";
@@ -74,6 +75,7 @@ import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspace
 import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import { useThreadListSearchMatches } from "../threads/useThreadListSearchMatches";
 import {
+  useThreadListProjectFolderActions,
   useThreadListProjectFolders,
   useThreadList,
   useThreadListSnoozePresets,
@@ -84,6 +86,8 @@ import { useSearchScrollRestoration } from "../layout/workspace/useSearchScrollR
 import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge";
 import { useThreadJumpShortcuts } from "../keyboard/threadKeyboardShortcuts";
 import { usePendingThreadOrder } from "../../state/thread-order";
+import { projectEnvironment } from "../../state/projects";
+import { readEnvironmentScope } from "../../state/session";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
 import { threadRowPermissionsAtom } from "../../state/thread-row-permissions-atom";
@@ -475,6 +479,7 @@ export function HomeScreen(props: HomeScreenProps) {
     workingShelfEnabled,
     workingShelfExpanded,
     boringSidebarEnabled,
+    boringSidebarMultilineRows,
     collapsedProjectFolderKeys,
     toggledGroupKeys,
     toggleThreadGroup,
@@ -482,6 +487,7 @@ export function HomeScreen(props: HomeScreenProps) {
     toggleSnoozedShelf,
     toggleWorkingShelf,
     toggleProjectFolder,
+    setAllProjectFoldersCollapsed,
   } = useThreadListShelfPreferences();
   const [readListedThreadGroups] = useState(createListedThreadGroupsCache);
   const listedThreadGroups = readListedThreadGroups(props.threads);
@@ -493,6 +499,7 @@ export function HomeScreen(props: HomeScreenProps) {
     resolveNewThreadProject,
   } = useThreadListProjectFolders({
     enabled: boringSidebarEnabled,
+    multiline: boringSidebarMultilineRows,
     projectScopes,
     threads: props.threads,
     filterScope: scopedProjectGroup,
@@ -508,6 +515,7 @@ export function HomeScreen(props: HomeScreenProps) {
     snoozeEnvironmentIds,
     snoozePresetsByEnvironmentId,
     pinningEnvironmentIds,
+    projectPinningEnvironmentIds,
     autoSettleOptOutEnvironmentIds,
     pinReorderEnvironmentIds,
     activeReorderEnvironmentIds,
@@ -556,7 +564,24 @@ export function HomeScreen(props: HomeScreenProps) {
   });
   // Called as `props.onSelectThread(...)`, the compiler would cache this handler on the whole
   // props object, which is new on every render of Home's parent.
-  const { onSelectThread, onNewThreadInProject } = props;
+  const { onSelectThread, onNewThreadInProject, onProjectChange } = props;
+  const {
+    canToggleAllFolders,
+    allFoldersCollapsed,
+    handleToggleAllFolders,
+    canPinProject,
+    togglePinProject,
+  } = useThreadListProjectFolderActions({
+    enabled: boringSidebarEnabled,
+    projectFolders: threadListLayout.projectFolders,
+    collapsedKeys: collapsedProjectFolderKeys,
+    setAllProjectFoldersCollapsed,
+    projectPinningEnvironmentIds,
+    rowPermissionsByEnvironmentId,
+    updateProjectCommand: projectEnvironment.update,
+    readEnvironmentScope,
+    alert: Dialog.alert,
+  });
   // A row listed for a message match opens the thread at that message, by
   // tap or by shortcut.
   const selectThread = (thread: EnvironmentThreadShell) => {
@@ -604,7 +629,7 @@ export function HomeScreen(props: HomeScreenProps) {
     props.pendingTasks.length > 0 ||
     threadListLayout.settledCount > 0 ||
     (boringSidebarEnabled &&
-      (props.projects.some((project) => project.pinnedAt != null && project.archivedAt == null) ||
+      (projectScopes.some((scope) => scope.pinned && !scope.archived) ||
         scopedProjectGroup !== null ||
         (threadListLayout.projectFolders?.length ?? 0) > 0));
   const listPaddingBottom = Math.max(
@@ -758,6 +783,13 @@ export function HomeScreen(props: HomeScreenProps) {
         onNewThreadInProject,
         onToggle: toggleProjectFolder,
         onToggleShowAll: toggleProjectFolderShowAll,
+        filteredToProject: scopedProjectGroup !== null && scopedProjectGroup.key === item.folderKey,
+        onFilterToProject: onProjectChange,
+        canToggleAllFolders,
+        allFoldersCollapsed,
+        onToggleAllFolders: handleToggleAllFolders,
+        canPinProject,
+        onTogglePinProject: togglePinProject,
         pane: sidebarSurface ? "sidebar" : "screen",
       });
     }
@@ -914,6 +946,10 @@ export function HomeScreen(props: HomeScreenProps) {
     selectedThreadKeys,
     preferredFolderProjectKey,
     folderScopeByKey,
+    filteredProjectKey: boringSidebarEnabled ? (scopedProjectGroup?.key ?? null) : null,
+    canToggleAllFolders,
+    allFoldersCollapsed,
+    projectPinningEnvironmentIds: boringSidebarEnabled ? projectPinningEnvironmentIds : null,
     threadSearchMatchByKey,
     rowLayout,
     threadSwipes,

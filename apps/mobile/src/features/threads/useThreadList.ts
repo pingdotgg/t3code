@@ -1,10 +1,17 @@
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { foldSearchText } from "@t3tools/shared/path";
 import {
+  areAllProjectFoldersCollapsed,
   buildBoringProjectFolderScopes,
+  canPinHomeProjectScope,
   resolveProjectFolderNewThreadProject,
   toProjectFolderGroups,
   type HomeProjectScope,
 } from "@t3tools/client-runtime/state/home-project-scopes";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -21,13 +28,18 @@ import {
   type ThreadListMessageMatches,
   type ThreadListProjectFolders,
 } from "@t3tools/client-runtime/state/thread-list";
+import { AuthOrchestrationOperateScope, type AuthEnvironmentScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
-import { useLocale, useMessages } from "gt-react-native";
+import { useGT, useLocale, useMessages } from "gt-react-native";
 import { useMemo, useState, useSyncExternalStore } from "react";
 
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
+import { useStableCallback } from "../../lib/useStableCallback";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/olderSettledShelf";
+import type { projectEnvironment } from "../../state/projects";
+import type { ThreadRowPermissions } from "../../state/thread-row-permissions";
+import { useAtomCommand } from "../../state/use-atom-command";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { resolveThreadListSnoozePresetsByEnvironment } from "./threadList";
 import { computeThreadMoveAvailability } from "./threadOrder";
@@ -428,6 +440,7 @@ const EMPTY_PROJECT_SCOPES: ReadonlyMap<string, HomeProjectScope> = new Map();
 
 export function useThreadListProjectFolders(input: {
   readonly enabled: boolean;
+  readonly multiline?: boolean;
   readonly projectScopes: ReadonlyArray<HomeProjectScope>;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly filterScope: HomeProjectScope | null;
@@ -435,6 +448,7 @@ export function useThreadListProjectFolders(input: {
   readonly selectedThreadKey: string | null;
 }) {
   const { enabled, projectScopes, threads, filterScope, collapsedKeys, selectedThreadKey } = input;
+  const multiline = input.multiline === true;
   const [showAllKeys, setShowAllKeys] = useState<ReadonlySet<string>>(() => new Set());
   const scopeByKey = useMemo(() => {
     if (!enabled) return EMPTY_PROJECT_SCOPES;
@@ -448,10 +462,11 @@ export function useThreadListProjectFolders(input: {
       groups: toProjectFolderGroups(scopes, filterScope !== null),
       collapsedKeys,
       showAllKeys,
+      multiline,
     };
-  }, [enabled, projectScopes, threads, filterScope, collapsedKeys, showAllKeys]);
+  }, [enabled, projectScopes, threads, filterScope, collapsedKeys, showAllKeys, multiline]);
   const selectedThread =
-    selectedThreadKey === null
+    !enabled || selectedThreadKey === null
       ? undefined
       : threads.find((t) => scopedThreadKey(t.environmentId, t.id) === selectedThreadKey);
   const preferredProjectRef = selectedThread
@@ -475,5 +490,114 @@ export function useThreadListProjectFolders(input: {
       canOperate: (environmentId: EnvironmentId) => boolean,
     ): EnvironmentProject | undefined =>
       resolveProjectFolderNewThreadProject({ scope, preferredProjectRef, canOperate }),
+  };
+}
+
+const EMPTY_FOLDER_KEYS: ReadonlyArray<string> = [];
+const inFlightFolderPinKeys = new Set<string>();
+
+export function useThreadListProjectFolderActions(input: {
+  readonly enabled: boolean;
+  readonly projectFolders: ReadonlyArray<{ readonly key: string }> | null | undefined;
+  readonly collapsedKeys: ReadonlySet<string>;
+  readonly setAllProjectFoldersCollapsed: (
+    folderKeys: ReadonlyArray<string>,
+    collapsed: boolean,
+  ) => void;
+  readonly projectPinningEnvironmentIds: ReadonlySet<EnvironmentId>;
+  readonly rowPermissionsByEnvironmentId: ReadonlyMap<EnvironmentId, ThreadRowPermissions>;
+  readonly updateProjectCommand: typeof projectEnvironment.update;
+  readonly readEnvironmentScope: (
+    environmentId: EnvironmentId,
+    scope: AuthEnvironmentScope,
+  ) => boolean;
+  readonly alert: (title: string, message?: string) => void;
+}) {
+  const {
+    enabled,
+    projectFolders,
+    collapsedKeys,
+    setAllProjectFoldersCollapsed,
+    projectPinningEnvironmentIds,
+    rowPermissionsByEnvironmentId,
+    updateProjectCommand,
+    readEnvironmentScope,
+    alert,
+  } = input;
+  const gt = useGT();
+  const messages = useMessages();
+  const updateProject = useAtomCommand(updateProjectCommand, {
+    label: "project update",
+    reportFailure: true,
+  });
+  const folderKeys = useMemo(
+    () =>
+      enabled && projectFolders != null && projectFolders.length > 0
+        ? projectFolders.map((folder) => folder.key)
+        : EMPTY_FOLDER_KEYS,
+    [enabled, projectFolders],
+  );
+  const canToggleAllFolders = folderKeys.length > 1;
+  const allFoldersCollapsed =
+    folderKeys.length > 0 && areAllProjectFoldersCollapsed(folderKeys, collapsedKeys);
+  const handleToggleAllFolders = useStableCallback((collapsed: boolean) => {
+    if (folderKeys.length === 0) return;
+    setAllProjectFoldersCollapsed(folderKeys, collapsed);
+  });
+  const canPinProject = (scope: HomeProjectScope) =>
+    canPinHomeProjectScope({
+      scope,
+      canPinEnvironment: (environmentId) =>
+        projectPinningEnvironmentIds.has(environmentId) &&
+        rowPermissionsByEnvironmentId.get(environmentId)?.canOperateThread === true,
+    });
+  const togglePinProject = (scope: HomeProjectScope) => {
+    if (inFlightFolderPinKeys.has(scope.key)) return;
+    const pinned = !scope.pinned;
+    const failureTitle = pinned ? gt`Could not pin project` : gt`Could not unpin project`;
+    if (
+      scope.projects.some(
+        (member) =>
+          !projectPinningEnvironmentIds.has(member.environmentId) ||
+          !readEnvironmentScope(member.environmentId, AuthOrchestrationOperateScope),
+      )
+    ) {
+      alert(failureTitle, gt`This connection can no longer change it.`);
+      return;
+    }
+    inFlightFolderPinKeys.add(scope.key);
+    void (async () => {
+      for (const member of scope.projects) {
+        if (!readEnvironmentScope(member.environmentId, AuthOrchestrationOperateScope)) {
+          alert(failureTitle, gt`This connection can no longer change it.`);
+          break;
+        }
+        const result = await updateProject({
+          environmentId: member.environmentId,
+          input: { projectId: member.id, pinned },
+        });
+        if (result._tag === "Failure") {
+          if (!isAtomCommandInterrupted(result)) {
+            const error = squashAtomCommandFailure(result);
+            alert(
+              failureTitle,
+              error instanceof Error
+                ? (errorDisplayMessage(error, messages) ?? error.message)
+                : gt`An error occurred.`,
+            );
+          }
+          break;
+        }
+      }
+    })().finally(() => {
+      inFlightFolderPinKeys.delete(scope.key);
+    });
+  };
+  return {
+    canToggleAllFolders,
+    allFoldersCollapsed,
+    handleToggleAllFolders,
+    canPinProject,
+    togglePinProject,
   };
 }

@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { setAllProjectFoldersCollapsed as updateAllProjectFoldersCollapsed } from "@t3tools/client-runtime/state/home-project-scopes";
 import { toggleThreadGroupCollapse } from "@t3tools/client-runtime/state/thread-groups";
 import type { ThreadListGroupHeading } from "@t3tools/client-runtime/state/thread-list";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -19,6 +20,8 @@ export function useThreadListShelfPreferences() {
   const workingShelfExpanded =
     loaded && preferencesResult.value.threadListWorkingShelfExpanded === true;
   const boringSidebarEnabled = loaded && preferencesResult.value.boringSidebarEnabled === true;
+  const boringSidebarMultilineRows =
+    loaded && preferencesResult.value.boringSidebarMultilineRows === true;
   const collapsedFolders = loaded
     ? preferencesResult.value.threadListCollapsedProjectFolders
     : null;
@@ -64,6 +67,18 @@ export function useThreadListShelfPreferences() {
       },
     });
   };
+  const setAllProjectFoldersCollapsed = (folderKeys: ReadonlyArray<string>, collapsed: boolean) => {
+    if (!loaded || folderKeys.length === 0) return;
+    void savePreferences({
+      transform: (current) => ({
+        threadListCollapsedProjectFolders: updateAllProjectFoldersCollapsed(
+          folderKeys,
+          current.threadListCollapsedProjectFolders ?? [],
+          collapsed,
+        ),
+      }),
+    });
+  };
 
   const toggleThreadGroup = ({ section, group }: ThreadListGroupHeading) => {
     if (!loaded) return;
@@ -85,6 +100,7 @@ export function useThreadListShelfPreferences() {
     workingShelfEnabled,
     workingShelfExpanded,
     boringSidebarEnabled,
+    boringSidebarMultilineRows,
     collapsedProjectFolderKeys,
     toggledGroupKeys,
     toggleThreadGroup,
@@ -92,5 +108,6 @@ export function useThreadListShelfPreferences() {
     toggleSnoozedShelf,
     toggleWorkingShelf,
     toggleProjectFolder,
+    setAllProjectFoldersCollapsed,
   } as const;
 }

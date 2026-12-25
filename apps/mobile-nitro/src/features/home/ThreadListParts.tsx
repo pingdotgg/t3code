@@ -14,7 +14,7 @@ import { msg, plural, part } from "gt-i18n";
 import { useNavigation, type StackNavigationProp } from "nitro-ui-navigation";
 import type { DetailRoutes } from "../../routes.ts";
 import { Platform } from "nitro-ui-core";
-import { useRef } from "react";
+import { useMemo, useRef } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -90,6 +90,27 @@ const FOLDER_DOT_COLOR: Record<ProjectFolderDot, (theme: Theme) => string> = {
   unread: (theme) => theme.online,
   working: (theme) => theme.working,
 };
+
+type FolderDotStyles = Record<
+  ProjectFolderDot,
+  { readonly background: string; readonly cornerRadius: 3 }
+>;
+
+const folderDotStylesCache = new WeakMap<Theme, FolderDotStyles>();
+
+export function folderDotStyles(theme: Theme): FolderDotStyles {
+  let styles = folderDotStylesCache.get(theme);
+  if (styles === undefined) {
+    styles = {
+      attention: { background: FOLDER_DOT_COLOR.attention(theme), cornerRadius: 3 },
+      failed: { background: FOLDER_DOT_COLOR.failed(theme), cornerRadius: 3 },
+      unread: { background: FOLDER_DOT_COLOR.unread(theme), cornerRadius: 3 },
+      working: { background: FOLDER_DOT_COLOR.working(theme), cornerRadius: 3 },
+    };
+    folderDotStylesCache.set(theme, styles);
+  }
+  return styles;
+}
 
 const GROUP_MENU_ACTION_IDS = {
   edit: "group:edit",
@@ -325,10 +346,7 @@ export function ThreadGroupHeader(props: {
             {heading.group.name}
           </Text>
           {heading.dot !== null ? (
-            <View
-              layout={GROUP_DOT_LAYOUT}
-              style={{ background: FOLDER_DOT_COLOR[heading.dot](theme), cornerRadius: 3 }}
-            />
+            <View layout={GROUP_DOT_LAYOUT} style={folderDotStyles(theme)[heading.dot]} />
           ) : null}
           {props.sharedWakeLabelText !== undefined ? (
             <View layout={GROUP_WAKE_LAYOUT}>
@@ -370,90 +388,201 @@ export function ThreadGroupHeader(props: {
   );
 }
 
+const FOLDER_MENU_ACTION_IDS = {
+  newThread: "folder:new-thread",
+  filter: "folder:filter",
+  toggle: "folder:toggle",
+  toggleAll: "folder:toggle-all",
+  pin: "folder:pin",
+} as const;
+const FOLDER_HEADER_LAYOUT = {
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  marginTop: 8,
+  paddingLeft: 20,
+  paddingRight: 12,
+};
+const SIDEBAR_FOLDER_HEADER_LAYOUT = {
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  marginTop: 8,
+  paddingLeft: SIDEBAR_EDGE_INSET,
+  paddingRight: 10,
+};
+const FOLDER_PRESSABLE_LAYOUT = {
+  minHeight: GROUP_HEADER_MIN_HEIGHT,
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  gap: 8,
+  paddingRight: 8,
+};
+const FOLDER_NEW_THREAD_LAYOUT = {
+  width: GROUP_HEADER_MIN_HEIGHT,
+  height: GROUP_HEADER_MIN_HEIGHT,
+  alignItems: "center" as const,
+  justifyContent: "center" as const,
+};
+const FOLDER_CHEVRON_LAYOUT = {
+  width: 36,
+  height: GROUP_HEADER_MIN_HEIGHT,
+  alignItems: "center" as const,
+  justifyContent: "center" as const,
+};
+const FOLDER_TITLE_WRAP_LAYOUT = {
+  flex: 1,
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  gap: 6,
+};
+const FOLDER_TITLE_TEXT_LAYOUT = { flexShrink: 1 } as const;
+
 export function ProjectFolderHeader(props: {
   readonly scope: HomeProjectScope;
   readonly collapsed: boolean;
   readonly hiddenCount: number;
   readonly dot: ProjectFolderDot | null;
+  readonly disabled?: boolean;
   readonly onToggle: () => void;
   readonly onNewThread?: (() => void) | undefined;
+  readonly filteredToProject?: boolean | undefined;
+  readonly onFilterToProject?: (() => void) | undefined;
+  readonly getAllFoldersCollapsed?: (() => boolean) | undefined;
+  readonly onToggleAllFolders?: (() => void) | undefined;
+  readonly onTogglePinProject?: (() => void) | undefined;
   readonly sidebarPane?: boolean;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const project = props.scope.representative;
+  const fallbackProjects = useMemo(
+    () => groupIconFallbacks(props.scope.projects, project),
+    [props.scope.projects, project],
+  );
   const sidebarPane = props.sidebarPane === true;
   const titleColor = sidebarPane ? theme.drawerForeground : theme.foreground;
   const mutedColor = sidebarPane ? theme.drawerForegroundMuted : theme.muted;
+  const contextMenuItems = (): ReadonlyArray<MenuEntry> => {
+    const entries: MenuEntry[] = [];
+    if (props.onNewThread !== undefined) {
+      entries.push({
+        id: FOLDER_MENU_ACTION_IDS.newThread,
+        title: m(msg("New thread")),
+        systemImage: "plus",
+      });
+    }
+    if (props.onFilterToProject !== undefined) {
+      entries.push({
+        id: FOLDER_MENU_ACTION_IDS.filter,
+        title: props.filteredToProject ? m(msg("Show all projects")) : m(msg("Filter to project")),
+        systemImage:
+          props.filteredToProject === true
+            ? "line.3.horizontal.decrease.circle.fill"
+            : "line.3.horizontal.decrease",
+      });
+    }
+    entries.push({
+      id: FOLDER_MENU_ACTION_IDS.toggle,
+      title: props.collapsed ? m(msg("Expand folder")) : m(msg("Collapse folder")),
+      systemImage: props.collapsed ? "chevron.down" : "chevron.up",
+      disabled: props.disabled === true,
+    });
+    if (props.onToggleAllFolders !== undefined) {
+      const allFoldersCollapsed = props.getAllFoldersCollapsed?.() ?? false;
+      entries.push({
+        id: FOLDER_MENU_ACTION_IDS.toggleAll,
+        title: allFoldersCollapsed ? m(msg("Expand all folders")) : m(msg("Collapse all folders")),
+        systemImage: allFoldersCollapsed
+          ? "arrow.up.left.and.arrow.down.right"
+          : "arrow.down.right.and.arrow.up.left",
+        disabled: props.disabled === true,
+      });
+    }
+    if (props.onTogglePinProject !== undefined) {
+      entries.push({
+        id: FOLDER_MENU_ACTION_IDS.pin,
+        title: props.scope.pinned ? m(msg("Unpin project")) : m(msg("Pin project")),
+        systemImage: props.scope.pinned ? "pin.slash" : "pin",
+      });
+    }
+    return entries;
+  };
+  const handleMenuAction = (id: string) => {
+    switch (id) {
+      case FOLDER_MENU_ACTION_IDS.newThread:
+        props.onNewThread?.();
+        return;
+      case FOLDER_MENU_ACTION_IDS.filter:
+        props.onFilterToProject?.();
+        return;
+      case FOLDER_MENU_ACTION_IDS.toggle:
+        if (props.disabled !== true) props.onToggle();
+        return;
+      case FOLDER_MENU_ACTION_IDS.toggleAll:
+        if (props.disabled !== true) props.onToggleAllFolders?.();
+        return;
+      case FOLDER_MENU_ACTION_IDS.pin:
+        props.onTogglePinProject?.();
+        return;
+    }
+  };
   return (
-    <View
-      layout={{
-        flexDirection: "row",
-        alignItems: "center",
-        marginTop: 8,
-        paddingLeft: sidebarPane ? SIDEBAR_EDGE_INSET : 20,
-        paddingRight: sidebarPane ? 10 : 12,
-      }}
-    >
-      <Pressable
-        onPress={props.onToggle}
-        layout={{
-          flex: 1,
-          minHeight: 40,
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 8,
-          paddingRight: 8,
-        }}
-      >
-        <ProjectFavicon
-          environmentId={project.environmentId}
-          projectTitle={project.title}
-          workspaceRoot={project.workspaceRoot}
-          faviconPath={project.faviconPath}
-          projectIcon={project.projectIcon}
-          size={20}
-          fallbackProjects={groupIconFallbacks(props.scope.projects, project)}
-        />
-        <Text
-          fontSize={16}
-          fontWeight="medium"
-          color={titleColor}
-          numberOfLines={1}
-          iosRenderer="label"
-          layout={{ flex: 1 }}
+    <View layout={sidebarPane ? SIDEBAR_FOLDER_HEADER_LAYOUT : FOLDER_HEADER_LAYOUT}>
+      <ContextMenu items={contextMenuItems} onSelect={handleMenuAction} layout={GROUP_TITLE_LAYOUT}>
+        <Pressable
+          onPress={props.onToggle}
+          disabled={props.disabled === true}
+          layout={FOLDER_PRESSABLE_LAYOUT}
         >
-          {props.scope.title}
-        </Text>
-        {props.dot !== null ? (
-          <View
-            layout={{ width: 6, height: 6 }}
-            style={{ background: FOLDER_DOT_COLOR[props.dot](theme), cornerRadius: 3 }}
+          <ProjectFavicon
+            environmentId={project.environmentId}
+            projectTitle={project.title}
+            workspaceRoot={project.workspaceRoot}
+            faviconPath={project.faviconPath}
+            projectIcon={project.projectIcon}
+            size={20}
+            fallbackProjects={fallbackProjects}
           />
-        ) : null}
-        {props.collapsed && props.hiddenCount > 0 ? (
-          <Text fontSize={12} color={mutedColor}>
-            {String(props.hiddenCount)}
-          </Text>
-        ) : null}
-      </Pressable>
+          <View layout={FOLDER_TITLE_WRAP_LAYOUT}>
+            <Text
+              fontSize={16}
+              fontWeight="medium"
+              color={titleColor}
+              numberOfLines={1}
+              iosRenderer="label"
+              layout={FOLDER_TITLE_TEXT_LAYOUT}
+            >
+              {props.scope.title}
+            </Text>
+            {props.scope.pinned ? <Icon name="pin" size={11} color={mutedColor} /> : null}
+          </View>
+          {props.dot !== null ? (
+            <View layout={GROUP_DOT_LAYOUT} style={folderDotStyles(theme)[props.dot]} />
+          ) : null}
+          {props.collapsed && props.hiddenCount > 0 ? (
+            <Text fontSize={12} color={mutedColor}>
+              {String(props.hiddenCount)}
+            </Text>
+          ) : null}
+        </Pressable>
+      </ContextMenu>
       {props.onNewThread === undefined ? null : (
         <Pressable
           onPress={props.onNewThread}
           accessibilityTitle={m(msg`New thread in ${{ project: props.scope.title }}`)}
-          layout={{ width: 32, height: 40, alignItems: "center", justifyContent: "center" }}
+          layout={FOLDER_NEW_THREAD_LAYOUT}
         >
           <Icon name="plus" size={14} color={mutedColor} />
         </Pressable>
       )}
       <Pressable
         onPress={props.onToggle}
+        disabled={props.disabled === true}
         accessibilityTitle={
           props.collapsed
             ? m(msg`Open ${{ title: props.scope.title }}`)
             : m(msg`Close ${{ title: props.scope.title }}`)
         }
-        layout={{ width: 28, height: 40, alignItems: "center", justifyContent: "center" }}
+        layout={FOLDER_CHEVRON_LAYOUT}
       >
         <Icon
           name={props.collapsed ? "chevron.right" : "chevron.down"}

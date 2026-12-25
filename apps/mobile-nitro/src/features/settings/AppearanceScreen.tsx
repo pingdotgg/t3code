@@ -7,11 +7,13 @@ import {
 } from "@t3tools/shared/mobileTheme";
 import { mixThemePreviewBase } from "@t3tools/shared/themePreview";
 import { msg, type Msg } from "gt-i18n";
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
+import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
+import type { SettingsRoutes } from "../../routes.ts";
 import {
   preferencesAtom,
   preferencesLoadedAtom,
@@ -33,7 +35,7 @@ import {
   type ThemePreference,
 } from "../../state/preferences.logic.ts";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
-import { GroupedSection } from "../../ui/Grouped.tsx";
+import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import {
   isSystemColorsAvailable,
@@ -355,6 +357,261 @@ function ThemeCard(props: {
   );
 }
 
+const FLAT_LIST_SKETCH_ROWS = [
+  {
+    key: "first",
+    active: true,
+    titleLayout: { height: 4, width: "82%" as const },
+    detailLayout: { height: 3, width: "54%" as const },
+  },
+  {
+    key: "second",
+    active: false,
+    titleLayout: { height: 4, width: "64%" as const },
+    detailLayout: { height: 3, width: "44%" as const },
+  },
+  {
+    key: "third",
+    active: false,
+    titleLayout: { height: 4, width: "74%" as const },
+    detailLayout: { height: 3, width: "50%" as const },
+  },
+] as const;
+
+const FOLDER_SKETCH_GROUPS = [
+  {
+    key: "primary",
+    active: true,
+    headerLayout: { height: 4, width: "48%" as const },
+    rows: [
+      { key: "primary:78", layout: { height: 3.5, width: "78%" as const } },
+      { key: "primary:58", layout: { height: 3.5, width: "58%" as const } },
+    ],
+  },
+  {
+    key: "secondary",
+    active: false,
+    headerLayout: { height: 4, width: "40%" as const },
+    rows: [{ key: "secondary:66", layout: { height: 3.5, width: "66%" as const } }],
+  },
+] as const;
+
+const FLAT_SKETCH_LAYOUT = {
+  flex: 1,
+  justifyContent: "center" as const,
+  gap: 5,
+  padding: 8,
+} as const;
+const FLAT_SKETCH_ROW_LAYOUT = {
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  gap: 6,
+  paddingLeft: 6,
+  paddingRight: 6,
+  paddingTop: 5,
+  paddingBottom: 5,
+} as const;
+const FLAT_SKETCH_DOT_LAYOUT = { width: 8, height: 8 } as const;
+const FLAT_SKETCH_LINES_LAYOUT = { flex: 1, gap: 3 } as const;
+
+const FOLDER_SKETCH_LAYOUT = {
+  flex: 1,
+  justifyContent: "center" as const,
+  gap: 6,
+  padding: 8,
+} as const;
+const FOLDER_SKETCH_GROUP_LAYOUT = { gap: 4 } as const;
+const FOLDER_SKETCH_HEADER_LAYOUT = {
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  gap: 4,
+} as const;
+const FOLDER_SKETCH_DOT_LAYOUT = { width: 7, height: 7 } as const;
+const FOLDER_SKETCH_SPACER_LAYOUT = { flex: 1 } as const;
+const FOLDER_SKETCH_ROWS_LAYOUT = { paddingLeft: 12, gap: 3 } as const;
+const FOLDER_SKETCH_ROW_LAYOUT = {
+  paddingLeft: 5,
+  paddingRight: 5,
+  paddingTop: 4,
+  paddingBottom: 4,
+} as const;
+
+const LIST_STYLE_CARD_LAYOUT = {
+  flex: 1,
+  justifyContent: "space-between" as const,
+  gap: 10,
+  padding: 12,
+  borderWidth: 1,
+} as const;
+const LIST_STYLE_CARD_SELECTED_LAYOUT = {
+  flex: 1,
+  justifyContent: "space-between" as const,
+  gap: 10,
+  padding: 12,
+  borderWidth: 2,
+} as const;
+const LIST_STYLE_FOOTER_LAYOUT = {
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  gap: 8,
+} as const;
+const LIST_STYLE_RADIO_LAYOUT = {
+  width: 20,
+  height: 20,
+  justifyContent: "center" as const,
+  alignItems: "center" as const,
+  borderWidth: 1.5,
+} as const;
+const LIST_STYLE_RADIO_SELECTED_LAYOUT = {
+  width: 20,
+  height: 20,
+  justifyContent: "center" as const,
+  alignItems: "center" as const,
+  borderWidth: 0,
+} as const;
+const LIST_STYLE_LABEL_LAYOUT = { flexShrink: 1 } as const;
+
+function buildListStyleStyles(theme: Theme) {
+  return {
+    sketchBg: {
+      background: theme.screen,
+      cornerRadius: 12,
+      cornerCurve: "continuous" as const,
+    },
+    flatRowBg: { background: theme.subtle, cornerRadius: 6 },
+    flatDotActive: { background: theme.primary, cornerRadius: 4 },
+    flatDotMuted: { background: theme.tertiary, cornerRadius: 4 },
+    flatTitleBar: { background: theme.secondary, cornerRadius: 2 },
+    flatDetailBar: { background: theme.tertiary, cornerRadius: 1.5 },
+    folderDotActive: { background: theme.primary, cornerRadius: 2 },
+    folderDotMuted: { background: theme.secondary, cornerRadius: 2 },
+    folderRowBg: { background: theme.subtle, cornerRadius: 4 },
+    folderRowBar: { background: theme.secondary, cornerRadius: 1.75 },
+    cardSelected: {
+      background: theme.subtle,
+      borderColor: theme.primary,
+      cornerRadius: 24,
+      cornerCurve: "continuous" as const,
+    },
+    cardUnselected: {
+      background: theme.groupedCard,
+      borderColor: theme.border,
+      cornerRadius: 24,
+      cornerCurve: "continuous" as const,
+    },
+    radioSelected: {
+      background: theme.primary,
+      borderColor: theme.tertiary,
+      cornerRadius: 10,
+    },
+    radioUnselected: {
+      background: theme.screenClear,
+      borderColor: theme.tertiary,
+      cornerRadius: 10,
+    },
+  };
+}
+
+const listStyleStylesCache = new WeakMap<Theme, ReturnType<typeof buildListStyleStyles>>();
+
+function listStyleStyles(theme: Theme) {
+  let styles = listStyleStylesCache.get(theme);
+  if (styles === undefined) {
+    styles = buildListStyleStyles(theme);
+    listStyleStylesCache.set(theme, styles);
+  }
+  return styles;
+}
+
+const FlatListSketch = memo(function FlatListSketch() {
+  const styles = listStyleStyles(useTheme());
+  return (
+    <View layout={FLAT_SKETCH_LAYOUT} style={styles.sketchBg}>
+      {FLAT_LIST_SKETCH_ROWS.map((row) => (
+        <View key={row.key} layout={FLAT_SKETCH_ROW_LAYOUT} style={styles.flatRowBg}>
+          <View
+            layout={FLAT_SKETCH_DOT_LAYOUT}
+            style={row.active ? styles.flatDotActive : styles.flatDotMuted}
+          />
+          <View layout={FLAT_SKETCH_LINES_LAYOUT}>
+            <View layout={row.titleLayout} style={styles.flatTitleBar} />
+            <View layout={row.detailLayout} style={styles.flatDetailBar} />
+          </View>
+        </View>
+      ))}
+    </View>
+  );
+});
+
+const ProjectFoldersSketch = memo(function ProjectFoldersSketch() {
+  const theme = useTheme();
+  const styles = listStyleStyles(theme);
+  return (
+    <View layout={FOLDER_SKETCH_LAYOUT} style={styles.sketchBg}>
+      {FOLDER_SKETCH_GROUPS.map((group) => (
+        <View key={group.key} layout={FOLDER_SKETCH_GROUP_LAYOUT}>
+          <View layout={FOLDER_SKETCH_HEADER_LAYOUT}>
+            <View
+              layout={FOLDER_SKETCH_DOT_LAYOUT}
+              style={group.active ? styles.folderDotActive : styles.folderDotMuted}
+            />
+            <View layout={group.headerLayout} style={styles.flatTitleBar} />
+            <View layout={FOLDER_SKETCH_SPACER_LAYOUT} />
+            <Icon name="chevron.down" size={8} color={theme.tertiary} />
+          </View>
+          <View layout={FOLDER_SKETCH_ROWS_LAYOUT}>
+            {group.rows.map((row) => (
+              <View key={row.key} layout={FOLDER_SKETCH_ROW_LAYOUT} style={styles.folderRowBg}>
+                <View layout={row.layout} style={styles.folderRowBar} />
+              </View>
+            ))}
+          </View>
+        </View>
+      ))}
+    </View>
+  );
+});
+
+function ListStyleCard(props: {
+  readonly mode: "flat" | "folders";
+  readonly label: string;
+  readonly selected: boolean;
+  readonly disabled: boolean;
+  readonly onPress: () => void;
+}) {
+  const theme = useTheme();
+  const styles = listStyleStyles(theme);
+  return (
+    <Pressable
+      onPress={props.onPress}
+      disabled={props.disabled}
+      layout={props.selected ? LIST_STYLE_CARD_SELECTED_LAYOUT : LIST_STYLE_CARD_LAYOUT}
+      style={props.selected ? styles.cardSelected : styles.cardUnselected}
+    >
+      {props.mode === "flat" ? <FlatListSketch /> : <ProjectFoldersSketch />}
+      <View layout={LIST_STYLE_FOOTER_LAYOUT}>
+        <View
+          layout={props.selected ? LIST_STYLE_RADIO_SELECTED_LAYOUT : LIST_STYLE_RADIO_LAYOUT}
+          style={props.selected ? styles.radioSelected : styles.radioUnselected}
+        >
+          {props.selected ? (
+            <Icon name="checkmark" size={11} color={theme.primaryForeground} />
+          ) : null}
+        </View>
+        <Text
+          fontSize={14}
+          fontWeight={props.selected ? "semibold" : "medium"}
+          color={props.selected ? theme.foreground : theme.secondary}
+          numberOfLines={2}
+          layout={LIST_STYLE_LABEL_LAYOUT}
+        >
+          {props.label}
+        </Text>
+      </View>
+    </Pressable>
+  );
+}
+
 /** Discrete stepper + visual fill bar matching RN's FontSizeSliderRow at 120fps. */
 function FontSizeSliderRow(props: {
   readonly icon: string;
@@ -567,6 +824,7 @@ function TerminalPreview(props: { readonly fontSize: number }) {
 }
 
 export function AppearanceScreen() {
+  const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const preferences = useAtomValue(preferencesAtom);
   const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
   const typography = useAppearanceTypography();
@@ -633,6 +891,61 @@ export function AppearanceScreen() {
 
       {belowFoldReady ? (
         <>
+          <View key="thread-list" layout={{ gap: 12 }}>
+            <View layout={{ gap: 8 }}>
+              <SectionLabel>{m(msg("Thread list"))}</SectionLabel>
+              <View layout={{ flexDirection: "row", gap: 12 }}>
+                <ListStyleCard
+                  mode="flat"
+                  label={m(msg("Flat list"))}
+                  selected={!preferences.boringSidebarEnabled}
+                  disabled={!preferencesLoaded}
+                  onPress={() => void savePreferences({ boringSidebarEnabled: false })}
+                />
+                <ListStyleCard
+                  mode="folders"
+                  label={m(msg("Project folders"))}
+                  selected={preferences.boringSidebarEnabled}
+                  disabled={!preferencesLoaded}
+                  onPress={() => void savePreferences({ boringSidebarEnabled: true })}
+                />
+              </View>
+            </View>
+            <GroupedSection>
+              {preferences.boringSidebarEnabled ? (
+                <ToggleRow
+                  icon="list.bullet.indent"
+                  title={m(msg("Two-line folder rows"))}
+                  description={m(
+                    msg(
+                      "Show folder threads on two lines: the title, then the items you place in Thread rows.",
+                    ),
+                  )}
+                  value={preferencesLoaded ? preferences.boringSidebarMultilineRows : null}
+                  onChange={(boringSidebarMultilineRows) =>
+                    void savePreferences({ boringSidebarMultilineRows })
+                  }
+                />
+              ) : (
+                <ToggleRow
+                  icon="bolt.circle"
+                  title={m(msg("Working section"))}
+                  description={m(
+                    msg("Group active agent runs into a collapsible Working section."),
+                  )}
+                  value={preferencesLoaded ? preferences.workingShelfEnabled : null}
+                  onChange={(workingShelfEnabled) => void savePreferences({ workingShelfEnabled })}
+                />
+              )}
+              <GroupedRow
+                icon="text.alignleft"
+                title={m(msg("Thread rows"))}
+                chevron
+                onPress={() => navigation.push("ThreadRows")}
+              />
+            </GroupedSection>
+          </View>
+
           <View key="tool-calls" layout={{ gap: 8 }}>
             <GroupedSection title={m(msg("Tool calls in chat"))}>
               {TOOL_CALL_VISIBILITY_OPTIONS.map((option) => (
