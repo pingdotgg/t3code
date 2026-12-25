@@ -146,6 +146,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     readonly usageVersion?: string;
     /** stdout for `agy usage --json`; omitted, the stub rejects the subcommand. */
     readonly usageStdout?: string;
+    /** Models the previous server run saved to the provider status cache. */
+    readonly savedModels?: ServerProvider["models"];
   } = {},
 ) {
   const { usageStdout } = options;
@@ -343,6 +345,27 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
         id_token_email: "person@example.com",
       }),
     );
+  }
+  if (options.savedModels) {
+    yield* writeProviderStatusCache({
+      filePath: yield* resolveProviderStatusCachePath({
+        cacheDir: config.providerStatusCacheDir,
+        instanceId,
+      }),
+      provider: {
+        instanceId,
+        driver: ProviderDriverKind.make("antigravity"),
+        enabled: true,
+        installed: true,
+        version: "1.5.12",
+        status: "ready",
+        auth: { status: "authenticated", type: "oauth-personal" },
+        checkedAt: "2026-12-01T00:00:00.000Z",
+        models: options.savedModels,
+        slashCommands: [],
+        skills: [],
+      },
+    });
   }
   const instance = yield* AntigravityDriver.create({
     instanceId,
@@ -1498,6 +1521,57 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         );
         expect(levelOf(yield* h.instance.snapshot.getSnapshot, "gemini-test-low")).toBe("high");
         yield* h.assertClosed;
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "a restarted server applies the saved default thinking level the picker shows",
+    () =>
+      Effect.gen(function* () {
+        // The mock agent moves to medium when it switches to this model.
+        const h = yield* makeHarness({
+          environment: [{ name: "T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL", value: "1" }],
+          savedModels: [
+            {
+              slug: "gemini-test-high",
+              name: "Gemini Test High",
+              isCustom: false,
+              capabilities: {
+                optionDescriptors: [
+                  {
+                    id: "thought_level",
+                    label: "Thinking",
+                    type: "select",
+                    role: "reasoning",
+                    currentValue: "low",
+                    options: [
+                      { id: "low", label: "Low" },
+                      { id: "medium", label: "Medium" },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        });
+        yield* h.instance.orchestrationAdapter.openSession({
+          threadId: ThreadId.make("thread-antigravity-saved-level"),
+          providerSessionId: ProviderSessionId.make("provider-session-antigravity-saved-level"),
+          modelSelection: { instanceId: h.instance.instanceId, model: "gemini-test-high" },
+          runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            cwd: yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-saved-level-" }),
+          }),
+        });
+        expect(
+          (yield* h.readRequests)
+            .filter((request) => request.method === "session/set_config_option")
+            .map((request) => [request.params?.configId, request.params?.value]),
+        ).toEqual([
+          ["model", "gemini-test-high"],
+          ["thought_level", "low"],
+        ]);
       }),
   );
 
