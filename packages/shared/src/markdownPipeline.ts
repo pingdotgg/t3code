@@ -338,7 +338,13 @@ function remarkKeepAutolinkSuffixes(): Transformer<Root> {
 function remarkLinkAbsoluteFilePaths(): Transformer<Root> {
   return (tree, file) => {
     const source = fileSourceText(file);
-    if (source !== undefined && !source.includes("/") && !source.includes("\\")) return;
+    if (
+      source !== undefined &&
+      !source.includes("/") &&
+      !source.includes("\\") &&
+      !source.includes("&")
+    )
+      return;
     // Raw `<a>` tags are sibling html nodes, so text inside one is not under a link node.
     const insideAnchor =
       source !== undefined && !source.includes("<")
