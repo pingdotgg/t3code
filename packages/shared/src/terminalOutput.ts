@@ -131,16 +131,22 @@ function foldTerminalOutput(
   };
 }
 
-/** Keeps the end of the text, starting on a fresh line when one is near the cut. */
+/** Keeps the end of the text in its colours, starting on a fresh line when one is near the cut. */
 function keepTail(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text;
   let start = text.length - maxChars;
   const newline = text.indexOf("\n", start - 1);
-  if (newline !== -1 && newline - start < maxChars / 4) return text.slice(newline + 1);
-  const escape = text.lastIndexOf(ESC, start - 1);
-  if (escape !== -1) start = Math.max(start, text.indexOf("m", escape) + 1);
-  if (/[\udc00-\udfff]/u.test(text[start] ?? "")) start += 1;
-  return text.slice(start);
+  if (newline !== -1 && newline - start < maxChars / 4) {
+    start = newline + 1;
+  } else {
+    const escape = text.lastIndexOf(ESC, start - 1);
+    if (escape !== -1) start = Math.max(start, text.indexOf("m", escape) + 1);
+    if (/[\udc00-\udfff]/u.test(text[start] ?? "")) start += 1;
+  }
+  let pen: Pen = {};
+  for (const [sequence] of text.slice(0, start).matchAll(SGR)) pen = applySgr(pen, sequence);
+  const style = penSgr(pen);
+  return (style === penSgr({}) ? "" : style) + text.slice(start);
 }
 
 export function appendTerminalOutput(

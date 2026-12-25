@@ -80,6 +80,9 @@ describe("appendTerminalOutput", () => {
     expect(state.text).toMatch(/^line \d+\n/u);
     expect(state.text.endsWith("line 1999\n")).toBe(true);
     expect(feed(["abcdefgh\nij\nklmnop"], 8).text).toBe("klmnop");
+    expect(feed(["\u001b[31mred\n", "still red\n", "and here"], 10).text).toBe(
+      "\u001b[0;31mand here",
+    );
     for (let max = 1; max < 20; max += 1) {
       expect(
         spans(feed(["aaaa\u001b[31mbbbb\u001b[0mcccc"], max).text)
