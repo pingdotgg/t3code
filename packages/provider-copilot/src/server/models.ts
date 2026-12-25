@@ -239,30 +239,40 @@ function optionDescriptors(model: CopilotModel): ReadonlyArray<ProviderOptionDes
   ];
 }
 
+/** What GitHub publishes about a model, such as how long its provider keeps data. */
+function modelNotice(model: CopilotModel): string | undefined {
+  const texts = [
+    model.warningText?.dataRetention,
+    ...[model.warningMessages, model.issues, model.infoMessages].flatMap((messages) =>
+      (messages ?? []).map(({ message }) => message),
+    ),
+  ].flatMap((text) => text?.replace(/\[([^\]]+)\]\(([^)\s]+)\)/gu, "$1 ($2)").trim() || []);
+  return texts.length === 0 ? undefined : [...new Set(texts)].join(" ");
+}
+
 export function copilotProviderModels(
   models: ReadonlyArray<CopilotModel>,
   autoTiers: ReadonlyArray<CopilotAutoTier>,
 ): ReadonlyArray<ServerProviderModel> {
-  return models.flatMap((model) =>
+  return models.flatMap((model) => {
     // Copilot lists Fusion's higher levels as models too, but runs them as levels of Auto.
-    model.policy?.state === "disabled" || needsExperimentalMode(model.id)
-      ? []
-      : [
-          {
-            slug: model.id,
-            name:
-              model.id === COPILOT_AUTO_MODEL && isFusion(autoTiers)
-                ? "Copilot Fusion"
-                : model.name,
-            isCustom: false,
-            ...(model.id === COPILOT_AUTO_MODEL ? { isDefault: true } : {}),
-            capabilities: createModelCapabilities({
-              optionDescriptors:
-                model.id === COPILOT_AUTO_MODEL
-                  ? autoTierDescriptors(autoTiers)
-                  : optionDescriptors(model),
-            }),
-          },
-        ],
-  );
+    if (model.policy?.state === "disabled" || needsExperimentalMode(model.id)) return [];
+    const notice = modelNotice(model);
+    return [
+      {
+        slug: model.id,
+        name:
+          model.id === COPILOT_AUTO_MODEL && isFusion(autoTiers) ? "Copilot Fusion" : model.name,
+        isCustom: false,
+        ...(model.id === COPILOT_AUTO_MODEL ? { isDefault: true } : {}),
+        ...(notice === undefined ? {} : { notice }),
+        capabilities: createModelCapabilities({
+          optionDescriptors:
+            model.id === COPILOT_AUTO_MODEL
+              ? autoTierDescriptors(autoTiers)
+              : optionDescriptors(model),
+        }),
+      },
+    ];
+  });
 }
