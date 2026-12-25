@@ -200,6 +200,44 @@ it("sends a folded paste as pasted text, and a picked file without a source", as
   ]);
 });
 
+it("keeps a pasted picture ahead of a text pasted while the picture was copied", async () => {
+  const { environmentId } = environment("added-order", "reconnecting", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+  });
+  const key = "added-order-draft";
+  const copied = Promise.withResolvers<unknown>();
+  importAttachmentFiles.mockReturnValueOnce(copied.promise);
+  const picture = addPastedImages({
+    key,
+    environmentId,
+    existingCount: 0,
+    fileURLs: ["file:///tmp/picture.png"],
+    providerFailed: false,
+    onFailure: () => {},
+  });
+  await addPastedTextAttachment({ key, environmentId, text: "a long paste" });
+  copied.resolve({
+    attachments: [
+      {
+        path: "attachments/picture.png",
+        name: "picture.png",
+        mimeType: "image/png",
+        sizeBytes: 12,
+        width: 1,
+        height: 1,
+        thumbnailPath: "",
+      },
+    ],
+    failedNames: [],
+  });
+  await picture;
+
+  expect(readDraftAttachments(key).map(({ name }) => name)).toEqual([
+    "picture.png",
+    "pasted-text.txt",
+  ]);
+});
+
 it("lands a paste still being written in the draft its queued edit moved to", async () => {
   const { environmentId } = environment("paste-moved", "reconnecting", {
     environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
