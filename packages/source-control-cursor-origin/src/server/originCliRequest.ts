@@ -10,6 +10,22 @@ import type {
   SourceControlProcessInput,
   SourceControlProcessOutput,
 } from "@t3tools/source-control-core/server/SourceControlHost";
+import {
+  classifyOriginFailure,
+  CUT_OFF_DETAIL,
+  type OriginCliError,
+  unansweredOriginError,
+  UNREACHABLE_DETAIL,
+} from "./originCliError.ts";
+
+export interface OriginRequest {
+  readonly cwd: string;
+  readonly operation: string;
+  /** A full `/v1/origin/...` path, query included. */
+  readonly path: string;
+  readonly method: "GET" | "POST" | "PATCH";
+  readonly body?: unknown;
+}
 
 export interface OriginResponse {
   readonly status: number;
@@ -18,13 +34,6 @@ export interface OriginResponse {
 }
 
 export const isSuccessStatus = (status: number) => status >= 200 && status < 300;
-
-type OriginCliAnswer =
-  | { readonly kind: "response"; readonly response: OriginResponse }
-  /** The connection failed after the CLI began the request, so Origin may have acted on it. */
-  | { readonly kind: "lost"; readonly answered: boolean; readonly cause: string }
-  /** The CLI gave up before it sent anything. */
-  | { readonly kind: "unsent"; readonly output: SourceControlProcessOutput };
 
 const encodeBody = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -51,33 +60,35 @@ function parseTrace(stderr: string) {
   };
 }
 
-function readAnswer(output: SourceControlProcessOutput): OriginCliAnswer {
+function readAnswer(
+  request: OriginRequest,
+  output: SourceControlProcessOutput,
+): Effect.Effect<OriginResponse, OriginCliError> {
+  const { operation, cwd } = request;
   const trace = parseTrace(output.stderr);
-  if (trace === null) return { kind: "unsent", output };
+  if (trace === null) return Effect.fail(classifyOriginFailure({ operation, cwd, ...output }));
   const { head, rest } = trace;
-  if (head === null) return { kind: "lost", answered: false, cause: rest.trim() };
+  if (head === null)
+    return Effect.fail(unansweredOriginError(request, UNREACHABLE_DETAIL, rest.trim()));
   // A refused request's body is on stderr, ahead of the CLI's own summary.
   if (!isSuccessStatus(head.status))
-    return {
-      kind: "response",
-      response: { ...head, body: rest.replace(/^Error: origin api:.*$/mu, "") },
-    };
+    return Effect.succeed({ ...head, body: rest.replace(/^Error: origin api:.*$/mu, "") });
   // The head prints before the body is read, so a connection lost in between still shows a
   // success. Its missing body must not pass for an empty answer.
   return output.exitCode === 0
-    ? { kind: "response", response: { ...head, body: output.stdout } }
-    : { kind: "lost", answered: true, cause: rest.trim() };
+    ? Effect.succeed({ ...head, body: output.stdout })
+    : Effect.fail(unansweredOriginError(request, CUT_OFF_DETAIL, rest.trim()));
 }
 
-export const requestThroughCli = Effect.fnUntraced(function* <E>(
+export const requestThroughCli = Effect.fnUntraced(function* (
   run: (
-    input: Pick<SourceControlProcessInput, "args" | "stdin" | "onStderrChunk">,
-  ) => Effect.Effect<SourceControlProcessOutput, E>,
-  request: { readonly method: string; readonly path: string; readonly body?: unknown },
+    command: Pick<SourceControlProcessInput, "args" | "stdin" | "onStderrChunk">,
+  ) => Effect.Effect<SourceControlProcessOutput, OriginCliError>,
+  request: OriginRequest,
 ) {
   // The CLI waits out a rate limit itself, for up to a minute, and says so only on stderr. Every
   // caller needs to know at once, so the CLI is stopped when the refusal arrives.
-  const rateLimited = yield* Deferred.make<OriginCliAnswer>();
+  const rateLimited = yield* Deferred.make<OriginResponse>();
   const decoder = new TextDecoder();
   let received: string | null = "";
   const hasBody = request.body !== undefined;
@@ -99,9 +110,8 @@ export const requestThroughCli = Effect.fnUntraced(function* <E>(
       if (!head || head.status === 401) return;
       received = null;
       if (head.status !== 429) return;
-      const response = { ...head, body: "" };
-      Deferred.doneUnsafe(rateLimited, Exit.succeed({ kind: "response", response }));
+      Deferred.doneUnsafe(rateLimited, Exit.succeed({ ...head, body: "" }));
     },
-  }).pipe(Effect.map(readAnswer));
+  }).pipe(Effect.flatMap((output) => readAnswer(request, output)));
   return yield* Effect.raceFirst(exchange, Deferred.await(rateLimited));
 });

@@ -18,6 +18,7 @@ import {
 } from "@t3tools/source-control-core/server/discovery";
 
 import * as OriginCli from "./OriginCli.ts";
+import { OriginCliError } from "./originCliError.ts";
 import {
   OriginPullRequestListSchema,
   OriginPullRequestSchema,
@@ -27,7 +28,7 @@ import {
   type OriginRepository,
 } from "./originPullRequests.ts";
 
-const isOriginCliError = Schema.is(OriginCli.OriginCliError);
+const isOriginCliError = Schema.is(OriginCliError);
 
 const signedOut = providerAuth({
   status: "unauthenticated",
@@ -179,7 +180,7 @@ export const make = Effect.gen(function* () {
         const repository = reference.repository ?? (yield* cli.resolveRepository(input));
         const number = reference.number;
         if (number === null)
-          return yield* new OriginCli.OriginCliError({
+          return yield* new OriginCliError({
             operation: "getChangeRequest",
             cwd: input.cwd,
             reason: "not-found",
@@ -231,7 +232,7 @@ export const make = Effect.gen(function* () {
         const repositoryName = OriginCli.parseOriginRepository(input.repository);
         if (repositoryName === null) {
           const detail = "Specify an Origin repository as owner/name or a Cursor Origin URL.";
-          return yield* new OriginCli.OriginCliError({
+          return yield* new OriginCliError({
             operation: "getRepositoryCloneUrls",
             cwd: input.cwd,
             reason: "failed",
@@ -246,12 +247,12 @@ export const make = Effect.gen(function* () {
         ).pipe(
           Effect.mapError((error) =>
             error.reason === "not-found"
-              ? new OriginCli.OriginCliError({
+              ? new OriginCliError({
                   ...error,
                   userFacingDetail: SourceControlProvider.repositoryNotFoundDetail(repositoryName),
                 })
               : error.httpStatus === 403
-                ? new OriginCli.OriginCliError({
+                ? new OriginCliError({
                     ...error,
                     userFacingDetail: `Your Cursor account does not have access to ${SourceControlProvider.transportSafeSourceControlErrorValue(repositoryName)} on Origin. Ask the repository owner for access and try again.`,
                   })
@@ -269,7 +270,7 @@ export const make = Effect.gen(function* () {
     createRepository: Effect.fn("OriginSourceControlProvider.createRepository")(
       function* (input) {
         if (input.visibility === "public")
-          return yield* new OriginCli.OriginCliError({
+          return yield* new OriginCliError({
             operation: "createRepository",
             cwd: input.cwd,
             reason: "failed",
@@ -277,7 +278,7 @@ export const make = Effect.gen(function* () {
           });
         const parts = input.repository.split("/");
         if (parts.length > 2 || parts.some((part) => part.trim().length === 0))
-          return yield* new OriginCli.OriginCliError({
+          return yield* new OriginCliError({
             operation: "createRepository",
             cwd: input.cwd,
             reason: "failed",
@@ -317,7 +318,7 @@ export const make = Effect.gen(function* () {
             }),
             Effect.mapError(
               (cause) =>
-                new OriginCli.OriginCliError({
+                new OriginCliError({
                   operation: "createRepository",
                   cwd: input.cwd,
                   reason: cause.reason,
@@ -351,14 +352,14 @@ export const make = Effect.gen(function* () {
         // The CLI reads a leading dash as a flag and ignores a target after `--`; no branch starts
         // with one.
         if (number === null && reference.startsWith("-"))
-          return yield* new OriginCli.OriginCliError({
+          return yield* new OriginCliError({
             operation: "checkoutChangeRequest",
             cwd: input.cwd,
             reason: "not-found",
             detail: "Specify a pull request number, branch, or Cursor Origin pull request URL.",
           });
         if (linked !== null && linked !== repository.toLowerCase())
-          return yield* new OriginCli.OriginCliError({
+          return yield* new OriginCliError({
             operation: "checkoutChangeRequest",
             cwd: input.cwd,
             reason: "not-found",

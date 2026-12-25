@@ -24,6 +24,10 @@ const verbose = (status: string, headers = "") =>
 const answered = (body: unknown) =>
   Effect.succeed(processOutput(JSON.stringify(body), { stderr: verbose("200 OK") }));
 
+const cutOffAnswer = Effect.succeed(
+  failed(1, `${verbose("200 OK")}Error: ECONNRESET: The socket was closed.\n`),
+);
+
 const SIGNED_IN: Record<string, unknown> = {
   authenticated: true,
   account: { email: "dev@example.test" },
@@ -98,21 +102,29 @@ describe("a login bound to a key on this machine", () => {
     ),
   );
 
-  it.effect("sends a write's body through `origin api`", () =>
+  it.effect("sends a write through `origin api`", () =>
     Effect.gen(function* () {
       const cli = yield* OriginCli.OriginCli;
-      const received = yield* cli.api(
-        {
-          cwd: "/repo",
-          operation: "comment",
-          method: "POST",
-          path: "/v1/origin/repos/acme/web/pulls/7/comments",
-          body: { body: "Looks good" },
-        },
-        Schema.Unknown,
-      );
-      assert.deepStrictEqual(received, { stdin: '{"body":"Looks good"}' });
-    }).pipe(Effect.provide(keyBoundOrigin((input) => answered({ stdin: input.stdin })))),
+      const comment = (path: string) =>
+        cli.api(
+          { cwd: "/repo", operation: "comment", method: "POST", path, body: { body: "Hi" } },
+          Schema.Struct({ args: Schema.Array(Schema.String), stdin: Schema.String }),
+        );
+      assert.deepStrictEqual(yield* comment("/comments"), {
+        args: ["api", "--verbose", "-X", "POST", "--input", "-", "/comments"],
+        stdin: '{"body":"Hi"}',
+      });
+
+      const cutOff = yield* Effect.flip(comment("/cut-off"));
+      assert.include(cutOff.detail, "The change may have been made");
+      assert.strictEqual(cutOff.cause, "Error: ECONNRESET: The socket was closed.");
+    }).pipe(
+      Effect.provide(
+        keyBoundOrigin(({ args, stdin }) =>
+          args.at(-1) === "/cut-off" ? cutOffAnswer : answered({ args, stdin }),
+        ),
+      ),
+    ),
   );
 
   it.effect("keeps why a request failed", () =>
@@ -157,9 +169,7 @@ describe("a login bound to a key on this machine", () => {
                 return Effect.never;
               });
             case "/cut-off":
-              return Effect.succeed(
-                failed(1, `${verbose("200 OK")}Error: ECONNRESET: The socket was closed.\n`),
-              );
+              return cutOffAnswer;
             case "/resent-then-cut-off":
               // A 401 that shows this machine's clock is off makes the CLI sign and send again.
               return Effect.succeed(
