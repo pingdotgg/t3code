@@ -29,7 +29,7 @@ The desktop updater takes the higher version from GitHub's `releases.atom` and t
 
 ## T3 Connect relay deployment
 
-`.github/workflows/deploy-relay.yml` deploys Alchemy stage `prod` on every push to `main`. See [infra/relay/README.md](../../infra/relay/README.md#deployment-ci) for required variables/secrets. Keep `.env.example` in sync with `production` public identifiers so preview builds work off non-`main` branches. After editing a secret/variable, manually run **Deploy T3 Connect relay** (with `force` unchecked).
+`.github/workflows/deploy-relay.yml` deploys Alchemy stage `prod` on every push to `main` that changes the relay or a package it depends on. See [infra/relay/README.md](../../infra/relay/README.md#deployment-ci) for required variables/secrets. Keep `.env.example` in sync with `production` public identifiers so preview builds work off non-`main` branches. After editing a secret/variable, or changing production outside the workflow, manually run **Deploy T3 Connect relay** (with `force` unchecked): other pushes no longer plan production, so nothing else picks the change up.
 
 Labeling a same-repo PR `relay:preview` deploys stage `pr-<number>` (cleaned up on unlabel/close).
 
