@@ -1128,7 +1128,7 @@ export const click = async (
   input: PreviewAutomationClickInput,
   /** Left out when nobody sees the cursor. */
   pointer?: PointerReporter,
-  failFastOnMissing = true,
+  failFastOnMissing = input.timeoutMs === undefined,
 ): Promise<void> => {
   // One deadline across steps keeps the reply inside the broker's grace; Playwright reads 0 as none.
   const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
