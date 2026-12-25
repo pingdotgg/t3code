@@ -431,16 +431,9 @@ export function isAgentMcpServerInT3(
   );
 }
 
-/**
- * Whether the user picks how a command server starts in Claude sessions: `null` when the gateway
- * is off, since Claude then starts them all.
- */
-export const mcpStartupChoice = (policy: ManagedPolicySummary | undefined) =>
-  policy?.limits?.mcpGateway === false
-    ? null
-    : isManagedSettingPath(policy, "eagerMcpServers")
-      ? "locked"
-      : "editable";
+/** Whether the user picks which command servers start with every session. Without the gateway all do. */
+export const canSetMcpStartup = (policy: ManagedPolicySummary | undefined) =>
+  policy?.limits?.mcpGateway !== false && !isManagedSettingPath(policy, "eagerMcpServers");
 
 function sortAgentMcpServers(
   servers: ReadonlyArray<AgentMcpServer>,

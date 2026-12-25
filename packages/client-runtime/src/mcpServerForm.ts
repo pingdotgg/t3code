@@ -51,7 +51,7 @@ export interface McpServerDraft {
   readonly args: ReadonlyArray<ArgumentRow>;
   /** The saved arguments, kept exactly while the rows above say the same. */
   readonly savedArgs?: ReadonlyArray<string>;
-  /** Starts with every Claude session, not on first use. Command servers only. */
+  /** Starts with every session, not on first use. Command servers only. */
   readonly eager: boolean;
   /** `eager` as an edit opened. A save sends it only when changed, so newer choices stay. */
   readonly openedEager?: boolean;
@@ -124,9 +124,9 @@ export const transportHasStoredSecrets = (transport: McpServerTransport): boolea
   ) ||
   (transport.type === "http" && transport.oauth?.clientSecret?.valueRedacted === true);
 
-export const STARTUP_LABEL = msg("Start with every Claude session");
+export const STARTUP_LABEL = msg("Start with every session");
 export const STARTUP_HINT = msg(
-  "Claude otherwise starts it the first time it uses one of its tools. Turn this on for a server that watches files or opens a port.",
+  "Agents otherwise start it when they first use one of its tools. Turn this on for a server that watches files or opens a port.",
 );
 
 /** The names a draft can't take: every server's on the environment, except the one being edited. */

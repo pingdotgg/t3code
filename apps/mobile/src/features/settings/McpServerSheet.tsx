@@ -74,7 +74,7 @@ export function McpServerSheet(props: {
   const [draft, setDraft] = useState(() => toolFormDraft(mode, environments, environmentIds));
   const saving = choice.saving.size > 0;
   const targets = toolFormTargets(mode, environments, environmentIds, draft, choice);
-  const { listed, chosen, waiting, startup, fixed } = targets;
+  const { listed, chosen, waiting, canSetStartup, fixed } = targets;
   const fixedNote = environmentFormFixedNote(targets);
   const [attempted, setAttempted] = useState(false);
   const environmentProblem = environmentFormProblem(targets, attempted && !saving, m);
@@ -375,12 +375,12 @@ export function McpServerSheet(props: {
             />
           </ListSection>
         </View>
-        {http || startup === null ? null : (
+        {http ? null : (
           <ListSection footer={m(STARTUP_HINT)}>
             <ListToggleRow
               label={m(STARTUP_LABEL)}
               value={draft.eager}
-              disabled={fixed || startup === "locked"}
+              disabled={fixed || !canSetStartup}
               onValueChange={(eager) => update({ eager })}
             />
           </ListSection>
