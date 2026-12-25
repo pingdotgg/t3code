@@ -163,15 +163,18 @@ it.effect(
                 Effect.sync(() => {
                   headRefs.add(checkpointRef);
                 }),
+              markCheckpointScope: ({ markRef }) =>
+                Effect.sync(() => {
+                  headRefs.add(markRef);
+                }),
               saveIndex: () => Effect.succeed(Effect.void),
               restoreCheckpoint: () => Effect.succeed(true),
               deleteCheckpointRefs: () => Effect.void,
-              captureCheckpoint: ({ cwd, checkpointRef, anySize, refusedRef }) =>
+              captureCheckpoint: ({ cwd, checkpointRef, anySize }) =>
                 Effect.gen(function* () {
                   const name = checkpointRef.slice(checkpointRef.lastIndexOf("/") + 1);
                   yield* Ref.update(captures, (seen) => [...seen, name]);
                   if ((yield* Ref.get(oversized)) && !anySize) {
-                    if (refusedRef !== undefined) headRefs.add(refusedRef);
                     return yield* new VcsCheckpointSizeLimitError({
                       operation: "test.capture",
                       cwd,
@@ -245,6 +248,21 @@ it.effect(
         assert.deepEqual(yield* endRepositoryTurn(4, fresh, false), Option.some("ready"));
         // A turn whose start fit has no such mark.
         assert.deepEqual(yield* endRepositoryTurn(6, fresh, false), Option.none());
+
+        // Turn 8 became a steer and left no record, so turn 9 has only its own mark: its start was
+        // not tried again after turn 7 was refused.
+        yield* Ref.set(cleanHead, null);
+        assert.deepEqual(yield* endRepositoryTurn(7, fresh, false), Option.some("error"));
+        yield* Ref.set(captures, []);
+        yield* checkpoints
+          .captureBaseline({ scope, ordinalWithinScope: 8, thread })
+          .pipe(Effect.ignore);
+        // Only the thread's own folder tries.
+        assert.deepEqual(yield* Ref.get(captures), ["8"]);
+        yield* Ref.set(cleanHead, "committed");
+        for (const _attempt of ["first", "again"]) {
+          assert.deepEqual(yield* endRepositoryTurn(9, fresh, false), Option.some("ready"));
+        }
 
         // After a restart a large file can also run out the baseline's time before its size is
         // known, which leaves only the refused turn's record to go by.

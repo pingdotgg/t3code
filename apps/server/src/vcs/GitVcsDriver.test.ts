@@ -2680,16 +2680,11 @@ it.effect.each(["committed", "unborn"] as const)(
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref(0) });
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref(1) });
       const objectsBefore = yield* countGitObjects(cwd);
-      const refused = CheckpointRef.make("refs/t3/checkpoints/budget/refused");
 
       for (let ordinal = 2; ordinal < 5; ordinal++) {
         yield* writeIncompressible();
         const exit = yield* Effect.exit(
-          driver.checkpoints.captureCheckpoint({
-            cwd,
-            checkpointRef: ref(ordinal),
-            refusedRef: refused,
-          }),
+          driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref(ordinal) }),
         );
         assert.isTrue(Exit.isFailure(exit));
         if (Exit.isFailure(exit)) {
@@ -2700,9 +2695,11 @@ it.effect.each(["committed", "unborn"] as const)(
           yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef: ref(ordinal) }),
         );
       }
+      // A refusal is marked without storing anything, also before a first commit.
+      const markRef = CheckpointRef.make("refs/t3/checkpoints/budget/refused");
+      yield* driver.checkpoints.markCheckpointScope({ cwd, checkpointRef: ref(4), markRef });
+      assert.isTrue(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef: markRef }));
       assert.strictEqual(yield* countGitObjects(cwd), objectsBefore);
-      // The refusal leaves its mark without storing anything, also before a first commit.
-      assert.isTrue(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef: refused }));
 
       // A rewind's own snapshot shares the scope and is kept at any size.
       const preRewind = CheckpointRef.make("refs/t3/checkpoints/budget/pre-rewind");

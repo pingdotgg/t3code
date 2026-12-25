@@ -1667,13 +1667,24 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     }
   });
 
+  const findSavedRef = (cwd: string, checkpointRef: string) =>
+    execute({
+      operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
+      cwd,
+      args: [
+        "for-each-ref",
+        "--count=1",
+        "--format=%(refname)",
+        checkpointRef.slice(0, checkpointRef.lastIndexOf("/")),
+      ],
+    }).pipe(Effect.map((refs) => refs.stdout.trim() || null));
+
   // Git skips objects the repository already has, so this measures only content no checkpoint holds.
   const checkNewObjectsBudget = Effect.fn("GitVcsDriver.checkpoints.checkNewObjectsBudget")(
     function* (input: {
       readonly cwd: string;
       readonly privateObjects: string;
       readonly checkpointRef: string;
-      readonly refusedRef?: string | undefined;
     }) {
       const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
       const totalBytes = yield* Effect.gen(function* () {
@@ -1702,26 +1713,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       if (totalBytes <= checkpointNewObjectsMaxBytes) return;
       // A scope's first checkpoint records the workspace as it is, so a large but stable file
       // costs one copy instead of disabling checkpoints; later captures are budgeted.
-      const scopeRefs = yield* execute({
-        operation,
-        cwd: input.cwd,
-        args: [
-          "for-each-ref",
-          "--count=1",
-          "--format=%(refname)",
-          input.checkpointRef.slice(0, input.checkpointRef.lastIndexOf("/")),
-        ],
-      });
-      const savedRef = scopeRefs.stdout.trim();
-      if (savedRef === "") return;
-      if (input.refusedRef !== undefined) {
-        // Only its name matters, so it shares a saved checkpoint's commit; HEAD may have none.
-        yield* execute({
-          operation,
-          cwd: input.cwd,
-          args: [...durableWrite, "update-ref", input.refusedRef, savedRef],
-        }).pipe(Effect.ignore({ log: true }));
-      }
+      if ((yield* findSavedRef(input.cwd, input.checkpointRef)) === null) return;
       return yield* new VcsCheckpointSizeLimitError({
         operation,
         cwd: input.cwd,
@@ -2599,7 +2591,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             cwd: input.cwd,
             privateObjects,
             checkpointRef: input.checkpointRef,
-            refusedRef: input.refusedRef,
           });
         }
 
@@ -2990,6 +2981,18 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           operation,
           cwd: input.cwd,
           args: [...durableWrite, "update-ref", input.checkpointRef, commit.stdout.trim()],
+        });
+      },
+    ),
+
+    markCheckpointScope: Effect.fn("GitVcsDriver.checkpoints.markCheckpointScope")(
+      function* (input) {
+        const savedRef = yield* findSavedRef(input.cwd, input.checkpointRef);
+        if (savedRef === null) return;
+        yield* execute({
+          operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
+          cwd: input.cwd,
+          args: [...durableWrite, "update-ref", input.markRef, savedRef],
         });
       },
     ),

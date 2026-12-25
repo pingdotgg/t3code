@@ -656,20 +656,28 @@ export const layer: Layer.Layer<
               scopeId: id,
               ordinalWithinScope: input.ordinalWithinScope,
             });
-            if (oversizedScopes.has(id) || (yield* FiberMap.has(preparations, cwd))) return;
+            const markRefusedStart = refusedStartRef(id, input.ordinalWithinScope + 1).pipe(
+              Effect.provideService(Digest.Digest, crypto),
+              Effect.flatMap((markRef) =>
+                checkpointStore.markCheckpointScope({ cwd, checkpointRef, markRef }),
+              ),
+              Effect.ignore({ log: true }),
+            );
+            if (oversizedScopes.has(id)) return yield* markRefusedStart;
+            if (yield* FiberMap.has(preparations, cwd)) return;
             if (!(yield* checkpointStore.hasCheckpointRef({ cwd, checkpointRef }))) {
               yield* checkpointStore
                 .captureCheckpoint({
                   cwd,
                   checkpointRef,
-                  refusedRef: yield* refusedStartRef(id, input.ordinalWithinScope + 1).pipe(
-                    Effect.provideService(Digest.Digest, crypto),
-                  ),
                   ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
                 })
                 .pipe(
                   Effect.tapErrorTag("VcsCheckpointSizeLimitError", () =>
-                    Effect.sync(() => oversizedScopes.add(id)),
+                    Effect.andThen(
+                      Effect.sync(() => oversizedScopes.add(id)),
+                      markRefusedStart,
+                    ),
                   ),
                 );
               yield* Cache.invalidate(preparationAttempts, cwd);
