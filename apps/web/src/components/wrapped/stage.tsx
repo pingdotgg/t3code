@@ -7,15 +7,7 @@ import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 
 import { isElectron } from "~/env";
 
 import { Button } from "../ui/button";
-import {
-  CARD_INSET,
-  type CardFrame,
-  exportFilename,
-  fit,
-  measure,
-  type Paint,
-  type Scene,
-} from "./scene";
+import { CARD_INSET, type CardFrame, exportFilename, fit, measure, type Scene } from "./scene";
 
 /* The height of Button's `touch` size, and the least width of a control in the grid. */
 const TOUCH = 44;
@@ -135,28 +127,6 @@ function SceneSvg({
   readonly id: string;
   readonly label: string;
 }) {
-  const defs: ReactNode[] = [];
-
-  const use = (p: Paint, key: string): string => {
-    if (typeof p === "string") return p;
-    const gid = `${id}-${key}`;
-    const stops = p.stops.map(([at, color]) => <stop key={at} offset={at} stopColor={color} />);
-    defs.push(
-      <linearGradient
-        key={gid}
-        id={gid}
-        gradientUnits="userSpaceOnUse"
-        x1={p.x0}
-        y1={p.y0}
-        x2={p.x1}
-        y2={p.y1}
-      >
-        {stops}
-      </linearGradient>,
-    );
-    return `url(#${gid})`;
-  };
-
   const nodes: ReactNode[] = [];
   for (let i = 0; i < scene.prims.length; i++) {
     const p = scene.prims[i]!;
@@ -170,11 +140,9 @@ function SceneSvg({
           width={p.w}
           height={p.h}
           rx={Math.max(0, Math.min(p.r, p.w / 2, p.h / 2))}
-          fill={use(p.fill, `${i}f`)}
+          fill={p.fill}
         />,
       );
-    } else if (p.k === "path") {
-      nodes.push(<path key={key} d={p.d} fill={use(p.fill, `${i}f`)} />);
     } else if (p.k === "mark") {
       nodes.push(
         <g
@@ -193,7 +161,7 @@ function SceneSvg({
           key={key}
           x={p.x}
           y={p.y}
-          fill={use(p.fill, `${i}t`)}
+          fill={p.fill}
           fontSize={p.size}
           fontWeight={p.weight}
           letterSpacing={p.track * p.size}
@@ -212,7 +180,6 @@ function SceneSvg({
       /* WebKit otherwise widens small text after layout has measured it at full size. */
       textRendering="geometricPrecision"
     >
-      <defs>{defs}</defs>
       {nodes}
     </svg>
   );

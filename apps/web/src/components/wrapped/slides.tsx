@@ -2622,11 +2622,11 @@ export function LongestThreadSlide({ report, vp, threadTitle }: SlideProps) {
               n={days.length}
               one={
                 <>
-                  <Num>{days.length}</Num> day
+                  <Num>{days.length}</Num> active day
                 </>
               }
             >
-              <Num>{days.length}</Num> days
+              <Num>{days.length}</Num> active days
             </Plural>
           </T>
         </Label>
@@ -2651,10 +2651,13 @@ export function WorkdaySlide({ report, vp, threadTitle }: SlideProps) {
   const laps = agentHours / 24;
   const bottom = Math.round(transportBottom(h) + 48 + (portrait ? 26 : 30));
   const top = portrait ? vp.top + headlineSize(vp) * 4 + 66 : vp.top;
-  const radius = Math.floor(
-    portrait
-      ? Math.min((w - m * 2) / 2, (h - top - bottom - 34) / 2)
-      : Math.min(w * 0.245, (h - top - bottom) / 2),
+  const radius = Math.max(
+    40,
+    Math.floor(
+      portrait
+        ? Math.min((w - m * 2) / 2, (h - top - bottom - 34) / 2)
+        : Math.min(w * 0.245, (h - top - bottom) / 2),
+    ),
   );
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const startRef = useRef<number | null>(null);
@@ -2853,12 +2856,17 @@ function useQualification(report: WrappedReport): string {
       return gt`${{ n }} tasks handed off in a month`;
     case "agentMinutesPerPrompt":
       return gt`${{ n }} minutes of work per prompt`;
-    case "busiestDay":
-      return gt`${{ n }} prompts in one day`;
+    case "busiestDay": {
+      // The title compares the last weeks. A day before them can stand taller in the city.
+      const busiest = report.daily.findLast(({ prompts }) => prompts === best.value);
+      return busiest
+        ? gt`${{ n }} prompts on ${{ date: format.shortDay(busiest.day, locale) }}`
+        : gt`${{ n }} prompts in one day`;
+    }
     case "nightPrompts":
       return gt`${{ share }} of prompts after midnight`;
     case "earlyPrompts":
-      return gt`${{ share }} of prompts before 9 AM`;
+      return gt`${{ share }} of prompts from 5 to 9 AM`;
     case "weekendPrompts":
       return gt`${{ share }} of prompts on weekends`;
     case "phonePrompts":

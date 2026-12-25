@@ -26,8 +26,6 @@ export const T3_MARK: Mark = {
 export const SANS =
   '"Inter Variable","Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif';
 
-type Stops = readonly (readonly [number, string])[];
-
 export function formatHourLabel(hr: number, locale: string): string {
   const n = ((hr % 24) + 24) % 24;
   if (!locale.startsWith("en")) {
@@ -40,15 +38,6 @@ export function formatHourLabel(hr: number, locale: string): string {
 
 export type CardLayout = "land" | "port";
 
-export interface LinPaint {
-  readonly x0: number;
-  readonly y0: number;
-  readonly x1: number;
-  readonly y1: number;
-  readonly stops: Stops;
-}
-export type Paint = string | LinPaint;
-
 export type Prim =
   | {
       readonly k: "rect";
@@ -57,7 +46,7 @@ export type Prim =
       readonly w: number;
       readonly h: number;
       readonly r: number;
-      readonly fill: Paint;
+      readonly fill: string;
     }
   | {
       readonly k: "text";
@@ -66,7 +55,7 @@ export type Prim =
       readonly s: string;
       readonly size: number;
       readonly weight: number;
-      readonly fill: Paint;
+      readonly fill: string;
       readonly anchor: "start" | "middle" | "end";
       readonly track: number;
     }
@@ -77,11 +66,6 @@ export type Prim =
       readonly y: number;
       readonly scale: number;
       readonly fill: string;
-    }
-  | {
-      readonly k: "path";
-      readonly d: string;
-      readonly fill: Paint;
     };
 
 export interface Scene {
@@ -165,7 +149,7 @@ export function text(
   s: string,
   size: number,
   weight: number,
-  fill: Paint,
+  fill: string,
   opts: TextOpts = {},
 ): Prim {
   return {
@@ -179,13 +163,6 @@ export function text(
     anchor: opts.anchor ?? "start",
     track: opts.track ?? 0,
   };
-}
-
-function toFill(ctx: CanvasRenderingContext2D, p: Paint): string | CanvasGradient {
-  if (typeof p === "string") return p;
-  const g = ctx.createLinearGradient(p.x0, p.y0, p.x1, p.y1);
-  for (const [at, color] of p.stops) g.addColorStop(at, color);
-  return g;
 }
 
 function roundRect(
@@ -214,12 +191,8 @@ function drawScene(ctx: CanvasRenderingContext2D, scene: Scene) {
   for (const p of scene.prims) {
     if (p.k === "rect") {
       roundRect(ctx, p.x, p.y, p.w, p.h, p.r);
-      ctx.fillStyle = toFill(ctx, p.fill);
+      ctx.fillStyle = p.fill;
       ctx.fill();
-    } else if (p.k === "path") {
-      ctx.fillStyle = toFill(ctx, p.fill);
-      // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- CanvasRenderingContext2D.fill, not Array.prototype.fill
-      ctx.fill(new Path2D(p.d));
     } else if (p.k === "mark") {
       ctx.save();
       ctx.translate(p.x, p.y);
@@ -236,7 +209,7 @@ function drawScene(ctx: CanvasRenderingContext2D, scene: Scene) {
       (ctx as unknown as { letterSpacing: string }).letterSpacing = `${p.track * p.size}px`;
       ctx.textAlign = p.anchor === "middle" ? "center" : p.anchor === "end" ? "right" : "left";
       ctx.textBaseline = "alphabetic";
-      ctx.fillStyle = toFill(ctx, p.fill);
+      ctx.fillStyle = p.fill;
       ctx.fillText(p.s, p.x, p.y);
     }
   }

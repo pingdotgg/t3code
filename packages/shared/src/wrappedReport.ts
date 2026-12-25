@@ -164,8 +164,6 @@ export interface WrappedReport {
   readonly peak?: { readonly at: number; readonly spans: ReadonlyArray<Span> };
   /** Only places in the top 10%, rarest first. */
   readonly rankings: ReadonlyArray<WrappedComparison & { readonly stat: WrappedRanking }>;
-  /** Tasks handed off all year. */
-  readonly tasks: number;
   /** The thread with the most prompts, and how many each of its days got. */
   readonly longestThread?: {
     readonly threadId: string;
@@ -200,6 +198,8 @@ interface Span {
 
 interface Turn extends Span {
   readonly threadId: string;
+  /** Read from an older server, which does not tell when a person steered a running agent. */
+  readonly mayHidePrompts: boolean;
 }
 
 interface Sent {
@@ -403,8 +403,9 @@ function busiestBreak(
     const endedAt = prompts[index]!.sentAt;
     const length = (endedAt - startedAt) / HOUR_MS;
     if (length < BREAK_HOURS.least || length > BREAK_HOURS.most) continue;
-    const spans = runs
-      .filter((run) => run.endedAt > startedAt && run.startedAt < endedAt)
+    const during = runs.filter((run) => run.endedAt > startedAt && run.startedAt < endedAt);
+    if (during.some((run) => run.mayHidePrompts)) continue;
+    const spans = during
       .map((run) => ({
         startedAt: Math.max(run.startedAt, startedAt),
         endedAt: Math.min(run.endedAt, endedAt),
@@ -628,7 +629,8 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
     }
     for (const [t, startedAt, endedAt] of history.turns) {
       if (isNew("turn", thread(t), startedAt, endedAt)) {
-        turns.push({ threadId: thread(t), startedAt, endedAt });
+        const mayHidePrompts = history.fromThreads === 1;
+        turns.push({ threadId: thread(t), startedAt, endedAt, mayHidePrompts });
       }
     }
     for (const { t, at, from, to } of history.tasks) {
@@ -719,7 +721,6 @@ export function buildWrappedReport(
     ),
     peakAgents,
     rankings: [],
-    tasks: history.tasks.length,
     title: "regular",
   };
   if (!first || prompts.length < WRAPPED_MIN_PROMPTS) return base;

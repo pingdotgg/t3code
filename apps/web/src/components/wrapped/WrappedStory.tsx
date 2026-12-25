@@ -120,7 +120,7 @@ export function WrappedStory({
   const slides = slidesOf(report);
   const last = slides.length - 1;
   const canvasRef = useRef<HTMLDivElement>(null);
-  const [size, setSize] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }));
+  const [vp, setVp] = useState(() => metrics(window.innerWidth, window.innerHeight));
   const [at, setAt] = useState(() => ({ index: 0, run: 1 }));
   const [curtain, setCurtain] = useState<{
     index: number;
@@ -153,7 +153,7 @@ export function WrappedStory({
   useEffect(() => {
     const element = canvasRef.current;
     if (!element) return;
-    const read = () => setSize({ w: element.clientWidth, h: element.clientHeight });
+    const read = () => setVp(metrics(element.clientWidth, element.clientHeight));
     read();
     return observeResize(element, read);
   }, []);
@@ -188,7 +188,6 @@ export function WrappedStory({
 
   const id = slides[at.index]!;
   const look = lookOf(id);
-  const vp = metrics(size.w, size.h);
   const tellTone = useStableCallback((dark: boolean) => onToneChange?.(dark));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the phone's status bar follows the slide's colour
   useEffect(() => tellTone(look.dark), [look.dark, tellTone]);
