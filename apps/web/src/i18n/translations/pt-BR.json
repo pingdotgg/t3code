@@ -5061,6 +5061,7 @@
   "2a38ecc77815d9a8": "Os agentes ficam esperando enquanto o sistema libera memória.",
   "b4d3e3d43fd03323": "Disco",
   "8ab1235557b08956": "Escolha o que mostrar",
+  "d22ff87215e7cd15": "Resolva todas as discussões antes de mesclar",
   "f3e7ef7251a8e6f4": "Adicionado ao editor de mensagens",
   "14f9582ca9470f21": "A tarefa está no editor de mensagens. Revise e envie.",
   "3ea879ebf405b05e": [["term", "select", { "cr": "Solicitação de alteração", "mr": "Merge request", "other": "Pull request" }], " #", ["number"], ", ", ["state"], ": ", ["title"]],
