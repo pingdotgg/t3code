@@ -65,6 +65,10 @@ export function headingSlugText(node: Node): string {
   if (node instanceof Element && node.hasAttribute("data-markdown-math")) {
     return node.querySelector("svg")?.getAttribute("aria-label") ?? "";
   }
+  // A formula not drawn yet, as a whole Markdown file's headings are named.
+  if (node instanceof Element && node.localName === "svg" && node.hasAttribute("data-math-start")) {
+    return node.getAttribute("aria-label") ?? "";
+  }
   let text = "";
   for (let child = node.firstChild; child; child = child.nextSibling)
     text += headingSlugText(child);

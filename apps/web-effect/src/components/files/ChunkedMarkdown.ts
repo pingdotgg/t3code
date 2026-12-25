@@ -1,15 +1,5 @@
 import { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
-import {
-  buildMarkdownFootnotesSection,
-  findFootnoteRefChunkIndex,
-  joinMarkdownChunks,
-  LARGE_MARKDOWN_CHUNK_MAX_CHARS,
-  type MarkdownFootnotesSection,
-  prepareMarkdownChunk,
-  splitMarkdown,
-  type SplitMarkdown,
-} from "@t3tools/shared/markdownChunks";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -21,22 +11,16 @@ import * as Html from "effect/ui/html/Html";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import {
-  decodeMarkdownFragmentId,
   findRenderedFragmentIn,
   fragmentHrefOf,
   isPlainClick,
-  legacyMarkdownFragmentId,
-  SANITIZED_FRAGMENT_PREFIX,
 } from "../../lib/markdown/fragments.ts";
-import {
-  ChatMarkdown,
-  markdownFindText,
-  markdownFragments,
-  type MarkdownFragment,
-} from "../../lib/wordsMarkdown.ts";
+import { ChatMarkdown, markdownFindText } from "../../lib/wordsMarkdown.ts";
 import { MarkdownHostPaths } from "../../lib/markdown/serverOrigin.ts";
 import { Spinner, VirtualList } from "../../ui/index.ts";
 import { FILE_CONTENT_FOCUS_ATTRIBUTE } from "./editableFile.ts";
+import { countLineBreaks } from "./lineBreaks.ts";
+import { findMarkdownFragment, type MarkdownPiece, markdownPieces } from "./markdownPieces.ts";
 import { selectAllWithin } from "./openXml/workerClient.ts";
 import { type FindRows, RenderedMarkdownFind } from "./RenderedMarkdownFind.ts";
 
@@ -44,11 +28,7 @@ import { type FindRows, RenderedMarkdownFind } from "./RenderedMarkdownFind.ts";
 // drawn only while they are in or near view. Find counts the others from their text.
 
 const ESTIMATED_LINE_PX = 24;
-const FOOTNOTE_TARGET_ID = /^fn-\d+$/;
-const FOOTNOTE_REF_ID = /^fnref-(\d+)(?:-(\d+))?$/;
 const ROW_SELECTOR = "[data-markdown-find-row]";
-
-type FootnoteMode = "omit" | "omit-seeded" | "only";
 
 /** A piece to draw and the fragment id to scroll to inside it. */
 interface Destination {
@@ -56,117 +36,79 @@ interface Destination {
   readonly id: string;
 }
 
-/** The file's pieces, with the trailing footnotes section when the file has one. */
+/** The file's pieces, and the text find reads from each. */
 interface Pieces {
-  readonly split: SplitMarkdown;
-  readonly footnotes: MarkdownFootnotesSection | null;
-  /** The file's lines, which estimate a piece's height before it is drawn. */
-  readonly lines: number;
+  readonly pieces: readonly MarkdownPiece[];
+  /** The text the pieces were cut from. */
+  readonly text: string;
   readonly find: FindRows;
-  /**
-   * The piece holding the fragment, drawn or not, and the id that piece draws for it: a single
-   * render numbers repeated heading slugs across the whole file, but each piece numbers its own.
-   */
-  readonly documentFragment: (exactId: string, fallbackId: string) => Destination | null;
 }
 
 const PiecesSchema = Schema.declare(
   (input: unknown): input is Pieces =>
-    typeof input === "object" && input !== null && "split" in input && "find" in input,
+    typeof input === "object" && input !== null && "pieces" in input && "find" in input,
 );
 
-// Splitting a file takes about 40 ms per MB, so the last few files' pieces are kept.
-const recentPieces: Array<{
-  readonly text: string;
-  readonly cwd: string;
-  readonly windowsDrivePaths: boolean | undefined;
-  readonly pieces: Pieces;
-}> = [];
+// Parsing a file takes about 100 ms per MB, so the last few files' pieces are kept.
+const recentPieces: Array<{ readonly text: string; readonly pieces: readonly MarkdownPiece[] }> =
+  [];
 const MAX_RECENT_PIECES = 2;
 
-function piecesOf(text: string, cwd: string, windowsDrivePaths: boolean | undefined): Pieces {
-  const recent = recentPieces.find(
-    (entry) =>
-      entry.text === text && entry.cwd === cwd && entry.windowsDrivePaths === windowsDrivePaths,
-  );
+function piecesOf(text: string): readonly MarkdownPiece[] {
+  const recent = recentPieces.find((entry) => entry.text === text);
   if (recent) return recent.pieces;
-  const split = splitMarkdown(text, undefined, { mathHtmlBlocks: true });
-  const footnotes = buildMarkdownFootnotesSection(split.definitions, split.footnotes);
-  const findText: Array<string | undefined> = [];
-  // Mirrors what each row draws, parsed once.
-  const rowText = (row: number) => {
-    const known = findText[row];
-    if (known !== undefined) return known;
-    const chunk = split.chunks[row];
-    let shown = "";
-    if (chunk === undefined) {
-      if (footnotes !== null && row === split.chunks.length) {
-        shown = markdownFindText(footnotes.text, cwd, "only", windowsDrivePaths);
-      }
-    } else if (chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) {
-      shown = chunk.text;
-    } else {
-      const prepared = prepareMarkdownChunk(chunk.text, row, split.definitions, split.footnotes);
-      shown = markdownFindText(prepared.text, cwd, prepared.footnotesMode, windowsDrivePaths);
-    }
-    findText[row] = shown;
-    return shown;
-  };
-  const fragments: Array<ReadonlyArray<MarkdownFragment> | undefined> = [];
-  const pieceFragments = (row: number, text: string) => {
-    const known = fragments[row];
-    if (known !== undefined) return known;
-    const prepared = prepareMarkdownChunk(text, row, split.definitions, split.footnotes);
-    const found = markdownFragments(prepared.text, prepared.footnotesMode);
-    fragments[row] = found;
-    return found;
-  };
-  const documentFragment = (exactId: string, fallbackId: string): Destination | null => {
-    const drawn = split.chunks.flatMap((chunk, index) =>
-      chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS
-        ? []
-        : [{ index, fragments: pieceFragments(index, chunk.text) }],
-    );
-    // Explicit ids anywhere in the file come before any slug is numbered.
-    const taken = new Set(
-      drawn.flatMap((piece) =>
-        piece.fragments.flatMap((fragment) => (fragment.slug === null ? [fragment.id] : [])),
-      ),
-    );
-    // Older fragment forms count only when no heading or explicit id matches exactly.
-    let fallback: Destination | null = null;
-    const nextSuffix = new Map<string, number>();
-    for (const { index, fragments } of drawn) {
-      for (const fragment of fragments) {
-        let id = fragment.id;
-        if (fragment.slug !== null) {
-          let count = nextSuffix.get(fragment.slug) ?? 0;
-          id = fragment.slug;
-          while (taken.has(id)) {
-            count += 1;
-            id = `${fragment.slug}-${count}`;
-          }
-          nextSuffix.set(fragment.slug, count);
-          taken.add(id);
-        }
-        if (id === exactId) return { index, id: fragment.id };
-        if (fallback === null && fallbackId !== "" && legacyMarkdownFragmentId(id) === fallbackId) {
-          fallback = { index, id: fragment.id };
-        }
-      }
-    }
-    return fallback;
-  };
-  const pieces: Pieces = {
-    split,
-    footnotes,
-    lines: split.chunks.reduce((lines, chunk) => lines + chunk.lines, 0),
-    find: { count: split.chunks.length + (footnotes === null ? 0 : 1), text: rowText },
-    documentFragment,
-  };
-  recentPieces.unshift({ text, cwd, windowsDrivePaths, pieces });
+  const pieces = markdownPieces(text);
+  recentPieces.unshift({ text, pieces });
   recentPieces.length = Math.min(recentPieces.length, MAX_RECENT_PIECES);
   return pieces;
+}
+
+// A piece's shown text for find, collected once per place its links resolve from.
+const findTextByPiece = new WeakMap<MarkdownPiece, Map<string, string>>();
+
+function findRowsOf(
+  pieces: readonly MarkdownPiece[],
+  cwd: string,
+  windowsDrivePaths: boolean | undefined,
+): FindRows {
+  const base = `${cwd}\0${windowsDrivePaths}`;
+  return {
+    count: pieces.length,
+    text: (row) => {
+      const piece = pieces[row];
+      if (piece === undefined) return "";
+      if (piece.plainText !== undefined) return piece.plainText;
+      let byBase = findTextByPiece.get(piece);
+      if (byBase === undefined) findTextByPiece.set(piece, (byBase = new Map()));
+      let shown = byBase.get(base);
+      if (shown === undefined) {
+        shown = markdownFindText(piece.html, cwd, windowsDrivePaths);
+        byBase.set(base, shown);
+      }
+      return shown;
+    },
+  };
+}
+
+// While a file downloads, a parse reads all of it so far, so the pieces follow the text only once
+// it has doubled.
+const parsedWhileLoading = new Map<string, string>();
+const MAX_LOADING_FILES = 4;
+
+function parsedText(positionKey: string, text: string, loading: boolean): string {
+  if (!loading) {
+    parsedWhileLoading.delete(positionKey);
+    return text;
+  }
+  const parsed = parsedWhileLoading.get(positionKey);
+  if (parsed !== undefined && text.length < 2 * parsed.length) return parsed;
+  parsedWhileLoading.delete(positionKey);
+  parsedWhileLoading.set(positionKey, text);
+  const oldest = parsedWhileLoading.keys().next();
+  if (parsedWhileLoading.size > MAX_LOADING_FILES && !oldest.done) {
+    parsedWhileLoading.delete(oldest.value);
+  }
+  return text;
 }
 
 const Position = Schema.Struct({ index: Schema.Number, viewOffset: Schema.Number });
@@ -185,44 +127,6 @@ function savePosition(key: string, position: Position) {
     savedPositions.delete(oldest.value);
   }
 }
-
-/** apps/web's chunkedMarkdownFragmentIds: the ids a `#fragment` link can name. */
-function fragmentIds(href: string, hasFootnotes: boolean) {
-  const decodedId = decodeMarkdownFragmentId(href);
-  const fallbackId = legacyMarkdownFragmentId(decodedId);
-  const isFootnoteTarget = hasFootnotes && FOOTNOTE_TARGET_ID.test(fallbackId);
-  const refMatch = hasFootnotes && !isFootnoteTarget ? FOOTNOTE_REF_ID.exec(fallbackId) : null;
-  // Footnote links and ids carry the prefix once, and sanitizing prefixes the ids again.
-  const id = isFootnoteTarget || refMatch ? SANITIZED_FRAGMENT_PREFIX + fallbackId : decodedId;
-  return { decodedId, id, fallbackId, isFootnoteTarget, refMatch };
-}
-
-/**
- * Where the fragment is drawn, a footnote's or any other element's, such as a heading. A footnote
- * route is claimed only when its note or reference exists; else the link may name an authored id
- * that looks like one.
- */
-function destinationOf(pieces: Pieces, ids: ReturnType<typeof fragmentIds>): Destination | null {
-  const footnotes = pieces.split.footnotes;
-  if (footnotes) {
-    // Without shared footnotes each piece keeps its own section.
-    if (
-      ids.isFootnoteTarget &&
-      pieces.footnotes !== null &&
-      findFootnoteRefChunkIndex(footnotes, Number(ids.fallbackId.slice("fn-".length)), 1) !== null
-    ) {
-      return { index: pieces.split.chunks.length, id: ids.id };
-    }
-    if (ids.refMatch) {
-      const occurrence = ids.refMatch[2] ? Number(ids.refMatch[2]) : 1;
-      const index = findFootnoteRefChunkIndex(footnotes, Number(ids.refMatch[1]), occurrence);
-      if (index !== null) return { index, id: ids.id };
-    }
-  }
-  return pieces.documentFragment(ids.decodedId, ids.fallbackId);
-}
-
-const HEADING_TAG = /^h[1-6]$/i;
 
 const rowIndexOf = (row: Element) => Number(row.getAttribute("data-markdown-find-row"));
 
@@ -296,6 +200,8 @@ const MountChunkedScroller = Mount.makeStream(
   {
     args: {
       pieces: PiecesSchema,
+      /** The whole file, which copying all of it copies. */
+      text: Schema.String,
       positionKey: Schema.String,
       restore: Schema.NullOr(Position),
     },
@@ -356,24 +262,14 @@ const MountChunkedScroller = Mount.makeStream(
         const onCopy = (event: ClipboardEvent) => {
           const list = node.querySelector('[data-slot="virtual-list"]');
           if (list !== null) {
-            copyEnclosedMarkdown(event, list, joinMarkdownChunks(args.pieces.split.chunks));
+            copyEnclosedMarkdown(event, list, args.text);
           }
         };
         const onClick = (event: MouseEvent) => {
           const href = fragmentHrefOf(event);
           if (href === null || !isPlainClick(event)) return;
-          const ids = fragmentIds(href, Boolean(args.pieces.split.footnotes));
-          if (!ids.id) return;
-          // A target already drawn is the piece's own to scroll to, as any Markdown's link. Heading
-          // ids restart per piece, so a drawn heading may not be the one the link names. Drawn ids
-          // match the link as written, so an authored `id="fn-2"` wins over footnote routing.
-          const anchor = event.target instanceof Element ? event.target : null;
-          const piece = anchor?.closest(ROW_SELECTOR) ?? null;
-          const local =
-            (piece && findRenderedFragmentIn(piece, ids.decodedId)) ??
-            findRenderedFragmentIn(node, ids.decodedId);
-          if (local && !HEADING_TAG.test(local.tagName)) return;
-          const destination = destinationOf(args.pieces, ids);
+          // Unknown here, the piece's own Markdown may still find it.
+          const destination = findMarkdownFragment(args.pieces.pieces, href);
           if (destination === null) return;
           event.preventDefault();
           event.stopPropagation();
@@ -515,21 +411,20 @@ export const ChunkedMarkdown = Html.component({
   view: (h, model) => {
     const props = h.props;
     const m = messagesFor(h.reads.i18n.locale);
-    const pieces = piecesOf(
-      props.text,
-      props.cwd,
-      h.reads.hostPaths?.windowsDrivePaths ?? undefined,
-    );
-    const { split } = pieces;
-    const count = pieces.find.count;
+    const text = parsedText(props.positionKey, props.text, props.loading);
+    const pieces = piecesOf(text);
+    const shown: Pieces = {
+      pieces,
+      text,
+      find: findRowsOf(pieces, props.cwd, h.reads.hostPaths?.windowsDrivePaths ?? undefined),
+    };
+    const count = pieces.length;
     const spinner = h.div
       .class("flex justify-center py-4")
       .children(Spinner(h, { size: 16, resolve: m }));
     // The list applies its first scroll target once, so wait for the saved piece to stream in.
     if (props.loading && model.restore !== null && model.restore.index >= count) return spinner;
-    const keys = Array.from({ length: count }, (_, index) =>
-      index < split.chunks.length ? String(index) : "footnotes",
-    );
+    const keys = Array.from({ length: count }, (_, index) => String(index));
     const scrollTo =
       model.scroll !== null
         ? {
@@ -547,37 +442,31 @@ export const ChunkedMarkdown = Html.component({
             }
           : undefined;
     const piece = (index: number) => {
-      const markdown = (text: string, footnotes: FootnoteMode | undefined) =>
-        ChatMarkdown(h, {
-          key: `piece:${keys[index]}`,
-          props: {
-            markdown: text,
-            theme: props.theme,
-            className: "t3-words-markdown t3-chat-markdown mx-auto max-w-4xl px-6",
-            findText: false,
-            cwd: props.cwd,
-            ...(props.baseDir ? { baseDir: props.baseDir } : {}),
-            ...(props.threadId ? { threadId: props.threadId } : {}),
-            ...(footnotes ? { footnotes } : {}),
-          },
-        });
-      const chunk = split.chunks[index];
-      if (chunk === undefined) {
-        return pieces.footnotes === null ? null : markdown(pieces.footnotes.text, "only");
-      }
-      if (chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) {
-        // One block this long (a huge fence or HTML block) is too slow to parse.
+      const item = pieces[index];
+      if (item === undefined) return null;
+      if (item.plainText !== undefined) {
         return h.pre
           .class("mx-auto max-w-4xl overflow-x-auto px-6 font-mono text-xs whitespace-pre")
-          .children(chunk.text);
+          .children(item.plainText);
       }
-      const prepared = prepareMarkdownChunk(chunk.text, index, split.definitions, split.footnotes);
-      return markdown(prepared.text, prepared.footnotesMode);
+      return ChatMarkdown(h, {
+        key: `piece:${index}`,
+        props: {
+          markdown: item.source,
+          html: item.html,
+          theme: props.theme,
+          className: "t3-words-markdown t3-chat-markdown mx-auto max-w-4xl px-6",
+          findText: false,
+          cwd: props.cwd,
+          ...(props.baseDir ? { baseDir: props.baseDir } : {}),
+          ...(props.threadId ? { threadId: props.threadId } : {}),
+        },
+      });
     };
     const list = VirtualList.Root(h, {
       props: {
         keys,
-        itemSize: (pieces.lines / Math.max(count, 1)) * ESTIMATED_LINE_PX,
+        itemSize: ((countLineBreaks(text) + 1) / Math.max(count, 1)) * ESTIMATED_LINE_PX,
         // apps/web keeps the selected pieces, and every piece between them, drawn: a selection
         // dragged past them would otherwise lose its start. While any of them shows, an overscan
         // as long as the selection reaches all of them.
@@ -603,7 +492,8 @@ export const ChunkedMarkdown = Html.component({
               .class("scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto outline-none")
               .onMount(
                 MountChunkedScroller({
-                  pieces,
+                  pieces: shown,
+                  text: props.text,
                   positionKey: props.positionKey,
                   // A jump to a match or footnote replaces the place being restored.
                   restore: model.scroll === null ? model.restore : null,
@@ -636,7 +526,7 @@ export const ChunkedMarkdown = Html.component({
       props: {
         request: props.findRequest,
         loading: props.loading,
-        rows: pieces.find,
+        rows: shown.find,
         ...(props.keybindings ? { keybindings: props.keybindings } : {}),
       },
       slots: { content: h.div.class("flex min-h-0 min-w-0 flex-1 flex-col").children(list) },

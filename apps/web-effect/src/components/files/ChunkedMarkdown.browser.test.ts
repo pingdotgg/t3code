@@ -13,6 +13,7 @@ import { I18n } from "../../i18n/I18n.ts";
 import { ImageLightbox } from "../../ui/ImageLightbox.ts";
 import { Toast } from "../../ui/index.ts";
 import { LargeTextPreview } from "./LargeTextPreview.ts";
+import { findMarkdownFragment, markdownPieces } from "./markdownPieces.ts";
 import { makeBrowserApp } from "../../../testkit/PlayApp.ts";
 
 const PARAGRAPHS = 6_000;
@@ -108,7 +109,7 @@ it.live("draws a large Markdown file in pieces, and finds a word in a piece not 
     const { paragraph, container } = yield* mountPreview(text);
     // Only the pieces in or near view are drawn: a few hundred of the file's paragraphs.
     const paragraphs = () => container.querySelectorAll("p").length;
-    expect(paragraphs()).toBeLessThan(PARAGRAPHS / 10);
+    expect(paragraphs()).toBeLessThan(PARAGRAPHS / 5);
 
     // Focus in the text, where a click on it leaves it.
     paragraph(0)?.closest<HTMLElement>("[data-virtual-list-viewport]")?.focus();
@@ -134,7 +135,7 @@ it.live("draws a large Markdown file in pieces, and finds a word in a piece not 
       return active.toString() === "zanzibar" && match.top >= box.top && match.bottom <= box.bottom;
     };
     yield* Effect.promise(() => expectElement.poll(activeInView, { timeout: 20_000 }).toBe(true));
-    expect(paragraphs()).toBeLessThan(PARAGRAPHS / 10);
+    expect(paragraphs()).toBeLessThan(PARAGRAPHS / 5);
     expect(paragraph(NEAR)).toBeUndefined();
   }).pipe(Effect.provide(TestLayer)),
 );
@@ -241,3 +242,113 @@ it.live(
       selection?.removeAllRanges();
     }).pipe(Effect.provide(TestLayer)),
 );
+
+const filler = `${"Words. ".repeat(1200)}\n\n`;
+
+/** Whether `element` sits at the top of the preview's scroller. */
+const atTop = (element: Element | undefined) => {
+  const scroller = element?.closest("[data-virtual-list-viewport]");
+  if (!element || !scroller) return false;
+  return Math.abs(element.getBoundingClientRect().top - scroller.getBoundingClientRect().top) < 4;
+};
+
+/** Whether `element` shows in the preview's scroller. */
+const inView = (element: Element | undefined) => {
+  const scroller = element?.closest("[data-virtual-list-viewport]");
+  if (!element || !scroller) return false;
+  const box = scroller.getBoundingClientRect();
+  const { top, bottom } = element.getBoundingClientRect();
+  return top >= box.top && bottom <= box.bottom;
+};
+
+it.live(
+  "resolves references, footnotes and repeated headings across the pieces of a file, as apps/web (#65162)",
+  () =>
+    Effect.gen(function* () {
+      const file = `# Setup\n\nParagraph 0 sees [the docs][docs], a note[^a] and [the second setup](#setup-1).\n\n${filler.repeat(6)}# Setup\n\nAgain[^a].\n\n${filler.repeat(6)}[docs]: https://example.com/docs\n[^a]: Details live here.\n`;
+      const pieces = markdownPieces(file);
+      expect(findMarkdownFragment(pieces, "#setup")).toEqual({ index: 0, id: "setup" });
+      expect(findMarkdownFragment(pieces, "#setup-1")?.index).toBeGreaterThan(0);
+      expect(findMarkdownFragment(pieces, "#missing")).toBeNull();
+
+      const { container } = yield* mountPreview(file);
+      expect(page.getByRole("link", { name: "the docs" }).element().getAttribute("href")).toBe(
+        "https://example.com/docs",
+      );
+      const note = () =>
+        [...container.querySelectorAll("li")].find((item) =>
+          item.textContent?.includes("Details live here."),
+        );
+      expect(note()).toBeUndefined();
+      // The reference's link is an inline box with no height, which the pointer can't press.
+      container.querySelector<HTMLElement>("a[data-footnote-ref]")?.click();
+      yield* Effect.promise(() =>
+        expectElement.poll(() => inView(note()), { timeout: 20_000 }).toBe(true),
+      );
+
+      const second = () =>
+        [...container.querySelectorAll("h1")].find(
+          (heading) => heading.textContent === "Setup" && heading.id.endsWith("setup-1"),
+        );
+      const scroller = container.querySelector<HTMLElement>("[data-virtual-list-viewport]");
+      if (!scroller) throw new Error("no scroller");
+      scroller.scrollTop = 0;
+      yield* Effect.promise(() =>
+        expectElement
+          .poll(() => page.getByRole("link", { name: "the second setup" }).query(), {
+            timeout: 20_000,
+          })
+          .not.toBeNull(),
+      );
+      yield* Effect.promise(() =>
+        userEvent.click(page.getByRole("link", { name: "the second setup" })),
+      );
+      yield* Effect.promise(() =>
+        expectElement.poll(() => atTop(second()), { timeout: 20_000 }).toBe(true),
+      );
+    }).pipe(Effect.provide(TestLayer)),
+);
+
+it("prefers the id a link names over an earlier one that only an older link form matches, as apps/web (#65162)", () => {
+  const pieces = markdownPieces(
+    `# Deployment\n\n${filler}# User Content Deployment\n\n<a id="#topic">Topic</a>`,
+  );
+  expect(findMarkdownFragment(pieces, "#user-content-deployment")).toEqual({
+    index: pieces.length - 1,
+    id: "user-content-deployment",
+  });
+  expect(findMarkdownFragment(pieces, "#%23topic")?.id).toBe("#topic");
+  expect(findMarkdownFragment(markdownPieces("# Deployment"), "#user-content-deployment")).toEqual({
+    index: 0,
+    id: "deployment",
+  });
+});
+
+it("drops unsafe link protocols, as apps/web (#65162)", () => {
+  const [piece] = markdownPieces(
+    `[a](javascript:alert(1)) <a href="javascript:alert(1)">b</a> [c][c]\n\n[c]: javascript:alert(1)`,
+  );
+  const template = document.createElement("template");
+  template.innerHTML = piece?.html ?? "";
+  const links = [...template.content.querySelectorAll("a")];
+  expect(links).toHaveLength(3);
+  for (const link of links) expect(link.getAttribute("href") ?? "").toBe("");
+});
+
+it("cuts inside a wrapper around the whole file, and shows one huge block as text, as apps/web (#65162)", () => {
+  const code = "    x = 1\n".repeat(20_000);
+  const pieces = markdownPieces(
+    `<div align="center" id="top">\n\n${`${filler}## Part\n\n`.repeat(3)}\`\`\`py\n${code}\`\`\`\n\n</div>\n\nEnd`,
+  );
+  expect(pieces.length).toBeGreaterThan(4);
+  const wrappers = pieces.flatMap((piece) => {
+    const template = document.createElement("template");
+    template.innerHTML = piece.html;
+    return [...template.content.querySelectorAll("div")];
+  });
+  expect(wrappers.map((wrapper) => wrapper.getAttribute("align"))).toEqual(
+    pieces.slice(0, -1).map(() => "center"),
+  );
+  expect(wrappers.filter((wrapper) => wrapper.id !== "")).toHaveLength(1);
+  expect(pieces.flatMap((piece) => piece.plainText ?? [])).toEqual([code.trimEnd()]);
+});

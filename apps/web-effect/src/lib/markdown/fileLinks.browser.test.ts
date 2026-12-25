@@ -135,9 +135,8 @@ it.each([
   "find in a long Markdown preview keeps inline drive paths as code where the host can't open them, as apps/web (#56323): $windowsDrivePaths",
   ({ windowsDrivePaths, shown }) => {
     const text = markdownFindText(
-      "See `C:\\ci\\src\\app.ts`, `c:\\x\\app.ts` and `src/app.ts`.",
+      renderWordsHtml("See `C:\\ci\\src\\app.ts`, `c:\\x\\app.ts` and `src/app.ts`."),
       "/repo",
-      undefined,
       windowsDrivePaths,
     );
     for (const label of shown) expect(text).toContain(label);
