@@ -2133,6 +2133,31 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("does not present a web fetch permission as a command", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          ev("permission.asked", {
+            ...shellAsk,
+            action: "webfetch",
+            resources: ["https://example.com/"],
+            save: ["*"],
+          }),
+          ...permReply(shellAsk.id),
+          execOk(),
+        ],
+        { supervised: true },
+      );
+      const turn = yield* thread.startTurn("hi", { runtimePolicy: policy("approval-required") });
+      yield* turn.respond({ requestId: (yield* turn.awaitRequest()).id, decision: "accept" });
+      yield* turn.awaitTerminal();
+      const approval = harness.turnItems(turn).find((item) => item.type === "approval_request");
+      assert.equal(approval?.prompt, "https://example.com/");
+      assert.notEqual(approval?.requestKind, "command");
+    }),
+  );
+
   it.effect("allows a thread's extra roots except ones matching siblings", () =>
     Effect.gen(function* () {
       const permissions = [

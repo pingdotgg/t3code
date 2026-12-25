@@ -55,6 +55,7 @@ import {
   makeOpenCodeProtocolLogger,
   openCodeBoundaryAfterProviderTurn,
   openCodeChildPermissionRules,
+  openCodePermissionRequestKind,
   openCodePermissionRules,
   OPENCODE_PROVIDER,
 } from "./adapter.ts";
@@ -3389,6 +3390,18 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
     assert.equal(openCodeBoundaryAfterProviderTurn([t3, t1, syn], t1.id), "msg-user-3");
     assert.isUndefined(openCodeBoundaryAfterProviderTurn([t1, syn, t3], t3.id));
   });
+});
+
+it.each([
+  ["bash", "bash", "command"],
+  ["shell", undefined, "command"],
+  ["edit", "write", "file-change"],
+  ["external_directory", "bash", "file-read"],
+  ["webfetch", "webfetch", "permission"],
+  ["websearch", "websearch", "permission"],
+  ["github_search_issues", "github_search_issues", "permission"],
+] as const)("classifies the %s permission from tool %s as %s", (permission, tool, kind) => {
+  assert.equal(openCodePermissionRequestKind(permission, tool), kind);
 });
 
 it.live.each([true, false])("opens an authenticated OpenCode session (external=%s)", (external) =>

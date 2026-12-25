@@ -752,7 +752,7 @@ function sdkResponseForRawLog(value: unknown): unknown {
 
 type OpenCodePermissionRequestKind = Extract<
   ProviderRequestKind,
-  "command" | "file-read" | "file-change"
+  "command" | "file-read" | "file-change" | "permission"
 >;
 
 export function openCodePermissionRequestKind(
@@ -781,12 +781,12 @@ export function openCodePermissionRequestKind(
     normalized === "external_directory" ||
     normalizedTool === "read" ||
     normalizedTool.includes("glob") ||
-    normalizedTool.includes("grep") ||
-    normalizedTool.includes("search")
+    normalizedTool.includes("grep")
   ) {
     return "file-read";
   }
-  return "command";
+  // OpenCode 1.x names its shell permission "bash", 2.x "shell".
+  return normalized === "bash" || normalized === "shell" ? "command" : "permission";
 }
 
 const OPENCODE_ALWAYS_ALLOWED_PERMISSIONS = [
