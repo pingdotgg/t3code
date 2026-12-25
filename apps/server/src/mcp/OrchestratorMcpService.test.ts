@@ -3067,7 +3067,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               }),
               wrapThreads: (real) => ({
                 ...real,
-                hasReceipt: () => Ref.get(accepted),
+                hasAcceptedReceipt: () => Ref.get(accepted),
                 getThreadShell: () =>
                   Effect.succeed({
                     ...liveThreadShell(childThreadId),
@@ -4760,7 +4760,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                 wrapThreads: (real) =>
                   ThreadManagementService.ThreadManagementService.of({
                     ...real,
-                    hasReceipt: () => Effect.succeed("retry" in testCase),
+                    hasAcceptedReceipt: () => Effect.succeed("retry" in testCase),
                     getThreadShell: () =>
                       Effect.succeed({
                         ...liveThreadShell(childThreadId),

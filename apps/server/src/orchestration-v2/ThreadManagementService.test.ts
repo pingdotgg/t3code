@@ -271,7 +271,9 @@ it.effect(
         error: "rejected",
       });
       expect(yield* threads.hasReceipt(replayCommandId)).toBe(true);
-      expect(yield* threads.hasReceipt(rejectedCommandId)).toBe(false);
+      expect(yield* threads.hasReceipt(rejectedCommandId)).toBe(true);
+      expect(yield* threads.hasAcceptedReceipt(replayCommandId)).toBe(true);
+      expect(yield* threads.hasAcceptedReceipt(rejectedCommandId)).toBe(false);
     }).pipe(Effect.provide(layer));
   },
 );
