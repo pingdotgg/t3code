@@ -90,18 +90,25 @@ export function isBranchPullRequestLinkedElsewhere(
 /**
  * What a linked pull request's row shows before, or without, a detail read. Null checks are an
  * explicit clear; diff counts come from the snapshot only while it describes the same update.
+ * Syncing stops once a pull request has ended, so checks last seen running then are unknown.
  */
 export function linkedPullRequestPreview(
   summary: PullRequestSummary | null,
   snapshot: ThreadPullRequestSnapshot | null,
 ): PullRequestSummary | ThreadPullRequestSnapshot | null {
-  if (summary === null || snapshot === null) return summary ?? snapshot;
-  return {
-    ...(summary.updatedAt === snapshot.updatedAt ? snapshot : null),
-    ...summary,
-    isDraft: summary.isDraft ?? snapshot.isDraft,
-    checksState: summary.checksState === undefined ? snapshot.checksState : summary.checksState,
-  };
+  const preview =
+    summary === null || snapshot === null
+      ? (summary ?? snapshot)
+      : {
+          ...(summary.updatedAt === snapshot.updatedAt ? snapshot : null),
+          ...summary,
+          isDraft: summary.isDraft ?? snapshot.isDraft,
+          checksState:
+            summary.checksState === undefined ? snapshot.checksState : summary.checksState,
+        };
+  return preview !== null && preview.state !== "open" && preview.checksState === "pending"
+    ? { ...preview, checksState: undefined }
+    : preview;
 }
 
 export type PullRequestRankStatus = Pick<
