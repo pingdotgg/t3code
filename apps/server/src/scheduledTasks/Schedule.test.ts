@@ -3,9 +3,9 @@ import * as DateTime from "effect/DateTime";
 
 import {
   isSameSchedule,
+  makeSlotCorrections,
   nextScheduledRunAt,
   rezonedFixedTimeSlot,
-  slotSavedAhead,
 } from "./Schedule.ts";
 
 describe("scheduled task schedule calculation", () => {
@@ -99,11 +99,12 @@ describe("scheduled task schedule calculation", () => {
     // Seconds ahead, today's 22:13 has just run and must not run again.
     { savedAt: "2026-12-24T22:13:02.000Z", now: "2026-12-24T22:12:58.000Z", slot: 25, moved: null },
   ])("a daily slot saved at $savedAt moves to $moved at $now", ({ savedAt, now, slot, moved }) => {
-    const corrected = slotSavedAhead(
+    const corrected = makeSlotCorrections().correct(
+      "daily",
       { type: "fixed_time", timeOfDay: "22:13" },
       DateTime.makeUnsafe(`2026-12-${slot}T22:13:00.000Z`),
-      DateTime.makeUnsafe(savedAt),
       DateTime.makeZonedUnsafe(now, { timeZone: "UTC" }),
+      DateTime.makeUnsafe(savedAt),
     );
     expect(corrected ? DateTime.formatIso(corrected) : null).toBe(
       moved === null ? null : `2026-12-${moved}T22:13:00.000Z`,

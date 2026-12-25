@@ -90,9 +90,9 @@ import {
   currentFixedTimeSlot,
   isMissedFixedTimeRun,
   isSameSchedule,
+  makeSlotCorrections,
   nextScheduledRunAt,
   rezonedFixedTimeSlot,
-  slotSavedAhead,
 } from "./Schedule.ts";
 import {
   redactHeaders,
@@ -1967,6 +1967,7 @@ export const layer = Layer.effect(
       if (updated.length > 0) yield* notifyChanged;
     });
 
+    const slotCorrections = makeSlotCorrections();
     // Saved slots are instants, so a zone change leaves them at the old zone's time of day,
     // and a clock that was ahead leaves them further away than the schedule allows.
     const correctSlots = Effect.fn("ScheduledTaskService.correctSlots")(function* (
@@ -1976,9 +1977,10 @@ export const layer = Layer.effect(
         readonly task_id: string;
         readonly schedule_json: string;
         readonly next_run_at: string;
+        readonly last_run_at: string | null;
         readonly saved_at: string;
       }>`
-        SELECT task_id, schedule_json, next_run_at,
+        SELECT task_id, schedule_json, next_run_at, last_run_at,
           -- A run that ends after the clock is put back still counted from its start.
           MAX(updated_at, COALESCE(last_run_at, updated_at)) AS saved_at
         FROM scheduled_tasks
@@ -1990,8 +1992,16 @@ export const layer = Layer.effect(
         if (Option.isNone(schedule) || Option.isNone(saved)) continue;
         const savedAt = Option.getOrUndefined(DateTime.make(row.saved_at));
         const slot =
-          slotSavedAhead(schedule.value, saved.value, savedAt, now) ??
-          rezonedFixedTimeSlot(schedule.value, saved.value, now);
+          slotCorrections.correct(
+            row.task_id,
+            schedule.value,
+            saved.value,
+            now,
+            savedAt,
+            row.last_run_at === null
+              ? undefined
+              : Option.getOrUndefined(DateTime.make(row.last_run_at)),
+          ) ?? rezonedFixedTimeSlot(schedule.value, saved.value, now);
         if (slot === null) continue;
         yield* sql`
           UPDATE scheduled_tasks SET next_run_at = ${iso(slot)}, updated_at = ${iso(now)}
@@ -2003,17 +2013,21 @@ export const layer = Layer.effect(
     });
     // Unset until the first poll, which also covers a zone change while the server was off.
     const slotsZone = yield* Ref.make<string | null>(null);
-    const latestPollMs = yield* Ref.make(-Infinity);
 
     const runDueTasks = Effect.fn("ScheduledTaskService.runDueTasks", { attributes: routineSpan })(
       function* () {
         const nowMs = yield* Clock.currentTimeMillis;
         const now = DateTime.setZone(DateTime.makeUnsafe(nowMs), DateTime.zoneMakeLocal());
         const zone = DateTime.zoneToString(now.zone);
-        const latestMs = yield* Ref.getAndUpdate(latestPollMs, (latest) => Math.max(latest, nowMs));
+        const clock = slotCorrections.observe(nowMs);
         const previousZone = yield* Ref.get(slotsZone);
-        // Until the time catches up, a run started while the clock was ahead can still save its slot.
-        if (nowMs < latestMs || previousZone !== zone) {
+        // Until the time catches up, a run started while the clock was ahead can still save its
+        // slot. That write ends the idle hint, so quiet polls skip the read.
+        if (
+          previousZone !== zone ||
+          clock.returned ||
+          (clock.behind && !(yield* dueTasks.isIdle(nowMs)))
+        ) {
           yield* correctSlots(now).pipe(
             Effect.mapError((cause) =>
               taskError("Could not correct the next run of schedule tasks.", { cause }),
