@@ -1,7 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, RuntimeRequestId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
+import { UNANSWERED_QUESTION } from "../src/orchestration-v2/questionRelease.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 const codexModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
@@ -9,6 +10,158 @@ const altModel = { instanceId: ProviderInstanceId.make("codex_alt"), model: "gpt
 const claudeModel = { instanceId: ProviderInstanceId.make("claude"), model: "claude-sonnet-4-6" };
 
 describe("Spec: Queue and Holds", () => {
+  it.effect("an open question stops holding the queue and takes its answer later", () => {
+    const story = Story.make({ name: "queue-question" });
+    const t1 = Thread.ref("queue-question");
+    const question = (id: string, text: string) => ({
+      id,
+      header: id,
+      question: text,
+      options: [{ label: "Yes", description: "Agree" }],
+    });
+    const requestIs = (id: string, status: string, capability: string) =>
+      Story.projection(t1, (p) => {
+        const request = p.runtimeRequests.find((candidate) => candidate.id === id);
+        assert.equal(request?.status, status);
+        assert.equal(request?.responseCapability.type, capability);
+      });
+    const releases = (id: string) => [
+      Story.call(Provider.respondToRuntimeRequest, {
+        threadId: t1,
+        requestId: RuntimeRequestId.make(id),
+        feedback: UNANSWERED_QUESTION,
+        decision: undefined,
+        answers: undefined,
+      }),
+      Story.succeed(Provider.respondToRuntimeRequest),
+      requestIs(id, "pending", "message"),
+    ];
+    return story(
+      Story.runningTurn(t1, "ask the user"),
+      Story.emit(
+        Provider.userInputRequest(t1, {
+          id: "q-first",
+          questions: [question("db", "Use Postgres?"), question("ship", "Ship it?")],
+        }),
+      ),
+      requestIs("q-first", "pending", "live"),
+      Story.when(Thread.queue(t1, "worker one", { createdBy: "agent", creationSource: "mcp" })),
+      ...releases("q-first"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, /worker one/),
+
+      // A question that opens over a waiting message is released too. An approval is not.
+      Story.when(Thread.queue(t1, "worker two", { createdBy: "agent", creationSource: "mcp" })),
+      Story.emit(Provider.approvalRequest(t1, { id: "approval" })),
+      Story.emit(
+        Provider.userInputRequest(t1, { id: "q-second", questions: [question("ok", "OK?")] }),
+      ),
+      ...releases("q-second"),
+      requestIs("approval", "pending", "live"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, /worker two/),
+      Story.emit(Provider.turnCompleted(t1)),
+      requestIs("q-first", "pending", "message"),
+
+      Story.when(Thread.respond(t1, "q-first", { answers: { db: "No", ship: "Yes" } })),
+      Story.turnStarts(t1, /Use Postgres\?\s+No\s+Ship it\?\s+Yes/),
+      Story.emit(Provider.turnCompleted(t1)),
+      requestIs("q-first", "resolved", "message"),
+      Story.runs(t1, ["completed", "completed", "completed", "completed"]),
+
+      // A person's own follow-up runs after their answer, so the question keeps waiting for it.
+      Story.when(Thread.send(t1, "add a database")),
+      Story.turnStarts(t1, /add a database/),
+      Story.when(Thread.queue(t1, "worker three", { createdBy: "agent", creationSource: "mcp" })),
+      Story.when(Thread.queue(t1, "then commit")),
+      Story.emit(
+        Provider.userInputRequest(t1, { id: "q-third", questions: [question("db", "Postgres?")] }),
+      ),
+      requestIs("q-third", "pending", "live"),
+    );
+  });
+
+  it.effect("a delegated result queues behind an open question and releases it", () => {
+    const story = Story.make({ name: "queue-question-result" });
+    const parent = Thread.ref("queue-result-parent");
+    const child = Thread.ref("queue-result-child");
+    return story(
+      Story.runningTurn(parent, "delegate a review"),
+      Story.when(Thread.delegate(parent, "review diff", { as: child })),
+      Story.turnStarts(child),
+      Story.emit(
+        Provider.userInputRequest(parent, {
+          id: "q-parent",
+          questions: [{ id: "ship", header: "ship", question: "Ship it?", options: [] }],
+        }),
+      ),
+      Story.emit(Provider.assistantMessage(child, "DIFF_REVIEWED")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.call(Provider.respondToRuntimeRequest, {
+        threadId: parent,
+        requestId: RuntimeRequestId.make("q-parent"),
+        feedback: UNANSWERED_QUESTION,
+      }),
+      Story.succeed(Provider.respondToRuntimeRequest),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.turnStarts(parent, /DIFF_REVIEWED/),
+      Story.projection(parent, (p) => {
+        assert.equal(p.runtimeRequests[0]?.status, "pending");
+        assert.equal(p.runtimeRequests[0]?.responseCapability.type, "message");
+      }),
+    );
+  });
+
+  it.effect.each(["local", "linked environment"] as const)(
+    "a %s delegated task's question keeps its turn while messages queue behind it",
+    (origin) => {
+      const story = Story.make({ name: "queue-question-task" });
+      const parent = Thread.ref("queue-question-parent");
+      const child = Thread.ref("queue-question-child");
+      const ask = (id: string) =>
+        Provider.userInputRequest(child, {
+          id,
+          questions: [{ id: "db", header: "db", question: "Use Postgres?", options: [] }],
+        });
+      const staysLive = Story.projection(child, (p) => {
+        assert.isNotEmpty(p.runtimeRequests);
+        for (const request of p.runtimeRequests) {
+          assert.equal(request.responseCapability.type, "live");
+        }
+        assert.equal(p.runs[0]?.status, "running");
+      });
+      // Released, the task would settle with the reply to the queued message as its result.
+      return story(
+        ...(origin === "local"
+          ? [
+              Story.runningTurn(parent, "delegate the schema"),
+              Story.when(Thread.delegate(parent, "design the schema", { as: child })),
+              Story.turnStarts(child),
+            ]
+          : [
+              Story.when(
+                Thread.create(child, {
+                  delegatedFrom: {
+                    environmentId: EnvironmentId.make("environment:linked"),
+                    threadId: parent,
+                    title: "Coordinator",
+                  },
+                }),
+              ),
+              Story.when(Thread.send(child, "design the schema")),
+              Story.turnStarts(child),
+            ]),
+        Story.emit(ask("q-task")),
+        Story.when(
+          Thread.queue(child, "worker one", { createdBy: "agent", creationSource: "mcp" }),
+        ),
+        staysLive,
+        Story.emit(ask("q-task-second")),
+        staysLive,
+      );
+    },
+  );
+
   it.effect.each(["provider_error", "usage_limit"] as const)(
     "holds a queued message after a %s failure until resumed or reset passes",
     (failureClass) => {

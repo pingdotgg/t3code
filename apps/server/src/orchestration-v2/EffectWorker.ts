@@ -585,6 +585,12 @@ export const layerExecutor: Layer.Layer<
                 ),
               );
           }
+          case "runtime-request.release":
+            return runtimeRequests.release({
+              threadId: effect.threadId,
+              providerSessionId: effect.request.providerSessionId,
+              requestId: effect.request.requestId,
+            });
           case "provider-thread.rollback":
             return checkpointRollback
               .execute({

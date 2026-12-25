@@ -117,6 +117,7 @@ import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { countProjectMonogramGraphemes } from "@t3tools/shared/projectMonogram";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { modelSwitchSince } from "./modelSwitch.ts";
+import { isPersonalFollowUp, releasableQuestions } from "./questionRelease.ts";
 import {
   contextBoundaryOrdinal,
   isScheduledFreshRun,
@@ -8199,11 +8200,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         });
       }
-      // User steers unblock a waiting `request_secret` call; background wakes and scheduled runs leave the card open.
+      // User steers unblock a waiting `request_secret` call; background wakes, scheduled runs and
+      // answers to an earlier question leave the card open.
       if (
         steerCarriesSelection &&
         input.createdBy === "user" &&
-        input.scheduledTaskId === undefined
+        input.scheduledTaskId === undefined &&
+        !input.messageId.startsWith("async-answer:")
       ) {
         yield* dismissPendingSecretRequests({
           command: input.command,
@@ -8758,6 +8761,63 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // The dispatch projection can omit older completed runs.
     const { runs } = yield* projectionStore.getThreadRecords(source.threadId, ["runs"], { runIds });
     return runs.toSorted((a, b) => b.ordinal - a.ordinal)[0] ?? source;
+  });
+
+  // Decides from what the queueing command already loaded, and reads the other queued messages
+  // only while a releasable question is open. Untraced: `dispatchMessage` owns the span.
+  const releaseQuestionsForQueuedInput = Effect.fnUntraced(function* (input: {
+    readonly command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>;
+    readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
+    readonly effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>;
+    readonly projection: OrchestrationV2ThreadProjection;
+    readonly activeRun: OrchestrationV2Run;
+    readonly message: OrchestrationV2ConversationMessage;
+  }) {
+    const { command, projection } = input;
+    // A delegated task settles when its turn ends, and its parent is already woken to answer its
+    // question. Released, the task would report a result while the question is still open.
+    if (isPersonalFollowUp(input.message) || isDelegatedAppThread(projection.thread)) return;
+    const questions = releasableQuestions(projection);
+    if (questions.length === 0) return;
+    const waiting = yield* projectionStore
+      .getMessagesById(
+        command.threadId,
+        projection.runs.flatMap((run) =>
+          run.status === "queued" && run.queueHeld !== true ? [run.userMessageId] : [],
+        ),
+      )
+      .pipe(mapDispatchError(command));
+    if ([...waiting.values()].some(isPersonalFollowUp)) return;
+    // Stop withdraws the question, and a withdrawn one must not reopen as a card.
+    if (yield* stopReachedRun(command, command.threadId, input.activeRun.id)) return;
+    const now = yield* DateTime.now;
+    for (const question of questions) {
+      const runId = projection.nodes.find((node) => node.id === question.nodeId)?.runId;
+      yield* emit(
+        input.events,
+        command,
+      )({
+        type: "runtime-request.updated",
+        threadId: command.threadId,
+        ...(runId == null ? {} : { runId }),
+        nodeId: question.nodeId,
+        occurredAt: now,
+        payload: { ...question, responseCapability: { type: "message" } },
+      });
+      yield* Ref.update(input.effects, (existing) => [
+        ...existing,
+        {
+          id: `effect:${command.commandId}:runtime-request.release:${question.id}`,
+          commandId: command.commandId,
+          threadId: command.threadId,
+          request: {
+            type: "runtime-request.release",
+            providerSessionId: question.responseCapability.providerSessionId,
+            requestId: question.id,
+          },
+        } satisfies PendingOrchestrationEffectV2,
+      ]);
+    }
   });
 
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
@@ -9512,7 +9572,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (id) =>
               projection.subagents.find((task) => task.id === id)?.completionWake === "always",
           )
-        : noticeKind === "delegated_task" || launchNotice || goalNotice)
+        : noticeKind === "delegated_task" || launchNotice || goalNotice) &&
+      // A steer never reaches a question the turn waits on. Queued, the result releases it.
+      (isDelegatedAppThread(projection.thread) || releasableQuestions(projection).length === 0)
     ) {
       const active = projection.runs.find((run) => run.status === "running");
       const providerThread = projection.providerThreads.find(
@@ -10219,6 +10281,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             attachments: command.attachments,
             ...(command.context ? { context: command.context } : {}),
           },
+        });
+      }
+      if (activeRun !== undefined && queuedRunStop === undefined && run.queueHeld !== true) {
+        yield* releaseQuestionsForQueuedInput({
+          command,
+          events,
+          effects,
+          projection,
+          activeRun,
+          message,
         });
       }
       if (queuedRunStop !== undefined) {

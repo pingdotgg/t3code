@@ -108,6 +108,11 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     answers: Schema.optional(ProviderUserInputAnswers),
   }),
   Schema.Struct({
+    type: Schema.Literal("runtime-request.release"),
+    providerSessionId: ProviderSessionId,
+    requestId: RuntimeRequestId,
+  }),
+  Schema.Struct({
     type: Schema.Literal("provider-thread.rollback"),
     restoreFiles: Schema.optional(Schema.Boolean),
     providerThreadId: ProviderThreadId,
@@ -172,6 +177,7 @@ export const PROCESS_BOUND_EFFECT_TYPES = [
   "provider-turn.steer",
   "provider-turn.restart",
   "runtime-request.respond",
+  "runtime-request.release",
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
 
 export const EFFECT_LANES = ["control", "turns", "titles", "housekeeping"] as const;
@@ -181,6 +187,7 @@ export type EffectLane = (typeof EFFECT_LANES)[number];
 const EFFECT_LANE_BY_TYPE: Record<OrchestrationEffectRequestV2["type"], EffectLane> = {
   "provider-turn.interrupt": "control",
   "runtime-request.respond": "control",
+  "runtime-request.release": "control",
   "provider-session.detach": "control",
   "provider-session.apply-model-selection": "control",
   "provider-session.apply-thread-title": "control",

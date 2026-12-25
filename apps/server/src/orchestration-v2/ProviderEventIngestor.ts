@@ -12,6 +12,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
+  isDelegatedAppThread,
   isOrchestrationV2WorkActive,
   OrchestrationV2DomainEvent,
   OrchestrationV2StoredEvent,
@@ -41,8 +42,10 @@ import { countToolNames, toolNameKey } from "../telemetry/toolNames.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { isPersonalFollowUp, isReleasableQuestion } from "./questionRelease.ts";
 import { isLaunchNoticeItem } from "./NotificationMailbox.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -984,12 +987,78 @@ export const layer: Layer.Layer<
           ),
       );
 
+    // A question that opens over waiting input is stored as a message question from the start.
+    // The caller holds the thread's command lock, so a message queued meanwhile sees the question.
+    // Untraced: runs once per provider event and returns at once for all but releasable questions.
+    const questionReleasedAtOpen = Effect.fnUntraced(
+      function* (input: ProviderEventIngestInput) {
+        const { event } = input;
+        if (!opensLiveTurnQuestion(event) || !isReleasableQuestion(event.runtimeRequest)) return;
+        const threadId = event.threadId ?? input.threadId;
+        const { thread, runs } = yield* projections.getThreadRecords(threadId, ["runs"], {
+          runStatuses: ["queued"],
+        });
+        const waiting = runs.filter((run) => run.queueHeld !== true);
+        // A delegated task would settle with its question still open.
+        if (waiting.length === 0 || isDelegatedAppThread(thread)) return;
+        const messages = yield* projections.getMessagesById(
+          threadId,
+          waiting.map((run) => run.userMessageId),
+        );
+        if ([...messages.values()].some(isPersonalFollowUp)) return;
+        const requestId = event.runtimeRequest.id;
+        return {
+          event,
+          effect: {
+            id: `effect:runtime-request.release:${requestId}`,
+            commandId: input.commandId ?? CommandId.make(`server:question-release:${requestId}`),
+            threadId,
+            request: {
+              type: "runtime-request.release",
+              providerSessionId: event.runtimeRequest.responseCapability.providerSessionId,
+              requestId,
+            },
+          } satisfies EffectOutbox.PendingOrchestrationEffectV2,
+        };
+      },
+      (effect, input) =>
+        effect.pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProviderEventNormalizeError({
+                providerSessionId: input.providerSessionId,
+                threadId: input.threadId,
+                eventType: input.event.type,
+                cause,
+              }),
+          ),
+        ),
+    );
+
     return ProviderEventIngestorV2.of({
       normalize,
       ingestNormalized:
         /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
         Effect.fnUntraced(
-          function* (input) {
+          function* (received) {
+            const released =
+              received.writeIfRunCurrent === undefined &&
+              received.writeIfProviderThreadOwner === undefined
+                ? yield* questionReleasedAtOpen(received)
+                : undefined;
+            const input =
+              released === undefined
+                ? received
+                : {
+                    ...received,
+                    event: {
+                      ...released.event,
+                      runtimeRequest: {
+                        ...released.event.runtimeRequest,
+                        responseCapability: { type: "message" as const },
+                      },
+                    },
+                  };
             const compareAtCommit =
               input.event.type === "node.updated" &&
               input.event.node.kind === "tool_call" &&
@@ -1021,6 +1090,16 @@ export const layer: Layer.Layer<
                 })
                 .pipe(retryLockTimeout, Effect.mapError(mapWriteError));
               return ownerResult.storedEvents;
+            }
+            if (released !== undefined) {
+              return yield* eventSink
+                .writeWithEffects({
+                  guardPendingRequestCancellations,
+                  ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
+                  events,
+                  effects: [released.effect],
+                })
+                .pipe(retryLockTimeout, Effect.mapError(mapWriteError));
             }
             if (input.writeIfRunCurrent === undefined) {
               const update = events[0];
