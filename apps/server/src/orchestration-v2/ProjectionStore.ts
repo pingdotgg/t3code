@@ -1171,10 +1171,14 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     runIds?: ReadonlyArray<RunId | null>,
   ) => Effect.Effect<ReadonlyArray<HandoffHistoryItem>, ProjectionStoreV2Error>;
-  /** Native occupancy counts full outputs, even when the next handoff only sends their tails. */
+  /**
+   * Native occupancy counts full outputs, even when the next handoff only sends their tails.
+   * Stops reading once the sum reaches `limit`.
+   */
   readonly sumTurnStartHistory: (
     threadId: ThreadId,
     cost: (item: OrchestrationV2TurnItem) => number,
+    limit?: number,
   ) => Effect.Effect<number, ProjectionStoreV2Error>;
   readonly getNodeErrorItems: (
     threadId: ThreadId,
@@ -8558,8 +8562,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     >(
       keys: ReadonlyArray<K>,
       visit: (key: K, payload: string | undefined) => Effect.Effect<void, E>,
+      isDone: () => boolean = () => false,
     ) {
-      for (let start = 0; start < keys.length;) {
+      for (let start = 0; start < keys.length && !isDone();) {
         const ids: number[] = [];
         let bytes = 0;
         let end = start;
@@ -8580,7 +8585,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   WHERE rowid IN (SELECT value FROM json_each(${encodeRowIdList(ids)}))
                 `;
         const payloads = new Map(rows.map((row) => [row.rowid, row.payload_json]));
-        for (; start < end; start++) {
+        for (; start < end && !isDone(); start++) {
           const key = keys[start]!;
           yield* visit(key, payloads.get(key.rowid));
         }
@@ -8593,7 +8598,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         threadId: ThreadId,
         runIds: ReadonlyArray<RunId | null> | undefined,
         options:
-          | { readonly mode: "turn-start" | "all" }
+          | { readonly mode: "turn-start" | "all"; readonly isDone?: () => boolean }
           | {
               readonly mode: "switch" | "bounded";
               readonly leaveOut: (
@@ -8620,8 +8625,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ${runIds === undefined ? sql`` : turnItemRunIdsMatch(threadId, runIds)}
             ORDER BY ${runIds === undefined ? sql`ordinal` : sql`+ordinal`} ASC, turn_item_id ASC
           `;
-          return yield* visitPayloadPages(keys, (_key, payload) =>
-            decodeTurnItemPayload(payload).pipe(Effect.map(visit)),
+          return yield* visitPayloadPages(
+            keys,
+            (_key, payload) => decodeTurnItemPayload(payload).pipe(Effect.map(visit)),
+            options.isDone,
           );
         }
         // Even a payload's size costs a table read, so a covering index picks the rows before any
@@ -8722,11 +8729,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const sumTurnStartHistory: ProjectionStoreV2Shape["sumTurnStartHistory"] = Effect.fn(
       "ProjectionStore.sumTurnStartHistory",
-    )(function* (threadId, cost) {
+    )(function* (threadId, cost, limit = Number.POSITIVE_INFINITY) {
       let sum = 0;
-      yield* visitHistory(threadId, undefined, { mode: "turn-start" }, (item) => {
-        sum += cost(item);
-      });
+      yield* visitHistory(
+        threadId,
+        undefined,
+        { mode: "turn-start", isDone: () => sum >= limit },
+        (item) => {
+          sum += cost(item);
+        },
+      );
       return sum;
     });
 
