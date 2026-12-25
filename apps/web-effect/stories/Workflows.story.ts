@@ -21,6 +21,7 @@ import {
   initialMemoryIssues,
   initialMemoryPullRequests,
 } from "../testkit/fixtures/SourceControl.ts";
+import * as Turns from "../testkit/fixtures/Turns.ts";
 import { defaultWorkflowsState, type WorkflowsState } from "../testkit/fixtures/Workflows.ts";
 import { makePlayApp, type PlayHost, PlayServers } from "../testkit/PlayApp.ts";
 import type { WorkflowsOptions } from "../testkit/server/Workflows.ts";
@@ -510,6 +511,52 @@ it.effect(
           "/workflows?view=queue",
           { state: linkedRelease },
           { pullRequests: { hosted: initialMemoryPullRequests() } },
+        ),
+      ),
+    ),
+);
+
+it.effect(
+  "a subagent's card in a run's transcript opens it in its thread's panel, as apps/web (#64703)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const router = yield* Router.Router;
+      yield* play.click(HtmlLocator.role("option", { name: /Nightly PR triage/ }));
+      yield* play.click(HtmlLocator.role("button", { name: /Transcript/ }));
+      yield* play.click(HtmlLocator.role("button", { name: /Worked for/ }));
+      yield* play.click(
+        Locator.inside(
+          HtmlLocator.role("region", { name: "Linked item" }),
+          HtmlLocator.role("button", { name: "Open Subagent" }),
+        ),
+      );
+      // The run shows the thread without its panel, so the thread's page opens with it there.
+      yield* play.expect(HtmlLocator.role("tab", { name: /Clamp audit/ })).toExist();
+      assert.match(router.location().url, /\/local\/thread-1/);
+    }).pipe(
+      Effect.provide(
+        workflowsApp(
+          "/workflows",
+          {},
+          {
+            shell: {
+              threads: [
+                thread({ id: "thread-1", projectId: "proj-1", title: "Release notes" }),
+                thread({
+                  id: Turns.SUBAGENT,
+                  projectId: "proj-1",
+                  title: "Clamp audit",
+                  lineage: {
+                    rootThreadId: "thread-1",
+                    parentThreadId: "thread-1",
+                    relationshipToParent: "subagent",
+                  },
+                }),
+              ],
+            },
+            threads: { timelines: { "thread-1": { projection: Turns.subagentMessage } } },
+          },
         ),
       ),
     ),

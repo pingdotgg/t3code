@@ -263,3 +263,29 @@ function projectWith(visibleTurnItems: ReadonlyArray<ReturnType<typeof item>>) {
     visibleTurnItems,
   };
 }
+
+/** The subagent `thread-1` started, whose card opens its thread `SUBAGENT`. */
+export const SUBAGENT = ThreadId.make("thread-subagent");
+export const subagentMessage = projectWith([
+  item(0, {
+    id: "user-subagent",
+    type: "user_message",
+    messageId: "msg-attachments",
+    inputIntent: "turn_start",
+    text: "Audit the clamp helper",
+    attachments: [],
+    createdBy: "user",
+    creationSource: "web",
+  }),
+  item(1, {
+    id: "subagent-1",
+    type: "subagent",
+    subagentId: "subagent-1",
+    origin: "provider_native",
+    driver: "codex",
+    providerInstanceId: "codex",
+    childThreadId: SUBAGENT,
+    prompt: "Check clamp's bounds",
+    result: "The bounds hold.",
+  }),
+]);
