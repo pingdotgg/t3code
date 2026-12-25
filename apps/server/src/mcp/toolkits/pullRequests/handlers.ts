@@ -633,40 +633,41 @@ const make = Effect.gen(function* () {
         : yield* pullRequests
             .addressedProject(callerThread.projectId)
             .pipe(Effect.mapError((cause) => new PullRequestListFailedError({ cause })));
-    const checkouts = yield* Effect.cached(pullRequests.projectCheckouts(known));
+    const callerCheckouts = yield* Effect.cached(
+      pullRequests.projectCheckouts(callerProject ? [callerProject] : []),
+    );
+    const allCheckouts = yield* Effect.cached(pullRequests.projectCheckouts(known));
     const guideProject = Effect.fnUntraced(function* (
       target: Pick<ResolvedTarget, "host" | "repository">,
     ) {
       const checkout = (project: OrchestrationProjectShell) =>
         PullRequestReviewGuideService.checkoutFor(project, target);
       if (callerProject && checkout(callerProject)) return callerProject;
-      const root = known.find(checkout);
-      if (root) return root;
-      const candidates = (yield* checkouts).map(checkout).filter((match) => match !== undefined);
-      const local = candidates.find(({ project }) => project.id === callerProject?.id);
-      if (local) return local.project;
-      const [first] = candidates;
+      const local = (yield* callerCheckouts).map(checkout).filter((match) => match !== undefined);
+      if (local.length === 0) {
+        const root = known.find(checkout);
+        if (root) return root;
+      }
+      const matches =
+        local.length > 0
+          ? local
+          : (yield* allCheckouts).map(checkout).filter((match) => match !== undefined);
+      const [first] = matches;
       if (!first) return undefined;
+      // A bare Azure name can match distinct repositories. Reading a stored guide needs only one
+      // repository; writing one also needs one checkout.
       if (
-        !PullRequestReviewGuideService.hasMultipleCheckouts(
-          candidates.map(({ project }) => project),
-        )
+        matches.some(
+          ({ key }) => key.host !== first.key.host || key.repository !== first.key.repository,
+        ) ||
+        (operation === "write" &&
+          PullRequestReviewGuideService.hasMultipleCheckouts(matches.map(({ project }) => project)))
       ) {
-        return first.project;
+        return yield* new PullRequestGuideFailedError({
+          detail: PullRequestReviewGuideService.AMBIGUOUS_CHECKOUT,
+        });
       }
-      if (callerProject) return callerProject;
-      // A bare Azure name can match distinct repositories, even on the same host.
-      if (
-        operation === "read" &&
-        candidates.every(
-          ({ key }) => key.host === first.key.host && key.repository === first.key.repository,
-        )
-      ) {
-        return first.project;
-      }
-      return yield* new PullRequestGuideFailedError({
-        detail: PullRequestReviewGuideService.AMBIGUOUS_CHECKOUT,
-      });
+      return first.project;
     });
     return yield* Effect.forEach(targets, (input) =>
       Effect.gen(function* () {

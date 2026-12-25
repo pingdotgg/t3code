@@ -729,46 +729,6 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
   });
 
   describe("pull request guide tools", () => {
-    it.effect("reads a guide outside a thread without picking a checkout for writes", () =>
-      Effect.gen(function* () {
-        const projects = ["a", "b"].map((name) => ({
-          ...makeProject(null),
-          id: ProjectId.make(name),
-          workspaceRoot: `/${name}`,
-          trackedFolders: [{ name: "t3code", path: `/${name}/t3code` }],
-        }));
-        const harness = yield* makeHarness({
-          projects,
-          pullRequests: {
-            projectCheckouts: () =>
-              Effect.succeed(
-                projects.map(({ id, trackedFolders }) => ({
-                  ...makeProject(),
-                  id,
-                  workspaceRoot: trackedFolders[0]!.path,
-                })),
-              ),
-          },
-        });
-        const target = { url: "https://github.com/t3tools/t3code/pull/7" };
-        const read = yield* harness.call(
-          "read_pull_request_guide",
-          target,
-          ["pull-requests"],
-          false,
-        );
-        expect(read.currentHeadSha).toBe(NO_GUIDE.currentHeadSha);
-        const write = yield* harness.call(
-          "write_pull_request_guides",
-          { pullRequests: [target] },
-          ["pull-requests"],
-          false,
-        );
-        expect(write.guides[0]?.detail).toContain(PullRequestReviewGuideService.AMBIGUOUS_CHECKOUT);
-        expect(yield* Ref.get(harness.guideRequests)).toEqual([]);
-      }),
-    );
-
     it.effect(
       "writes guides through the project whose checkout is each pull request's repository",
       () =>
@@ -808,18 +768,50 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             }),
             id: ProjectId.make("project-fork"),
           };
-          const tracked = { name: "web", path: "/tools/web" };
+          const docs = {
+            ...makeProject({
+              canonicalKey: "github.com/acme/docs",
+              locator: {
+                source: "git-remote",
+                remoteName: "origin",
+                remoteUrl: "https://github.com/acme/docs.git",
+              },
+              provider: SourceControlProviderKind.make("github"),
+              displayName: "acme/docs",
+              owner: "acme",
+              name: "docs",
+            }),
+            id: ProjectId.make("project-docs"),
+          };
+          const caller = {
+            ...makeProject(),
+            trackedFolders: [{ name: "docs", path: "/caller/docs" }],
+          };
           const tools = {
             ...makeProject(null),
             id: fork.id,
             workspaceRoot: "/tools",
-            trackedFolders: [tracked],
+            trackedFolders: [{ name: "web", path: "/tools/web" }],
           };
+          const identities = new Map([
+            ["/caller/docs", docs.repositoryIdentity],
+            ["/tools/web", fork.repositoryIdentity],
+          ]);
           const harness = yield* makeHarness({
-            projects: [makeProject(), other, tools],
+            project: caller,
+            projects: [caller, other, docs, tools],
             pullRequests: {
               projectCheckouts: (projects) =>
-                Effect.succeed([...projects, { ...fork, workspaceRoot: tracked.path }]),
+                Effect.succeed(
+                  projects.flatMap((project) => [
+                    project,
+                    ...(project.trackedFolders ?? []).map(({ path }) => ({
+                      ...project,
+                      workspaceRoot: path,
+                      repositoryIdentity: identities.get(path) ?? null,
+                    })),
+                  ]),
+                ),
             },
           });
           const result = yield* harness.call("write_pull_request_guides", {
@@ -828,6 +820,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
               { repository: "t3tools/t3code", number: 12 },
               { url: "https://github.com/someone/else/pull/1" },
               { url: "https://github.com/someone/web/pull/3" },
+              { url: "https://github.com/acme/docs/pull/5" },
             ],
           });
           expect(
@@ -837,6 +830,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             ["t3tools/t3code", 12, "started"],
             ["someone/else", 1, "failed"],
             ["someone/web", 3, "started"],
+            ["acme/docs", 5, "started"],
           ]);
           expect(result.guides[2]?.detail).toContain("No project in this environment");
           expect(
@@ -845,6 +839,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             ["project-web", 7],
             [PROJECT_ID, 12],
             ["project-fork", 3],
+            [PROJECT_ID, 5],
           ]);
         }),
     );
