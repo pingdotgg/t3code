@@ -44,6 +44,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
     name: props.name,
     subProvider: props.subProvider,
   };
+  const displayName = getDisplayModelName(model);
 
   const row = (
     <ComboboxItem
@@ -74,15 +75,8 @@ export const ModelListRow = memo(function ModelListRow(props: {
       />
       <div className="min-w-0 flex-1 text-left">
         <div className="flex min-w-0 items-center gap-2">
-          <div
-            className="min-w-0 truncate text-sm font-normal leading-snug"
-            // Names the row in full on hover only when it is cut off.
-            onPointerEnter={(event) => {
-              const name = event.currentTarget;
-              name.title = name.scrollWidth > name.clientWidth ? getDisplayModelName(model) : "";
-            }}
-          >
-            {getDisplayModelName(model)}
+          <div className="min-w-0 truncate text-sm font-normal leading-snug">
+            {displayName}
             {/* The logo is decorative, so name the provider for screen readers. */}
             <span className="sr-only">, {props.providerDisplayName}</span>
           </div>
@@ -150,16 +144,32 @@ export const ModelListRow = memo(function ModelListRow(props: {
     </ComboboxItem>
   );
 
-  if (!props.disabledReason) {
-    return row;
-  }
-
   return (
     <SharedTooltipTrigger
       render={row}
-      label={props.disabledReason}
+      label={
+        <span className="flex flex-col gap-0.5">
+          <span className="font-medium">{displayName}</span>
+          <span className="text-muted-foreground">
+            <bdi>{props.providerDisplayName}</bdi>
+            {props.subProvider ? (
+              <>
+                {" · "}
+                <bdi>{props.subProvider}</bdi>
+              </>
+            ) : null}
+          </span>
+          <code dir="ltr" className="font-mono text-2xs text-muted-foreground">
+            {props.slug}
+          </code>
+          {props.disabledReason ? <span>{props.disabledReason}</span> : null}
+        </span>
+      }
+      // Beside the list, so it never covers the similar names above and below.
       side="left"
       align="center"
+      // It opens over the provider sidebar, whose icons must stay clickable.
+      className="pointer-events-none"
       disabled={false}
     />
   );
