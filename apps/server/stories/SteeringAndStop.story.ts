@@ -812,12 +812,14 @@ describe("Regressions: Steering & Stop Safety", () => {
         Story.when(Thread.respond(target, "redirected", { decision: "decline" })),
         Story.call(Provider.respondToRuntimeRequest, { threadId: target, decision: "decline" }),
         Story.succeed(Provider.respondToRuntimeRequest),
-        Story.when(
-          Thread.send(target, "use the other path", { ...composer, redirectsApproval: true }),
-        ),
+        Story.advance("1 second"),
+        Story.when(Thread.send(target, "use the other path", composer)),
         Story.call(Provider.steerTurn, { threadId: target, text: "use the other path" }),
         Story.succeed(Provider.steerTurn),
         Story.runs(target, ["running", "queued"]),
+
+        Story.when(Thread.send(target, "and then this", composer)),
+        Story.runs(target, ["running", "queued", "queued"]),
       );
     },
   );

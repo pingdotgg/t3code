@@ -9300,29 +9300,44 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
     // A person's later message must not overtake their earlier one that has to wait. One they
-    // queued on purpose, or a steer parked until this turn is ready, holds nothing back. A
-    // redirect answers the approval the turn was blocked on, so it never waits.
+    // queued on purpose, or a steer parked until this turn is ready, holds nothing back.
     if (
       (command.deliveryIntent === "auto" || command.deliveryIntent === "steer") &&
       command.createdBy === "user" &&
       command.scheduledTaskId === undefined &&
-      command.redirectsApproval !== true &&
-      (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") &&
-      projection.runs.some(
+      (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
+    ) {
+      const waitingRuns = projection.runs.filter(
         (run) =>
           run.status === "queued" &&
           run.queueHeld !== true &&
           run.explicitQueue !== true &&
-          run.steerWhenReadyRunId === undefined &&
-          projection.messages.some(
-            (message) =>
-              message.id === run.userMessageId &&
-              message.createdBy === "user" &&
-              message.scheduledTaskId === undefined,
-          ),
-      )
-    ) {
-      dispatchMode = { type: "queue_after_active" };
+          run.steerWhenReadyRunId === undefined,
+      );
+      if (waitingRuns.length > 0) {
+        const personMessages = projection.messages.filter(
+          (message) => message.createdBy === "user" && message.scheduledTaskId === undefined,
+        );
+        // Clients decline an approval and then send the text that redirects the agent, so the
+        // first message after a decline goes to the turn that was blocked on it.
+        const redirectsApproval = projection.runtimeRequests.some(
+          ({ decision, feedback, resolvedAt }) =>
+            decision === "decline" &&
+            feedback === undefined &&
+            resolvedAt !== null &&
+            !personMessages.some((message) =>
+              DateTime.isGreaterThan(message.createdAt, resolvedAt),
+            ),
+        );
+        if (
+          !redirectsApproval &&
+          waitingRuns.some((run) =>
+            personMessages.some((message) => message.id === run.userMessageId),
+          )
+        ) {
+          dispatchMode = { type: "queue_after_active" };
+        }
+      }
     }
     // An explicit restart that Stop reached has only its start left, so it
     // queues behind the stopping run like any other start.

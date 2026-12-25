@@ -377,8 +377,6 @@ export function sendMessage(
     readonly canSteer?: boolean;
     /** `/clear`: starts a new provider session without the thread's earlier context. */
     readonly freshContext?: boolean;
-    /** Sent after declining the turn's approvals. */
-    readonly redirectsApproval?: boolean;
     /** apps/mobile's compact-before-send: `/compact` the idle thread's history, then send. */
     readonly compactFirst?: boolean;
     /** The model the composer shows; without it, the composer's pick. */
@@ -453,7 +451,6 @@ export function sendMessage(
               activeTurnDefault: input.followUp ?? readPreferences().followUpBehavior,
             }),
         ...(input.freshContext ? { freshContext: true } : {}),
-        ...(input.redirectsApproval ? { redirectsApproval: true } : {}),
         ...(input.onSent ? { waitForSession: true, onSent: input.onSent } : {}),
       },
     });
