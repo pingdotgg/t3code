@@ -56,6 +56,7 @@ export class PeerThreadRelay extends Context.Service<
     readonly historyPage: (
       input: PeerLinkThreadHistoryInput,
     ) => Effect.Effect<OrchestrationV2ThreadHistoryPage, PeerLinkThreadReadError>;
+    /** The thread's current title alone, for a mention of it. */
     readonly title: (input: PeerLinkThreadInput) => Effect.Effect<string, PeerLinkThreadReadError>;
     /** One item in full, for a row the reader opens. */
     readonly item: (
@@ -70,6 +71,7 @@ const decodeStreamItem = Schema.decodeUnknownOption(
 const decodeHistoryPage = Schema.decodeUnknownEffect(
   Schema.toCodecJson(OrchestrationV2ThreadHistoryPage),
 );
+const decodeTitle = Schema.decodeUnknownEffect(Schema.String);
 const decodeItem = Schema.decodeUnknownEffect(Schema.toCodecJson(OrchestrationV2GetTurnItemResult));
 const decodeRefusal = Schema.decodeUnknownOption(Schema.Struct({ error: Schema.String }));
 
@@ -291,10 +293,7 @@ const make = Effect.gen(function* () {
       ),
     ),
     title: Effect.fn("PeerThreadRelay.title")((input) =>
-      readJson(
-        open(input, PEER_LINK_THREAD_TITLE_ROUTE, {}),
-        Schema.decodeUnknownEffect(Schema.String),
-      ),
+      readJson(open(input, PEER_LINK_THREAD_TITLE_ROUTE, {}), decodeTitle),
     ),
     item: Effect.fn("PeerThreadRelay.item")((input) =>
       readJson(open(input, PEER_LINK_THREAD_ITEM_ROUTE, { item: input.itemId }), decodeItem),

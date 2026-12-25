@@ -59,12 +59,7 @@ import {
   assistantCitationsToPlainText,
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
-import { peerLinkEnvironment } from "../../state/peerLinks.ts";
-import { environmentPresentations } from "../../state/environments.ts";
-import {
-  createThreadMentionTitles,
-  relabelMentions,
-} from "@t3tools/client-runtime/state/peerLinks";
+import { relabelMentions } from "@t3tools/client-runtime/state/peerLinks";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
@@ -88,6 +83,7 @@ import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useScheduledTaskTitle } from "../../state/server.ts";
+import { threadMentionTitles } from "../../state/threadMentionTitles.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -678,7 +674,7 @@ const AutomationMessage = memo(function AutomationMessage(props: {
   const presentation = resolveUserMessagePresentation(message);
   const taskTitle = useScheduledTaskTitle(threadRef.environmentId, presentation.scheduledTaskId);
   const titles = useAtomValue(
-    threadMentionTitles(threadRef.environmentId, message.context?.records),
+    threadMentionTitles.messageTitlesAtom(threadRef.environmentId, message.context?.records),
   );
   const body = splitUserMessageFileQuotes(
     withSecretNames(relabelMentions(presentation.text, titles)),
@@ -786,13 +782,6 @@ const AutomationMessage = memo(function AutomationMessage(props: {
   );
 });
 
-const threadMentionTitles = createThreadMentionTitles({
-  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
-  shells: environmentThreadShells,
-  peers: peerLinkEnvironment,
-  orchestration: orchestrationEnvironment,
-});
-
 const UserMessage = memo(function UserMessage(props: {
   readonly entry: Extract<TimelineRow["entry"], { type: "message" }>;
   readonly continuesSteer: boolean;
@@ -811,7 +800,7 @@ const UserMessage = memo(function UserMessage(props: {
       ? message.projectedItem.item.modelSwitch
       : undefined;
   const titles = useAtomValue(
-    threadMentionTitles(threadRef.environmentId, message.context?.records),
+    threadMentionTitles.messageTitlesAtom(threadRef.environmentId, message.context?.records),
   );
   if (isThreadMoveMessage(message)) {
     return (

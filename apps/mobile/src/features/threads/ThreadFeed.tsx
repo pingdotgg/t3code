@@ -397,13 +397,9 @@ import { useThreadChipIcons } from "./useThreadChipIcons";
 import { useEnvironmentPresentation } from "../../state/presentation";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { useEnvironmentQuery } from "../../state/query";
-import { peerLinkEnvironment, useLinkedEnvironments } from "../../state/peerLinks";
-import { orchestrationEnvironment } from "../../state/orchestration";
-import { environmentPresentations } from "../../state/presentation";
-import {
-  createThreadMentionTitles,
-  relabelMentions,
-} from "@t3tools/client-runtime/state/peerLinks";
+import { useLinkedEnvironments } from "../../state/peerLinks";
+import { threadMentionTitles } from "../../state/threadMentionTitles";
+import { relabelMentions } from "@t3tools/client-runtime/state/peerLinks";
 import { serverEnvironment } from "../../state/server";
 import { useModelMentions } from "../../state/model-mentions";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
@@ -1837,7 +1833,10 @@ function AgentMessageFoldHeader(props: {
   readonly senderThreadId?: ThreadId;
   /** A linked environment's sender title, for when this client cannot reach it. */
   readonly senderTitle?: string;
-  readonly summary: string;
+  /** The environment of the thread the message is in, which its mentions are read through. */
+  readonly messageEnvironmentId: EnvironmentId;
+  readonly text: string;
+  readonly context: OrchestrationMessageContext | undefined;
   readonly expanded: boolean;
   readonly onToggle: () => void;
   readonly iconSubtleColor: ColorValue;
@@ -1848,10 +1847,22 @@ function AgentMessageFoldHeader(props: {
   );
   const gt = useGT();
   const label = senderShellTitle || props.senderTitle?.trim() || gt`Agent`;
+  const mentionTitles = useAtomValue(
+    threadMentionTitles.messageTitlesAtom(props.messageEnvironmentId, props.context?.records),
+  );
+  const summary = composerFileLinksToPlainText(
+    replaceComposerContextReferences(
+      props.text,
+      (reference) => mentionTitles.get(reference.contextId) ?? reference.label,
+    )
+      .split(/\r?\n/)
+      .find((line) => line.trim().length > 0)
+      ?.trim() ?? "",
+  ).trim();
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={gt`${{ label }}: ${{ summary: props.summary }}`}
+      accessibilityLabel={gt`${{ label }}: ${{ summary }}`}
       accessibilityHint={
         props.expanded ? gt`Double tap to hide the message.` : gt`Double tap to show the message.`
       }
@@ -1877,7 +1888,7 @@ function AgentMessageFoldHeader(props: {
         {label}
       </Text>
       <Text numberOfLines={1} className="min-w-0 shrink text-sm text-user-bubble-foreground">
-        {props.summary}
+        {summary}
       </Text>
       <ThreadDisclosureChevron
         expanded={props.expanded}
@@ -2986,12 +2997,9 @@ function renderFeedEntry(
                   environmentId={senderRef?.environmentId ?? props.environmentId}
                   senderThreadId={senderRef?.threadId}
                   {...(message.linkedSender ? { senderTitle: message.linkedSender.title } : {})}
-                  summary={composerFileLinksToPlainText(
-                    replaceComposerContextReferences(renderedText, (ref) => ref.label)
-                      .split(/\r?\n/)
-                      .find((line) => line.trim().length > 0)
-                      ?.trim() ?? "",
-                  ).trim()}
+                  messageEnvironmentId={props.environmentId}
+                  text={renderedText}
+                  context={message.context}
                   expanded={foldExpanded}
                   onToggle={() => props.onToggleWorkRow(foldRowId, entry.id)}
                   iconSubtleColor={iconSubtleColor}
@@ -3296,13 +3304,6 @@ function FileQuotePreview({ record }: { readonly record: ReviewCommentContextRec
   );
 }
 
-const threadMentionTitles = createThreadMentionTitles({
-  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
-  shells: environmentThreadShells,
-  peers: peerLinkEnvironment,
-  orchestration: orchestrationEnvironment,
-});
-
 function UserMessageContent(props: UserMessageContentProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -3321,7 +3322,9 @@ function UserMessageContent(props: UserMessageContentProps) {
   );
   const threadIcons = useThreadChipIcons(props.environmentId, liveText, props.context?.records);
   const checkpoints = useFileLinkCheckpoints(props.text, props.linkHandlers, props.reply);
-  const titles = useAtomValue(threadMentionTitles(props.environmentId, props.context?.records));
+  const titles = useAtomValue(
+    threadMentionTitles.messageTitlesAtom(props.environmentId, props.context?.records),
+  );
   const displayLabel = (label: string, contextId: string) => {
     const record = props.context?.records.find((item) => item.contextId === contextId);
     return record?.kind === "review-comment" && "rangeLabel" in record

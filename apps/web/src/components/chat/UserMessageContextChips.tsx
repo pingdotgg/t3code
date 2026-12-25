@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { getFiletypeFromFileName } from "@pierre/diffs/utils/getFiletypeFromFileName";
 import { msg, T, useGT, useMessages } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
@@ -26,9 +27,7 @@ import {
   isVideoAttachment,
 } from "../../types";
 import { EnvironmentContextChip } from "../EnvironmentContextChip";
-import { useEnvironmentConnected } from "~/state/environments";
-import { peerLinkEnvironment, useLinkedEnvironmentLabel } from "~/state/peerLinks";
-import { useEnvironmentQuery } from "~/state/query";
+import { threadMentionTitles } from "~/state/threadMentionTitles";
 import { ThreadContextChip } from "../ThreadContextChip";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { fileToolResultGridClassName, fileToolResultLineNumberClassName } from "./FileToolResult";
@@ -380,20 +379,13 @@ interface UserMessageContextRenderContext {
 function UserMessageThreadChip(props: { record: ThreadContextRecord; copyMarkdown: string }) {
   const { activeThreadEnvironmentId } = use(TimelineRowCtx);
   const { environmentId, threadId } = props.record;
-  const connected = useEnvironmentConnected(environmentId);
-  const linked = useLinkedEnvironmentLabel(
-    !connected && environmentId !== activeThreadEnvironmentId ? activeThreadEnvironmentId : null,
-    environmentId,
+  const linkedTitle = useAtomValue(
+    threadMentionTitles.linkedTitleAtom({
+      via: activeThreadEnvironmentId,
+      ref: { environmentId, threadId },
+    }),
   );
-  const title = useEnvironmentQuery(
-    linked === undefined
-      ? null
-      : peerLinkEnvironment.threadTitle({
-          environmentId: activeThreadEnvironmentId,
-          input: { environmentId, threadId },
-        }),
-  ).data;
-  return <ThreadContextChip {...props} linkedTitle={title} />;
+  return <ThreadContextChip {...props} linkedTitle={linkedTitle} />;
 }
 
 function UnavailableUserMessageContextChip(props: UserMessageContextRenderContext) {
