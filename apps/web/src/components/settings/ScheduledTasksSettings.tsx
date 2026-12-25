@@ -71,7 +71,10 @@ import {
   SCHEDULED_TASK_TEMPLATES,
   type ScheduledTaskTemplate,
 } from "@t3tools/client-runtime/scheduled-task-templates";
-import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
+import {
+  scheduledTaskCheckoutPath,
+  scheduledTaskWorktreeBaseRef,
+} from "@t3tools/client-runtime/scheduled-task-worktree";
 import {
   SCHEDULED_TASK_SEND_MODE_COPY,
   SCHEDULED_TASK_SEND_MODES,
@@ -1900,7 +1903,13 @@ function ScheduledTaskEditorForm({
       draft.workspaceMode === "root"
         ? { type: "root" }
         : draft.workspaceMode === "existing_worktree"
-          ? { type: "existing_worktree", worktreePath: draft.existingWorktreePath.trim() }
+          ? {
+              type: "existing_worktree",
+              worktreePath: scheduledTaskCheckoutPath(
+                draft.existingWorktreePath,
+                task?.workspaceStrategy,
+              ),
+            }
           : {
               type: "worktree",
               baseRef: worktreeBaseRef,

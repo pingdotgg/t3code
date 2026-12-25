@@ -19,6 +19,7 @@ import {
   latestProviderTurnForAttempt,
   repositoryRewindCheckpoint,
   OrchestrationV2CheckpointScopeJson,
+  OrchestrationV2GetWorktreeThreadIdsInput,
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderThreadJson,
@@ -74,6 +75,12 @@ describe("orchestration V2 contracts", () => {
     };
 
     expect(encode(decode(strategy))).toEqual(strategy);
+    // The deletion guard asks who uses this exact folder.
+    expect(
+      Schema.decodeUnknownSync(OrchestrationV2GetWorktreeThreadIdsInput)({
+        worktreePath: "/shop/ui ",
+      }),
+    ).toEqual({ worktreePath: "/shop/ui " });
   });
 
   it("decodes thread event types from a newer server as skippable items", () => {

@@ -67,6 +67,14 @@ export function normalizeProjectPathForComparison(value: string): string {
 
 /** Whether `target` is `root` or a path inside it, under {@link normalizeProjectPathForComparison}. */
 export function isSameOrInsideProjectPath(root: string, target: string): boolean {
+  return (
+    isSameOrInsideKey(root, target) ||
+    // A closing separator keeps the edge spaces of a folder name, so `/ui /app` is inside `/ui `.
+    isSameOrInsideKey(`${root}/`, `${target}/`)
+  );
+}
+
+function isSameOrInsideKey(root: string, target: string): boolean {
   const rootKey = normalizeProjectPathForComparison(root);
   const targetKey = normalizeProjectPathForComparison(target);
   if (targetKey === rootKey) return true;
