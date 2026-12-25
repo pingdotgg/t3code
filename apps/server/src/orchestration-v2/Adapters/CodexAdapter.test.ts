@@ -2750,11 +2750,19 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
           authorizationHeader: "Bearer test",
           browserToolsAvailable: true,
         });
-        const { terminal } = yield* thread.turn("work", { modelSelection });
+        const { terminal } = yield* thread.turn("work", {
+          modelSelection,
+          agentMessages: ["AGENT_UPDATE"],
+        });
         assert.equal(terminal.status, "completed");
         if (restores) {
           yield* Deferred.await(restoreRequested);
           assert.deepEqual(wireOrder, ["item/completed", "turn/completed", "thread/inject_items"]);
+          const restore = controller
+            .requests()
+            .find((request) => request.method === "thread/inject_items");
+          // A restored entry becomes user input, which Codex never compacts away.
+          assert.notInclude(JSON.stringify(restore?.params), "AGENT_UPDATE");
         } else {
           assert.isFalse(
             controller.requests().some((request) => request.method === "thread/inject_items"),

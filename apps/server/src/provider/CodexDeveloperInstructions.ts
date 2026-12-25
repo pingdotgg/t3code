@@ -14,6 +14,10 @@ import {
 /** Codex silently truncates additionalContext values over 1,000 tokens, counted as UTF-8 bytes / 4. */
 export const CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES = 4_000;
 
+const AGENT_MESSAGE_KEY_PREFIX = "agent_message_";
+
+export const isCodexAgentMessageKey = (key: string) => key.startsWith(AGENT_MESSAGE_KEY_PREFIX);
+
 /**
  * Other agents' messages, whole, for one delivery. Codex sends an entry only when its key or value
  * changed since the last turn, so `deliveryId` must differ between deliveries of the same text.
@@ -41,7 +45,7 @@ export function buildCodexAgentMessageContext(
   const delivery = NodeCrypto.createHash("sha256").update(deliveryId).digest("hex").slice(0, 16);
   return Object.fromEntries(
     values.map((value, index) => [
-      `agent_message_${delivery}_${String(index + 1).padStart(4, "0")}`,
+      `${AGENT_MESSAGE_KEY_PREFIX}${delivery}_${String(index + 1).padStart(4, "0")}`,
       { kind: "untrusted" as const, value },
     ]),
   );

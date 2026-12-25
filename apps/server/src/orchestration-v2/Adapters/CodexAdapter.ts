@@ -176,6 +176,7 @@ import {
 import {
   buildCodexAdditionalContext,
   buildCodexAgentMessageContext,
+  isCodexAgentMessageKey,
 } from "../../provider/CodexDeveloperInstructions.ts";
 import {
   describeMcpElicitation,
@@ -2711,10 +2712,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const restoreAdditionalContext = Effect.fn("CodexAdapter.restoreAdditionalContext")(
           function* (threadId: string) {
             const context = (yield* Ref.get(additionalContextByThread)).get(threadId);
-            if (!context) return;
+            // Restored entries become user input, which would keep agent messages for good.
+            const entries = Object.entries(context ?? {}).filter(
+              ([key]) => !isCodexAgentMessageKey(key),
+            );
+            if (entries.length === 0) return;
             yield* client.request("thread/inject_items", {
               threadId,
-              items: Object.entries(context).map(([key, entry]) =>
+              items: entries.map(([key, entry]) =>
                 entry.kind === "untrusted"
                   ? {
                       type: "message",
