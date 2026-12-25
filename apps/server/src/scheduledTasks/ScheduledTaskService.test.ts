@@ -802,6 +802,15 @@ it.effect.each([
     heldWarning: true,
     movedTo: { runId: "run:1", status: "completed" },
   },
+  // The limited run resumes: its own limit error clears, a slot missed meanwhile stays reported.
+  { status: "failed", error: null, mode: "queue", heldWarning: false, resumed: true },
+  {
+    status: "failed",
+    error: "Missed a scheduled run because the server was not running at that time.",
+    mode: "queue",
+    heldWarning: false,
+    resumed: true,
+  },
 ] as const)("a $mode run that ends $status (held: $heldWarning) records it", (outcome) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -1028,6 +1037,45 @@ it.effect.each([
             },
           ],
         });
+      }
+
+      if ("resumed" in outcome) {
+        yield* service.subscribeList().pipe(
+          Stream.filter(({ tasks }) => tasks[0]?.lastRunError === "Weekly usage limit reached"),
+          Stream.runHead,
+        );
+        if (outcome.error !== null) {
+          yield* sql`UPDATE scheduled_tasks SET last_run_error = ${outcome.error}
+            WHERE task_id = ${task.id}`;
+        }
+        const resumedAt = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("seed:quota:resumed-run"),
+              type: "run.created",
+              threadId,
+              occurredAt: resumedAt,
+              payload: makeRun(threadId, RunId.make("run:3"), resumedAt, {
+                ordinal: trackedRun.ordinal + 1,
+                status: "completed",
+                userMessageId: MessageId.make("message:resume"),
+                usageLimitContinuationOfRunId: trackedRun.id,
+              }),
+            },
+          ],
+        });
+        // The list reads the same before and after a kept error, so wait for the watch to end.
+        yield* service.subscribeList().pipe(
+          Stream.filterEffect(() =>
+            sql`SELECT 1 FROM scheduled_tasks
+              WHERE task_id = ${task.id} AND pending_outcome_message_id IS NULL`.pipe(
+              Effect.map((rows) => rows.length > 0),
+            ),
+          ),
+          Stream.runHead,
+        );
+        assert.equal((yield* service.list()).tasks[0]?.lastRunError, outcome.error);
       }
 
       const finalTask = Option.getOrUndefined(
