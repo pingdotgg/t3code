@@ -46,8 +46,14 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
   readonly note: (
     row: Row,
   ) => { readonly tone: MatrixNote["tone"]; readonly text: string | Msg } | null;
-  readonly onOpen: (row: Row) => void;
+  /** Absent for a list that only shows states. */
+  readonly onOpen?: (row: Row) => void;
+  readonly title?: string;
+  /** False for a list right under another one with the same columns. */
+  readonly labelledColumns?: boolean;
   readonly footer?: string | undefined;
+  /** With one environment, draws its state as in a column instead of writing it out. */
+  readonly marks?: boolean;
   readonly children?: ReactNode;
 }) {
   const m = useMessages();
@@ -63,14 +69,21 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
           environments.length,
           (fontScale * fontSize) / MOBILE_TYPOGRAPHY.body.fontSize,
         );
+  const labelled = column !== null && props.labelledColumns !== false;
   return (
     <View className="gap-2" onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
-      {column === null ? null : <ColumnHeader environments={environments} column={column} />}
+      {labelled ? (
+        <ColumnHeader environments={environments} column={column} title={props.title} />
+      ) : null}
       {width === 0 ? null : (
-        <SettingsSection separated {...(props.footer ? { footer: props.footer } : {})}>
+        <SettingsSection
+          separated
+          {...(props.title === undefined || labelled ? {} : { title: props.title })}
+          {...(props.footer ? { footer: props.footer } : {})}
+        >
           {rows.map((row) => {
             const label = matrixRowLabel(row, environments, m);
-            const onPress = () => props.onOpen(row);
+            const onPress = props.onOpen && (() => props.onOpen?.(row));
             if (column !== null) {
               return (
                 <GridRow
@@ -85,16 +98,27 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
               );
             }
             const note = props.note(row);
-            const count = matrixCount(row, environments);
+            const only = props.marks && environments.length === 1 ? environments[0] : undefined;
+            const count = only === undefined ? matrixCount(row, environments) : undefined;
             return (
               <MatrixListRow
                 key={row.key}
                 leading={props.renderIcon(row)}
                 title={row.name}
                 note={note === null ? null : { tone: note.tone, text: m(note.text) }}
+                oneLine
                 {...(count === undefined ? {} : { value: m(count) })}
+                {...(only === undefined
+                  ? {}
+                  : {
+                      trailing: (
+                        <View className="min-h-11 w-10 items-center justify-center">
+                          <StateMark state={matrixState(row, only)} />
+                        </View>
+                      ),
+                    })}
                 accessibilityLabel={label}
-                chevron
+                chevron={onPress !== undefined}
                 onPress={onPress}
               />
             );
@@ -109,19 +133,24 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
 function ColumnHeader(props: {
   readonly environments: ReadonlyArray<MatrixEnvironment>;
   readonly column: number;
+  readonly title: string | undefined;
 }) {
   const labels = matrixColumnLabels(props.environments);
   return (
-    // Every row already says each environment's name with its state.
-    <View
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-      className="flex-row items-start pl-4 pr-1"
-    >
-      <View className="flex-1" />
+    <View className="flex-row items-start pl-4 pr-1">
+      <View className="min-w-0 flex-1 self-end">
+        {props.title === undefined ? null : (
+          <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
+            {props.title}
+          </Text>
+        )}
+      </View>
       {props.environments.map((environment, index) => (
+        // Every row already says each environment's name with its state.
         <View
           key={environment.environmentId}
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
           className="items-center gap-1"
           style={{ width: props.column }}
         >
@@ -149,25 +178,31 @@ function GridRow(props: {
   readonly column: number;
   readonly leading: ReactNode;
   readonly accessibilityLabel: string;
-  readonly onPress: () => void;
+  readonly onPress: (() => void) | undefined;
 }) {
   const { row } = props;
+  const { name, detail } = row.grid ?? row;
   return (
     <RowPressable
-      accessibilityRole="button"
+      accessibilityRole={props.onPress ? "button" : "text"}
       accessibilityLabel={props.accessibilityLabel}
+      disabled={!props.onPress}
       onPress={props.onPress}
       className="bg-grouped-card active:opacity-60"
     >
       <View className="min-h-14 flex-row items-center py-2 pl-4 pr-1">
-        {props.leading}
-        <View className="min-w-0 flex-1 pl-2">
+        <LeadingIcon>{props.leading}</LeadingIcon>
+        <View className={cn("min-w-0 flex-1", props.leading != null && "pl-3")}>
           <Text textRole="body" numberOfLines={1}>
-            {row.name}
+            {name}
           </Text>
-          {row.detail === undefined ? null : (
-            <Text textRole="caption" numberOfLines={1} className="text-foreground-muted">
-              {row.detail}
+          {detail === undefined ? null : (
+            <Text
+              textRole="caption"
+              numberOfLines={1}
+              className={NOTE_CLASS_NAMES[row.detailTone ?? "muted"]}
+            >
+              {detail}
             </Text>
           )}
         </View>
@@ -198,8 +233,17 @@ function StateMark({ state }: { readonly state: MatrixState }) {
         </Text>
       );
     case "off":
+    case "time":
       return (
-        <Text textRole="caption" className="text-foreground-muted">
+        <Text
+          textRole="caption"
+          numberOfLines={1}
+          className={
+            state.kind === "time" && state.now
+              ? "font-t3-medium text-foreground"
+              : "text-foreground-muted"
+          }
+        >
           {m(matrixStateLabel(state))}
         </Text>
       );
@@ -214,6 +258,7 @@ function StateMark({ state }: { readonly state: MatrixState }) {
     case "on":
     case "failed":
     case "sign-in":
+    case "waiting":
       return (
         <SymbolView
           name={
@@ -221,7 +266,9 @@ function StateMark({ state }: { readonly state: MatrixState }) {
               ? "checkmark"
               : state.kind === "failed"
                 ? "exclamationmark.triangle"
-                : "key"
+                : state.kind === "waiting"
+                  ? "person.badge.plus"
+                  : "key"
           }
           size={17}
           tintColorClassName={
@@ -238,14 +285,26 @@ function StateMark({ state }: { readonly state: MatrixState }) {
   }
 }
 
+/** The icon column every settings row has. */
+function LeadingIcon(props: { readonly children: ReactNode }) {
+  return props.children == null ? null : (
+    <View className="size-6 items-center justify-center">{props.children}</View>
+  );
+}
+
 /** A plain row of the list and of a row's own page. */
 export function MatrixListRow(props: {
   readonly title: string;
   readonly tone?: "action" | "danger";
   readonly note?: MatrixNote | null | undefined;
+  /** Cuts the title and the note off after one line, where the row's page has them in full. */
+  readonly oneLine?: boolean;
+  /** Keeps the end of both, for IDs that only differ there. */
+  readonly cutMiddle?: boolean;
   readonly value?: string;
   /** The row's action, drawn as text: the whole row performs it. */
   readonly action?: string;
+  readonly actionTone?: "danger";
   readonly leading?: ReactNode;
   readonly trailing?: ReactNode;
   readonly chevron?: boolean;
@@ -255,6 +314,8 @@ export function MatrixListRow(props: {
   readonly onPress?: (() => void) | undefined;
 }) {
   const { onPress, note, value, action } = props;
+  const lines = props.oneLine ? 1 : undefined;
+  const ellipsizeMode = props.cutMiddle ? "middle" : "tail";
   const interactive = onPress !== undefined && !props.disabled;
   const content = (
     <View
@@ -264,10 +325,12 @@ export function MatrixListRow(props: {
         props.trailing !== undefined && "py-1.5 pr-1",
       )}
     >
-      {props.leading}
+      <LeadingIcon>{props.leading}</LeadingIcon>
       <View className="min-w-0 flex-1 gap-0.5">
         <Text
           textRole="body"
+          numberOfLines={lines}
+          ellipsizeMode={ellipsizeMode}
           className={
             props.tone === "action"
               ? "text-primary-text"
@@ -279,7 +342,12 @@ export function MatrixListRow(props: {
           {props.title}
         </Text>
         {note ? (
-          <Text textRole="footnote" className={NOTE_CLASS_NAMES[note.tone]}>
+          <Text
+            textRole="footnote"
+            numberOfLines={lines}
+            ellipsizeMode={ellipsizeMode}
+            className={NOTE_CLASS_NAMES[note.tone]}
+          >
             {note.text}
           </Text>
         ) : null}
@@ -294,7 +362,10 @@ export function MatrixListRow(props: {
         </Text>
       )}
       {action === undefined ? null : (
-        <Text textRole="body" className="text-primary-text">
+        <Text
+          textRole="body"
+          className={props.actionTone === "danger" ? "text-danger-foreground" : "text-primary-text"}
+        >
           {action}
         </Text>
       )}
@@ -310,7 +381,15 @@ export function MatrixListRow(props: {
       ) : null}
     </View>
   );
-  if (onPress === undefined) return content;
+  if (onPress === undefined) {
+    return props.accessibilityLabel === undefined ? (
+      content
+    ) : (
+      <View accessible accessibilityLabel={props.accessibilityLabel}>
+        {content}
+      </View>
+    );
+  }
   return (
     <RowPressable
       accessibilityRole="button"

@@ -1,3 +1,4 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import {
   type MatrixEnvironment,
   matrixColumnLabels,
@@ -23,11 +24,12 @@ import { useTheme } from "../../ui/theme.ts";
 import { rem, useTextRoles } from "../../ui/typography.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { useScreenSize } from "../thread/embedWidth.ts";
-import { MACHINE_SYMBOLS } from "./EnvironmentRows.tsx";
 
 // The leading edge of ActionRow, which ends the list.
 const ROW_LEFT = 18;
 const GRID_RIGHT = 4;
+// The icon column every settings row has.
+const ICON_GAP = 14;
 
 export interface MatrixNote {
   readonly tone: "danger" | "warning" | "muted";
@@ -53,8 +55,14 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
   readonly environments: ReadonlyArray<MatrixEnvironment>;
   readonly renderIcon: (row: Row) => ReactNode;
   readonly note: (row: Row) => MatrixNote | null;
-  readonly onOpen: (row: Row) => void;
+  /** Absent for a list that only shows states. */
+  readonly onOpen?: (row: Row) => void;
+  readonly title?: string;
+  /** False for a list right under another one with the same columns. */
+  readonly labelledColumns?: boolean;
   readonly footer?: string | undefined;
+  /** With one environment, draws its state as in a column instead of writing it out. */
+  readonly marks?: boolean;
   readonly children?: ReactNode;
 }) {
   const m = useMessages();
@@ -63,11 +71,19 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
   const { rows, environments } = props;
   const column =
     rows.length === 0 ? null : matrixColumnWidth(width, environments.length, size("body") / 16);
+  const labelled = column !== null && props.labelledColumns !== false;
   return (
     <View layout={{ gap: 8 }}>
-      {column === null ? null : <ColumnHeader environments={environments} column={column} />}
-      <GroupedSection separated {...(props.footer ? { footer: props.footer } : {})}>
+      {labelled ? (
+        <ColumnHeader environments={environments} column={column} title={props.title} />
+      ) : null}
+      <GroupedSection
+        separated
+        {...(props.title === undefined || labelled ? {} : { title: props.title })}
+        {...(props.footer ? { footer: props.footer } : {})}
+      >
         {rows.map((row) => {
+          const onPress = props.onOpen && (() => props.onOpen?.(row));
           if (column !== null) {
             return (
               <GridRow
@@ -76,20 +92,26 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
                 environments={environments}
                 column={column}
                 leading={props.renderIcon(row)}
-                onPress={() => props.onOpen(row)}
+                onPress={onPress}
               />
             );
           }
-          const count = matrixCount(row, environments);
+          const only =
+            props.marks === true && environments.length === 1 ? environments[0] : undefined;
+          const count = only === undefined ? matrixCount(row, environments) : undefined;
           return (
             <MatrixListRow
               key={row.key}
               leading={props.renderIcon(row)}
               title={row.name}
               note={props.note(row)}
+              oneLine
               {...(count === undefined ? {} : { value: m(count) })}
-              chevron
-              onPress={() => props.onOpen(row)}
+              {...(only === undefined
+                ? {}
+                : { trailing: <StateMark state={matrixState(row, only)} /> })}
+              chevron={onPress !== undefined}
+              onPress={onPress}
             />
           );
         })}
@@ -102,6 +124,7 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
 function ColumnHeader(props: {
   readonly environments: ReadonlyArray<MatrixEnvironment>;
   readonly column: number;
+  readonly title: string | undefined;
 }) {
   const theme = useTheme();
   const size = useTextRoles();
@@ -115,7 +138,13 @@ function ColumnHeader(props: {
         paddingRight: GRID_RIGHT,
       }}
     >
-      <View layout={{ flex: 1 }} />
+      <View layout={{ flex: 1, alignSelf: "flex-end" }}>
+        {props.title === undefined ? null : (
+          <Text fontSize={size("footnote")} fontWeight="medium" color={theme.muted}>
+            {props.title}
+          </Text>
+        )}
+      </View>
       {props.environments.map((environment, index) => (
         <View
           key={environment.environmentId}
@@ -142,14 +171,16 @@ function GridRow(props: {
   readonly environments: ReadonlyArray<MatrixEnvironment>;
   readonly column: number;
   readonly leading: ReactNode;
-  readonly onPress: () => void;
+  readonly onPress: (() => void) | undefined;
 }) {
   const theme = useTheme();
   const size = useTextRoles();
   const { row } = props;
+  const { name, detail } = row.grid ?? row;
   return (
     <Pressable
-      onPress={props.onPress}
+      disabled={props.onPress === undefined}
+      onPress={() => props.onPress?.()}
       layout={{
         flexDirection: "row",
         alignItems: "center",
@@ -161,13 +192,17 @@ function GridRow(props: {
       }}
     >
       {props.leading}
-      <View layout={{ flex: 1, paddingLeft: 8 }}>
+      <View layout={{ flex: 1, paddingLeft: props.leading == null ? 0 : ICON_GAP }}>
         <Text fontSize={size("body")} color={theme.foreground} numberOfLines={1}>
-          {row.name}
+          {name}
         </Text>
-        {row.detail === undefined ? null : (
-          <Text fontSize={size("caption")} color={theme.muted} numberOfLines={1}>
-            {row.detail}
+        {detail === undefined ? null : (
+          <Text
+            fontSize={size("caption")}
+            color={row.detailTone === "warning" ? theme.warningForeground : theme.muted}
+            numberOfLines={1}
+          >
+            {detail}
           </Text>
         )}
       </View>
@@ -202,6 +237,17 @@ function StateMark({ state }: { readonly state: MatrixState }) {
           {state.failed ? "?" : "…"}
         </Text>
       );
+    case "time":
+      return (
+        <Text
+          fontSize={size("caption")}
+          fontWeight={state.now ? "medium" : "regular"}
+          color={state.now ? theme.foreground : theme.muted}
+          numberOfLines={1}
+        >
+          {m(state.text)}
+        </Text>
+      );
     case "off":
       return (
         <Text fontSize={size("caption")} color={theme.muted}>
@@ -222,6 +268,8 @@ function StateMark({ state }: { readonly state: MatrixState }) {
       return <Icon name="exclamationmark.triangle" size={17} color={theme.danger} />;
     case "sign-in":
       return <Icon name="key" size={17} color={theme.warningForeground} />;
+    case "waiting":
+      return <Icon name="person.badge.plus" size={17} color={theme.warningForeground} />;
   }
 }
 
@@ -230,9 +278,15 @@ export function MatrixListRow(props: {
   readonly title: string;
   readonly tone?: "action" | "danger";
   readonly note?: MatrixNote | null | undefined;
+  /** Cuts the title and the note off after one line, where the row's page has them in full. */
+  readonly oneLine?: boolean;
   readonly value?: string;
+  readonly valueIcon?: ReactNode;
   /** Drawn as text. The whole row performs it, unless a menu takes the rest. */
   readonly action?: string;
+  readonly actionTone?: "danger";
+  /** Drawn last, such as a chevron that turns when the row opens. */
+  readonly trailing?: ReactNode;
   readonly leading?: ReactNode;
   readonly chevron?: boolean;
   readonly dimmed?: boolean;
@@ -249,11 +303,12 @@ export function MatrixListRow(props: {
   const size = useTextRoles();
   const { note, action, menu, onPress } = props;
   const disabled = props.disabled === true;
+  const lines = props.oneLine === true ? 1 : 0;
   const split = action !== undefined && menu !== undefined;
   const layout = {
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
+    gap: ICON_GAP,
     minHeight: rem(3.5),
     paddingTop: split ? 6 : 12,
     paddingBottom: split ? 6 : 12,
@@ -263,7 +318,10 @@ export function MatrixListRow(props: {
   const style = { opacity: props.dimmed === true || disabled ? 0.45 : 1 };
   const actionText =
     action === undefined ? null : (
-      <Text fontSize={size("body")} color={theme.primaryText}>
+      <Text
+        fontSize={size("body")}
+        color={props.actionTone === "danger" ? theme.danger : theme.primaryText}
+      >
         {action}
       </Text>
     );
@@ -280,7 +338,7 @@ export function MatrixListRow(props: {
                 ? theme.danger
                 : theme.foreground
           }
-          numberOfLines={0}
+          numberOfLines={lines}
         >
           {props.title}
         </Text>
@@ -294,12 +352,13 @@ export function MatrixListRow(props: {
                   ? theme.warningForeground
                   : theme.muted
             }
-            numberOfLines={0}
+            numberOfLines={lines}
           >
             {m(note.text)}
           </Text>
         )}
       </View>
+      {props.valueIcon}
       {props.value === undefined ? null : (
         <Text
           fontSize={size("footnote")}
@@ -344,6 +403,7 @@ export function MatrixListRow(props: {
           />
         </>
       )}
+      {props.trailing}
       {props.chevron === true ? (
         <Icon name="chevron.right" size={16} color={theme.chevron} />
       ) : null}

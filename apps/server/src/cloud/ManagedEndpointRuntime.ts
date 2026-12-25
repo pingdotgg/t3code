@@ -195,7 +195,7 @@ function classifyRelayClientOutput(
   }
   // cloudflared logs a browser closing its request mid-stream as ERR; the tunnel itself is fine.
   if (
-    /\bERR\s+(?:Request failed\s+)?error="Incoming request ended abruptly: context canceled"(?:\s|$)/u.test(
+    /\bERR\s+(?:Request failed\s+)?error="(?:Incoming request ended abruptly: context canceled|stream \d+ canceled by remote with error code 0)"(?:\s|$)/u.test(
       line,
     )
   ) {
@@ -1116,6 +1116,9 @@ export const make = Effect.gen(function* () {
                   // user's own value wins; reading it finds any spelling on Windows, where a second
                   // spelling of the name would lose to this one.
                   ...(env.TUNNEL_POST_QUANTUM?.trim() ? {} : { TUNNEL_POST_QUANTUM: "true" }),
+                  // cloudflared exits at startup when GODEBUG names a setting its Go version removed.
+                  // Empty rather than absent: on Windows it also replaces any other spelling.
+                  GODEBUG: "",
                   TUNNEL_TOKEN: config.connectorToken,
                 },
                 shell: false,

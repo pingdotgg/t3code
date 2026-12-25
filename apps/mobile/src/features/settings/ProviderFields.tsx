@@ -1,10 +1,9 @@
+import type { ArgumentRow } from "@t3tools/client-runtime/argument-rows";
 import {
   type ProviderInstanceDescription,
   withProviderConfig,
 } from "@t3tools/client-runtime/provider-instance-settings";
 import {
-  newProviderArgument,
-  type ProviderArgumentRow,
   type ProviderInstanceDraft,
   providerArgumentRows,
   type ProviderTextId,
@@ -24,13 +23,13 @@ import {
 import type { ProviderInstanceConfig } from "@t3tools/contracts/providerInstance";
 import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import { useGT } from "gt-react-native";
-import { useState } from "react";
 import { View } from "react-native";
 
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListInputRow } from "../../components/ui/ListInputRow";
 import { ListRow } from "../../components/ui/ListRow";
+import { ArgumentsSection } from "./ArgumentsSection";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 
@@ -98,7 +97,7 @@ export function ProviderConfigSections({
   readonly draft: ProviderInstanceDraft;
   readonly problems: ReadonlySet<ProviderTextId>;
   readonly onChangeText: (id: ProviderTextId, text: string) => void;
-  readonly onChangeArguments: (rows: ReadonlyArray<ProviderArgumentRow>) => void;
+  readonly onChangeArguments: (rows: ReadonlyArray<ArgumentRow>) => void;
   readonly onApply: (next: ProviderInstanceConfig) => void;
   /** Lets the page scroll to the section when its text cannot be saved. */
   readonly onPlaceSection: (id: ProviderTextId, top: number) => void;
@@ -152,29 +151,35 @@ export function ProviderConfigSections({
             </SettingsSection>
           );
         }
+        const id: ProviderTextId = `config.${field.key}`;
+        const problem = !problems.has(id)
+          ? undefined
+          : (draft.texts[id] ?? savedProviderText(instance, id)).trim() === "" && !field.secret
+            ? gt`Enter a value.`
+            : gt`Enter a valid value. It was not saved.`;
         if (field.secret) {
           const setting = providerConfigSecret(description, field);
           return (
-            <SettingsSection key={field.key} footer={footer}>
-              <SecretRow
-                setting={setting}
-                disabled={disabled}
-                onPress={() => onOpenSecret(setting)}
-              />
-            </SettingsSection>
+            <View
+              key={field.key}
+              onLayout={({ nativeEvent }) => onPlaceSection(id, nativeEvent.layout.y)}
+            >
+              <SettingsSection footer={footer} problem={problem}>
+                <SecretRow
+                  setting={setting}
+                  disabled={disabled}
+                  onPress={() => onOpenSecret(setting)}
+                />
+              </SettingsSection>
+            </View>
           );
         }
-        const id: ProviderTextId = `config.${field.key}`;
         return (
           <View
             key={field.key}
             onLayout={({ nativeEvent }) => onPlaceSection(id, nativeEvent.layout.y)}
           >
-            <SettingsSection
-              title={field.label}
-              footer={footer}
-              problem={problems.has(id) ? gt`Enter a valid value. It was not saved.` : undefined}
-            >
+            <SettingsSection title={field.label} footer={footer} problem={problem}>
               <ListInputRow
                 accessibilityLabel={field.label}
                 placeholder={field.placeholder}
@@ -197,53 +202,6 @@ export function ProviderConfigSections({
         />
       ) : null}
     </>
-  );
-}
-
-function ArgumentsSection(props: {
-  readonly rows: ReadonlyArray<ProviderArgumentRow>;
-  readonly managedReason: string | undefined;
-  readonly locked: boolean;
-  readonly onChange: (rows: ReadonlyArray<ProviderArgumentRow>) => void;
-}) {
-  const gt = useGT();
-  const { rows } = props;
-  const [addedId, setAddedId] = useState<string | null>(null);
-  const locked = props.locked || props.managedReason !== undefined;
-  return (
-    <SettingsSection
-      title={gt`Arguments`}
-      footer={footerOf(gt`One literal argument per row, in launch order.`, props.managedReason)}
-      separated
-    >
-      {rows.map((row, index) => (
-        <ListInputRow
-          key={row.id}
-          accessibilityLabel={gt`Argument ${{ number: index + 1 }}`}
-          value={row.value}
-          keyboard="verbatim"
-          autoFocus={row.id === addedId}
-          disabled={locked}
-          remove={{
-            label: gt`Remove argument ${{ number: index + 1 }}`,
-            onPress: () => props.onChange(rows.filter(({ id }) => id !== row.id)),
-          }}
-          onChangeText={(value) =>
-            props.onChange(rows.map((entry) => (entry.id === row.id ? { ...entry, value } : entry)))
-          }
-        />
-      ))}
-      <ListActionRow
-        icon="plus"
-        label={gt`Add argument`}
-        disabled={locked}
-        onPress={() => {
-          const added = newProviderArgument();
-          setAddedId(added.id);
-          props.onChange([...rows, added]);
-        }}
-      />
-    </SettingsSection>
   );
 }
 

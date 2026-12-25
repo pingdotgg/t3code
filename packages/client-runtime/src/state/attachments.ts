@@ -239,6 +239,7 @@ export function directFileAttachmentUploadBytes(
     : clampFileAttachmentUploadBytes(advertisedMaxUploadBytes);
 }
 
+const kilobyteFormats = new Map<string | undefined, Intl.NumberFormat>();
 const megabyteFormats = new Map<string | undefined, Intl.NumberFormat>();
 
 /** `locale` is the app's formatting locale; `undefined` follows the host's, like `Intl`. */
@@ -251,8 +252,12 @@ export function formatAttachmentSize(
   const kilobytes = Math.max(1, Math.ceil(sizeBytes / 1024));
   // Pick the unit after rounding, so 1023.5 KB reads "1.0 MB", not "1024 KB".
   if (kilobytes < 1024) {
-    const size = kilobytes.toLocaleString(locale, { useGrouping: false });
-    return resolve(msg`${{ size }} KB`);
+    let format = kilobyteFormats.get(locale);
+    if (!format) {
+      format = new Intl.NumberFormat(locale, { useGrouping: false });
+      kilobyteFormats.set(locale, format);
+    }
+    return resolve(msg`${{ size: format.format(kilobytes) }} KB`);
   }
   let format = megabyteFormats.get(locale);
   if (!format) {
