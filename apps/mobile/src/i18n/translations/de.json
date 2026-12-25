@@ -4079,7 +4079,7 @@
   "2595c662f9daa600": "{title} vergessen",
   "a71ffae963a09dca": "Einstellung auswählen",
   "f9904f78d3003f58": "Schneller Worktree-Checkout",
-  "a32af5a6beaa1ac1": "Auf einem Mac neue Worktrees aus einem im AgentVela-Home-Ordner zwischengespeicherten Checkout klonen, statt jede Datei zu schreiben. Verwendet den normalen Git-Checkout, wenn das nicht geht. Beim Ausschalten wird der Cache gelöscht.",
+  "b9d45dd6085f0569": "Bereitet unter Windows und Linux den Worktree eines neuen Threads vor, während du tippst. Wenn du nicht sendest, wird er nach fünf Minuten gelöscht. Auf einem Mac werden neue Worktrees aus einem zwischengespeicherten Checkout geklont, der beim Deaktivieren gelöscht wird.",
   "d6ada5ec242e37ff": "Nutzungslimits",
   "62127e7b5c0f57a3": "Nach Nutzungslimits fortsetzen",
   "4df30d44eb0b0728": "Threads automatisch fortsetzen, wenn ihre Nutzungslimits zurückgesetzt werden. Du kannst das automatische Fortsetzen in jedem Thread abbrechen.",

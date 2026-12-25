@@ -4074,7 +4074,7 @@
   "2595c662f9daa600": "Esquecer {title}",
   "a71ffae963a09dca": "Selecione uma configuração",
   "f9904f78d3003f58": "Checkout rápido de worktree",
-  "a32af5a6beaa1ac1": "No Mac, clona novos worktrees a partir de um checkout em cache na pasta AgentVela home em vez de gravar cada arquivo. Usa o checkout normal do Git quando não consegue. Desativar exclui o cache.",
+  "b9d45dd6085f0569": "No Windows e no Linux, prepara o worktree de uma nova thread enquanto você digita. Se você não enviar, ele é excluído após cinco minutos. No Mac, clona novos worktrees a partir de um checkout em cache, excluído quando você desativa esta opção.",
   "d6ada5ec242e37ff": "Limites de uso",
   "62127e7b5c0f57a3": "Retomar após limites de uso",
   "4df30d44eb0b0728": "Retoma as threads automaticamente quando os limites de uso delas forem redefinidos. Você pode cancelar a retomada automática em cada thread.",

@@ -9673,7 +9673,7 @@
   "f9567e7a51883bf9": "Mostra uma próxima mensagem prevista no editor vazio após um turno, nos provedores que oferecem suporte. Tab a usa na web e no desktop, Espaço no celular. Cada uma é uma requisição extra em cache no seu plano. Threads abertas podem precisar ser reiniciadas para aplicar uma mudança.",
   "d4b2a2ec812aafb0": "Sugerir próximo prompt",
   "298c7150a7621c80": "Hosts de dispositivos Simlock",
-  "a32af5a6beaa1ac1": "No Mac, clona novos worktrees a partir de um checkout em cache na pasta AgentVela home em vez de gravar cada arquivo. Usa o checkout normal do Git quando não consegue. Desativar exclui o cache.",
+  "b9d45dd6085f0569": "No Windows e no Linux, prepara o worktree de uma nova thread enquanto você digita. Se você não enviar, ele é excluído após cinco minutos. No Mac, clona novos worktrees a partir de um checkout em cache, excluído quando você desativa esta opção.",
   "f9904f78d3003f58": "Checkout rápido de worktree",
   "56aa45461eb84d5c": [
     "Compartilhe uma thread com um convidado que a acompanha ao vivo no navegador e envia mensagens que você aprova. Requer o AgentVela Connect: vincule esta máquina em",

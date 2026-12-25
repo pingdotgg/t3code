@@ -316,8 +316,13 @@ export class RpcInstrumentation extends RpcMiddleware.Service<RpcInstrumentation
   "t3/server/RpcInstrumentation",
 ) {}
 
-export const rpcInstrumentationLayer = Layer.succeed(RpcInstrumentation)((effect, { rpc }) => {
+export const rpcInstrumentationLayer = Layer.succeed(RpcInstrumentation)((
+  effect,
+  { rpc, payload },
+) => {
   const method = rpc._tag;
+  // Open for minutes by design, so it would only skew the timings.
+  if ((payload as { ahead?: boolean } | undefined)?.ahead) return effect;
   const measured = effect.pipe(
     withMetrics({ counter: rpcRequestsTotal, timer: rpcRequestDuration, attributes: { method } }),
   );

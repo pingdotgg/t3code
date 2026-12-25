@@ -4074,7 +4074,7 @@
   "2595c662f9daa600": "Olvidar {title}",
   "a71ffae963a09dca": "Selecciona un ajuste",
   "f9904f78d3003f58": "Checkout rápido de worktrees",
-  "a32af5a6beaa1ac1": "En un Mac, clona los nuevos worktrees desde un checkout en caché en la carpeta de inicio de AgentVela en lugar de escribir cada archivo. Usa el checkout normal de Git cuando no puede. Al desactivarlo se elimina la caché.",
+  "b9d45dd6085f0569": "En Windows y Linux, prepara el worktree de un hilo nuevo mientras escribes. Si no envías, se elimina a los cinco minutos. En un Mac, clona los nuevos worktrees desde un checkout en caché, que se elimina al desactivar esta opción.",
   "d6ada5ec242e37ff": "Límites de uso",
   "62127e7b5c0f57a3": "Reanudar tras los límites de uso",
   "4df30d44eb0b0728": "Reanuda automáticamente los hilos cuando se restablecen sus límites de uso. Puedes cancelar la reanudación automática en cada hilo.",

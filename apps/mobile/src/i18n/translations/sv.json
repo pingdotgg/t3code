@@ -4080,7 +4080,7 @@
   "2595c662f9daa600": "Glöm {title}",
   "a71ffae963a09dca": "Välj en inställning",
   "f9904f78d3003f58": "Snabb utcheckning av worktree",
-  "a32af5a6beaa1ac1": "På en Mac klonas nya worktrees från en utcheckning som cachas i AgentVela-hemmappen i stället för att varje fil skrivs. Använder Gits vanliga utcheckning när det inte går. Om du stänger av det tas cachen bort.",
+  "b9d45dd6085f0569": "På Windows och Linux förbereds en ny tråds worktree medan du skriver. Om du inte skickar raderas den efter fem minuter. På en Mac klonas nya worktrees från en cachad utcheckning, som raderas när du stänger av detta.",
   "d6ada5ec242e37ff": "Användningsgränser",
   "62127e7b5c0f57a3": "Återuppta efter användningsgränser",
   "4df30d44eb0b0728": "Återuppta trådar automatiskt när deras användningsgränser återställs. Du kan avbryta automatisk återupptagning i varje tråd.",
