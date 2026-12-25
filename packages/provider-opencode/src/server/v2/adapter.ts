@@ -435,21 +435,33 @@ const userMcpServerPrefix = Effect.fn("userMcpServerPrefix")(function* (threadId
 });
 
 /**
- * The rules that keep T3's MCP servers to their own thread, after the mode's:
- * the last matching rule wins, so every thread's T3 server is denied and then
- * this thread's own is allowed again, in every mode. A subagent's session
- * inherits the thread's.
+ * Keeps T3's MCP servers isolated per thread (last rule wins): deny all `t3-code-*`, then allow
+ * this thread's server in Full access (outside Plan mode) or gate external T3 tools to `ask` below it.
  */
 const mcpRules = (
   mcpServerName: string | null,
   userMcpServers: ReadonlyArray<string>,
   staleUserMcpServers: ReadonlyArray<string>,
+  preApproveAllT3Mcp: boolean,
+  t3McpGrants: ReadonlyArray<Rule>,
 ): ReadonlyArray<Rule> => [
   ...(mcpServerName === null
     ? []
     : [
         { action: "t3-code-*", resource: "*", effect: "deny" as const },
-        { action: `${mcpServerName}_*`, resource: "*", effect: "allow" as const },
+        ...(preApproveAllT3Mcp
+          ? [{ action: `${mcpServerName}_*`, resource: "*", effect: "allow" as const }]
+          : [
+              { action: `${mcpServerName}_*`, resource: "*", effect: "ask" as const },
+              ...McpProviderSession.T3_MCP_BELOW_FULL_ACCESS_WITH_SERVER_REFUSED_TOOLS.map(
+                (tool): Rule => ({
+                  action: `${mcpServerName}_${tool}`,
+                  resource: "*",
+                  effect: "allow",
+                }),
+              ),
+              ...t3McpGrants,
+            ]),
       ]),
   // Registrations are shared per directory, so another thread's user servers
   // are denied even when this thread has none of its own.
@@ -486,37 +498,53 @@ const sessionRules = (
   grants: ReadonlyArray<Rule>,
   mcpServerName: string | null,
   userTools: UserToolRules,
-): ReadonlyArray<Rule> => [
-  ...(policy.runtimeMode === "full-access"
-    ? [rule("*", "allow")]
-    : [
-        rule("shell", "ask"),
-        rule("edit", policy.runtimeMode === "auto-accept-edits" ? "allow" : "ask"),
-        rule("external_directory", "ask"),
-        // The thread's other folders count as workspace; `edit` still decides whether writes ask.
-        // A glob character in the path would allow sibling folders, so such a root keeps asking.
-        ...(policy.workspace?.extraRoots ?? [])
-          .filter((root) => !/[*?]/.test(root))
-          .map((root): Rule => ({
-            action: "external_directory",
-            resource: `${root.replace(/\/$/, "")}/*`,
-            effect: "allow",
-          })),
-      ]),
-  ...grants,
-  // Plan edits are re-allowed only for plan paths; free-tier sessions refuse denied shell/read.
-  ...(policy.interactionMode === "plan" ? [rule("edit", "deny")] : []),
-  ...paths,
-  ...mcpRules(mcpServerName, userTools.mcpServers, userTools.staleMcpServers),
-  ...(userTools.denyNativeBrowser ? [rule("browser", "deny")] : []),
-  ...(userTools.denyNativeScheduler ? nativeSchedulerDenials : []),
-  // Skills the user switched off follow every allow, including saved grants.
-  ...userTools.disabledSkills.map((name): Rule => ({
-    action: "skill",
-    resource: name,
-    effect: "deny",
-  })),
-];
+): ReadonlyArray<Rule> => {
+  const preApproveAllT3Mcp =
+    policy.runtimeMode === "full-access" && policy.interactionMode !== "plan";
+  const t3McpPrefix = mcpServerName === null ? null : `${mcpServerName}_`;
+  const isOwnT3McpGrant = (grant: Rule) =>
+    t3McpPrefix !== null && grant.action.startsWith(t3McpPrefix);
+  const nonT3Grants = grants.filter((grant) => !isOwnT3McpGrant(grant));
+  const ownT3McpGrants = preApproveAllT3Mcp ? [] : grants.filter(isOwnT3McpGrant);
+
+  return [
+    ...(policy.runtimeMode === "full-access"
+      ? [rule("*", "allow")]
+      : [
+          rule("shell", "ask"),
+          rule("edit", policy.runtimeMode === "auto-accept-edits" ? "allow" : "ask"),
+          rule("external_directory", "ask"),
+          // The thread's other folders count as workspace; `edit` still decides whether writes ask.
+          // A glob character in the path would allow sibling folders, so such a root keeps asking.
+          ...(policy.workspace?.extraRoots ?? [])
+            .filter((root) => !/[*?]/.test(root))
+            .map((root): Rule => ({
+              action: "external_directory",
+              resource: `${root.replace(/\/$/, "")}/*`,
+              effect: "allow",
+            })),
+        ]),
+    ...nonT3Grants,
+    // Plan edits are re-allowed only for plan paths; free-tier sessions refuse denied shell/read.
+    ...(policy.interactionMode === "plan" ? [rule("edit", "deny")] : []),
+    ...paths,
+    ...mcpRules(
+      mcpServerName,
+      userTools.mcpServers,
+      userTools.staleMcpServers,
+      preApproveAllT3Mcp,
+      ownT3McpGrants,
+    ),
+    ...(userTools.denyNativeBrowser ? [rule("browser", "deny")] : []),
+    ...(userTools.denyNativeScheduler ? nativeSchedulerDenials : []),
+    // Skills the user switched off follow every allow, including saved grants.
+    ...userTools.disabledSkills.map((name): Rule => ({
+      action: "skill",
+      resource: name,
+      effect: "deny",
+    })),
+  ];
+};
 
 const sameRules = (left: ReadonlyArray<Rule> | undefined, right: ReadonlyArray<Rule>) =>
   left?.length === right.length &&
@@ -5105,7 +5133,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return sessionRules(
         policy,
         paths,
-        policy.runtimeMode === "full-access" ? [] : thread.grants,
+        policy.runtimeMode === "full-access" && !plan ? [] : thread.grants,
         appThreadId === null ? null : yield* mcpServerNameFor(appThreadId),
         {
           // An external server may be that desktop app, so its browser stays.
