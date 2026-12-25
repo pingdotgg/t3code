@@ -392,7 +392,12 @@ function editSelectedLines(
   value: string,
   start: number,
   end: number,
-  editLine: (value: string, cursor: number, selectedEnd: number) => ComposerListEdit | null,
+  editLine: (
+    value: string,
+    cursor: number,
+    selectedEnd: number,
+    tokens?: ReturnType<typeof inlineTokenRanges>,
+  ) => ComposerListEdit | null,
 ): ComposerListEdit | null {
   const tokens = inlineTokenRanges(value);
   const roots: Array<{ index: number; width: number }> = [];
@@ -432,6 +437,11 @@ function editSelectedLines(
     if (nextBreak === -1 || lineStart > end) break;
     lineStart = nextBreak + 1;
   }
+  // Tokens only matter to a line edit where one spans a line break. With none, each line skips
+  // reading the whole prompt for them again.
+  const lineTokens = tokens.some((token) => value.slice(token.start, token.end).includes("\n"))
+    ? undefined
+    : [];
   let next = value;
   // An edit never moves its own line's start or any above it, so the last edited line stays a
   // valid place to walk from. Walking from the top for every line is quadratic.
@@ -449,7 +459,8 @@ function editSelectedLines(
   const editAt = (index: number) => {
     const lineStart = nextLineStart(index);
     known = { index, start: lineStart };
-    const edit = editLine(next, lineStart, currentLine(next, nextLineStart(lastSelected)).end);
+    const selectedEnd = currentLine(next, nextLineStart(lastSelected)).end;
+    const edit = editLine(next, lineStart, selectedEnd, lineTokens);
     if (!edit) return;
     next = next.slice(0, edit.start) + edit.replacement + next.slice(edit.end);
     shifts.set(index, shiftAt(index));
@@ -544,11 +555,15 @@ export function listOutdentForTab(
   return outdentListLine(value, start);
 }
 
-function indentListLine(value: string, start: number, selectedEnd = 0): ComposerListEdit | null {
+function indentListLine(
+  value: string,
+  start: number,
+  selectedEnd = 0,
+  tokens = inlineTokenRanges(value),
+): ComposerListEdit | null {
   const line = currentLine(value, start);
   const parsed = parseListMarker(line.text);
   if (!parsed) return null;
-  const tokens = inlineTokenRanges(value);
   if (isInsideInlineToken(tokens, start)) return null;
   const { marker } = parsed;
   const width = indentWidth(marker.indent);
@@ -610,11 +625,15 @@ function indentListLine(value: string, start: number, selectedEnd = 0): Composer
   return { start: line.start, end: line.start, replacement: "  ", cursorAfter: start + 2 };
 }
 
-function outdentListLine(value: string, start: number, selectedEnd = 0): ComposerListEdit | null {
+function outdentListLine(
+  value: string,
+  start: number,
+  selectedEnd = 0,
+  tokens = inlineTokenRanges(value),
+): ComposerListEdit | null {
   const line = currentLine(value, start);
   const parsed = parseListMarker(line.text);
   if (!parsed?.marker.indent) return null;
-  const tokens = inlineTokenRanges(value);
   if (isInsideInlineToken(tokens, start)) return null;
   const { marker } = parsed;
   const parent = parentMarker(value, line.start, marker, tokens);
