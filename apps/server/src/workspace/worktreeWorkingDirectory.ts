@@ -61,7 +61,7 @@ export const worktreeWorkingDirectory = Effect.fn("worktreeWorkingDirectory")(fu
   return { subfolder, path: usable ? folder : undefined };
 });
 
-interface ThreadFolders {
+export interface ThreadFolders {
   readonly worktreePath: string | null;
   readonly workingDirectory?: string | undefined;
 }

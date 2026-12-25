@@ -2591,12 +2591,15 @@ it.layer(
       Effect.gen(function* () {
         const h = yield* makeWorkspaceRescanHarness;
         yield* h.seed("/barrier");
-        yield* h.seed("/workspace");
-        yield* h.registry.rescanWorkspace("/workspace");
+        yield* h.seed("/workspace/gone");
+        yield* h.registry.rescanWorkspace({
+          worktreePath: "/workspace",
+          workingDirectory: "/workspace/gone",
+        });
         const complete = yield* h.nextScan("/workspace");
         yield* complete("linked");
         yield* h.drainRescans;
-        assert.deepEqual(yield* h.skillsOf("/workspace"), ["linked"]);
+        assert.deepEqual(yield* h.skillsOf("/workspace/gone"), ["linked"]);
         assert.isString(yield* h.rescannedAtOf);
       }),
     );

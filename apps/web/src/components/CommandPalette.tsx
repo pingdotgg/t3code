@@ -114,6 +114,7 @@ import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstraps";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useActiveCopyReferenceTarget } from "../hooks/useActiveCopyReferenceTarget";
+import { useDraftWorkingDirectory } from "../hooks/useDraftWorkingDirectory";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { copyActiveReference, resolveActiveReferenceCopyTarget } from "../lib/copyThreadReference";
 import { moveDraftToProject } from "../lib/moveDraftToProject";
@@ -614,6 +615,7 @@ function OpenCommandPaletteDialog(props: {
           project.id === activeCopyThreadOrDraft.projectId,
       )
     : undefined;
+  const draftWorkingDirectory = useDraftWorkingDirectory(activeThread ? null : activeDraftThread);
   const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
   const serverConfigs = useServerConfigs();
   const activeThreadServerConfig = serverConfigs.get(
@@ -625,10 +627,12 @@ function OpenCommandPaletteDialog(props: {
   const activeThreadReferenceCopyTarget = useActiveCopyReferenceTarget({
     panelRef: referencePanelRef,
     fallbackEnvironmentId: pathname === "/issues" ? issuesPanelEnvironmentId : null,
-    workspaceRoot: threadWorkingDirectory(
-      activeThread ?? activeCopyThreadOrDraft,
-      activeCopyProject?.workspaceRoot ?? null,
-    ),
+    workspaceRoot:
+      draftWorkingDirectory ??
+      threadWorkingDirectory(
+        activeThread ?? activeCopyThreadOrDraft,
+        activeCopyProject?.workspaceRoot ?? null,
+      ),
     thread:
       pathname === "/pull-requests" || pathname === "/issues" || !activeThread
         ? null

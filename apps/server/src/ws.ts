@@ -281,10 +281,7 @@ import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts";
-import {
-  threadWorktreeDirectory,
-  worktreeWorkingDirectory,
-} from "./workspace/worktreeWorkingDirectory.ts";
+import { threadWorktreeDirectory } from "./workspace/worktreeWorkingDirectory.ts";
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
@@ -4787,21 +4784,7 @@ const layerWsRpc = (
             ),
           [WS_METHODS.workspaceListFolders]: (input) => workspaceFolders.list(input),
           [WS_METHODS.workspaceScanFolders]: (input) => workspaceFolders.scan(input),
-          [WS_METHODS.workspaceTaskFolder]: Effect.fnUntraced(function* (input) {
-            const taskFolder = yield* taskFolders.find(input.worktreePath);
-            const project =
-              input.projectId === undefined
-                ? Option.none()
-                : yield* projectService
-                    .getById(input.projectId)
-                    .pipe(Effect.orElseSucceed(() => Option.none()));
-            if (Option.isNone(project)) return { taskFolder };
-            const { path: workingDirectory } = yield* worktreeWorkingDirectory({
-              projectRoot: project.value.workspaceRoot,
-              worktreePath: input.worktreePath,
-            });
-            return { taskFolder, ...(workingDirectory === undefined ? {} : { workingDirectory }) };
-          }),
+          [WS_METHODS.workspaceTaskFolder]: (input) => taskFolders.forWorktree(input),
           [WS_METHODS.workspaceAddTaskFolderRepository]: (input) =>
             taskFolders.addRepository(input),
           [WS_METHODS.workspaceLayoutCommands]: (input) =>

@@ -81,10 +81,7 @@ import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
-import {
-  threadWorktreeDirectory,
-  worktreeWorkingDirectory,
-} from "../workspace/worktreeWorkingDirectory.ts";
+import { worktreeWorkingDirectory } from "../workspace/worktreeWorkingDirectory.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 
@@ -1303,12 +1300,10 @@ const make = Effect.gen(function* () {
               return;
             }
             // A composer may have scanned the worktree before the script linked its skills.
-            const folder = yield* projections.getThread(threadId).pipe(
-              Effect.flatMap(threadWorktreeDirectory),
-              Effect.provide(files),
-              Effect.orElseSucceed(() => null),
+            yield* projections.getThread(threadId).pipe(
+              Effect.orElseSucceed(() => ({ worktreePath: setup.cwd })),
+              Effect.flatMap(providerRegistry.rescanWorkspace),
             );
-            yield* providerRegistry.rescanWorkspace(folder ?? setup.cwd);
             yield* setupTracker.stageStatus(
               threadId,
               "setup-script",

@@ -69,7 +69,6 @@ import {
   ThreadWorktreeRestore,
 } from "../workspace/restoreMissingWorktree.ts";
 import type * as TaskFolders from "../workspace/TaskFolders.ts";
-import { threadWorktreeDirectory } from "../workspace/worktreeWorkingDirectory.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
 import { withMessageReferences } from "./NotificationMailbox.ts";
@@ -1478,13 +1477,7 @@ export const layer: Layer.Layer<
         const { project, worktreePath } = recreated;
         const rescanSkills = Option.isNone(providerRegistry)
           ? Effect.void
-          : threadWorktreeDirectory(projection.thread).pipe(
-              Effect.provideService(FileSystem.FileSystem, fileSystem),
-              Effect.provideService(Path.Path, path),
-              Effect.flatMap((folder) =>
-                providerRegistry.value.rescanWorkspace(folder ?? worktreePath),
-              ),
-            );
+          : providerRegistry.value.rescanWorkspace(projection.thread);
         // Opening the setup terminal takes its own workspace lease.
         return {
           worktreeSetup: Effect.gen(function* () {
