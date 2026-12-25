@@ -278,7 +278,10 @@ function PendingSecretRequestForm(props: {
         if (event.target.closest("input, button, a")) return;
         const ownerDocument = event.currentTarget.ownerDocument;
         if (ownerDocument.defaultView?.getSelection()?.isCollapsed === false) return;
-        const empty = inputs.findIndex((input) => !secretRequestValue(values, input.key).trim());
+        const empty = inputs.findIndex((input) => {
+          const value = secretRequestValue(values, input.key);
+          return !(input.secret ? value : value.trim());
+        });
         ownerDocument.getElementById(inputId(Math.max(empty, 0)))?.focus();
       }}
     >
