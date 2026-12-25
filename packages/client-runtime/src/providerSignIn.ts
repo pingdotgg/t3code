@@ -124,15 +124,15 @@ export const providerSignOutNote = (
     : null;
 
 /**
- * Why **Sign out** is disabled for an account the provider borrows from another program. T3 Code
- * ignores inherited GitHub tokens and an instance's own token can't sign in here, so a login that
- * isn't Copilot's to remove is the GitHub CLI's.
+ * Why an account the provider borrows from another program can't be signed out. T3 Code ignores
+ * inherited GitHub tokens and an instance's own token can't sign in here, so a login that isn't
+ * Copilot's to remove is the GitHub CLI's.
  */
 export const providerSignOutBlocked = ({
   driver,
   auth,
   setup,
-}: Pick<ServerProvider, "driver" | "auth" | "setup">): Msg | string | null =>
+}: Pick<ServerProvider, "driver" | "auth" | "setup">): string | null =>
   driver === "githubCopilot" &&
   auth.status === "authenticated" &&
   auth.canLogout === false &&

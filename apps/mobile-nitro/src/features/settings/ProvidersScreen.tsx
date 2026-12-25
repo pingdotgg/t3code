@@ -406,6 +406,10 @@ export function ProviderAccount(props: {
     );
   };
   const signOut = async () => {
+    if (signOutBlocked !== null) {
+      await showAlert(m(msg("Can't sign out")), m(signOutBlocked));
+      return;
+    }
     const warning = m(
       msg`Running threads sharing this sign-in on ${{ environment: props.environmentLabel }} will stop. Thread history is kept.`,
     );
@@ -475,7 +479,7 @@ export function ProviderAccount(props: {
               disabled,
             },
           ]),
-    ...(canSignOut
+    ...(canSignOut || signOutBlocked !== null
       ? [
           {
             id: "signOut",
@@ -485,18 +489,7 @@ export function ProviderAccount(props: {
             disabled: signOutOfAgent ? pending : disabled,
           },
         ]
-      : signOutBlocked !== null
-        ? [
-            {
-              id: "signOut",
-              title: m(msg("Sign out")),
-              subtitle: m(signOutBlocked),
-              systemImage: "rectangle.portrait.and.arrow.right",
-              destructive: true,
-              disabled: true,
-            },
-          ]
-        : []),
+      : []),
   ];
   const selectItem = (id: string) => {
     if (id === "signOut") void signOut();

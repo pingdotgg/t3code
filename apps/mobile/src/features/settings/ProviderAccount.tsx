@@ -240,6 +240,10 @@ export function ProviderAccount({
     void run(() => start(methodId ? { environmentId, input: { instanceId, methodId } } : target));
   }
   function signOut() {
+    if (signOutBlocked !== null) {
+      Dialog.alert(gt`Can't sign out`, m(signOutBlocked));
+      return;
+    }
     const warning = gt`Running threads sharing this sign-in on ${{ environment: environment.label }} will stop. Thread history is kept.`;
     const note = providerSignOutNote(provider, environment.label);
     Dialog.alert(gt`Sign out?`, note === null ? warning : `${warning}\n\n${m(note)}`, [
@@ -326,7 +330,7 @@ export function ProviderAccount({
           },
         ]
       : []),
-    ...(canSignOut
+    ...(canSignOut || signOutBlocked !== null
       ? [
           {
             id: "signOut",
@@ -338,17 +342,7 @@ export function ProviderAccount({
             },
           },
         ]
-      : signOutBlocked !== null
-        ? [
-            {
-              id: "signOut",
-              title: gt`Sign out`,
-              subtitle: m(signOutBlocked),
-              image: "rectangle.portrait.and.arrow.right",
-              attributes: { destructive: true, disabled: true },
-            },
-          ]
-        : []),
+      : []),
   ];
   const trailing = pending ? (
     <View className="h-11 w-11 items-center justify-center">

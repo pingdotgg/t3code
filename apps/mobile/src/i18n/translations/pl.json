@@ -8648,6 +8648,7 @@
   "570051066e0e090a": "Po zalogowaniu wklej adres strony, na której zatrzyma się przeglądarka.",
   "3ea776197b081531": "Usunąć to niedokończone połączenie?",
   "d927cd95811435ae": ["Połączenie ", ["connection"], " zostanie usunięte z ", ["environment"], ". Możesz ponownie zalogować się na to konto."],
+  "3914739e91f90ad4": "Nie można się wylogować",
   "0dfcfe86b9900891": ["Anuluj instalację ", ["provider"]],
   "e3e4e4e98806b070": "Wprowadź wartość.",
   "7785b9c923092c58": "Runtime",

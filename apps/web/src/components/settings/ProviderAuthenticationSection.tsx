@@ -379,7 +379,7 @@ export function ProviderAuthenticationSection({
                     ? () => void signOut()
                     : null
                 }
-                signOutBlocked={signOutBlocked === null ? null : m(signOutBlocked)}
+                signOutBlocked={signOutBlocked && m(signOutBlocked)}
               />
             ) : provider.setup?.canAuthenticate !== false ? (
               <>
