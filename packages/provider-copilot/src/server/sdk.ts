@@ -608,6 +608,10 @@ const underCompanyPolicy = <Options extends CopilotSessionOptions>(options: Opti
   github: { ...options.github, fetchManagedSettings: true },
 });
 
+function parseCopilotVersion(output: string): string | null {
+  return output.match(/\bv?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/)?.[1] ?? null;
+}
+
 /** The version the SDK gets from `executable`; a plain `--version` can name a newer download. */
 const installedVersion = (executable: string, input: CopilotClientInput) =>
   spawnAndCollect(
@@ -617,7 +621,7 @@ const installedVersion = (executable: string, input: CopilotClientInput) =>
       env: runtimeEnvironment(input.environment),
     }),
   ).pipe(
-    Effect.map((result) => parseCliVersionResult(result) ?? undefined),
+    Effect.map((result) => parseCliVersionResult(result, parseCopilotVersion) ?? undefined),
     Effect.timeout("5 seconds"),
     Effect.orElseSucceed(() => undefined),
   );
