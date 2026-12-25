@@ -332,11 +332,21 @@ it.live(
         const resolve = Effect.flatMap(ThreadLaunch.ThreadLaunchService, (launches) =>
           launches.resolveClientWorkspaceStrategy(request),
         );
-        for (const workspaceRoot of [plain, unborn]) {
-          assert.deepEqual(
-            yield* resolve.pipe(Effect.provide(makeLaunchFixture({ workspaceRoot }).layer)),
-            { type: "root" },
-          );
+        assert.deepEqual(
+          yield* resolve.pipe(Effect.provide(makeLaunchFixture({ workspaceRoot: plain }).layer)),
+          { type: "root" },
+        );
+        // Web sends no base, the mobile clients send `HEAD`, and a stale draft can name a branch.
+        for (const base of [{}, { baseRef: "HEAD" }, { baseRef: "main" }]) {
+          const unbornStrategy = yield* Effect.flatMap(
+            ThreadLaunch.ThreadLaunchService,
+            (launches) =>
+              launches.resolveCheckedClientWorkspaceStrategy({
+                projectId,
+                workspaceStrategy: { type: "worktree", ...base },
+              }),
+          ).pipe(Effect.provide(makeLaunchFixture({ workspaceRoot: unborn }).layer));
+          assert.deepEqual(unbornStrategy, { type: "root" });
         }
         // An agent asked for isolation, so its launch is refused instead of sharing the folder.
         const refused = yield* Effect.flatMap(ThreadLaunch.ThreadLaunchService, (launches) =>

@@ -406,6 +406,7 @@ const layerStartupDependencies = (options: {
         isNonGitProject: () => Effect.succeed(false),
         childWorktreeRepositories: () => Effect.undefined,
         resolveClientWorkspaceStrategy: () => Effect.succeed({ type: "root" }),
+        resolveCheckedClientWorkspaceStrategy: () => Effect.succeed({ type: "root" }),
         retryPreparation: () =>
           Effect.fail(
             new ThreadManagement.ThreadManagementProviderInstanceDisabledError({

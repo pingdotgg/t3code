@@ -289,6 +289,20 @@ export class ThreadLaunchRepositoryUnusableError extends Schema.TaggedError<Thre
   }
 }
 
+type ClientWorkspaceStrategyInput = Pick<
+  OrchestrationV2ThreadLaunchInput,
+  "projectId" | "workspaceStrategy"
+> &
+  Partial<Pick<OrchestrationV2ThreadLaunchInput, "commandId" | "reuseExistingThread" | "threadId">>;
+
+type WorktreeBaseCheckError =
+  | ThreadLaunchBaseRefError
+  | ThreadLaunchBranchExistsError
+  | ThreadLaunchBranchConflictError
+  | ThreadLaunchNotRepositoryError
+  | ThreadLaunchRepositoryUnusableError
+  | TaskFolderError;
+
 export class ThreadLaunchService extends Context.Service<
   ThreadLaunchService,
   {
@@ -304,15 +318,7 @@ export class ThreadLaunchService extends Context.Service<
         /** Skips the check when this launch was already accepted, so its retry replays. */
         readonly commandId?: CommandId;
       },
-    ) => Effect.Effect<
-      void,
-      | ThreadLaunchBaseRefError
-      | ThreadLaunchBranchExistsError
-      | ThreadLaunchBranchConflictError
-      | ThreadLaunchNotRepositoryError
-      | ThreadLaunchRepositoryUnusableError
-      | TaskFolderError
-    >;
+    ) => Effect.Effect<void, WorktreeBaseCheckError>;
     /** True only when the project's folder is known not to be a Git repository. */
     readonly isNonGitProject: (projectId: ProjectId) => Effect.Effect<boolean>;
     /**
@@ -327,14 +333,22 @@ export class ThreadLaunchService extends Context.Service<
     /**
      * A person's worktree request runs in the folder when the project is a plain folder with no
      * repository to check out, or a repository with no commits; agents get an error from
-     * `checkWorktreeBase` instead.
+     * `checkWorktreeBase` instead. `checkForCommits` looks for them when the base is named too,
+     * which costs a Git process.
      */
     readonly resolveClientWorkspaceStrategy: (
-      input: Pick<OrchestrationV2ThreadLaunchInput, "projectId" | "workspaceStrategy"> &
-        Partial<
-          Pick<OrchestrationV2ThreadLaunchInput, "commandId" | "reuseExistingThread" | "threadId">
-        >,
+      input: ClientWorkspaceStrategyInput & { readonly checkForCommits?: boolean },
     ) => Effect.Effect<ThreadLaunchWorkspaceStrategy, ThreadLaunchBaseRefRequiredError>;
+    /**
+     * `resolveClientWorkspaceStrategy` and `checkWorktreeBase` in one. It looks for commits only
+     * once a named base does not resolve, so other sends do not wait for that.
+     */
+    readonly resolveCheckedClientWorkspaceStrategy: (
+      input: ClientWorkspaceStrategyInput,
+    ) => Effect.Effect<
+      ThreadLaunchWorkspaceStrategy,
+      ThreadLaunchBaseRefRequiredError | WorktreeBaseCheckError
+    >;
     readonly retryPreparation: (
       input: ThreadLaunchPreparationInput,
     ) => Effect.Effect<
@@ -562,6 +576,8 @@ const make = Effect.gen(function* () {
         ? new ThreadLaunchRepositoryUnusableError({ ...attributes, cause: unusable.value })
         : new ThreadLaunchNotRepositoryError(attributes);
     }
+    // The project folder gets a worktree too, and needs a commit of its own for it.
+    let projectHasCommit = true;
     const resolvesIn = Effect.fnUntraced(function* (repository: string) {
       if (strategy.startFromOrigin === true) {
         const remote = yield* git.resolveWorktreeBaseRemote({ cwd: repository, refName: baseRef });
@@ -575,17 +591,15 @@ const make = Effect.gen(function* () {
       }
       // git worktree add accepts remote-tracking branches; let Git decide when any matching ref exists.
       if (yield* git.hasRefNamed({ cwd: repository, refName: baseRef })) return true;
+      if (yield* git.hasCommit({ cwd: repository, refName: "HEAD" })) return false;
       // Without a HEAD commit, a launch can still start from another branch or a layout command.
-      return (
-        !(yield* git.hasCommit({ cwd: repository, refName: "HEAD" })) &&
-        (taskPlan?.laysOutFolder === true || (yield* git.hasAnyCommit(repository)))
-      );
+      if (taskPlan?.laysOutFolder === true) return true;
+      const hasAnyCommit = yield* git.hasAnyCommit(repository);
+      if (repository === cwd) projectHasCommit = hasAnyCommit;
+      return hasAnyCommit;
     });
     let baseResolves =
       hasBaseCommit || (yield* resolvesIn(cwd).pipe(Effect.orElseSucceed(() => true)));
-    // The project folder gets a worktree too, and needs a commit of its own for it.
-    const projectHasCommit =
-      baseResolves || (yield* git.hasAnyCommit(cwd).pipe(Effect.orElseSucceed(() => true)));
     // A selected repository with the base starts there; the project folder falls back to its default branch.
     for (const repository of projectHasCommit ? (taskPlan?.repositories ?? []) : []) {
       if (baseResolves) break;
@@ -2119,7 +2133,9 @@ const make = Effect.gen(function* () {
         return { ...worktree, baseRef: requestedBaseRef };
       const baseRef = (yield* isNonGitProject(input.projectId))
         ? null
-        : yield* resolveClientBase(input.projectId, strategy);
+        : requestedBaseRef === undefined || input.checkForCommits === true
+          ? yield* resolveClientBase(input.projectId, strategy)
+          : requestedBaseRef;
       if (baseRef === null) {
         if (!hasSelectedRepositories) {
           const taskPlan = yield* taskFolders
@@ -2147,6 +2163,30 @@ const make = Effect.gen(function* () {
         }
       }
       return yield* new ThreadLaunchBaseRefRequiredError();
+    });
+
+  const resolveCheckedClientWorkspaceStrategy: ThreadLaunchService["Service"]["resolveCheckedClientWorkspaceStrategy"] =
+    Effect.fn("ThreadLaunchService.resolveCheckedClientWorkspaceStrategy")(function* (input) {
+      const requested = yield* resolveClientWorkspaceStrategy(input);
+      return yield* checkWorktreeBase({ ...input, workspaceStrategy: requested }).pipe(
+        Effect.as(requested),
+        Effect.catchTags({
+          ThreadLaunchBaseRefError: Effect.fnUntraced(function* (error) {
+            const resolved = yield* resolveClientWorkspaceStrategy({
+              ...input,
+              checkForCommits: true,
+            });
+            if (
+              resolved.type === "worktree" &&
+              requested.type === "worktree" &&
+              resolved.baseRef === requested.baseRef
+            )
+              return yield* error;
+            yield* checkWorktreeBase({ ...input, workspaceStrategy: resolved });
+            return resolved;
+          }),
+        }),
+      );
     });
 
   const childWorktreeRepositories: ThreadLaunchService["Service"]["childWorktreeRepositories"] =
@@ -2182,6 +2222,7 @@ const make = Effect.gen(function* () {
     isNonGitProject,
     childWorktreeRepositories,
     resolveClientWorkspaceStrategy,
+    resolveCheckedClientWorkspaceStrategy,
     retryPreparation,
     prepareRun,
   });

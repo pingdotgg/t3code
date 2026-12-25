@@ -610,7 +610,11 @@ export const layer = Layer.effect(
         // A repository with no commits can get one before the task fires, so saving keeps its worktree.
         if (!firing && !(yield* threadLaunch.isNonGitProject(projectId))) return strategy;
         return yield* threadLaunch
-          .resolveClientWorkspaceStrategy({ projectId, workspaceStrategy: strategy })
+          .resolveClientWorkspaceStrategy({
+            projectId,
+            workspaceStrategy: strategy,
+            checkForCommits: firing,
+          })
           .pipe(Effect.orElseSucceed(() => strategy));
       },
     );
