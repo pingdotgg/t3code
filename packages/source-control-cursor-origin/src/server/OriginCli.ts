@@ -209,18 +209,20 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const tokenRead = { cwd: home, operation: "authToken" };
+  const signedOut = () =>
+    new OriginCliError({
+      ...tokenRead,
+      reason: "unauthenticated",
+      detail: UNAUTHENTICATED_DETAIL,
+    });
   const readSession = Effect.fn("OriginCli.readSession")(function* () {
-    const read = { cwd: home, operation: "authToken" };
-    const result = yield* run(read, { args: ["auth", "token"] });
+    const result = yield* run(tokenRead, { args: ["auth", "token"] });
     if (result.exitCode === 0) {
       const token = result.stdout.trim();
       if (token.length > 0)
         return { kind: "bearer", token: Redacted.make(token) } satisfies OriginSession;
-      return yield* new OriginCliError({
-        ...read,
-        reason: "unauthenticated",
-        detail: UNAUTHENTICATED_DETAIL,
-      });
+      return yield* signedOut();
     }
     // The refusal for a key-bound login also suggests `origin auth login`, so its text reads as
     // signed out. A CLI too old to know this field has no such logins.
@@ -230,7 +232,7 @@ const make = Effect.gen(function* () {
     );
     if (parseOriginAuthStatus(status.stdout)?.sessionBinding === "dpop")
       return { kind: "cli" } satisfies OriginSession;
-    return yield* OriginCliError.fromExit(read, result);
+    return yield* OriginCliError.fromExit(tokenRead, result);
   });
 
   // One read serves every request that arrives while it runs.
@@ -247,10 +249,10 @@ const make = Effect.gen(function* () {
       undefined,
       (kept) => Result.isSuccess(kept) && kept.success === refused,
     );
-  const rememberRefusal = (refused: OriginSession, error: OriginCliError) =>
+  const rememberRefusal = (refused: OriginSession) =>
     forgetRefused(refused).pipe(
       Effect.flatMap((forgotten) =>
-        forgotten ? Cache.set(sessions, undefined, Result.fail(error)) : Effect.void,
+        forgotten ? Cache.set(sessions, undefined, Result.fail(signedOut())) : Effect.void,
       ),
     );
 
@@ -295,15 +297,11 @@ const make = Effect.gen(function* () {
 
   const api: OriginCli["Service"]["api"] = Effect.fn("OriginCli.api")(function* (input, schema) {
     const request: OriginRequest = { ...input, method: input.method ?? "GET" };
-    const attempt = <A>(
-      onRefusal: (refused: OriginSession, error: OriginCliError) => Effect.Effect<A>,
-    ) =>
+    const attempt = <A>(onRefusal: (refused: OriginSession) => Effect.Effect<A>) =>
       currentSession.pipe(
         Effect.flatMap((current) =>
           send(request, current).pipe(
-            Effect.tapError((error) =>
-              isRefusal(error) ? onRefusal(current, error) : Effect.void,
-            ),
+            Effect.tapError((error) => (isRefusal(error) ? onRefusal(current) : Effect.void)),
           ),
         ),
       );
