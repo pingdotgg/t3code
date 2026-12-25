@@ -5458,6 +5458,7 @@
   "6b73fbb752c59656": [["provider"], " nie jest zalogowany na ", ["computer"]],
   "4a14ba73f6dafbae": "Zainstaluj i zaloguj się. Zajmuje to około minuty.",
   "dee784c753004b05": "Zaloguj się, aby używać go tutaj.",
+  "5dd2d5fdf0a8b7c2": ["Zaloguj się, aby używać go na ", ["environment"], "."],
   "c363944848453019": ["Zamknij konfigurację ", ["provider"]],
   "dce129cd3f56619c": [["provider"], ": brak uwierzytelnienia"],
   "cb0e108b39b89905": [["provider"], " ", ["version"], " ma znane problemy"],

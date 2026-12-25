@@ -4707,6 +4707,7 @@
   "6b73fbb752c59656": [["provider"], " är inte inloggad på ", ["computer"]],
   "4a14ba73f6dafbae": "Installera och logga in. Det tar ungefär en minut.",
   "dee784c753004b05": "Logga in för att använda den här.",
+  "5dd2d5fdf0a8b7c2": ["Logga in för att använda den på ", ["environment"], "."],
   "c363944848453019": ["Stäng konfigurering av ", ["provider"]],
   "dce129cd3f56619c": [["provider"], " är inte autentiserad"],
   "cb0e108b39b89905": [["provider"], " ", ["version"], " är känd för att vara trasig"],

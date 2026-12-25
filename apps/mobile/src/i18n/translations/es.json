@@ -7939,6 +7939,7 @@
   "660d877024608ca5": "T3 Code no puede saber si has iniciado sesión.",
   "d8845dd7a67b22d2": "No conectado.",
   "dee784c753004b05": "Inicia sesión para usarlo aquí.",
+  "5dd2d5fdf0a8b7c2": ["Inicia sesión para usarlo en ", ["environment"], "."],
   "41379495b4ddb3c5": ["Esto también cierra la sesión de Copilot en la terminal y de todos los demás proveedores de GitHub Copilot que usan este inicio de sesión en ", ["environment"], "."],
   "e5b98b9e13862f12": [["provider"], " no encontró un llavero del sistema en ", ["environment"], ". Puede guardar tu inicio de sesión allí en un archivo sin cifrar. Cualquiera que pueda leer tus archivos podría usarlo."],
   "d0e96f3fe761fab8": "Endpoint de API personalizado",

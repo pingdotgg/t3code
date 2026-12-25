@@ -55,6 +55,7 @@ import {
   CopySignInLinkButton,
   ProviderAccountMenu,
   SignInStatus,
+  useSignInPlace,
 } from "./ProviderAuthenticationSection";
 import { DownloadProgress } from "./ProviderSetupSection";
 import { SettingsRow } from "./settingsLayout";
@@ -569,6 +570,7 @@ function ManagedCodexSetup({
   const handedOffProfile =
     handoffQuery.data?.phase === "finished" ? handoffQuery.data.profile : null;
   const email = provider?.auth.email?.trim();
+  const signInPlace = useSignInPlace(environmentId);
   const accountDescription = authActive ? (
     <SignInStatus busy={!transferFailed}>
       {finishingSignIn || handedOffProfile !== null
@@ -603,6 +605,8 @@ function ManagedCodexSetup({
         Previously signed in as <AccountEmail email={reconnectEmail} />
       </T>
     </span>
+  ) : signInPlace !== null ? (
+    gt`Sign in to use it on ${{ environment: signInPlace }}.`
   ) : (
     gt`Use your ChatGPT subscription.`
   );
@@ -779,7 +783,8 @@ function ManagedCodexSetup({
                 {refreshing ? <Spinner aria-hidden /> : null}
                 <T>Retry</T>
               </Button>
-            ) : authActive ? (
+            ) : null}
+            {authActive ? (
               <>
                 {signInPageUrl ? (
                   <>
@@ -845,7 +850,7 @@ function ManagedCodexSetup({
                   <T>Cancel</T>
                 </Button>
               ) : null
-            ) : authenticated ? (
+            ) : queryFailed ? null : authenticated ? (
               <>
                 {offersUpdate ? (
                   <Button

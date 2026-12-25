@@ -4455,6 +4455,7 @@
   "6b73fbb752c59656": [["provider"], " is not signed in on ", ["computer"]],
   "4a14ba73f6dafbae": "Install it and sign in. It takes about a minute.",
   "dee784c753004b05": "Sign in to use it here.",
+  "5dd2d5fdf0a8b7c2": ["Sign in to use it on ", ["environment"], "."],
   "c363944848453019": ["Dismiss ", ["provider"], " setup"],
   "dce129cd3f56619c": [["provider"], " is unauthenticated"],
   "cb0e108b39b89905": [["provider"], " ", ["version"], " is known to be broken"],

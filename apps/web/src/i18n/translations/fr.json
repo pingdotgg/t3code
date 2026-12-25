@@ -4980,6 +4980,7 @@
   "6b73fbb752c59656": [["provider"], " n'est pas connecté sur ", ["computer"]],
   "4a14ba73f6dafbae": "Installez-le et connectez-vous. Cela prend environ une minute.",
   "dee784c753004b05": "Connectez-vous pour l'utiliser ici.",
+  "5dd2d5fdf0a8b7c2": ["Connectez-vous pour l'utiliser sur ", ["environment"], "."],
   "c363944848453019": ["Ignorer la configuration de ", ["provider"]],
   "dce129cd3f56619c": [["provider"], " n’est pas authentifié"],
   "cb0e108b39b89905": [["provider"], " ", ["version"], " est connu pour être défectueux"],

@@ -7447,6 +7447,7 @@
   "660d877024608ca5": "T3 Code can't tell whether you're signed in.",
   "d8845dd7a67b22d2": "Not connected.",
   "dee784c753004b05": "Sign in to use it here.",
+  "5dd2d5fdf0a8b7c2": ["Sign in to use it on ", ["environment"], "."],
   "41379495b4ddb3c5": ["This also signs out Copilot in the terminal and every other GitHub Copilot provider that uses this login on ", ["environment"], "."],
   "e5b98b9e13862f12": [["provider"], " found no system keychain on ", ["environment"], ". It can save your sign-in in a file there without encryption. Anyone who can read your files could use it."],
   "d0e96f3fe761fab8": "Custom API endpoint",

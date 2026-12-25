@@ -36,6 +36,7 @@ import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useFinishedToast } from "../../hooks/useFinishedToast";
 import { isWebUrl } from "@t3tools/shared/url";
 import { ensureLocalApi } from "../../localApi";
+import { useEnvironments } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { textDirection } from "../../textDirection";
 import { serverEnvironment } from "../../state/server";
@@ -69,6 +70,13 @@ export interface SignInKeyChoice {
   /** Such as "Sign in, or use an API key." */
   readonly choice: string;
   readonly onUse: () => void;
+}
+
+/** Named before a sign-in so it isn't done on the wrong environment. Null with only one. */
+export function useSignInPlace(environmentId: EnvironmentId): string | null {
+  const { environments } = useEnvironments();
+  if (environments.length < 2) return null;
+  return environments.find((entry) => entry.environmentId === environmentId)?.label ?? null;
 }
 
 /** The account row of a provider's page. Null where `providerAccountHasContent` says so. */
@@ -114,6 +122,7 @@ export function ProviderAuthenticationSection({
   const needsExternalSetup = signsInOutsideApp(provider, auth);
   const usesCredentials = providerUsesCredentials(provider);
   const { name } = providerNames(provider);
+  const signInPlace = useSignInPlace(environmentId);
   useFinishedToast(
     { running: active, succeeded: auth?.phase === "succeeded" },
     gt`Signed in to ${{ provider: name }}`,
@@ -149,12 +158,19 @@ export function ProviderAuthenticationSection({
               : interaction?.type === "credentials"
                 ? gt`Enter your credentials below.`
                 : gt`Choose how to save your sign-in below.`))
-    : canStart && keyText && provider.auth.status === "unauthenticated"
+    : canStart &&
+        keyText &&
+        provider.auth.status === "unauthenticated" &&
+        (signInPlace === null || needsExternalSetup)
       ? keyText.choice
       : providerAccountStatus(
           provider,
           auth,
-          { discovering: isDiscovering, checking: justInstalled && !provider.installed },
+          {
+            discovering: isDiscovering,
+            checking: justInstalled && !provider.installed,
+            environment: signInPlace,
+          },
           m,
         );
   const problem = error ?? query.error ?? (auth?.phase === "failed" ? auth.message : null);

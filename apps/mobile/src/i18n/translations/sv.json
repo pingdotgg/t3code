@@ -7699,6 +7699,7 @@
   "660d877024608ca5": "T3 Code kan inte avgöra om du är inloggad.",
   "d8845dd7a67b22d2": "Inte ansluten.",
   "dee784c753004b05": "Logga in för att använda den här.",
+  "5dd2d5fdf0a8b7c2": ["Logga in för att använda den på ", ["environment"], "."],
   "41379495b4ddb3c5": ["Detta loggar även ut Copilot i terminalen och alla andra GitHub Copilot-leverantörer som använder den här inloggningen på ", ["environment"], "."],
   "e5b98b9e13862f12": [["provider"], " hittade ingen systemnyckelring på ", ["environment"], ". Din inloggning kan i stället sparas i en fil där, utan kryptering. Alla som kan läsa dina filer skulle kunna använda den."],
   "d0e96f3fe761fab8": "Anpassad API-slutpunkt",

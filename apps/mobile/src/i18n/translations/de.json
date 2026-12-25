@@ -8099,6 +8099,7 @@
   "660d877024608ca5": "T3 Code kann nicht feststellen, ob du angemeldet bist.",
   "d8845dd7a67b22d2": "Nicht verbunden.",
   "dee784c753004b05": "Melde dich an, um es hier zu nutzen.",
+  "5dd2d5fdf0a8b7c2": ["Melde dich an, um es auf ", ["environment"], " zu nutzen."],
   "41379495b4ddb3c5": ["Dadurch werden auch Copilot im Terminal und alle anderen GitHub-Copilot-Provider abgemeldet, die diese Anmeldung auf ", ["environment"], " verwenden."],
   "e5b98b9e13862f12": [["provider"], " hat auf ", ["environment"], " keinen Systemschlüsselbund gefunden. Deine Anmeldung kann dort unverschlüsselt in einer Datei gespeichert werden. Jeder, der deine Dateien lesen kann, könnte sie verwenden."],
   "d0e96f3fe761fab8": "Eigener API-Endpunkt",

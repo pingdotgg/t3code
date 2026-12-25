@@ -7903,6 +7903,7 @@
   "660d877024608ca5": "O T3 Code não consegue saber se você está conectado.",
   "d8845dd7a67b22d2": "Não conectado.",
   "dee784c753004b05": "Entre para usá-lo aqui.",
+  "5dd2d5fdf0a8b7c2": ["Entre para usá-lo em ", ["environment"], "."],
   "41379495b4ddb3c5": ["Isso também desconecta o Copilot no terminal e todos os outros provedores do GitHub Copilot que usam este login em ", ["environment"], "."],
   "e5b98b9e13862f12": [["provider"], " não encontrou um chaveiro do sistema em ", ["environment"], ". Ele pode salvar seu login lá em um arquivo sem criptografia. Qualquer pessoa que possa ler seus arquivos poderia usá-lo."],
   "d0e96f3fe761fab8": "Endpoint de API personalizado",

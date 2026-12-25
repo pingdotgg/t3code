@@ -4913,6 +4913,7 @@
   "6b73fbb752c59656": [["provider"], " não está conectado em ", ["computer"]],
   "4a14ba73f6dafbae": "Instale e entre. Leva cerca de um minuto.",
   "dee784c753004b05": "Entre para usá-lo aqui.",
+  "5dd2d5fdf0a8b7c2": ["Entre para usá-lo em ", ["environment"], "."],
   "c363944848453019": ["Dispensar configuração de ", ["provider"]],
   "dce129cd3f56619c": [["provider"], " não está autenticado"],
   "cb0e108b39b89905": [["provider"], " ", ["version"], " tem problemas conhecidos"],

@@ -77,11 +77,14 @@ export function providerAccountStatus(
   {
     discovering,
     checking = false,
+    environment = null,
   }: {
     /** `isDiscoveringSignInMethods`, unless asking for them failed. */
     readonly discovering: boolean;
     /** Something else is known to be under way, such as a check after an install. */
     readonly checking?: boolean;
+    /** Names where the sign-in goes. Left out where the page can only mean one environment. */
+    readonly environment?: string | null;
   },
   resolve: M = mSource,
 ): string {
@@ -103,9 +106,12 @@ export function providerAccountStatus(
   if (provider.auth.status === "unknown") {
     return resolve(msg("T3 Code can't tell whether you're signed in."));
   }
-  return providerUsesCredentials(provider)
-    ? resolve(msg("Not connected."))
-    : resolve(msg("Sign in to use it here."));
+  if (providerUsesCredentials(provider)) return resolve(msg("Not connected."));
+  return resolve(
+    environment === null
+      ? msg("Sign in to use it here.")
+      : msg`Sign in to use it on ${{ environment }}.`,
+  );
 }
 
 /** What signing out reaches beyond T3 Code, for a login the provider shares with its own CLI. */

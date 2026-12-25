@@ -5119,6 +5119,7 @@
   "6b73fbb752c59656": [["provider"], " ist auf ", ["computer"], " nicht angemeldet"],
   "4a14ba73f6dafbae": "Installieren und anmelden. Das dauert etwa eine Minute.",
   "dee784c753004b05": "Melde dich an, um es hier zu nutzen.",
+  "5dd2d5fdf0a8b7c2": ["Melde dich an, um es auf ", ["environment"], " zu nutzen."],
   "c363944848453019": ["Einrichtung von ", ["provider"], " schließen"],
   "dce129cd3f56619c": [["provider"], " ist nicht authentifiziert"],
   "cb0e108b39b89905": [["provider"], " ", ["version"], " ist bekanntermaßen defekt"],
