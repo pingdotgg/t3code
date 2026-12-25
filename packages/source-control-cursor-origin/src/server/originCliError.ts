@@ -1,10 +1,10 @@
-import * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type { VcsError } from "@t3tools/contracts/vcs";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
+import { isMissingExecutable } from "@t3tools/source-control-core/server/discovery";
 import { retryAtFromHeader } from "@t3tools/source-control-core/server/SourceControlRateLimit";
-import type { OriginRequest } from "./originApi.ts";
+import type { OriginOperation, OriginResponse } from "./originApi.ts";
 
 /** The message an Origin error body carries, Connect-style or REST-style. */
 function errorBodyMessage(body: string): string | null {
@@ -27,10 +27,6 @@ export const CUT_OFF_DETAIL =
 export const TOO_LARGE_DETAIL = "Cursor Origin sent a response too large to read.";
 export const UNAUTHENTICATED_DETAIL =
   "Cursor Origin CLI is not signed in. Run `origin auth login` and retry.";
-
-/** What was being done. `method` is set when that was a request. */
-type OriginOperation = Pick<OriginRequest, "operation" | "cwd"> &
-  Partial<Pick<OriginRequest, "method">>;
 
 /** Why `origin` exited with an error. The order matters: most messages suggest a new login. */
 function explainExit(stdout: string, stderr: string): Pick<OriginCliError, "reason" | "detail"> {
@@ -105,8 +101,7 @@ export class OriginCliError extends Schema.TaggedError<OriginCliError>()("Origin
             : "Cursor Origin CLI stopped before it answered.",
         cause,
       );
-    const missing =
-      cause.cause instanceof PlatformError.PlatformError && cause.cause.reason._tag === "NotFound";
+    const missing = isMissingExecutable(cause);
     return new OriginCliError({
       operation: input.operation,
       cwd: input.cwd,
@@ -120,51 +115,49 @@ export class OriginCliError extends Schema.TaggedError<OriginCliError>()("Origin
 
   /** A failed `origin` command, read from its exit and output. */
   static fromExit(
-    input: OriginOperation & { readonly stdout: string; readonly stderr: string },
+    input: OriginOperation,
+    output: { readonly stdout: string; readonly stderr: string },
   ): OriginCliError {
     return new OriginCliError({
       operation: input.operation,
       cwd: input.cwd,
-      ...explainExit(input.stdout, input.stderr),
+      ...explainExit(output.stdout, output.stderr),
     });
   }
 
   /** A non-2xx API response. */
-  static fromResponse(input: {
-    readonly operation: string;
-    readonly cwd: string;
-    readonly status: number;
-    readonly body: string;
-    readonly headers: Readonly<Record<string, string | undefined>>;
-    readonly now: number;
-  }): OriginCliError {
+  static fromResponse(
+    input: OriginOperation,
+    response: OriginResponse,
+    now: number,
+  ): OriginCliError {
     const reason: OriginCliError["reason"] =
-      input.status === 401
+      response.status === 401
         ? "unauthenticated"
-        : input.status === 429
+        : response.status === 429
           ? "rate-limited"
-          : input.status === 404
+          : response.status === 404
             ? "not-found"
             : "failed";
-    const reset = Number(input.headers["x-ratelimit-reset"]) * 1_000;
+    const reset = Number(response.headers["x-ratelimit-reset"]) * 1_000;
     const retryAt =
       reason !== "rate-limited"
         ? undefined
-        : (retryAtFromHeader(input.headers["retry-after"], input.now) ??
-          (Number.isFinite(reset) && reset > input.now ? reset : undefined));
+        : (retryAtFromHeader(response.headers["retry-after"], now) ??
+          (Number.isFinite(reset) && reset > now ? reset : undefined));
     return new OriginCliError({
       operation: input.operation,
       cwd: input.cwd,
       reason,
-      httpStatus: input.status,
+      httpStatus: response.status,
       ...(retryAt === undefined ? {} : { retryAt }),
       detail:
         reason === "unauthenticated"
           ? UNAUTHENTICATED_DETAIL
           : reason === "rate-limited"
             ? "Cursor Origin API rate limit exceeded."
-            : (errorBodyMessage(input.body) ??
-              `Cursor Origin request failed (HTTP ${input.status}).`),
+            : (errorBodyMessage(response.body) ??
+              `Cursor Origin request failed (HTTP ${response.status}).`),
     });
   }
 

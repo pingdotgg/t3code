@@ -19,7 +19,12 @@ import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStr
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
 import { CURSOR_ORIGIN_GIT_HOST, repositoryPathFromPage } from "../shared/definition.ts";
-import { isSuccessStatus, type OriginRequest, type OriginResponse } from "./originApi.ts";
+import {
+  isSuccessStatus,
+  type OriginOperation,
+  type OriginRequest,
+  type OriginResponse,
+} from "./originApi.ts";
 import {
   OriginCliError,
   TOO_LARGE_DETAIL,
@@ -162,11 +167,9 @@ const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const scope = yield* Effect.scope;
 
-  /** Runs `origin …args`. `method` is set when that sends a request. */
   const run = (
-    input: Parameters<OriginCli["Service"]["execute"]>[0] &
-      Pick<OriginApiInput, "method"> &
-      Pick<SourceControlHost.SourceControlProcessInput, "stdin" | "onStderrChunk">,
+    input: OriginOperation &
+      Pick<SourceControlHost.SourceControlProcessInput, "args" | "stdin" | "onStderrChunk">,
   ) =>
     host.process
       .run({
@@ -187,7 +190,7 @@ const make = Effect.gen(function* () {
   const execute: OriginCli["Service"]["execute"] = Effect.fn("OriginCli.execute")(
     function* (input) {
       const result = yield* run(input);
-      if (result.exitCode !== 0) return yield* OriginCliError.fromExit({ ...input, ...result });
+      if (result.exitCode !== 0) return yield* OriginCliError.fromExit(input, result);
       return result.stdout;
     },
   );
@@ -214,12 +217,10 @@ const make = Effect.gen(function* () {
     });
     if (parseOriginAuthStatus(status.stdout)?.sessionBinding === "dpop")
       return { kind: "cli" } satisfies OriginSession;
-    return yield* OriginCliError.fromExit({ ...read, ...result });
+    return yield* OriginCliError.fromExit(read, result);
   });
 
-  // The CLI's session, kept a few minutes or until Origin refuses it. One read at a time, so a
-  // burst of requests on a cold server reads it once; a failed read is shared for a few seconds,
-  // so a burst while signed out does not queue CLI processes per request either.
+  // The CLI's session. One read at a time, so a burst of requests on a cold server reads it once.
   const sessionLock = yield* Semaphore.make(1);
   let session: Result.Result<OriginSession, OriginCliError> | null = null;
   let sessionExpiresAt = 0;
@@ -238,19 +239,20 @@ const make = Effect.gen(function* () {
         return yield* Effect.fromResult(read);
       }),
     );
-  const forgetSession = (refused: OriginSession) =>
+  // Only while it is still the kept one: a late 401 from an old request must not discard the fresh
+  // session another request has read since.
+  const replaceRefused = (
+    refused: OriginSession,
+    next: Result.Result<OriginSession, OriginCliError> | null,
+  ) =>
     sessionLock.withPermits(1)(
-      Effect.sync(() => {
-        // A late 401 from an old request must not discard another request's fresh session.
-        if (session !== null && Result.isSuccess(session) && session.success === refused)
-          session = null;
+      Effect.suspend(() => {
+        if (session === null || Result.isFailure(session) || session.success !== refused)
+          return Effect.void;
+        if (next !== null) return keepSession(next);
+        session = null;
+        return Effect.void;
       }),
-    );
-  // A login refused again after a fresh read is kept as a failed one, unless another request has
-  // read a session since.
-  const keepRefusal = (refusal: OriginCliError) =>
-    sessionLock.withPermits(1)(
-      Effect.suspend(() => (session === null ? keepSession(Result.fail(refusal)) : Effect.void)),
     );
 
   const sendWithToken = (input: OriginRequest, token: Redacted.Redacted<string>) => {
@@ -282,42 +284,32 @@ const make = Effect.gen(function* () {
       );
   };
 
-  /**
-   * Sends once with the current session and returns the body of a successful answer, within the
-   * `OriginCli.api` span.
-   */
-  const attempt = Effect.fnUntraced(
-    function* (input: OriginRequest, current: OriginSession) {
-      const { status, headers, body } = yield* current.kind === "bearer"
-        ? sendWithToken(input, current.token)
-        : requestThroughCli((command) => run({ ...input, ...command }), input);
-      if (isSuccessStatus(status)) return body;
-      return yield* OriginCliError.fromResponse({
-        operation: input.operation,
-        cwd: input.cwd,
-        status,
-        headers,
-        body,
-        now: yield* Clock.currentTimeMillis,
-      });
-    },
-    (effect, _input, current) =>
-      effect.pipe(
-        Effect.tapError((error) =>
-          error.reason === "unauthenticated" ? forgetSession(current) : Effect.void,
-        ),
-      ),
-  );
+  /** Sends once and returns the body of a successful answer, within the `OriginCli.api` span. */
+  const send = Effect.fnUntraced(function* (input: OriginRequest, current: OriginSession) {
+    const response = yield* current.kind === "bearer"
+      ? sendWithToken(input, current.token)
+      : requestThroughCli((command) => run({ ...input, ...command }), input);
+    if (isSuccessStatus(response.status)) return response.body;
+    return yield* OriginCliError.fromResponse(input, response, yield* Clock.currentTimeMillis);
+  });
+  const isRefusal = (error: OriginCliError) => error.reason === "unauthenticated";
 
   const api: OriginCli["Service"]["api"] = Effect.fn("OriginCli.api")(function* (input, schema) {
     const request: OriginRequest = { ...input, method: input.method ?? "GET" };
-    const answer = yield* currentSession(input.cwd).pipe(
-      Effect.flatMap((current) => attempt(request, current)),
-      // `origin auth login` may have replaced a refused session; read it again once.
-      Effect.retry({ times: 1, while: (error) => error.reason === "unauthenticated" }),
-      Effect.tapError((error) =>
-        error.reason === "unauthenticated" ? keepRefusal(error) : Effect.void,
-      ),
+    const attempt = (keptAfterRefusal: (error: OriginCliError) => typeof session) =>
+      currentSession(input.cwd).pipe(
+        Effect.flatMap((current) =>
+          send(request, current).pipe(
+            Effect.tapError((error) =>
+              isRefusal(error) ? replaceRefused(current, keptAfterRefusal(error)) : Effect.void,
+            ),
+          ),
+        ),
+      );
+    // `origin auth login` may have replaced a refused session, so it is read again once. Refused
+    // again, the login itself is no good, which the next requests need not find out for themselves.
+    const answer = yield* attempt(() => null).pipe(
+      Effect.catchIf(isRefusal, () => attempt(Result.fail)),
     );
     const body = answer.trim().length === 0 ? "{}" : answer;
     return yield* Schema.decodeEffect(Schema.fromJsonString(schema))(body).pipe(
@@ -341,7 +333,7 @@ const make = Effect.gen(function* () {
         if (status !== null) return Effect.succeed(status);
         return Effect.fail(
           result.exitCode !== 0
-            ? OriginCliError.fromExit({ cwd, operation: "authStatus", ...result })
+            ? OriginCliError.fromExit({ cwd, operation: "authStatus" }, result)
             : new OriginCliError({
                 cwd,
                 operation: "authStatus",

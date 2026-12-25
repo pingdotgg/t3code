@@ -42,9 +42,8 @@ function readAnswer(
   request: OriginRequest,
   output: SourceControlProcessOutput,
 ): Effect.Effect<OriginResponse, OriginCliError> {
-  const { operation, cwd } = request;
   const trace = parseTrace(output.stderr);
-  if (trace === null) return Effect.fail(OriginCliError.fromExit({ operation, cwd, ...output }));
+  if (trace === null) return Effect.fail(OriginCliError.fromExit(request, output));
   const { head, rest } = trace;
   if (head === null)
     return Effect.fail(OriginCliError.unanswered(request, UNREACHABLE_DETAIL, rest.trim()));

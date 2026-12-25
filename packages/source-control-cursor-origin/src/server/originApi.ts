@@ -8,6 +8,10 @@ export interface OriginRequest {
   readonly body?: unknown;
 }
 
+/** What was being done. `method` is set when that was a request. */
+export type OriginOperation = Pick<OriginRequest, "operation" | "cwd"> &
+  Partial<Pick<OriginRequest, "method">>;
+
 export interface OriginResponse {
   readonly status: number;
   readonly headers: Readonly<Record<string, string | undefined>>;
