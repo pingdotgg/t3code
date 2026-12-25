@@ -520,6 +520,11 @@ const migrationEntries = [
   [181, "RefreshEscapeSearchText", () => import("./Migrations/181_RefreshEscapeSearchText.ts")],
   [182, "WorkflowStepMessage", () => import("./Migrations/182_WorkflowStepMessage.ts")],
   [
+    183,
+    "DeletedThreadCleanupClaims",
+    () => import("./Migrations/183_DeletedThreadCleanupClaims.ts"),
+  ],
+  [
     184,
     "LatestAuthoredMessageIndex",
     () => import("./Migrations/184_LatestAuthoredMessageIndex.ts"),
