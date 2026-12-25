@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { planClaudeSkillDispatch, type ClaudeSkillTarget } from "./ClaudeSkillDispatch.ts";
+import {
+  hasClaudeSkillMention,
+  planClaudeSkillDispatch,
+  type ClaudeSkillTarget,
+} from "./ClaudeSkillDispatch.ts";
 
 const skillPath = (name: string) => `/home/me/.claude/skills/${name}/SKILL.md`;
 
@@ -45,6 +49,22 @@ describe("planClaudeSkillDispatch", () => {
     expect(planClaudeSkillDispatch("请用 $review，$implement。", SKILLS)?.commandText).toBe(
       "/implement 。",
     );
+  });
+
+  it("runs installed skills the typed grammar cannot read, only by their exact name", () => {
+    const names = ["révision", "レビュー", "next.js-review", "foo::bar"];
+    const skills = skillMap([...names, "1.5k"]);
+    for (const name of names) {
+      expect(hasClaudeSkillMention(`$${name} the page`)).toBe(true);
+      expect(planClaudeSkillDispatch(`see $${name} the page`, skills)).toEqual({
+        leadingText: `see /${name} the page`,
+        commandText: `/${name} the page`,
+      });
+      expect(planClaudeSkillDispatch(`$${name}s the page`, skills)).toBeUndefined();
+    }
+    expect(planClaudeSkillDispatch("$1.5k for the page", skills)).toBeUndefined();
+    // A mention makes the turn read the skill folders first.
+    expect(hasClaudeSkillMention("posts.$id.tsx, this.$emit(), US$, $5 and $20k")).toBe(false);
   });
 
   it("bounds notes for repeated user-only skills and leaves the native dispatch unannotated", () => {
