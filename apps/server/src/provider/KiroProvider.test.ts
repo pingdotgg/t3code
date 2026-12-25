@@ -179,6 +179,59 @@ describe("KiroProvider", () => {
     }),
   );
 
+  it.effect("passes on the context windows Kiro's model list reports", () =>
+    Effect.gen(function* () {
+      // Kiro CLI 3.14 lists `context_window_tokens`; a malformed one drops only that model's window.
+      const list = JSON.stringify({
+        models: [
+          { model_name: "auto", model_id: "auto", context_window_tokens: 1_000_000 },
+          {
+            model_name: "claude-haiku-4.5",
+            model_id: "claude-haiku-4.5",
+            context_window_tokens: 200_000,
+          },
+          {
+            model_name: "claude-sonnet-4.5",
+            model_id: "claude-sonnet-4.5",
+            context_window_tokens: "?",
+          },
+        ],
+        default_model: "auto",
+      });
+      const cli = kiroCli({
+        "--version": { stdout: "kiro-cli 3.14.0\n", code: 0 },
+        "whoami --format json": { stdout: '{"accountType":"SocialGitHub"}\n', code: 0 },
+        "chat --list-models --format json": { stdout: list, code: 0 },
+      });
+      const reported: Array<unknown> = [];
+      const snapshot = yield* checkKiroProviderStatus(settings, {}, (windows) =>
+        Effect.sync(() => reported.push(windows)),
+      ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, cli.spawner));
+      assert.equal(snapshot.models.length, 3);
+      assert.deepEqual(reported, [
+        {
+          defaultModelId: "auto",
+          byModelId: new Map([
+            ["auto", 1_000_000],
+            ["claude-haiku-4.5", 200_000],
+          ]),
+        },
+      ]);
+
+      // A later failed list clears them, as the snapshot falls back to its built-in models.
+      const failing = kiroCli({
+        "--version": { stdout: "kiro-cli 3.14.0\n", code: 0 },
+        "whoami --format json": { stdout: '{"accountType":"SocialGitHub"}\n', code: 0 },
+        "chat --list-models --format json": { stdout: "", code: 1 },
+      });
+      yield* checkKiroProviderStatus(settings, {}, (windows) =>
+        Effect.sync(() => reported.push(windows)),
+      ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, failing.spawner));
+      assert.lengthOf(reported, 2);
+      assert.isUndefined(reported[1]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("gives every model, custom ones too, the agent picker Kiro's template lists", () =>
     Effect.gen(function* () {
       const { snapshot } = yield* check(

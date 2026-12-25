@@ -82,6 +82,43 @@ it("reports context windows only for explicit known Kiro models", () => {
   assert.isUndefined(kiroModelContextWindow(selection("custom-model")));
 });
 
+it("prefers the context windows Kiro's model list reports", () => {
+  const selection = (model: string): ModelSelection => ({
+    instanceId: ProviderInstanceId.make("kiro"),
+    model,
+  });
+  const listed = {
+    defaultModelId: "auto",
+    byModelId: new Map([
+      ["auto", 1_000_000],
+      ["claude-opus-5.5", 900_000],
+    ]),
+  };
+  assert.equal(kiroModelContextWindow(selection("auto"), listed), 1_000_000);
+  assert.equal(kiroModelContextWindow(selection("default"), listed), 1_000_000);
+  assert.equal(kiroModelContextWindow(selection("claude-opus-5.5"), listed), 900_000);
+  // A model the list gives no window keeps the documented one.
+  assert.equal(kiroModelContextWindow(selection("claude-haiku-4.5"), listed), 200_000);
+
+  // "Kiro default" reads the model Kiro loaded for it.
+  const loadedAuto = {
+    sessionId: SESSION_ID,
+    sessionSetupResult: {
+      _meta: { contextUsage: { usagePercentage: 12.5 } },
+      configOptions: [
+        { type: "select", id: "model", name: "Model", currentValue: "auto", options: [] },
+      ],
+    },
+  } as unknown as AcpSessionRuntime.AcpSessionRuntimeStartResult;
+  assert.deepEqual(
+    kiroContextUsageFromSession({ selection: selection("default"), session: loadedAuto, listed }),
+    { usedTokens: 125_000, maxTokens: 1_000_000 },
+  );
+  assert.isNull(
+    kiroContextUsageFromSession({ selection: selection("default"), session: loadedAuto }),
+  );
+});
+
 it("maps only valid context telemetry for the model that Kiro loaded", () => {
   const selection = (model: string): ModelSelection => ({
     instanceId: ProviderInstanceId.make("kiro"),
