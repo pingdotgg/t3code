@@ -255,10 +255,15 @@ interface Wake {
   readonly children: Set<string>;
   readonly awaited: Set<string>;
   readonly needsUserAction: Set<string>;
+  readonly shellDirectories: Map<string, string>;
   /** Held shell launches whose end report arrived first; the report already cleared their status. */
   readonly ended: Map<
     string,
-    { readonly status: "completed" | "failed" | "interrupted"; readonly exit?: number }
+    {
+      readonly status: "completed" | "failed" | "interrupted";
+      readonly exit?: number;
+      readonly directory: string;
+    }
   >;
 }
 
@@ -306,7 +311,10 @@ interface ThreadState {
   cutShort: boolean;
   /** Reports this subagent sent its caller. */
   reportsSent: number;
+  /** Where OpenCode runs the session. The agent can move it away from the thread's own cwd. */
   directory: string;
+  /** The event stream was down and may have missed a move. */
+  directoryInvalidation: symbol | undefined;
   agent: string;
   title: string | undefined;
   rules: ReadonlyArray<Rule> | undefined;
@@ -466,6 +474,8 @@ const nativeSchedulerDenials = ["create", "update", "pause", "resume", "delete"]
 );
 
 interface UserToolRules {
+  /** OpenCode's `browser` tools need its desktop app, which a server T3 started never has. */
+  readonly denyNativeBrowser: boolean;
   readonly denyNativeScheduler: boolean;
   /** Registered names of the thread's MCP servers. */
   readonly mcpServers: ReadonlyArray<string>;
@@ -502,6 +512,7 @@ const sessionRules = (
   ...(policy.interactionMode === "plan" ? [rule("edit", "deny")] : []),
   ...paths,
   ...mcpRules(mcpServerName, userTools.mcpServers, userTools.staleMcpServers),
+  ...(userTools.denyNativeBrowser ? [rule("browser", "deny")] : []),
   ...(userTools.denyNativeScheduler ? nativeSchedulerDenials : []),
   // Skills the user switched off follow every allow, including saved grants.
   ...userTools.disabledSkills.map((name): Rule => ({
@@ -1161,6 +1172,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       cutShort: false,
       reportsSent: 0,
       directory,
+      directoryInvalidation: undefined,
       agent: "build",
       title: undefined,
       rules: undefined,
@@ -1234,11 +1246,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return state.active === undefined ? undefined : { state, turn: state.active };
     };
 
-    const shellInfo = new Map<string, Shell.Info>();
+    const shellInfo = new Map<string, Shell.Info & { readonly directory?: string | undefined }>();
     const shells = new Map<
       string,
       {
         state: ThreadState;
+        /** OpenCode finds a shell only where it started, even after its session moves. */
+        directory: string;
+        directoryUnconfirmed?: boolean;
         turn?: ActiveTurn;
         toolId?: string;
         tool?: { name: string; input: Record<string, unknown> };
@@ -2193,18 +2208,55 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
     });
 
+    const refreshDirectory = Effect.fnUntraced(function* (state: ThreadState) {
+      while (state.directoryInvalidation !== undefined) {
+        const invalidation = state.directoryInvalidation;
+        const native = yield* client.session.get({ sessionID: Session.ID.make(state.sessionId) });
+        // A move clears the invalidation and another reconnect replaces it.
+        if (state.directoryInvalidation !== invalidation) continue;
+        state.directory = native.location.directory;
+        state.directoryInvalidation = undefined;
+      }
+    });
+
+    type TrackedShell = NonNullable<ReturnType<typeof shells.get>>;
+
+    const lookupShell = Effect.fn("OpenCode2Adapter.lookupShell")(function* (
+      id: string,
+      shell: TrackedShell,
+    ) {
+      const get = (directory: string) =>
+        client.shell.get({ id: Shell.ID.make(id), location: { directory } });
+      const found = yield* get(shell.directory).pipe(
+        Effect.catchTags({
+          // Jobs omit the launch directory. The shell may have started on either side of a missed move.
+          ShellNotFoundError: Effect.fnUntraced(function* (error) {
+            if (!shell.directoryUnconfirmed) return yield* error;
+            yield* refreshDirectory(shell.state);
+            if (shell.directory === shell.state.directory) return yield* error;
+            return yield* get(shell.state.directory);
+          }),
+        }),
+      );
+      shell.directory = found.location.directory;
+      shell.directoryUnconfirmed = false;
+      return found.data;
+    }, Effect.timeout(INVENTORY_TIMEOUT));
+
     const fetchShellOutput = Effect.fn("OpenCode2Adapter.fetchShellOutput")(function* (
       id: string,
-      snapshot: { directory: string; cursor: number; output: string },
+      snapshot: { shell: TrackedShell; cursor: number; output: string },
       settled = false,
     ) {
+      // A recovery timeout can leave the job tracked before its directory was confirmed.
+      if (snapshot.shell.directoryUnconfirmed) yield* lookupShell(id, snapshot.shell);
       let { cursor, output } = snapshot;
       let delta = "";
       // Bound each read and retained UI text; the native byte cursor must never use JS string lengths.
       for (let page = 0; page < (settled ? 5 : 4); page++) {
         const { data } = yield* client.shell.output({
           id: Shell.ID.make(id),
-          location: { directory: snapshot.directory },
+          location: { directory: snapshot.shell.directory },
           cursor,
           limit: 65536,
         });
@@ -2224,8 +2276,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return { cursor, output, delta };
     }, Effect.timeout(INVENTORY_TIMEOUT));
 
-    type TrackedShell = NonNullable<ReturnType<typeof shells.get>>;
-
     const commitShellOutput = (
       shell: TrackedShell,
       next: { readonly cursor: number; readonly output: string; readonly delta: string },
@@ -2244,7 +2294,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (shell === undefined) return "";
       const next = yield* fetchShellOutput(
         id,
-        { directory: shell.state.directory, cursor: shell.cursor, output: shell.output },
+        { shell, cursor: shell.cursor, output: shell.output },
         settled,
       );
       return commitShellOutput(shell, next);
@@ -2356,6 +2406,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const stopShell = Effect.fn("OpenCode2Adapter.stopShell")(function* (id: string) {
       const shell = shells.get(id);
       if (shell === undefined || !shell.running) return;
+      // OpenCode accepts removal in the wrong directory without stopping the job.
+      if (shell.directoryUnconfirmed) yield* lookupShell(id, shell);
       const fromStart = shell.cursor === 0;
       const delta = yield* readShellDelta(id, true);
       // Replace when reading from byte 0 or after a >256 KiB settled skip where delta is the whole tail.
@@ -2364,7 +2416,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* client.shell
         .remove({
           id: Shell.ID.make(id),
-          location: { directory: shell.state.directory },
+          location: { directory: shell.directory },
         })
         .pipe(
           Effect.timeout(INVENTORY_TIMEOUT),
@@ -2398,7 +2450,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 command: job.command,
                 metadata: { sessionID: job.sessionID },
               }))
-            : (yield* client.shell.list({ location: { directory: state.directory } })).data;
+            : [
+                ...(yield* client.shell.list({ location: { directory: state.directory } })).data,
+                // shell.list sees only one directory. A move can precede the launch's tool result.
+                ...[...shellInfo.values()].filter(
+                  (info) =>
+                    info.status === "running" &&
+                    info.directory !== undefined &&
+                    info.directory !== state.directory,
+                ),
+              ];
         for (const info of data) {
           const sessionId = stringField(info.metadata, "sessionID");
           const owner =
@@ -2418,8 +2479,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               (task) => task.taskId === info.id,
             );
             const held = wakeLaunchingShell(state, info.id);
+            const startedIn =
+              shellInfo.get(info.id)?.directory ?? held?.shellDirectories.get(info.id);
             shells.set(info.id, {
               state: owner,
+              directory: startedIn ?? owner.directory,
+              directoryUnconfirmed:
+                startedIn === undefined && owner.directoryInvalidation !== undefined,
               ...(target === undefined
                 ? {
                     recoveredRunId:
@@ -2449,24 +2515,22 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         for (const [id, shell] of shells) {
           if (!shell.running || !sessionsOf(state).includes(shell.state)) continue;
           yield* Effect.gen(function* () {
-            const found = yield* client.shell
-              .get({ id: Shell.ID.make(id), location: { directory: shell.state.directory } })
-              .pipe(
-                Effect.timeout(INVENTORY_TIMEOUT),
-                Effect.catchTags({ ShellNotFoundError: () => Effect.undefined }),
-              );
-            if (found === undefined) {
+            const info = yield* lookupShell(id, shell).pipe(
+              Effect.catchTags({ ShellNotFoundError: () => Effect.undefined }),
+            );
+            if (info === undefined) {
+              shellInfo.delete(id);
               shell.running = false;
               yield* emitShell(id, "interrupted");
               shells.delete(id);
               return;
             }
-            const info = found.data;
             shell.startedAt = DateTime.makeUnsafe(info.time.started);
             const fromStart = shell.cursor === 0;
             const delta = yield* readShellDelta(id, info.status !== "running");
             shell.running = info.status === "running";
             if (!shell.running) {
+              if (shellInfo.has(id)) shellInfo.set(id, { ...info, directory: shell.directory });
               yield* emitShell(
                 id,
                 info.status === "killed" ? "interrupted" : info.exit === 0 ? "completed" : "failed",
@@ -3592,8 +3656,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             event.data.metadata?.["signal"] === undefined &&
             event.data.metadata?.["timeout"] !== true
           ) {
+            const known = shellInfo.get(shellId);
+            const ended = replaying?.ended.get(shellId);
+            const recovered = shells.get(shellId);
+            const startedIn = known?.directory ?? replaying?.shellDirectories.get(shellId);
             shells.set(shellId, {
               state,
+              directory: startedIn ?? recovered?.directory ?? ended?.directory ?? state.directory,
+              directoryUnconfirmed:
+                startedIn === undefined && recovered?.directoryUnconfirmed === true,
               turn,
               toolId: event.data.id,
               tool,
@@ -3606,8 +3677,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               output: "",
               cursor: 0,
             });
-            const known = shellInfo.get(shellId);
-            const ended = replaying?.ended.get(shellId);
             const tracked = shells.get(shellId)!;
             tracked.running =
               ended === undefined && (known === undefined || known.status === "running");
@@ -3768,6 +3837,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         children: new Set(),
         awaited: new Set(),
         needsUserAction: new Set(),
+        shellDirectories: new Map(),
         ended: new Map(),
       };
       state.wakes.push(wake);
@@ -3902,6 +3972,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const exit = known?.exit;
           // A known exit outranks the report, which says "completed" for a timeout.
           heldLaunch(state, id)?.ended.set(id, {
+            directory: known?.directory ?? state.directory,
             status:
               known !== undefined && known.status !== "running"
                 ? known.status === "killed"
@@ -4271,7 +4342,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (event.type === "shell.created") {
         const sessionId = stringField(event.data.info.metadata, "sessionID");
         if (sessionId !== undefined && ownerOf(sessionId) !== undefined) {
-          shellInfo.set(event.data.info.id, event.data.info);
+          // A queued launch can outlive both the bounded shell cache and its completion report.
+          if (event.location !== undefined) {
+            holderOf(sessionId)
+              ?.wakes.at(-1)
+              ?.shellDirectories.set(event.data.info.id, event.location.directory);
+          }
+          shellInfo.set(event.data.info.id, {
+            ...event.data.info,
+            directory: event.location?.directory,
+          });
           if (shellInfo.size > 128) shellInfo.delete(shellInfo.keys().next().value!);
         }
         return;
@@ -4301,6 +4381,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         shells.delete(event.data.id);
         shellInfo.delete(event.data.id);
         yield* syncRosterAncestors(shell.state);
+        return;
+      }
+      if (event.type === "session.moved") {
+        const state = threads.get(event.data.sessionID);
+        if (state !== undefined) {
+          state.directory = event.data.location.directory;
+          state.directoryInvalidation = undefined;
+        }
         return;
       }
       const sessionId = sessionOfEvent(event);
@@ -5109,6 +5197,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // The gap may have started a pending prompt unseen, so none may set a later wake's boundary.
       for (const state of threads.values()) {
         state.mcp = undefined;
+        state.directoryInvalidation = Symbol();
         state.goalFresh = false;
         state.goalRefreshing = false;
         state.goalRevision += 1;
@@ -5244,7 +5333,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               shell,
               cursor: shell.cursor,
               output: shell.output,
-              directory: shell.state.directory,
             })),
         ),
       );
@@ -5356,6 +5444,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         policy.runtimeMode === "full-access" ? [] : thread.grants,
         appThreadId === null ? null : yield* mcpServerNameFor(appThreadId),
         {
+          // An external server may be that desktop app, so its browser stays.
+          denyNativeBrowser: !connection.external,
           // External servers never receive T3's scheduler. A temporary MCP failure on a managed
           // server must not silently send a follow-up outside the thread.
           denyNativeScheduler: appThreadId !== null && !connection.external,
@@ -5406,6 +5496,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         existing.providerThread = providerThread;
         existing.model = native.model;
         existing.directory = directory;
+        existing.directoryInvalidation = undefined;
         existing.agent = native.agent ?? existing.agent;
         existing.title = native.title;
         existing.rules = native.permissions;
@@ -5842,7 +5933,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       variant: string | undefined,
     ) {
       const mcpSession = yield* mcpSessions.read(turnInput.threadId);
-      const directory = turnInput.runtimePolicy.cwd ?? host.paths.cwd;
+      // OpenCode offers a session only the MCP servers of the directory it is in.
+      const directory = state.directory;
       const name = yield* mcpServerNameFor(turnInput.threadId);
       // An external server may not reach T3's MCP endpoint, as with 1.x.
       const wanted =
@@ -6350,6 +6442,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
+      retireProcess: Effect.suspend(() => connection.retire ?? Effect.void),
       instanceId,
       driver,
       providerSessionId: input.providerSessionId,
@@ -6578,6 +6671,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   }),
                 });
               }
+              yield* refreshDirectory(state).pipe(
+                Effect.timeout(REQUEST_REPLY_TIMEOUT),
+                Effect.ignore({ log: true }),
+              );
               // Switch to the plan agent before writing rules to retain its own path allows.
               const agent = agentFor(turnInput);
               if (agent !== state.agent) {
