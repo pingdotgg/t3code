@@ -82,18 +82,8 @@ function treePath(entry: ProjectEntry): string {
   return entry.kind === "directory" ? `${entry.path}/` : entry.path;
 }
 
-function selectedFilePaths(
-  paths: readonly string[],
-  entryKinds: ReadonlyMap<string, ProjectEntry["kind"]>,
-): string[] {
-  const files: string[] = [];
-  for (const rawPath of paths) {
-    const normalized = rawPath.replace(/\/$/, "");
-    if (entryKinds.get(normalized) === "file") {
-      files.push(normalized);
-    }
-  }
-  return files;
+function isFileTreePath(path: string): boolean {
+  return !path.endsWith("/");
 }
 
 function RefreshFilesButton(props: { isPending: boolean; onRefresh: () => void }) {
@@ -282,12 +272,11 @@ export default function FileBrowserPanel({
       };
       const fileMenuItems = fileContextMenu.buildItems(fileTarget);
       const isFile = entryKindsRef.current.get(relativePath) === "file";
-      const currentSelection = selectedPathsRef.current;
-      const downloadTargets = currentSelection.includes(item.path)
-        ? selectedFilePaths(currentSelection, entryKindsRef.current)
-        : item.kind !== "directory"
-          ? [relativePath]
-          : [];
+      const selectedPaths = selectedPathsRef.current;
+      const downloadPaths = (
+        selectedPaths.includes(item.path) ? selectedPaths : [item.path]
+      ).filter(isFileTreePath);
+      const count = downloadPaths.length;
       const canOpenPreview =
         onOpenFilePreview !== undefined && isFile && isMarkdownPreviewFile(relativePath);
       // The app menu owns focus; the tree's outside-click handler would dismiss it before click.
@@ -298,20 +287,14 @@ export default function FileBrowserPanel({
             ...(isFile ? [{ id: "open-in-new-tab", label: gt`Open in new tab` }] : []),
             ...(canOpenPreview ? [{ id: "open-preview", label: gt`Open preview` }] : []),
             ...fileMenuItems,
-            ...(downloadFile && downloadTargets.length > 0
+            ...(downloadFile && count > 0
               ? [
                   {
                     id: "download",
                     label:
-                      downloadTargets.length === 1
-                        ? gt({ context: "verb, saves a file" })`Download`
-                        : gt`${plural(
-                            { count: downloadTargets.length },
-                            {
-                              one: part`Download ${{ count: downloadTargets.length }} file`,
-                              other: part`Download ${{ count: downloadTargets.length }} files`,
-                            },
-                          )}`,
+                      count > 1
+                        ? gt`${plural({ count }, { one: part`Download ${{ count }} file`, other: part`Download ${{ count }} files` })}`
+                        : gt({ context: "verb, saves a file" })`Download`,
                   },
                 ]
               : []),
@@ -342,8 +325,7 @@ export default function FileBrowserPanel({
           return;
         }
         if (clicked === "download") {
-          const paths = downloadTargets.map(projectPanelPath);
-          downloadFile?.(cwd, paths.length === 1 ? paths[0]! : paths);
+          downloadFile?.(cwd, downloadPaths.map(projectPanelPath));
           return;
         }
         if (clicked === "copy-file") {
@@ -392,9 +374,6 @@ export default function FileBrowserPanel({
 
   const loadingDirectoriesRef = useRef(loadingDirectories);
   const revalidateDirectory = useStableCallback(revalidate);
-  const notifySelectedFiles = useStableCallback((selectedPaths: readonly string[]) => {
-    onSelectedFilesChange?.(selectedFilePaths(selectedPaths, entryKindsRef.current).map(panelPath));
-  });
   const dragMention = createFileTreeDragMentionController({ mentionPath: panelPath });
   const { model } = useFileTree({
     composition: {
@@ -413,9 +392,9 @@ export default function FileBrowserPanel({
     icons: T3_PIERRE_ICONS,
     onSelectionChange: (selectedPaths) => {
       // Update drag selection even for reveals so subsequent drags cannot use stale paths.
-      selectedPathsRef.current = selectedPaths;
       dragMention.handleSelectionChange(selectedPaths);
-      notifySelectedFiles(selectedPaths);
+      selectedPathsRef.current = selectedPaths;
+      onSelectedFilesChange?.(selectedPaths.filter(isFileTreePath).map(panelPath));
       if (syncingSelectionRef.current) return;
       if (dragMention.isDragInProgress()) {
         return;
@@ -449,6 +428,8 @@ export default function FileBrowserPanel({
     loadingDirectoriesRef.current = loadingDirectories;
     model.setComposition(model.getComposition());
   }, [loadingDirectories, model]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the selection lives in the Pierre tree model, which is gone once this panel unmounts
+  useEffect(() => () => onSelectedFilesChange?.([]), [onSelectedFilesChange]);
   const search = useFileTreeSearch(model);
   // Pierre restores the unfiltered tree when a search has no matches.
   const hasNoSearchMatches = search.value.trim().length > 0 && search.matchingPaths.length === 0;

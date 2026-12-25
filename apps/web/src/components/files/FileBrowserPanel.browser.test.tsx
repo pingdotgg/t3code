@@ -254,13 +254,13 @@ describe("FileBrowserPanel", () => {
     await vi.waitFor(() => expect(findTreeRow("~/notes.txt")).not.toBeNull());
     openContextMenu(findTreeRow("~/notes.txt")!);
     await vi.waitFor(() =>
-      expect(downloadFile).toHaveBeenCalledWith("/repo-tilde", "./~/notes.txt"),
+      expect(downloadFile).toHaveBeenCalledWith("/repo-tilde", ["./~/notes.txt"]),
     );
 
     await userEvent.fill(search, "README");
     await vi.waitFor(() => expect(findTreeRow("README.md")).not.toBeNull());
     openContextMenu(findTreeRow("README.md")!);
-    await vi.waitFor(() => expect(downloadFile).toHaveBeenCalledWith("/repo-tilde", "README.md"));
+    await vi.waitFor(() => expect(downloadFile).toHaveBeenCalledWith("/repo-tilde", ["README.md"]));
   });
 
   it("search keeps typed spaces and casing while filtering", async () => {
@@ -332,7 +332,7 @@ describe("FileBrowserPanel", () => {
     using _choice = chooseContextMenuItem("download");
     downloadFile.mockClear();
     const onSelectedFilesChange = vi.fn();
-    await using _screen = await render(
+    const screen = await render(
       <FileBrowserPanel
         environmentId={EnvironmentId.make("env-files-multi")}
         cwd="/repo-multi"
@@ -370,9 +370,12 @@ describe("FileBrowserPanel", () => {
     // Right-clicking an unselected row downloads only that row.
     downloadFile.mockClear();
     openContextMenu(rowC);
-    await vi.waitFor(() => expect(downloadFile).toHaveBeenCalledWith("/repo-multi", "c.txt"));
+    await vi.waitFor(() => expect(downloadFile).toHaveBeenCalledWith("/repo-multi", ["c.txt"]));
     expect(contextMenuChoice.items.find((entry) => entry.id === "download")?.label).toBe(
       "Download",
     );
+
+    await screen.unmount();
+    expect(onSelectedFilesChange).toHaveBeenLastCalledWith([]);
   });
 });

@@ -357,6 +357,7 @@ export function WorkspaceBrowserPreview(props: {
   readonly title: string;
   readonly workspaceMutationId: string | null;
   readonly refreshRevision?: number;
+  readonly hideSave?: boolean;
 }) {
   const messages = useMessages();
   const isLocalFile = useAtomValue(clientHostEnvironmentAtom(props.environmentId));
@@ -450,17 +451,19 @@ export function WorkspaceBrowserPreview(props: {
       isLocalFile={isLocalFile}
       threadRef={props.threadRef}
       pdfActions={
-        <WorkspacePdfSaveAction
-          environmentId={props.environmentId}
-          resource={resource}
-          name={props.title}
-        />
+        props.hideSave ? null : (
+          <WorkspaceFileSaveAction
+            environmentId={props.environmentId}
+            resource={resource}
+            name={props.title}
+          />
+        )
       }
     />
   );
 }
 
-function WorkspacePdfSaveAction(props: {
+function WorkspaceFileSaveAction(props: {
   readonly environmentId: EnvironmentId;
   readonly resource: AssetResource;
   readonly name: string;
@@ -625,7 +628,7 @@ function WorkspaceDocumentPreview(props: {
   readonly workspaceMutationId: string | null;
   readonly refreshRevision: number;
   readonly actionsTarget: HTMLElement | null | undefined;
-  readonly hideSave?: boolean;
+  readonly hideSave: boolean;
 }) {
   const resource =
     props.draft && props.document
@@ -1695,34 +1698,13 @@ function FilePreviewPanelContent({
   // Everything preview-related keys off previewPath; a folder has no preview.
   const previewPath = isFolder ? null : relativePath;
   const [explorerOpen, setExplorerOpen] = useState(() => !dialog && initialExplorerOpen());
+  const [selectedFiles, setSelectedFiles] = useState<readonly string[]>([]);
   const [documentActionsSlot, setDocumentActionsSlot] = useState<HTMLElement | null>(null);
   const showExplorer = shouldShowFileExplorer({
     relativePath: previewPath,
     explorerOpen,
     attachmentOpen: attachment !== undefined,
   });
-  const explorerRoot = `${environmentId}:${hostFolderPath ?? cwd}`;
-  const [selectedExplorerState, setSelectedExplorerState] = useState<{
-    root: string;
-    paths: readonly string[];
-  }>({ root: "", paths: [] });
-  if (
-    selectedExplorerState.paths.length > 0 &&
-    (!showExplorer || selectedExplorerState.root !== explorerRoot)
-  ) {
-    setSelectedExplorerState({ root: "", paths: [] });
-  }
-  const selectedExplorerFiles =
-    showExplorer && selectedExplorerState.root === explorerRoot ? selectedExplorerState.paths : [];
-  const handleExplorerSelectedFilesChange = (paths: readonly string[]) => {
-    setSelectedExplorerState((current) =>
-      current.root === explorerRoot &&
-      current.paths.length === paths.length &&
-      current.paths.every((path, index) => path === paths[index])
-        ? current
-        : { root: explorerRoot, paths },
-    );
-  };
   const [renderMarkdownPreferred, setRenderMarkdownPreferred] = useLocalStorage(
     dialog ? RENDER_MARKDOWN_IN_DIALOG_STORAGE_KEY : RENDER_MARKDOWN_STORAGE_KEY,
     dialog,
@@ -1911,31 +1893,13 @@ function FilePreviewPanelContent({
   const downloadFile = useFileDownload(environmentId);
   // PDFs, large text, and binary or document files render their own Save button.
   const rendersOwnSave = isPdf || showsLargeText || rendersDocumentPreview;
-  const explorerDownloadFiles =
-    selectedExplorerFiles.length > 1 || (previewPath === null && selectedExplorerFiles.length > 0)
-      ? selectedExplorerFiles
+  const count = selectedFiles.length;
+  const savesSelection = downloadFile !== null && count > 1;
+  const handleSave = savesSelection
+    ? () => downloadFile(cwd, selectedFiles)
+    : downloadFile && previewPath !== null && absolutePath !== null && !rendersOwnSave
+      ? () => downloadFile(cwd, absolutePath)
       : null;
-  const handleSave = !downloadFile
-    ? null
-    : explorerDownloadFiles !== null
-      ? () =>
-          downloadFile(
-            cwd,
-            explorerDownloadFiles.length === 1 ? explorerDownloadFiles[0]! : explorerDownloadFiles,
-          )
-      : previewPath !== null && absolutePath !== null && !rendersOwnSave
-        ? () => downloadFile(cwd, absolutePath)
-        : null;
-  const saveLabel =
-    explorerDownloadFiles !== null && explorerDownloadFiles.length > 1
-      ? gt`${plural(
-          { count: explorerDownloadFiles.length },
-          {
-            one: part`Save ${{ count: explorerDownloadFiles.length }} file`,
-            other: part`Save ${{ count: explorerDownloadFiles.length }} files`,
-          },
-        )}`
-      : gt`Save file`;
   const positionKey = useContext(PreviewPositionKey);
   const fileLineReveal = useFileLineReveal(relativePath, positionKey, revealLine, revealRequestId);
   // Mounting the file read under the workspace mutation id refetches it after each mutation.
@@ -2142,7 +2106,7 @@ function FilePreviewPanelContent({
               draftCwd={draft ? cwd : null}
               name={relativePath}
               copyContents={copyLargeText}
-              hideSave={explorerDownloadFiles !== null}
+              hideSave={savesSelection}
             />
           ) : null}
           {canOpenInBrowser ? (
@@ -2154,7 +2118,14 @@ function FilePreviewPanelContent({
             </FileSurfaceAction>
           ) : null}
           {handleSave ? (
-            <FileSurfaceAction label={saveLabel} onPress={handleSave}>
+            <FileSurfaceAction
+              label={
+                savesSelection
+                  ? gt`${plural({ count }, { one: part`Save ${{ count }} file`, other: part`Save ${{ count }} files` })}`
+                  : gt`Save file`
+              }
+              onPress={handleSave}
+            >
               <DownloadIcon className="size-3.5" />
             </FileSurfaceAction>
           ) : null}
@@ -2266,7 +2237,7 @@ function FilePreviewPanelContent({
                     refreshRevision={revision.refreshRevision}
                     // Only the shown document draws its actions in the panel's header.
                     actionsTarget={showsHeader ? (shown ? documentActionsSlot : null) : undefined}
-                    hideSave={explorerDownloadFiles !== null}
+                    hideSave={savesSelection}
                   />
                 )}
               </KeptWorkspaceDocument>
@@ -2342,6 +2313,7 @@ function FilePreviewPanelContent({
               title={relativePath}
               workspaceMutationId={workspaceMutationId}
               refreshRevision={fileRefreshRevision}
+              hideSave={savesSelection}
             />
           ) : relativePath && absolutePath && showsLargeText ? (
             <WorkspaceLargeTextPreview
@@ -2381,7 +2353,7 @@ function FilePreviewPanelContent({
               workspaceMutationId={workspaceMutationId}
               refreshRevision={fileRefreshRevision}
               actionsTarget={showsHeader ? documentActionsSlot : undefined}
-              hideSave={explorerDownloadFiles !== null}
+              hideSave={savesSelection}
             />
           ) : relativePath && file.error && file.data === null ? (
             <div
@@ -2507,7 +2479,7 @@ function FilePreviewPanelContent({
                   setRenderMarkdownPreferred(true);
                   onOpenFile(path);
                 }}
-                onSelectedFilesChange={handleExplorerSelectedFilesChange}
+                onSelectedFilesChange={setSelectedFiles}
                 answersPanelFind={!previewPath}
                 workspaceMutationId={workspaceMutationId}
                 {...(previewPath
@@ -2556,7 +2528,7 @@ function LargeFileActions(props: {
   draftCwd: string | null;
   name: string;
   copyContents: RefObject<(() => Promise<string>) | null>;
-  hideSave?: boolean;
+  hideSave: boolean;
 }) {
   const m = useMessages();
   const gt = useGT();
@@ -2572,11 +2544,6 @@ function LargeFileActions(props: {
       }),
   });
   const isCopied = hasCopied && copiedPath === props.absolutePath;
-  const [saving, setSaving] = useState(false);
-  const refreshAssetUrl = useAssetUrlRefresh(
-    props.environmentId,
-    largeFileResource(props.threadRef, props.absolutePath, props.draftCwd),
-  );
   const showError = (cause: unknown) => {
     toastManager.add({
       type: "error",
@@ -2599,31 +2566,13 @@ function LargeFileActions(props: {
       >
         {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
       </FileSurfaceAction>
-      {!props.hideSave ? (
-        <FileSurfaceAction
-          label={saving ? gt`Preparing file…` : gt`Save file`}
-          disabled={saving}
-          onPress={() => {
-            setSaving(true);
-            void (async () => {
-              const url = await refreshAssetUrl();
-              if (!url) throw new Error(gt`Reconnect to the environment and try again.`);
-              const response = await fetch(url);
-              if (!response.ok) throw new Error(gt`The file could not be loaded. Try again.`);
-              const downloadUrl = URL.createObjectURL(await response.blob());
-              setTimeout(() => URL.revokeObjectURL(downloadUrl), 30_000);
-              const anchor = document.createElement("a");
-              anchor.href = downloadUrl;
-              anchor.download = props.name.split(/[\\/]/).at(-1) || props.name;
-              anchor.click();
-            })()
-              .catch(showError)
-              .finally(() => setSaving(false));
-          }}
-        >
-          <DownloadIcon className="size-3.5" />
-        </FileSurfaceAction>
-      ) : null}
+      {props.hideSave ? null : (
+        <WorkspaceFileSaveAction
+          environmentId={props.environmentId}
+          resource={largeFileResource(props.threadRef, props.absolutePath, props.draftCwd)}
+          name={props.name}
+        />
+      )}
     </>
   );
 }

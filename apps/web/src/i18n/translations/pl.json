@@ -7112,14 +7112,6 @@
   "11ac2059c450348e": "Możesz go wkleić po zakończeniu pobierania.",
   "21394636104a9b95": "Kopiowanie pliku…",
   "5b1c5de444b1e917": "Nie udało się pobrać pliku",
-  "acadfb8fc6d7073f": [["count", "plural", { "one": ["Nie udało się pobrać ", ["count"], " pliku"], "few": ["Nie udało się pobrać ", ["count"], " plików"], "many": ["Nie udało się pobrać ", ["count"], " plików"], "other": ["Nie udało się pobrać ", ["count"], " pliku"] }]],
-  "a41f1e5d1cb2b1bc": [
-    [
-      "count",
-      "plural",
-      { "one": ["Nie udało się pobrać ", ["failed"], " z ", ["count"], " pliku"], "few": ["Nie udało się pobrać ", ["failed"], " z ", ["count"], " plików"], "many": ["Nie udało się pobrać ", ["failed"], " z ", ["count"], " plików"], "other": ["Nie udało się pobrać ", ["failed"], " z ", ["count"], " pliku"] }
-    ]
-  ],
   "f7546885f7689f27": [["count", "plural", { "one": ["Pobieranie ", ["count"], " pliku…"], "few": ["Pobieranie ", ["count"], " plików…"], "many": ["Pobieranie ", ["count"], " plików…"], "other": ["Pobieranie ", ["count"], " pliku…"] }]],
   "d498e8e9a32fe62b": "Nie udało się połączyć z serwerem.",
   "0f6d03b1323bca27": "Coś poszło nie tak. Spróbuj ponownie.",

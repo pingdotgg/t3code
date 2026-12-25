@@ -6316,8 +6316,6 @@
   "11ac2059c450348e": "Du kan klistra in den när nedladdningen är klar.",
   "21394636104a9b95": "Kopierar fil…",
   "5b1c5de444b1e917": "Det gick inte att ladda ned filen",
-  "acadfb8fc6d7073f": [["count", "plural", { "one": ["Det gick inte att ladda ned ", ["count"], " fil"], "other": ["Det gick inte att ladda ned ", ["count"], " filer"] }]],
-  "a41f1e5d1cb2b1bc": [["count", "plural", { "one": ["Det gick inte att ladda ned ", ["failed"], " av ", ["count"], " fil"], "other": ["Det gick inte att ladda ned ", ["failed"], " av ", ["count"], " filer"] }]],
   "f7546885f7689f27": [["count", "plural", { "one": ["Laddar ned ", ["count"], " fil…"], "other": ["Laddar ned ", ["count"], " filer…"] }]],
   "d498e8e9a32fe62b": "Kunde inte nå servern.",
   "0f6d03b1323bca27": "Något gick fel. Försök igen.",

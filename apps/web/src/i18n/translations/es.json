@@ -6561,8 +6561,6 @@
   "11ac2059c450348e": "Podrás pegarlo cuando termine la descarga.",
   "21394636104a9b95": "Copiando el archivo…",
   "5b1c5de444b1e917": "No se pudo descargar el archivo",
-  "acadfb8fc6d7073f": [["count", "plural", { "one": ["No se pudo descargar ", ["count"], " archivo"], "other": ["No se pudieron descargar ", ["count"], " archivos"] }]],
-  "a41f1e5d1cb2b1bc": [["count", "plural", { "one": ["No se pudo descargar ", ["failed"], " de ", ["count"], " archivo"], "other": ["No se pudieron descargar ", ["failed"], " de ", ["count"], " archivos"] }]],
   "f7546885f7689f27": [["count", "plural", { "one": ["Descargando ", ["count"], " archivo…"], "other": ["Descargando ", ["count"], " archivos…"] }]],
   "d498e8e9a32fe62b": "No se pudo acceder al servidor.",
   "0f6d03b1323bca27": "Algo salió mal. Vuelve a intentarlo.",

@@ -6602,8 +6602,6 @@
   "11ac2059c450348e": "Vous pourrez le coller une fois le téléchargement terminé.",
   "21394636104a9b95": "Copie du fichier…",
   "5b1c5de444b1e917": "Impossible de télécharger le fichier",
-  "acadfb8fc6d7073f": [["count", "plural", { "one": ["Impossible de télécharger ", ["count"], " fichier"], "other": ["Impossible de télécharger ", ["count"], " fichiers"] }]],
-  "a41f1e5d1cb2b1bc": [["count", "plural", { "one": ["Impossible de télécharger ", ["failed"], " sur ", ["count"], " fichier"], "other": ["Impossible de télécharger ", ["failed"], " sur ", ["count"], " fichiers"] }]],
   "f7546885f7689f27": [["count", "plural", { "one": ["Téléchargement de ", ["count"], " fichier…"], "other": ["Téléchargement de ", ["count"], " fichiers…"] }]],
   "d498e8e9a32fe62b": "Impossible de joindre le serveur.",
   "0f6d03b1323bca27": "Une erreur s’est produite. Réessayez.",

@@ -6053,8 +6053,6 @@
   "11ac2059c450348e": "You can paste it when the download finishes.",
   "21394636104a9b95": "Copying file…",
   "5b1c5de444b1e917": "Could not download file",
-  "acadfb8fc6d7073f": [["count", "plural", { "one": ["Could not download ", ["count"], " file"], "other": ["Could not download ", ["count"], " files"] }]],
-  "a41f1e5d1cb2b1bc": [["count", "plural", { "one": ["Could not download ", ["failed"], " of ", ["count"], " file"], "other": ["Could not download ", ["failed"], " of ", ["count"], " files"] }]],
   "f7546885f7689f27": [["count", "plural", { "one": ["Downloading ", ["count"], " file…"], "other": ["Downloading ", ["count"], " files…"] }]],
   "d498e8e9a32fe62b": "Could not reach the server.",
   "0f6d03b1323bca27": "Something went wrong. Try again.",

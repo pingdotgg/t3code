@@ -6753,8 +6753,6 @@
   "11ac2059c450348e": "Du kannst sie einfügen, sobald der Download abgeschlossen ist.",
   "21394636104a9b95": "Datei wird kopiert…",
   "5b1c5de444b1e917": "Datei konnte nicht heruntergeladen werden",
-  "acadfb8fc6d7073f": [["count", "plural", { "one": [["count"], " Datei konnte nicht heruntergeladen werden"], "other": [["count"], " Dateien konnten nicht heruntergeladen werden"] }]],
-  "a41f1e5d1cb2b1bc": [["count", "plural", { "one": [["failed"], " von ", ["count"], " Datei konnte nicht heruntergeladen werden"], "other": [["failed"], " von ", ["count"], " Dateien konnten nicht heruntergeladen werden"] }]],
   "f7546885f7689f27": [["count", "plural", { "one": [["count"], " Datei wird heruntergeladen…"], "other": [["count"], " Dateien werden heruntergeladen…"] }]],
   "d498e8e9a32fe62b": "Der Server ist nicht erreichbar.",
   "0f6d03b1323bca27": "Etwas ist schiefgelaufen. Versuche es erneut.",
