@@ -4361,6 +4361,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             delivery: "steer",
           },
         ]),
+        ...req("command.list", "<any>", dirResp([{ name: "quick" }])),
         ...promptSeq(),
         execStart(),
         execOk(),
@@ -4374,8 +4375,19 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       assert.isTrue(yield* kept(turnNativeId(2)));
       assert.isTrue(yield* kept(turnNativeId(3)));
       assert.isTrue(yield* kept("command-cursor:c1"));
+      // Text that only looks like a command goes out as a prompt, so its turn is stored as one.
+      const { turn } = yield* thread.turn("/src/app.ts is broken");
+      assert.deepEqual(
+        [
+          ...new Set(
+            harness
+              .eventsOf("provider_turn.updated")
+              .map(({ providerTurn }) => providerTurn.nativeTurnRef?.nativeId),
+          ),
+        ],
+        [`msg_t3_turn_${SESSION}:${turn.attemptId}`],
+      );
       // A turn that ended in this process is known without asking OpenCode.
-      yield* thread.turn("hi");
       assert.isTrue(yield* kept(harness.providerTurns().at(-1)!.nativeTurnRef!.nativeId!));
     }),
   );
