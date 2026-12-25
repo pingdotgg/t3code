@@ -79,6 +79,7 @@ import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import { t3OrchestrationSystemPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
+import { isSkillDisabled } from "@t3tools/shared/agentTools";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
@@ -5875,10 +5876,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     // A directory OpenCode is still scanning lists none or some of its skills.
     // OpenCode 2.2.5 answers its model list only once the scan has ended (observed, not documented).
     const skillsMentioned = Effect.fnUntraced(function* (
+      appThreadId: ThreadId,
       location: { readonly directory: string },
       text: string,
     ) {
-      const mentions = skillMentions(text);
+      // Skill deny rules stop the model's own calls, not skills attached to a prompt.
+      const disabled = (yield* mcpSessions.read(appThreadId))?.tools?.disabledSkills ?? [];
+      const mentions = skillMentions(text).filter((name) => !isSkillDisabled(disabled, name));
       if (mentions.length === 0) return [];
       const known = yield* listSkills(location);
       if (mentions.some((name) => !known.has(name))) {
@@ -6037,7 +6041,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           );
         }
       }
-      const skills = yield* skillsMentioned(location, text);
+      const skills = yield* skillsMentioned(turnInput.threadId, location, text);
       const files = yield* promptFiles(turnInput.message.attachments);
       const messageText = turnInput.resume ? "" : yield* promptText(turnInput);
       yield* turnInput.onPromptOffer ?? Effect.void;
@@ -6430,6 +6434,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               }),
             );
             const skills = yield* skillsMentioned(
+              steerInput.threadId,
               { directory: directoryOf(turn.input.runtimePolicy.cwd) },
               steerInput.message.text,
             );

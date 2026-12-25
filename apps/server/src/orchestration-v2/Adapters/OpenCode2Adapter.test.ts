@@ -2840,6 +2840,49 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("sends only enabled skill mentions with a prompt and a steer", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpProviderSessions.McpProviderSessions;
+      yield* Effect.addFinalizer(() => mcp.clear(threadId));
+      yield* setMcpSession(mcp, { servers: [], disabledSkills: ["greet"], fingerprint: "greet" });
+      const skills = req(
+        "skill.list",
+        { "location[directory]": WORK },
+        dirResp(
+          ["greet", "review"].map((id) => ({
+            id,
+            name: id,
+            path: `${WORK}/.opencode/skills/${id}/SKILL.md`,
+            content: id,
+          })),
+        ),
+      );
+      const prompts: Array<unknown> = [];
+      const { thread } = yield* openResumed(
+        [
+          ...req("session.update", {
+            sessionID: SESSION,
+            permissions: [...externalT3Rules, rule("skill", "greet", "deny")],
+          }),
+          ...skills,
+          ...promptSeq(),
+          execStart(),
+          ...skills,
+          ...steerSeq(STEER_ID, "steered"),
+          delivered(STEER_ID),
+          execOk(),
+        ],
+        { external: true, onPrompt: (input) => prompts.push(input) },
+      );
+      const turn = yield* thread.startTurn("$greet then $review");
+      yield* turn.steer("$greet then $review again", { messageId: STEER_MSG_ID });
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.lengthOf(prompts, 2);
+      assert.deepInclude(prompts[0], { skills: [{ id: "review" }] });
+      assert.deepInclude(prompts[1], { skills: [{ id: "review" }] });
+    }),
+  );
+
   it.effect("recovers an owned server after more than five HTTP 503 reconciliation replies", () =>
     Effect.gen(function* () {
       const allow = yield* Deferred.make<void>();
