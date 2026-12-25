@@ -289,6 +289,12 @@ it("cues a file's name and lines where its path holds them, and leaves out the w
   expect(cue("line")).toBeNull();
 });
 
+it("reads matching label positions when a file-link destination omits them", () => {
+  expect(readAloudSpeech("See [example.ts:141](/repo/src/example.ts).", false).text).toBe(
+    "See example.ts line 141.",
+  );
+});
+
 it("leaves rendered formulas out of the cues a renderer searches its text for", () => {
   const markdown = "Predict the start of word $i$.";
   const math = (tex: string) => (tex === "i" ? "i" : undefined);

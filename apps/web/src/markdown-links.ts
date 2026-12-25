@@ -2,10 +2,10 @@ import { isLocalEditorFileUrl } from "@t3tools/contracts/editor";
 import { fileBasename, isAbsolutePath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import {
   inlineCodeFilePathCandidate,
-  isMarkdownFileLinkLabel,
   isRelativeFilePath,
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
+  resolveMarkdownFileLinkPosition,
   resolveMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
 import {
@@ -144,25 +144,22 @@ export function withMarkdownFileLinkLabelPosition(
   href: string,
   label: string,
 ): MarkdownFileLinkMeta {
-  const destination = parseMarkdownFileLink(href);
-  if (!destination || destination.line !== undefined || !isMarkdownFileLinkLabel(label, href)) {
+  const position = resolveMarkdownFileLinkPosition(href, label);
+  if (
+    !position ||
+    (position.line === meta.line &&
+      position.column === meta.column &&
+      position.endLine === meta.endLine)
+  ) {
     return meta;
   }
 
-  const trimmedLabel = label.trim();
-  const hashIndex = trimmedLabel.lastIndexOf("#");
-  const labelPosition =
-    hashIndex < 0
-      ? splitFilePathPosition(trimmedLabel)
-      : splitFilePathPosition(trimmedLabel.slice(0, hashIndex), trimmedLabel.slice(hashIndex));
-  if (labelPosition.line === undefined) return meta;
-
   return {
     ...meta,
-    targetPath: formatFilePathPosition({ ...labelPosition, path: meta.filePath }),
-    line: labelPosition.line,
-    ...(labelPosition.column !== undefined ? { column: labelPosition.column } : {}),
-    ...(labelPosition.endLine !== undefined ? { endLine: labelPosition.endLine } : {}),
+    targetPath: formatFilePathPosition({ ...position, path: meta.filePath }),
+    ...(position.line !== undefined ? { line: position.line } : {}),
+    ...(position.column !== undefined ? { column: position.column } : {}),
+    ...(position.endLine !== undefined ? { endLine: position.endLine } : {}),
   };
 }
 

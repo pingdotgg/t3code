@@ -500,9 +500,12 @@ export function shouldRenderMarkdownImageAsFileLink(
   return source._tag === "WorkspaceFile" && mediaKind === null;
 }
 
-export function isMarkdownFileLinkLabel(label: string, href: string): boolean {
-  const destination = parseMarkdownFileLink(href);
-  if (!destination) return false;
+function matchingMarkdownFileLinkLabelPosition(
+  label: string,
+  href: string,
+  destination: FilePathPosition | null = parseMarkdownFileLink(href),
+): FilePathPosition | null {
+  if (!destination) return null;
   const normalize = (path: string) =>
     path.replaceAll("\\", "/").replace(/^\.\//, "").replace(/\/+$/, "");
   const trimmed = label.trim();
@@ -537,13 +540,38 @@ export function isMarkdownFileLinkLabel(label: string, href: string): boolean {
     const anchored = splitFilePathPosition(path, trimmed.slice(hashIndex));
     // A `:line` suffix before the hash wins in splitFilePathPosition; only a position from the anchor counts here.
     if (anchored.line !== undefined && anchored.path === path && matchesLabelPosition(anchored)) {
-      return true;
+      return anchored;
     }
   }
-  return (
-    matchesLabelPosition(splitFilePathPosition(trimmed)) ||
-    (trimmed.length > 0 && matchesLabelPosition(splitFilePathPosition(label)))
-  );
+  const trimmedPosition = splitFilePathPosition(trimmed);
+  if (matchesLabelPosition(trimmedPosition)) return trimmedPosition;
+  const labelPosition = splitFilePathPosition(label);
+  return trimmed.length > 0 && matchesLabelPosition(labelPosition) ? labelPosition : null;
+}
+
+export function isMarkdownFileLinkLabel(label: string, href: string): boolean {
+  return matchingMarkdownFileLinkLabelPosition(label, href) !== null;
+}
+
+/** Resolves the displayed position, falling back to matching label details the destination omits. */
+export function resolveMarkdownFileLinkPosition(
+  href: string,
+  label: string,
+): FilePathPosition | null {
+  const destination = parseMarkdownFileLink(href);
+  if (!destination) return null;
+  const labelPosition = matchingMarkdownFileLinkLabelPosition(label, href, destination);
+  if (!labelPosition) return destination;
+
+  const line = destination.line ?? labelPosition.line;
+  const column = destination.column ?? labelPosition.column;
+  const endLine = destination.endLine ?? labelPosition.endLine;
+  return {
+    path: destination.path,
+    ...(line !== undefined ? { line } : {}),
+    ...(column !== undefined ? { column } : {}),
+    ...(endLine !== undefined ? { endLine } : {}),
+  };
 }
 
 /** Only a label that names its file takes precedence over math inside it, as in `$org-$repo.ts`. */

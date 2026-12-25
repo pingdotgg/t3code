@@ -78,6 +78,34 @@ describe("markdown link label positions", () => {
       positionedMeta,
     );
   });
+
+  it("keeps matching label details the destination omits", () => {
+    const cwd = "/repo";
+    const href = "/repo/src/example.ts:12";
+    const meta = resolveMarkdownFileLinkMeta(href, cwd);
+    if (!meta) throw new Error("Expected a positioned file link");
+
+    expect(withMarkdownFileLinkLabelPosition(meta, href, "example.ts:12:5")).toMatchObject({
+      line: 12,
+      column: 5,
+      targetPath: "/repo/src/example.ts:12:5",
+    });
+    expect(withMarkdownFileLinkLabelPosition(meta, href, "example.ts:12-15")).toMatchObject({
+      line: 12,
+      endLine: 15,
+    });
+  });
+
+  it("parses a C# filename position from the matched label", () => {
+    const href = "/repo/src/C%23/Program.cs";
+    const meta = resolveMarkdownFileLinkMeta(href, "/repo");
+    if (!meta) throw new Error("Expected a C# file link");
+
+    expect(withMarkdownFileLinkLabelPosition(meta, href, "src/C#/Program.cs:141")).toMatchObject({
+      line: 141,
+      targetPath: "/repo/src/C#/Program.cs:141",
+    });
+  });
 });
 
 describe("resolveInlineCodeFileLinkMeta", () => {

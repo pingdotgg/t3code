@@ -13,6 +13,7 @@ import {
   isInlineCodeFileLink,
   isMarkdownFileLinkLabel,
   parseMarkdownFileLink,
+  resolveMarkdownFileLinkPosition,
 } from "./markdownLinks.ts";
 
 describe("isMarkdownFileLinkLabel", () => {
@@ -25,6 +26,29 @@ describe("isMarkdownFileLinkLabel", () => {
     ["example.ts:13", "/repo/src/example.ts:12", false],
   ])("classifies %s for %s", (label, href, expected) => {
     expect(isMarkdownFileLinkLabel(label, href)).toBe(expected);
+  });
+});
+
+describe("resolveMarkdownFileLinkPosition", () => {
+  it("uses matching label details while keeping explicit destination positions", () => {
+    expect(
+      resolveMarkdownFileLinkPosition("/repo/src/C%23/Program.cs", "src/C#/Program.cs:141"),
+    ).toEqual({ path: "/repo/src/C#/Program.cs", line: 141 });
+    expect(resolveMarkdownFileLinkPosition("/repo/example.ts:12", "example.ts:12:5")).toEqual({
+      path: "/repo/example.ts",
+      line: 12,
+      column: 5,
+    });
+    expect(resolveMarkdownFileLinkPosition("/repo/example.ts:12", "example.ts:12-15")).toEqual({
+      path: "/repo/example.ts",
+      line: 12,
+      endLine: 15,
+    });
+    expect(resolveMarkdownFileLinkPosition("/repo/example.ts:12:3", "example.ts:12:5")).toEqual({
+      path: "/repo/example.ts",
+      line: 12,
+      column: 3,
+    });
   });
 });
 

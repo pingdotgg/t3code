@@ -10,6 +10,7 @@ import {
   normalizeMarkdownLinkHrefKey,
   resolveInlineCodeFileLinkMeta,
   resolveMarkdownFileLinkMeta,
+  withMarkdownFileLinkLabelPosition,
 } from "../../markdown-links";
 import { hastPlainTextDeep } from "./markdownHast.logic";
 
@@ -24,7 +25,10 @@ export interface MarkdownLinkBase {
 function fileChipMeta(node: Element, base: MarkdownLinkBase): MarkdownFileLinkMeta | null {
   if (node.tagName === "a" && typeof node.properties.href === "string") {
     const href = normalizeMarkdownLinkHrefKey(node.properties.href);
-    return href ? resolveMarkdownFileLinkMeta(href, base.cwd, base.dir, base.homeDirectory) : null;
+    const meta = href
+      ? resolveMarkdownFileLinkMeta(href, base.cwd, base.dir, base.homeDirectory)
+      : null;
+    return meta ? withMarkdownFileLinkLabelPosition(meta, href, hastPlainTextDeep(node)) : null;
   }
   if (node.tagName === "code" && node.properties.dataInlineCode != null) {
     const meta = resolveInlineCodeFileLinkMeta(
