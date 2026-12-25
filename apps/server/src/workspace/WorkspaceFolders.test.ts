@@ -219,10 +219,11 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
           if (project === undefined) return fs.readDirectoryEntries(directory);
           return held(project).pipe(Effect.as([]));
         },
-        // A dead mount blocks the metadata lookups too, not only the listing.
+        // A dead mount blocks the metadata lookups too, not only the listing. The real read comes
+        // first, so a released call ends without waiting for the disk.
         stat: (target) =>
           path.basename(target) === ".git" && path.dirname(path.dirname(target)) === first.root
-            ? held(first).pipe(Effect.andThen(fs.stat(target)))
+            ? fs.stat(target).pipe(Effect.ensuring(held(first)))
             : fs.stat(target),
       });
       const discover = (root: string) => WorkspaceFolders.discoverFolders(root).pipe(blocking);
