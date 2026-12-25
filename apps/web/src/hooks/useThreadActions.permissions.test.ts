@@ -37,6 +37,7 @@ const state = vi.hoisted(() => ({
     session: { status: "ready" | "stopped" } | null;
     runtime?: null;
     latestTurn: null;
+    pinnedAt?: string;
   }[],
   archivedThreads: [] as ReturnType<typeof archivedShell>[],
   projects: [] as { environmentId: EnvironmentId; id: ProjectId; workspaceRoot: string }[],
@@ -393,6 +394,15 @@ describe("thread action permissions", () => {
       ]);
     },
   );
+
+  it("asks before settling a pinned thread when unpin confirmation is on", async () => {
+    state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);
+    state.threads[0]!.pinnedAt = "2026-01-01T00:00:00.000Z";
+    state.confirm.mockResolvedValue(false);
+    await useThreadActions().settleThread(target);
+    expect(state.confirm).toHaveBeenCalledOnce();
+    expect(state.requests).toEqual([]);
+  });
 
   it("names an archived thread in its delete confirmation and preserves it on cancel", async () => {
     state.threads = [];
