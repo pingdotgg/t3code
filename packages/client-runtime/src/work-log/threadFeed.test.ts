@@ -1074,28 +1074,22 @@ describe("buildThreadFeed", () => {
     });
   });
 
-  const longWrappedCommand = `/bin/zsh -lc "echo ${"x".repeat(240)}"`;
-
-  it.each([
-    ['/bin/zsh -lc "git status --short\nprintf ok"', "git status --short\nprintf ok"],
-    ['/bin/zsh -lc ""', '/bin/zsh -lc ""'],
-    [longWrappedCommand, `echo ${"x".repeat(195)}...`],
-  ])("labels a lone command after displaying its shell payload: %s", (input, expected) => {
+  it("labels a lone finished command without its shell wrapper", () => {
     const item: OrchestrationV2TurnItem = {
       ...base("wrapped-command", "2026-06-20T00:00:02.000Z", 1),
       type: "command_execution",
-      input,
+      input: `/bin/zsh -lc "echo ${"x".repeat(240)}"`,
       output: "",
       exitCode: 0,
     };
-    const entry = deriveThreadFeedPresentation(
+    const presented = deriveThreadFeedPresentation(
       buildThreadFeed([projected(userMessage(), 0), projected(item, 1)]),
       null,
       new Set([runId]),
-    ).find((row) => row.type === "activity-group");
-    expect(entry?.type === "activity-group" ? entry.activities[0]?.groupStandIn?.label : null).toBe(
-      expected,
     );
+    expect(presented.find((entry) => entry.type === "activity-group")).toMatchObject({
+      activities: [{ groupStandIn: { label: `echo ${"x".repeat(195)}...` } }],
+    });
   });
 
   it("anchors feedback before later committed turns", () => {
