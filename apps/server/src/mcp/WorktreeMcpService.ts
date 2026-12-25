@@ -213,12 +213,12 @@ const make = Effect.gen(function* () {
     );
     const projectIsRepository = taskPlan === null || taskPlan.projectIsRepository;
     // Not the full status, which scans the whole checkout.
-    if (
-      projectIsRepository &&
-      (yield* gitWorkflow
-        .repositoryRoot(projectCwd)
-        .pipe(asOperationFailed("Unable to read the project's repository"))) === null
-    ) {
+    const projectRepoRoot = projectIsRepository
+      ? yield* gitWorkflow
+          .repositoryRoot(projectCwd)
+          .pipe(asOperationFailed("Unable to read the project's repository"))
+      : null;
+    if (projectIsRepository && projectRepoRoot === null) {
       return yield* failure(
         "invalid_request",
         `Project workspace '${projectCwd}' is not a git repository.`,
@@ -277,12 +277,25 @@ const make = Effect.gen(function* () {
         .currentBranch(projectCwd)
         .pipe(asOperationFailed("Unable to read the current branch"));
       if (currentBranch === null) {
-        return yield* failure(
-          "invalid_request",
-          "Could not determine the current branch of the project workspace (detached HEAD?). Pass baseRef explicitly.",
-        );
+        // Colocated jj checkouts normally keep Git HEAD detached at @-.
+        const canUseDetachedHead =
+          projectRepoRoot !== null &&
+          (yield* fileSystem
+            .exists(path.join(projectRepoRoot, ".jj", "repo"))
+            .pipe(Effect.orElseSucceed(() => false))) &&
+          (yield* gitWorkflow
+            .hasCommit({ cwd: projectCwd, refName: "HEAD" })
+            .pipe(Effect.orElseSucceed(() => false)));
+        if (!canUseDetachedHead) {
+          return yield* failure(
+            "invalid_request",
+            "Could not determine the current branch of the project workspace (detached HEAD?). Pass baseRef explicitly.",
+          );
+        }
+        baseRef = "HEAD";
+      } else {
+        baseRef = currentBranch;
       }
-      baseRef = currentBranch;
     }
 
     const startFromOrigin =

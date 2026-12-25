@@ -1,4 +1,7 @@
+// oxlint-disable effecttsgo/node-builtin-import -- spawns jj in colocated restore test.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, it } from "@effect/vitest";
 import { EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
@@ -730,5 +733,37 @@ it.effect.each([
       yield* scenario === "setup marker write failure"
         ? retry
         : retry.pipe(Effect.provide(Layer.fresh(layerRestore)));
+    }).pipe(Effect.provide(layerTest)),
+);
+
+const jjAvailable =
+  NodeChildProcess.spawnSync("jj", ["workspace", "add", "--help"], {
+    encoding: "utf8",
+  }).stdout?.includes("--colocate") === true;
+
+it.live.skipIf(!jjAvailable)(
+  "restores a missing worktree through the colocated jj workspace path",
+  () =>
+    Effect.gen(function* () {
+      const { fs, path, workspaceRoot, worktreePath, git, restore, thread } = yield* fixture;
+      const devNull = (yield* HostProcess.isWindows) ? "NUL" : "/dev/null";
+      const jj = (cwd: string, ...args: string[]) => {
+        const r = NodeChildProcess.spawnSync("jj", ["--no-pager", "--color=never", ...args], {
+          cwd,
+          env: { ...process.env, GIT_CONFIG_GLOBAL: devNull, JJ_CONFIG: devNull },
+          encoding: "utf8",
+        });
+        assert.equal(r.status, 0, r.stderr);
+        return r.stdout;
+      };
+      jj(workspaceRoot, "git", "init", "--colocate");
+      jj(workspaceRoot, "new", "-m", "main wip");
+      for (let i = 0; i < 2; i++) {
+        if (i === 1) yield* fs.remove(worktreePath, { recursive: true });
+        yield* restore.restore(thread);
+        assert.equal((yield* fs.stat(path.join(worktreePath, ".jj", "repo"))).type, "File");
+        assert.equal(yield* git(worktreePath, ["branch", "--show-current"]), thread.branch);
+        assert.include(jj(worktreePath, "status"), "Working copy");
+      }
     }).pipe(Effect.provide(layerTest)),
 );
