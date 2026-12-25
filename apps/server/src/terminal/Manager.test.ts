@@ -2278,6 +2278,39 @@ it.layer(
     }),
   );
 
+  it.effect.each([
+    {
+      name: "nvm's derived prefix",
+      platform: "linux" as const,
+      execPath: "/home/user/.nvm/versions/node/v22/bin/node",
+      prefix: "/home/user/.nvm/versions/node/v22",
+      kept: false,
+    },
+    {
+      name: "Homebrew's derived prefix",
+      platform: "darwin" as const,
+      execPath: "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      prefix: "/opt/homebrew",
+      kept: false,
+    },
+    {
+      name: "a person's prefix",
+      platform: "linux" as const,
+      execPath: "/home/user/.nvm/versions/node/v22/bin/node",
+      prefix: "/home/user/custom-prefix",
+      kept: true,
+    },
+  ])("$name", ({ platform, execPath, prefix, kept }) =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        env: { npm_node_execpath: execPath, npm_config_prefix: prefix },
+      }).pipe(Effect.provide(layerWithHostPlatform(platform)));
+      yield* manager.open(openInput());
+      const env = ptyAdapter.spawnInputs[0]?.env;
+      expect(env?.npm_config_prefix).toBe(kept ? prefix : undefined);
+    }),
+  );
+
   it.effect("gives terminal shells a UTF-8 character locale when the server has none", () =>
     Effect.gen(function* () {
       // launchd and systemd start the background service with no LANG or LC_*.
