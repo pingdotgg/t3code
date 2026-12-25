@@ -1255,7 +1255,7 @@ function PullRequestCodeTab({
     nextCursor === null ? null : (
       <div
         ref={sentinelRef}
-        className="flex items-center justify-center gap-2 py-2 text-xs text-muted-foreground"
+        className="flex items-center justify-center gap-2 pt-2 pb-16 text-xs text-muted-foreground"
       >
         {diffQuery.error !== null ? (
           <>
@@ -2207,6 +2207,7 @@ function PullRequestCodeTab({
             renderHeaderMetadata={renderHeaderMetadata}
             renderAnnotation={renderAnnotation}
             unsafeCSSExtra={pullRequestCodeTabCss}
+            endRoom={nextCursor === null ? 64 : 0}
           />
         </div>
         {fileTreeOpen ? (
