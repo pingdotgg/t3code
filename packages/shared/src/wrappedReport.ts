@@ -9,6 +9,7 @@ import {
   WRAPPED_UNTIL,
   WRAPPED_YEAR,
 } from "./wrappedEveryone.ts";
+import type { WrappedMachines } from "./wrappedMachines.ts";
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -197,6 +198,9 @@ export interface WrappedReport {
     readonly models: ReadonlyArray<{ readonly model: WrappedModel; readonly usd: number }>;
     /** Everything beyond the top 3 models (including unlisted models). */
     readonly restUsd: number;
+    /** What the compared days cost, and its place among everyone's T3 Code spend if in the top 10%. */
+    readonly recentUsd: number;
+    readonly topPercent?: number;
     /** Single highest-spend day across all machines. */
     readonly peakDay?: { readonly day: string; readonly usd: number };
     /** Set when one family led prompts in the priced window while another took the majority of spend. */
@@ -206,6 +210,8 @@ export interface WrappedReport {
       readonly spendShare: number;
     };
   };
+  /** The same spend by machine, beside what the agents there cost in every tool. */
+  readonly machines?: WrappedMachines;
   readonly title: WrappedTitle;
 }
 
@@ -709,6 +715,7 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
 }
 
 const MIN_SPEND_USD = 20;
+const COMPARED_FROM_MS = Date.parse(COMPARED_FROM);
 
 function spendReport(
   items: ReadonlyArray<SpendItem>,
@@ -771,8 +778,16 @@ function spendReport(
   );
   const peakDay = peakDayEntry && peakDayEntry.usd >= 1 ? peakDayEntry : undefined;
 
+  const recentUsd = byDay.reduce(
+    (total, { dayMs, usd }) => (dayMs >= COMPARED_FROM_MS ? total + usd : total),
+    0,
+  );
+  const place = topPercent(recentUsd, EVERYONE.stats.spend);
+
   return {
     since: dayOf(sinceAt),
+    recentUsd,
+    ...(place !== null && place <= 10 ? { topPercent: place } : {}),
     totalUsd,
     models: topModels,
     restUsd,

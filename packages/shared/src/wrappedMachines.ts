@@ -1,0 +1,124 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import {
+  USAGE_CONTRACT_VERSION,
+  UsageProviderKind,
+  type UsageSummary,
+} from "@t3tools/contracts/usage";
+import type { WrappedHistory } from "@t3tools/contracts/wrapped";
+import * as Schema from "effect/Schema";
+
+import { usageByComputer } from "./usageMerge.ts";
+
+export interface WrappedMachine {
+  readonly id: string;
+  readonly label: string;
+  readonly kind: EnvironmentMachineKind;
+  /** API-price USD of T3 Code's own turns. */
+  readonly t3Usd: number;
+  /** API-price USD in every tool, or T3 Code's alone when nothing else could be read. */
+  readonly usd: number;
+  readonly countsOtherTools: boolean;
+}
+
+export interface WrappedMachines {
+  /** Most first. */
+  readonly list: ReadonlyArray<WrappedMachine>;
+  readonly t3Usd: number;
+  readonly usd: number;
+  readonly countsOtherTools: boolean;
+}
+
+export interface WrappedMachineSource {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly kind: EnvironmentMachineKind;
+  readonly history: WrappedHistory;
+  /** Null when its usage was not read. */
+  readonly usage: UsageSummary | null;
+}
+
+const isUsageProvider = Schema.is(UsageProviderKind);
+
+/** The provider whose history on disk holds a driver's sessions too. */
+function usageProviderOf(driver: string): UsageProviderKind | null {
+  const provider = driver === "claudeAgent" ? "claude" : driver;
+  return isUsageProvider(provider) ? provider : null;
+}
+
+/** When T3 Code first stored what a turn cost. Earlier spend has no T3 Code side to compare. */
+export const wrappedSpendSince = (histories: ReadonlyArray<WrappedHistory>): number | null => {
+  const starts = histories.flatMap(({ spend }) => (spend && spend.since > 0 ? [spend.since] : []));
+  return starts.length === 0 ? null : Math.min(...starts);
+};
+
+/**
+ * What each computer spent. A provider's history on disk includes the sessions T3 Code ran, so the
+ * larger of the two counts, never their sum.
+ */
+export function wrappedMachines(
+  sources: ReadonlyArray<WrappedMachineSource>,
+): WrappedMachines | undefined {
+  // A thread moved between machines is on both. It counts where it cost more, as in the report.
+  const claims = new Map<string, { source: WrappedMachineSource; driver: string; usd: number }>();
+  for (const source of sources) {
+    const { threads, models, spend } = source.history;
+    for (const { t, m, d = "", usd } of spend?.items ?? []) {
+      const key = `${threads[t]}\n${m === undefined ? "" : models[m]?.name}`;
+      const claim = claims.get(key);
+      if (!claim || usd > claim.usd) claims.set(key, { source, driver: d, usd });
+    }
+  }
+  const computers = usageByComputer(
+    sources.flatMap(({ environmentId, label, usage }) =>
+      usage === null ? [] : [{ environmentId, label, summary: usage }],
+    ),
+    USAGE_CONTRACT_VERSION,
+  );
+  const grouped = new Set(computers.flatMap(({ environmentIds }) => environmentIds));
+  const groups = [
+    ...computers,
+    ...sources.flatMap(({ environmentId }) =>
+      grouped.has(environmentId)
+        ? []
+        : [{ environmentIds: [environmentId], costUsd: new Map<UsageProviderKind, number>() }],
+    ),
+  ];
+
+  const list = groups
+    .map(({ environmentIds, costUsd }): WrappedMachine => {
+      const inT3 = new Map<UsageProviderKind | null, number>();
+      const byEnvironment = new Map(environmentIds.map((id) => [id, 0]));
+      for (const { source, driver, usd } of claims.values()) {
+        const known = byEnvironment.get(source.environmentId);
+        if (known === undefined) continue;
+        byEnvironment.set(source.environmentId, known + usd);
+        const provider = usageProviderOf(driver);
+        inT3.set(provider, (inT3.get(provider) ?? 0) + usd);
+      }
+      const t3Usd = Array.from(inT3.values()).reduce((total, usd) => total + usd, 0);
+      const elsewhere = Array.from(costUsd, ([provider, usd]) =>
+        Math.max(0, usd - (inT3.get(provider) ?? 0)),
+      ).reduce((total, usd) => total + usd, 0);
+      // One computer can run several servers. It goes by the name of the one used most.
+      const [busiest] = Array.from(byEnvironment).sort((a, b) => b[1] - a[1])[0]!;
+      const { label, kind } = sources.find(({ environmentId }) => environmentId === busiest)!;
+      return {
+        id: busiest,
+        label,
+        kind,
+        t3Usd,
+        usd: t3Usd + elsewhere,
+        countsOtherTools: costUsd.size > 0,
+      };
+    })
+    .filter(({ usd }) => usd >= 1)
+    .sort((a, b) => b.usd - a.usd);
+  if (list.length === 0) return undefined;
+  return {
+    list,
+    t3Usd: list.reduce((total, { t3Usd }) => total + t3Usd, 0),
+    usd: list.reduce((total, { usd }) => total + usd, 0),
+    countsOtherTools: list.some(({ countsOtherTools }) => countsOtherTools),
+  };
+}

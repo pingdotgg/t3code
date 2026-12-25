@@ -142,6 +142,7 @@
     "./devProxy": "./src/devProxy.ts",
     "./usageMerge": "./src/usageMerge.ts",
     "./wrappedEveryone": "./src/wrappedEveryone.ts",
+    "./wrappedMachines": "./src/wrappedMachines.ts",
     "./wrappedReport": "./src/wrappedReport.ts",
     "./usageFormat": "./src/usageFormat.ts",
     "./usageLimits": "./src/usageLimits.ts",

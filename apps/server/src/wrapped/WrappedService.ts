@@ -209,7 +209,10 @@ const make = Effect.gen(function* () {
     };
 
     const turns: Array<readonly [number, number, number]> = [];
-    const spendTotals = new Map<string, { t: number; m: number | undefined; usd: number }>();
+    const spendTotals = new Map<
+      string,
+      { t: number; m: number | undefined; d: string; usd: number }
+    >();
     const dayTotals = new Map<string, { t: number; dayMs: number; usd: number }>();
     let earliestAt = Infinity;
 
@@ -245,7 +248,7 @@ const make = Effect.gen(function* () {
       const key = `${t}:${m ?? ""}`;
       const existing = spendTotals.get(key);
       if (existing) existing.usd += usd;
-      else spendTotals.set(key, { t, m, usd });
+      else spendTotals.set(key, { t, m, d: row.driver ?? "", usd });
       if (Number.isFinite(endedAt)) {
         const dayMs = Math.floor(endedAt / 86_400_000) * 86_400_000;
         const dayKey = `${t}:${dayMs}`;
@@ -261,9 +264,10 @@ const make = Effect.gen(function* () {
         : {
             since: Number.isFinite(earliestAt) ? earliestAt : 0,
             items: Array.from(spendTotals.values())
-              .map(({ t, m, usd }) => ({
+              .map(({ t, m, d, usd }) => ({
                 t,
                 ...(m === undefined ? {} : { m }),
+                d,
                 usd: Math.round(usd * 100) / 100,
               }))
               .filter((item) => item.usd > 0),

@@ -33,6 +33,7 @@ import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, rasterizeSvg } from "../../ui/uikit.ts";
+import { UsageAccessCard } from "../usage/UsageAccessCard.tsx";
 import { WrappedStoryView } from "./WrappedStoryView.tsx";
 
 const MARK = 230;
@@ -137,7 +138,8 @@ export function WrappedScreen() {
   const m = useMessages();
   const insets = useSafeArea("top", "left", "right");
   const bottomInset = useBottomInset();
-  const { appearance } = useTheme();
+  const theme = useTheme();
+  const { appearance } = theme;
   const live = useWrapped();
   const machines = deduplicateWrappedEnvironments(live.environments);
   const connectable = useConnectableMachines(live);
@@ -169,6 +171,26 @@ export function WrappedScreen() {
       }
     }
   };
+
+  if (!hasStory && live.accessPrompts.length > 0) {
+    return (
+      <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+        {Platform.OS === "ios" ? <NavigationBar title={{ text: "" }} /> : null}
+        <ScrollView contentInsetAdjustmentBehavior="never" layout={{ flex: 1 }}>
+          <ScrollViewContent
+            layout={{
+              paddingTop: insets.top,
+              paddingBottom: bottomInset + 24,
+              paddingLeft: insets.left + 16,
+              paddingRight: insets.right + 16,
+            }}
+          >
+            <UsageAccessCard prompts={live.accessPrompts} />
+          </ScrollViewContent>
+        </ScrollView>
+      </View>
+    );
+  }
 
   return (
     <View layout={{ flex: 1 }} style={{ background: START.bg }}>

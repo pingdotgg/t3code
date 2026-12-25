@@ -1,6 +1,7 @@
 /* oxlint-disable shadcn/no-unknown-classes -- The chapters own their palette */
 
 import type { WrappedFamily } from "@t3tools/contracts/wrapped";
+import type { WrappedMachine } from "@t3tools/shared/wrappedMachines";
 import { startedCurve, type WrappedReport, type WrappedTrend } from "@t3tools/shared/wrappedReport";
 import { Num, part, Plural, plural, T, useGT, useLocale, Var } from "gt-react";
 import {
@@ -17,6 +18,7 @@ import { observeResize } from "~/lib/observeResize";
 
 import { FAMILIES, familyColor, familyName, leadingFamily, Logo, shownFamilies } from "./families";
 import { CITY_DONE, type City, layCity, paintCity, RECORD_AT, towerAt } from "./city";
+import { MachineArt, machineAspect } from "./machineArt";
 import { layLaps, middleOf, paintLaps, partAt } from "./laps";
 import { formatHourLabel, measure } from "./scene";
 import { clamp, d, prefersReducedMotion, smoothPath, transportBottom, type Vp } from "./stage";
@@ -29,6 +31,7 @@ export type SlideId =
   | "families"
   | "mainModel"
   | "spend"
+  | "machines"
   | "launches"
   | "handoffs"
   | "hours"
@@ -87,6 +90,15 @@ export const LOOKS: Record<Exclude<SlideId, "finale">, SlideLook> = {
     dim: "rgba(247,243,232,.72)",
     accent: "#6EE7B7",
     dark: true,
+  },
+  machines: {
+    id: "machines",
+    dur: 9000,
+    bg: "#FFD02E",
+    ink: "#1A1300",
+    dim: "rgba(26,19,0,.74)",
+    accent: "#1B33D1",
+    dark: false,
   },
   launches: {
     id: "launches",
@@ -191,6 +203,22 @@ export const ENDING: SlideLook = {
   dark: false,
 };
 
+/**
+ * What the machines slide can say: how much of all spend was in T3 Code, or the least it was when
+ * other tools could not be counted everywhere. Without them it is the person's place among others,
+ * else which machine spent the most, as the spend slide has already told T3 Code's total.
+ */
+function machinesStory({
+  machines,
+  spend,
+}: WrappedReport): "share" | "atLeast" | "place" | "most" | null {
+  if (!machines || !spend) return null;
+  if (machines.list.every(({ countsOtherTools }) => countsOtherTools)) return "share";
+  if (machines.countsOtherTools) return "atLeast";
+  if (spend.topPercent !== undefined) return "place";
+  return machines.list.length > 1 ? "most" : null;
+}
+
 /** Which slides a year has enough history for, in order. */
 export function slidesOf(report: WrappedReport): ReadonlyArray<SlideId> {
   const story = report.families ? familyStory(report.families) : null;
@@ -200,6 +228,7 @@ export function slidesOf(report: WrappedReport): ReadonlyArray<SlideId> {
     ...(story ? (["families"] as const) : []),
     ...(report.mainModel ? (["mainModel"] as const) : []),
     ...(report.spend ? (["spend"] as const) : []),
+    ...(machinesStory(report) ? (["machines"] as const) : []),
     ...(report.launches ? (["launches"] as const) : []),
     ...(report.handoffs?.length ? (["handoffs"] as const) : []),
     ...(report.hours ? (["hours"] as const) : []),
@@ -1758,6 +1787,245 @@ export function SpendSlide({ report, vp }: SlideProps) {
 }
 
 /* ───────────────────────── Handoffs ───────────────────────── */
+
+/* ───────────────────────── Machines ───────────────────────── */
+
+const MOST_MACHINES = 4;
+/** A machine's size shows its spend, but never so small that its screen cannot be read. */
+const LEAST_SCALE = 0.55;
+/** The three lines beside a machine on a phone. */
+const LEAST_ROW = 62;
+
+export function MachinesSlide({ report, vp }: SlideProps) {
+  const locale = useLocale();
+  const machines = report.machines!;
+  const spend = report.spend!;
+  const story = machinesStory(report);
+  const { list } = machines;
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState(0);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the machines fill the room the sentence leaves, which only the browser knows
+  useLayoutEffect(() => {
+    const box = boxRef.current!;
+    return observeResize(box, () => setRoom(box.clientHeight));
+  }, []);
+  const fits = vp.portrait && room > 0 ? Math.floor(room / LEAST_ROW) : MOST_MACHINES;
+  const most = clamp(1, fits, MOST_MACHINES);
+  const shown = list.length > most ? list.slice(0, most - 1) : list;
+  const others = list.slice(shown.length);
+  const sum = (of: (machine: WrappedMachine) => number) =>
+    others.reduce((total, machine) => total + of(machine), 0);
+  const rows = [
+    ...shown.map((machine) => ({ ...machine, count: 1 })),
+    ...(others.length > 0
+      ? [
+          {
+            id: "others",
+            label: "",
+            kind: "server" as const,
+            count: others.length,
+            usd: sum(({ usd }) => usd),
+            t3Usd: sum(({ t3Usd }) => t3Usd),
+            countsOtherTools: others.some(({ countsOtherTools }) => countsOtherTools),
+          },
+        ]
+      : []),
+  ];
+  const largest = Math.max(...rows.map(({ usd }) => usd));
+  // Area follows spend, so a machine that cost four times as much looks four times as big.
+  const scaled = rows.map((row) => ({
+    ...row,
+    scale: Math.max(LEAST_SCALE, Math.sqrt(row.usd / largest)),
+  }));
+  const gap = vp.portrait ? 8 : clamp(28, vp.w * 0.05, 90);
+  const wide = scaled.reduce((total, { kind, scale }) => total + machineAspect(kind) * scale, 0);
+  const alone = list.length === 1;
+  // What a machine's name, amount and share take below it. In rows they sit beside it.
+  const words = alone ? (vp.portrait ? 110 : 0) : vp.portrait ? 0 : clamp(84, vp.w * 0.075, 124);
+  const tallest = vp.portrait
+    ? alone
+      ? Math.min(room - words, (vp.w - 2 * vp.m) / machineAspect(rows[0]!.kind))
+      : Math.min(room / rows.length - gap, (vp.w * 0.42) / 1.62)
+    : Math.min(
+        room - words,
+        vp.h * (alone ? 0.42 : 0.36),
+        (vp.w - 2 * vp.m - gap * (rows.length - 1)) / wide,
+      );
+  const share = machines.t3Usd / machines.usd;
+
+  return (
+    <Slide
+      vp={vp}
+      title={
+        story === "share" ? (
+          <T>
+            All your tools came to{" "}
+            <span style={{ whiteSpace: "nowrap" }}>
+              <Key>
+                <Count to={machines.usd} fmt={(n) => format.dollars(n, locale)} />
+              </Key>
+              .
+            </span>{" "}
+            <Key>
+              <Var>{format.percent(share, locale)}</Var>
+            </Key>{" "}
+            was in T3 Code.
+          </T>
+        ) : story === "atLeast" ? (
+          <T>
+            Your tools came to at least{" "}
+            <Key>
+              <Count to={machines.usd} fmt={(n) => format.dollars(n, locale)} />
+            </Key>
+            .
+          </T>
+        ) : story === "place" ? (
+          <T>
+            You outspent{" "}
+            <Key>
+              <Var>{format.beatPercent(spend.topPercent!, locale)}</Var>
+            </Key>{" "}
+            of people in T3 Code.
+          </T>
+        ) : (
+          <T>
+            <Key>
+              <Var>{list[0]!.label}</Var>
+            </Key>{" "}
+            spent the most.
+          </T>
+        )
+      }
+      rank={machines.countsOtherTools ? spend.topPercent : undefined}
+      line={
+        story === "most" ? (
+          <T>
+            <b>
+              <Var>{format.dollars(list[0]!.usd, locale)}</Var>
+            </b>{" "}
+            of your <Var>{format.dollars(machines.usd, locale)}</Var> in T3 Code.
+          </T>
+        ) : (
+          <T>
+            You spent{" "}
+            <b>
+              <Var>{format.dollars(spend.recentUsd, locale)}</Var>
+            </b>{" "}
+            in T3 Code in the last 30 days.
+          </T>
+        )
+      }
+    >
+      <div
+        ref={boxRef}
+        style={{
+          flex: 1,
+          minHeight: 0,
+          display: "flex",
+          flexDirection: vp.portrait ? "column" : "row",
+          alignItems: vp.portrait ? "stretch" : "flex-end",
+          justifyContent: vp.portrait ? "space-evenly" : alone ? "flex-start" : "center",
+          gap,
+        }}
+      >
+        {scaled.map((machine, index) => {
+          const side = vp.portrait ? !alone : alone;
+          return (
+            <div
+              key={machine.id}
+              className="hz-fade"
+              style={{
+                display: "flex",
+                flexDirection: side ? "row" : "column",
+                alignItems: "center",
+                gap: side ? (vp.portrait ? 20 : gap) : 14,
+                minWidth: 0,
+                ...d(200 + index * 110),
+              }}
+            >
+              <div
+                style={{
+                  flex: "none",
+                  display: "flex",
+                  justifyContent: "center",
+                  width: vp.portrait && !alone ? vp.w * 0.42 : undefined,
+                }}
+              >
+                <MachineArt
+                  kind={machine.kind}
+                  lit={machine.countsOtherTools ? machine.t3Usd / machine.usd : 1}
+                  height={Math.max(0, tallest) * machine.scale}
+                  delay={420 + index * 110}
+                />
+              </div>
+              <div
+                style={{
+                  minWidth: 0,
+                  textAlign: side ? "left" : "center",
+                  fontWeight: 600,
+                  lineHeight: 1.2,
+                  fontSize: clamp(14, vp.w * 0.0125, 19),
+                }}
+              >
+                <div
+                  style={{
+                    color: "var(--hg-dim)",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                    maxWidth: side ? undefined : clamp(140, vp.w * 0.2, 300),
+                  }}
+                >
+                  {machine.id === "others" ? (
+                    <T>
+                      <Var>{format.count(machine.count, locale)}</Var> more machines
+                    </T>
+                  ) : (
+                    machine.label
+                  )}
+                </div>
+                <div
+                  style={{
+                    fontSize: alone ? clamp(40, vp.w * 0.05, 84) : clamp(24, vp.w * 0.026, 42),
+                    fontWeight: 700,
+                    letterSpacing: "-0.045em",
+                    fontVariantNumeric: "tabular-nums",
+                  }}
+                >
+                  {format.dollars(machine.usd, locale)}
+                </div>
+                {!machines.countsOtherTools ? null : (
+                  <div style={{ color: "var(--hg-accent)" }}>
+                    {machine.countsOtherTools ? (
+                      <T>
+                        <Var>{format.percent(machine.t3Usd / machine.usd, locale)}</Var> in T3 Code
+                      </T>
+                    ) : (
+                      <T>T3 Code only</T>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <div style={{ flex: "none", paddingTop: clamp(12, vp.h * 0.022, 22) }}>
+        <Label vp={vp} style={{ whiteSpace: "normal" }}>
+          <T>
+            At API prices since <Var>{format.longDay(spend.since, locale)}</Var>, not what you paid.
+          </T>
+          {spend.topPercent === undefined ? null : (
+            <>
+              {" "}
+              <T>The ranking only compares what people spent in T3 Code.</T>
+            </>
+          )}
+        </Label>
+      </div>
+    </Slide>
+  );
+}
 
 const LAUNCH_TICKS = [
   [1, "hour"],

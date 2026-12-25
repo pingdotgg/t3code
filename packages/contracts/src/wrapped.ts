@@ -69,6 +69,8 @@ export const WrappedHistory = Schema.Struct({
         Schema.Struct({
           t: WrappedIndex,
           m: Schema.optionalKey(WrappedIndex),
+          /** The thread's provider, to find its share of what that provider's own history adds up to. */
+          d: Schema.optionalKey(Schema.String),
           usd: Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0)),
         }),
       ),

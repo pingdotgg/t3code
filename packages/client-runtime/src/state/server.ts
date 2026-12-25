@@ -1873,7 +1873,8 @@ export function createServerEnvironmentAtoms<R, E>(
       execute: (input, _emit, saved) =>
         Option.isSome(saved) &&
         saved.value.fromThreads !== 1 &&
-        saved.value.spend?.byDay !== undefined
+        saved.value.spend?.byDay !== undefined &&
+        saved.value.spend.items.every(({ d }) => d !== undefined)
           ? Effect.succeed(saved.value)
           : request(WS_METHODS.serverGetWrappedHistory, input).pipe(
               Effect.catchCauseIf(

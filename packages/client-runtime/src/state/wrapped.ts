@@ -1,12 +1,22 @@
+import { AuthProvidersManageScope, sessionGrantsScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
-import type { WrappedHistory } from "@t3tools/contracts/wrapped";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { UsageDay, type UsageSummary } from "@t3tools/contracts/usage";
+import { WRAPPED_UNTIL } from "@t3tools/shared/wrappedEveryone";
+import {
+  type WrappedMachineSource,
+  wrappedMachines,
+  wrappedSpendSince,
+} from "@t3tools/shared/wrappedMachines";
 import { buildWrappedReport, type WrappedReport } from "@t3tools/shared/wrappedReport";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import { isUnknownRequestTag } from "./server.ts";
+import { type UsageAccessPrompt, unansweredUsageAccessRequests } from "./usageAccess.ts";
 import { canReadWrapped, type WrappedAtomOptions } from "./wrappedPreload.ts";
 
 /**
@@ -132,27 +142,46 @@ export interface WrappedView {
   readonly isPending: boolean;
   /** Everything the ready machines know, as one year. Null while `isPending`. */
   readonly report: WrappedReport | null;
+  /** Agents that wait for permission before their spend outside T3 Code can count. */
+  readonly accessPrompts: ReadonlyArray<UsageAccessPrompt>;
 }
 
 /** How long the start page waits for every machine before it offers to start without the rest. */
 const PATIENCE = "2 seconds";
 
+/** A first scan of every agent's history can take minutes. The story starts without it after this. */
+const USAGE_PATIENCE = "8 seconds";
+
+const LAST_AT = Date.parse(WRAPPED_UNTIL) - 1;
+const utcDay = (at: number) => UsageDay.make(DateTime.formatIsoDateUtc(DateTime.makeUnsafe(at)));
+
 export function createWrappedViewAtom(options: WrappedAtomOptions) {
   return Atom.family((timeZone: string) => {
     const patienceAtom = Atom.make(Effect.sleep(PATIENCE));
+    // An answer starts a new scan, so each number of open questions has its own wait.
+    const usagePatienceAtom = Atom.family((_openQuestions: number) =>
+      Atom.make(Effect.sleep(USAGE_PATIENCE)),
+    );
     return Atom.make((get): WrappedView => {
-      const histories: WrappedHistory[] = [];
+      const sources: WrappedMachineSource[] = [];
       const read = (
         environmentId: EnvironmentId,
-        { connection, serverConfig }: EnvironmentPresentation,
+        { connection, entry, serverConfig }: EnvironmentPresentation,
       ): WrappedMachineStatus => {
+        const { label } = entry.target;
         const isConnected = connection.phase === "connected";
         const session = isConnected ? get(options.sessionStateAtom(environmentId)) : null;
         if (session?._tag === "Success" && !canReadWrapped(session)) return "denied";
         // A saved year answers at once, also for a machine that is offline now.
         const result = get(options.server.wrappedHistory({ environmentId, input: {} }));
         if (result._tag === "Success") {
-          histories.push(result.value);
+          sources.push({
+            environmentId,
+            label,
+            kind: resolveEnvironmentMachineKind(serverConfig),
+            history: result.value,
+            usage: null,
+          });
           return "ready";
         }
         if (session === null) {
@@ -174,14 +203,57 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
           status: read(environmentId, presentation),
         }),
       );
-      const isPending =
+      const isReading =
         environments.some(({ status }) => status === "loading") &&
-        (histories.length === 0 || get(patienceAtom)._tag !== "Success");
+        (sources.length === 0 || get(patienceAtom)._tag !== "Success");
+      const since = isReading ? null : wrappedSpendSince(sources.map(({ history }) => history));
+      const accessPrompts: UsageAccessPrompt[] = [];
+      let isCounting = false;
+      const readUsage = (source: WrappedMachineSource, sinceAt: number): UsageSummary | null => {
+        const { environmentId, label } = source;
+        const session = get(options.sessionStateAtom(environmentId));
+        if (session._tag !== "Success" || !canReadWrapped(session)) return null;
+        const result = get(
+          options.server.usageSummary({
+            environmentId,
+            // T3 Code's own spend starts and ends on UTC days, so the rest has to as well.
+            input: { sinceDay: utcDay(sinceAt), untilDay: utcDay(LAST_AT), timeZone: "UTC" },
+          }),
+        );
+        if (result._tag === "Initial" || result.waiting) isCounting = true;
+        if (result._tag !== "Success") return null;
+        if (result.value.sources.some(({ refreshing }) => refreshing)) isCounting = true;
+        for (const { instanceId, driver } of unansweredUsageAccessRequests({
+          canAnswer: sessionGrantsScope(session.value, AuthProvidersManageScope),
+          summary: result.value,
+          config: get(options.server.configValueAtom(environmentId)),
+        })) {
+          accessPrompts.push({ environmentId, environmentLabel: label, instanceId, driver });
+        }
+        return result.value;
+      };
+      const counted =
+        since === null
+          ? sources
+          : sources.map((source) => ({ ...source, usage: readUsage(source, since) }));
+      const isPending =
+        isReading ||
+        (isCounting && get(usagePatienceAtom(accessPrompts.length))._tag !== "Success");
+      const machines = wrappedMachines(counted);
       return {
         environments,
         isPending,
+        accessPrompts,
         report:
-          isPending || histories.length === 0 ? null : buildWrappedReport(histories, timeZone),
+          isPending || sources.length === 0
+            ? null
+            : {
+                ...buildWrappedReport(
+                  sources.map(({ history }) => history),
+                  timeZone,
+                ),
+                ...(machines ? { machines } : {}),
+              },
       };
     }).pipe(Atom.withLabel(`wrapped:${timeZone}`));
   });
