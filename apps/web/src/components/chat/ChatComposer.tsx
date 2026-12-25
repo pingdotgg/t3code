@@ -130,7 +130,6 @@ import {
   collapseExpandedComposerCursor,
   composerSubmissionIntentForKey,
   sendAndNextChordMeanings,
-  composerStateAtOffset,
   composerStateAtPromptEnd,
   detectComposerTrigger,
   expandCollapsedComposerCursor,
@@ -231,7 +230,6 @@ import {
   formatComposerContextReference,
   threadContextRecord,
   toKindScopedComposerContextId,
-  isInsideMarkdownCode,
 } from "@t3tools/shared/composerContextReferences";
 import {
   shouldUseCompactComposerPrimaryActions,
@@ -431,9 +429,9 @@ function consumePasteAsTextShortcut(deadline: { current: number }): boolean {
 /** Starts at the caret the draft was left with, or at its end. */
 function composerStateForDraft(draftKey: string, prompt: string) {
   const saved = readComposerDraftSelection(draftKey, prompt);
-  const state = composerStateAtOffset(prompt, saved?.start ?? prompt.length);
-  // The editor opens no menu inside code, so a caret restored there opens none either.
-  return saved && isInsideMarkdownCode(prompt, saved.start) ? { ...state, trigger: null } : state;
+  if (saved === null) return composerStateAtPromptEnd(prompt);
+  // Coming back to a draft opens no suggestion menu mid-text; typing there does.
+  return { cursor: collapseExpandedComposerCursor(prompt, saved.start), trigger: null };
 }
 
 export interface ChatComposerHandle {

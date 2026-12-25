@@ -4,7 +4,7 @@ const MAX_DRAFT_SELECTIONS = 100;
 
 const selectionByDraftKey = new Map<string, ComposerSelectionRange & { readonly text: string }>();
 
-/** Remembers a draft's caret or selection until the app closes. The end of the text is the default. */
+/** Remembers the most recent drafts' carets or selections, in memory only. The end is the default. */
 export function saveComposerDraftSelection(
   draftKey: string,
   text: string,

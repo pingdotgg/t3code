@@ -276,17 +276,10 @@ export function composerStateAtPromptEnd(
   cursor: number;
   trigger: ComposerTrigger | null;
 } {
-  return composerStateAtOffset(text, text.length, literalText);
-}
-
-export function composerStateAtOffset(
-  text: string,
-  offset: number,
-  literalText = false,
-): { cursor: number; trigger: ComposerTrigger | null } {
+  const cursor = collapseExpandedComposerCursor(text, text.length, literalText);
   return {
-    cursor: collapseExpandedComposerCursor(text, offset, literalText),
-    trigger: literalText ? null : detectComposerTrigger(text, offset),
+    cursor,
+    trigger: literalText ? null : detectComposerTrigger(text, text.length),
   };
 }
 
