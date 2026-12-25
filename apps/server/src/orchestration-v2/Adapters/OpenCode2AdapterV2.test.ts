@@ -27,6 +27,7 @@ import {
   type OrchestrationV2TurnItem,
   type ProviderReplayEntry,
 } from "@t3tools/contracts";
+import { PROVIDER_RETRY_BUDGET_MS } from "@t3tools/provider-core/server/failure";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -9759,6 +9760,114 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       );
       assert.isFalse(yield* runtime.hasPendingBackgroundWork!);
     }).pipe(Effect.scoped, Effect.provide(IdAllocator.layer)),
+  );
+
+  const retriedStep = {
+    sessionID: SESSION,
+    assistantMessageID: "msg_0eb735d5b001oAFVeY5jz3WD4Z",
+  };
+  const retryEv = (attempt: number, delayMs: number, error: Record<string, unknown>) =>
+    ev("session.retry.scheduled", { ...retriedStep, attempt, at: 1 + delayMs, error });
+
+  it.effect.each([
+    { stopped: false, status: "failed" },
+    { stopped: true, status: "interrupted" },
+  ] as const)(
+    "ends a turn whose provider retries outlast the retry budget: %o",
+    ({ stopped, status }) =>
+      Effect.gen(function* () {
+        const error = {
+          type: "provider.transport",
+          message: "Can't reach llm-proxy.invalid. Check the network connection.",
+        };
+        const retryDelayMs = 30_000;
+        const attempts = Array.from(
+          { length: PROVIDER_RETRY_BUDGET_MS / retryDelayMs },
+          (_, index) => index + 1,
+        );
+        const gate = makeProviderReplayGate(attempts.map((attempt) => `retry ${attempt}`));
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq(),
+            execStart(),
+            ...attempts.flatMap((attempt) => [
+              ev(
+                "session.step.started",
+                { ...retriedStep, agent: "build", model: defaultModel, started: 1 },
+                `retry ${attempt}`,
+              ),
+              retryEv(attempt + 1, retryDelayMs, error),
+            ]),
+            ...(stopped ? interruptSeq() : []),
+            ...interruptSeq(),
+            ...(stopped ? [] : [execInt()]),
+          ],
+          { replayGate: gate },
+        );
+        const turn = yield* thread.startTurn("hi");
+        for (const attempt of attempts) {
+          gate.release(`retry ${attempt}`);
+          yield* harness.awaitEventOf(
+            "turn_item.updated",
+            ({ turnItem }) => turnItem.type === "error" && turnItem.retry?.attempt === attempt,
+          );
+          if (stopped && attempt === attempts.length) yield* turn.interrupt();
+          assert.lengthOf(harness.terminals(), 0);
+          yield* TestClock.adjust(retryDelayMs);
+        }
+        const terminal = yield* turn
+          .awaitTerminal()
+          .pipe(Effect.timeoutOption("5 seconds"), TestClock.withLive);
+        assert.isTrue(Option.isSome(terminal), "the turn is still retrying after the retry budget");
+        assert.deepInclude(Option.getOrThrow(terminal), { status });
+      }),
+  );
+
+  it.effect("keeps a turn through an announced wait past the retry budget and a recovery", () =>
+    Effect.gen(function* () {
+      const error = { type: "provider.rate-limit", message: "Rate limit exceeded.", status: 429 };
+      const tickMs = 30_000;
+      const budgetTicks = PROVIDER_RETRY_BUDGET_MS / tickMs;
+      // The announced wait, then all but the last tick of the budget its attempt gets.
+      const waiting = Array.from({ length: 2 * budgetTicks - 1 }, (_, index) => `wait ${index}`);
+      const quiet = Array.from({ length: budgetTicks + 1 }, (_, index) => `quiet ${index}`);
+      const gate = makeProviderReplayGate([...waiting, "recovered", ...quiet, "done"]);
+      const heartbeats = (labels: ReadonlyArray<string>) =>
+        labels.map((label) => ev("server.heartbeat", {}, label));
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          retryEv(2, PROVIDER_RETRY_BUDGET_MS, error),
+          ...heartbeats(waiting),
+          ev("session.text.started", { ...retriedStep, ordinal: 0 }, "recovered"),
+          ...heartbeats(quiet),
+          ev("session.text.ended", { ...retriedStep, ordinal: 0, text: "DONE" }, "done"),
+          execOk(),
+        ],
+        { replayGate: gate },
+      );
+      // Heartbeats keep the event stream from reconnecting; the replay has no interrupt to answer.
+      const pass = Effect.fnUntraced(function* (labels: ReadonlyArray<string>, next: string) {
+        for (const [index, label] of labels.entries()) {
+          yield* TestClock.adjust(tickMs);
+          gate.release(label);
+          yield* Effect.promise(() => gate.waitForReached(labels[index + 1] ?? next));
+        }
+        assert.lengthOf(harness.terminals(), 0);
+      });
+      const turn = yield* thread.startTurn("hi");
+      yield* harness.awaitEventOf("turn_item.updated", (e) => e.turnItem.type === "error");
+      yield* pass(waiting, "recovered");
+      gate.release("recovered");
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "error" && e.turnItem.status === "completed",
+      );
+      yield* pass(quiet, "done");
+      gate.release("done");
+      assert.deepInclude(yield* turn.awaitTerminal(), { status: "completed", failure: null });
+    }),
   );
 
   it.effect(
