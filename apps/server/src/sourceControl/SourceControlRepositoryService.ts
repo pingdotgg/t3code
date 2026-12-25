@@ -170,11 +170,11 @@ function publishPushFailureDetail(input: {
 }): string {
   const created = `Created ${input.urls.nameWithOwner} and added it as remote "${input.remoteName}", but the push failed`;
   const switchToHttps = `git remote set-url ${input.remoteName} ${input.urls.url}`;
-  const usesSsh = input.remoteUrl === input.urls.sshUrl;
+  const usesSsh = cloneUrlProtocol(input.remoteUrl) === "ssh";
   switch (input.reason) {
     case "authentication_failed":
       if (input.sshFailed) {
-        return `${created} because SSH failed and Git could not authenticate over HTTPS either. Add an SSH key to your account or check your Git credentials, then try again.`;
+        return `${created} because SSH failed and Git could not authenticate with the HTTPS address either. Add an SSH key to your account or check your Git credentials, then try again.`;
       }
       return usesSsh
         ? `${created} because SSH authentication was rejected. Add an SSH key to your account, or switch the remote to HTTPS with "${switchToHttps}", then push again.`
@@ -182,7 +182,9 @@ function publishPushFailureDetail(input: {
     case "host_key_unverified":
       return `${created} because the host's SSH key is not trusted yet. Verify it by connecting once with ssh, or switch the remote to HTTPS with "${switchToHttps}", then push again.`;
     default:
-      return `${created}. Fix the problem, then push again.`;
+      return input.sshFailed
+        ? `${created} because SSH failed and Git could not push to the HTTPS address either. Fix the problem, then try again.`
+        : `${created}. Fix the problem, then push again.`;
   }
 }
 
@@ -773,7 +775,8 @@ export const make = Effect.gen(function* () {
 
       // Like clone, an auto-selected SSH remote switches to HTTPS when SSH is refused;
       // otherwise the remote keeps failing every later fetch and push.
-      const canSwitchToHttps = input.protocol !== "ssh" && remoteUrl === urls.sshUrl;
+      // Some hosts have only one address, which both URLs name.
+      const canSwitchToHttps = input.protocol !== "ssh" && remoteUrl !== urls.url;
       const pushed = yield* push(remoteUrl).pipe(
         Effect.catchIf(
           (error) => canSwitchToHttps && isSshRejection(error),
