@@ -1,5 +1,5 @@
 // Adapted from opencode (MIT). Copyright (c) 2025 opencode. See LICENSE.opencode.
-import { pipe } from "effect/Function";
+import * as Function from "effect/Function";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { inspectPresentation, type DeckSnapshot } from "@betteroffice/pptx";
@@ -148,7 +148,7 @@ function scripts(text: string): FallbackScript[] {
  * fonts, chart text or hidden flags.
  */
 export function deckText(bytes: Uint8Array, snapshot: DeckSnapshot): DeckText {
-  return pipe(
+  return Function.pipe(
     withoutMedia(bytes),
     inspectPresentation,
     decodeInspected,

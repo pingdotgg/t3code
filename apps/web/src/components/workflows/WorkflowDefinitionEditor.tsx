@@ -2,7 +2,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { normalizeLineBreaks, type FileContents } from "@pierre/diffs";
 import { Editor, type EditorFactory, type EditorOptions, type Marker } from "@pierre/diffs/edit";
 import { EditProvider, File, Virtualizer } from "@pierre/diffs/react";
-import { type EnvironmentId, type WorkflowDefinitionProblem } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { WorkflowDefinitionProblem } from "@t3tools/contracts/workflow";
 import {
   isAtomCommandInterrupted,
   atomCommandFailureMessage,
@@ -25,6 +26,7 @@ import { DiffWorkerPoolProvider } from "../DiffWorkerPoolProvider";
 import { useEditableAfterHighlight } from "../files/useEditableAfterHighlight";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import newWorkflow from "./newWorkflow.js.template?raw";
 import {
   type DiskChange,
   diskChange,
@@ -352,17 +354,6 @@ function Surface({
   );
 }
 
-const NEW_FILE = `const { workflow, step, agent, ask, stop } = T3;
-
-workflow(
-  "my-workflow",
-  { version: 1, payload: Schema.Struct({}) },
-  Effect.fn(function* () {
-    // yield* agent("first", { project: "/path/to/project", brief: "What to do." });
-  }),
-);
-`;
-
 /**
  * The files that define this server's workflows: the list of them, or `file` in an editor. A
  * `file` the folder does not have yet is a new one, which exists once it is saved.
@@ -500,7 +491,7 @@ export default function WorkflowDefinitionEditor({
             source={shown?.source ?? ""}
             revision={revision}
             onDisk={shown?.problems ?? []}
-            {...(shown === null ? { draft: NEW_FILE } : {})}
+            {...(shown === null ? { draft: newWorkflow } : {})}
             offline={away !== null}
             onDelete={single || shown === null ? undefined : () => removeFile(file)}
             onClose={() => onOpen(null)}
@@ -551,6 +542,7 @@ export default function WorkflowDefinitionEditor({
                 }}
               >
                 <Input
+                  dir="ltr"
                   autoFocus
                   size="sm"
                   aria-label={gt`File name`}
