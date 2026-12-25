@@ -318,6 +318,10 @@ export interface ProviderSessionManagerV2Shape {
     Option.Option<ProviderAdapter.ProviderAdapterSessionRuntime>,
     ProviderSessionManagerV2Error
   >;
+  readonly isThreadLoaded?: (
+    sessionId: ProviderSessionId,
+    threadId: ThreadId,
+  ) => Effect.Effect<boolean>;
   readonly isLive: (providerSessionId: ProviderSessionId) => Effect.Effect<boolean>;
   readonly close: (
     providerSessionId: ProviderSessionId,
@@ -4286,6 +4290,14 @@ export const layerWithOptions = (
               yield* holdOpen(entry);
               return exposedRuntime;
             }),
+          ),
+        isThreadLoaded: (sessionId, threadId) =>
+          Ref.get(sessions).pipe(
+            Effect.map(
+              (entries) =>
+                entries.get(sessionKey(sessionId))?.loadedProviderThreadKeyByThread.has(threadId) ??
+                false,
+            ),
           ),
         isLive: (providerSessionId) =>
           Ref.get(sessions).pipe(

@@ -47,6 +47,7 @@ import {
   shouldRefreshCodexProviderOnInterval,
   withCodexAppServerClient,
 } from "../CodexProvider.ts";
+import { externalReadError, readExternalCodexTurns } from "../CodexExternalTurns.ts";
 import { resolveCodexLaunchArgs } from "../codexLaunchArgs.ts";
 import {
   watchDirectoryEntry,
@@ -579,7 +580,25 @@ export const CodexDriver: ProviderDriver<
       invalidateCaches: codexHelper.invalidateAll,
       // On Windows the idle helper locks the executable the updater must replace.
       beforeUpdate: codexHelper.invalidateAll,
-      orchestrationAdapter,
+      orchestrationAdapter: {
+        ...orchestrationAdapter,
+        ...(effectiveConfig.enabled
+          ? {
+              readExternalTurns: (threadId: string, afterTurnId: string) =>
+                codexHelper
+                  .withClient(
+                    {
+                      binaryPath: effectiveConfig.binaryPath,
+                      homePath: effectiveConfig.homePath,
+                      launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
+                      environment: processEnv,
+                    },
+                    ({ client }) => readExternalCodexTurns(client, threadId, afterTurnId),
+                  )
+                  .pipe(Effect.mapError(externalReadError)),
+            }
+          : {}),
+      },
       textGeneration,
       investigatesCheckout: true,
     } satisfies ProviderInstance;

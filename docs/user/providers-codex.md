@@ -57,6 +57,14 @@ T3 Code can also run its own Codex runtime on a ChatGPT account connection. Open
 - **Usage limits**: Limit stops display the exhausted window, reset time, and (on workspace plans) whether credits or spend limits need adjustment.
 - **Feedback to OpenAI**: Send `/feedback <description>` in an existing Codex thread to upload conversation and Codex logs to OpenAI.
 
+## Continue a T3 conversation in the Codex app or CLI
+
+Resume the same native Codex conversation with the same Codex home. Only one client can write to it at a time. Finish your work and close the other client before returning to T3.
+
+When you next send a message in the idle T3 thread, T3 checks for completed Codex turns since its last recorded native turn. This happens before a switch to Claude or another provider, so the new messages are eligible for the [usual context handoff](./portable-handoffs.md). T3 imports user and assistant text. It leaves tools, reasoning, and attachments out and never runs those prompts again.
+
+This check is best effort. It needs a shared turn ID, a Codex version that supports paginated history, and a thread that T3 has released. T3 skips the import if the history changed during the read, the shared turn is more than 100 turns back, or the new text exceeds 500 messages or 2 MB. Separate conversations in the same folder stay separate. For those, use [project import](./welcome-page.md#projects-and-conversation-import) and reference the imported thread with `@`.
+
 ## OpenAI Chrome extension
 
 Using your signed-in Chrome profile via [OpenAI's Chrome extension](https://learn.chatgpt.com/docs/chrome-extension) requires a browser connection for the Codex thread. For remote environments, forward the remote page's port or use a reachable URL—T3 Code's built-in preview browser uses its own separate session.
