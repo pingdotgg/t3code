@@ -645,7 +645,7 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
   const settled = new Map<string, number>();
   const turns: Turn[] = [];
   const tasks: Task[] = [];
-  // Keep the larger USD per (thread, model) when a thread moved between machines.
+  // Keep the larger USD per (thread, model, provider) when a thread moved between machines.
   const spendByKey = new Map<string, SpendItem>();
   const spendByThreadDay = new Map<string, { readonly dayMs: number; readonly usd: number }>();
   let spendSince = Infinity;
@@ -698,7 +698,7 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
       for (const item of history.spend.items) {
         const threadId = thread(item.t);
         const named = model(item.m);
-        const key = `${threadId}\n${named?.name ?? ""}`;
+        const key = `${threadId}\n${named?.name ?? ""}\n${item.d ?? ""}`;
         const existing = spendByKey.get(key);
         if (!existing || item.usd > existing.usd) {
           spendByKey.set(key, { threadId, model: named, usd: item.usd });
@@ -772,6 +772,9 @@ function spendReport(
     topPromptFamily &&
     topSpendFamily &&
     topPromptFamily.family !== topSpendFamily.family &&
+    // Other providers have no name to put in the sentence.
+    topPromptFamily.family !== "other" &&
+    topSpendFamily.family !== "other" &&
     spendShare >= 0.55
       ? {
           promptFamily: topPromptFamily.family,

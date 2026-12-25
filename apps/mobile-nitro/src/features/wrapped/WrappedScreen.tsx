@@ -13,6 +13,7 @@ import { WRAPPED_MIN_PROMPTS, type WrappedReport } from "@t3tools/shared/wrapped
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 import { useEffect, useState } from "react";
+import { useNavigation } from "nitro-ui-navigation";
 import { Image, ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
@@ -138,6 +139,7 @@ export function WrappedScreen() {
   const m = useMessages();
   const insets = useSafeArea("top", "left", "right");
   const bottomInset = useBottomInset();
+  const navigation = useNavigation();
   const theme = useTheme();
   const { appearance } = theme;
   const live = useWrapped();
@@ -151,9 +153,7 @@ export function WrappedScreen() {
   // Another computer can still bring enough, and there is no report while one is being read.
   const isTooFew =
     playing !== null && live.report !== null && live.report.prompts < WRAPPED_MIN_PROMPTS;
-  const unread = live.environments.filter(
-    ({ status }) => status === "offline" || status === "failed",
-  );
+  const unread = machines.filter(({ status }) => status === "offline" || status === "failed");
   const notes: Record<WrappedMachineStatus, string | null> = {
     ready: null,
     loading: m(msg("reading…")),
@@ -202,7 +202,7 @@ export function WrappedScreen() {
           appearance={appearance}
           background={START.bg}
           insets={{ top: insets.top, bottom: bottomInset }}
-          onClose={() => setPlaying(null)}
+          onClose={() => navigation.goBack()}
         />
       ) : (
         <View

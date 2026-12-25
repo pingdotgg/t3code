@@ -136,7 +136,7 @@ export function WrappedStory({
     setMachines(latest.machines);
   }
   const [curtain, setCurtain] = useState<{
-    index: number;
+    look: SlideLook;
     dir: "next" | "prev";
     run: number;
   } | null>(null);
@@ -145,11 +145,14 @@ export function WrappedStory({
   const [, setFontsReady] = useState(false);
   const swipe = useRef<{ x: number; y: number } | null>(null);
 
+  const id = slides[at.index]!;
+  const look = lookOf(id);
+
   const goTo = useStableCallback((next: number) => {
     const index = clamp(0, next, last);
     if (index === at.index) return;
     if (!prefersReducedMotion()) {
-      setCurtain({ index: at.index, dir: index > at.index ? "next" : "prev", run: at.run });
+      setCurtain({ look, dir: index > at.index ? "next" : "prev", run: at.run });
     }
     setAt({ index, run: at.run + 1 });
   });
@@ -184,6 +187,8 @@ export function WrappedStory({
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
+      // The command palette and other dialogs open over the story and keep their own keys.
+      if ((event.target as Element).closest?.('[role="dialog"]')) return;
       if (event.key === "Escape") close();
       else if (event.key === "ArrowRight") step(1);
       else if (event.key === "ArrowLeft") step(-1);
@@ -199,8 +204,6 @@ export function WrappedStory({
     return () => window.removeEventListener("keydown", onKey, { capture: true });
   }, [close, step, toggle]);
 
-  const id = slides[at.index]!;
-  const look = lookOf(id);
   const tellTone = useStableCallback((dark: boolean) => onToneChange?.(dark));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the phone's status bar follows the slide's colour
   useEffect(() => tellTone(look.dark), [look.dark, tellTone]);
@@ -347,7 +350,7 @@ export function WrappedStory({
           <div
             key={curtain.run}
             className={`hg-curtain ${curtain.dir}`}
-            style={slideVars(lookOf(slides[curtain.index]!), vp)}
+            style={slideVars(curtain.look, vp)}
             onAnimationEnd={(event) => {
               if (event.target === event.currentTarget) setCurtain(null);
             }}

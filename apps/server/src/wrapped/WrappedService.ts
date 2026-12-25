@@ -251,8 +251,8 @@ const make = Effect.gen(function* () {
       if (!(usd > 0) || !Number.isFinite(usd)) continue;
       if (Number.isFinite(endedAt) && endedAt < earliestAt) earliestAt = endedAt;
       const t = thread(row.threadId);
-      const m = model(row.driver, row.model);
-      const key = `${t}:${m ?? ""}`;
+      const m = model(row.ranBy, row.model);
+      const key = `${t}:${m ?? ""}:${row.ranBy ?? ""}`;
       const existing = spendTotals.get(key);
       if (existing) existing.usd += usd;
       else spendTotals.set(key, { t, m, d: row.ranBy ?? "", usd });

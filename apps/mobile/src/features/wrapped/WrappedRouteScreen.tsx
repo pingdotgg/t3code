@@ -250,9 +250,7 @@ export function WrappedRouteScreen() {
   // Another computer can still bring enough, and there is no report while one is being read.
   const isTooFew =
     playing !== null && live.report !== null && live.report.prompts < WRAPPED_MIN_PROMPTS;
-  const unread = live.environments.filter(
-    ({ status }) => status === "offline" || status === "failed",
-  );
+  const unread = machines.filter(({ status }) => status === "offline" || status === "failed");
   const notes: Record<WrappedMachineStatus, string | null> = {
     ready: null,
     loading: gt`reading…`,

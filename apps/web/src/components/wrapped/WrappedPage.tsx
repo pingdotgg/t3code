@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/connection";
 import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
+import { usageAccessPromptKey } from "@t3tools/client-runtime/state/usage-access";
 import {
   connectableWrappedEnvironments,
   deduplicateWrappedEnvironments,
@@ -95,7 +96,9 @@ function StartSlide({
       </h1>
       <div className="absolute inset-x-0 bottom-[32vh] flex items-end justify-between gap-8 overflow-hidden px-[inherit]">
         <Mark className="wr-mark text-[#3B1A9E]" />
-        <div className="hidden pb-5 text-right sm:block">{machines}</div>
+        <div className="hidden max-h-[36vh] overflow-y-auto pb-5 text-right sm:block">
+          {machines}
+        </div>
       </div>
       <div className="absolute inset-x-0 top-[68vh] bottom-0 overflow-hidden border-t-[3px] border-[#3B1A9E] bg-[#C6B1FA] px-[inherit]">
         <div className="mask-[linear-gradient(rgb(0_0_0/0.42),transparent_44%)] sm:mask-[linear-gradient(rgb(0_0_0/0.42),transparent_72%)]">
@@ -103,7 +106,7 @@ function StartSlide({
         </div>
       </div>
       <div className="absolute inset-x-0 bottom-0 flex flex-col gap-4 px-[inherit] pb-[clamp(20px,4vh,44px)]">
-        <div className="sm:hidden">{machines}</div>
+        <div className="max-h-[24vh] overflow-y-auto sm:hidden">{machines}</div>
         {actions}
       </div>
     </div>
@@ -142,7 +145,7 @@ export function WrappedPage() {
   const [playing, setPlaying] = useState<WrappedReport | null>(null);
   const [cast, setCast] = useState("");
   const [threadTitles, setThreadTitles] = useState<Readonly<Record<string, string>>>({});
-  const [askedForUsage, setAskedForUsage] = useState(false);
+  const [dismissedPrompts, setDismissedPrompts] = useState<ReadonlySet<string>>(() => new Set());
   const [connecting, setConnecting] = useState<ReadonlySet<EnvironmentId>>(() => new Set());
 
   const look = useEffectEvent(() => {
@@ -185,7 +188,11 @@ export function WrappedPage() {
   // Another computer can still bring enough, and there is no report while one is being read.
   const isTooFew =
     playing !== null && live.report !== null && live.report.prompts < WRAPPED_MIN_PROMPTS;
-  const asksForUsage = !hasStory && !askedForUsage && live.accessPrompts.length > 0;
+  // A slower machine can bring its question after the first ones were answered or closed.
+  const openPrompts = hasStory
+    ? []
+    : live.accessPrompts.filter((prompt) => !dismissedPrompts.has(usageAccessPromptKey(prompt)));
+  const asksForUsage = openPrompts.length > 0;
   const canStart = !isBusy && !isTooFew && live.report !== null;
   const canRetry = machines.some(({ status }) => status === "offline" || status === "failed");
   // The report has no titles, so nothing that is made from it can show one.
@@ -213,6 +220,8 @@ export function WrappedPage() {
 
   const onKey = useEffectEvent((event: KeyboardEvent) => {
     if (hasStory || event.metaKey || event.ctrlKey || event.altKey) return;
+    // An open dialog has its own Escape and Enter.
+    if (asksForUsage || (event.target as Element).closest?.('[role="dialog"]')) return;
     if (event.key === "Escape") close();
     else if (event.key === "Enter" && canStart && !(event.target as Element).closest("button")) {
       start();
@@ -225,8 +234,7 @@ export function WrappedPage() {
   }, []);
 
   return (
-    // A dialog opens over the page, so the page only covers the sidebar's button while none does.
-    <div className={cn("fixed inset-0", asksForUsage ? "z-50" : "z-60")}>
+    <div className="fixed inset-0 z-50">
       {!hasStory ? (
         <StartSlide
           title={isTooFew ? <T>Not enough prompts.</T> : <T>Your year in T3 Code.</T>}
@@ -299,8 +307,12 @@ export function WrappedPage() {
       )}
       {asksForUsage ? (
         <UsageAccessDialog
-          prompts={live.accessPrompts}
-          onOpenChange={() => setAskedForUsage(true)}
+          prompts={openPrompts}
+          onOpenChange={() =>
+            setDismissedPrompts(
+              (keys) => new Set([...keys, ...openPrompts.map(usageAccessPromptKey)]),
+            )
+          }
         />
       ) : null}
     </div>

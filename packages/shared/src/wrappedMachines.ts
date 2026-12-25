@@ -80,7 +80,7 @@ export function wrappedMachines(
   for (const source of sources) {
     const { threads, models, spend } = source.history;
     for (const { t, m, d = "", usd } of spend?.items ?? []) {
-      const key = `${threads[t]}\n${m === undefined ? "" : models[m]?.name}`;
+      const key = `${threads[t]}\n${m === undefined ? "" : models[m]?.name}\n${d}`;
       const claim = claims.get(key);
       if (!claim || usd > claim.usd) claims.set(key, { source, driver: d, usd });
     }
