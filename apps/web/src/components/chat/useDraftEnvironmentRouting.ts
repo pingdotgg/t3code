@@ -142,7 +142,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   );
   const allProjects = useProjects();
   const readRefs = useAtomCommand(vcsEnvironment.readRefs, { reportFailure: false });
-  const { openScratchProject, scratchEnvironmentId } = useScratchProject();
+  const { openScratchProject } = useScratchProject();
   const balancedId = draftThread?.loadBalancedEnvironmentId;
   const needsLoadBalancing =
     automaticEnvironment &&
@@ -236,11 +236,13 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     return result._tag === "Success" ? resolveDefaultWorktreeBaseBranch(result.value.refs) : null;
   };
   const readWorktreeBaseStable = useStableCallback(readWorktreeBase);
-  // With no eligible machine, a No project draft runs where it would without Auto balance.
-  const scratchFallback = (draft: DraftSessionState) =>
-    activeProjectIsScratch
-      ? (scratchEnvironmentId(draft.environmentId) ?? draft.environmentId)
-      : null;
+  // With no eligible machine, a No project draft goes to the primary one, or stays while that is
+  // offline. Any other machine could be Manual only.
+  const connectedPrimaryId =
+    logicalProjectEnvironments.find(
+      ({ environmentId, isPrimary }) =>
+        isPrimary && environmentById.get(environmentId)?.connection.phase === "connected",
+    )?.environmentId ?? null;
   const retargetDraft = (
     id: DraftId,
     projectRef: ScopedProjectRef,
@@ -338,7 +340,9 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       });
     }
     return loadBalancing.refreshSelection(loadBalancingCandidates).then(async (picked) => {
-      const environmentId = picked ?? scratchFallback(originalDraft);
+      const environmentId =
+        picked ??
+        (activeProjectIsScratch ? (connectedPrimaryId ?? originalDraft.environmentId) : null);
       const current = readCurrentRouting();
       if (!current) return "changed";
       const target = current.input.logicalProjectEnvironments.find(
@@ -710,11 +714,11 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     if (activeProjectIsScratch) rememberNoProjectBalancing(false);
     changeEnvironment(environmentId, "manual");
   });
-  const settleScratchDraft = useStableCallback((id: DraftId, picked: EnvironmentId | null) => {
+  const settleScratchDraft = useStableCallback((id: DraftId, target: EnvironmentId | null) => {
     const draft = getDraftSession(id);
     if (!draft || sendInFlightRef.current) return;
-    const environmentId = picked ?? scratchFallback(draft);
-    if (environmentId !== null && environmentId !== draft.environmentId) {
+    const environmentId = target ?? draft.environmentId;
+    if (environmentId !== draft.environmentId) {
       changeEnvironment(environmentId, "auto");
     } else {
       setDraftThreadContext(id, {
@@ -723,6 +727,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       });
     }
   });
+  const scratchTargetId = loadBalancing.environmentId ?? connectedPrimaryId;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves a No project draft to its load-balanced machine once the async pick settles
   useEffect(() => {
     if (
@@ -732,12 +737,12 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       !loadBalancing.pending &&
       !isEnvironmentChanging
     )
-      settleScratchDraft(draftId, loadBalancing.environmentId);
+      settleScratchDraft(draftId, scratchTargetId);
   }, [
     activeProjectIsScratch,
     needsLoadBalancing,
     loadBalancing.pending,
-    loadBalancing.environmentId,
+    scratchTargetId,
     isEnvironmentChanging,
     draftId,
     settleScratchDraft,

@@ -91,11 +91,7 @@ vi.mock("../../state/entities", () => ({
     ) ?? null,
 }));
 vi.mock("../../hooks/useScratchProject", () => ({
-  useScratchProject: () => ({
-    openScratchProject: resources.openScratchProject,
-    // The primary machine.
-    scratchEnvironmentId: () => "machine-a",
-  }),
+  useScratchProject: () => ({ openScratchProject: resources.openScratchProject }),
 }));
 
 vi.mock(import("../../state/vcs"), async (original) => {
@@ -878,6 +874,25 @@ it.each([
   expect(onPrepared).not.toHaveBeenCalledWith(false);
   expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
   expect(resources.openScratchProject).toHaveBeenCalledTimes(opens);
+});
+
+it("never moves a No project draft to a Manual only machine while the primary is offline", async () => {
+  const { a, draftId, input, store } = scratchSetup({ "machine-b": 0 });
+  await using screen = await render(<Harness input={input} />);
+  await screen.rerender(<Harness input={withOfflineMachine(input, a)} />);
+  await screen.getByRole("button", { name: "Send" }).click();
+  expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
+  expect(resources.openScratchProject).not.toHaveBeenCalled();
+});
+
+it("returns a No project draft to a Manual only primary that reconnects", async () => {
+  const { a, b, draftId, input, store } = scratchSetup({ "machine-a": 0 });
+  await using screen = await render(<Harness input={input} />);
+  await expect.element(screen.getByText(b, { exact: true })).toBeInTheDocument();
+  await screen.rerender(<Harness input={withOfflineMachine(withOfflineMachine(input, a), b)} />);
+  expect(store.getDraftSession(draftId)?.environmentId).toBe(b);
+  await screen.rerender(<Harness input={withOfflineMachine(input, b)} />);
+  await expect.element(screen.getByText(a, { exact: true })).toBeInTheDocument();
 });
 
 it("remembers the last Run on choice for No project drafts", async () => {
