@@ -7,7 +7,7 @@ import { usePrimaryEnvironmentId, usePrimaryEnvironment } from "../../state/envi
 import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { useServerConfigs } from "../../state/entities";
 import { InfoIcon, Undo2Icon } from "lucide-react";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   createContext,
@@ -582,6 +582,7 @@ export function useSettingsControlLock({
   managed?: string | undefined;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const primarySettingsAvailable = usePrimarySettingsAvailable();
   const context = useOptionalSettingsScope();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -643,7 +644,7 @@ export function useSettingsControlLock({
             ? gt`Loading…`
             : context && (context.environments.length > 0 || primarySettingsAvailable)
               ? gt`Reconnect the selected environment to change this setting.`
-              : PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE
+              : m(PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE)
           : lackingPermissionMessage()
         : environmentWide
           ? gt`Environment-wide setting. Select All projects to change it.`
