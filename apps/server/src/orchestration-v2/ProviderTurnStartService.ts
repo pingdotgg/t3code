@@ -1654,10 +1654,15 @@ export const layer: Layer.Layer<
         (providerThread.id === importedId ||
           providerThread.id ===
             IdAllocator.deriveReimportedProviderThread(importedId, projection.thread.id));
-      // A fresh session can only take over an import whose history was copied into this thread.
+      const hasDeliveredTurn = () =>
+        projection.providerTurns.some(
+          (turn) => turn.providerThreadId === providerThread.id && isDeliveredProviderTurn(turn),
+        );
+      // A fresh session can take over an import only with history to carry over: the copied one, or
+      // turns run here (imports made before the copy existed have only those).
       const requireExistingSession = !boundToImport
         ? undefined
-        : projection.thread.historyOrigin === "v1_import"
+        : projection.thread.historyOrigin === "v1_import" || hasDeliveredTurn()
           ? ("until-rejected" as const)
           : ("always" as const);
       const keepsNativeSession = (failure: "rejected" | "interrupted" | undefined) =>
@@ -2815,9 +2820,7 @@ export const layer: Layer.Layer<
         // Dispatch prepares no import handoff for a session import: its history is in the native session.
         const importedNativeSession =
           projection.thread.historyOrigin === "v1_import" &&
-          !projection.providerTurns.some(
-            (turn) => turn.providerThreadId === providerThread.id && isDeliveredProviderTurn(turn),
-          ) &&
+          !hasDeliveredTurn() &&
           !projection.contextHandoffs.some(
             (handoff) =>
               handoff.toProviderThreadId === providerThread.id &&

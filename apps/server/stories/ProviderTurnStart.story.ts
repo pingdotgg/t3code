@@ -300,8 +300,9 @@ describe("Regressions: Provider turn startup", () => {
     { history: "missing", failure: "rejected", recovers: false },
     { history: "copied", failure: "interrupted", recovers: false },
     { history: "copied", failure: "rejected", recovers: true },
+    { history: "missing after a completed turn", failure: "rejected", recovers: true },
   ] as const)(
-    "an import with its history $history whose load is $failure moves to a fresh session: $recovers",
+    "an import with its history $history, whose load is $failure moves to a fresh session: $recovers",
     ({ history, failure, recovers }) => {
       const thread = Thread.ref("imported-session");
       const driver = ProviderDriverKind.make("acpRegistry");
@@ -324,14 +325,29 @@ describe("Regressions: Provider turn startup", () => {
         providers: { codex: { driver, scriptResumeThread: true } },
       })(
         Story.when(Thread.create(thread, { importedNativeThread: { ref } })),
-        history === "copied" ? Story.historyImported(thread, "Imported constraints") : [],
+        history === "copied" ? Story.historyImported(thread, "Earlier constraints") : [],
+        ...(history === "missing after a completed turn"
+          ? [
+              Story.when(Thread.send(thread, "Earlier constraints")),
+              Story.call(Provider.resumeThread, { threadId: thread }),
+              Story.succeed(Provider.resumeThread),
+              Story.turnStarts(thread, "Earlier constraints"),
+              Story.emit(Provider.turnCompleted(thread)),
+              Story.emit(Provider.streamEnded(thread)),
+            ]
+          : []),
         Story.when(Thread.send(thread, "Continue here")),
         resume,
         recovers
-          ? Story.turnStarts(thread, /Imported constraints[\s\S]*Continue here/)
+          ? Story.turnStarts(thread, /Earlier constraints[\s\S]*Continue here/)
           : [
               ...retryDelays.flatMap((delay) => [Story.advance(delay), ...resume]),
               Story.runs(thread, ["failed"]),
+              // The failed message is no history to continue from, so the next one tries again too.
+              Story.when(Thread.send(thread, "Try again")),
+              ...resume,
+              ...retryDelays.flatMap((delay) => [Story.advance(delay), ...resume]),
+              Story.runs(thread, ["failed", "failed"]),
               Story.projection(thread, ({ providerThreads }) => {
                 assert.deepEqual(
                   providerThreads.map((item) => item.nativeThreadRef),
