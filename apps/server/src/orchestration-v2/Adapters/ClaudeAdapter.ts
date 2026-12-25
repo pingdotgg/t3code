@@ -257,6 +257,7 @@ import {
 } from "../../provider/Drivers/ClaudeHome.ts";
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
+  claudeAutoCompactModelSettings,
   resolveClaudeCatalogContextWindowTokens,
   type ClaudeModelCatalog,
   getClaudeCatalogModelCapabilities,
@@ -4511,6 +4512,23 @@ function withThreadSkillSettings(
   };
 }
 
+function withModelSettings(
+  settings: ClaudeSdkSettings | undefined,
+  additions: NonNullable<ClaudeSdkSettings["modelSettings"]>,
+): ClaudeSdkSettings | undefined {
+  const entries = Object.entries(additions);
+  if (entries.length === 0) return settings;
+  return {
+    ...settings,
+    modelSettings: {
+      ...settings?.modelSettings,
+      ...Object.fromEntries(
+        entries.map(([model, added]) => [model, { ...settings?.modelSettings?.[model], ...added }]),
+      ),
+    },
+  };
+}
+
 const ClaudePromptCacheTtl = Schema.Literals(["5m", "1h"]);
 const decodeClaudePromptCacheTtl = Schema.decodeUnknownOption(ClaudePromptCacheTtl);
 // Claude Code's notice when the organization restricts the picked model; the SDK types omit it.
@@ -7196,8 +7214,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     cwd: string | null,
     launchArgSettings: ClaudeSdkSettings | undefined,
   ) {
-    const { readEnv, envSources } = yield* readSettingsSnapshot(cwd, launchArgSettings);
+    const { contents, readEnv, envSources } = yield* readSettingsSnapshot(cwd, launchArgSettings);
     return {
+      // With this override Claude Code compacts at a share of the full window, not of `auto`.
+      autoCompactModelSettings:
+        readEnv("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE") === undefined
+          ? claudeAutoCompactModelSettings(modelCatalog, [
+              launchArgSettings ?? {},
+              ...contents.map((raw) =>
+                Option.getOrElse(decodeClaudeCompactSettings(raw), () => ({})),
+              ),
+            ])
+          : {},
       toolSearchOverride: claudeToolSearchOverride(readEnv("ENABLE_TOOL_SEARCH")),
       allowMcpRetry: !envSources.some(hasMcpWait),
     };
@@ -16759,7 +16787,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ],
               { concurrency: "unbounded" },
             );
-          const { toolSearchOverride, allowMcpRetry } = startupEnvSettings;
+          const { autoCompactModelSettings, toolSearchOverride, allowMcpRetry } =
+            startupEnvSettings;
           const closingExisting =
             existing !== null && (yield* Ref.get(queryContext)) === existing ? existing : null;
           const closedExistingNativeThreadId =
@@ -16803,11 +16832,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             turnInput.nativeThreadHasTurns ?? turnInput.providerTurnOrdinal > 1;
           const shouldResume =
             resumeSessionAt !== undefined || openedWithResume || hasPersistedProviderTurn;
-          const sdkSettings = withThreadSkillSettings(
-            launchArgSettings === undefined
-              ? undefined
-              : claudeSdkLaunchArgSettings(launchArgSettings),
-            mcpOverrides.sdkSettings,
+          const sdkSettings = withModelSettings(
+            withThreadSkillSettings(
+              launchArgSettings === undefined
+                ? undefined
+                : claudeSdkLaunchArgSettings(launchArgSettings),
+              mcpOverrides.sdkSettings,
+            ),
+            autoCompactModelSettings,
           );
           const queryOptions = makeClaudeQueryOptions({
             agentFeedback: turnInput.agentFeedback ?? "off",
