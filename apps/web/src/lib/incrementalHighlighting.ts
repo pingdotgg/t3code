@@ -63,6 +63,9 @@ export function createIncrementalHighlightedDocument(
   let shell: TokensResult | undefined;
   let tokenizer: ReturnType<DiffsHighlighter["createStreamTokenizer"]> | undefined;
   let previous = "";
+  // Each stream tokenizer holds a WebAssembly instance, and browsers run out near a hundred. Most
+  // fences arrive whole, so one gets a tokenizer only once its code changes.
+  let initial: { code: string; document: ReturnType<typeof highlightCodeToHast> } | undefined;
   const completedLines: ReturnType<typeof renderTokenLines> = [];
 
   function dispose() {
@@ -78,6 +81,10 @@ export function createIncrementalHighlightedDocument(
       if (language === "ansi" || code.includes("\r")) {
         dispose();
         return highlightCodeToHast(highlighter, code, language, theme);
+      }
+      if (initial === undefined || initial.code === code) {
+        initial ??= { code, document: highlightCodeToHast(highlighter, code, language, theme) };
+        return initial.document;
       }
       // A streaming fence ends its open line with a newline the next chunk moves past, so the
       // tokenizer takes the text before it and a throwaway clone renders the newline.
