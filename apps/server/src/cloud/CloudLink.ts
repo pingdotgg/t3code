@@ -52,6 +52,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -59,6 +60,7 @@ import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -608,6 +610,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
   readonly requestAwarenessCatchUp?: () => Effect.Effect<void>;
   readonly forgetAwarenessLink?: Effect.Effect<void>;
 }) {
+  const serviceScope = yield* Scope.Scope;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const endpointRuntime = yield* ManagedEndpointRuntime.CloudManagedEndpointRuntime;
@@ -1278,6 +1281,29 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
   });
 
   /** The mode a CLI link asked for, or null when the CLI asked for no link. */
+  const requestTunnelRegistration = Effect.fnUntraced(function* (input: {
+    readonly relayUrl: string;
+    readonly cloudUserId: string;
+    readonly credential: string;
+    readonly tunnelId: string;
+    readonly origin: RelayManagedEndpointOrigin;
+  }) {
+    const { relayUrl, credential, ...tunnel } = input;
+    const environmentId = yield* environment.getEnvironmentId;
+    const proof = yield* makeManagedTunnelRecoveryProof({
+      action: "register",
+      environmentId,
+      relayUrl,
+      ...tunnel,
+    });
+    return yield* relayClientRequest({
+      url: `${relayUrl}/v1/environments/${encodeURIComponent(environmentId)}/tunnel/recovery`,
+      token: credential,
+      payload: { ...tunnel, proof },
+      schema: RelayManagedEndpointRecoveryRegistrationResponse,
+    });
+  });
+
   const readDesiredMode = Effect.gen(function* () {
     return (yield* readCliDesiredCloudLink) ? yield* readCliDesiredLinkMode : null;
   }).pipe(withSecrets);
@@ -1291,20 +1317,24 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     const connection = yield* readRelayConnection.pipe(withSecrets);
     const linkRequested = yield* secrets.get(CLOUD_CLI_LINK_REQUESTED_SECRET);
     if (connection === null || Option.isSome(linkRequested)) return notLinked;
+    const credential = connection.environmentCredential;
     const marked = Option.isSome(yield* secrets.get(CLOUD_LINK_REVOKED));
     const mode = yield* readDesiredMode;
+    const access = Option.map(yield* secrets.get(CLOUD_DIRECT_ACCESS), bytesToString);
+    // A clean stop forgets the tunnel but still counts on getting it back.
+    const awaitsTunnel = Option.isSome(access) && access.value !== CLOUD_ACCESS_WITHOUT_TUNNEL;
     // Otherwise the next address report finds out, and nothing links again before it.
     if (marked || mode === "managed") {
       const answer = yield* sendRoutes(connection, []).pipe(
-        Effect.map(({ ok }) => ok),
-        Effect.catchTags({ RelayAuthInvalidError: () => Effect.succeed(false) }),
+        Effect.map(({ ok }) => (ok ? "linked" : "removed")),
+        Effect.catchTags({ RelayAuthInvalidError: () => Effect.succeed("removed") }),
         Effect.mapError(relayRequestError),
         // Without a mark, no answer (as from an older relay) must not keep a machine unlinked.
-        Effect.catch((error) => (marked ? Effect.fail(error) : Effect.succeed(true))),
+        Effect.catch((error) => (marked ? Effect.fail(error) : Effect.succeed("unknown"))),
       );
-      if (!answer) {
+      if (answer === "removed") {
         yield* markLinkRevoked(
-          connection.environmentCredential,
+          credential,
           new RelayRequestError({
             rejection: "unauthorized",
             description: "This environment was removed from its T3 Connect account.",
@@ -1316,11 +1346,25 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
         yield* secrets.remove(CLOUD_LINK_REVOKED);
         yield* resumeDirectAccess();
       }
+      const cloudUserId = yield* secrets.get(CLOUD_LINKED_USER_ID);
+      if (answer === "linked" && awaitsTunnel && Option.isSome(cloudUserId)) {
+        // Another device can turn the tunnel off while this machine is stopped.
+        const { status } = yield* requestTunnelRegistration({
+          relayUrl: connection.url,
+          cloudUserId: bytesToString(cloudUserId.value),
+          credential,
+          // The one it had was released. Any other id gets "recovery_required".
+          tunnelId: "released",
+          origin: yield* serverLoopbackOrigin,
+        });
+        if (status === "tunnel_off") {
+          yield* dropTunnel(credential);
+          return { status };
+        }
+      }
     }
-    const access = Option.map(yield* secrets.get(CLOUD_DIRECT_ACCESS), bytesToString);
     if (Option.isNone(access) || mode === "managed") return notLinked;
-    // A clean stop forgets the tunnel but still counts on getting it back.
-    return mode === "direct" && access.value !== CLOUD_ACCESS_WITHOUT_TUNNEL
+    return mode === "direct" && awaitsTunnel
       ? yield* turnOffStoppedTunnel
       : { status: "tunnel_off" as const };
   });
@@ -1370,28 +1414,13 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       return { status: "recovery_required" as const, config };
     }
     const origin = parsedOrigin.origin;
-    const environmentId = yield* environment.getEnvironmentId;
-    const relayUrlValue = bytesToString(relayUrl.value);
-    const cloudUserIdValue = bytesToString(cloudUserId.value);
-    const proof = yield* makeManagedTunnelRecoveryProof({
-      action: "register",
-      environmentId,
-      cloudUserId: cloudUserIdValue,
-      relayUrl: relayUrlValue,
+    const credential = bytesToString(environmentCredential.value);
+    const registered = yield* requestTunnelRegistration({
+      relayUrl: bytesToString(relayUrl.value),
+      cloudUserId: bytesToString(cloudUserId.value),
+      credential,
       tunnelId: config.tunnelId,
       origin,
-    });
-    const credential = bytesToString(environmentCredential.value);
-    const registered = yield* relayClientRequest({
-      url: `${relayUrlValue}/v1/environments/${encodeURIComponent(environmentId)}/tunnel/recovery`,
-      token: credential,
-      payload: {
-        cloudUserId: cloudUserIdValue,
-        tunnelId: config.tunnelId,
-        origin,
-        proof,
-      },
-      schema: RelayManagedEndpointRecoveryRegistrationResponse,
     }).pipe(
       Effect.catchTags({
         RelayRequestError: (error) =>
@@ -1756,6 +1785,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     Effect.catchIf(ServerSecretStore.isSecretStoreError, internalError("remove-relay-config")),
   );
 
+  const tunnelLock = yield* Semaphore.make(1);
   const setTunnel = Effect.fn("environment.cloud.setTunnel")(
     function* ({ enabled, insteadOf }: EnvironmentCloudTunnelRequest) {
       const state = yield* readCloudLinkState();
@@ -1852,6 +1882,10 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     },
     Effect.catchIf(ServerSecretStore.isSecretStoreError, internalError("set-tunnel")),
     Effect.catchTags({ SchemaError: internalError("set-tunnel") }),
+    tunnelLock.withPermit,
+    // A phone that locks drops its request, which must not leave this half done.
+    Effect.forkIn(serviceScope),
+    Effect.flatMap(Fiber.join),
   );
 
   const resumeDirectAccess = Effect.fn("environment.cloud.resumeDirectAccess")(function* () {

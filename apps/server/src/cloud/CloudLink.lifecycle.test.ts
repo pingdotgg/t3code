@@ -2,7 +2,9 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -149,7 +151,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
       readonly address?: HttpServer.HttpServer["Service"]["address"];
       readonly forgetAwarenessLink?: Effect.Effect<void>;
       readonly missingConnector?: () => ManagedEndpointRuntime.FailedRuntimeStatus | null;
-      readonly connects?: boolean;
+      readonly connects?: Effect.Effect<boolean>;
       readonly settings?: Parameters<typeof ServerSettings.ServerSettingsService.layerTest>[0];
       readonly wrapStore?: (
         store: ServerSecretStore.ServerSecretStore["Service"],
@@ -214,7 +216,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
           prepareConnector: Effect.suspend(() =>
             Effect.succeed(options.missingConnector?.() ?? null),
           ),
-          awaitConnected: () => Effect.succeed(options.connects ?? true),
+          awaitConnected: () => options.connects ?? Effect.succeed(true),
           readinessChanged: Stream.empty,
           withLinkStateLock: (effect) => effect,
         }),
@@ -998,7 +1000,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
     const { values, requests, run } = makeReleaseHarness(
       [...linkSecrets, [CLOUD_DIRECT_ACCESS, "true"], [CLOUD_CLI_DESIRED_LINK_SECRET, mode]],
       {
-        connects,
+        connects: Effect.succeed(connects),
         missingConnector: () =>
           missing
             ? {
@@ -1033,6 +1035,47 @@ describe("releaseManagedTunnelOnShutdown", () => {
     }).pipe(run);
   });
 
+  it.effect("finishes turning a tunnel on after the phone that asked goes away", () => {
+    const connecting = Deferred.makeUnsafe<void>();
+    const connected = Deferred.makeUnsafe<boolean>();
+    const wanted = Deferred.makeUnsafe<string>();
+    const { values, run } = makeReleaseHarness(
+      [
+        ...linkSecrets,
+        [CLOUD_DIRECT_ACCESS, CLOUD_ACCESS_WITHOUT_TUNNEL],
+        [CLOUD_CLI_DESIRED_LINK_SECRET, "direct"],
+      ],
+      {
+        connects: Deferred.succeed(connecting, undefined).pipe(
+          Effect.andThen(Deferred.await(connected)),
+        ),
+        respond: () =>
+          Response.json({
+            endpoint: { ...manualEndpoint, providerKind: "cloudflare_tunnel" },
+            endpointRuntime: tunnelConfig,
+          }),
+      },
+    );
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      const insteadOf = EnvironmentId.make("env_other");
+      const asked = yield* Effect.forkChild(link.setTunnel({ enabled: true, insteadOf }));
+      yield* Deferred.await(connecting);
+      yield* Fiber.interrupt(asked);
+      const save = values.set.bind(values);
+      values.set = (name, value) => {
+        if (name === CLOUD_CLI_DESIRED_LINK_SECRET) {
+          Deferred.doneUnsafe(wanted, Effect.succeed(new TextDecoder().decode(value)));
+        }
+        return save(name, value);
+      };
+      yield* Deferred.succeed(connected, true);
+      // Otherwise the next start turns the tunnel off again.
+      expect(yield* Deferred.await(wanted)).toBe("managed");
+      expect((yield* link.linkState()).managedTunnelActive).toBe(true);
+    }).pipe(run);
+  });
+
   // Startup links again only on "not_linked".
   it.effect.each([
     { name: "stays removed", mode: "direct", marked: true, ok: false, status: "revoked" },
@@ -1053,13 +1096,20 @@ describe("releaseManagedTunnelOnShutdown", () => {
     },
     { name: "asks for its tunnel again", mode: "managed", ok: true, status: "not_linked" },
     {
+      name: "stays without a tunnel that another device turned off",
+      mode: "managed",
+      ok: true,
+      tunnel: "tunnel_off",
+      status: "tunnel_off",
+    },
+    {
       name: "needs no answer from an older relay",
       mode: "managed",
       ok: null,
       status: "not_linked",
     },
   ])("a removed or restarted machine without a tunnel: $name", (test) => {
-    const { run } = makeReleaseHarness(
+    const { requests, run } = makeReleaseHarness(
       [
         ...linkSecrets,
         [CLOUD_DIRECT_ACCESS, test.mode === "direct" ? CLOUD_ACCESS_WITHOUT_TUNNEL : "true"],
@@ -1071,7 +1121,9 @@ describe("releaseManagedTunnelOnShutdown", () => {
         respond: () =>
           test.ok === null
             ? new Response("Not found", { status: 404 })
-            : Response.json({ ok: test.ok }),
+            : requests.at(-1)?.url.endsWith("/tunnel/recovery")
+              ? Response.json({ status: test.tunnel ?? "recovery_required" })
+              : Response.json({ ok: test.ok }),
       },
     );
     return Effect.gen(function* () {
