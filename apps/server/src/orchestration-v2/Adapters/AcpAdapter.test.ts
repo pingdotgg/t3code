@@ -334,6 +334,7 @@ interface OpenAcpOptions {
   readonly interactionMode?: "default" | "plan";
   readonly modelSelection?: ModelSelection;
   readonly initialNativeThreadId?: string;
+  readonly requireExistingSession?: boolean;
   readonly clientTerminals?: AcpAdapterOptions["clientTerminals"];
   readonly flavor?: Partial<AcpAdapterFlavor>;
   readonly testHooks?: AcpAdapterOptions["testHooks"];
@@ -414,6 +415,7 @@ const openAcpHarness = Effect.fn("openAcpHarness")(function* (options: OpenAcpOp
     ...(options.initialNativeThreadId === undefined
       ? {}
       : { initialNativeThreadId: options.initialNativeThreadId }),
+    ...(options.requireExistingSession === true ? { requireExistingSession: true } : {}),
   });
   const thread = options.ensureThread === false ? undefined : yield* harness.ensureThread();
 
@@ -3357,6 +3359,30 @@ describe("AcpAdapter", () => {
       yield* afterCompaction.harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 3);
       const resent = promptText(afterCompaction.controller().prompts().at(-1));
       assert.include(resent, "<t3_code_instructions>");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("[#64835] opening a required session fails instead of starting another one", () =>
+    Effect.gen(function* () {
+      let starts = 0;
+      const opened = yield* openAcpHarness({
+        initialNativeThreadId: "missing-session",
+        requireExistingSession: true,
+        runtime: () => ({
+          onStart: () => {
+            starts += 1;
+            return Effect.fail(
+              acpRequestError({
+                code: -32602,
+                message: "session not found",
+                method: "session/load",
+              }),
+            );
+          },
+        }),
+      }).pipe(Effect.result);
+      assert.equal(opened._tag, "Failure");
+      assert.equal(starts, 1);
     }).pipe(Effect.provide(layerTest)),
   );
 
