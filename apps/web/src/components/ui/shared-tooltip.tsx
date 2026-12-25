@@ -427,6 +427,9 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
   );
 }
 
+// Focus bubbles from a button to the row around it; the button's tooltip wins, as it does on hover.
+const focusShownByNestedTrigger = new WeakSet<Event>();
+
 export interface SharedTooltipTriggerProps {
   onPointerEnter: (event: PointerEvent<HTMLElement>) => void;
   onPointerMoveCapture: (event: PointerEvent<HTMLElement>) => void;
@@ -521,7 +524,12 @@ export function useSharedTooltip(
     onFocus: (event) => {
       // A wrapper's handler sees focus bubble from the control inside it, so check the focused element.
       const focused = event.target instanceof Element ? event.target : event.currentTarget;
-      if (enabled && focused.matches(":focus-visible")) {
+      if (
+        enabled &&
+        !focusShownByNestedTrigger.has(event.nativeEvent) &&
+        focused.matches(":focus-visible")
+      ) {
+        focusShownByNestedTrigger.add(event.nativeEvent);
         anchorRef.current = event.currentTarget;
         api.show(event.currentTarget, content, true);
       }
