@@ -8849,6 +8849,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? {
             keepRunIds,
             keepMessageId: command.messageId,
+            ...(command.continuationProviderThreadId === undefined
+              ? {}
+              : { keepLatestRunForProviderThreadId: command.continuationProviderThreadId }),
             omitOlderCompletedRuns: "dispatch",
           }
         : undefined,
@@ -8926,24 +8929,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const destination = command.modelSelection ?? projection.thread.modelSelection;
     const queuedDestination =
       command.modelSelection === undefined ? queueTailModelSelection(projection) : destination;
-    const continuationNeedsHistory =
-      requestedContinuationProviderThread !== undefined &&
-      requestedContinuationProviderThread.firstRunOrdinal !== null &&
-      !projection.runs.some(
-        (run) =>
-          run.providerThreadId === requestedContinuationProviderThread.id &&
-          run.status !== "queued",
-      );
     // A provider switch or a steer changing models can create a new native thread.
     // Its handoff reaches back to the last delivery on that thread.
     if (
       command.idleCompaction === undefined &&
-      (continuationNeedsHistory ||
-        projection.contextTransfers.some(
-          (transfer) =>
-            transfer.targetThreadId === command.threadId &&
-            (transfer.type === "fork" || transfer.type === "merge_back"),
-        ) ||
+      (projection.contextTransfers.some(
+        (transfer) =>
+          transfer.targetThreadId === command.threadId &&
+          (transfer.type === "fork" || transfer.type === "merge_back"),
+      ) ||
         [
           askingSession ??
             dispatchProviderThread(projection, command, command.freshContext === true),
@@ -9287,7 +9281,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : projection.runs.findLast(
             (run) =>
               run.providerThreadId === requestedContinuationProviderThread.id &&
-              run.status !== "queued",
+              run.status !== "queued" &&
+              !cancelledBeforeStart(run),
           )?.modelSelection;
     let modelSelection =
       command.modelSelection ?? continuationModelSelection ?? projection.thread.modelSelection;

@@ -630,6 +630,7 @@ describe("ProviderContinuationService", () => {
         const sink = yield* EventSink.EventSinkV2;
         const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
         const taskId = ScheduledTaskId.make("scheduled-task:fresh-loop");
+        const updatedMainModel = { instanceId, model: "gpt-5.4-pro" };
         const freshModel = { instanceId, model: "gpt-5.4-mini" };
 
         const completeRun = (ordinal: number) =>
@@ -652,7 +653,7 @@ describe("ProviderContinuationService", () => {
             return run;
           });
 
-        // Run 1: main conversation session.
+        // Run 1 & 2: main conversation changes model from modelSelection -> updatedMainModel.
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           commandId: CommandId.make("dispatch:main-1"),
@@ -666,12 +667,28 @@ describe("ProviderContinuationService", () => {
         });
         const mainRun1 = yield* completeRun(1);
 
-        // Run 2: fresh-session scheduled run creates a separate provider thread with its own model.
         yield* orchestrator.dispatch({
           type: "message.dispatch",
-          commandId: CommandId.make("dispatch:fresh-2"),
+          commandId: CommandId.make("dispatch:main-2"),
           threadId,
-          messageId: MessageId.make("message:fresh-2"),
+          messageId: MessageId.make("message:main-2"),
+          text: "main turn on newer model",
+          attachments: [],
+          modelSelection: updatedMainModel,
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const mainRun2 = yield* completeRun(2);
+        assert.equal(mainRun2.providerThreadId, mainRun1.providerThreadId);
+
+        // Run 3: fresh-session scheduled run creates a separate provider thread with its own model,
+        // so the narrowed dispatch projection retains runs 1 and 3 and omits run 2.
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("dispatch:fresh-3"),
+          threadId,
+          messageId: MessageId.make("message:fresh-3"),
           text: "scheduled check",
           attachments: [],
           freshContext: true,
@@ -681,15 +698,30 @@ describe("ProviderContinuationService", () => {
           createdBy: "user",
           creationSource: "server",
         });
-        const freshRun = yield* completeRun(2);
+        const freshRun = yield* completeRun(3);
         assert.notEqual(freshRun.providerThreadId, mainRun1.providerThreadId);
 
-        // Run 3: main conversation runs again, moving activeProviderThreadId away from freshRun.
+        // Wake from main must still pick run 2's updatedMainModel, not run 1's older modelSelection.
+        const mainWake = yield* awaitEvent(
+          (event) => event.type === "run.created" && event.payload.ordinal === 4,
+        );
+        yield* requests.offer({
+          threadId,
+          providerThreadId: mainRun1.providerThreadId!,
+          driver,
+          detail: null,
+        });
+        yield* Fiber.join(mainWake);
+        const mainWakeRun4 = yield* completeRun(4);
+        assert.equal(mainWakeRun4.providerThreadId, mainRun1.providerThreadId);
+        assert.deepEqual(mainWakeRun4.modelSelection, updatedMainModel);
+
+        // Run 5: main conversation runs again, moving activeProviderThreadId away from freshRun.
         yield* orchestrator.dispatch({
           type: "message.dispatch",
-          commandId: CommandId.make("dispatch:main-3"),
+          commandId: CommandId.make("dispatch:main-5"),
           threadId,
-          messageId: MessageId.make("message:main-3"),
+          messageId: MessageId.make("message:main-5"),
           text: "follow up on main",
           attachments: [],
           modelSelection,
@@ -697,8 +729,8 @@ describe("ProviderContinuationService", () => {
           createdBy: "user",
           creationSource: "web",
         });
-        const mainRun3 = yield* completeRun(3);
-        assert.equal(mainRun3.providerThreadId, mainRun1.providerThreadId);
+        const mainRun5 = yield* completeRun(5);
+        assert.equal(mainRun5.providerThreadId, mainRun1.providerThreadId);
         assert.equal(
           (yield* orchestrator.getThreadProjection(threadId)).thread.activeProviderThreadId,
           mainRun1.providerThreadId,
@@ -706,7 +738,7 @@ describe("ProviderContinuationService", () => {
 
         // Immediate dispatch: wake from the fresh scheduled session must route back to it, not main.
         const immediateWake = yield* awaitEvent(
-          (event) => event.type === "run.created" && event.payload.ordinal === 4,
+          (event) => event.type === "run.created" && event.payload.ordinal === 6,
         );
         yield* requests.offer({
           threadId,
@@ -715,23 +747,23 @@ describe("ProviderContinuationService", () => {
           detail: null,
         });
         yield* Fiber.join(immediateWake);
-        const wakeRun4 = yield* completeRun(4);
-        assert.equal(wakeRun4.providerThreadId, freshRun.providerThreadId);
-        assert.deepEqual(wakeRun4.modelSelection, freshModel);
-        const afterWake4 = yield* orchestrator.getThreadProjection(threadId);
-        assert.deepEqual(afterWake4.thread.modelSelection, modelSelection);
+        const wakeRun6 = yield* completeRun(6);
+        assert.equal(wakeRun6.providerThreadId, freshRun.providerThreadId);
+        assert.deepEqual(wakeRun6.modelSelection, freshModel);
+        const afterWake6 = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(afterWake6.thread.modelSelection, modelSelection);
         assert.equal(
-          afterWake4.messages.find((message) => message.runId === wakeRun4.id)
+          afterWake6.messages.find((message) => message.runId === wakeRun6.id)
             ?.continuationProviderThreadId,
           freshRun.providerThreadId,
         );
 
-        // Queued dispatch: while main is running (Run 5), a wake from freshRun queues and starts on freshRun.
+        // Queued dispatch: while main is running (Run 7), a wake from freshRun queues and starts on freshRun.
         yield* orchestrator.dispatch({
           type: "message.dispatch",
-          commandId: CommandId.make("dispatch:main-5"),
+          commandId: CommandId.make("dispatch:main-7"),
           threadId,
-          messageId: MessageId.make("message:main-5"),
+          messageId: MessageId.make("message:main-7"),
           text: "busy main turn",
           attachments: [],
           dispatchMode: { type: "start_immediately" },
@@ -739,7 +771,7 @@ describe("ProviderContinuationService", () => {
           creationSource: "web",
         });
         const queuedWake = yield* awaitEvent(
-          (event) => event.type === "run.created" && event.payload.ordinal === 6,
+          (event) => event.type === "run.created" && event.payload.ordinal === 8,
         );
         yield* requests.offer({
           threadId,
@@ -749,23 +781,23 @@ describe("ProviderContinuationService", () => {
         });
         yield* Fiber.join(queuedWake);
         const queuedProjection = yield* orchestrator.getThreadProjection(threadId);
-        const wakeRun6Queued = queuedProjection.runs.find((run) => run.ordinal === 6)!;
-        assert.equal(wakeRun6Queued.status, "queued");
-        assert.equal(wakeRun6Queued.providerThreadId, freshRun.providerThreadId);
+        const wakeRun8Queued = queuedProjection.runs.find((run) => run.ordinal === 8)!;
+        assert.equal(wakeRun8Queued.status, "queued");
+        assert.equal(wakeRun8Queued.providerThreadId, freshRun.providerThreadId);
 
-        const wakeRun6Started = yield* awaitEvent(
+        const wakeRun8Started = yield* awaitEvent(
           (event) =>
             event.type === "run.updated" &&
-            event.payload.id === wakeRun6Queued.id &&
+            event.payload.id === wakeRun8Queued.id &&
             event.payload.status === "starting",
         );
-        yield* completeRun(5);
-        yield* Fiber.join(wakeRun6Started);
-        const afterWake6 = yield* orchestrator.getThreadProjection(threadId);
-        const wakeRun6 = afterWake6.runs.find((run) => run.id === wakeRun6Queued.id)!;
-        assert.equal(wakeRun6.providerThreadId, freshRun.providerThreadId);
-        assert.deepEqual(wakeRun6.modelSelection, freshModel);
-        assert.deepEqual(afterWake6.thread.modelSelection, modelSelection);
+        yield* completeRun(7);
+        yield* Fiber.join(wakeRun8Started);
+        const afterWake8 = yield* orchestrator.getThreadProjection(threadId);
+        const wakeRun8 = afterWake8.runs.find((run) => run.id === wakeRun8Queued.id)!;
+        assert.equal(wakeRun8.providerThreadId, freshRun.providerThreadId);
+        assert.deepEqual(wakeRun8.modelSelection, freshModel);
+        assert.deepEqual(afterWake8.thread.modelSelection, modelSelection);
       }).pipe(Effect.provide(harnessLayer("continuation-target-provider-thread")), Effect.scoped),
   );
 
