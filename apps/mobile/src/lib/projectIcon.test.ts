@@ -1,4 +1,4 @@
-import type { ProjectIconOverride } from "@t3tools/contracts";
+import type { ProjectIconOverride } from "@t3tools/contracts/project";
 import { describe, expect, it } from "vite-plus/test";
 
 import { resolveProjectChipIcon } from "./projectIcon";

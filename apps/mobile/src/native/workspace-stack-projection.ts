@@ -171,6 +171,45 @@ export function reconcileStackScreens<T extends { readonly key: string }>(
   return screens;
 }
 
+export interface DetailScreenKeys {
+  /** The Settings page shown beside the list, on a screen that swaps its content. */
+  readonly slot: string | undefined;
+  /** The native screen of each mounted route that isn't on one named after itself. */
+  readonly byRoute: Readonly<Record<string, string>>;
+}
+
+export const detailScreenKey = (keys: DetailScreenKeys, routeKey: string): string =>
+  keys.byRoute[routeKey] ?? routeKey;
+
+/**
+ * Which native screen each detail route is on. A page keeps its screen for as long as it is open:
+ * moving it to another would remount it, and unfolding would lose what was typed there. Beside the
+ * list, the next Settings page takes over the screen of the one it replaces.
+ */
+export function nextDetailScreenKeys(
+  previous: DetailScreenKeys,
+  mounted: ReadonlySet<string>,
+  routes: readonly { readonly key: string }[],
+  slot: string | undefined,
+): DetailScreenKeys {
+  const byRoute: Record<string, string> = {};
+  const taken = new Set<string>();
+  const place = (routeKey: string, screenKey: string) => {
+    taken.add(screenKey);
+    if (screenKey !== routeKey) byRoute[routeKey] = screenKey;
+  };
+  for (const { key } of routes) if (mounted.has(key)) place(key, detailScreenKey(previous, key));
+  for (const { key } of routes) {
+    if (mounted.has(key)) continue;
+    let screenKey =
+      key === slot && previous.slot !== undefined ? detailScreenKey(previous, previous.slot) : key;
+    // A page can come back while another is on the screen it had.
+    while (taken.has(screenKey)) screenKey = `${screenKey}+`;
+    place(key, screenKey);
+  }
+  return { slot, byRoute };
+}
+
 /** Whether a route is presented over the stack (a sheet or modal) rather than pushed. */
 export function isPresentedRoute(options: { readonly presentation?: string } | undefined) {
   const presentation = options?.presentation;

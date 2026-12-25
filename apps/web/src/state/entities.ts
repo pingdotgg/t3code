@@ -8,6 +8,7 @@ import type {
   EnvironmentProject,
   EnvironmentThread,
   EnvironmentThreadShell,
+  EnvironmentThreadOutline,
   EnvironmentThreadStructure,
   ThreadStructure,
   ThreadStructureVisibleTurnItem,
@@ -23,20 +24,20 @@ import {
   parseThreadKey,
   threadKey,
 } from "@t3tools/client-runtime/state/entities";
-import type { ScopedProjectRef, ScopedThreadRef, ThreadIssueLink } from "@t3tools/contracts";
+import type { EnvironmentId, NodeId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadIssueLink } from "@t3tools/contracts/issue";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
-  EnvironmentId,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2RemoteTaskChild,
   OrchestrationV2ThreadShell,
-  NodeId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentProjects } from "./projects";
+import { useEnvironmentQuery } from "./query";
 import { environmentPresentations } from "./presentation";
 import { environmentServerConfigsAtom, serverEnvironment } from "./server";
 import {
@@ -245,6 +246,26 @@ export function useQuietThreadShellSelector<A>(
   );
 }
 
+const selectShellModelInstanceId = (shell: EnvironmentThreadShell | null) =>
+  shell === null ? null : shell.modelSelection.instanceId;
+const selectShellModel = (shell: EnvironmentThreadShell | null) =>
+  shell === null ? null : shell.modelSelection.model;
+
+/** A thread's model. The shell can leave the thread out; its family read still carries the row. */
+export function useThreadModelSelection(
+  ref: ScopedThreadRef | null,
+): Pick<ModelSelection, "instanceId" | "model"> | null {
+  const instanceId = useQuietThreadShellSelector(ref, selectShellModelInstanceId);
+  const model = useQuietThreadShellSelector(ref, selectShellModel);
+  const family = useEnvironmentQuery(
+    ref !== null && instanceId === null
+      ? threadFamilies.familyAtom(ref.environmentId, ref.threadId)
+      : null,
+  );
+  if (instanceId !== null && model !== null) return { instanceId, model };
+  return family.data?.threads.find((row) => row.id === ref?.threadId)?.modelSelection ?? null;
+}
+
 /** The thread's `{ projectId, worktreePath }`, holding through non-workspace shell changes. */
 export function useThreadWorkspace(ref: ScopedThreadRef | null) {
   return useAtomValue(
@@ -295,6 +316,63 @@ export function useQuietThreadProjection(
 ): EnvironmentThreadStructure | null {
   return useAtomValue(
     ref === null ? EMPTY_THREAD_PROJECTION_ATOM : environmentThreadDetails.quietThreadAtom(ref),
+  );
+}
+
+/** The structure without rows and nodes, held through tool starts and finishes; see ThreadOutline. */
+export function useThreadOutline(ref: ScopedThreadRef | null): EnvironmentThreadOutline | null {
+  return useAtomValue(
+    ref === null ? EMPTY_THREAD_PROJECTION_ATOM : environmentThreadDetails.threadOutlineAtom(ref),
+  );
+}
+
+const nullSelections = new WeakMap<object, Atom.Atom<unknown>>();
+
+function nullSelectionAtom<S, A>(select: (value: S) => A, empty: S): Atom.Atom<A> {
+  let atom = nullSelections.get(select);
+  if (atom === undefined) {
+    atom = Atom.make(() => select(empty));
+    nullSelections.set(select, atom);
+  }
+  return atom as Atom.Atom<A>;
+}
+
+/**
+ * One value read from the thread's structure, held while it stays equal: a tool start or finish
+ * that leaves it alone does not render the caller. `select` must keep its identity between renders.
+ */
+export function useThreadStructureValue<A>(
+  ref: ScopedThreadRef | null,
+  select: (structure: ThreadStructure | null) => A,
+): A {
+  return useAtomValue(
+    ref === null
+      ? nullSelectionAtom(select, null)
+      : environmentThreadDetails.structureValueAtom(ref, select),
+  );
+}
+
+/** As `useThreadStructureValue`, over the rows `useQuietThreadVisibleTurnItems` returns. */
+export function useQuietThreadVisibleTurnItemsValue<A>(
+  ref: ScopedThreadRef | null,
+  select: (rows: ReadonlyArray<ThreadStructureVisibleTurnItem>) => A,
+): A {
+  return useAtomValue(
+    ref === null
+      ? nullSelectionAtom(select, EMPTY_VISIBLE_TURN_ITEMS)
+      : environmentThreadDetails.quietVisibleTurnItemsValueAtom(ref, select),
+  );
+}
+
+const EMPTY_THREAD_NODES: ThreadStructure["nodes"] = Object.freeze([]);
+const selectThreadNodes = (thread: EnvironmentThreadStructure | null) =>
+  thread?.projection.nodes ?? EMPTY_THREAD_NODES;
+
+/** The thread's execution nodes, which the outline leaves out: every tool call replaces them. */
+export function useThreadNodes(ref: ScopedThreadRef | null): ThreadStructure["nodes"] {
+  return useAtomValue(
+    ref === null ? EMPTY_THREAD_PROJECTION_ATOM : environmentThreadDetails.quietThreadAtom(ref),
+    selectThreadNodes,
   );
 }
 
@@ -527,6 +605,22 @@ export function readEnvironmentSupportsAutoSettleOptOut(environmentId: Environme
   return (
     appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
       .threadAutoSettleOptOut === true
+  );
+}
+
+const environmentSupportsReviewFileGroupsAtomFamily = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make(
+    (get) =>
+      get(serverEnvironment.configValueAtom(environmentId))?.environment.capabilities
+        .reviewFileGroups === true,
+  ).pipe(Atom.withLabel(`web-env-supports-review-file-groups:${environmentId}`)),
+);
+
+export function useEnvironmentSupportsReviewFileGroups(environmentId: EnvironmentId | null) {
+  return useAtomValue(
+    environmentId === null
+      ? FALSE_BOOLEAN_ATOM
+      : environmentSupportsReviewFileGroupsAtomFamily(environmentId),
   );
 }
 
