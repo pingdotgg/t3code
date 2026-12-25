@@ -36,6 +36,7 @@ import * as ConnectionWakeups from "../connection/wakeups.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
+import * as EnvironmentThreads from "./environmentThreads.ts";
 import {
   type EnvironmentRpcInput,
   subscribeDynamicWithInput,
@@ -261,6 +262,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const cache = yield* Persistence.EnvironmentCacheStore;
   const snapshotLoader = yield* ShellSnapshotLoader.ShellSnapshotLoader;
+  const threads = yield* EnvironmentThreads.EnvironmentThreads;
   const wakeups = yield* Effect.serviceOption(ConnectionWakeups.ConnectionWakeups);
   const registry = yield* Effect.serviceOption(EnvironmentRegistry.EnvironmentRegistry);
   const environmentId = supervisor.target.environmentId;
@@ -546,6 +548,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     let receivedAuthoritativeSnapshot = false;
     let snapshotRequired = false;
     let deltas: Array<ShellStreamEvent> = [];
+    const deletedThreads = new Map<ThreadId, number>();
     const receivedAtMs = yield* Clock.currentTimeMillis;
     const flushDeltas = () => {
       if (deltas.length > 0 && Option.isSome(next.snapshot)) {
@@ -564,6 +567,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             case "thread.removed":
               removedAt ??= new Map(next.removedAt);
               removedAt.set(delta.threadId, delta.sequence);
+              if (delta.deleted) deletedThreads.set(delta.threadId, delta.sequence);
               break;
             case "thread.updated":
               // Replayed catch-up deltas may predate a backward host clock correction.
@@ -744,6 +748,13 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     yield* SubscriptionRef.set(state, next);
     if (next.snapshot !== initial.snapshot && Option.isSome(next.snapshot)) {
       yield* Queue.offer(persistence, next.snapshot.value);
+    }
+    if (deletedThreads.size > 0) {
+      yield* Effect.forEach(
+        deletedThreads,
+        ([threadId, sequence]) => threads.forget({ environmentId, threadId }, sequence),
+        { discard: true },
+      ).pipe(Effect.forkIn(stateScope));
     }
     return receivedAuthoritativeSnapshot;
   });
