@@ -4693,6 +4693,61 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("keeps a turn through an announced wait past the retry budget and a recovery", () =>
+    Effect.gen(function* () {
+      const error = { type: "provider.rate-limit", message: "Rate limit exceeded.", status: 429 };
+      const tickMs = 30_000;
+      const budgetTicks = PROVIDER_RETRY_BUDGET_MS / tickMs;
+      // The announced wait, then all but the last tick of the budget its attempt gets.
+      const waiting = Array.from({ length: 2 * budgetTicks - 1 }, (_, index) => `wait ${index}`);
+      const quiet = Array.from({ length: budgetTicks + 1 }, (_, index) => `quiet ${index}`);
+      const gate = makeProviderReplayGate([...waiting, "recovered", ...quiet, "done"]);
+      const heartbeats = (labels: ReadonlyArray<string>) =>
+        labels.map((label) => ev("server.heartbeat", {}, label));
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          retryEv(2, PROVIDER_RETRY_BUDGET_MS, error),
+          ...heartbeats(waiting),
+          ev(
+            "session.text.started",
+            { sessionID: SESSION, assistantMessageID: ASSISTANT, ordinal: 0 },
+            "recovered",
+          ),
+          ...heartbeats(quiet),
+          ev(
+            "session.text.ended",
+            { sessionID: SESSION, assistantMessageID: ASSISTANT, ordinal: 0, text: "DONE" },
+            "done",
+          ),
+          execOk(),
+        ],
+        { replayGate: gate },
+      );
+      // Heartbeats keep the event stream from reconnecting; the replay has no interrupt to answer.
+      const pass = Effect.fnUntraced(function* (labels: ReadonlyArray<string>, next: string) {
+        for (const [index, label] of labels.entries()) {
+          yield* TestClock.adjust(tickMs);
+          gate.release(label);
+          yield* Effect.promise(() => gate.waitForReached(labels[index + 1] ?? next));
+        }
+        assert.lengthOf(harness.terminals(), 0);
+      });
+      const turn = yield* thread.startTurn("hi");
+      yield* harness.awaitEventOf("turn_item.updated", (e) => e.turnItem.type === "error");
+      yield* pass(waiting, "recovered");
+      gate.release("recovered");
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "error" && e.turnItem.status === "completed",
+      );
+      yield* pass(quiet, "done");
+      gate.release("done");
+      assert.deepInclude(yield* turn.awaitTerminal(), { status: "completed", failure: null });
+    }),
+  );
+
   it.effect(
     "rolls back live turns, skips missing prompts, serializes turns, and clears failed commits",
     () =>
