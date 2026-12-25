@@ -432,8 +432,12 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
   }));
 }
 
-export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {
+export function collectLimitAccounts(
+  presentations: LimitPresentations,
+  localEnvironmentId: EnvironmentId | null = null,
+): readonly LimitAccount[] {
   const accounts = new Map<string, LimitAccount>();
+  const localReports = new Map<string, LimitAccount>();
   const creditSources = new Map<string, LimitAccount>();
   const hubRedeems = new Map<string, LimitAccount>();
   const planSources = new Map<string, LimitAccount>();
@@ -463,6 +467,9 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
     ) {
       planSources.set(key, next);
     }
+    if (next.namedBy?.environmentId === localEnvironmentId && !localReports.has(key)) {
+      localReports.set(key, next);
+    }
     const previous = accounts.get(key);
     if (!previous) {
       accounts.set(key, next);
@@ -484,16 +491,18 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
     );
     const isDriverName = (name: string | null) =>
       name?.toLowerCase() === PROVIDER_DISPLAY_NAMES[previous.driver]?.toLowerCase();
+    // Other machines can name and color the same account differently; this machine's choice wins.
+    const local = localReports.get(key);
     const { displayName, namedBy } =
-      [previous, next].find(
-        (account) => account.displayName && !isDriverName(account.displayName),
+      [local, previous, next].find(
+        (account) => account?.displayName && !isDriverName(account.displayName),
       ) ?? (previous.displayName === null ? next : previous);
     accounts.set(key, {
       ...previous,
       displayName: hubEmail && isDriverName(displayName) ? null : displayName,
       namedBy,
       plan: planSources.get(key)?.plan ?? previous.plan ?? next.plan,
-      accentColor: previous.accentColor ?? next.accentColor,
+      accentColor: local?.accentColor ?? previous.accentColor ?? next.accentColor,
       environments,
       sourceLabel: environments.length > 0 ? null : (previous.sourceLabel ?? next.sourceLabel),
       redeem:
