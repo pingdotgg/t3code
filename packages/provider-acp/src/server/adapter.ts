@@ -500,12 +500,18 @@ export interface AcpAdapterFlavor {
   /**
    * Runs before attachment paths, T3 instructions and native slash-command detection,
    * so a rewrite can turn the user's text into a native command.
-   * Skipped for a message an agent relayed, which must run nothing.
+   * A message an agent relayed goes through `inertUserText` instead.
    */
   readonly rewriteUserText?: (
     text: string,
     turnInput: ProviderAdapter.ProviderAdapterTurnInput,
   ) => Effect.Effect<string, never, ChildProcessSpawner.ChildProcessSpawner>;
+  /**
+   * For an agent that runs skills or commands named anywhere in a prompt: the text of a message
+   * another agent relayed, changed so that it runs none. `commandNames` are lowercase, and
+   * undefined until the session advertises them.
+   */
+  readonly inertUserText?: (text: string, commandNames: ReadonlySet<string> | undefined) => string;
   readonly driver: ProviderDriverKind;
   readonly capabilities: OrchestrationV2ProviderCapabilities;
   readonly supportsNativeGoals?: Effect.Effect<boolean>;
@@ -11487,16 +11493,21 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ...(toolExposure === undefined ? {} : { toolExposure }),
           } satisfies T3AcpInstructionState;
           const userText =
-            flavor.rewriteUserText === undefined || turnInput.message.agentRelayed === true
-              ? turnInput.message.text
-              : yield* flavor
-                  .rewriteUserText(turnInput.message.text, turnInput)
-                  .pipe(
-                    Effect.provideService(
-                      ChildProcessSpawner.ChildProcessSpawner,
-                      childProcessSpawner,
-                    ),
-                  );
+            turnInput.message.agentRelayed === true
+              ? (flavor.inertUserText?.(
+                  turnInput.message.text,
+                  (yield* SubscriptionRef.get(advertisedCommandNames)).get(sessionId),
+                ) ?? turnInput.message.text)
+              : flavor.rewriteUserText === undefined
+                ? turnInput.message.text
+                : yield* flavor
+                    .rewriteUserText(turnInput.message.text, turnInput)
+                    .pipe(
+                      Effect.provideService(
+                        ChildProcessSpawner.ChildProcessSpawner,
+                        childProcessSpawner,
+                      ),
+                    );
           const messageText = yield* providerMessageTextWithAttachmentPaths({
             text: userText,
             attachments: turnInput.message.attachments,

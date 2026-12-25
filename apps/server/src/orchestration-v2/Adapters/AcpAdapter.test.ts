@@ -1062,17 +1062,20 @@ describe("AcpAdapter", () => {
     assert.include(blocks[1]?.text ?? "", "<runtime_info>");
   };
 
-  it.effect("does not rewrite a message an agent relayed into a native command", () =>
+  it.effect("makes only a message an agent relayed inert, and never a native command", () =>
     Effect.gen(function* () {
       const acp = yield* openAcpHarness({
-        flavor: { rewriteUserText: (text) => Effect.succeed(text.replace("$review", "/review")) },
+        flavor: {
+          rewriteUserText: (text) => Effect.succeed(text.replace("$review", "/review")),
+          inertUserText: (text) => `Inert: ${text}`,
+        },
       });
       const sent = Effect.fn("relayed.sent")(function* (agentRelayed: boolean) {
         yield* acp.thread.turn("Then $review it", { agentRelayed });
         return JSON.stringify(acp.controller().prompts().at(-1));
       });
       assert.include(yield* sent(false), "Then /review it");
-      assert.include(yield* sent(true), "Then $review it");
+      assert.include(yield* sent(true), "Inert: Then $review it");
     }).pipe(Effect.provide(layerTest)),
   );
 

@@ -19,6 +19,7 @@ import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeL
 import {
   applyFxEffortDefault,
   applyFxModelSelection,
+  fenceFxSkillMentions,
   FX_DRIVER_KIND,
   FX_SESSION_META,
   fxPermissionDisposition,
@@ -257,6 +258,7 @@ function makeFxAcpAdapterFlavor(options: FxAdapterOptions): AcpAdapterFlavor {
     closeSessionOnStop: true,
     isCancelledToolCall: fxToolCallWasCancelled,
     steersWithPrompt: fxSteersWithPrompt,
+    inertUserText: fenceFxSkillMentions,
     steerPromptMeta: { fx: { steer: true } },
     ...(options.assertComplete === undefined ? {} : { assertComplete: options.assertComplete }),
   };

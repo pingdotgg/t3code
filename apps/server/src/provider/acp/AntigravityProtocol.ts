@@ -1647,3 +1647,16 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
     },
   };
 }
+
+/**
+ * agy runs a command it advertises, such as `/goal`, wherever it stands between spaces in a prompt.
+ * A word joiner after the slash prevents that; other words, such as `/tmp`, stay as they are.
+ */
+export function inertAntigravityCommands(
+  text: string,
+  commandNames: ReadonlySet<string> | undefined,
+): string {
+  return text.replace(/(?<=^|\s)\/([^\s/]+)(?=\s|$)/gu, (word, name: string) =>
+    commandNames === undefined || commandNames.has(name.toLowerCase()) ? `/\u2060${name}` : word,
+  );
+}
