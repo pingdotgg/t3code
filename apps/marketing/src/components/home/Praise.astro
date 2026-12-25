@@ -1,0 +1,138 @@
+---
+import { Image } from "astro:assets";
+import appIcon from "../../assets/icon.webp";
+import { messagesFor } from "../../i18n";
+import type { Locale } from "../../i18n/locales";
+import { MACSTORIES_AWARD } from "../../lib/macstories";
+import GithubMark from "./GithubMark.astro";
+import { HARNESSES } from "./harnesses";
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const t = messagesFor(locale).home;
+---
+
+<section class="praise">
+  {/* The words are an exact cut from the article. The objects are only decoration. */}
+  <blockquote lang="en">
+    ...an incredibly <b>powerful, fast, <span class="keep">provider-agnostic</span></b> app that lets you work with <b>any coding <span class="keep">agent<span class="thing agents" aria-hidden="true">{HARNESSES.map((harness) => <i><img src={harness.icon} alt="" loading="lazy" /></i>)}</span></span></b> of your choice, has <b>the best remote control experience for <span class="keep">iOS<span class="thing icon" aria-hidden="true"><i><Image src={appIcon} alt="" width={160} /></i></span></span></b> we’ve ever seen, and is <b>consistently outpacing and outclassing</b> the desktop products of larger AI labs with their infinite budgets. All of this, while being <b>free and open <span class="keep">source<span class="thing github" aria-hidden="true"><i><GithubMark /></i></span></span></b>...
+  </blockquote>
+  <a class="by" href={MACSTORIES_AWARD.url} target="_blank" rel="noopener noreferrer">
+    <img src="/pfps/viticci.webp" alt="" width="40" height="40" loading="lazy" decoding="async" />
+    <span><strong>Federico Viticci</strong><br />{t.appOfTheYear}, {MACSTORIES_AWARD.name}</span>
+  </a>
+</section>
+
+<script>
+  // Each thing drops into the sentence once, when its line comes into view.
+  const observer = new IntersectionObserver(
+    (entries) => {
+      for (const { isIntersecting, target } of entries) {
+        if (!isIntersecting) continue;
+        target.classList.add("is-in");
+        observer.unobserve(target);
+      }
+    },
+    { rootMargin: "0px 0px -18% 0px" },
+  );
+  for (const thing of document.querySelectorAll(".praise .thing")) observer.observe(thing);
+</script>
+
+<style>
+  .praise { padding-top: 190px; }
+
+  blockquote {
+    margin: 0;
+    color: #7d7d82;
+    font-size: clamp(31px, 4.75vw, 68px);
+    font-weight: 600;
+    letter-spacing: -0.045em;
+    line-height: 1.14;
+    text-wrap: pretty;
+  }
+
+  b { color: var(--fg); font-weight: inherit; }
+  .keep { white-space: nowrap; }
+
+  .thing {
+    display: inline-flex;
+    align-items: center;
+    height: 0.8em;
+    margin: 0 0.06em 0 0.2em;
+    vertical-align: -0.06em;
+  }
+
+  .thing i {
+    display: grid;
+    flex: none;
+    place-items: center;
+    font-style: normal;
+    rotate: var(--r, 0deg);
+  }
+
+  .agents i {
+    width: 0.92em;
+    height: 0.92em;
+    margin-right: -0.2em;
+    border: 1px solid var(--border-strong);
+    border-radius: 25%;
+    background: #111;
+  }
+
+  .agents { margin-right: 0.24em; }
+  .agents img { width: 56%; height: 56%; object-fit: contain; }
+  .agents i:nth-child(1) { --r: -11deg; z-index: 6; }
+  .agents i:nth-child(2) { --r: 7deg; z-index: 5; }
+  .agents i:nth-child(3) { --r: -5deg; z-index: 4; }
+  .agents i:nth-child(4) { --r: 12deg; z-index: 3; }
+  .agents i:nth-child(5) { --r: -8deg; z-index: 2; }
+  .agents i:nth-child(6) { --r: 9deg; z-index: 1; }
+
+  .icon i { --r: -7deg; width: 0.94em; height: 0.94em; }
+  .icon :global(img) { width: 100%; height: 100%; }
+
+  .github i { --r: 8deg; width: 0.9em; height: 0.9em; }
+  .github :global(svg) { width: 100%; height: 100%; }
+
+  .by {
+    display: flex;
+    width: fit-content;
+    align-items: center;
+    gap: 14px;
+    margin-top: 40px;
+    color: var(--fg-muted);
+    font-size: 16px;
+    line-height: 1.35;
+    text-wrap: balance;
+  }
+
+  .by img { border-radius: 50%; }
+  .by:hover > span { color: var(--fg); text-decoration: underline; text-underline-offset: 3px; }
+
+  @media (prefers-reduced-motion: no-preference) {
+    :global(.js) .thing i {
+      opacity: 0;
+      translate: 0 -0.9em;
+      rotate: calc(var(--r, 0deg) + 24deg);
+      transition:
+        translate 0.55s cubic-bezier(0.3, 1.35, 0.5, 1),
+        rotate 0.55s cubic-bezier(0.3, 1.2, 0.5, 1),
+        opacity 0.15s linear;
+    }
+
+    :global(.js) .is-in i { opacity: 1; translate: none; rotate: var(--r, 0deg); }
+    :global(.js) .thing i:nth-child(2) { transition-delay: 60ms; }
+    :global(.js) .thing i:nth-child(3) { transition-delay: 120ms; }
+    :global(.js) .thing i:nth-child(4) { transition-delay: 180ms; }
+    :global(.js) .thing i:nth-child(5) { transition-delay: 240ms; }
+    :global(.js) .thing i:nth-child(6) { transition-delay: 300ms; }
+  }
+
+  @media (max-width: 1080px) {
+    .praise { padding-top: 120px; }
+    .by { margin-top: 28px; }
+  }
+</style>

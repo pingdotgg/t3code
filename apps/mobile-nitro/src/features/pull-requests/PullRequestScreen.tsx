@@ -26,21 +26,22 @@ import {
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { workflowRunsAboutPullRequest } from "@t3tools/client-runtime/workflows";
 import { pullRequestArtifactDocument } from "@t3tools/shared/pullRequestArtifact";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   PullRequestActivity,
   PullRequestComment,
   PullRequestCommit,
   PullRequestConversationThread,
   PullRequestDetail,
   PullRequestListEntry,
-  PullRequestReviewGuideStop,
   PullRequestStack,
   PullRequestSummary,
-  SourceControlProviderKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import type { PullRequestReviewGuideStop } from "@t3tools/contracts/pullRequestReviewGuide";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as Cause from "effect/Cause";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import {
   createContext,
   memo,
@@ -83,6 +84,7 @@ import {
   formatQueryError,
   pullRequests,
 } from "../../state/forge.ts";
+import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { projectAtomOrNone } from "../../state/threads.ts";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
@@ -129,7 +131,7 @@ import {
 } from "./PullRequestOverview.tsx";
 import { usePullRequestStack } from "./pullRequestStack.ts";
 import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
-import { canPerformPullRequestAction } from "./pullRequestPresentation.ts";
+import { canPerformPullRequestAction } from "@t3tools/client-runtime/pull-request-actions";
 import { pullRequestActivityEvents } from "./pullRequestTimeline.ts";
 import {
   ActivityFilters,
@@ -140,7 +142,7 @@ import {
 } from "./PullRequestTimeline.tsx";
 import { PullRequestAgentCard } from "./PullRequestAgentCard.tsx";
 import { PullRequestFilesScreen } from "./PullRequestFilesScreen.tsx";
-import { ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
+import { ForgeChangeRequest, ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
 import { CardGroup, CardRow, DiffStats, PrimaryButton, SectionHeading } from "./PullRequestUI.tsx";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout.tsx";
 import {
@@ -872,11 +874,12 @@ export function PullRequestScreen() {
   const stackState = usePullRequestStack(params, pr);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const visibility = useAtomValue(activityVisibility);
-  const [view, setView] = useState({
-    kind: DEFAULT_ACTIVITY_FILTER.kind,
-    newestFirst: DEFAULT_ACTIVITY_FILTER.newestFirst,
-  });
-  const filter: ActivityFilter = useMemo(() => ({ ...view, ...visibility }), [view, visibility]);
+  const newestFirst = useAtomValue(preferencesAtom).pullRequestNewestFirst;
+  const [kind, setKind] = useState(DEFAULT_ACTIVITY_FILTER.kind);
+  const filter: ActivityFilter = useMemo(
+    () => ({ kind, newestFirst, ...visibility }),
+    [kind, newestFirst, visibility],
+  );
   const [refreshing, setRefreshing] = useState(false);
   const diff = usePullRequestDiff(params);
   const viewed = usePullRequestFilesViewed(params, pr);
@@ -1085,7 +1088,7 @@ export function PullRequestScreen() {
         data: { message: activityError ?? m(msg("Loading activity…")) },
       });
     } else {
-      const filtered = filterPullRequestActivity(activity, filter);
+      const filtered = filterPullRequestActivity(activity, filter, pr?.provider);
       items.push({
         type: "filters",
         key: "filters",
@@ -1160,20 +1163,21 @@ export function PullRequestScreen() {
     if (embedWidth <= 0) return;
     if (section === "overview") {
       if (pr && pr.body.trim().length > 0) {
-        prewarmMarkdown(pr.body, theme, m, { width: embedWidth });
+        prewarmMarkdown(pr.body, theme, m, { variant: "forge", width: embedWidth });
       }
       return;
     }
     if (section === "activity" && activity !== null) {
       // TimelineComment sits inside a 32pt rail + 12pt gap + 24pt card horizontal padding.
       const commentWidth = Math.max(0, embedWidth - 68);
-      const filtered = filterPullRequestActivity(activity, filter);
+      const filtered = filterPullRequestActivity(activity, filter, pr?.provider);
       const events = pullRequestActivityEvents(filtered.activity, filter.newestFirst);
       let prewarmed = 0;
       for (const event of events) {
         if (event.kind !== "comment") continue;
         if (event.comment.body.trim().length === 0) continue;
         prewarmMarkdown(commentPreviewMarkdown(event.comment.body), theme, m, {
+          variant: "forge",
           width: commentWidth,
         });
         prewarmed += 1;
@@ -1374,7 +1378,9 @@ export function PullRequestScreen() {
       setFilter: (next) => {
         if (next.bots !== filter.bots || next.resolved !== filter.resolved)
           appAtomRegistry.set(activityVisibility, { bots: next.bots, resolved: next.resolved });
-        setView({ kind: next.kind, newestFirst: next.newestFirst });
+        if (next.newestFirst !== filter.newestFirst)
+          void savePreferences({ pullRequestNewestFirst: next.newestFirst });
+        setKind(next.kind);
       },
       openFile,
       loadMoreFiles: diff.loadMore,
@@ -1395,7 +1401,17 @@ export function PullRequestScreen() {
       },
       rewriteGuide: () => void guide.write(),
     }),
-    [diff.loadMore, filter.bots, filter.resolved, guide, m, navigation, openFile, params],
+    [
+      diff.loadMore,
+      filter.bots,
+      filter.newestFirst,
+      filter.resolved,
+      guide,
+      m,
+      navigation,
+      openFile,
+      params,
+    ],
   );
   const refreshRef = useRef(refresh);
   useLayoutEffect(() => {
@@ -1441,43 +1457,45 @@ export function PullRequestScreen() {
   };
 
   return (
-    <OverviewContext.Provider value={overview}>
-      <ActionsContext.Provider value={actions}>
-        <OpenFileContext.Provider value={openFile}>
-          {canUseInspector ? <SplitInspector config={inspectorConfig} /> : null}
-          <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-            <NavigationBar
-              title={{
-                text: `#${params.number}`,
-                subtitle: connected
-                  ? params.repository
-                  : m(msg`${{ repository: params.repository }} · Offline`),
-              }}
-              {...(canUseInspector
-                ? {
-                    actions: {
-                      items: [
-                        {
-                          id: "files",
-                          title: m(msg("Files changed")),
-                          systemImage: "sidebar.right",
-                        },
-                      ],
-                      onSelect: toggleFilesInspector,
-                    },
-                  }
-                : {})}
-              menu={{
-                title: m(
-                  msg`${select({ term: changeRequestTermKind(term) }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} actions`,
-                ),
-                items: menuItems,
-              }}
-            />
-            {detailList}
-          </View>
-        </OpenFileContext.Provider>
-      </ActionsContext.Provider>
-    </OverviewContext.Provider>
+    <ForgeChangeRequest changeRequest={link}>
+      <OverviewContext.Provider value={overview}>
+        <ActionsContext.Provider value={actions}>
+          <OpenFileContext.Provider value={openFile}>
+            {canUseInspector ? <SplitInspector config={inspectorConfig} /> : null}
+            <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+              <NavigationBar
+                title={{
+                  text: `#${params.number}`,
+                  subtitle: connected
+                    ? params.repository
+                    : m(msg`${{ repository: params.repository }} · Offline`),
+                }}
+                {...(canUseInspector
+                  ? {
+                      actions: {
+                        items: [
+                          {
+                            id: "files",
+                            title: m(msg("Files changed")),
+                            systemImage: "sidebar.right",
+                          },
+                        ],
+                        onSelect: toggleFilesInspector,
+                      },
+                    }
+                  : {})}
+                menu={{
+                  title: m(
+                    msg`${select({ term: changeRequestTermKind(term) }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} actions`,
+                  ),
+                  items: menuItems,
+                }}
+              />
+              {detailList}
+            </View>
+          </OpenFileContext.Provider>
+        </ActionsContext.Provider>
+      </OverviewContext.Provider>
+    </ForgeChangeRequest>
   );
 }
