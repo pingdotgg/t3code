@@ -28,6 +28,8 @@ import type { EffectOutboxError } from "./EffectOutbox.ts";
 // A provider accepts a turn before it sends the first retry. Count recent launches
 // beyond that receipt, but never hold a permit for the lifetime of a waiting parent.
 const OBSERVATION_MS = 30_000;
+// Restarted delegates stage cold Git baselines concurrently, each with a five-second budget.
+const MAX_RESTART_CHECKOUTS = 3;
 const MAX_RECOVERY_WINDOW = 24;
 const BACKOFF_MS = 2_000;
 
@@ -141,6 +143,7 @@ function transition(
 export interface LaunchSlot {
   readonly release: Effect.Effect<unknown>;
   readonly capacity: number;
+  readonly restartResend?: boolean;
   readonly setResendWaiting?: (waiting: boolean) => Effect.Effect<void, EffectOutboxError>;
 }
 
@@ -277,6 +280,7 @@ interface Account {
     {
       launchedAt: number;
       acceptedAt?: number;
+      restartCheckout: boolean;
       phase: "granted" | "starting" | "stale";
       checkout: string | undefined;
     }
@@ -325,12 +329,14 @@ function modelBlocked({ modelResets }: Account, model: string | undefined) {
   );
 }
 
-function nextJob(account: Account, waiting: ReadonlySet<string>) {
+function nextJob(account: Account, waiting: ReadonlySet<string>, restartCheckouts: number) {
   // Siblings can inherit different rotation positions when two login queues merge.
   const heads = new Map<ThreadId, Job>();
   let retry: Job | undefined;
   for (const job of account.pending) {
     if (job.checkout && waiting.has(job.checkout)) continue;
+    if (job.checkout && job.slot.restartResend && restartCheckouts >= MAX_RESTART_CHECKOUTS)
+      continue;
     if (modelBlocked(account, job.model)) continue;
     if (job.grantOrder !== undefined) {
       if (job.grantOrder < (retry?.grantOrder ?? Infinity)) retry = job;
@@ -363,6 +369,7 @@ export class DelegateLaunches extends Context.Service<
       EffectOutboxError,
       Scope.Scope
     >;
+    readonly baselineFinished: (attemptId: RunAttemptId) => Effect.Effect<void>;
     readonly accepted: (attemptId: RunAttemptId) => Effect.Effect<void>;
     readonly observe: (
       instanceId: ProviderInstanceId,
@@ -647,6 +654,7 @@ const make = Effect.gen(function* () {
     // A slow boot stops occupying a shared worker slot after the outbox
     // escape time, but still counts against its own account until acceptance.
     let occupied = 0;
+    let restartCheckouts = 0;
     const starting = new Map<Account, number>();
     // Checkout leases are shared even when a login change moves jobs to another account.
     const waiting = new Set<string>();
@@ -657,8 +665,10 @@ const make = Effect.gen(function* () {
         const until = (acceptedAt ?? launchedAt) + OBSERVATION_MS;
         if (until > now) deadline = Math.min(deadline, until);
         if (acceptedAt === undefined) {
-          if (until > now) occupied++;
-          else if (launch.phase === "granted") continue;
+          if (until > now) {
+            occupied++;
+            if (launch.restartCheckout) restartCheckouts++;
+          } else if (launch.phase === "granted") continue;
           if (launch.phase === "stale") continue;
           starting.set(account, (starting.get(account) ?? 0) + 1);
         } else if (until <= now) {
@@ -713,7 +723,7 @@ const make = Effect.gen(function* () {
           continue;
         }
       }
-      const job = nextJob(account, waiting);
+      const job = nextJob(account, waiting, restartCheckouts);
       if (!job) continue;
       const local = starting.get(account) ?? 0;
       if (occupied >= job.slot.capacity || local >= job.slot.capacity) continue;
@@ -730,7 +740,14 @@ const make = Effect.gen(function* () {
       occupied++;
       starting.set(account, local + 1);
       if (job.checkout) waiting.add(job.checkout);
-      launches.set(job.attemptId, { launchedAt: now, phase: "granted", checkout: job.checkout });
+      const restartCheckout = !!job.checkout && !!job.slot.restartResend;
+      if (restartCheckout) restartCheckouts++;
+      launches.set(job.attemptId, {
+        launchedAt: now,
+        phase: "granted",
+        checkout: job.checkout,
+        restartCheckout,
+      });
       deadline = Math.min(deadline, now + OBSERVATION_MS);
       yield* Deferred.succeed(job.ready, undefined);
     }
@@ -833,7 +850,9 @@ const make = Effect.gen(function* () {
             modelBlocked(account, model)
           )
             return false;
-          if (launch.phase === "starting") return true;
+          // Settling a cut turn can restart the same attempt after its baseline released the slot.
+          if (launch.phase === "starting")
+            return !job.checkout || !slot.restartResend || launch.restartCheckout;
           const now = yield* Clock.currentTimeMillis;
           const { pressure } = account;
           if (
@@ -844,14 +863,19 @@ const make = Effect.gen(function* () {
           // Checkout waits can outlast their worker reservation. When git releases
           // several waiters, charge capacity in lease order, even for older grants.
           let occupied = 0;
+          let restartCheckouts = 0;
           let local = 0;
           for (const owner of accounts.values()) {
             for (const other of owner.launches.values()) {
               if (other.acceptedAt !== undefined || other.phase === "granted") continue;
-              if (other.launchedAt + OBSERVATION_MS > now) occupied++;
+              if (other.launchedAt + OBSERVATION_MS > now) {
+                occupied++;
+                if (other.restartCheckout) restartCheckouts++;
+              }
               if (owner === account && other.phase === "starting") local++;
             }
           }
+          if (launch.restartCheckout && restartCheckouts >= MAX_RESTART_CHECKOUTS) return false;
           if (occupied >= slot.capacity || local >= slot.capacity) return false;
           launch.launchedAt = now;
           launch.phase = "starting";
@@ -863,6 +887,14 @@ const make = Effect.gen(function* () {
         return { valid, retry };
       },
     ),
+    baselineFinished: Effect.fn("DelegateLaunches.baselineFinished")(function* (attemptId) {
+      for (const account of accounts.values()) {
+        const launch = account.launches.get(attemptId);
+        if (!launch?.restartCheckout) continue;
+        launch.restartCheckout = false;
+        return yield* signal;
+      }
+    }),
     accepted: Effect.fn("DelegateLaunches.accepted")(function* (attemptId) {
       for (const account of accounts.values()) {
         const launch = account.launches.get(attemptId);

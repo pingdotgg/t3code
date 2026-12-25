@@ -1014,14 +1014,16 @@ export const layerWithOptions = (
           const slot =
             launchSlot &&
             effect.request.type === "provider-turn.start" &&
-            effect.attemptCount === 1 &&
             effect.commandId === `command:restart-resend:${effect.request.runId}`
               ? {
                   ...launchSlot,
-                  setResendWaiting: (waiting: boolean) =>
-                    retryWhileLocked(
-                      outbox.setResendWaiting({ effectId: effect.id, workerId, waiting }),
-                    ),
+                  restartResend: true,
+                  ...(effect.attemptCount === 1 && {
+                    setResendWaiting: (waiting: boolean) =>
+                      retryWhileLocked(
+                        outbox.setResendWaiting({ effectId: effect.id, workerId, waiting }),
+                      ),
+                  }),
                 }
               : launchSlot;
           const execution = executor
