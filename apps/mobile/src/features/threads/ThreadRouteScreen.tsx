@@ -404,12 +404,16 @@ function ThreadUnavailableScreen(props: {
 }
 
 function ThreadConnectionWaitScreen(props: {
+  readonly environmentId: EnvironmentId;
   readonly environment: string;
   readonly connecting: boolean;
   readonly onRetry: () => void;
   readonly onOpenConnections: () => void;
 }) {
   const gt = useGT();
+  const { environmentId } = props;
+  const { presentation } = useEnvironmentPresentation(environmentId);
+  const pairAgain = usePairAgain(useConnectionDiagnosis(environmentId, presentation).diagnosis);
   return (
     <ThreadRouteMessage
       title={
@@ -420,17 +424,26 @@ function ThreadConnectionWaitScreen(props: {
       detail={gt`The thread opens once it connects.`}
       subtitle={props.environment}
     >
-      <ThreadRouteButton
-        tone="primary"
-        label={props.connecting ? gt`Retrying…` : gt`Retry`}
-        busy={props.connecting}
-        onPress={props.onRetry}
-      />
-      <ThreadRouteButton
-        tone="secondary"
-        label={gt`Connections`}
-        onPress={props.onOpenConnections}
-      />
+      <View className="flex-1 gap-2">
+        {pairAgain ? (
+          <View className="flex-row">
+            <ThreadRouteButton tone="primary" label={gt`Pair again`} onPress={pairAgain} />
+          </View>
+        ) : null}
+        <View className="flex-row gap-2">
+          <ThreadRouteButton
+            tone={pairAgain ? "secondary" : "primary"}
+            label={props.connecting ? gt`Retrying…` : gt`Retry`}
+            busy={props.connecting}
+            onPress={props.onRetry}
+          />
+          <ThreadRouteButton
+            tone="secondary"
+            label={gt`Connections`}
+            onPress={props.onOpenConnections}
+          />
+        </View>
+      </View>
     </ThreadRouteMessage>
   );
 }
@@ -664,6 +677,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
   if (connectionWait === "unreachable" || (connectionWait === "connecting" && waitedBefore)) {
     return withInspectorHeader(
       <ThreadConnectionWaitScreen
+        environmentId={environmentId}
         environment={routeEnvironmentPresentation?.entry.target.label ?? environmentId}
         connecting={connectionWait === "connecting"}
         onRetry={() => onReconnectEnvironment(environmentId)}
