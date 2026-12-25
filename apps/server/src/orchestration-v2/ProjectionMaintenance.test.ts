@@ -1485,3 +1485,42 @@ it.effect.each(["events", "receipts"] as const)(
       }).pipe(Effect.provide(maintenanceLayer));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+const blankPayload = {
+  "recent item event": `UPDATE orchestration_events SET payload_json = '' WHERE event_id = 'event:turn-item-compaction:command:2'`,
+  "old run event": `UPDATE orchestration_events SET payload_json = '' WHERE event_id = 'event:prune:run-running'`,
+  "purged deleted thread": `UPDATE orchestration_v2_projection_threads SET payload_json = '' WHERE thread_id = 'thread:purged'`,
+};
+
+it.effect.each(
+  Object.entries(blankPayload).flatMap(([damaged, damage]) =>
+    [false, true].map((offline) => ({ damaged, damage, offline })),
+  ),
+)("history cleanup survives a blank $damaged (offline=$offline)", ({ damage, offline }) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const prune = () => maintenance.pruneEventStore(Effect.void, { offline });
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:prune");
+    const purged = makeThread(ThreadId.make("thread:purged"), now);
+    const interrupted = makeThread(ThreadId.make("thread:interrupted"), now);
+    yield* ingest([threadCreated(makeThread(threadId, now), now)]);
+    yield* ingest([itemEvent(threadId, now, itemSpecs[0], 0)]);
+    yield* insertRunningRunUpdate(threadId);
+    yield* ingest([itemEvent(threadId, now, itemSpecs[0], 1)]);
+    yield* writeThread(purged, now);
+    yield* deleteThread(purged, now);
+    yield* maintenance.purgeDeletedThread(purged.id);
+    yield* prune();
+    yield* ingest([itemEvent(threadId, now, itemSpecs[0], 2)]);
+    // Deleted, but its own purge never ran, so the pass has to remove its content.
+    yield* writeThread(interrupted, now);
+    yield* deleteThread(interrupted, now);
+
+    yield* sql.unsafe(damage);
+    yield* TestClock.adjust("1 day");
+    assert.isAbove((yield* prune()).deletedEventCount, 0);
+    assert.equal(yield* contentRowCount(interrupted.id), 0);
+  }).pipe(Effect.provide(layerTest)),
+);
