@@ -304,10 +304,10 @@ export function projectSettingsOf(config: ServerConfig | null, project: Environm
 }
 
 /**
- * The model a new thread starts on without a pick, as in apps/mobile: the project's default, else
- * `lastUsed`, else the provider default. A default whose limit is spent gives way to the fallback.
- * The t3.json overrides are not read. `instanceId` limits it to one provider, as a project default
- * or last used model that needs a provider update does.
+ * As in apps/mobile: the project's default, else `lastUsed`, else the provider default. One that
+ * needs a provider update gives way to its provider's default. Only the project or provider default
+ * gives way to the fallback when its limit is spent; `instanceId` keeps the choice on one provider.
+ * The t3.json overrides are not read.
  */
 export function defaultNewThreadModel(
   config: ServerConfig | null,
@@ -319,26 +319,24 @@ export function defaultNewThreadModel(
   const options = buildModelOptions(config, null, project?.id ?? null).filter(
     ({ selection }) => instanceId === undefined || selection.instanceId === instanceId,
   );
+  const updateStandIn = (seed: ModelSelection | null) => {
+    const provider = config?.providers.find((entry) => entry.instanceId === seed?.instanceId);
+    return instanceId === undefined && seed && modelNeedsProviderUpdate(provider, seed.model)
+      ? defaultNewThreadModel(config, project, null, seed.instanceId)
+      : null;
+  };
   const projectDefault = settings.defaultModelSelection ?? null;
   const usableDefault =
-    projectDefault !== null && findModelOption(config, options, projectDefault) !== null
-      ? projectDefault
-      : null;
-  for (const seed of instanceId === undefined ? [projectDefault, usableDefault ?? lastUsed] : []) {
-    const provider = config?.providers.find((entry) => entry.instanceId === seed?.instanceId);
-    const own =
-      seed !== null && modelNeedsProviderUpdate(provider, seed.model)
-        ? defaultNewThreadModel(config, project, null, seed.instanceId)
-        : null;
-    if (own !== null) return own;
-  }
+    updateStandIn(projectDefault) ??
+    (findModelOption(config, options, projectDefault) !== null ? projectDefault : null);
   const lastOption = findModelOption(config, options, lastUsed);
   const usableLast =
-    lastUsed !== null &&
+    updateStandIn(lastUsed) ??
+    (lastUsed !== null &&
     lastOption !== null &&
     (!lastOption.isLegacy || lastOption.driver === "antigravity")
       ? normalizeSelectionOptions(lastUsed, lastOption.driver, lastOption.capabilities)
-      : null;
+      : null);
   const defaultSelection =
     usableDefault ??
     options.find((option) => option.isDefault)?.selection ??
@@ -347,7 +345,8 @@ export function defaultNewThreadModel(
   return resolveNewThreadModelSelection({
     defaultSelection,
     explicitSelection: usableDefault === null ? usableLast : null,
-    fallbackSelection: config?.settings.fallbackModelSelection ?? null,
+    fallbackSelection:
+      instanceId === undefined ? (config?.settings.fallbackModelSelection ?? null) : null,
     providers: config?.providers ?? [],
     now: Date.now(),
     ...(config ? { settings: config.settings } : {}),
