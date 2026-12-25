@@ -1782,6 +1782,42 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  // regression: #65216
+  it.effect("ends a turn on Stop when OpenCode dropped it without an event", () =>
+    Effect.gen(function* () {
+      const { thread } = yield* openResumed([
+        ...promptSeq(),
+        execStart(),
+        ...interruptSeq(SESSION, false),
+        ...activeSeq(),
+        ...activeSeq(),
+        ...promptSeq(),
+        execStart(),
+        execOk(),
+      ]);
+      const turn = yield* thread.startTurn("hi");
+      yield* turn.interrupt();
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+    }),
+  );
+
+  it.effect("keeps a turn open on Stop while its prompt has not started", () =>
+    Effect.gen(function* () {
+      const { thread } = yield* openResumed([
+        ...promptSeq(),
+        ...interruptSeq(SESSION, false),
+        ...interruptSeq(),
+        execStart(),
+        execInt(),
+      ]);
+      const turn = yield* thread.startTurn("hi");
+      assert.isTrue(Exit.isFailure(yield* turn.interrupt().pipe(Effect.exit)));
+      yield* turn.interrupt();
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+    }),
+  );
+
   it.effect("checks server after prompt 502 and reports still-stopping on next turn", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openResumed([
@@ -2612,6 +2648,52 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect(
+    "reports a background subagent lost with the OpenCode server after its parent's turn",
+    () =>
+      Effect.gen(function* () {
+        const { harness, thread } = yield* openResumed([
+          ...launchedAndRunning,
+          execOk(),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...activeSeq(),
+          ...promptSeq(),
+          execOk(),
+        ]);
+        assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+        yield* harness.awaitEventOf("subagent.updated", (e) => e.subagent.status === "interrupted");
+        assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+        assert.deepEqual(
+          harness
+            .eventsOf("background_work.lost")
+            .flatMap((e) => e.tasks.map((task) => [e.threadId, task.taskId])),
+          [[threadId, "call-background"]],
+        );
+      }),
+  );
+
+  it.effect("reports no lost subagent when only the event stream dropped", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed(
+        [
+          ...launchedAndRunning,
+          execOk(),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...activeSeq(),
+          ...promptSeq(),
+          execOk(),
+        ],
+        { processExit: Effect.never },
+      );
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      yield* harness.awaitEventOf("subagent.updated", (e) => e.subagent.status === "interrupted");
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      assert.deepEqual(harness.eventsOf("background_work.lost"), []);
+    }),
+  );
+
   it.effect.each([200, 503] as const)(
     "finishes a workspace command with no execution after HTTP %s status check",
     (status) =>
@@ -3019,6 +3101,36 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           );
         }
       }),
+  );
+
+  it.effect("closes every streamed block when the server died mid-response", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq("<any>", PROMPT_ID),
+        reasoningEv("delta", 0, { delta: "Thinking" }),
+        ev("session.text.delta", {
+          sessionID: SESSION,
+          assistantMessageID: "msg_assistant_gap",
+          ordinal: 0,
+          delta: "Answer",
+        }),
+        ...reconnected({}, undefined, {
+          content: [
+            { type: "reasoning", text: "" },
+            { type: "text", text: "" },
+          ],
+          finish: undefined,
+        }),
+      ]);
+      assert.equal((yield* thread.turn("hi")).terminal.status, "interrupted");
+      const last = (type: "assistant_message" | "reasoning") =>
+        harness
+          .eventsOf("turn_item.updated")
+          .flatMap((e) => (e.turnItem.type === type ? [e.turnItem] : []))
+          .at(-1);
+      assert.deepInclude(last("assistant_message"), { text: "Answer", status: "completed" });
+      assert.deepInclude(last("reasoning"), { text: "Thinking", status: "completed" });
+    }),
   );
 
   it.effect("publishes one running node per reasoning block and every text update", () =>

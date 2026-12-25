@@ -89,6 +89,7 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { DispatchModeLimit, exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
 import { isToolOutputExpired, projectTurnItemForDetail } from "./WireProjection.ts";
 import {
+  answeringRestartContinuation,
   cancelledBeforeStart,
   neverStarted,
   restartContinuedRunIds,
@@ -1404,8 +1405,9 @@ const make = Effect.gen(function* () {
       const follows = (source: OrchestrationV2Run) =>
         input.runId === undefined ||
         restartContinuedRunIds(source).some((runId) => followed.has(runId));
-      let latest = current;
-      while (follows(latest)) {
+      let latest =
+        input.runId === undefined ? answeringRestartContinuation(chain, current) : current;
+      while (input.runId !== undefined && follows(latest)) {
         const next = chain.find((candidate) => candidate.restartContinuationOfRunId === latest.id);
         if (next === undefined || followed.has(next.id)) break;
         followed.add(next.id);
