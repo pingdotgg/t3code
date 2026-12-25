@@ -4850,6 +4850,114 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  describe("reverting a refused message during background work", () => {
+    const reply = "00000000-0000-4000-8000-00000000a001";
+    const transcriptLine = (type: "user" | "assistant", uuid: string, text: string) =>
+      `${encodeJsonString({ type, uuid, message: { role: type, content: [{ type: "text", text }] } })}\n`;
+    const keptTurn = transcriptLine("assistant", reply, "Started.");
+    const setup = Effect.fnUntraced(function* (transcript = keptTurn) {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-revert-" });
+      const projectDir = path.join(configDir, "projects", "-workspace");
+      yield* fileSystem.makeDirectory(projectDir, { recursive: true });
+      const h = yield* makeClaudeHarness({ environment: { CLAUDE_CONFIG_DIR: configDir } });
+      yield* h.startTurn("Start the build in the background.");
+      yield* h.claude.emitAndWait(wakeTaskStarted);
+      yield* h.claude.emitAndWait(F.assistantText("Started.", { uuid: reply }));
+      yield* h.finishTurn();
+      yield* fileSystem.writeFileString(
+        path.join(projectDir, `${NATIVE_SESSION}.jsonl`),
+        transcript,
+      );
+      return { h, turn: h.lastProviderTurn() };
+    });
+    const sendRefused = (h: ClaudeHarness, providerThread: OrchestrationV2ProviderThread) =>
+      h
+        .startTurn("Refused", {
+          providerThread,
+          modelSelection: CLAUDE_TEST_RESTART_MODEL_SELECTION,
+        })
+        .pipe(Effect.flip);
+    const revert = (
+      h: ClaudeHarness,
+      providerTurn: ReturnType<ClaudeHarness["lastProviderTurn"]>,
+      providerThread: OrchestrationV2ProviderThread,
+      restoreFiles = false,
+    ) =>
+      h.runtime.rollbackThread({
+        providerThread,
+        target: {
+          type: "provider_turn",
+          checkpointId: CheckpointId.make("cp-revert"),
+          appRunOrdinal: 1,
+          providerTurn,
+        },
+        providerThreadTurns: [providerTurn],
+        restoreFiles,
+      });
+
+    it.effect("keeps the process, and later updates keep the reverted run's place", () =>
+      Effect.gen(function* () {
+        const { h, turn } = yield* setup();
+        const refusedThread = {
+          ...h.lastProviderThread(),
+          status: "error" as const,
+          lastRunOrdinal: 2,
+        };
+        yield* sendRefused(h, refusedThread);
+
+        const { providerThread } = yield* revert(h, turn, refusedThread);
+        assert.equal(providerThread.status, "idle");
+        assert.isTrue(yield* h.hasPendingBackgroundWork);
+
+        yield* h.claude.emitAndWait(
+          F.taskStarted({
+            taskId: "second-job",
+            toolUseId: "second-job-tool",
+            isBackgrounded: true,
+            taskType: "local_bash",
+          }),
+        );
+        yield* h.harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) => e.providerThread.pendingBackgroundTasks?.length === 2,
+        );
+        assert.equal(h.lastProviderThread().lastRunOrdinal, 1);
+
+        yield* h.startTurn("How is the build?", { providerThread });
+        assert.equal(h.claude.processCount(), 1);
+      }).pipe(Effect.provide(layerAdapterTest)),
+    );
+
+    it.effect.each([
+      { name: "files are restored next", restoreFiles: true },
+      { name: "the background work has ended", ended: true },
+      { name: "Claude received a later message it has not written yet", delivered: true },
+      {
+        name: "Claude's transcript goes past the kept turn",
+        transcript:
+          keptTurn +
+          transcriptLine("user", "later-1", "Build done") +
+          transcriptLine("assistant", "later-2", "Ok."),
+      },
+      { name: "Claude's transcript does not hold the kept turn", transcript: "" },
+    ])("replaces the process when $name", ({ restoreFiles, ended, delivered, transcript }) =>
+      Effect.gen(function* () {
+        const { h, turn } = yield* setup(transcript);
+        if (ended) yield* h.claude.emitAndWait(wakeNotification);
+        if (delivered) {
+          yield* h.startTurn("Two");
+          yield* h.finishTurn();
+        }
+        const { providerThread } = yield* revert(h, turn, h.lastProviderThread(), restoreFiles);
+        yield* h.startTurn("Next", { providerThread });
+        assert.equal(h.claude.processCount(), 2);
+        assert.equal(h.claude.latestOptions()?.resumeSessionAt, reply);
+      }).pipe(Effect.provide(layerAdapterTest)),
+    );
+  });
+
   // regression: #34549 #45785 model changes sent with a steer or during a turn before a wake
   it.effect("applies a model change on a steer and before a following wake turn", () =>
     Effect.gen(function* () {
