@@ -2,7 +2,7 @@
 import * as NodeEvents from "node:events";
 
 import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
-import type { Browser, BrowserContext, BrowserType } from "playwright-core";
+import type { Browser, BrowserContext, BrowserType, Cookie } from "playwright-core";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { ServerBrowserContexts } from "./ServerBrowserContexts.ts";
@@ -14,14 +14,32 @@ const launches = {
   rm: vi.fn().mockResolvedValue(undefined),
 };
 
-const makeContext = () => {
+const makePage = (onClose: () => void) => {
+  const page = Object.assign(new NodeEvents.EventEmitter(), {
+    close: async () => {
+      onClose();
+      page.emit("close");
+    },
+  });
+  return page;
+};
+
+const makeContext = (cookies: Cookie[] = []) => {
   const events = new NodeEvents.EventEmitter();
+  const pages = new Set<ReturnType<typeof makePage>>();
   let closed = false;
   return {
-    on: vi.fn((event: string, listener: () => void) => events.on(event, listener)),
-    pages: vi.fn(() => []),
+    on: vi.fn((event: string, listener: (value?: unknown) => void) => events.on(event, listener)),
+    pages: vi.fn(() => [...pages]),
+    cookies: vi.fn(async () => cookies),
+    addCookies: vi.fn(async (_cookies: Cookie[]) => {}),
     addInitScript: vi.fn(async () => {}),
-    newPage: vi.fn(async () => ({ once: vi.fn() })),
+    newPage: vi.fn(async () => {
+      const page = makePage(() => pages.delete(page));
+      pages.add(page);
+      events.emit("page", page);
+      return page;
+    }),
     isClosed: () => closed,
     close: vi.fn(async () => {
       if (!closed) {
@@ -111,6 +129,109 @@ describe("ServerBrowserContexts", () => {
       expect(launches.launch).toHaveBeenCalledTimes(2);
       expect(second.newContext).toHaveBeenCalledOnce();
       await pool.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("closes a profile's browser only after it has held no page for the idle period", async () => {
+    vi.useFakeTimers();
+    try {
+      const idle = makeContext();
+      const fresh = makeContext();
+      launches.persistent
+        .mockResolvedValueOnce(idle as unknown as BrowserContext)
+        .mockResolvedValueOnce(fresh as unknown as BrowserContext);
+      const pool = new ServerBrowserContexts({ ...options(), idleBrowserMs: 10 });
+      const first = await (await pool.contextFor("default")).newPage();
+      await vi.advanceTimersByTimeAsync(20);
+      expect(idle.close, "closed under an open page").not.toHaveBeenCalled();
+      await first.close();
+      await vi.advanceTimersByTimeAsync(9);
+      const reused = await pool.contextFor("default");
+      await vi.advanceTimersByTimeAsync(9);
+      expect(idle.close, "closed while a tab was being opened").not.toHaveBeenCalled();
+      await (await reused.newPage()).close();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(idle.close, "outlived its last page").toHaveBeenCalledOnce();
+      expect(await pool.contextFor("default")).toBe(fresh);
+      await pool.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a profile signed in across an idle close until the profile is cleared", async () => {
+    vi.useFakeTimers();
+    try {
+      const session: Cookie = {
+        name: "session",
+        value: "1",
+        domain: "127.0.0.1",
+        path: "/",
+        expires: -1,
+        httpOnly: true,
+        secure: false,
+        sameSite: "Lax",
+      };
+      // Chrome drops only cookies without an expiry when it exits.
+      const idle = makeContext([session, { ...session, name: "stored", expires: 4e9 }]);
+      const reopened = makeContext([session]);
+      const cleared = makeContext();
+      for (const context of [idle, reopened, cleared])
+        launches.persistent.mockResolvedValueOnce(context as unknown as BrowserContext);
+      const pool = new ServerBrowserContexts({ ...options(), idleBrowserMs: 10 });
+      await pool.contextFor("default");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(await pool.contextFor("default")).toBe(reopened);
+      expect(reopened.addCookies).toHaveBeenCalledExactlyOnceWith([session]);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(reopened.close).toHaveBeenCalledOnce();
+      await pool.clearProfile("default");
+      expect(await pool.contextFor("default")).toBe(cleared);
+      expect(cleared.addCookies).not.toHaveBeenCalled();
+      await pool.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reopens, clears and shuts down only after an idle profile's browser has exited", async () => {
+    vi.useFakeTimers();
+    try {
+      const order: string[] = [];
+      const exits: PromiseWithResolvers<void>[] = [];
+      launches.persistent.mockImplementation(async () => {
+        order.push("launched");
+        const context = makeContext();
+        const exited = Promise.withResolvers<void>();
+        exits.push(exited);
+        context.close.mockImplementationOnce(async () => {
+          await exited.promise;
+          order.push("exited");
+        });
+        return context as unknown as BrowserContext;
+      });
+      launches.rm.mockImplementationOnce(async () => {
+        order.push("removed");
+      });
+      const pool = new ServerBrowserContexts({ ...options(), idleBrowserMs: 10 });
+      const settle = async (next: Promise<unknown>) => {
+        await vi.advanceTimersByTimeAsync(0);
+        exits.at(-1)!.resolve();
+        await next;
+      };
+      await pool.contextFor("default");
+      await vi.advanceTimersByTimeAsync(10);
+      // Chrome locks a profile's folder, so a second one cannot start beside the first.
+      await settle(pool.contextFor("default"));
+      await vi.advanceTimersByTimeAsync(10);
+      await settle(pool.clearProfile("default"));
+      expect(order).toEqual(["launched", "exited", "launched", "exited", "removed"]);
+      await pool.contextFor("default");
+      await vi.advanceTimersByTimeAsync(10);
+      await settle(pool.close().then(() => order.push("closed")));
+      expect(order.slice(5)).toEqual(["launched", "exited", "closed"]);
     } finally {
       vi.useRealTimers();
     }

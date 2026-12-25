@@ -5,7 +5,14 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import type { Browser, BrowserContext, BrowserType, CDPSession, Page } from "playwright-core";
+import type {
+  Browser,
+  BrowserContext,
+  BrowserType,
+  CDPSession,
+  Cookie,
+  Page,
+} from "playwright-core";
 
 import { rawAsset } from "../rawAsset.ts";
 import { sandboxDisabled } from "./PreviewBrowserHost.ts";
@@ -69,7 +76,7 @@ interface Options {
   readonly env?: NodeJS.ProcessEnv;
   /** Names Chrome in the browser's own user agent, which is all a service worker ever sends. */
   readonly chrome: { readonly version: string; readonly platform: NodeJS.Platform };
-  /** Closes the shared browser once it has held no context for this long. */
+  /** Closes the shared browser after holding no context, and a profile's after no page, this long. */
   readonly idleBrowserMs?: number;
   readonly onContextClose?: (context: BrowserContext) => void;
   readonly browserType?: Pick<BrowserType, "launch" | "launchPersistentContext">;
@@ -235,6 +242,10 @@ export class ServerBrowserContexts {
   private readonly options: Options;
   private readonly contexts = new Map<string, Promise<BrowserContext>>();
   private readonly clearing = new Map<string, Promise<void>>();
+  private readonly retiring = new Map<string, Promise<void>>();
+  private readonly profileTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Chrome drops cookies without an expiry when it exits, so an idle close carries them over. */
+  private readonly sessionCookies = new Map<string, Cookie[]>();
   private browser: Promise<Browser> | undefined;
   private closing: Promise<void> | undefined;
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -341,13 +352,20 @@ export class ServerBrowserContexts {
   contextFor(profileId: string, isolationKey?: string): Promise<BrowserContext> {
     if (this.closing) return Promise.reject(new Error("The preview browser is closed."));
     const key = JSON.stringify([profileId, isolationKey ?? null]);
+    const persistent = isolationKey === undefined && profileId !== INCOGNITO_BROWSER_PROFILE_ID;
     const cached = this.contexts.get(key);
-    if (cached) return cached;
-    const cleared = this.clearing.get(key)?.catch(Function.constVoid) ?? Promise.resolve();
-    const pending = cleared
+    if (cached) {
+      // The caller has yet to open its page.
+      if (persistent) this.retireProfileWhenIdle(key, cached);
+      return cached;
+    }
+    // Chrome locks a profile's folder until it exits.
+    const exited = this.clearing.get(key) ?? this.retiring.get(key) ?? Promise.resolve();
+    const pending = exited
+      .catch(Function.constVoid)
       .then(() => {
         if (this.closing) throw new Error("The preview browser is closed.");
-        return this.createContext(profileId, isolationKey);
+        return this.createContext(profileId, persistent);
       })
       .then(async (context) => {
         context.on("close", () => {
@@ -360,6 +378,14 @@ export class ServerBrowserContexts {
           throw new Error("The preview browser is closed.");
         }
         await context.addInitScript(PASSKEYS_SCRIPT);
+        const cookies = this.sessionCookies.get(key);
+        this.sessionCookies.delete(key);
+        if (cookies) await context.addCookies(cookies).catch(Function.constVoid);
+        if (persistent) {
+          const retireWhenIdle = () => this.retireProfileWhenIdle(key, pending);
+          context.on("page", (page) => page.on("close", retireWhenIdle));
+          retireWhenIdle();
+        }
         return context;
       });
     this.contexts.set(key, pending);
@@ -369,11 +395,34 @@ export class ServerBrowserContexts {
     return pending;
   }
 
-  private async createContext(profileId: string, isolationKey?: string) {
+  private retireProfileWhenIdle(key: string, pending: Promise<BrowserContext>) {
+    const delay = this.options.idleBrowserMs;
+    if (delay === undefined || this.closing) return;
+    clearTimeout(this.profileTimers.get(key));
+    const timer = setTimeout(() => void this.retireProfile(key, pending), delay);
+    timer.unref();
+    this.profileTimers.set(key, timer);
+  }
+
+  private async retireProfile(key: string, pending: Promise<BrowserContext>) {
+    const context = await pending.catch(() => undefined);
+    // An open page starts the wait again when it closes.
+    if (!context || this.contexts.get(key) !== pending || context.pages().length > 0) return;
+    this.contexts.delete(key);
+    const retiring = (async () => {
+      const cookies = await context.cookies().catch((): Cookie[] => []);
+      const session = cookies.filter((cookie) => cookie.expires === -1);
+      if (session.length > 0) this.sessionCookies.set(key, session);
+      await context.close().catch(Function.constVoid);
+    })();
+    this.retiring.set(key, retiring);
+    await retiring;
+    if (this.retiring.get(key) === retiring) this.retiring.delete(key);
+  }
+
+  private async createContext(profileId: string, persistent: boolean) {
     const contextOptions = { viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 };
-    if (isolationKey !== undefined || profileId === INCOGNITO_BROWSER_PROFILE_ID) {
-      return this.sharedContext(contextOptions);
-    }
+    if (!persistent) return this.sharedContext(contextOptions);
     const directory = this.profileDirectory(profileId);
     await this.fs().mkdir(directory, { recursive: true });
     const { executable, ...options } = await this.launchOptions();
@@ -434,6 +483,8 @@ export class ServerBrowserContexts {
         const context = await pending.catch(() => undefined);
         await context?.close();
       }
+      await this.retiring.get(key);
+      this.sessionCookies.delete(key);
       await this.fs().rm(this.profileDirectory(profileId), { recursive: true, force: true });
     })();
     this.clearing.set(key, clearing);
@@ -451,8 +502,10 @@ export class ServerBrowserContexts {
 
   private async dispose() {
     clearTimeout(this.idleTimer);
+    for (const timer of this.profileTimers.values()) clearTimeout(timer);
     await Promise.allSettled([
       ...this.clearing.values(),
+      ...this.retiring.values(),
       ...[...this.contexts.values()].map(async (pending) => (await pending).close()),
     ]);
     const browser = await this.browser?.catch(() => undefined);
