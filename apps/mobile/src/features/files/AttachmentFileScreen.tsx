@@ -85,11 +85,10 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
   });
   const [nativeOpen, setNativeOpen] = useState(false);
   const isZip = document.kind === "archive" && isZipFile(params);
-  const nativeKind =
-    document.kind === "archive" && !isZip ? "document" : nativeViewerKind(document.kind);
-  const [nativeViewer, setNativeViewer] = useState<
-    "pending" | "open" | "closed" | "unavailable" | null
-  >(nativeKind ? "pending" : null);
+  const nativeKind = isZip ? null : nativeViewerKind(document.kind);
+  const [nativeViewer, setNativeViewer] = useState<"pending" | "open" | "unavailable" | null>(
+    nativeKind ? "pending" : null,
+  );
   const [nativeError, setNativeError] = useState<string | null>(null);
   const pendingNativeError = useRef<string | null>(null);
   const handleBack = () => {
@@ -123,10 +122,6 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     if (message) {
       setNativeError(message);
       setNativeViewer("unavailable");
-      return;
-    }
-    if (document.kind === "archive") {
-      setNativeViewer("closed");
       return;
     }
     handleBack();

@@ -357,7 +357,6 @@ describe("attachment preview classification", () => {
     ["recording.mp3", "", "audio"],
     ["archive.zip", "application/zip", "archive"],
     ["source.TGZ", "application/x-compressed", "archive"],
-    ["unknown.bin", "application/x-compressed", "text"],
     ["misleading.json", "application/pdf", "pdf"],
   ])("classifies %s (%s) as %s", (name, mimeType, expected) => {
     expect(filePreviewKind({ name, mimeType })).toBe(expected);

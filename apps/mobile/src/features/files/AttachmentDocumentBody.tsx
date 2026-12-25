@@ -17,7 +17,8 @@ import { WorkspaceFileWebPreview } from "./WorkspaceFileWebPreview";
 export function nativeViewerKind(kind: ReturnType<typeof useAttachmentDocument>["kind"]) {
   if (kind === "image") return "image" as const;
   if (kind === "pdf") return "pdf" as const;
-  if (kind === "video" || kind === "unsupported") return "document" as const;
+  if (kind === "video" || kind === "archive" || kind === "sqlite" || kind === "unsupported")
+    return "document" as const;
   return null;
 }
 
@@ -39,7 +40,7 @@ export function AttachmentDocumentBody(props: {
   readonly environmentId: EnvironmentId | null;
   readonly onCite?: ((text: string) => boolean) | undefined;
   readonly htmlRender: boolean;
-  readonly nativeViewer: "pending" | "open" | "closed" | "unavailable" | null;
+  readonly nativeViewer: "pending" | "open" | "unavailable" | null;
   readonly nativeError: string | null;
   readonly onOpenNative: () => void;
 }) {
@@ -58,7 +59,7 @@ export function AttachmentDocumentBody(props: {
       </View>
     );
   }
-  if (props.nativeViewer === "pending" || props.nativeViewer === "open") {
+  if (props.nativeViewer !== null && props.nativeViewer !== "unavailable") {
     return <FilePreviewLoading message={gt`Opening in file viewer...`} />;
   }
   // ZIP text entries are read into memory and have no file URI.
@@ -130,12 +131,10 @@ export function AttachmentDocumentBody(props: {
       <EmptyState
         title={gt`No preview for this file`}
         detail={
-          props.nativeViewer === "closed"
-            ? props.name
-            : (props.nativeError ??
-              gt`No app on this device can show this format. Save or share it to open it elsewhere.`)
+          props.nativeError ??
+          gt`No app on this device can show this format. Save or share it to open it elsewhere.`
         }
-        actionLabel={props.nativeViewer === "closed" ? gt`Open in file viewer` : gt`Try again`}
+        actionLabel={gt`Try again`}
         onAction={props.onOpenNative}
       />
     </View>
