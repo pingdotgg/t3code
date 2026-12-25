@@ -1480,25 +1480,6 @@ describe("agent session release on close", () => {
     deviceId = "Pixel_API_35",
   ) => service.open({ threadId, deviceId, platform: "android" });
 
-  it.effect("reports a shutdown request for a device detached from the thread", () =>
-    Effect.gen(function* () {
-      const { service, requests } = yield* fixture();
-      yield* service.configure({ enabled: true, agentAccessEnabled: true });
-      const threadId = ThreadId.make("closing");
-      const { hostId, deviceId } = yield* openClaim(service, threadId);
-      const target = { threadId, hostId, deviceId };
-      yield* service.close(target);
-
-      const error = yield* service.close({ ...target, shutdown: true }).pipe(Effect.flip);
-      expect(error.message).toContain("no matching session in this thread");
-      expect(error.message).toContain("no shutdown was attempted");
-      expect(requests.some((url) => url.endsWith("/shutdown"))).toBe(false);
-      expect((yield* service.state).devices.find((device) => device.id === deviceId)?.booted).toBe(
-        true,
-      );
-    }),
-  );
-
   it.effect("releases only the caller's session, keeps the device booted, and is idempotent", () =>
     Effect.gen(function* () {
       const { service, closedSessions, requests } = yield* fixture();
@@ -1509,6 +1490,10 @@ describe("agent session release on close", () => {
       yield* openClaim(service, other, session.deviceId);
       yield* service.close({ threadId, deviceId: session.deviceId });
       yield* service.close({ threadId, deviceId: session.deviceId });
+      const error = yield* service
+        .close({ threadId, deviceId: session.deviceId, shutdown: true })
+        .pipe(Effect.flip);
+      expect(error.message).toContain("no shutdown was attempted");
       const name = yield* agentDeviceSession(threadId, session.hostId, session.deviceId).pipe(
         Effect.provide(NodeCrypto.layer),
       );
