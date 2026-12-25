@@ -85,7 +85,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           find_misplaced_coauthors() {
-            git log -z --first-parent --no-merges --format='%h %B' "$@" |
+            git log -z --first-parent --no-merges --format='%h %n%B' "$@" |
               { grep -ziP '(?s)\nco-authored-by:.*\n\s*\n\s*\S' || test "$?" = 1; } |
               cut -zd ' ' -f1 | tr '\0' ' '
           }
