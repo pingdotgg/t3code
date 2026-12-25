@@ -2852,7 +2852,7 @@ it.effect.each([
           }
           if (command.args.includes("fetch")) {
             networkCommands.push(command);
-            return Effect.succeed(makeSuccessfulHandle(""));
+            return Effect.succeed(makeSuccessfulHandle("'HEAD' at 'origin' is 'next'\n"));
           }
         }
         return delegate.spawn(command);
@@ -11520,6 +11520,29 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(remote, ["--git-dir=.", "symbolic-ref", "HEAD", "refs/heads/develop"]);
         yield* driver.fetchRemote({ cwd, remoteName: "origin" });
         assert.equal(yield* driver.resolveDefaultBranchName(cwd, "origin"), "develop");
+
+        // The status poll lists every ref of the remote only when its own fetch reports a move.
+        yield* git(cwd, ["branch", "--set-upstream-to", "origin/main"]);
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        let listings = 0;
+        const polling = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make((command) => {
+              if (ChildProcess.isStandardCommand(command) && command.args.includes("ls-remote")) {
+                listings++;
+              }
+              return delegate.spawn(command);
+            }),
+          ),
+        );
+        yield* polling.statusDetailsRemote(cwd);
+        assert.equal(listings, gitAtLeast(48) ? 0 : 1);
+
+        yield* git(remote, ["--git-dir=.", "symbolic-ref", "HEAD", "refs/heads/main"]);
+        yield* TestClock.adjust("5 minutes");
+        yield* polling.statusDetailsRemote(cwd);
+        assert.equal(yield* polling.resolveDefaultBranchName(cwd, "origin"), "main");
       }),
     );
 
