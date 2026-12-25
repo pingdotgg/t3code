@@ -96,7 +96,7 @@ After a turn completes, the empty composer shows a predicted next message (tab c
 On web and desktop, select **Edit from here** under a sent message to rewind the conversation to before that message and return it to the composer:
 
 - **Revert and keep changes**: Rewinds the conversation only.
-- **Revert files too**: Restores workspace files to the checkpoint before that message (including your own edits). Only available for worktree threads when no other thread or active session shares that directory. If T3 Code cannot confirm that the checkpoint was taken in the thread's current directory, for example after a move to another worktree, your files stay as they are and a notice says so.
+- **Revert files too**: Restores workspace files to the checkpoint before that message (including your own edits). Only available for worktree threads when no other thread or active session shares that directory. If T3 Code cannot confirm that a checkpoint was taken in the thread's current directory, for example after a move to another worktree, the files there stay as they are and a notice names that folder; the project's other repositories can still be restored.
 
 Rewinding removes later messages from the active thread and provider history (requires provider rewind support), but cannot undo external actions or separate provider memory.
 

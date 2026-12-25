@@ -1106,9 +1106,14 @@ it.effect("a failed rewind's copy of one worktree is not used for the next one",
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect.each(["names its folder", "was taken before snapshots named their folder"] as const)(
-  "a file rewind leaves the worktree a thread moved to alone when the snapshot %s",
-  (snapshot) =>
+it.effect.each([
+  { snapshot: "names its folder" },
+  { snapshot: "was taken before snapshots named their folder" },
+  { snapshot: "is an older one and both worktrees were made at once", twin: true },
+  { snapshot: "is an older one of a removed twin worktree", twin: true, removed: true },
+])(
+  "a file rewind leaves the worktree a thread moved to alone when the snapshot $snapshot",
+  ({ snapshot, twin = false, removed = false }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -1129,11 +1134,24 @@ it.effect.each(["names its folder", "was taken before snapshots named their fold
       yield* Effect.gen(function* () {
         const git = yield* initGitRepo(repoDir, { "README.md": "start\n" });
         yield* fs.makeDirectory(worktreesDir, { recursive: true });
-        yield* git("worktree", "add", "-b", "first", first);
-        yield* fs.writeFileString(path.join(repoDir, "committed.txt"), "second\n");
-        yield* git("add", ".");
-        yield* git("commit", "-m", "second");
-        yield* git("worktree", "add", "-b", "second", second);
+        const vcsProcess = yield* VcsProcess.VcsProcess;
+        const gitIn = (cwd: string, at: number, ...args: ReadonlyArray<string>) =>
+          vcsProcess.run({
+            operation: "CheckpointRestoreSafety.test.git",
+            command: "git",
+            cwd,
+            args,
+            env: { GIT_COMMITTER_DATE: `@${at} +0000` },
+          });
+        yield* gitIn(repoDir, 1_790_000_000, "worktree", "add", "-b", "first", first);
+        const secondAt = twin ? 1_790_000_000 : 1_790_000_001;
+        // Only a branch made with its worktree still has the move once the worktree is removed.
+        if (!removed) yield* git("branch", "second");
+        const branch = removed ? ["-b", "second", second] : [second, "second"];
+        yield* gitIn(repoDir, secondAt, "worktree", "add", ...branch);
+        yield* fs.writeFileString(path.join(second, "committed.txt"), "second\n");
+        yield* gitIn(second, 1_790_000_002, "add", ".");
+        yield* gitIn(second, 1_790_000_002, "commit", "-m", "second");
         yield* seedRealGitRollbackThread({
           prefix: "moved",
           threadId,
@@ -1178,6 +1196,7 @@ it.effect.each(["names its folder", "was taken before snapshots named their fold
           yield* service.execute({ threadId, providerThreadId, checkpointId, scopeId, requestId });
         });
 
+        if (removed) yield* git("worktree", "remove", "--force", first);
         yield* rewindIn(second);
         assert.equal(yield* fs.readFileString(path.join(second, "README.md")), "edit\n");
         assert.isTrue(yield* fs.exists(path.join(second, "new.txt")));
@@ -1192,9 +1211,13 @@ it.effect.each(["names its folder", "was taken before snapshots named their fold
           repositories: ["second"],
         });
 
-        // Back in the folder the snapshot is from, it still restores.
+        // Back in the folder the snapshot is from, it still restores unless either could be it.
+        if (removed) return;
         yield* rewindIn(first);
-        assert.equal(yield* fs.readFileString(path.join(first, "README.md")), "start\n");
+        assert.equal(
+          yield* fs.readFileString(path.join(first, "README.md")),
+          twin ? "edit\n" : "start\n",
+        );
       }).pipe(Effect.provide(makeRealGitRollbackLayer({ worktreesDir, instanceId })));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

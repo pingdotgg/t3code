@@ -2957,9 +2957,37 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         const [, markedAt] = HEAD_MARK_TRAILER_PATTERN.exec(stdout) ?? [];
         if (markedAt === undefined) return true;
         const head = /^[0-9a-f]+/.exec(stdout)?.[0];
-        return !(yield* readHeadMoves(input.cwd)).some(
-          (move) => move.at === markedAt && move.to === head,
+        // Worktrees made at once share the move, so it proves nothing when another one has it too.
+        // A second branch with it stands for a removed worktree, whose own reflog is gone.
+        const reflogs = yield* execute({
+          operation: "GitVcsDriver.checkpoints.isCheckpointFromElsewhere",
+          cwd: input.cwd,
+          args: [
+            "-c",
+            "log.showSignature=false",
+            "log",
+            "--walk-reflogs",
+            "--date=unix",
+            "--format=%H %gD",
+            // Branches and every worktree's HEAD.
+            "--exclude=refs/[!h]*",
+            "--all",
+            "--",
+          ],
+          maxOutputBytes: WORKSPACE_FILES_MAX_OUTPUT_BYTES,
+          outputMode: "error",
+        }).pipe(
+          Effect.map((result) => result.stdout.split("\n")),
+          Effect.orElseSucceed(() => []),
         );
+        const move = `@{${markedAt}}`;
+        const holders = new Set(
+          reflogs
+            .filter((line) => line.startsWith(`${head} `) && line.endsWith(move))
+            .map((line) => line.slice(line.indexOf(" ") + 1, -move.length)),
+        );
+        const branches = [...holders].filter((holder) => holder.startsWith("refs/heads/"));
+        return !holders.has("HEAD") || branches.length > 1 || holders.size > branches.length + 1;
       },
     ),
 
