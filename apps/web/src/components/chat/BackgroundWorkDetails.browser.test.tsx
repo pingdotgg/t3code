@@ -48,6 +48,7 @@ it("opens full command details for short labels and keeps pending tasks current"
     <ThreadNow
       attention={null}
       syncPhase={null}
+      syncLoadError={null}
       goal={null}
       work={
         backgroundWorkNowItems({
@@ -111,6 +112,7 @@ it("gives a subagent the same status as the background work line", async () => {
     <ThreadNow
       attention={null}
       syncPhase={null}
+      syncLoadError={null}
       goal={null}
       work={
         backgroundWorkNowItems({
@@ -147,6 +149,7 @@ it("offers to open a subagent running in a linked environment", async () => {
     <ThreadNow
       attention={null}
       syncPhase={null}
+      syncLoadError={null}
       goal={null}
       work={
         backgroundWorkNowItems({
@@ -210,6 +213,7 @@ it("keeps the ticking timer out of the alert that says a task waits on you", asy
   await using _screen = await render(
     <ThreadNow
       syncPhase={null}
+      syncLoadError={null}
       work={null}
       goal={null}
       attention={

@@ -9,6 +9,7 @@ import {
   ProviderInstanceId,
   RuntimeRequestId,
   RunId,
+  OrchestrationV2GetThreadProjectionError,
   ThreadId,
   TurnItemId,
   type OrchestrationV2Subagent,
@@ -3050,6 +3051,66 @@ describe("EnvironmentThreads", () => {
       yield* harness.replaceSession;
       yield* awaitSubscriptions(4);
       expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE + 5);
+    }),
+  );
+
+  it.effect("a thread that fails before its first snapshot reports why (#65634)", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ httpSnapshot: { _tag: "unavailable" } });
+      yield* Queue.offer(
+        harness.inputs,
+        new OrchestrationV2GetThreadProjectionError({
+          threadId: BASE_PROJECTION.thread.id,
+          message: "stream failed",
+        }),
+      );
+      const failed = yield* awaitThreadState(harness.observed, (value) =>
+        Option.isSome(value.error),
+      );
+
+      expect(Option.isNone(failed.data)).toBe(true);
+      expect(failed.status).toBe("empty");
+    }),
+  );
+
+  it.effect("a failed first load keeps its error through retries until the thread loads", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ httpSnapshot: { _tag: "unavailable" } });
+      yield* Queue.offer(
+        harness.inputs,
+        new OrchestrationV2GetThreadProjectionError({
+          threadId: BASE_PROJECTION.thread.id,
+          message: "stream failed",
+        }),
+      );
+      yield* awaitThreadState(harness.observed, (value) => Option.isSome(value.error));
+
+      yield* TestClock.adjust("250 millis");
+      yield* awaitSubscriptionCount(harness, 2);
+      expect(Option.isSome((yield* SubscriptionRef.get(harness.threadState)).error)).toBe(true);
+
+      yield* harness.replaceSession;
+      yield* awaitSubscriptionCount(harness, 3);
+      const reconnected = yield* SubscriptionRef.get(harness.threadState);
+      expect(reconnected.status).toBe("synchronizing");
+      expect(Option.isNone(reconnected.error)).toBe(true);
+
+      yield* Queue.offer(
+        harness.inputs,
+        new OrchestrationV2GetThreadProjectionError({
+          threadId: BASE_PROJECTION.thread.id,
+          message: "stream failed again",
+        }),
+      );
+      yield* awaitThreadState(harness.observed, (value) => Option.isSome(value.error));
+      yield* TestClock.adjust("250 millis");
+      yield* awaitSubscriptionCount(harness, 4);
+      yield* Queue.offer(harness.inputs, snapshot(BASE_PROJECTION));
+      const loaded = yield* awaitThreadState(harness.observed, (value) =>
+        Option.isSome(value.data),
+      );
+      expect(loaded.status).toBe("live");
+      expect(Option.isNone(loaded.error)).toBe(true);
     }),
   );
 

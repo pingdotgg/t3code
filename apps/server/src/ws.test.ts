@@ -106,6 +106,7 @@ import * as Ws from "./ws.ts";
 import { type Rpc, RpcGroup, RpcMessage, RpcSerialization, RpcServer } from "effect/rpc";
 import * as RpcTest from "effect/rpc/RpcTest";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlError from "effect/sql/SqlError";
 import {
   applyShellStreamEvents,
   mergeShellSnapshotProjects,
@@ -1403,6 +1404,31 @@ it.effect("shares each live event item across subscribers and dedupes bodies per
     });
     // The live buffer estimates size without JSON.stringify.
     assert.isEmpty(stringify.mock.calls.filter(([value]) => value?.kind === "event"));
+  }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
+);
+
+it.effect("a thread subscription that reads a corrupt database reports the recovery advice", () =>
+  Effect.gen(function* () {
+    const cause = Object.assign(new Error("database disk image is malformed"), {
+      code: "ERR_SQLITE_ERROR",
+      errcode: 11,
+    });
+    const error = yield* subscribeOrchestrationV2Thread({
+      threadId: ThreadId.make("thread-corrupt"),
+    }).pipe(
+      Effect.provideService(ThreadManagement.ThreadManagementService, {
+        ensureLegacyTranscript: () => Effect.void,
+        getThreadSnapshot: (threadId: ThreadId) =>
+          Effect.fail(
+            new Orchestrator.OrchestratorProjectionError({
+              threadId,
+              cause: new SqlError.SqlError({ reason: SqlError.classifySqliteError(cause) }),
+            }),
+          ),
+      } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+      Effect.flip,
+    );
+    assert.include(error.message, "SQLITE_CORRUPT");
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 

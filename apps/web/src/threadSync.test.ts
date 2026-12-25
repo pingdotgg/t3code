@@ -3,7 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { resolveThreadSyncPhase } from "./threadSync";
 
 describe("resolveThreadSyncPhase", () => {
-  it("reports a failed sync instead of syncing over cached messages", () => {
+  it("reports a failed sync instead of loading or syncing", () => {
     expect(
       resolveThreadSyncPhase({
         detailExists: true,
@@ -18,6 +18,14 @@ describe("resolveThreadSyncPhase", () => {
         shellExists: true,
         status: "synchronizing",
         hasError: true,
+      }),
+    ).toBe("failed");
+    expect(
+      resolveThreadSyncPhase({
+        detailExists: false,
+        shellExists: true,
+        status: "synchronizing",
+        hasError: false,
       }),
     ).toBe("loading");
     expect(
