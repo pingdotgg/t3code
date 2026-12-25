@@ -530,6 +530,25 @@ const parsePsEnvironmentRows = (raw: string): ReadonlyMap<number, PsEnvironmentR
   return rows;
 };
 
+/**
+ * The processes in `ps -E` rows that may hold an agent's listener: those with a thread in their
+ * environment, and those whose `process.title` hides it. A direct child of this server is an agent
+ * CLI, whose sockets must not be read.
+ */
+const parseAgentListenerCandidates = (
+  raw: string,
+  serverPid: number,
+  launcherPid?: number,
+): ReadonlyArray<number> =>
+  raw.split("\n").flatMap((line) => {
+    const match = /^\s*(\d+)\s+(\d+)\s+\d+\s(.*)$/.exec(line);
+    if (!match || isServerSpawnedChild(Number(match[2]), serverPid, launcherPid)) return [];
+    const command = match[3]!;
+    return AGENT_THREAD_ASSIGNMENT.test(command) || !/\s[A-Za-z_]\w*=/.test(command)
+      ? [Number(match[1])]
+      : [];
+  });
+
 const parsePsParents = (raw: string): ReadonlyMap<number, number> => {
   const parents = new Map<number, number>();
   for (const line of raw.split("\n")) {
@@ -1341,13 +1360,26 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     readonly owners: ReadonlyMap<number, ServerOwner>;
   } => ({ listeners: [], owners: new Map() });
 
+  const readAgentListenerCandidates = Effect.gen(function* () {
+    const launcherPid = yield* processLauncher.currentPid;
+    const result = yield* processRunner.run({
+      command: "ps",
+      args: ["-x", "-E", "-ww", "-o", "pid=,ppid=,pgid=,command="],
+      timeout: Duration.millis(PS_TIMEOUT_MS),
+      maxOutputBytes: PS_MAX_OUTPUT_BYTES,
+    });
+    return exitedWithError(result)
+      ? null
+      : parseAgentListenerCandidates(result.stdout, process.pid, launcherPid);
+  }).pipe(Effect.orElseSucceed(() => null));
+
   const readInheritedOwners = Effect.fnUntraced(function* (
     inherited: ReturnType<typeof parseMacNetstat>["inherited"],
     terminalPids: ReadonlyArray<number>,
     agentsPossible: boolean,
   ) {
     const endpoints = new Set(inherited.keys());
-    // An exiting agent can leave launchd a holder, and raises `requestedAgentScan`.
+    // `requestedAgentScan` rises when an agent exits, which can leave a new holder.
     const key = [
       [...inherited].map(([endpoint, { exitedPid }]) => `${endpoint}:${exitedPid}`),
       terminalPids,
@@ -1359,7 +1391,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       [...last.owners.values()].every((pids) => [...pids].every(isProcessAlive))
         ? last
         : null;
-    // The walk blocks the event loop, so stop after repeated misses, as with Linux sockets.
+    // Another app's listener is never found, so stop after repeated misses, as with Linux sockets.
     if (
       reusable !== null &&
       ((reusable.complete && reusable.owners.size === endpoints.size) ||
@@ -1367,12 +1399,13 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     ) {
       return reusable;
     }
-    const walk = yield* MacTcpListeners.inheritedListenerOwners(
-      endpoints,
-      terminalPids,
-      agentsPossible,
-    );
-    const next = { ...walk, key, attempts: (reusable?.attempts ?? 0) + 1 };
+    const agentPids = agentsPossible ? yield* readAgentListenerCandidates : [];
+    const walk = yield* MacTcpListeners.inheritedListenerOwners(endpoints, [
+      ...terminalPids,
+      ...(agentPids ?? []),
+    ]);
+    const complete = walk.complete && agentPids !== null;
+    const next = { owners: walk.owners, complete, key, attempts: (reusable?.attempts ?? 0) + 1 };
     yield* Ref.set(inheritedOwnersRef, next);
     return next;
   });

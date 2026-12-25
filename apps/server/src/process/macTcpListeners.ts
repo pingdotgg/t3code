@@ -12,9 +12,7 @@ const FD_INFO_BYTES = 8;
 const SOCKET_INFO_BYTES = 792;
 const AF_INET = 2;
 const AF_INET6 = 30;
-const LAUNCHD_PID = 1;
 const MAX_FDS = 8_192;
-const MAX_ADOPTED = 2_048;
 const MAX_SOCKET_QUERIES = 8_192;
 const PROCESSES_PER_YIELD = 32;
 
@@ -31,15 +29,13 @@ const localHost = (socket: Buffer): string | null => {
 };
 
 /**
- * The processes holding `endpoints`, whose creators exited. Only `terminalPids` and, with
- * `includeAdopted`, launchd's children are read: reading a socket while its process replaces that
- * descriptor can shut the socket down, so live agent process trees are left alone. `complete` is
- * false when a holder may be missing.
+ * Which of `pids` hold `endpoints`. Reading a socket while its process replaces that descriptor can
+ * shut the socket down, so pass only processes that may own a listener. `complete` is false when a
+ * holder among them may be missing.
  */
 export const inheritedListenerOwners = Effect.fn("process.inheritedListenerOwners")(function* (
   endpoints: ReadonlySet<string>,
-  terminalPids: Iterable<number>,
-  includeAdopted: boolean,
+  pids: Iterable<number>,
 ) {
   const owners = new Map<string, Set<number>>();
   const binding = yield* MacProcess.NativeBinding;
@@ -49,21 +45,6 @@ export const inheritedListenerOwners = Effect.fn("process.inheritedListenerOwner
   const fds = Buffer.allocUnsafe(MAX_FDS * FD_INFO_BYTES);
   const socket = Buffer.allocUnsafe(SOCKET_INFO_BYTES);
   let queries = 0;
-
-  const adoptedPids = () => {
-    const pids = Buffer.allocUnsafe(MAX_ADOPTED * 4);
-    const count = load({
-      library: MacProcess.LIB_SYSTEM,
-      funcName: "proc_listchildpids",
-      retType: int,
-      paramsType: [int, DataType.U8Array, int],
-      paramsValue: [LAUNCHD_PID, pids, pids.length],
-    });
-    return {
-      pids: Array.from({ length: Math.max(0, count) }, (_, index) => pids.readInt32LE(index * 4)),
-      complete: count > 0 && count < MAX_ADOPTED,
-    };
-  };
 
   const inspect = (pid: number): boolean => {
     const bytes = load({
@@ -104,12 +85,9 @@ export const inheritedListenerOwners = Effect.fn("process.inheritedListenerOwner
   };
 
   const complete = yield* Effect.gen(function* () {
-    const adopted = includeAdopted
-      ? yield* Effect.try({ try: adoptedPids, catch: () => "MacListenerProbeFailed" as const })
-      : { pids: [], complete: true };
-    let complete = adopted.complete;
+    let complete = true;
     let inspected = 0;
-    for (const pid of new Set([...terminalPids, ...adopted.pids])) {
+    for (const pid of new Set(pids)) {
       if (++inspected % PROCESSES_PER_YIELD === 0) yield* Effect.yieldNow;
       const whole = yield* Effect.try({
         try: () => inspect(pid),

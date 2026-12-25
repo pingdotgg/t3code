@@ -609,6 +609,7 @@ effectIt.effect.each([
 effectIt.effect("finds macOS listeners and their inherited owners without reading stdio", () => {
   const thread = ThreadId.make("thread-agent");
   const readFds = new Set<number>();
+  const readPids = new Set<number>();
   let otherListener = "";
   // Every process holds sockets on fds 0-2 and 4; this is the listener on fd 4.
   const held = new Map([
@@ -617,6 +618,15 @@ effectIt.effect("finds macOS listeners and their inherited owners without readin
   ]);
   let truncatedPid: number | null = null;
   let walks = 0;
+  // 4242 is a supervisor below a live wrapper, 4243 hides its environment, 4300 is the agent CLI.
+  const agentEnvironment = `PATH=/bin ${PortScanner.AGENT_THREAD_ENV}=${thread}`;
+  const processes = [
+    `4241 1 4241 uv run app ${agentEnvironment}`,
+    `4242 4241 4241 python app ${agentEnvironment}`,
+    "4243 1 4243 next-server  ",
+    "4244 1 4244 postgres PATH=/bin",
+    `4300 ${process.pid} 4300 claude ${agentEnvironment}`,
+  ];
   const live = new Set([1234, 1235, 4242, 4243]);
   const kill = vi.spyOn(process, "kill").mockImplementation((pid) => {
     if (live.has(pid)) return true;
@@ -629,12 +639,11 @@ effectIt.effect("finds macOS listeners and their inherited owners without readin
         Layer.succeed(ProcessRunner.ProcessRunner, {
           run: (input) => {
             if (input.command === "ps") {
-              return Effect.succeed(
-                processOutput(
-                  `4242 1 4242 node dev.js ${PortScanner.AGENT_THREAD_ENV}=${thread}\n` +
-                    "4243 1 4243 node other.js\n",
-                ),
-              );
+              const pidsAt = input.args.indexOf("-p");
+              if (pidsAt === -1) walks += 1;
+              const pids = pidsAt === -1 ? null : input.args[pidsAt + 1]!.split(",");
+              const rows = processes.filter((row) => pids?.includes(row.split(" ")[0]!) ?? true);
+              return Effect.succeed(processOutput(`${rows.join("\n")}\n`));
             }
             expect(input.command).toBe("/usr/sbin/netstat");
             return Effect.succeed(
@@ -669,6 +678,7 @@ effectIt.effect("finds macOS listeners and their inherited owners without readin
       agentServer,
     ]);
     expect([...readFds]).toEqual([4]);
+    expect([...readPids].toSorted()).toEqual([1234, 1235, 4241, 4242, 4243]);
 
     // Another app on the agent's port hides the port, not the agent's server.
     otherListener = listenerRow("darwin", 5000, "postgres", 43128, "::1");
@@ -676,7 +686,7 @@ effectIt.effect("finds macOS listeners and their inherited owners without readin
     expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
     otherListener = "";
 
-    // An unrelated process inherited the terminal's listener too.
+    // A process without a known thread holds the terminal's listener too.
     held.set(4243, 43127);
     expect(yield* ports).toEqual([43123, 43124, 43128]);
     held.delete(4243);
@@ -706,17 +716,11 @@ effectIt.effect("finds macOS listeners and their inherited owners without readin
     Effect.provideService(MacProcess.NativeBinding, {
       DataType: FfiRs.DataType,
       load: ((call: { funcName: string; paramsValue: ReadonlyArray<unknown> }) => {
-        if (call.funcName === "proc_listchildpids") {
-          walks += 1;
-          const pids = call.paramsValue[1] as Buffer;
-          pids.writeInt32LE(4242);
-          pids.writeInt32LE(4243, 4);
-          return 2;
-        }
         // `ps` output carries the environments in this test.
         if (call.funcName === "sysctl") return -1;
         const [pid, fd, , output] = call.paramsValue as [number, number, unknown, Buffer];
         if (call.funcName === "proc_pidinfo") {
+          readPids.add(pid);
           for (let i = 0; i < 5; i++) {
             output.writeInt32LE(i, i * 8);
             output.writeUInt32LE(i === 3 ? 1 : 2, i * 8 + 4);
