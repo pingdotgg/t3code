@@ -1220,6 +1220,7 @@ export const resolveHomebrewProviderMaintenance = Effect.fn("resolveHomebrewProv
       // does first. Every keg of this brew shares the one update lock, hence the one key.
       refreshLatestVersionSource: {
         key: ["homebrew-update", brewPath].join("\0"),
+        lockKey: HOMEBREW_UPDATE_LOCK_KEY,
         run: Effect.gen(function* () {
           // Brew reports the opt-out itself, since brew.env can set it too.
           const config = yield* runProbe(brewPath, ["config"], context.env);
