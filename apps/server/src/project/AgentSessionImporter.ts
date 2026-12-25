@@ -287,7 +287,11 @@ const make = Effect.gen(function* () {
           });
           const existing = yield* Effect.option(orchestrator.getThreadRecords(threadId, []));
           if (Option.isSome(existing)) {
-            if (existing.value.thread.projectId !== input.projectId) {
+            // A deleted thread is created again below, in the project that imports it now.
+            if (
+              existing.value.thread.deletedAt === null &&
+              existing.value.thread.projectId !== input.projectId
+            ) {
               return yield* new AgentSessionThreadProjectConflictError({
                 threadId,
                 expectedProjectId: input.projectId,
@@ -603,6 +607,7 @@ const make = Effect.gen(function* () {
           cwd: thread.worktreePath ?? input.workspaceRoot,
         },
         initialNativeThreadId: nativeThreadId,
+        requireExistingSession: true,
         ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
           ? {}
           : {
