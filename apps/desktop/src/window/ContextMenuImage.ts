@@ -1,5 +1,6 @@
 import * as Electron from "electron";
 import { sourceDimensions } from "../preview/FaviconCapture.ts";
+import type { ClipboardFormats } from "../electron/ElectronClipboard.ts";
 import decodeImageScript from "./decodeContextMenuImage.js?raw";
 
 const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
@@ -9,7 +10,7 @@ let latestCopy = 0;
 export async function copyContextMenuImage(
   contents: Electron.WebContents,
   params: Electron.ContextMenuParams,
-  waitUntilWritable: () => Promise<void>,
+  writeClipboard: (formats: ClipboardFormats) => Promise<void>,
 ): Promise<void> {
   const frame = params.frame;
   if (contents.isDestroyed() || !frame || frame.isDestroyed()) return;
@@ -85,11 +86,8 @@ export async function copyContextMenuImage(
     png = image.toPNG();
   }
   if (png.byteLength > MAX_IMAGE_BYTES) throw new Error("PNG exceeded the size limit");
-  await waitUntilWritable();
   if (contents.isDestroyed() || frame.isDestroyed() || copy !== latestCopy) return;
-  await Electron.clipboard.write([
-    new Electron.ClipboardItem({
-      "image/png": new Blob([Uint8Array.from(png)], { type: "image/png" }),
-    }),
-  ]);
+  await writeClipboard({
+    "image/png": new Blob([Uint8Array.from(png)], { type: "image/png" }),
+  });
 }

@@ -11,7 +11,7 @@ import * as Stream from "effect/Stream";
 import * as Electron from "electron";
 
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
-import { clipboardWritable, windowFocused } from "../../electron/ElectronClipboard.ts";
+import { windowFocused, writeClipboard } from "../../electron/ElectronClipboard.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as IpcChannels from "../channels.ts";
 import { makeIpcMethod } from "../DesktopIpc.ts";
@@ -52,8 +52,7 @@ const removeCopies = Effect.fn("desktop.copyFile.removeCopies")(function* (
 const writeFileToClipboard = Effect.fn("desktop.copyFile.writeClipboard")(function* (file: string) {
   const { path, platform } = yield* DesktopEnvironment.DesktopEnvironment;
   const uri = (yield* path.toFileUrl(file)).href;
-  yield* clipboardWritable;
-  const item = new Electron.ClipboardItem({
+  yield* writeClipboard({
     // Electron maps this type to each platform's native "copied files" format.
     "text/uri-list": uri,
     // Thunar pastes files only from this one.
@@ -62,11 +61,7 @@ const writeFileToClipboard = Effect.fn("desktop.copyFile.writeClipboard")(functi
           'electron application/osclipboard;format="x-special/gnome-copied-files"': `copy\n${uri}`,
         }
       : {}),
-  });
-  yield* Effect.tryPromise({
-    try: () => Electron.clipboard.write([item]),
-    catch: failWith("clipboard-failed"),
-  });
+  }).pipe(Effect.mapError(failWith("clipboard-failed")));
 });
 
 const download = Effect.fn("desktop.copyFile.download")(function* (url: string, target: string) {

@@ -23,7 +23,7 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopPrimaryPaste from "../app/DesktopPrimaryPaste.ts";
 import { makeComponentLogger } from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
-import { clipboardWritable } from "../electron/ElectronClipboard.ts";
+import { writeClipboard } from "../electron/ElectronClipboard.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import { getDesktopOrigin, getDesktopUrl } from "../electron/ElectronProtocol.ts";
@@ -834,7 +834,9 @@ export const make = Effect.gen(function* () {
               void runPromise(
                 Effect.tryPromise({
                   try: () =>
-                    copyContextMenuImage(contents, params, () => runPromise(clipboardWritable)),
+                    copyContextMenuImage(contents, params, (formats) =>
+                      runPromise(writeClipboard(formats)),
+                    ),
                   catch: (cause) => new ContextMenuImageCopyError({ cause }),
                 }).pipe(Effect.catch(() => logWindowWarning("failed to copy context-menu image"))),
               );
