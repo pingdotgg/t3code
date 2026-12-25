@@ -105,7 +105,7 @@ const TEST_DIRS = new Set([
 const DOTNET_TEST_DIR = /\.(?:[A-Z][A-Za-z0-9]*)?Tests?$/;
 
 // Xcode names a test target's folder after its app, such as `ShopTests/` or `ShopUITests/`.
-const XCODE_TEST_PATH = /(^|\/)[^/]*[A-Za-z0-9]Tests\/(?:[^/]+\/)*[^/]+\.(?:swift|mm?|h|plist)$/;
+const XCODE_TEST_PATH = /[^/]Tests\/.*\.(?:swift|mm?|h|plist)$/;
 
 const DOCS_NAME =
   /^(?:readme|changelog|contributing|authors|contributors|license|licence|copying|notice)$|\.(md|mdx|markdown|rst|adoc|txt)$/i;
