@@ -27,3 +27,7 @@ Run the [Kiro CLI](https://kiro.dev/docs/cli/) (V3 engine) in T3 Code with your 
 - **Steering**: Text follow-ups join the running turn after the current step; messages with images restart the turn.
 - **Forking**: Uses Kiro's native conversation copy up to the selected message.
 - **Compaction**: Supports `/compact` as well as Kiro's automatic compaction.
+
+## Limitations
+
+Kiro can't write T3 Code's titles, commit messages, PR descriptions, or branch names. T3 Code uses another ready provider for those.
