@@ -92,10 +92,10 @@ const featureListNames = (value: string | null): ReadonlyArray<string> =>
   (value ?? "").split(",").flatMap((entry) => entry.trim().match(/^\*?([^<:]+)/)?.[1] ?? []);
 
 // HYPRLAND_INSTANCE_SIGNATURE can be stale; trust only the session's desktop names.
-const isHyprlandSession = (env: NodeJS.ProcessEnv): boolean =>
+const sessionDesktops = (env: NodeJS.ProcessEnv) =>
   (trimNonEmpty(env.XDG_CURRENT_DESKTOP) ?? trimNonEmpty(env.XDG_SESSION_DESKTOP) ?? "")
     .split(":")
-    .some((name) => name.trim().toLowerCase() === "hyprland");
+    .map((name) => name.trim().toLowerCase());
 
 const HyprctlVersionJson = fromLenientJson(
   Schema.Struct({
@@ -137,14 +137,16 @@ export function resolveLinuxDisableFeaturesSwitch(input: {
 }): string | null {
   const enabled = featureListNames(input.enableFeatures);
   const disabled = featureListNames(input.disableFeatures);
+  const desktops = sessionDesktops(input.env);
+  // Mutter 51 lifts dark sRGB colors when Chromium 152 tags the Wayland surface.
+  const disableColorManager =
+    input.ozonePlatform === "wayland" &&
+    (desktops.includes("gnome") ||
+      (desktops.includes("hyprland") && hasBrokenColorManager(input.readHyprctlVersionJson)));
   const additions = [
     FONT_DATA_SERVICE_FEATURE,
     WASM_TRAP_HANDLER_FEATURE,
-    ...(input.ozonePlatform === "wayland" &&
-    isHyprlandSession(input.env) &&
-    hasBrokenColorManager(input.readHyprctlVersionJson)
-      ? [WAYLAND_COLOR_MANAGER_FEATURE]
-      : []),
+    ...(disableColorManager ? [WAYLAND_COLOR_MANAGER_FEATURE] : []),
   ].filter((feature) => !enabled.includes(feature) && !disabled.includes(feature));
   if (additions.length === 0) return null;
   return [...(input.disableFeatures === null ? [] : [input.disableFeatures]), ...additions].join(
