@@ -464,8 +464,9 @@ export function makeProviderFailureTurnItem(input: {
 
 /**
  * Longest a provider retry may run before the adapter fails the turn. Codex and
- * OpenCode 2 count the whole retry window; Claude counts silence since the latest attempt, since a
- * hung request can take minutes per attempt and its CLI bounds quick failures.
+ * OpenCode 2 count the whole retry window, though OpenCode 2 lets a wait already
+ * announced run out. Claude counts silence since the latest attempt, since a hung
+ * request can take minutes per attempt and its CLI bounds quick failures.
  */
 export const PROVIDER_RETRY_BUDGET_MS = 10 * 60 * 1000;
 

@@ -197,6 +197,7 @@ interface ActiveTurn {
         readonly retry: OrchestrationV2ProviderRetry;
         readonly failure: OrchestrationV2ProviderFailure;
         readonly startedAt: DateTime.Utc;
+        readonly nextAttemptAt: number;
       }
     | undefined;
   interrupted: boolean;
@@ -1894,13 +1895,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       delayMs: number,
     ) {
       const windowStart = turn.retry?.startedAt;
-      const startedAt = windowStart ?? (yield* DateTime.now);
+      const now = yield* DateTime.now;
+      const startedAt = windowStart ?? now;
+      const retryDelayMs = Math.max(0, Math.trunc(delayMs));
       turn.retry = {
         retry: {
           // OpenCode counts the first request as attempt 1, so its first retry is attempt 2.
           attempt: Math.max(1, attempt - 1),
           maxAttempts: null,
-          retryDelayMs: Math.max(0, Math.trunc(delayMs)),
+          retryDelayMs,
         },
         failure: makeProviderFailure({
           message: readableProviderErrorMessage(error.message, error.status, error.response?.body),
@@ -1909,6 +1912,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           retryable: true,
         }),
         startedAt,
+        nextAttemptAt: DateTime.toEpochMillis(now) + retryDelayMs,
       };
       yield* emitRetry(state, turn, "running");
       if (windowStart === undefined) yield* watchRetryBudget(state, turn, startedAt);
@@ -1919,12 +1923,23 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       turn: ActiveTurn,
       startedAt: DateTime.Utc,
     ) {
+      let lastAttempt: { readonly attempt: number; readonly deadline: number } | undefined;
       const expire = lock.withPermit(
         Effect.gen(function* () {
           const retry = turn.retry;
           if (state.active !== turn || retry?.startedAt !== startedAt) return "settled" as const;
           // A reconnect may still reveal output, and a pending Stop keeps its interrupted outcome.
           if (streamFailure !== undefined || turn.interrupted) return "undecided" as const;
+          // Honor a wait the provider announced before the budget ended, but no retry after it:
+          // failing hosts announce the next wait at once, so waiting on each would never end.
+          const now = DateTime.toEpochMillis(yield* DateTime.now);
+          lastAttempt ??= {
+            attempt: retry.retry.attempt,
+            deadline:
+              retry.nextAttemptAt > now ? retry.nextAttemptAt + PROVIDER_RETRY_BUDGET_MS : now,
+          };
+          if (retry.retry.attempt === lastAttempt.attempt && now < lastAttempt.deadline)
+            return "undecided" as const;
           // Stop the run before settling, or a queued message would find the session still busy.
           yield* client.session
             .interrupt({ sessionID: Session.ID.make(state.sessionId) })

@@ -4487,47 +4487,75 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   );
 
   // regression: #65650
-  it.effect("fails a turn whose provider retries outlast the retry budget", () =>
-    Effect.gen(function* () {
-      const error = {
-        type: "provider.transport",
-        message: "Can't reach llm-proxy.invalid. Check the network connection.",
-      };
-      const retryDelayMs = 30_000;
-      const attempts = Array.from(
-        { length: PROVIDER_RETRY_BUDGET_MS / retryDelayMs },
-        (_, index) => index + 1,
-      );
-      const gate = makeProviderReplayGate(attempts.map((attempt) => `retry ${attempt}`));
-      const { harness, thread } = yield* openResumed(
-        [
-          ...promptSeq(),
-          execStart(),
-          ...attempts.flatMap((attempt) => [
-            stepStarted(ASSISTANT, `retry ${attempt}`),
-            retryEv(attempt + 1, retryDelayMs, error),
-          ]),
-          ...interruptSeq(),
-          execInt(),
-        ],
-        { replayGate: gate },
-      );
-      const turn = yield* thread.startTurn("hi");
-      for (const attempt of attempts) {
-        gate.release(`retry ${attempt}`);
-        yield* harness.awaitEventOf(
-          "turn_item.updated",
-          ({ turnItem }) => turnItem.type === "error" && turnItem.retry?.attempt === attempt,
+  it.effect.each([
+    { pending: "no wait", status: "failed" },
+    { pending: "a wait that recovers", status: "completed" },
+    { pending: "a wait that fails again", status: "failed" },
+  ] as const)(
+    "ends retries at the budget as $status with $pending pending",
+    ({ pending, status }) =>
+      Effect.gen(function* () {
+        const error = {
+          type: "provider.transport",
+          message: "Can't reach llm-proxy.invalid. Check the network connection.",
+        };
+        const retryDelayMs = 30_000;
+        const attempts = Array.from(
+          { length: PROVIDER_RETRY_BUDGET_MS / retryDelayMs },
+          (_, index) => index + 1,
         );
-        assert.lengthOf(harness.terminals(), 0);
-        yield* TestClock.adjust(retryDelayMs);
-      }
-      const terminal = yield* turn
-        .awaitTerminal()
-        .pipe(Effect.timeoutOption("5 seconds"), TestClock.withLive);
-      assert.isTrue(Option.isSome(terminal), "the turn is still retrying after the retry budget");
-      assert.deepInclude(Option.getOrThrow(terminal), { status: "failed" });
-    }),
+        const waits = pending !== "no wait";
+        const next = attempts.length + 1;
+        const gate = makeProviderReplayGate([
+          ...attempts.map((attempt) => `retry ${attempt}`),
+          "after the wait",
+        ]);
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq(),
+            execStart(),
+            ...attempts.flatMap((attempt) => [
+              stepStarted(ASSISTANT, `retry ${attempt}`),
+              retryEv(
+                attempt + 1,
+                waits && attempt === attempts.length ? 2 * retryDelayMs : retryDelayMs,
+                error,
+              ),
+            ]),
+            ...(waits ? [stepStarted(ASSISTANT, "after the wait")] : []),
+            ...(status === "completed"
+              ? [textEnded(ASSISTANT, "DONE"), execOk()]
+              : [
+                  ...(waits ? [retryEv(next + 1, retryDelayMs, error)] : []),
+                  ...interruptSeq(),
+                  execInt(),
+                ]),
+          ],
+          { replayGate: gate },
+        );
+        const awaitRetry = (attempt: number) =>
+          harness.awaitEventOf(
+            "turn_item.updated",
+            ({ turnItem }) => turnItem.type === "error" && turnItem.retry?.attempt === attempt,
+          );
+        const turn = yield* thread.startTurn("hi");
+        for (const attempt of attempts) {
+          gate.release(`retry ${attempt}`);
+          yield* awaitRetry(attempt);
+          assert.lengthOf(harness.terminals(), 0);
+          yield* TestClock.adjust(retryDelayMs);
+        }
+        gate.release("after the wait");
+        if (waits && status === "failed") {
+          yield* awaitRetry(next);
+          yield* TestClock.adjust(retryDelayMs);
+        }
+        const terminal = yield* turn
+          .awaitTerminal()
+          .pipe(Effect.timeoutOption("5 seconds"), TestClock.withLive);
+        assert.isTrue(Option.isSome(terminal), "the turn did not end");
+        assert.deepInclude(Option.getOrThrow(terminal), { status });
+      }),
   );
 
   it.effect(
