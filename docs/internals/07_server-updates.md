@@ -11,19 +11,44 @@ Remote updates replace only the server child, not the launcher, so every existin
 lags behind after a launcher-protocol bump. Keep new server runtimes compatible with the previous
 launcher protocol unless impossible, and validate protocol compatibility during preflight.
 
+Older launchers give a trial a fixed deadline, and a fix to it never reaches a service that already
+runs one. So a launcher that waits for migrations says so in its context, and without that the
+staged target's preflight refuses a remote update that is likely to outlast the deadline and points
+at `t3 update --yes`. Do not infer this from the protocol, which did not change, or from the
+installed unit: a committed update repoints the unit while the old launcher keeps running. The first
+nightlies that wait do not say so and are treated like older launchers. That refuses only a retry
+after a timeout, since they have already run the migrations that are too slow. A local
+`t3 update` passes the same arguments, but must never be refused this way: it has no deadline and is
+the way out. Only the server's own request runs the preflight with the launcher's context and no
+agent thread id. A local update clears the context, but older CLIs pass on what their shell
+inherited. T3 terminals and most agents set the thread id, which covers those; an agent shell that
+does not can still be refused, so the message says to use a terminal outside T3 Code.
+
 Installations use exact versions and stage/preflight before publishing an immutable runtime so
 restarts never depend on npm cache eviction or a moving tag.
 
 ## Commit boundary and database rollback
 
 1. Record the pending update durably (atomic rename + fsync) before stopping the old child.
-2. Refuse the update if a database snapshot will not fit on disk. When cloning is unavailable,
-   the launcher can copy the main file under a WAL read transaction while the server runs. It
-   copies the WAL after shutdown and checks that SQLite sees the same page count and latest event
-   as the stopped database. A failed check falls back to an offline copy. Never overwrite a
-   published snapshot on retry. Files outside SQLite (such as attachments) are outside rollback.
+2. Refuse the update if a database snapshot will not fit on disk. The launcher copies the main file
+   under a WAL read transaction while the server runs, reflinking it on Linux when the filesystem
+   can. A reflink costs time per extent, so cloning a fragmented database can take as long as
+   copying it; neither should count as downtime. The space check only covers a clone, so a failed
+   reflink falls back to the offline copy instead of a full copy beside the live server. Before
+   the clone, the launcher retries a best-effort checkpoint up to the snapshot. This makes it
+   unlikely that a later checkpoint writes the main file mid-clone, which on XFS stalls every
+   reader behind the clone. A long-running older reader can still prevent it, and the clone goes
+   ahead anyway because correctness comes from the WAL. The offline backup clones after the stop
+   where a clone can't run beside the server: macOS `cp -c`, XFS before Linux 6.7 and btrfs
+   before 6.10, which block every read for the whole clone. The launcher copies the WAL after
+   shutdown and checks that SQLite sees the same page count and latest event as the stopped
+   database; a failed check falls back to an offline copy.
+   Never overwrite a published snapshot on retry. Files outside SQLite (such as attachments) are
+   outside rollback.
 3. Start the new runtime as a trial. It must finish migrations, acquire fallible dependencies, bind
    HTTP, and hold long-running roots at the activation gate before reporting `prepared`.
+   Migrations scale with the database, so the trial reports `migrating` while they run and the
+   launcher restarts its deadline on each report. Launchers that predate the report ignore it.
 4. Only after the launcher commits the new version durably and replies `committed` may the child
    release activation gates and accept work. A failed or timed-out trial stops and restores the
    snapshot before booting the old version. Another process (a CLI command, a duplicate server, a
@@ -34,7 +59,9 @@ restarts never depend on npm cache eviction or a moving tag.
    connection opened earlier keeps the old one. If a process keeps the database open, restore
    into a new file and rename it into place, so that process keeps the old files. Copy in place
    without the lock only when nothing shows another process: SQLite cannot lock the file at all
-   (a full disk, not a database), or on Windows, where the lock is untested. Keep that snapshot
+   (a full disk, not a database), or on Windows, where the lock is untested. A restore that runs
+   out of space waits and retries inside the launcher: exiting would use up the service manager's
+   restart limit and leave the service down after space is freed. Keep that snapshot
    through service restarts in case the old version cannot open the restore. Mark it `.retained`
    only after recording the outcome.
    The next valid update request reclaims it even if a reinstall cleared the update record.

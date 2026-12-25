@@ -336,4 +336,21 @@ describe("applyReviewDiffMetadata", () => {
       "files" in unchanged && "files" in parsed && unchanged.files[0] === parsed.files[0],
     ).toBe(true);
   });
+
+  it("returns the same diff for a refetched preview and a new one when its totals change", () => {
+    const parsed = buildReviewParsedDiff(
+      "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-before\n+after",
+      "refetched",
+    );
+    const apply = (additions: number, truncated = false) =>
+      applyReviewDiffMetadata(parsed, {
+        truncated,
+        source: { diffHash: `hash-${additions}` },
+        files: [{ path: "a.txt", previousPath: null, additions, deletions: 1 }],
+      });
+    const shown = apply(1);
+    expect(apply(1)).toBe(shown);
+    expect(apply(2)).toMatchObject({ additions: 2, files: [{ additions: 2 }] });
+    expect(apply(2, true)).toMatchObject({ notice: expect.stringContaining("size limit") });
+  });
 });

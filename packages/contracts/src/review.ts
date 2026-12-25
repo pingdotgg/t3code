@@ -17,6 +17,17 @@ export const ReviewDiffChangeType = Schema.Literals([
 ]);
 export type ReviewDiffChangeType = typeof ReviewDiffChangeType.Type;
 
+const ReviewDiffFileInput = Schema.Struct({
+  path: Schema.NonEmptyString,
+  previousPath: Schema.NullOr(Schema.NonEmptyString),
+  sourceKind: Schema.Literals(["working-tree", "branch-range", "commit"]),
+  // The preview's change type; the server still confirms a tracked path before relying on it.
+  changeType: Schema.optionalKey(ReviewDiffChangeType),
+});
+export type ReviewDiffFileInput = typeof ReviewDiffFileInput.Type;
+
+export const REVIEW_FILE_GROUP_LIMIT = 32;
+
 export const ReviewDiffPreviewInput = Schema.Struct({
   cwd: NonBlankString,
   baseRef: Schema.optional(GitRefName),
@@ -33,14 +44,17 @@ export const ReviewDiffPreviewInput = Schema.Struct({
   /** Attach per-file content fingerprints so patch caches survive unchanged refreshes. */
   includeFileFingerprints: Schema.optionalKey(Schema.Boolean),
   metadataOnly: Schema.optionalKey(Schema.Boolean),
-  file: Schema.optionalKey(
-    Schema.Struct({
-      path: Schema.NonEmptyString,
-      previousPath: Schema.NullOr(Schema.NonEmptyString),
-      sourceKind: Schema.Literals(["working-tree", "branch-range", "commit"]),
-      // The preview's change type; the server still confirms a tracked path before relying on it.
-      changeType: Schema.optionalKey(ReviewDiffChangeType),
-    }),
+  file: Schema.optionalKey(ReviewDiffFileInput),
+  /**
+   * Files of one comparison, answered with one source each. A file with no source in the answer
+   * needs a read of its own. Send it only to a server with the `reviewFileGroups` capability:
+   * others ignore it and diff everything.
+   */
+  files: Schema.optionalKey(
+    Schema.Array(ReviewDiffFileInput).check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(REVIEW_FILE_GROUP_LIMIT),
+    ),
   ),
 });
 export type ReviewDiffPreviewInput = typeof ReviewDiffPreviewInput.Type;

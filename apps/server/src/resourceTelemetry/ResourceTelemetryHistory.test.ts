@@ -3,7 +3,7 @@ import type {
   ResourceMonitorProcessSample,
   ResourceMonitorSnapshotEvent,
   ResourceTelemetryHealth,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/resourceTelemetry";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
@@ -878,5 +878,345 @@ describe("buildResourceTelemetryHistory", () => {
       fullExplicit.legacyBackendBuckets[0],
       fullExplicit.legacyBackendBuckets[fullExplicit.legacyBackendBuckets.length - 1],
     ]);
+  });
+
+  it("summarizes per-process deltas from the preceding baseline and splits a reused PID", () => {
+    const windowMs = 20_000;
+    const bucketMs = 10_000;
+    const readAtMs = STARTED_AT_MS + 30_000;
+    const precedingAtMs = STARTED_AT_MS + 5_000;
+    const firstInWindowAtMs = STARTED_AT_MS + 15_000;
+    const secondInWindowAtMs = STARTED_AT_MS + 25_000;
+
+    const makeSnap = (
+      sequence: number,
+      sampledAtUnixMs: number,
+      processes: ReadonlyArray<ResourceMonitorProcessSample>,
+    ): ResourceMonitorSnapshotEvent => ({
+      version: 3,
+      type: "snapshot",
+      sequence,
+      sampledAtUnixMs,
+      collectionDurationMicros: 100,
+      scannedProcessCount: processes.length,
+      retainedProcessCount: processes.length,
+      inaccessibleProcessCount: 0,
+      externalProcesses: [],
+      processes: [...processes],
+    });
+
+    const preceding = makeSnap(1, precedingAtMs, [
+      processSample({ pid: SERVER_PID, ppid: 1, startTimeMs: 10 }),
+      processSample({
+        pid: CHILD_PID,
+        ppid: SERVER_PID,
+        startTimeMs: 30,
+        cpuTimeMs: 100,
+        cpuPercent: 90,
+        residentBytes: 99_999,
+        ioWriteBytes: 1_000,
+      }),
+    ]);
+    const inWindow1 = makeSnap(2, firstInWindowAtMs, [
+      processSample({ pid: SERVER_PID, ppid: 1, startTimeMs: 10 }),
+      processSample({
+        pid: CHILD_PID,
+        ppid: SERVER_PID,
+        startTimeMs: 30,
+        cpuTimeMs: 300,
+        cpuPercent: 2,
+        residentBytes: 2_048,
+        ioWriteBytes: 3_000,
+      }),
+    ]);
+    const inWindow2 = makeSnap(3, secondInWindowAtMs, [
+      processSample({ pid: SERVER_PID, ppid: 1, startTimeMs: 10 }),
+      processSample({
+        pid: CHILD_PID,
+        ppid: SERVER_PID,
+        startTimeMs: 99,
+        cpuTimeMs: 50,
+        cpuPercent: 5,
+        residentBytes: 4_096,
+        ioWriteBytes: 500,
+      }),
+    ]);
+
+    const history = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(readAtMs),
+      windowMs,
+      bucketMs,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.none(),
+      snapshots: [preceding, inWindow1, inWindow2],
+      health,
+    });
+
+    const originalChild = history.topProcesses.find(
+      (process) => process.identity.pid === CHILD_PID && process.identity.startTimeMs === 30,
+    );
+    const reusedChild = history.topProcesses.find(
+      (process) => process.identity.pid === CHILD_PID && process.identity.startTimeMs === 99,
+    );
+
+    expect(originalChild).toMatchObject({
+      sampleCount: 1,
+      firstSeenAt: DateTime.makeUnsafe(precedingAtMs),
+      lastSeenAt: DateTime.makeUnsafe(firstInWindowAtMs),
+      cpuTimeMs: 100,
+      ioWriteBytes: 1_000,
+      peakRssBytes: 2_048,
+      maxCpuPercent: 2,
+    });
+    expect(reusedChild).toMatchObject({
+      sampleCount: 1,
+      firstSeenAt: DateTime.makeUnsafe(secondInWindowAtMs),
+      lastSeenAt: DateTime.makeUnsafe(secondInWindowAtMs),
+      cpuTimeMs: 0,
+      ioWriteBytes: 0,
+      peakRssBytes: 4_096,
+    });
+  });
+
+  it("recomputes an incremental bucket past the 30s horizon when a startless Electron root appears", () => {
+    const bucketMs = 10_000;
+    const windowMs = 60_000;
+    const secondReadAtMs = STARTED_AT_MS + 68_000;
+    const makeElectronSnap = (
+      sequence: number,
+      sampledAtUnixMs: number,
+      includeElectron: boolean,
+      electronWriteBytes: number,
+    ): ResourceMonitorSnapshotEvent => {
+      const processes = [
+        processSample({ pid: SERVER_PID, ppid: 1, startTimeMs: 10 }),
+        ...(includeElectron
+          ? [
+              processSample({
+                pid: ELECTRON_PID,
+                ppid: 1,
+                startTimeMs: 20,
+                name: "electron",
+                command: "electron",
+                ioWriteBytes: electronWriteBytes,
+              }),
+            ]
+          : []),
+      ];
+      return {
+        version: 3,
+        type: "snapshot",
+        sequence,
+        sampledAtUnixMs,
+        collectionDurationMicros: 100,
+        scannedProcessCount: processes.length,
+        retainedProcessCount: processes.length,
+        inaccessibleProcessCount: 0,
+        externalProcesses: includeElectron ? [{ pid: ELECTRON_PID }] : [],
+        processes,
+      };
+    };
+
+    const snapshots = [
+      makeElectronSnap(1, STARTED_AT_MS + 4_000, false, 0),
+      makeElectronSnap(2, STARTED_AT_MS + 9_000, false, 0),
+      makeElectronSnap(3, STARTED_AT_MS + 45_000, true, 1_000),
+      makeElectronSnap(4, STARTED_AT_MS + 61_000, true, 3_000),
+      makeElectronSnap(5, STARTED_AT_MS + 66_000, true, 5_000),
+    ];
+
+    const delta = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(secondReadAtMs),
+      windowMs,
+      bucketMs,
+      sinceTimestamp: STARTED_AT_MS + 60_000,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.none(),
+      snapshots,
+      health,
+    });
+    const full = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(secondReadAtMs),
+      windowMs,
+      bucketMs,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.none(),
+      snapshots,
+      health,
+    });
+
+    expect(delta.incremental).toBe(true);
+    const fortySecondDelta = delta.buckets.find(
+      (bucket) => DateTime.toEpochMillis(bucket.startedAt) === STARTED_AT_MS + 40_000,
+    );
+    const fortySecondFull = full.buckets.find(
+      (bucket) => DateTime.toEpochMillis(bucket.startedAt) === STARTED_AT_MS + 40_000,
+    );
+    expect(fortySecondDelta).toBeDefined();
+    expect(fortySecondDelta).toEqual(fortySecondFull);
+    expect(
+      delta.legacyBackendBuckets.find(
+        (bucket) => DateTime.toEpochMillis(bucket.startedAt) === STARTED_AT_MS + 40_000,
+      ),
+    ).toEqual(
+      full.legacyBackendBuckets.find(
+        (bucket) => DateTime.toEpochMillis(bucket.startedAt) === STARTED_AT_MS + 40_000,
+      ),
+    );
+  });
+});
+
+describe("buildResourceTelemetryHistory tree replay", () => {
+  const GIT_PID = 302;
+  const ELECTRON_ROOT = { pid: ELECTRON_PID, startTimeMs: ELECTRON_PID * 100 };
+  const read = (
+    snapshots: ReadonlyArray<ResourceMonitorSnapshotEvent>,
+    readAtMs: number,
+    sinceTimestamp?: number,
+  ) =>
+    buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(readAtMs),
+      windowMs: 60_000,
+      bucketMs: 10_000,
+      sinceTimestamp,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.some(400),
+      desktopSnapshot: Option.some(desktopSnapshot()),
+      snapshots,
+      health,
+    });
+
+  // Server -> node provider -> shell -> git, plus an Electron root with a renderer.
+  function treeSnapshot(
+    sequence: number,
+    change: (process: ResourceMonitorProcessSample) => ResourceMonitorProcessSample = (p) => p,
+    options: Parameters<typeof snapshot>[4] = { externalProcesses: [ELECTRON_ROOT] },
+  ): ResourceMonitorSnapshotEvent {
+    const tree: ReadonlyArray<readonly [pid: number, ppid: number, name: string]> = [
+      [SERVER_PID, 1, "t3"],
+      [ELECTRON_PID, 1, "electron"],
+      [ELECTRON_PID + 1, ELECTRON_PID, "renderer"],
+      [CHILD_PID, SERVER_PID, "node"],
+      [CHILD_PID + 1, CHILD_PID, "zsh"],
+      [GIT_PID, CHILD_PID + 1, "git"],
+    ];
+    const processes = tree.map(([pid, ppid, name]) =>
+      change(
+        processSample({
+          pid,
+          ppid,
+          startTimeMs: pid * 100,
+          name,
+          command: name === "node" ? "codex" : name,
+          cpuTimeMs: sequence * (pid % 7) * 40,
+          residentBytes: pid * 1_000 + sequence,
+          ioReadBytes: sequence * pid,
+          ioWriteBytes: sequence * 2 * pid,
+        }),
+      ),
+    );
+    return {
+      ...snapshot(sequence, STARTED_AT_MS + sequence * 1_000, 0, 0, options),
+      processes,
+    };
+  }
+
+  it("reuses the tree layout for unchanged samples without re-walking parent links", () => {
+    let parentLinkReads = 0;
+    const counted = ({ ppid, ...rest }: ResourceMonitorProcessSample) => ({
+      ...rest,
+      get ppid() {
+        parentLinkReads += 1;
+        return ppid;
+      },
+    });
+    const snapshots = Array.from({ length: 60 }, (_, index) => treeSnapshot(index + 1, counted));
+    read(snapshots.slice(0, 1), STARTED_AT_MS + 1_500);
+    const firstSampleReads = parentLinkReads;
+    parentLinkReads = 0;
+    read(snapshots, STARTED_AT_MS + 60_500);
+    const readsPerUnchangedSample = (parentLinkReads - firstSampleReads) / (snapshots.length - 1);
+    expect(
+      readsPerUnchangedSample,
+      "parent links re-walked per unchanged process tree sample",
+    ).toBeLessThanOrEqual(2 * snapshots[0]!.processes.length);
+  });
+
+  it("matches a full merge of every sample across tree changes", () => {
+    const update =
+      (pid: number, fields: Partial<ResourceMonitorProcessSample>) => (sequence: number) =>
+        treeSnapshot(sequence, (process) =>
+          process.pid === pid ? { ...process, ...fields } : process,
+        );
+    const roots =
+      (externalProcesses: ResourceMonitorSnapshotEvent["externalProcesses"]) =>
+      (sequence: number) =>
+        treeSnapshot(sequence, undefined, { externalProcesses });
+    const withProcesses =
+      (edit: (processes: ResourceMonitorProcessSample[]) => ResourceMonitorProcessSample[]) =>
+      (sequence: number) => {
+        const sample = treeSnapshot(sequence);
+        return { ...sample, processes: edit([...sample.processes]) };
+      };
+    const base = (sequence: number) => treeSnapshot(sequence);
+    // Runs of three samples, each change between unchanged runs so one field must invalidate the
+    // layout, and a 40s gap before the last run.
+    const runs = [
+      base,
+      update(CHILD_PID, { cpuTimeMs: 5 }),
+      base,
+      update(GIT_PID, { startTimeMs: 9_999 }),
+      base,
+      update(ELECTRON_PID + 1, { ppid: SERVER_PID }),
+      base,
+      update(CHILD_PID, { command: "claude" }),
+      base,
+      update(GIT_PID, { name: "git-remote-https" }),
+      base,
+      update(ELECTRON_PID + 1, { command: "renderer --type=renderer" }),
+      base,
+      update(ELECTRON_PID + 1, { electronRole: "gpu" }),
+      base,
+      withProcesses((processes) => processes.filter((process) => process.pid !== GIT_PID)),
+      base,
+      roots([]),
+      base,
+      roots([{ pid: ELECTRON_PID, startTimeMs: 50_000 }]),
+      base,
+      roots([{ pid: ELECTRON_PID }]),
+      roots(undefined),
+      base,
+      withProcesses((processes) => [...processes, { ...processes[5]!, ppid: 1, startTimeMs: 1 }]),
+      base,
+    ];
+    const snapshots = runs.flatMap((run, runIndex) =>
+      [1, 2, 3].map((offset) => {
+        const sample = run(runIndex * 3 + offset);
+        const gapMs = runIndex === runs.length - 1 ? 40_000 : 0;
+        return { ...sample, sampledAtUnixMs: sample.sampledAtUnixMs + gapMs };
+      }),
+    );
+    // A repeated identical server row changes no output but leaves no layout to reuse.
+    const fullMerge = snapshots.map((sample) => ({
+      ...sample,
+      processes: [...sample.processes, sample.processes[0]!],
+    }));
+    // Read as each run ends, while its last sample still sets every process's latest fields.
+    for (const readAtMs of snapshots
+      .filter((_, index) => index % 3 === 2)
+      .map((sample) => sample.sampledAtUnixMs + 500)) {
+      for (const sinceTimestamp of [undefined, readAtMs - 10_000]) {
+        expect(read(snapshots, readAtMs, sinceTimestamp)).toEqual(
+          read(fullMerge, readAtMs, sinceTimestamp),
+        );
+      }
+    }
   });
 });

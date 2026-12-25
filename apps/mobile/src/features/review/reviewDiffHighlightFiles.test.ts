@@ -1,10 +1,8 @@
-import {
-  EnvironmentId,
-  GitCommandError,
-  type ReviewDiffFileContentsResult,
-} from "@t3tools/contracts";
-import { Cause } from "effect";
-import { AsyncResult } from "effect/reactivity";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { GitCommandError } from "@t3tools/contracts/git";
+import type { ReviewDiffFileContentsResult } from "@t3tools/contracts/review";
+import * as Cause from "effect/Cause";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { expect, it, vi } from "vite-plus/test";
 
 import { buildNativeReviewDiffData } from "./nativeReviewDiffAdapter";

@@ -4,16 +4,18 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   PullRequestDiffFileContentsInput,
   PullRequestDiffFileContentsResult,
   PullRequestRef,
+} from "@t3tools/contracts/pullRequest";
+import type {
   ReviewDiffFileContentsInput,
   ReviewDiffFileContentsResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/review";
 
-import { resolveFileDiffPath } from "./diffRendering";
+import { GIT_IGNORED_WHITESPACE, resolveFileDiffPath } from "./diffRendering";
 
 interface GitDiffFileContentsSource {
   readonly environmentId: EnvironmentId;
@@ -58,7 +60,9 @@ function sameLine(patchLine: string | undefined, fileLine: string | undefined): 
   return (
     patchLine !== undefined &&
     fileLine !== undefined &&
-    (patchLine === fileLine || patchLine.replace(/\s/g, "") === fileLine.replace(/\s/g, ""))
+    (patchLine === fileLine ||
+      patchLine.replace(GIT_IGNORED_WHITESPACE, "") ===
+        fileLine.replace(GIT_IGNORED_WHITESPACE, ""))
   );
 }
 

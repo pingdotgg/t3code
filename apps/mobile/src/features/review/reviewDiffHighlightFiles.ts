@@ -2,13 +2,13 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentAuthorizationError,
   ReviewDiffPreviewError,
-  type EnvironmentId,
   type ReviewDiffFileContentsInput,
   type ReviewDiffFileContentsResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/review";
 import * as Schema from "effect/Schema";
 
 import {
