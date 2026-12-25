@@ -20,7 +20,7 @@ import { FAMILIES, familyColor, familyName, leadingFamily, Logo, shownFamilies }
 import { CITY_DONE, type City, layCity, paintCity, RECORD_AT, towerAt } from "./city";
 import { MachineArt, machineAspect } from "./machineArt";
 import { layLaps, middleOf, paintLaps, partAt } from "./laps";
-import { formatHourLabel, measure } from "./scene";
+import { formatHourLabel } from "./scene";
 import { clamp, d, prefersReducedMotion, smoothPath, transportBottom, type Vp } from "./stage";
 import * as format from "./format";
 import { blockAt, layThread, paintThread, type Thread } from "./thread";
@@ -1566,9 +1566,9 @@ export function SpendSlide({ report, vp }: SlideProps) {
       line={
         spend.contrast && spend.peakDay ? (
           <T>
-            You married <Var>{familyName(spend.contrast.promptFamily)}</Var>, but{" "}
-            <Var>{familyName(spend.contrast.spendFamily)}</Var> got{" "}
-            <Var>{format.percent(spend.contrast.spendShare, locale)}</Var> of the money. Peak day:{" "}
+            You prompted <Var>{familyName(spend.contrast.promptFamily)}</Var> most, but{" "}
+            <Var>{familyName(spend.contrast.spendFamily)}</Var> was{" "}
+            <Var>{format.percent(spend.contrast.spendShare, locale)}</Var> of the spend. Peak day:{" "}
             <b>
               <Var>{format.dollars(spend.peakDay.usd, locale)}</Var>
             </b>{" "}
@@ -3355,19 +3355,17 @@ export function LongestThreadSlide({ report, vp, threadTitle }: SlideProps) {
   const [thread, setThread] = useState<Thread | null>(null);
   const [pointed, setPointed] = useState<ReturnType<typeof blockAt>>(null);
   const day = pointed?.day ?? null;
-  const words = gt`Settle me.`;
   const { portrait } = vp;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the thread fills the room the sentence leaves, which only the browser knows
   useLayoutEffect(() => {
     const box = boxRef.current!;
-    const wordsAt = (size: number) => measure(words, size, 700, -0.045);
     return observeResize(box, () => {
       if (box.clientWidth === 0 || box.clientHeight === 0) return;
       setPointed(null);
-      setThread(layThread({ threadId, prompts, days }, box.clientWidth, box.clientHeight, wordsAt));
+      setThread(layThread({ threadId, prompts, days }, box.clientWidth, box.clientHeight, () => 0));
     });
-  }, [threadId, prompts, days, words]);
+  }, [threadId, prompts, days]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- paints the canvas on every frame while the thread grows, then once for each day pointed at
   useEffect(() => {
@@ -3438,26 +3436,6 @@ export function LongestThreadSlide({ report, vp, threadTitle }: SlideProps) {
           aria-hidden="true"
           style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}
         />
-        {thread ? (
-          <span
-            className="hz-lit"
-            style={{
-              position: "absolute",
-              left: thread.words.x,
-              top: thread.words.y,
-              fontSize: thread.words.size,
-              fontWeight: 700,
-              lineHeight: 1,
-              letterSpacing: "-0.045em",
-              whiteSpace: "nowrap",
-              color: "var(--hg-accent)",
-              transform: "translateY(-54%)",
-              ...d(THREAD_START + THREAD_TIME + 250),
-            }}
-          >
-            {words}
-          </span>
-        ) : null}
         {thread && pointed && sent ? (
           <div
             className="hz-abs wr-tag"
@@ -3641,12 +3619,6 @@ export function WorkdaySlide({ report, vp, threadTitle }: SlideProps) {
             </span>
           </span>
         </h2>
-        <p
-          className="hz-statement hz-fade"
-          style={{ marginTop: portrait ? 14 : clamp(10, h * 0.02, 22), ...d(320) }}
-        >
-          <T>A day only has 24.</T>
-        </p>
       </div>
       <div
         className="hz-abs"
