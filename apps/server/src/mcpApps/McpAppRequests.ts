@@ -12,7 +12,6 @@ import {
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2ProviderThread,
-  OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
 import { mcpAppToolCallableByApp, type McpAppReference } from "@t3tools/shared/mcpApp";
 import { mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
@@ -102,16 +101,20 @@ const make = Effect.gen(function* () {
     return { app, providerThreadId: item.providerThreadId };
   });
 
-  /** Undefined when the app's provider thread is no longer the thread's current agent. */
+  /**
+   * Undefined when nothing needs to start, or when the app's provider thread is no longer the
+   * thread's current agent. A running process returns first: resolving the policy can run Git.
+   */
   const openForApp = Effect.fn("McpAppRequests.openForApp")(function* (input: {
-    readonly projection: Pick<OrchestrationV2ThreadProjection, "thread" | "providerSessions">;
+    readonly thread: OrchestrationV2AppThread;
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly providerSessionId: ProviderSessionId;
     readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime | undefined;
   }) {
-    const { providerThread, providerSessionId, runtime } = input;
-    const { thread } = input.projection;
-    if (runtime !== undefined && runtime.mcpApps?.open === undefined) return undefined;
+    const { thread, providerThread, providerSessionId, runtime } = input;
+    if (runtime !== undefined && (yield* runtime.mcpApps?.isOpen ?? Effect.succeed(true))) {
+      return undefined;
+    }
     if (
       thread.deletedAt !== null ||
       thread.archivedAt !== null ||
@@ -126,7 +129,10 @@ const make = Effect.gen(function* () {
     let session = runtime;
     let resumed = providerThread;
     if (session === undefined) {
-      const released = input.projection.providerSessions.find(({ id }) => id === providerSessionId);
+      const { providerSessions: saved } = yield* threadManagement.getThreadRecords(thread.id, [
+        "providerSessions",
+      ]);
+      const released = saved.find(({ id }) => id === providerSessionId);
       const itemIdentityVersion = providerThread.nativeMetadata?.itemIdentityVersion;
       session = yield* providerSessions.open({
         ...target,
@@ -154,7 +160,7 @@ const make = Effect.gen(function* () {
   ) {
     const { app, providerThreadId } = yield* resolveApp(input);
     const projection = yield* threadManagement
-      .getThreadRecords(input.threadId, ["providerThreads", "providerSessions"])
+      .getThreadRecords(input.threadId, ["providerThreads"])
       .pipe(Effect.mapError((cause) => fail(input.threadId, "request-failed", cause)));
     const providerThread = projection.providerThreads.find(
       (candidate) => candidate.id === providerThreadId,
@@ -169,7 +175,7 @@ const make = Effect.gen(function* () {
     );
     const opened = reopen
       ? yield* openForApp({
-          projection,
+          thread: projection.thread,
           providerThread,
           providerSessionId: providerThread.providerSessionId,
           runtime,
