@@ -594,24 +594,33 @@ const migrationPrefetch = Effect.fn("migrationPrefetch")(
 );
 
 export const SQLITE_FULL = 13;
-// Pages the commit itself can still write: SQLite's 2 MB page cache, with headroom.
-const COMMIT_RESERVE_BYTES = 4 * 1024 * 1024;
 
 // A committed migration sits in the WAL until a checkpoint grows the database file by the same pages.
 // Without room for that the WAL can never be emptied, so the disk stays full and every start fails.
 const requireCheckpointRoom = Effect.fn("requireCheckpointRoom")(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const [db] = yield* sql<{ file: string; bytes: number }>`
-    SELECT file, page_count * page_size AS bytes
-    FROM pragma_database_list, pragma_page_count, pragma_page_size
-    WHERE name = 'main'
+  const [db] = yield* sql<{
+    file: string;
+    page_count: number;
+    page_size: number;
+    cache_size: number;
+  }>`
+    SELECT file, page_count, page_size, cache_size
+    FROM pragma_database_list, pragma_page_count, pragma_page_size, pragma_cache_size, pragma_journal_mode
+    WHERE name = 'main' AND journal_mode = 'wal'
   `;
   if (!db?.file) return;
   const shortfall = yield* Effect.promise(() =>
     Promise.all([NodeFSP.stat(db.file), NodeFSP.statfs(db.file)]).then(
       ([{ size }, disk]) => {
-        const growth = db.bytes - size;
-        return growth > 0 && disk.bavail * disk.bsize < growth + COMMIT_RESERVE_BYTES;
+        const growth = db.page_count * db.page_size - size;
+        if (growth <= 0 || disk.blocks <= 0 || disk.bsize <= 0 || disk.bavail < 0) return false;
+        // Spilled WAL frames already count against free space. Only cached pages can still
+        // need a frame (24-byte header) at commit. Negative cache sizes are in KiB.
+        const cachePages =
+          db.cache_size < 0 ? Math.ceil((-db.cache_size * 1024) / db.page_size) : db.cache_size;
+        const commitBytes = 32 + Math.min(db.page_count, cachePages) * (db.page_size + 24);
+        return disk.bavail * disk.bsize < growth + commitBytes;
       },
       () => false,
     ),
@@ -782,8 +791,8 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
         );
       }
       if (index === 0 && prefetch) yield* prefetch;
-      // A failed migration then leaves only its own discarded pages in the WAL, which closing removes.
-      if (latestRecordedId > 0) yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`;
+      // Copy committed pages without waiting for readers. SQLite can reuse the WAL on the next write.
+      if (latestRecordedId > 0) yield* sql`PRAGMA wal_checkpoint(PASSIVE)`;
       executedMigrations.push(...(yield* run({ loader: makeMigrationLoader(id) })));
     }
   }).pipe(

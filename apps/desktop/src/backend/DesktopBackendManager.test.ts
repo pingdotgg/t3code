@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts/desktopBootstrap";
 import { DesktopTelemetryControlMessage } from "@t3tools/contracts/resourceTelemetry";
 import {
+  databaseDiskFullMessage,
   DATABASE_MIGRATION_PROGRESS_MESSAGE,
   DATABASE_MIGRATIONS_FINISHED_MESSAGE,
   DATABASE_MIGRATIONS_STARTED_MESSAGE,
@@ -870,6 +871,44 @@ describe("DesktopBackendManager", () => {
         assert.isTrue(progress.some((value) => value?.current === 1 && value.total === 3));
         assert.isNull(progress.at(-1));
       }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("does not carry a database failure into a retry that fails preflight", () =>
+    Effect.gen(function* () {
+      const reports = yield* Queue.unbounded<DesktopBackendManager.BackendStartupFailure>();
+      const reason = databaseDiskFullMessage("/db");
+      let first = true;
+      const instance = yield* makeTestInstance({
+        configResolve: Effect.sync(() => {
+          if (!first)
+            return {
+              ...baseConfig,
+              preflightFailure: Option.some({ reason: "offline", fatal: false }),
+            };
+          first = false;
+          return baseConfig;
+        }),
+        spawnerLayer: Layer.succeed(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make(() =>
+            Effect.succeed(
+              makeProcess({
+                stderr: Stream.make(new TextEncoder().encode(reason)),
+                exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)),
+              }),
+            ),
+          ),
+        ),
+        httpClientLayer: layerHttpClient(() => Effect.never),
+        onStartupFailure: (failure) => Queue.offer(reports, failure).pipe(Effect.asVoid),
+      });
+      yield* instance.start;
+      assert.equal((yield* Queue.take(reports)).reason, reason);
+      yield* TestClock.adjust(Duration.minutes(1));
+      const retry = yield* Queue.take(reports);
+      assert.equal(retry.kind, "generic");
+      assert.include(retry.reason, "offline");
+    }).pipe(Effect.provide(TestClock.layer())),
   );
 
   it.effect("waits out a slow startup and reports one that never becomes ready", () =>

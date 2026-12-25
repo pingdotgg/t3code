@@ -919,6 +919,8 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
               latest.ready ? { ...latest, ready: false } : latest,
             );
           }
+          yield* Ref.set(outputTail, "");
+          yield* Ref.set(databaseFailure, undefined);
           const config = yield* spec.configResolve.pipe(
             Effect.tapError((error) =>
               logInstanceError("failed to generate desktop backend configuration", {
@@ -1144,8 +1146,6 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                 ...run,
                 pid: Option.some(pid),
               }));
-              yield* Ref.set(outputTail, "");
-              yield* Ref.set(databaseFailure, undefined);
               yield* Ref.set(migrationProgress, null);
               yield* spec.onMigrationProgress?.(null) ?? Effect.void;
               outputDecoders = makeOutputDecoders();

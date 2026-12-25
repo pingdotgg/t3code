@@ -336,7 +336,9 @@ export const listen: Effect.Effect<
         const previous = yield* Ref.get(failureRef);
         if (
           Option.isSome(previous) &&
-          (startup.kind === "generic" || previous.value.kind === startup.kind)
+          (previous.value.kind === "database"
+            ? startup.kind === "database" && startup.reason === previous.value.reason
+            : startup.kind === "generic" || previous.value.kind === startup.kind)
         )
           return;
         const { _tag, ...failure } = startup;
