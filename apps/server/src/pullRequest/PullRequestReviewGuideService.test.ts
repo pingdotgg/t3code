@@ -191,12 +191,15 @@ const makeService = (input: {
 }) =>
   Effect.gen(function* () {
     const identity = {
+      rootPath: input.workspace,
       ...(input.identity ?? ACME_APP),
       locator: input.locator ?? { ...ACME_APP.locator, remoteUrl: input.remote },
     };
     const prHarness = yield* makePullRequestServiceHarness({
       resolveRepositoryIdentity: (path) =>
-        Effect.succeed(path === input.workspace ? identity : null),
+        Effect.succeed(
+          path === input.workspace || path.startsWith(`${input.workspace}/`) ? identity : null,
+        ),
       projects: input.projects ?? [
         {
           id: projectId,
@@ -210,7 +213,7 @@ const makeService = (input: {
         },
       ],
       providers: [
-        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+        fakePullRequestProvider(identity.provider ?? "github", {
           getChangeRequest: () =>
             Effect.succeed({ ...changeRequestDetail(input.headSha), ...input.detail }),
           getChangeRequestActivity: () => Effect.succeed(input.activity ?? activity),
@@ -500,7 +503,12 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
           createdAt: "2026-07-01T00:00:00.000Z",
           updatedAt: "2026-07-01T00:00:00.000Z",
         };
-        const trackedFolders = [{ name: "app", path: repositories.workspace, discovered: true }];
+        const trackedFolders = ["frontend", "backend"].map((name) => ({
+          name,
+          path: `${repositories.workspace}/${name}`,
+        }));
+        const fs = yield* FileSystem.FileSystem;
+        for (const folder of trackedFolders) yield* fs.makeDirectory(folder.path);
         const other = {
           ...root,
           id: ProjectId.make("project-2"),
@@ -523,6 +531,49 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
           .generate({ ...reference, host: "elsewhere.example" })
           .pipe(Effect.flip);
         assert.strictEqual(wrong._tag, "PullRequestOperationError");
+      }),
+  );
+
+  it.effect(
+    "stores a tracked Azure repository's guide under its full path for a bare list reference",
+    () =>
+      Effect.gen(function* () {
+        const repositories = yield* makeRepositories;
+        const identity = (name: string): RepositoryIdentity => ({
+          canonicalKey: `dev.azure.com/acme/demo/_git/${name}`,
+          locator: {
+            ...ACME_APP.locator,
+            remoteUrl: `https://dev.azure.com/acme/demo/_git/${name}`,
+          },
+          provider: SourceControlProviderKind.make("azure-devops"),
+          name,
+        });
+        const service = yield* makeService({
+          ...repositories,
+          identity: identity("app"),
+          projects: [
+            {
+              id: projectId,
+              title: "Other",
+              workspaceRoot: repositories.root,
+              repositoryIdentity: identity("other"),
+              trackedFolders: [{ name: "app", path: repositories.workspace }],
+              defaultModelSelection: null,
+              scripts: [],
+              createdAt: "2026-07-01T00:00:00.000Z",
+              updatedAt: "2026-07-01T00:00:00.000Z",
+            },
+          ],
+          stored: yield* Deferred.make<void>(),
+          generate: () => Effect.succeed({ stops: [] }),
+        });
+        const ref = { ...reference, host: "dev.azure.com", repository: "app" };
+        const runs = yield* watchRuns;
+        yield* runs.generate(service, ref);
+        const saved = yield* runs.settled(service, ref);
+        assert.strictEqual(saved.guide?.headSha, repositories.headSha);
+        const full = yield* service.get({ ...ref, repository: "acme/demo/_git/app" });
+        assert.deepStrictEqual(full.guide, saved.guide);
       }),
   );
 

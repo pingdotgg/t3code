@@ -645,7 +645,7 @@ const make = Effect.gen(function* () {
       const local = candidates.find((project) => project.id === callerProject?.id);
       if (local) return local;
       const [first] = candidates;
-      if (candidates.some((candidate) => candidate.workspaceRoot !== first?.workspaceRoot)) {
+      if (PullRequestReviewGuideService.hasMultipleCheckouts(candidates)) {
         // A stored guide can still be read through the caller. Generation checks the checkout again.
         if (callerProject) return callerProject;
         return yield* new PullRequestGuideFailedError({
