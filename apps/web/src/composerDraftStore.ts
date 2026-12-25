@@ -2992,6 +2992,39 @@ function toHydratedThreadDraft(
   };
 }
 
+/** A draft never edited here is only a copy: another tab may have sent it, so its save wins. */
+function takeSavedDraft(
+  draftsByThreadKey: ComposerDraftStoreState["draftsByThreadKey"],
+  threadKey: string,
+  promotedTo: ScopedThreadRef,
+): ComposerDraftStoreState["draftsByThreadKey"] {
+  const live = draftsByThreadKey[threadKey];
+  const loaded = composerDraftsAtLoad[threadKey];
+  if (!live || !loaded || !Equal.equals(composerDraftContent(live), composerDraftContent(loaded))) {
+    return draftsByThreadKey;
+  }
+  let stored;
+  try {
+    stored = readStoredComposerDraftState();
+  } catch {
+    return draftsByThreadKey;
+  }
+  if (!stored) return draftsByThreadKey;
+  const savedDrafts = normalizeCurrentPersistedComposerDraftStoreState(stored).draftsByThreadKey;
+  // The other tab may already have moved what was typed after the send.
+  const saved = savedDrafts[threadKey] ?? savedDrafts[composerTargetKey(promotedTo)];
+  if (saved && Equal.equals(saved, composerDraftLoadedState?.draftsByThreadKey[threadKey])) {
+    return draftsByThreadKey;
+  }
+  revokeDraftThreadPreviewUrls(live);
+  const { [threadKey]: _copy, ...rest } = draftsByThreadKey;
+  const draft = {
+    ...live,
+    ...composerDraftContent(saved ? toHydratedThreadDraft(saved) : createEmptyThreadDraft()),
+  };
+  return shouldRemoveDraft(draft) ? rest : { ...rest, [threadKey]: draft };
+}
+
 function toHydratedDraftThreadState(
   persistedDraftThread: PersistedDraftThreadState,
 ): DraftThreadState {
@@ -3458,20 +3491,33 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           }
           const promotedTo = get().draftThreadsByThreadKey[threadKey]?.promotedTo ?? null;
           const wasFollowUp = followUpDraftKeys.has(threadKey);
+          let tookSavedDraft = false;
           set((state) => {
             const existing = state.draftThreadsByThreadKey[threadKey];
             if (!existing?.promotedTo) {
               return state;
             }
             movePendingKeys(threadKey, composerTargetKey(existing.promotedTo));
+            const draftsByThreadKey = takeSavedDraft(
+              state.draftsByThreadKey,
+              threadKey,
+              existing.promotedTo,
+            );
+            tookSavedDraft = draftsByThreadKey !== state.draftsByThreadKey;
             return {
-              ...removeDraftThreadReferences(state, threadKey, existing.promotedTo),
+              ...removeDraftThreadReferences(
+                { ...state, draftsByThreadKey },
+                threadKey,
+                existing.promotedTo,
+              ),
               promotedDraftRedirects: {
                 ...state.promotedDraftRedirects,
                 [threadKey]: existing.promotedTo,
               },
             };
           });
+          // A later save could delete a failed message the sending tab puts back meanwhile.
+          if (tookSavedDraft) composerDebouncedStorage.flush();
           if (wasFollowUp && promotedTo !== null) markFollowUpDraft(promotedTo);
         },
         clearDraftThread: (threadRef) => {
@@ -4822,12 +4868,15 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               }),
             };
           });
-          const release = () =>
+          const release = () => {
             set((state) => {
               if (state.sendingDraftsByThreadKey[threadKey] !== current) return state;
               const { [threadKey]: _released, ...rest } = state.sendingDraftsByThreadKey;
               return { sendingDraftsByThreadKey: rest };
             });
+            // Other tabs check the save as soon as the server has the message.
+            composerDebouncedStorage.flush();
+          };
           options?.keepSavedUntil?.then(release, release);
         },
         clearComposerPromptAndImages: (threadRef) => {
@@ -4952,6 +5001,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
 );
 
 composerDraftLoadedState = partializeComposerDraftStoreState(composerDraftStore.getState());
+const composerDraftsAtLoad = composerDraftStore.getState().draftsByThreadKey;
 
 export const useComposerDraftStore = composerDraftStore;
 

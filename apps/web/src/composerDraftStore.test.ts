@@ -768,6 +768,27 @@ describe("composerDraftStore context persistence", () => {
       expect(savedDraft()).toMatchObject({ prompt: "uploader draft", attachments: [image] });
     });
 
+    it.each([
+      ["drops this tab's unchanged copy", null, undefined],
+      ["keeps what was typed in this tab", "edited here", "edited here"],
+    ])("%s of a new thread's draft the other tab sent", async (_name, edit, kept) => {
+      const draftId = DraftId.make("two-tab-draft");
+      const projectRef = scopeProjectRef(TEST_ENVIRONMENT_ID, ProjectId.make("two-tab-project"));
+      const { uploader: sender, editor } = await openTabs((store) => {
+        store.setProjectDraftThreadId(projectRef, draftId, { threadId: threadRef.threadId });
+        store.setPrompt(draftId, "sent message");
+      });
+      if (edit) editor.setPrompt(draftId, edit);
+      const sent = Promise.withResolvers<void>();
+      sender.clearComposerContent(draftId, { keepSavedUntil: sent.promise });
+      sent.resolve();
+      await sent.promise;
+      editor.markDraftThreadPromoting(draftId, threadRef);
+      editor.finalizePromotedDraftThread(draftId);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(savedDraft()?.prompt).toBe(kept);
+    });
+
     it("leaves the other tab's draft alone after a send with no follow-up", async () => {
       const editor = await openEditorBeforeUpload(seedSettings);
       editor.setPrompt(threadRef, "sent message");
