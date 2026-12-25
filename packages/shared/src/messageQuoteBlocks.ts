@@ -83,8 +83,9 @@ export function splitMessageQuoteBlocks(
   const blocks: MessageQuoteBlock[] = [];
   let cursor = 0;
   const pushText = (value: string) => {
-    // Drop only the blank lines around a card: the first line's indentation can be markdown.
-    const fragment = value.replace(/^(?:[^\S\n]*\n)+/, "").trimEnd();
+    // Spaces between a card and text on its line separate them; a later line's can be markdown.
+    const inline = cursor > 0 ? value.replace(/^[^\S\n]+(?=\S)/, "") : value;
+    const fragment = inline.replace(/^(?:[^\S\n]*\n)+/, "").trimEnd();
     if (fragment.trim().length > 0) blocks.push({ kind: "text", text: fragment });
   };
   for (const card of cards) {

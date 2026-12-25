@@ -607,8 +607,7 @@ function UserMessageBubbleContent(props: {
       {props.blocks.map((block, index) => {
         const key = `block:${index}`;
         if (block.kind === "text") {
-          // The space the composer puts after a quote would indent the text below its card.
-          const shown = withPlainReferences(block.text).replace(/^ (?=\S)/, "");
+          const shown = withPlainReferences(block.text);
           if (shown.trim().length === 0) return null;
           // Null for text that markdown would draw the same, which keeps its plain text node.
           const markdown = userMessageMarkdown(assistantCitationsToPlainText(block.text), shown);

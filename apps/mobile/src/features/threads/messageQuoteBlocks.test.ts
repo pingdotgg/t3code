@@ -38,9 +38,9 @@ describe("splitMessageQuoteBlocks", () => {
 
     expect(splitMessageQuoteBlocks(text, [reply])).toEqual([
       { kind: "reply", record: reply },
-      { kind: "text", text: " check this" },
+      { kind: "text", text: "check this" },
       { kind: "quote", citation },
-      { kind: "text", text: " and that" },
+      { kind: "text", text: "and that" },
     ]);
   });
 
