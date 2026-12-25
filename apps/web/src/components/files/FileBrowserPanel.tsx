@@ -10,7 +10,7 @@ import type {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ContextMenuSource } from "@t3tools/contracts/ipc";
 import type { ProjectEntry } from "@t3tools/contracts/project";
-import { FileTree, useFileTree, useFileTreeSearch, useFileTreeSelector } from "@pierre/trees/react";
+import { FileTree, useFileTree, useFileTreeSearch } from "@pierre/trees/react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
@@ -18,7 +18,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import { part, plural, T, useGT, useMessages } from "gt-react";
 import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
-import { type Ref, useEffect, useEffectEvent, useRef, useState } from "react";
+import { type Ref, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 
 import { dismissChatOverlaysIn } from "~/components/chat/dismissChatOverlaysIn";
 import { Button } from "~/components/ui/button";
@@ -43,10 +43,10 @@ import { isMarkdownPreviewFile } from "./filePreviewMode";
 import { createFileTreeDragMentionController } from "./fileTreeDragMention";
 import {
   areAllDirectoriesExpanded,
-  coalesceReentrantCalls,
   onlyChildren,
   readExpandedDirectories,
   setAllDirectoriesExpanded,
+  subscribeOncePerTask,
   writeExpandedDirectories,
 } from "./fileTreeExpansion";
 import { buildFileTreePathUpdates, shouldRebuildFileTree } from "./fileTreePathReconciliation";
@@ -427,8 +427,9 @@ export default function FileBrowserPanel({
   const search = useFileTreeSearch(model);
   // Pierre restores the unfiltered tree when a search has no matches.
   const hasNoSearchMatches = search.value.trim().length > 0 && search.matchingPaths.length === 0;
-  const allDirectoriesExpanded = useFileTreeSelector(model, (currentModel) =>
-    areAllDirectoriesExpanded(currentModel, expandableDirectoryPaths),
+  const allDirectoriesExpanded = useSyncExternalStore(
+    (listener) => subscribeOncePerTask(model, listener),
+    () => areAllDirectoriesExpanded(model, expandableDirectoryPaths),
   );
   const collapsesAll = expandAll || allDirectoriesExpanded;
   const toggleAllDirectories = () => {
@@ -498,8 +499,7 @@ export default function FileBrowserPanel({
       openingPathsRef.current.set(treePath(child), remaining - 1);
       childItem.expand();
     };
-    // Restoring calls item.expand(), which notifies subscribers synchronously.
-    const loadExpanded = coalesceReentrantCalls(() => {
+    const loadExpanded = () => {
       if (model.isSearchOpen()) return;
       let changed = false;
       for (const path of directoryPaths) {
@@ -528,9 +528,9 @@ export default function FileBrowserPanel({
           ...pendingExpandedPaths,
         ]);
       }
-    });
+    };
     loadExpanded();
-    return model.subscribe(loadExpanded);
+    return subscribeOncePerTask(model, loadExpanded);
   }, [directoryEntries, directoryPaths, expansionRoot, load, model, pendingExpandedPaths]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes ignored-file status into the imperative Pierre tree model
   useEffect(() => {
