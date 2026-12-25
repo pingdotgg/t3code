@@ -118,18 +118,18 @@ export function markdownStyleJson(
     byTypography = new Map();
     byResolver.set(resolve, byTypography);
   }
-  const fileLinkPattern =
-    variant === "forge"
-      ? undefined
-      : inlineCodeFileLinkRegexFor(windowsDrivePaths, missingFiles).source;
-  const cacheKey = `${variant ?? ""}:${typography?.key ?? "default"}:${fileLinkPattern ?? ""}`;
+  const cacheKey = `${variant ?? ""}:${typography?.key ?? "default"}:${windowsDrivePaths !== false}`;
   let json = byTypography.get(cacheKey);
   if (json === undefined) {
     if (byTypography.size >= 8) byTypography.clear();
-    json = buildStyleJson(theme, resolve, typography, variant, fileLinkPattern);
+    json = buildStyleJson(theme, resolve, typography, variant, windowsDrivePaths);
     byTypography.set(cacheKey, json);
   }
-  return json;
+  if (variant === "forge" || !missingFiles?.size) return json;
+  // Each message can miss different files, so only the pattern differs from the shared style.
+  const pattern = (missing?: ReadonlySet<string>) =>
+    JSON.stringify(inlineCodeFileLinkRegexFor(windowsDrivePaths, missing).source);
+  return json.replace(pattern(), () => pattern(missingFiles));
 }
 
 function buildStyleJson(
@@ -137,7 +137,7 @@ function buildStyleJson(
   resolve: MessageResolver,
   typography?: AppearanceTypography,
   variant?: MarkdownStyleVariant,
-  fileLinkPattern?: string,
+  windowsDrivePaths?: boolean,
 ): string {
   const sizes = resolveMarkdownFontSizes(
     typography?.appearance.baseFontSize ?? DEFAULT_BASE_FONT_SIZE,
@@ -305,7 +305,8 @@ function buildStyleJson(
   const flat: Record<string, unknown> = {
     codeBlockSyntaxColors: theme.syntax,
     linkVariants: hostLinkVariants(linkColor),
-    inlineCodeLinkPattern: fileLinkPattern,
+    inlineCodeLinkPattern:
+      variant === "forge" ? undefined : inlineCodeFileLinkRegexFor(windowsDrivePaths).source,
     labels: {
       openLink: resolve(msg("Open link")),
       copyLink: resolve(msg("Copy link")),

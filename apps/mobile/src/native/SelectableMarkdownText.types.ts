@@ -1,4 +1,11 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+
+/** A thread whose links open its diffs: files its turns changed keep their link. */
+export interface MarkdownFileThread {
+  readonly ref: ScopedThreadRef;
+  readonly workspaceRoot: string | null | undefined;
+}
 
 export interface NativeMarkdownTextStyle {
   readonly selectionColor?: string;
@@ -99,6 +106,7 @@ export interface SelectableMarkdownTextProps {
   readonly windowsDrivePaths?: boolean;
   /** The host whose files inline code names; paths it does not have stay code. */
   readonly fileEnvironmentId?: EnvironmentId;
+  readonly fileThread?: MarkdownFileThread;
   readonly resolveImageSource?: MarkdownImageSourceResolver;
   readonly onImagePress?: (href: string) => void;
   /**

@@ -264,10 +264,11 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     }),
     [gt],
   );
-  const { windowsDrivePaths, fileEnvironmentId, localFileLinks = true } = props;
+  const { windowsDrivePaths, fileEnvironmentId, fileThread, localFileLinks = true } = props;
   const missingFiles = useMissingInlineCodeFiles(
     localFileLinks ? (fileEnvironmentId ?? null) : null,
     props.markdown,
+    fileThread,
   );
   const { markdown, fileHrefs } = useMemo(
     () =>

@@ -29,6 +29,7 @@ import {
   inlineCodeHostPath,
   mayHaveHostPathInlineCode,
 } from "@t3tools/shared/markdownLinks";
+import { hostFilePaths, normalizeFileMetadataPath } from "@t3tools/shared/path";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -353,6 +354,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
     text: string,
     cwd: string | undefined,
     known: Map<string, boolean>,
+    changedFiles: Effect.Effect<ReadonlySet<string>, ProjectionStoreReadError>,
   ) {
     if (statHostPath === null || !mayHaveHostPathInlineCode(text)) return [];
     const host = { cwd, homeDirectory, windowsDrivePaths: yield* windowsDrivePaths };
@@ -368,7 +370,35 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       }),
       { concurrency: 8 },
     );
-    return missing.flat();
+    const names = missing.flat();
+    if (names.length === 0) return names;
+    // As in chat, a file this thread deleted or moved keeps its link, whose menu opens the diff.
+    const changed = yield* changedFiles;
+    return names.filter((span) => {
+      const hostPath = inlineCodeHostPath(span, host);
+      return hostPath === null || !changed.has(normalizeFileMetadataPath(hostPath));
+    });
+  });
+  const loadChangedFiles = Effect.fn("ThreadFind.loadChangedFiles")(function* (
+    threadId: ThreadId,
+    cwd: string,
+  ) {
+    const rows = yield* sql<{ repositoryCwd: string | null; path: string }>`
+      SELECT DISTINCT
+        CASE WHEN json_extract(scope.payload_json, '$.repositoryPath') IS NOT NULL
+          THEN json_extract(scope.payload_json, '$.cwd') END AS repositoryCwd,
+        json_extract(file.value, '$.path') AS path
+      FROM orchestration_v2_projection_checkpoints AS checkpoint
+      LEFT JOIN orchestration_v2_projection_checkpoint_scopes AS scope
+        ON scope.scope_id = checkpoint.scope_id
+      JOIN json_each(checkpoint.payload_json, '$.files') AS file
+      WHERE checkpoint.thread_id = ${threadId}
+        AND checkpoint.run_id IS NOT NULL
+        AND checkpoint.status <> 'stale'
+    `.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })));
+    return hostFilePaths(
+      rows.map(({ repositoryCwd, path }) => ({ cwd: repositoryCwd ?? cwd, files: [{ path }] })),
+    );
   });
   const encodeCacheKey = Schema.encodeEffect(
     Schema.fromJsonString(
@@ -716,6 +746,12 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           return segments;
         });
         const knownFiles = new Map<string, boolean>();
+        // Read once per scan, and only when a message names a file the host does not have.
+        const changedFiles = yield* Effect.cached(
+          cwd === undefined
+            ? Effect.succeed<ReadonlySet<string>>(new Set())
+            : loadChangedFiles(input.threadId, cwd),
+        );
         let scannedLength = 0;
         const count = Effect.fnUntraced(function* (row: FindPayload | RenderedDocument) {
           const cached = documents.get(row.position);
@@ -729,7 +765,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           } else {
             const decoded = yield* decode(row);
             const missingFiles = input.canReadFiles
-              ? yield* missingInlineCodeFiles(itemText(decoded.item), cwd, knownFiles)
+              ? yield* missingInlineCodeFiles(itemText(decoded.item), cwd, knownFiles, changedFiles)
               : [];
             const key = textKey(decoded.item, cwd, input.skills ?? [], input.theme, missingFiles);
             const segments =

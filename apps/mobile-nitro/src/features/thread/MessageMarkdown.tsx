@@ -989,7 +989,13 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     [mentionTarget, openLink, navigation, threadRef],
   );
   const text = useMemo(() => renderCodexInlineDirectivesAsMarkdown(props.text), [props.text]);
-  const missingFiles = useMissingInlineCodeFiles(threadRef.environmentId, text);
+  // A message's diff is its own thread's: inherited history (a side chat's parent) has its source.
+  const diffThreadId = props.reply?.sourceThreadId ?? threadRef.threadId;
+  const diffRef = useMemo(
+    () => ({ environmentId: threadRef.environmentId, threadId: diffThreadId }),
+    [threadRef.environmentId, diffThreadId],
+  );
+  const missingFiles = useMissingInlineCodeFiles(diffRef, text, workspaceRoot);
 
   const mediaContext = useMemo<MessageImageContext>(
     () => ({
@@ -1067,12 +1073,6 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
   // Inline code spans that name files are links too.
   const hasLinkMenus =
     !props.streaming && (text.includes("](") || text.includes("://") || text.includes("`"));
-  // A message's diff is its own thread's: inherited history (a side chat's parent) has its source.
-  const diffThreadId = props.reply?.sourceThreadId ?? threadRef.threadId;
-  const diffRef = useMemo(
-    () => ({ environmentId: threadRef.environmentId, threadId: diffThreadId }),
-    [threadRef.environmentId, diffThreadId],
-  );
   // A turn's checkpoint lands after its reply, so a file link's Open diff follows it.
   const checkpoints = useOptionalAtomValue(
     hasLinkMenus ? environmentThreadDetails.checkpointSummariesAtom(diffRef) : null,

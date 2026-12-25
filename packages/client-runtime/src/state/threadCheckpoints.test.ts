@@ -17,6 +17,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   deriveThreadCheckpointSummaries,
   findLatestTurnChangingFile,
+  withoutChangedFiles,
 } from "./threadCheckpoints.ts";
 
 function checkpoint(
@@ -214,5 +215,21 @@ describe("findLatestTurnChangingFile", () => {
         path: "demo/math.ts",
       });
     }
+  });
+});
+
+describe("withoutChangedFiles", () => {
+  it("keeps the link of a missing file a turn changed, in the thread folder or a repository", () => {
+    const file = (path: string) => ({ path, kind: "deleted", additions: 0, deletions: 1 });
+    const missing = new Set(["/work/src/old.ts:3", "~/repo/gone.md", "/work/planned.md"]);
+    const host = { cwd: "/work", homeDirectory: "/home/me", windowsDrivePaths: false };
+    const summaries = [
+      {
+        files: [file("src/old.ts")],
+        repositories: [{ cwd: "/home/me/repo", files: [file("gone.md")] }],
+      },
+    ];
+    expect([...withoutChangedFiles(missing, summaries, host)]).toEqual(["/work/planned.md"]);
+    expect(withoutChangedFiles(missing, [], host)).toBe(missing);
   });
 });

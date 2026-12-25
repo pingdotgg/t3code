@@ -267,6 +267,20 @@ export function resolvePastedPath(previous: string, next: string): string {
   );
 }
 
+/** The host paths of files listed relative to folders, as `normalizeFileMetadataPath` writes them. */
+export function hostFilePaths(
+  folders: Iterable<{
+    readonly cwd: string;
+    readonly files: ReadonlyArray<{ readonly path: string }>;
+  }>,
+): ReadonlySet<string> {
+  const paths = new Set<string>();
+  for (const { cwd, files } of folders)
+    for (const { path } of files)
+      paths.add(normalizeFileMetadataPath(resolveWorkspaceFilePath(path, cwd)));
+  return paths;
+}
+
 export function resolveWorkspaceFilePath(path: string, workspaceRoot: string): string {
   if (isAbsolutePath(path) || path.startsWith("~/") || path.startsWith("~\\")) return path;
   const isWindows = isWindowsAbsolutePath(workspaceRoot);
