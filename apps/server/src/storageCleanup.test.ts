@@ -44,6 +44,7 @@ import * as ServerConfig from "./config.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
+import * as VcsProcess from "./vcs/VcsProcess.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { approveLayoutCommands, layerTaskFoldersWithGit } from "./workspace/TaskFolders.testkit.ts";
 import * as GitManager from "./git/GitManager.ts";
@@ -927,6 +928,52 @@ describe("checkpoint ref cleanup", () => {
     ),
   );
 
+  it.live("removes a deleted thread's checkpoint refs inside submodules", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, sql, fs, repo, command, addThread } = yield* checkpointCleanupFixture();
+        const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+          Effect.provide(Layer.merge(VcsProcess.layer, NodeCrypto.layer)),
+        );
+        const source = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-submodule-" });
+        yield* command(source, ["clone", "--no-hardlinks", repo, "."]);
+        yield* command(repo, [
+          "-c",
+          "protocol.file.allow=always",
+          "submodule",
+          "add",
+          source,
+          "nested",
+        ]);
+        yield* command(repo, ["commit", "-m", "add submodule"]);
+        const scopeId = CheckpointScopeId.make("scope:deleted");
+        yield* addThread("deleted", { deleted: true, legacyOnly: true });
+        yield* sql`INSERT INTO orchestration_v2_projection_checkpoint_scopes ${sql.insert({
+          scope_id: scopeId,
+          thread_id: "deleted",
+          node_id: "node:deleted",
+          kind: "root_run",
+          ordinal_within_parent: 0,
+          advances_app_run_count: 1,
+          created_at: DateTime.formatIso(at(0)),
+          payload_json: JSON.stringify({ cwd: repo }),
+        })}`;
+        const checkpointRef = yield* checkpointRefForScopeOrdinal({
+          scopeId,
+          ordinalWithinScope: 1,
+        });
+        yield* driver.checkpoints!.captureCheckpoint({ cwd: repo, checkpointRef });
+        const refs = (cwd: string) =>
+          command(cwd, ["for-each-ref", "--format=%(refname)", "refs/t3/"]).pipe(
+            Effect.map((result) => result.stdout.trim()),
+          );
+        expect(yield* refs(`${repo}/nested`)).toBe(checkpointRef);
+        yield* service.runNow;
+        expect(yield* refs(repo)).toBe("");
+        expect(yield* refs(`${repo}/nested`)).toBe("");
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
   it.live("keeps a deinitialized submodule's scope until its refs can be listed", () =>
     runCleanupTest(
       Effect.gen(function* () {
