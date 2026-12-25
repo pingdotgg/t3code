@@ -33,6 +33,11 @@ import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 import { mSource, msg, part, plural } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import { collectComposerPromptInlineTokens } from "@t3tools/client-runtime/composer-editor/mentions";
+import {
+  composerSearchQuery,
+  isComposerMenuShown,
+  settleComposerSearch,
+} from "@t3tools/client-runtime/composer-editor/trigger-continuation";
 import { codeLanguageEntry } from "@t3tools/client-runtime/composer-editor/code-languages";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -102,6 +107,7 @@ import {
   isForkComposerCommand,
   isTriggerAtPromptStart,
   parseSideChatCommand,
+  type ComposerTrigger,
   serializeComposerFileLink,
 } from "@t3tools/shared/composerTrigger";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
@@ -310,6 +316,7 @@ import {
   sendIntentForKey,
   snapShotSourceOf,
   triggerKey,
+  continuedTriggerAfterEdit,
   triggerStateAfterCaretMove,
   triggerStateAfterEdit,
   withCitationComment,
@@ -2376,26 +2383,29 @@ function menuStateOf(
   const trigger =
     source === null
       ? null
-      : activeTrigger(source.text, source.cursor, model.dismissedTrigger, model.caretClosedTrigger);
-  const items =
+      : activeTrigger(
+          source.text,
+          source.cursor,
+          model.dismissedTrigger,
+          model.caretClosedTrigger,
+          model.continuedTrigger,
+        );
+  const searched = trigger === null ? "" : composerSearchQuery(trigger);
+  const results =
     trigger === null
       ? []
       : buildMenuItems(
           trigger,
           {
             fileResults:
-              trigger.kind === "path" && model.fileQuery === trigger.query ? model.fileResults : [],
+              trigger.kind === "path" && model.fileQuery === searched ? model.fileResults : [],
             threadResults:
-              trigger.kind === "path" && model.threadQuery === trigger.query
-                ? model.threadResults
-                : [],
+              trigger.kind === "path" && model.threadQuery === searched ? model.threadResults : [],
             projectResults:
-              trigger.kind === "path" && model.threadQuery === trigger.query
-                ? model.projectResults
-                : [],
+              trigger.kind === "path" && model.threadQuery === searched ? model.projectResults : [],
             environmentResults:
               trigger.kind === "path"
-                ? environmentMatches(model, props, environments, trigger.query, resolve)
+                ? environmentMatches(model, props, environments, searched, resolve)
                 : [],
             pullRequestResults:
               trigger.kind === "pull-request"
@@ -2430,6 +2440,16 @@ function menuStateOf(
           },
           resolve,
         );
+  const searching =
+    trigger?.kind === "path" &&
+    ((props.cwd.length > 0 && model.fileQuery !== searched) || model.threadQuery !== searched);
+  // apps/web: past a space, only names that contain the typed text are offered, and results
+  // decide whether it is still a name.
+  const { items, trigger: settledTrigger } = settleComposerSearch({
+    trigger,
+    results: [...results],
+    isPending: searching,
+  });
   const index =
     items.length === 0 ? 0 : ((model.menuIndex % items.length) + items.length) % items.length;
   const pullRequestProblem: PullRequestListProblem =
@@ -2439,13 +2459,21 @@ function menuStateOf(
         ? "failed"
         : null;
   const pending =
-    (trigger?.kind === "path" && model.fileQuery !== trigger.query) ||
+    (trigger?.kind === "path" && model.fileQuery !== searched) ||
     ((trigger?.kind === "skill" || trigger?.kind === "slash-command") &&
       scanningWorkspace(model, props)) ||
     (trigger?.kind === "pull-request" &&
       pullRequestProblem === null &&
       (AsyncResult.isInitial(pullRequests) || AsyncResult.isWaiting(pullRequests)));
-  return { trigger, items, highlighted: items[index] ?? null, index, pending, pullRequestProblem };
+  return {
+    trigger,
+    settledTrigger,
+    items,
+    highlighted: items[index] ?? null,
+    index,
+    pending,
+    pullRequestProblem,
+  };
 }
 
 /** The permission mode the composer shows: a pick not yet saved, else the thread's. */
@@ -5041,8 +5069,13 @@ const ComposerDef = Html.component({
       query: LiveMentionableEnvironments,
       args: ({ model, props }) =>
         props.onScreen !== false &&
-        (activeTrigger(model.draft, model.cursor, model.dismissedTrigger, model.caretClosedTrigger)
-          ?.kind === "path" ||
+        (activeTrigger(
+          model.draft,
+          model.cursor,
+          model.dismissedTrigger,
+          model.caretClosedTrigger,
+          model.continuedTrigger,
+        )?.kind === "path" ||
           model.annotations.some((record) => record.kind === "environment"))
           ? { environmentId: props.environmentId }
           : undefined,
@@ -5073,6 +5106,7 @@ const ComposerDef = Html.component({
           model.cursor,
           model.dismissedTrigger,
           model.caretClosedTrigger,
+          model.continuedTrigger,
         );
         return trigger?.kind === "pull-request" && props.projectId
           ? mentionQueryArgs(
@@ -5122,23 +5156,27 @@ const editPrompt = ($: ComposerStep, text: string, cursor: number) =>
     menuHovered: false,
     dismissedTrigger: null,
     caretClosedTrigger: null,
+    continuedTrigger: null,
     historyIndex: null,
   });
 
 /** A caret move without an edit, which can close a suggestion menu but never opens one. */
 const moveCaret = ($: ComposerStep, cursor: number) => {
   if (cursor === $.model.cursor) return $.evolve({});
-  const { commands, fields } = triggerSearches($, $.model.draft, cursor);
-  return $.evolve({
-    cursor,
-    ...fields,
-    ...triggerStateAfterCaretMove($.model.draft, $.model.cursor, cursor, $.model),
-  }).run(...commands);
+  const state = triggerStateAfterCaretMove($.model.draft, $.model.cursor, cursor, $.model);
+  const { commands, fields } = triggerSearches($, $.model.draft, cursor, state.continuedTrigger);
+  return $.evolve({ cursor, ...fields, ...state }).run(...commands);
 };
 
 /** The searches a trigger at the caret needs that have not run for its query yet. */
-const triggerSearches = ($: ComposerStep, text: string, cursor: number | null) => {
-  const trigger = activeTrigger(text, cursor, null);
+const triggerSearches = (
+  $: ComposerStep,
+  text: string,
+  cursor: number | null,
+  continued: ComposerTrigger | null = null,
+) => {
+  const found = activeTrigger(text, cursor, null, null, continued);
+  const trigger = found === null ? null : { ...found, query: composerSearchQuery(found) };
   const commands: Array<DraftCommand> = [];
   const fields: {
     fileQuery?: string;
@@ -5190,9 +5228,11 @@ const writeDraft = (
   },
 ) => {
   const key = persistKeyOf($);
-  const { commands, fields } = triggerSearches($, text, cursor);
-  const review = key === null ? null : syncReviewComments($, key, text, options?.reviewComments);
   const typed = options?.typed === true;
+  const continuedTrigger =
+    typed && cursor !== null ? continuedTriggerAfterEdit($.model, text, cursor) : null;
+  const { commands, fields } = triggerSearches($, text, cursor, continuedTrigger);
+  const review = key === null ? null : syncReviewComments($, key, text, options?.reviewComments);
   // Only an edit in the prompt deletes a chip; a rewrite (a machine move) renames chips itself.
   const chipFiles = typed ? syncChipFiles($.model, text) : {};
   if (key !== null && !typed && options?.persist !== false) {
@@ -5222,6 +5262,7 @@ const writeDraft = (
     menuHovered: false,
     dismissedTrigger: null,
     caretClosedTrigger: null,
+    continuedTrigger,
     historyIndex: null,
     historyLoading: null,
     ...fields,
@@ -7321,6 +7362,7 @@ const writeMenuSource = ($: ComposerStep, answer: MenuQuestion, text: string, cu
         menuHovered: false,
         dismissedTrigger: null,
         caretClosedTrigger: null,
+        continuedTrigger: null,
       }).run(focusPrompt());
 
 const questionKeyOf = (answer: MenuQuestion) =>
@@ -7359,6 +7401,27 @@ const landSkillText = ($: ComposerStep, instructions: string | null) => {
   return writeMenuSource($, source.question, next.text, next.cursor).evolve({
     skillTextRead: null,
   });
+};
+
+/**
+ * apps/web's settleTrigger: once an `@` search past a space has results, they tell a name typed
+ * on (searched in full) from prose after an unpicked mention (the search ends).
+ */
+const settleSearch = (
+  $: ComposerStep,
+  queries: MenuQueries,
+  results: Partial<Pick<ComposerModel, "fileResults" | "threadResults" | "projectResults">>,
+) => {
+  const { trigger, settledTrigger } = menuStateOf({ ...viewOf($), ...results }, $.props, queries);
+  if (trigger === null || settledTrigger === trigger || $.model.continuedTrigger === null) {
+    return $.evolve(results);
+  }
+  const source = menuSource($.model, $.props);
+  const { commands, fields } =
+    settledTrigger === null || source === null
+      ? { commands: [], fields: {} }
+      : triggerSearches($, source.text, source.cursor, settledTrigger);
+  return $.evolve({ ...results, continuedTrigger: settledTrigger, ...fields }).run(...commands);
 };
 
 const applyMenuItem = ($: ComposerStep, item: ComposerMenuItem, queries: MenuQueries) => {
@@ -9327,6 +9390,7 @@ export const ComposerNoDeps = ComposerDef.make({
       folderPickable: false,
       dismissedTrigger: null,
       caretClosedTrigger: null,
+      continuedTrigger: null,
       menuIndex: 0,
       menuHovered: false,
       fileQuery: null,
@@ -9703,6 +9767,7 @@ export const ComposerNoDeps = ComposerDef.make({
             ? withdrawRestoredAnswer($, question, value, cursor).evolve({
                 selection,
                 menuIndex: 0,
+                continuedTrigger: null,
                 ...triggerStateAfterEdit(value, cursor, $.model.dismissedTrigger),
               })
             : $.evolve({ questionDraft: { ...question.draft, cursor }, selection })
@@ -9715,7 +9780,12 @@ export const ComposerNoDeps = ComposerDef.make({
       return writeDraft($, value, cursor, { typed: true }).evolve({
         selection,
         panel: "none",
-        ...triggerStateAfterEdit(value, cursor, $.model.dismissedTrigger),
+        ...triggerStateAfterEdit(
+          value,
+          cursor,
+          $.model.dismissedTrigger,
+          continuedTriggerAfterEdit($.model, value, cursor),
+        ),
       });
     },
     TypedAwayFromPrompt: ($, { key }) => {
@@ -9730,7 +9800,12 @@ export const ComposerNoDeps = ComposerDef.make({
       const value = $.model.draft + key;
       return writeDraft($, value, value.length, { placeCaret: true, typed: true }).evolve({
         panel: "none",
-        ...triggerStateAfterEdit(value, value.length, $.model.dismissedTrigger),
+        ...triggerStateAfterEdit(
+          value,
+          value.length,
+          $.model.dismissedTrigger,
+          continuedTriggerAfterEdit($.model, value, value.length),
+        ),
       });
     },
     PausedTyping: saveDraftNow,
@@ -10813,10 +10888,10 @@ export const ComposerNoDeps = ComposerDef.make({
     EnteredDropZone: ($) => $.evolve({ dragActive: true }),
     LeftDropZone: ($) => $.evolve({ dragActive: false }),
     SucceededSearchFiles: ($, { query, entries }) =>
-      query === $.model.fileQuery ? $.evolve({ fileResults: entries }) : $.model,
+      query === $.model.fileQuery ? settleSearch($, $.queries, { fileResults: entries }) : $.model,
     SucceededSearchThreads: ($, { query, threads, projects }) =>
       query === $.model.threadQuery
-        ? $.evolve({ threadResults: threads, projectResults: projects })
+        ? settleSearch($, $.queries, { threadResults: threads, projectResults: projects })
         : $.model,
     ToggledModelPicker: ($) => toggleModelPicker($),
     UpdatedModelQuery: ($, { query }) => $.evolve({ modelQuery: query, modelIndex: 0 }),
@@ -12519,7 +12594,7 @@ export const ComposerNoDeps = ComposerDef.make({
     const levelFloats =
       model.voiceTarget === "prompt" &&
       (model.voice === "recording" || model.voice === "transcribing");
-    const menuOpen = menu.trigger !== null && model.panel === "none";
+    const menuOpen = isComposerMenuShown(menu.trigger, menu.items.length) && model.panel === "none";
     const catalogProvider = providerForCwd(
       findCatalogProvider(model.catalog, props.provider),
       props.cwd,

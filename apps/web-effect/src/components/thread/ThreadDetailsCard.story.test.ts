@@ -11,7 +11,8 @@ import * as Story from "effect/ui/testing/Story";
 import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { makePlayApp, PlayServers } from "../../../testkit/PlayApp.ts";
 import { Toast } from "../../ui/index.ts";
-import { gitFailureMessage, RunGitAction } from "./gitRun.ts";
+import { FailedCommits, failedCommitKey, reopenedCommit } from "./failedCommits.ts";
+import { ExpireGitSuccess, gitFailureMessage, RunGitAction } from "./gitRun.ts";
 import {
   FollowBranch,
   LoadBranchChanges,
@@ -163,7 +164,14 @@ describe("ThreadDetailsCard", () => {
           message: "Fix the thing",
           featureBranch: false,
           filePaths: null,
+          excluded: [],
         }),
+      ).resolve(
+        FailedCommits.set(failedCommitKey(LOCAL_ENVIRONMENT_ID, "/repo"), {
+          message: "Fix the thing",
+          excluded: [],
+        }),
+        Component.noop,
       );
       assert.isFalse(cancellable());
       s.send(ThreadDetailsCardMessage.PressedCancelGitAction());
@@ -172,44 +180,85 @@ describe("ThreadDetailsCard", () => {
     }),
   );
 
-  it.effect("runs a dialog commit in the row and offers the message again when it fails", () =>
-    Effect.gen(function* () {
-      const s = yield* story(status(3));
-      s.send(
-        ThreadDetailsCardMessage.RequestedCommit({
-          message: "Fix the thing",
+  it.effect(
+    "a dialog commit keeps its message and left-out files until it lands or the dialog is cancelled, as apps/web (#64736)",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* story(status(3));
+        const key = failedCommitKey(LOCAL_ENVIRONMENT_ID, "/repo");
+        const kept = { message: "Fix the thing", excluded: ["later.txt"] };
+        const commit = ThreadDetailsCardMessage.RequestedCommit({
+          message: kept.message,
           featureBranch: false,
-          filePaths: null,
-        }),
-      ).expectExact(RunGitAction);
-      assert.isFalse(s.model.commitOpen);
-      assert.isNotNull(s.model.gitProgress);
+          filePaths: ["now.txt"],
+          excluded: kept.excluded,
+        });
+        // Kept from the submit: the run ends with this card, as when a thread in another folder
+        // opens, and the card that mounts next offers it again.
+        s.send(commit).expectExact(RunGitAction, FailedCommits.set(key, kept));
+        assert.isFalse(s.model.commitOpen);
+        assert.isNotNull(s.model.gitProgress);
+        s.resolve(FailedCommits.set(key, kept), Component.noop).shared(FailedCommits, kept);
 
-      s.next(
-        RunGitAction,
-        ThreadDetailsCardMessage.FailedGitAction({ pull: false, message: "hook failed" }),
-      )
-        // As apps/web's `data.threadRef`: the toast shows only while its thread is open.
-        .sent(
-          Toast.ScopedOwner,
-          Toast.addScoped(
-            scopedThreadKey({
-              environmentId: LOCAL_ENVIRONMENT_ID,
-              threadId: ThreadId.make("thread-1"),
-            }),
-            {
-              id: "git-action-failed:/repo",
-              variant: "error",
-              title: "Action failed",
-              description: "hook failed",
-              timeout: 0,
-            },
-          ),
+        s.next(
+          RunGitAction,
+          ThreadDetailsCardMessage.FailedGitAction({ pull: false, message: "hook failed" }),
         )
-        .end(RunGitAction);
-      assert.isNull(s.model.gitProgress);
-      assert.strictEqual(s.model.commitDraft, "Fix the thing");
-    }),
+          // As apps/web's `data.threadRef`: the toast shows only while its thread is open.
+          .sent(
+            Toast.ScopedOwner,
+            Toast.addScoped(
+              scopedThreadKey({
+                environmentId: LOCAL_ENVIRONMENT_ID,
+                threadId: ThreadId.make("thread-1"),
+              }),
+              {
+                id: "git-action-failed:/repo",
+                variant: "error",
+                title: "Action failed",
+                description: "hook failed",
+                timeout: 0,
+              },
+            ),
+          )
+          .end(RunGitAction);
+        assert.isNull(s.model.gitProgress);
+        assert.deepStrictEqual(reopenedCommit(s.model.commitInFlight, kept), {
+          initialMessage: "Fix the thing",
+          initialExcluded: ["later.txt"],
+        });
+
+        // Cancel forgets it.
+        s.send(ThreadDetailsCardMessage.PickedGitAction({ action: "commit" }))
+          .keepPending("commitFiles")
+          .send(ThreadDetailsCardMessage.ClosedCommitDialog())
+          .expectExact(FailedCommits.set(key, null))
+          .resolve(FailedCommits.set(key, null), Component.noop)
+          .shared(FailedCommits, null);
+
+        // A retry that lands forgets it too.
+        s.send(commit)
+          .expectExact(RunGitAction, FailedCommits.set(key, kept))
+          .resolve(FailedCommits.set(key, kept), Component.noop)
+          .shared(FailedCommits, kept);
+        s.next(
+          RunGitAction,
+          ThreadDetailsCardMessage.SucceededGitAction({
+            success: {
+              _tag: "Action",
+              title: "Committed",
+              description: null,
+              createdChangeRequest: false,
+              createdBranch: null,
+            },
+          }),
+        )
+          .end(RunGitAction)
+          .expectExact(ExpireGitSuccess, RefreshVcsStatus, FailedCommits.set(key, null));
+        s.resolve(FailedCommits.set(key, null), Component.noop)
+          .resolve(RefreshVcsStatus, Component.noop)
+          .resolve(ExpireGitSuccess, ThreadDetailsCardMessage.ExpiredGitSuccess({ id: 1 }));
+      }),
   );
 });
 

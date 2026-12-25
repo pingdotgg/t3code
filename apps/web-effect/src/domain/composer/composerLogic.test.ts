@@ -34,6 +34,7 @@ it("never opens a menu on a caret move alone, but the next edit there does", () 
   const state = triggerStateAfterCaretMove(text, text.length, 8, {
     dismissedTrigger: null,
     caretClosedTrigger: null,
+    continuedTrigger: null,
   });
   assert.isNull(activeTrigger(text, 8, state.dismissedTrigger, state.caretClosedTrigger));
   const edited = "see @srcs then";

@@ -164,6 +164,12 @@ import {
   TONE_MUTED,
 } from "./detailsStyles.ts";
 import { accessOf, canCreateFeatureBranch, GetGitAccess, type GitAccess } from "./gitAccess.ts";
+import {
+  FailedCommits,
+  failedCommitKey,
+  forgetLandedCommit,
+  reopenedCommit,
+} from "./failedCommits.ts";
 import { gitActionsControl, pendingDefaultBranchDialog } from "./gitActionViews.ts";
 import {
   changedFileTarget,
@@ -287,6 +293,7 @@ export const ThreadDetailsCardMessage = UiSchema.TaggedEnum({
     message: Schema.String,
     featureBranch: Schema.Boolean,
     filePaths: Schema.NullOr(Schema.Array(Schema.String)),
+    excluded: Schema.Array(Schema.String),
   },
   RequestedOpenChangedFile: { path: Schema.String },
   PressedPublishRepository: {},
@@ -837,6 +844,10 @@ export const ThreadDetailsCard = Html.component({
       owner: ThreadDetailsIssuesExpanded,
       select: (_model, props) => threadDetailsExpandedKey(threadRefOfProps(props), "issues"),
     },
+    failedCommit: {
+      owner: FailedCommits,
+      select: (_model, props) => failedCommitKey(props.environmentId, props.cwd),
+    },
   },
   queries: {
     vcs: {
@@ -1140,13 +1151,19 @@ export const ThreadDetailsCard = Html.component({
         action === "commit"
           ? $.evolve({ menu: null, commitOpen: true })
           : requestGit($, { menu: null }, quickRun(action), false),
-      ClosedCommitDialog: ($) => $.evolve({ commitOpen: false, commitDraft: "" }),
+      // apps/web's closeCommitDialog: a cancelled dialog forgets the failed commit.
+      ClosedCommitDialog: ($) => {
+        const step = $.evolve({ commitOpen: false });
+        return $.reads.failedCommit === null
+          ? step
+          : step.run(FailedCommits.set(failedCommitKey($.props.environmentId, $.props.cwd), null));
+      },
       PressedRetryCommitFiles: ($) =>
         $.evolve({ commitFilesAttempt: $.model.commitFilesAttempt + 1 }),
-      RequestedCommit: ($, { message, featureBranch, filePaths }) =>
-        requestGit(
+      RequestedCommit: ($, { message, featureBranch, filePaths, excluded }) => {
+        const step = requestGit(
           $,
-          { commitOpen: false, commitDraft: "", commitInFlight: message },
+          { commitOpen: false, commitInFlight: message },
           {
             action: "commit",
             commitMessage: message,
@@ -1155,7 +1172,12 @@ export const ThreadDetailsCard = Html.component({
             filePaths,
           },
           featureBranch,
-        ),
+        );
+        const kept = message.length > 0 || excluded.length > 0 ? { message, excluded } : null;
+        return kept === null && $.reads.failedCommit === null
+          ? step
+          : step.run(FailedCommits.set(failedCommitKey($.props.environmentId, $.props.cwd), kept));
+      },
       RequestedOpenChangedFile: ($, { path }) => {
         const target = changedFileTarget({
           root: valueOf($.queries.vcs)?.workingTree.rootPath ?? null,
@@ -1216,14 +1238,18 @@ export const ThreadDetailsCard = Html.component({
           ExpireGitSuccess.make({ id }),
           RefreshVcsStatus.make({ cwd: $.props.cwd }),
           ...follow,
+          ...forgetLandedCommit(
+            $.model.commitInFlight,
+            $.reads.failedCommit,
+            failedCommitKey($.props.environmentId, $.props.cwd),
+          ),
         );
       },
-      // As apps/web: a failed commit's typed message waits in the dialog unless a new one started.
+      // As apps/web: a failed commit's message and left-out files wait in the dialog.
       FailedGitAction: ($, { pull, message }) => {
         const step = $.evolve({
           gitProgress: null,
           commitInFlight: null,
-          commitDraft: $.model.commitDraft || ($.model.commitInFlight ?? ""),
         });
         const toast = gitFailureToast(messagesFor($.reads.i18n.locale), $.props.cwd, pull, message);
         const scope = threadToastScope($.props.environmentId, $.props.threadId);
@@ -1734,7 +1760,7 @@ export const ThreadDetailsCard = Html.component({
                 isDefaultBranch: model.commitStatus.status?.isDefaultRef ?? false,
                 files: model.commitStatus.files,
                 filesError: model.commitStatus.error,
-                initialMessage: model.commitDraft,
+                ...reopenedCommit(model.commitInFlight, h.reads.failedCommit),
                 canCommit: accessOf(h.queries.access).sourceControlWrite,
                 canCreateBranch: canCreateFeatureBranch(accessOf(h.queries.access), props.threadId),
                 canOpenFiles:
@@ -1747,6 +1773,7 @@ export const ThreadDetailsCard = Html.component({
                       message: event.message,
                       featureBranch: event.featureBranch,
                       filePaths: event.filePaths,
+                      excluded: event.excluded,
                     })
                   : event._tag === "RequestedOpenFile"
                     ? ThreadDetailsCardMessage.RequestedOpenChangedFile({ path: event.path })

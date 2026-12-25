@@ -18,6 +18,7 @@ const props = {
   files: null,
   filesError: null,
   initialMessage: "",
+  initialExcluded: [],
   canCommit: true,
   canCreateBranch: true,
   canOpenFiles: true,
@@ -65,6 +66,37 @@ it.effect("in Edit mode, pressing a file's name toggles it, as apps/web", () =>
       .expect(Locator.text("Excluded"))
       .toBeAbsent();
   }),
+);
+
+it.effect(
+  "a failed commit's dialog opens with its message and left-out files, and reports them again, as apps/web (#64736)",
+  () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(CommitDialog, {
+        ...props,
+        canOpenFiles: false,
+        files: [
+          { path: "now.txt", insertions: 1, deletions: 0 },
+          { path: "later.txt", insertions: 1, deletions: 0 },
+        ],
+        initialMessage: "Explain the change",
+        initialExcluded: ["later.txt"],
+      });
+      s.shared(I18n, { locale: "en" })
+        .expect(HtmlLocator.label("Commit message"))
+        .toHaveValue("Explain the change")
+        .expect(Locator.text("Excluded"))
+        .toExist()
+        .click(HtmlLocator.role("button", { name: "Commit" }))
+        .emitted(
+          CommitDialogEvents.RequestedCommit({
+            message: "Explain the change",
+            featureBranch: false,
+            filePaths: ["now.txt"],
+            excluded: ["later.txt"],
+          }),
+        );
+    }),
 );
 
 const status = (refName: string, filesOmitted: boolean) => ({

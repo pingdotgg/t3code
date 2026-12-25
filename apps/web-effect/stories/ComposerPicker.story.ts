@@ -697,3 +697,42 @@ it.effect(
       yield* play.expect(Locator.and(use, Locator.not(Locator.attr("disabled")))).toExist();
     }).pipe(Effect.provide(usageLimitsComposer(true, 1))),
 );
+
+it.effect(
+  "an @ search stays open across a space while a name still fits, and shows nothing for prose, as apps/web (#64672)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      const notes = HtmlLocator.role("option", { name: /My Notes\.md/ });
+
+      yield* play.mounted(MountPromptEditor, edited("Look at @My"));
+      yield* play.expect(notes).toExist();
+      yield* play.mounted(MountPromptEditor, edited("Look at @My "));
+      yield* play.mounted(MountPromptEditor, edited("Look at @My No"));
+      yield* play.expect(notes).toExist();
+
+      // No name holds the words after an unpicked `@README`, so they are prose with no menu.
+      yield* play.mounted(MountPromptEditor, edited("Then @README"));
+      yield* play.expect(HtmlLocator.role("option", { name: /README\.md/ })).toExist();
+      yield* play.mounted(MountPromptEditor, edited("Then @README "));
+      yield* play.mounted(MountPromptEditor, edited("Then @README thanks"));
+      yield* play.expect(HtmlLocator.role("option", { name: /README\.md/ })).toBeAbsent();
+      yield* play.expect(HtmlLocator.role("listbox")).toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        playComposer({
+          workspace: {
+            files: { ...WORKSPACE_FILES, "docs/My Notes.md": "# Notes\n" },
+            searches: {
+              My: ["docs/My Notes.md"],
+              "My ": ["docs/My Notes.md"],
+              "My No": ["docs/My Notes.md"],
+              README: ["README.md"],
+              "README ": ["README.md"],
+              "README thanks": [],
+            },
+          },
+        }),
+      ),
+    ),
+);

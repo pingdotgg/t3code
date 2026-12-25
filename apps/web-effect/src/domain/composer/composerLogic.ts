@@ -47,6 +47,11 @@ import {
   serializeAssistantCitation,
   withAssistantCitationComment,
 } from "@t3tools/shared/assistantCitations";
+import {
+  continueComposerTrigger,
+  resolveActiveComposerTrigger,
+  sameComposerTrigger,
+} from "@t3tools/client-runtime/composer-editor/trigger-continuation";
 import { detectComposerTrigger, type ComposerTrigger } from "@t3tools/shared/composerTrigger";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
@@ -557,14 +562,21 @@ export const menuEmptyState = (
               : resolve(msg("No pull requests found in this repository."))
         : resolve(msg("No matching command."));
 
-/** The trigger at the caret whose menu is open: neither dismissed nor only reached by the caret. */
+/**
+ * The trigger at the caret whose menu is open: neither dismissed nor only reached by the caret.
+ * `continued` is an `@` search an edit kept open past a space, which the text alone can't show.
+ */
 export function activeTrigger(
   text: string,
   cursor: number | null,
   dismissedKey: string | null,
   caretClosedKey: string | null = null,
+  continued: ComposerTrigger | null = null,
 ): ComposerTrigger | null {
-  const trigger = detectComposerTrigger(text, cursor ?? text.length);
+  const at = cursor ?? text.length;
+  const trigger =
+    (continued === null ? null : resolveActiveComposerTrigger(continued, text, at)) ??
+    detectComposerTrigger(text, at);
   if (!trigger) return null;
   const key = triggerKey(trigger);
   return key === dismissedKey || key === caretClosedKey ? null : trigger;
@@ -581,16 +593,68 @@ export function triggerStateAfterCaretMove(
   text: string,
   from: number | null,
   to: number,
-  state: { readonly dismissedTrigger: string | null; readonly caretClosedTrigger: string | null },
+  state: {
+    readonly dismissedTrigger: string | null;
+    readonly caretClosedTrigger: string | null;
+    readonly continuedTrigger: ComposerTrigger | null;
+  },
 ) {
-  const open = activeTrigger(text, from, state.dismissedTrigger, state.caretClosedTrigger);
-  const candidate = detectComposerTrigger(text, to);
+  const open = activeTrigger(
+    text,
+    from,
+    state.dismissedTrigger,
+    state.caretClosedTrigger,
+    state.continuedTrigger,
+  );
+  const continued =
+    state.continuedTrigger === null
+      ? null
+      : resolveActiveComposerTrigger(state.continuedTrigger, text, to);
+  const candidate = continued ?? detectComposerTrigger(text, to);
   const key = candidate === null ? null : triggerKey(candidate);
   return {
+    continuedTrigger: keptContinuation(continued, text, to),
     dismissedTrigger:
       key !== null && key === state.dismissedTrigger ? state.dismissedTrigger : null,
     caretClosedTrigger: key === null || (open !== null && triggerKey(open) === key) ? null : key,
   };
+}
+
+/** A continued trigger worth remembering: one the text alone no longer shows. */
+const keptContinuation = (trigger: ComposerTrigger | null, text: string, cursor: number) =>
+  trigger !== null && !sameComposerTrigger(trigger, detectComposerTrigger(text, cursor))
+    ? trigger
+    : null;
+
+/** apps/web's editTrigger: the `@` search open before an edit stays open across a space. */
+export function continuedTriggerAfterEdit(
+  before: {
+    readonly draft: string;
+    readonly cursor: number | null;
+    readonly dismissedTrigger: string | null;
+    readonly caretClosedTrigger: string | null;
+    readonly continuedTrigger: ComposerTrigger | null;
+  },
+  text: string,
+  cursor: number,
+): ComposerTrigger | null {
+  const previousCursor = before.cursor ?? before.draft.length;
+  const open = activeTrigger(
+    before.draft,
+    previousCursor,
+    before.dismissedTrigger,
+    before.caretClosedTrigger,
+    before.continuedTrigger,
+  );
+  return keptContinuation(
+    continueComposerTrigger({
+      previous: { text: before.draft, cursor: previousCursor, trigger: open },
+      text,
+      cursor,
+    }),
+    text,
+    cursor,
+  );
 }
 
 /** apps/web's setTrigger after an edit: edits open menus, except the one Escape dismissed. */
@@ -598,8 +662,9 @@ export function triggerStateAfterEdit(
   text: string,
   cursor: number,
   dismissedTrigger: string | null,
+  continuedTrigger: ComposerTrigger | null = null,
 ) {
-  const candidate = detectComposerTrigger(text, cursor);
+  const candidate = continuedTrigger ?? detectComposerTrigger(text, cursor);
   return {
     dismissedTrigger:
       candidate !== null && triggerKey(candidate) === dismissedTrigger ? dismissedTrigger : null,

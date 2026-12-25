@@ -26,6 +26,7 @@ import {
   LoadBranchChanges,
   UpdateItemSettings,
 } from "./ThreadDetailsCard.ts";
+import { FailedCommits } from "./failedCommits.ts";
 import { StoredLastInvokedScripts } from "./lastInvokedScripts.ts";
 import {
   ThreadDetailsIssuesExpanded,
@@ -69,6 +70,7 @@ it.effect("draws blocks in the saved order and saves a dropped or arrow-key move
       .shared(StoredLastInvokedScripts, {})
       .shared(ThreadDetailsPullRequestsExpanded, false)
       .shared(ThreadDetailsIssuesExpanded, false)
+      .shared(FailedCommits, null)
       .keepPending("vcs")
       .keepPending("access")
       .keepPending("config")
@@ -127,6 +129,7 @@ it.effect(
       s.shared(StoredLastInvokedScripts, {})
         .shared(ThreadDetailsPullRequestsExpanded, false)
         .shared(ThreadDetailsIssuesExpanded, false)
+        .shared(FailedCommits, null)
         .expectMount(FitDetailsDensity({ density: "full" }));
       s.shared(I18n, { locale: "en" })
         .keepPending("access")
@@ -167,6 +170,7 @@ it.effect("hides Repositories on its own toggle, not Git actions', as apps/web (
       .shared(StoredLastInvokedScripts, {})
       .shared(ThreadDetailsPullRequestsExpanded, false)
       .shared(ThreadDetailsIssuesExpanded, false)
+      .shared(FailedCommits, null)
       .keepPending("vcs")
       .keepPending("access")
       .keepPending("config")
@@ -270,6 +274,7 @@ it.effect(
             .shared(StoredLastInvokedScripts, {})
             .shared(ThreadDetailsPullRequestsExpanded, false)
             .shared(ThreadDetailsIssuesExpanded, false)
+            .shared(FailedCommits, null)
             .keepPending("vcs")
             .keepPending("access")
             .keepPending("config")
@@ -326,6 +331,7 @@ it.effect("breaks the Changes row down by kind of file, lock files as generated 
     s.shared(StoredLastInvokedScripts, {})
       .shared(ThreadDetailsPullRequestsExpanded, false)
       .shared(ThreadDetailsIssuesExpanded, false)
+      .shared(FailedCommits, null)
       .expectMount(FitDetailsDensity({ density: "full" }));
     s.shared(I18n, { locale: "en" })
       .keepPending("access")
@@ -410,6 +416,7 @@ it.effect(
       s.shared(StoredLastInvokedScripts, {})
         .shared(ThreadDetailsPullRequestsExpanded, false)
         .shared(ThreadDetailsIssuesExpanded, false)
+        .shared(FailedCommits, null)
         .expectMount(FitDetailsDensity({ density: "full" }));
       s.shared(I18n, { locale: "en" })
         .keepPending("access")
