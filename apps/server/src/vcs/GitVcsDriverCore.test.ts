@@ -55,6 +55,7 @@ import {
 } from "./GitVcsDriverCore.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
+import { removeWorktreeContents } from "./worktreeContentsWorker.ts";
 
 const encodeGitCommandError = Schema.encodeEffect(Schema.fromJsonString(GitCommandError));
 const decodeVcsRef = Schema.decodeUnknownSync(VcsRef);
@@ -9755,6 +9756,44 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           );
           assert.equal(yield* git(worktreePath, ["status", "--porcelain"]), "");
         }),
+    );
+
+    it.effect("keeps a file written again while a failed removal had moved the older copy", () =>
+      Effect.gen(function* () {
+        const pathService = yield* Path.Path;
+        const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "busy");
+        const logs = pathService.join(worktreePath, "logs");
+        const log = pathService.join(logs, "dev.log");
+        yield* writeTextFile(worktreePath, "logs/dev.log", "older\n");
+        yield* writeTextFile(worktreePath, "logs/cache/entry", "older\n");
+        yield* writeTextFile(worktreePath, "logs/untouched.log", "older\n");
+        yield* writeTextFile(worktreePath, ".git", "gitdir: elsewhere\n");
+        const outside = yield* makeTmpDir("git-worktree-link-target-");
+        yield* writeTextFile(outside, "entry", "outside\n");
+        const fs = process.getBuiltinModule("node:fs");
+        const rmdirSync = fs.rmdirSync;
+        // A dev server writes its log between the move out of `logs` and the removal of `logs`.
+        const rmdir = vi.spyOn(fs, "rmdirSync").mockImplementation((path, options) => {
+          if (path === logs && !fs.existsSync(log)) {
+            fs.writeFileSync(log, "newer\n");
+            fs.symlinkSync(outside, pathService.join(logs, "cache"), "junction");
+          }
+          rmdirSync(path, options);
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(() => rmdir.mockRestore()));
+
+        assert.throws(() => removeWorktreeContents(worktreePath), /older copies are in/);
+
+        const read = (...parts: string[]) => fs.readFileSync(pathService.join(...parts), "utf8");
+        assert.equal(fs.readFileSync(log, "utf8"), "newer\n");
+        assert.equal(read(outside, "entry"), "outside\n");
+        assert.equal(read(logs, "untouched.log"), "older\n");
+        assert.equal(read(worktreePath, ".git"), "gitdir: elsewhere\n");
+        const parent = pathService.dirname(worktreePath);
+        const aside = fs.readdirSync(parent).find((name) => name.startsWith("busy.removing-"))!;
+        assert.equal(read(parent, aside, "logs", "dev.log"), "older\n");
+        assert.equal(read(parent, aside, "logs", "cache", "entry"), "older\n");
+      }),
     );
 
     it.effect("removes a worktree when called from inside it", () =>
