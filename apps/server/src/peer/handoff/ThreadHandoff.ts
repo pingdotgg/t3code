@@ -54,6 +54,7 @@ import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
+import { withoutAgentAdvice } from "../PeerMcpClient.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import { UPLOAD_OWNER_REFUSAL } from "./HandoffImport.ts";
 import * as HandoffScratch from "./HandoffScratch.ts";
@@ -291,14 +292,20 @@ const make = Effect.gen(function* () {
 
   /**
    * Ends a move as failed. An agent whose request the user accepted ended its turn to wait for
-   * the move, so it is woken with the reason, as a link request's answer wakes its agent.
+   * the move, so it is woken with the reason, as a link request's answer wakes its agent. Only
+   * that message keeps the advice for an agent: clients show the stored failure to the user.
    */
   const failMove = Effect.fnUntraced(function* (
     threadId: ThreadId,
     expected: HandoffState,
     failed: Extract<OrchestrationV2ThreadHandoff, { readonly state: "failed" }>,
   ) {
-    yield* setHandoff(threadId, expected, failed, "failed");
+    yield* setHandoff(
+      threadId,
+      expected,
+      { ...failed, lastError: withoutAgentAdvice(failed.lastError) },
+      "failed",
+    );
     yield* Effect.gen(function* () {
       const records = yield* threads.getThreadRecords(threadId, ["turnItems"], {
         turnItemTypes: ["handoff_request"],
@@ -1160,7 +1167,11 @@ const make = Effect.gen(function* () {
             ).pipe(
               Effect.map((match) => ({ ...destination, ...match })),
               Effect.catch((error) =>
-                Effect.succeed({ ...destination, projectId: null, reason: error.message }),
+                Effect.succeed({
+                  ...destination,
+                  projectId: null,
+                  reason: withoutAgentAdvice(error.message),
+                }),
               ),
             );
           }),
@@ -1423,6 +1434,14 @@ const make = Effect.gen(function* () {
         return (yield* depart(input.threadId)) ?? moving;
       }).pipe(Effect.forkIn(handoffs), Effect.flatMap(Fiber.join));
     },
+    Effect.mapError(
+      (error) =>
+        new ThreadHandoffError({
+          reason: error.reason,
+          message: withoutAgentAdvice(error.message),
+          cause: error,
+        }),
+    ),
   );
 
   const cancel: ThreadHandoff["Service"]["cancel"] = Effect.fn("ThreadHandoff.cancel")(
