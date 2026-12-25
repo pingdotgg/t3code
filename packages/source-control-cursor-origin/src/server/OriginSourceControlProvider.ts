@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import {
@@ -28,6 +29,11 @@ import {
 
 const isOriginCliError = Schema.is(OriginCli.OriginCliError);
 
+const signedOut = providerAuth({
+  status: "unauthenticated",
+  detail: "Run `origin auth login` to sign in to Cursor Origin.",
+});
+
 const discovery = {
   type: "cli",
   kind: SourceControlProviderKind.make("cursor-origin"),
@@ -39,16 +45,13 @@ const discovery = {
     const status = OriginCli.parseOriginAuthStatus(input.stdout);
     const account = OriginCli.originAccount(status);
     if (status === null) return providerAuth({ status: "unknown" });
-    return status.authenticated && status.tokenValid !== false
+    return status.authenticated
       ? providerAuth({
           status: "authenticated",
           account: account ?? undefined,
           host: "origin.cursor.com",
         })
-      : providerAuth({
-          status: "unauthenticated",
-          detail: "Run `origin auth login` to sign in to Cursor Origin.",
-        });
+      : signedOut;
   },
   installHint:
     "Install the Origin CLI with `curl -fsSL https://downloads.cursor.com/origin/install.sh | sh`, then run `origin auth login`.",
@@ -69,8 +72,11 @@ export const makeDiscovery = Effect.gen(function* () {
     probe: Effect.fn("OriginSourceControlProvider.discovery")(function* (cwd: string) {
       const item = yield* probeSourceControlProvider({ cwd, process, spec: discovery });
       if (item.status !== "available" || item.auth.status !== "authenticated") return item;
-      const namespace = yield* cli.personalNamespace(cwd).pipe(Effect.option);
-      return { ...item, auth: { ...item.auth, account: namespace } };
+      // The status only says that a login is stored. A request shows whether it still works.
+      const namespace = yield* Effect.result(cli.personalNamespace(cwd));
+      if (Result.isFailure(namespace) && namespace.failure.reason === "unauthenticated")
+        return { ...item, auth: signedOut };
+      return { ...item, auth: { ...item.auth, account: Result.getSuccess(namespace) } };
     }),
     // `origin.cursor.com` is recognised from the remote alone, so there is nothing to refine.
     refineUnknownRemote: () => Effect.succeed(null),

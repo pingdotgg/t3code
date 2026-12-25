@@ -500,7 +500,8 @@ export const make = Effect.gen(function* () {
     if (
       input.command === "git" &&
       input.operation === CHECKPOINT_CAPTURE_OPERATION &&
-      input.onStdoutChunk === undefined
+      input.onStdoutChunk === undefined &&
+      input.onStderrChunk === undefined
     ) {
       return yield* bounded.pipe(
         Effect.tapError((error) =>

@@ -23,24 +23,26 @@ const verbose = (status: string, headers = "") =>
 const answered = (body: unknown) =>
   Effect.succeed(processOutput(JSON.stringify(body), { stderr: verbose("200 OK") }));
 
-const signedIn = (email: string): Record<string, unknown> => ({
+const SIGNED_IN: Record<string, unknown> = {
   authenticated: true,
-  tokenValid: true,
-  account: { email },
+  account: { email: "dev@example.test" },
   sessionBinding: "dpop",
-});
+};
 
 /** Origin CLI 2026.12.10 with the login it makes by default, whose token is bound to a key. */
 const keyBoundOrigin = (
   api: (input: SourceControlProcessInput) => Effect.Effect<SourceControlProcessOutput>,
-  status = () => signedIn("dev@example.test"),
-) =>
-  OriginCli.layer.pipe(
+  status: (renewed: boolean) => Record<string, unknown> = () => SIGNED_IN,
+) => {
+  // `auth token` and `api` renew a lapsed token before they do anything else.
+  let renewed = false;
+  return OriginCli.layer.pipe(
     Layer.provideMerge(
       TestSourceControlHost.layer({
         process: {
           run: (input) => {
             const [command, subcommand, flag, fields] = input.args;
+            renewed ||= command === "api" || subcommand === "token";
             if (command === "api") return api(input);
             if (command === "--version") return Effect.succeed(processOutput("2026.12.10"));
             if (subcommand === "token")
@@ -54,7 +56,9 @@ const keyBoundOrigin = (
               return Effect.succeed(
                 processOutput(
                   JSON.stringify(
-                    Object.fromEntries(fields.split(",").map((field) => [field, status()[field]])),
+                    Object.fromEntries(
+                      fields.split(",").map((field) => [field, status(renewed)[field]]),
+                    ),
                   ),
                 ),
               );
@@ -66,6 +70,7 @@ const keyBoundOrigin = (
       }),
     ),
   );
+};
 
 const read = (path: string) =>
   OriginCli.OriginCli.pipe(
@@ -124,9 +129,10 @@ describe("a login bound to a key on this machine", () => {
 
       const cutOff = yield* Effect.flip(read("/cut-off"));
       assert.strictEqual(cutOff.reason, "failed");
+      assert.strictEqual(cutOff.cause, "Error: ECONNRESET: The socket was closed.");
 
       const offline = yield* Effect.flip(read("/offline"));
-      assert.strictEqual(offline.detail, "ECONNREFUSED: Unable to connect.");
+      assert.strictEqual(offline.detail, "Could not reach Cursor Origin.");
     }).pipe(
       Effect.provide(
         keyBoundOrigin((input) => {
@@ -163,27 +169,31 @@ describe("a login bound to a key on this machine", () => {
     ),
   );
 
-  it.effect("names the new account after signing out and in again", () => {
-    let account: string | null = "first@example.test";
-    return Effect.gen(function* () {
+  it.effect("still names its account once its token has lapsed", () =>
+    Effect.gen(function* () {
       const cli = yield* OriginCli.OriginCli;
-      yield* read("/first");
-      assert.strictEqual(yield* cli.viewer("/repo"), "first@example.test");
-      account = null;
-      assert.strictEqual((yield* Effect.flip(read("/out"))).reason, "unauthenticated");
-      account = "second@example.test";
-      yield* read("/second");
-      assert.strictEqual(yield* cli.viewer("/repo"), "second@example.test");
+      assert.strictEqual(yield* cli.viewer("/repo"), "dev@example.test");
     }).pipe(
       Effect.provide(
         keyBoundOrigin(
-          () =>
-            account === null
-              ? Effect.succeed(failed(1, "Error: Not authenticated. Run `origin auth login`."))
-              : answered({}),
-          () => signedIn(account ?? ""),
+          () => answered({}),
+          (renewed) => (renewed ? SIGNED_IN : { ...SIGNED_IN, account: null }),
         ),
       ),
-    );
-  });
+    ),
+  );
+
+  it.effect("is discovered as signed out once Origin refuses it", () =>
+    Effect.gen(function* () {
+      const discovery = yield* OriginSourceControlProvider.makeDiscovery;
+      const { auth } = yield* discovery.probe("/repo");
+      assert.strictEqual(auth.status, "unauthenticated");
+    }).pipe(
+      Effect.provide(
+        keyBoundOrigin(() =>
+          Effect.succeed(failed(1, "Error: Not authenticated. Run `origin auth login`.")),
+        ),
+      ),
+    ),
+  );
 });
