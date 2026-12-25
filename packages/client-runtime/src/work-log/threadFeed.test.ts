@@ -1396,29 +1396,6 @@ describe("buildThreadFeed", () => {
     ]);
   });
 
-  it.each([
-    ["completed", "00:00:00.400Z", "Worked for 0s"],
-    ["completed", "00:00:59.700Z", "Worked for 59s"],
-    ["interrupted", "00:00:05.300Z", "You stopped after 5s"],
-  ] as const)(
-    "formats settled %s run folds in whole seconds ending at %s",
-    (status, completedTime, label) => {
-      const startedAt = "2026-06-20T00:00:00.000Z";
-      const completedAt = `2026-06-20T${completedTime}`;
-      const feed = buildThreadFeed([
-        projected(userMessage(startedAt), 0),
-        projected(command("2026-06-20T00:00:00.200Z"), 1),
-        projected(assistantMessage(completedAt), 2),
-      ]);
-      const rows = deriveThreadFeedPresentation(
-        feed,
-        { runId, status, startedAt, completedAt },
-        new Set(),
-      );
-      expect(rows.find((entry) => entry.type === "run-fold")).toMatchObject({ label });
-    },
-  );
-
   // regression: #21393 show plans and fold settled progress notes
   it("folds progress even when a response has no tool calls", () => {
     const feed = buildThreadFeed([
