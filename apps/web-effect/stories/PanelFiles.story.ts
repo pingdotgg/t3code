@@ -411,3 +411,42 @@ it.effect(
       ),
     ),
 );
+
+it.effect(
+  "Go to file opens a file in a folder named ~ from the project, not the home folder, as apps/web (#64586)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const search = HtmlLocator.label("Command palette search");
+      yield* play.press("k", mod());
+      yield* play.type(search, "go to file");
+      yield* play.keydown(search, "Enter");
+      yield* play.type(search, "notes");
+      yield* play.expect(HtmlLocator.role("option", { name: /notes\.md/ })).toExist();
+      yield* play.keydown(search, "Enter");
+      yield* play.expect(HtmlLocator.role("tab", { name: /notes\.md/ })).toExist();
+      const { reads } = (yield* PlayServers).primary.workspace;
+      assert.deepStrictEqual(
+        reads.map((read) => read.relativePath),
+        ["./~/notes.md"],
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/local/thread-1",
+            primary: {
+              shell: {
+                threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" })],
+              },
+              workspace: {
+                files: { "~/notes.md": "# Notes\n" },
+                searches: { notes: ["~/notes.md"] },
+              },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);

@@ -156,6 +156,7 @@ import {
 } from "./palette/ProjectContentSearch.ts";
 import { LinkPullRequestDialog } from "./palette/LinkPullRequestDialog.ts";
 import { fileMatchRanges, type MatchRange } from "./palette/filePickerMatches.ts";
+import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { GetStoredDraft, promptLinksOf } from "./palette/palettePromptLinks.ts";
 import {
   type CoreThemeState,
@@ -1085,7 +1086,7 @@ function searchModeGroups(
       description: mode === "files" ? result.path : result.text.trim(),
       descriptionBelow: true,
       keywords: [],
-      action: { _tag: "OpenFile", cwd, path: result.path, line: result.line },
+      action: { _tag: "OpenFile", cwd, path: projectPanelPath(result.path), line: result.line },
     };
   });
   return items.length === 0
