@@ -65,8 +65,10 @@ import {
   IN_PROCESS_INDEX_DIFF_MAX_BYTES,
   IN_PROCESS_INDEX_MAX_BYTES,
   indexHasAdditionalEntries,
+  type IndexMetadata,
   inspectIndex,
 } from "./gitIndexStat.ts";
+import * as CheckpointTargetedRestore from "./checkpointTargetedRestore.ts";
 import { releaseIndexLock } from "./gitIndexLock.ts";
 import * as VcsDriver from "./VcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
@@ -1249,16 +1251,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     };
   });
 
-  const EMPTY_TREE_OIDS = new Set([
-    "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
-    "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
-  ]);
   const REMOVED_GITIGNORE_LINE =
     /^Removing (?:".*[\\/]|"|.*[\\/])?\.[gG][iI][tT][iI][gG][nN][oO][rR][eE]"?$/m;
-  const GITIGNORE_OR_ATTRIBUTES_PATH = /(?:^|\/)\.(?:gitignore|gitattributes)$/i;
-  const TARGETED_RESTORE_MAX_PATHS = 512;
   const TARGETED_RESTORE_MAX_OUTPUT_BYTES = 256 * 1024;
-  const INDEX_METADATA_CACHE_CAPACITY = 256;
+  const WORKSPACE_CACHE_CAPACITY = 256;
 
   // Git can still find populated submodules in the index when .gitmodules is missing on disk.
   const scanGitlinks = (cwd: string) =>
@@ -1390,37 +1386,17 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   // Index metadata (assume-unchanged / skip-worktree flags, gitlinks) keyed by cwd and the
   // checksum Git writes at the end of the index over its whole content. A stat can match a
   // rewritten index (recycled inode, coarse mtime); the checksum cannot.
-  const indexMetadataCache = new Map<
-    string,
-    { readonly checksum: string; readonly flagged: boolean; readonly hasGitlinks: boolean }
-  >();
-  const cacheIndexMetadata = (
-    cwd: string,
-    entry: { readonly checksum: string; readonly flagged: boolean; readonly hasGitlinks: boolean },
-  ) => {
-    indexMetadataCache.delete(cwd);
-    indexMetadataCache.set(cwd, entry);
-    if (indexMetadataCache.size > INDEX_METADATA_CACHE_CAPACITY) {
-      const oldest = indexMetadataCache.keys().next().value;
-      if (oldest !== undefined) indexMetadataCache.delete(oldest);
-    }
-  };
-
-  // Tree OIDs of recently published checkpoints, so a restore immediately after capture avoids
-  // another `rev-parse` to read the pre-rewind tree.
+  const indexMetadataCache = new Map<string, IndexMetadata & { readonly checksum: string }>();
+  // Trees of recent exact captures, so a restore right after one can diff against it.
   const capturedRefTrees = new Map<string, string>();
   const refTreeKey = (cwd: string, checkpointRef: string) => `${cwd}\0${checkpointRef}`;
-  const rememberCapturedRefTree = (cwd: string, checkpointRef: string, treeOid: string) => {
-    const key = refTreeKey(cwd, checkpointRef);
-    capturedRefTrees.delete(key);
-    capturedRefTrees.set(key, treeOid);
-    if (capturedRefTrees.size > INDEX_METADATA_CACHE_CAPACITY) {
-      const oldest = capturedRefTrees.keys().next().value;
-      if (oldest !== undefined) capturedRefTrees.delete(oldest);
-    }
-  };
   const forgetCapturedRefTree = (cwd: string, checkpointRef: string) => {
     capturedRefTrees.delete(refTreeKey(cwd, checkpointRef));
+  };
+  const setBounded = <A>(cache: Map<string, A>, key: string, value: A) => {
+    cache.delete(key);
+    cache.set(key, value);
+    if (cache.size > WORKSPACE_CACHE_CAPACITY) cache.delete(cache.keys().next().value!);
   };
 
   // A linked worktree keeps `.git` as a file naming its git directory; its index is there, not
@@ -1463,7 +1439,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     const meta = yield* readIndexMetadata(indexPath);
     if (meta === null) return null;
     if (indexKey !== null) {
-      cacheIndexMetadata(cwd, { checksum: indexKey, ...meta });
+      setBounded(indexMetadataCache, cwd, { checksum: indexKey, ...meta });
     }
     return meta;
   });
@@ -2834,10 +2810,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           cwd: input.cwd,
           args: [...durableWrite, ...updateRef, input.checkpointRef, commitOid],
         });
-        if (captureIncomplete) {
+        // A skipped NUL file is in the folder but not in the tree.
+        if (captureIncomplete || nulFileFolders.has(input.cwd)) {
           forgetCapturedRefTree(input.cwd, input.checkpointRef);
         } else {
-          rememberCapturedRefTree(input.cwd, input.checkpointRef, treeOid);
+          setBounded(capturedRefTrees, refTreeKey(input.cwd, input.checkpointRef), treeOid);
         }
         if (captureIndex !== undefined && keptIndex) {
           yield* captureIndexes.save({
@@ -2916,112 +2893,117 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     readonly sparseCheckout: boolean;
     readonly ignoreCase: boolean;
     readonly hasStagedChanges: boolean;
-    readonly indexLockPath: string | null;
+    readonly indexLockPath: string;
+    readonly ignoreRulesInWorkspace: boolean;
     readonly cleanDryRunDirs: ReadonlyArray<string> | undefined;
   }
 
   const preparedRestores = new WeakMap<VcsDriver.VcsPreparedRestore, GitPreparedRestore>();
 
-  const parseCleanDryRunDirs = (stdout: string): ReadonlyArray<string> | undefined => {
-    const dirs: Array<string> = [];
-    for (const line of stdout.split("\n")) {
-      if (line === "" || line.startsWith("Skipping repository ")) continue;
-      if (!line.startsWith("Would remove ")) return undefined;
-      const raw = line.slice("Would remove ".length);
-      const decoded = raw.startsWith('"') ? unquoteGitPatchPath(raw) : raw;
-      if (decoded.includes("\uFFFD")) return undefined;
-      if (GITIGNORE_OR_ATTRIBUTES_PATH.test(decoded)) return undefined;
-      if (decoded.endsWith("/")) {
-        const dir = decoded.slice(0, -1);
-        // `git clean -dn -- .` in an empty nested workspace emits `./`; removing cwd needs full fallback.
-        if (dir === "" || dir === "." || dir === ".." || dir.startsWith("../")) {
-          return undefined;
-        }
-        dirs.push(dir);
-      }
-    }
-    return dirs;
-  };
+  const readRestoreConfig = (operation: string, cwd: string) =>
+    execute({
+      operation,
+      cwd,
+      args: [
+        "config",
+        "--null",
+        "--get-regexp",
+        "^core\\.(sparsecheckout|ignorecase|excludesfile)$",
+      ],
+      allowNonZeroExit: true,
+    }).pipe(
+      Effect.map(({ stdout }) => {
+        const enabled = (key: string) => {
+          const value = CheckpointCaptureIndex.lastConfigValue(stdout, key);
+          return value !== undefined && CheckpointCaptureIndex.gitBool(value);
+        };
+        return {
+          sparseCheckout: enabled("core.sparsecheckout"),
+          ignoreCase: enabled("core.ignorecase"),
+          excludesFile: CheckpointCaptureIndex.lastConfigValue(stdout, "core.excludesfile"),
+        };
+      }),
+    );
 
-  const foldAsciiCase = (value: string) => value.replace(/[A-Z]/g, (char) => char.toLowerCase());
-
-  const hasCaseCollision = (paths: ReadonlyArray<string>) => {
-    const seen = new Map<string, string>();
-    for (const entryPath of paths) {
-      let end = entryPath.length;
-      while (end > 0) {
-        const slice = entryPath.slice(0, end);
-        const folded = foldAsciiCase(slice);
-        const existing = seen.get(folded);
-        if (existing !== undefined && existing !== slice) return true;
-        seen.set(folded, slice);
-        end = entryPath.lastIndexOf("/", end - 1);
-      }
-    }
-    return false;
-  };
-
-  const collectAncestors = (paths: ReadonlyArray<string>) => {
-    const ancestors = new Set<string>();
-    for (const entryPath of paths) {
-      for (
-        let end = entryPath.lastIndexOf("/");
-        end > 0;
-        end = entryPath.lastIndexOf("/", end - 1)
-      ) {
-        const parent = entryPath.slice(0, end);
-        if (ancestors.has(parent)) break;
-        ancestors.add(parent);
-      }
-    }
-    return ancestors;
-  };
-
-  const hasDirectoryFileConflict = (
-    toDelete: ReadonlyArray<string>,
-    toRestore: ReadonlyArray<string>,
-    cleanDryRunDirs: ReadonlyArray<string>,
-    prefix: string,
-  ) => {
-    const restoreAncestors = collectAncestors(toRestore);
-    for (const entryPath of toDelete) {
-      if (restoreAncestors.has(entryPath)) return true;
-    }
-    const deleteAncestors = collectAncestors(toDelete);
-    const restoreSet = new Set(toRestore);
-    for (const entryPath of toRestore) {
-      if (deleteAncestors.has(entryPath)) return true;
-    }
-    const cleanDirPaths = cleanDryRunDirs.map((relDir) => `${prefix}${relDir}`);
-    for (const relDir of cleanDirPaths) {
-      if (restoreSet.has(relDir)) return true;
-    }
-    for (const ancestor of collectAncestors(cleanDirPaths)) {
-      if (restoreSet.has(ancestor)) return true;
-    }
-    return false;
-  };
-
-  // Bottom-up removal of empty untracked directories only; never removes files or follows symlinks.
-  // Recursive per-directory cleanup inside an existing restore span; untraced to avoid per-dir spans.
-  const removeEmptyDirs: (dirPath: string) => Effect.Effect<boolean> = Effect.fnUntraced(function* (
-    dirPath: string,
+  // A restore can change or remove a global ignore file kept inside the workspace, which exposes
+  // the files it hid. Errs towards true.
+  const hasIgnoreRulesInWorkspace = Effect.fnUntraced(function* (
+    cwd: string,
+    excludesFile: string | null | undefined,
   ) {
-    const info = yield* fileSystem.lstat(dirPath).pipe(Effect.option);
-    if (Option.isNone(info) || info.value.type !== "Directory") return false;
-    const entries = yield* fileSystem
-      .readDirectory(dirPath)
-      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => ["."]));
-    let hasRemaining = false;
-    for (const entry of entries) {
-      const removed = yield* removeEmptyDirs(path.join(dirPath, entry));
-      if (!removed) hasRemaining = true;
-    }
-    if (hasRemaining) return false;
-    return yield* fileSystem.remove(dirPath).pipe(
+    const hostEnv = yield* HostProcess.Environment;
+    const home = hostEnv.HOME ?? hostEnv.USERPROFILE;
+    const configHome = hostEnv.XDG_CONFIG_HOME || (home && path.join(home, ".config"));
+    const file =
+      excludesFile == null
+        ? configHome && path.join(configHome, "git", "ignore")
+        : excludesFile.startsWith("~/") && home
+          ? path.join(home, excludesFile.slice(2))
+          : excludesFile;
+    if (!file) return false;
+    if (!path.isAbsolute(file)) return true;
+    const [realCwd, realFile] = yield* Effect.all([
+      fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => path.resolve(cwd))),
+      fileSystem.realPath(file).pipe(Effect.orElseSucceed(() => file)),
+    ]);
+    const inside = (root: string, target: string) => {
+      const relative = path.relative(root, target);
+      return (
+        relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
+      );
+    };
+    return inside(realCwd, realFile) || inside(path.resolve(cwd), file);
+  });
+
+  // Bottom-up removal of empty directories; never removes files or follows symlinks.
+  // Untraced: it recurses per directory inside the restore's span.
+  const removeEmptyDirs: (directory: string) => Effect.Effect<void> = Effect.fnUntraced(
+    function* (directory: string) {
+      const info = yield* fileSystem.lstat(directory);
+      if (info.type !== "Directory") return;
+      for (const entry of yield* fileSystem.readDirectory(directory)) {
+        yield* removeEmptyDirs(path.join(directory, entry));
+      }
+      yield* fileSystem.remove(directory);
+    },
+    (effect) => Effect.ignore(effect),
+  );
+
+  /** Deletes what the checkpoint lacks. False when a file could not be removed. */
+  const removeTargeted = Effect.fnUntraced(function* (
+    cwd: string,
+    topLevel: string,
+    toDelete: ReadonlyArray<string>,
+    cleanDirs: ReadonlyArray<string>,
+  ) {
+    const realPath = (directory: string) =>
+      fileSystem.realPath(directory).pipe(Effect.orElseSucceed(() => path.resolve(directory)));
+    const [realCwd, realTopLevel] = yield* Effect.all([realPath(cwd), realPath(topLevel)]);
+    const removed = yield* Effect.forEach(
+      toDelete,
+      (entryPath) => fileSystem.remove(path.join(realTopLevel, entryPath), { force: true }),
+      { concurrency: 32, discard: true },
+    ).pipe(
       Effect.as(true),
       Effect.orElseSucceed(() => false),
     );
+    if (!removed) return false;
+    const parents = new Set<string>();
+    for (const entryPath of toDelete) {
+      let directory = path.dirname(path.join(realTopLevel, entryPath));
+      while (directory.startsWith(`${realCwd}${path.sep}`) && !parents.has(directory)) {
+        parents.add(directory);
+        directory = path.dirname(directory);
+      }
+    }
+    // Removing a directory fails unless it is empty.
+    for (const directory of [...parents].toSorted((a, b) => b.length - a.length)) {
+      yield* fileSystem.remove(directory).pipe(Effect.ignore);
+    }
+    yield* Effect.forEach(cleanDirs, (dir) => removeEmptyDirs(path.join(realCwd, dir)), {
+      discard: true,
+    });
+    return true;
   });
 
   const checkpoints: VcsDriver.VcsCheckpointOps = {
@@ -3211,7 +3193,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         cwd: input.cwd,
         args: [...durableWrite, ...updateRef, input.toCheckpointRef, commit],
       });
-      rememberCapturedRefTree(input.cwd, input.toCheckpointRef, tree);
+      forgetCapturedRefTree(input.cwd, input.toCheckpointRef);
       return true;
     }),
 
@@ -3236,12 +3218,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               ],
               allowNonZeroExit: true,
             }),
-            config: execute({
-              operation,
-              cwd: input.cwd,
-              args: ["config", "--null", "--get-regexp", "^core\\.(sparsecheckout|ignorecase)$"],
-              allowNonZeroExit: true,
-            }),
+            config: readRestoreConfig(operation, input.cwd),
             staged: execute({
               operation,
               cwd: input.cwd,
@@ -3295,21 +3272,19 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           targetCommitOid = "",
           targetTreeOid = "",
         ] = lines;
-        if (targetCommitOid === "" || targetTreeOid === "") return undefined;
-        const configEnabled = (key: string) => {
-          const value = CheckpointCaptureIndex.lastConfigValue(config.stdout, key);
-          return value !== undefined && CheckpointCaptureIndex.gitBool(value);
-        };
-        const sparseCheckout = configEnabled("core.sparsecheckout");
-        const ignoreCase = configEnabled("core.ignorecase");
+        const ignoreRulesInWorkspace = yield* hasIgnoreRulesInWorkspace(
+          input.cwd,
+          config.excludesFile,
+        );
         const workspaceIgnored = prefix !== "" && (yield* isWorkspaceIgnored(input.cwd, prefix));
         const cleanDryRunDirs =
-          sparseCheckout ||
+          config.sparseCheckout ||
+          ignoreRulesInWorkspace ||
           workspaceIgnored ||
           cleanDryRun.exitCode !== 0 ||
           cleanDryRun.stdoutTruncated
             ? undefined
-            : parseCleanDryRunDirs(cleanDryRun.stdout);
+            : CheckpointTargetedRestore.parseCleanDryRunDirs(cleanDryRun.stdout);
         const token: VcsDriver.VcsPreparedRestore = { _brand: "VcsPreparedRestore" };
         preparedRestores.set(token, {
           cwd: input.cwd,
@@ -3319,10 +3294,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           prefix,
           targetCommitOid,
           targetTreeOid,
-          sparseCheckout,
-          ignoreCase,
+          sparseCheckout: config.sparseCheckout,
+          ignoreCase: config.ignoreCase,
+          ignoreRulesInWorkspace,
           hasStagedChanges: staged.exitCode !== 0 || staged.stdout.length > 0,
-          indexLockPath: indexPath === "" ? null : `${indexPath}.lock`,
+          indexLockPath: `${indexPath}.lock`,
           cleanDryRunDirs,
         });
         return token;
@@ -3417,274 +3393,98 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         );
       });
 
-      // Fast path: when pre-rewind just captured the exact current workspace tree and the dry-run
-      // clean succeeded, diff the two trees and update only changed paths instead of rewriting the
-      // full index and scanning the whole repository multiple times.
-      const indexLocked =
-        prepared?.indexLockPath != null &&
-        (yield* fileSystem.exists(prepared.indexLockPath).pipe(Effect.orElseSucceed(() => true)));
+      // Right after an exact capture, the two trees name every path to change, so the restore need
+      // not rewrite the index and scan the whole repository.
+      const currentTree =
+        input.currentCheckpointRef === undefined
+          ? undefined
+          : capturedRefTrees.get(refTreeKey(input.cwd, input.currentCheckpointRef));
       if (
-        prepared !== undefined &&
-        !indexLocked &&
-        !prepared.sparseCheckout &&
-        prepared.cleanDryRunDirs !== undefined &&
-        input.currentCheckpointRef !== undefined
+        prepared?.cleanDryRunDirs !== undefined &&
+        currentTree !== undefined &&
+        // Git reports a held lock before it changes anything; the full restore leaves that to it.
+        !(yield* fileSystem.exists(prepared.indexLockPath).pipe(Effect.orElseSucceed(() => true)))
       ) {
-        // Require an exact capture recorded by this driver; recovery captures using
-        // `--ignore-errors` can omit unreadable workspace edits and must fall back.
-        const currentTree =
-          capturedRefTrees.get(refTreeKey(input.cwd, input.currentCheckpointRef)) ?? "";
-
-        let targeted:
-          | {
-              readonly toDelete: ReadonlyArray<string>;
-              readonly toRestore: ReadonlyArray<string>;
-            }
-          | undefined;
-
-        if (currentTree !== "") {
-          if (currentTree === prepared.targetTreeOid) {
-            targeted = { toDelete: [], toRestore: [] };
-          } else {
-            const diff = yield* execute({
-              operation,
-              cwd: input.cwd,
-              args: [
-                "-c",
-                "diff.relative=false",
-                "diff-tree",
-                "-r",
-                "-z",
-                "--raw",
-                "--no-renames",
-                currentTree,
-                prepared.targetTreeOid,
-                "--",
-                ...scope,
-              ],
-              maxOutputBytes: TARGETED_RESTORE_MAX_OUTPUT_BYTES,
-              outputMode: "truncate",
+        const cleanDirs = prepared.cleanDryRunDirs;
+        const diff =
+          currentTree === prepared.targetTreeOid
+            ? undefined
+            : yield* execute({
+                operation,
+                cwd: input.cwd,
+                args: [
+                  "-c",
+                  "diff.relative=false",
+                  "diff-tree",
+                  "-r",
+                  "-z",
+                  "--raw",
+                  "--no-renames",
+                  currentTree,
+                  prepared.targetTreeOid,
+                  "--",
+                  ...scope,
+                ],
+                maxOutputBytes: TARGETED_RESTORE_MAX_OUTPUT_BYTES,
+                outputMode: "truncate",
+              });
+        const plan = diff?.stdoutTruncated
+          ? undefined
+          : CheckpointTargetedRestore.planTargetedRestore({
+              diff: diff?.stdout ?? "",
+              prefix: prepared.prefix,
+              ignoreCase: prepared.ignoreCase,
+              cleanDirs,
             });
-            if (!diff.stdoutTruncated) {
-              const fields = diff.stdout.split("\0");
-              const toDelete: Array<string> = [];
-              const toRestore: Array<string> = [];
-              let valid = true;
-              for (let index = 0; index + 1 < fields.length; index += 2) {
-                const header = fields[index]!;
-                const entryPath = fields[index + 1]!;
-                if (header === "" || entryPath === "") {
-                  valid = false;
-                  break;
-                }
-                if (
-                  toDelete.length + toRestore.length >= TARGETED_RESTORE_MAX_PATHS ||
-                  entryPath.includes("\uFFFD") ||
-                  !entryPath.startsWith(prepared.prefix) ||
-                  GITIGNORE_OR_ATTRIBUTES_PATH.test(entryPath)
-                ) {
-                  valid = false;
-                  break;
-                }
-                const parts = header.slice(1).split(" ");
-                const oldMode = parts[0];
-                const newMode = parts[1];
-                const status = parts[4];
-                if (oldMode === "160000" || newMode === "160000") {
-                  valid = false;
-                  break;
-                }
-                if (status === "D") {
-                  toDelete.push(entryPath);
-                } else if (status === "A" || status === "M" || status === "T") {
-                  toRestore.push(entryPath);
-                } else {
-                  valid = false;
-                  break;
-                }
-              }
-              if (
-                valid &&
-                (!prepared.ignoreCase || !hasCaseCollision([...toDelete, ...toRestore])) &&
-                !hasDirectoryFileConflict(
-                  toDelete,
-                  toRestore,
-                  prepared.cleanDryRunDirs,
-                  prepared.prefix,
-                )
-              ) {
-                targeted = { toDelete, toRestore };
-              }
+        if (plan !== undefined) {
+          mutationStarted = true;
+          if (prepared.hasStagedChanges) yield* resetIndex;
+          if (yield* removeTargeted(input.cwd, prepared.topLevel, plan.toDelete, cleanDirs)) {
+            if (plan.toRestore.length > 0) {
+              yield* execute({
+                operation,
+                cwd: input.cwd,
+                args: [
+                  ...longPaths,
+                  "restore",
+                  "--source",
+                  commitOid,
+                  "--worktree",
+                  "--ignore-skip-worktree-bits",
+                  "--pathspec-from-file=-",
+                  "--pathspec-file-nul",
+                ],
+                stdin: plan.toRestore.map((entry) => `:(top,literal)${entry}\0`).join(""),
+                onSpawn,
+              });
             }
+            yield* restoreSubmodules;
+            return true;
           }
-        }
-
-        if (targeted !== undefined) {
-          const { toDelete, toRestore } = targeted;
-          const cleanDirs = prepared.cleanDryRunDirs;
-          if (
-            prepared.hasStagedChanges ||
-            toDelete.length > 0 ||
-            cleanDirs.length > 0 ||
-            toRestore.length > 0
-          ) {
-            mutationStarted = true;
-          }
-          if (prepared.hasStagedChanges) {
-            yield* resetIndex;
-          }
-          if (toDelete.length > 0 || cleanDirs.length > 0) {
-            const [realCwd, realTopLevel] = yield* Effect.all([
-              fileSystem
-                .realPath(input.cwd)
-                .pipe(Effect.orElseSucceed(() => path.resolve(input.cwd))),
-              fileSystem
-                .realPath(prepared.topLevel)
-                .pipe(Effect.orElseSucceed(() => path.resolve(prepared.topLevel))),
-            ]);
-            if (toDelete.length > 0) {
-              yield* Effect.forEach(
-                toDelete,
-                (entryPath) =>
-                  fileSystem.remove(path.join(realTopLevel, entryPath), { force: true }).pipe(
-                    Effect.mapError(
-                      (cause) =>
-                        new VcsCheckpointStorageError({
-                          operation,
-                          cwd: input.cwd,
-                          stage: "restore",
-                          path: entryPath,
-                          cause,
-                        }),
-                    ),
-                  ),
-                { concurrency: 32, discard: true },
-              );
-              const parentDirs = new Set<string>();
-              const stopPrefix = `${realCwd}${path.sep}`;
-              for (const entryPath of toDelete) {
-                let dir = path.dirname(path.join(realTopLevel, entryPath));
-                while (dir !== realCwd && dir.startsWith(stopPrefix)) {
-                  if (parentDirs.has(dir)) break;
-                  parentDirs.add(dir);
-                  dir = path.dirname(dir);
-                }
-              }
-              const deepestFirst = [...parentDirs].toSorted((a, b) => b.length - a.length);
-              for (const dir of deepestFirst) {
-                const entries = yield* fileSystem
-                  .readDirectory(dir)
-                  .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => ["."]));
-                if (entries.length === 0) {
-                  yield* fileSystem.remove(dir).pipe(Effect.ignore);
-                }
-              }
-            }
-            const cwdPrefix = `${realCwd}${path.sep}`;
-            for (const relDir of cleanDirs) {
-              const targetDir = path.resolve(realCwd, relDir);
-              if (targetDir !== realCwd && targetDir.startsWith(cwdPrefix)) {
-                yield* removeEmptyDirs(targetDir);
-              }
-            }
-          }
-          if (toRestore.length > 0) {
-            yield* execute({
-              operation,
-              cwd: input.cwd,
-              args: [
-                ...longPaths,
-                "restore",
-                "--source",
-                commitOid,
-                "--worktree",
-                "--ignore-skip-worktree-bits",
-                "--pathspec-from-file=-",
-                "--pathspec-file-nul",
-              ],
-              stdin: toRestore.map((entry) => `:(top,literal)${entry}\0`).join(""),
-              onSpawn,
-            });
-            yield* recreateWorkspace;
-          }
-          yield* restoreSubmodules;
-          return true;
         }
       }
 
-      // Standalone / fallback full restore path.
-      const hasExclusions = (input.excludePaths?.length ?? 0) > 0;
-      let hasTracked = false;
-      let sparseCheckout = prepared?.sparseCheckout ?? false;
-      let ignoreCase = prepared?.ignoreCase ?? false;
-
-      if (
-        prepared !== undefined &&
-        !hasExclusions &&
-        prepared.prefix === "" &&
-        !EMPTY_TREE_OIDS.has(prepared.targetTreeOid)
-      ) {
-        hasTracked = true;
-      } else if (prepared !== undefined) {
-        const tracked = yield* execute({
-          operation,
-          cwd: input.cwd,
-          args: ["ls-files", "--cached", `--with-tree=${commitOid}`, "-z", "--", ...scope],
-          maxOutputBytes: 1,
-          outputMode: "truncate",
-        });
-        hasTracked = tracked.stdout.length > 0;
-      } else {
-        const { treeProbe, config } = yield* Effect.all(
-          {
-            treeProbe: hasExclusions
-              ? Effect.succeed(null)
-              : execute({
-                  operation,
-                  cwd: input.cwd,
-                  args: ["rev-parse", "--show-prefix", `${commitOid}^{tree}`],
-                  allowNonZeroExit: true,
-                }),
-            config: execute({
-              operation,
-              cwd: input.cwd,
-              args: ["config", "--null", "--get-regexp", "^core\\.(sparsecheckout|ignorecase)$"],
-              allowNonZeroExit: true,
-            }),
-          },
-          { concurrency: "unbounded" },
-        );
-        const configEnabled = (key: string) => {
-          const value = CheckpointCaptureIndex.lastConfigValue(config.stdout, key);
-          return value !== undefined && CheckpointCaptureIndex.gitBool(value);
-        };
-        sparseCheckout = configEnabled("core.sparsecheckout");
-        ignoreCase = configEnabled("core.ignorecase");
-        const probeLines = treeProbe === null ? null : treeProbe.stdout.split("\n");
-        const rootNonEmptyTree =
-          treeProbe !== null &&
-          treeProbe.exitCode === 0 &&
-          probeLines !== null &&
-          probeLines.length === 3 &&
-          probeLines[0] === "" &&
-          probeLines[2] === "" &&
-          !EMPTY_TREE_OIDS.has(probeLines[1] ?? "");
-        if (rootNonEmptyTree) {
-          hasTracked = true;
-        } else {
-          const tracked = yield* execute({
+      const { tracked, config } = yield* Effect.all(
+        {
+          tracked: execute({
             operation,
             cwd: input.cwd,
             args: ["ls-files", "--cached", `--with-tree=${commitOid}`, "-z", "--", ...scope],
             maxOutputBytes: 1,
             outputMode: "truncate",
-          });
-          hasTracked = tracked.stdout.length > 0;
-        }
-      }
+          }),
+          config:
+            prepared === undefined ? readRestoreConfig(operation, input.cwd) : Effect.undefined,
+        },
+        { concurrency: "unbounded" },
+      );
+      const { sparseCheckout = false, ignoreCase = false } = prepared ?? config ?? {};
+      const ignoreRulesInWorkspace =
+        prepared?.ignoreRulesInWorkspace ??
+        (yield* hasIgnoreRulesInWorkspace(input.cwd, config?.excludesFile));
 
       // An empty index and checkpoint have nothing for git restore's pathspec to match.
-      if (hasTracked) {
+      if (tracked.stdout.length > 0) {
         const restore = [...longPaths, "restore", "--source", commitOid, "--worktree", "--staged"];
         // restore leaves skip-worktree paths alone. Outside a sparse checkout every such bit was
         // set by hand and capture recorded the file, so override them all.
@@ -3794,8 +3594,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       });
       let cleaned = yield* clean;
       const mayExposeHidden = (output: typeof cleaned) =>
-        output.stdoutTruncated || REMOVED_GITIGNORE_LINE.test(output.stdout);
-      // Only removing a .gitignore can unhide previously ignored files for another pass.
+        output.stdoutTruncated ||
+        (ignoreRulesInWorkspace ? /^Removing /m : REMOVED_GITIGNORE_LINE).test(output.stdout);
+      // Removing ignore rules exposes the files they hid; clean again until nothing is left.
       for (let pass = 1; pass < 4 && cleaned.exitCode === 0 && mayExposeHidden(cleaned); pass++) {
         yield* recreateWorkspace;
         cleaned = yield* clean;

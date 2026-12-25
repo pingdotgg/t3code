@@ -2633,6 +2633,8 @@ it.effect("prepared targeted restore updates only changed paths and cleans empty
     yield* fileSystem.writeFileString(path.join(cwd, "excluded", "stay.txt"), "initial\n");
     yield* git(["add", "."]);
     yield* git(["commit", "-m", "initial"]);
+    yield* fileSystem.writeFileString(path.join(cwd, "draft.txt"), "untracked draft\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "note.txt"), "untracked note\n");
 
     const targetRef = CheckpointRef.make("refs/t3/orchestration-v2/checkpoints/test/ordinal/0");
     const preRewindRef = CheckpointRef.make("refs/t3/orchestration-v2/checkpoints/test/pre-rewind");
@@ -2646,6 +2648,8 @@ it.effect("prepared targeted restore updates only changed paths and cleans empty
     // add ignored file, and modify excluded folder.
     yield* fileSystem.writeFileString(path.join(cwd, "keep.txt"), "edited\n");
     yield* fileSystem.remove(path.join(cwd, "deleted.txt"));
+    yield* fileSystem.writeFileString(path.join(cwd, "draft.txt"), "edited draft\n");
+    yield* fileSystem.remove(path.join(cwd, "note.txt"));
     yield* fileSystem.makeDirectory(path.join(cwd, "added", "sub"), { recursive: true });
     yield* fileSystem.writeFileString(path.join(cwd, "added", "sub", "new.txt"), "remove me\n");
     yield* fileSystem.makeDirectory(path.join(cwd, "empty-dir", "inner"), { recursive: true });
@@ -2687,6 +2691,14 @@ it.effect("prepared targeted restore updates only changed paths and cleans empty
     assert.strictEqual(
       yield* fileSystem.readFileString(path.join(cwd, "deleted.txt")),
       "bring back\n",
+    );
+    assert.strictEqual(
+      yield* fileSystem.readFileString(path.join(cwd, "draft.txt")),
+      "untracked draft\n",
+    );
+    assert.strictEqual(
+      yield* fileSystem.readFileString(path.join(cwd, "note.txt")),
+      "untracked note\n",
     );
     assert.isFalse(yield* fileSystem.exists(path.join(cwd, "added")));
     assert.isFalse(yield* fileSystem.exists(path.join(cwd, "empty-dir")));
@@ -2796,7 +2808,15 @@ it.effect(
         assert.strictEqual(yield* fileSystem.readFileString(swapPath), "file-version\n");
       }
 
-      // 6. Empty nested workspace where `git clean -dn -- .` emits `Would remove ./` must stay intact.
+      // 6. A global ignore file inside the workspace hides files until it is removed.
+      yield* git(["config", "core.excludesFile", path.join(cwd, "local-excludes")]);
+      yield* fileSystem.writeFileString(path.join(cwd, "local-excludes"), "*.tmp\n");
+      yield* fileSystem.writeFileString(path.join(cwd, "hidden.tmp"), "remove after restore\n");
+      assert.isTrue(yield* prepareAndRestore);
+      assert.isFalse(yield* fileSystem.exists(path.join(cwd, "local-excludes")));
+      assert.isFalse(yield* fileSystem.exists(path.join(cwd, "hidden.tmp")));
+
+      // 7. Empty nested workspace where `git clean -dn -- .` emits `Would remove ./` must stay intact.
       const nestedCwd = path.join(cwd, "nested-empty");
       yield* fileSystem.makeDirectory(nestedCwd, { recursive: true });
       const nestedTargetRef = CheckpointRef.make(

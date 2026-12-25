@@ -108,7 +108,7 @@ export class CheckpointStore extends Context.Service<
 
     readonly copyCheckpointRefIfUnchanged: VcsCheckpointOps["copyCheckpointRefIfUnchanged"];
 
-    readonly prepareRestore?: (
+    readonly prepareRestore: (
       input: VcsPrepareRestoreInput,
     ) => Effect.Effect<VcsPreparedRestore | undefined>;
 
@@ -214,7 +214,7 @@ export const make = Effect.gen(function* () {
       return yield* checkpoints.copyCheckpointRefIfUnchanged(input);
     });
 
-  const prepareRestore: NonNullable<CheckpointStore["Service"]["prepareRestore"]> = Effect.fn(
+  const prepareRestore: CheckpointStore["Service"]["prepareRestore"] = Effect.fn(
     "CheckpointStore.prepareRestore",
   )(
     function* (input) {

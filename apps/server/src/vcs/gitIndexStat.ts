@@ -72,15 +72,6 @@ export function inspectIndex(bytes: Uint8Array): IndexMetadata | null {
 }
 
 /**
- * Whether a SHA-1 v2/v3 index has an assume-unchanged or skip-worktree entry, read without
- * `git ls-files -v`. Allows cache extensions such as `UNTR` and `FSMN` that never hold entry
- * flags; returns null for conflicts, v4, split, or sparse indexes so callers ask Git.
- */
-export function indexHasFlaggedEntries(bytes: Uint8Array): boolean | null {
-  return inspectIndex(bytes)?.flagged ?? null;
-}
-
-/**
  * Whether `candidate` has a tracked path that `base` lacks (optionally under `prefix` and
  * excluding `ignorePaths`). Returns `null` when either index cannot be decoded in-process.
  */

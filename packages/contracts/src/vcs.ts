@@ -265,15 +265,12 @@ export class VcsCheckpointStorageError extends Schema.TaggedError<VcsCheckpointS
   {
     operation: Schema.String,
     cwd: Schema.String,
-    stage: Schema.Literals(["isolate", "publish", "restore"]),
-    path: Schema.optional(Schema.String),
+    stage: Schema.Literals(["isolate", "publish"]),
     cause: Schema.Defect(),
   },
 ) {
   override get message(): string {
-    return this.stage === "restore"
-      ? "Could not update workspace files during checkpoint restore."
-      : `Could not ${this.stage} checkpoint objects.`;
+    return `Could not ${this.stage} checkpoint objects.`;
   }
 }
 
