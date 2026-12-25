@@ -30,9 +30,12 @@ const encodeItem = Schema.encodeSync(Schema.fromJsonString(OrchestrationV2TurnIt
 /** Names the row that holds the newest compaction whose earlier output is already gone. */
 export const expiredOutputMark = (threadId: string) => `expired-output:${threadId}`;
 
-const hasUsableForkAncestry = (sql: SqlClient.SqlClient, column: "thread" | "fork" | "ev") => {
+const hasUsableForkAncestry = (
+  sql: SqlClient.SqlClient,
+  column: "thread" | "fork" | "unresolved" | "ev",
+) => {
   const payload = sql(`${column}.payload_json`);
-  return sql`(CASE
+  return sql`COALESCE(CASE
     WHEN json_valid(${payload})
     THEN json_type(${payload}) = 'object'
       AND (
@@ -50,10 +53,10 @@ const hasUsableForkAncestry = (sql: SqlClient.SqlClient, column: "thread" | "for
         )
       )
     ELSE 0
-  END)`;
+  END, 0)`;
 };
 
-const createdForkSource = (sql: SqlClient.SqlClient, tableAlias: "thread" | "fork") =>
+const eventForkSource = (sql: SqlClient.SqlClient, tableAlias: "thread" | "fork") =>
   sql`(
     SELECT CASE
       WHEN json_valid(ev.payload_json)
@@ -67,11 +70,20 @@ const createdForkSource = (sql: SqlClient.SqlClient, tableAlias: "thread" | "for
     WHERE ev.application_event_version = 2
       AND ev.aggregate_kind = 'thread'
       AND ev.stream_id = ${sql(`${tableAlias}.thread_id`)}
-      AND ev.event_type = 'thread.created'
+      AND ev.event_type LIKE 'thread.%'
       AND ${hasUsableForkAncestry(sql, "ev")}
     ORDER BY ev.sequence DESC
     LIMIT 1
   )`;
+
+export const runForkSource = (sql: SqlClient.SqlClient, tableAlias: "thread" | "fork") => sql`CASE
+  WHEN ${hasUsableForkAncestry(sql, tableAlias)}
+  THEN CASE
+    WHEN json_extract(${sql(`${tableAlias}.payload_json`)}, '$.forkedFrom.type') = 'run'
+    THEN json_extract(${sql(`${tableAlias}.payload_json`)}, '$.forkedFrom.threadId')
+  END
+  ELSE ${eventForkSource(sql, tableAlias)}
+END`;
 
 /** CTE of threads whose history a live run fork, or a fork of it, still shows, or a pending merge-back reads. */
 export const shownThreads = (sql: SqlClient.SqlClient) => sql`shown(thread_id) AS (
@@ -82,7 +94,7 @@ export const shownThreads = (sql: SqlClient.SqlClient) => sql`shown(thread_id) A
       AND (CASE WHEN json_valid(payload_json)
         THEN json_extract(payload_json, '$.forkedFrom.type') END) = 'run'
     UNION
-    SELECT ${createdForkSource(sql, "thread")}
+    SELECT ${eventForkSource(sql, "thread")}
     FROM orchestration_v2_projection_threads AS thread
     WHERE thread.deleted_at IS NULL
       AND NOT ${hasUsableForkAncestry(sql, "thread")}
@@ -94,32 +106,34 @@ export const shownThreads = (sql: SqlClient.SqlClient) => sql`shown(thread_id) A
     WHERE transfer.type = 'merge_back' AND transfer.status = 'pending'
       AND target.deleted_at IS NULL
     UNION
-    SELECT CASE
-      WHEN ${hasUsableForkAncestry(sql, "fork")}
-      THEN CASE
-        WHEN json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
-        THEN json_extract(fork.payload_json, '$.forkedFrom.threadId')
-      END
-      ELSE ${createdForkSource(sql, "fork")}
-    END
+    SELECT ${runForkSource(sql, "fork")}
     FROM shown
     JOIN orchestration_v2_projection_threads AS fork ON fork.thread_id = shown.thread_id
   )`;
 
-/** True when a live thread or shown fork lacks usable fork ancestry in both projection and thread.created. */
-export const shownThreadsIncomplete = (sql: SqlClient.SqlClient) => sql`(
+/**
+ * True when a live thread or shown fork in the candidate thread's project lacks usable fork
+ * ancestry in both its projection and thread events (run forks stay within one project).
+ */
+export const shownThreadsIncompleteForProject = (
+  sql: SqlClient.SqlClient,
+  candidateAlias: "thread",
+) => {
+  const projectId = sql(`${candidateAlias}.project_id`);
+  return sql`(
     EXISTS (
       SELECT 1
-      FROM orchestration_v2_projection_threads AS thread
-      WHERE thread.deleted_at IS NULL
-        AND NOT ${hasUsableForkAncestry(sql, "thread")}
+      FROM orchestration_v2_projection_threads AS unresolved
+      WHERE unresolved.deleted_at IS NULL
+        AND unresolved.project_id = ${projectId}
+        AND NOT ${hasUsableForkAncestry(sql, "unresolved")}
         AND NOT EXISTS (
           SELECT 1 FROM orchestration_events AS ev
             INDEXED BY idx_orchestration_events_agent_stream_sequence
           WHERE ev.application_event_version = 2
             AND ev.aggregate_kind = 'thread'
-            AND ev.stream_id = thread.thread_id
-            AND ev.event_type = 'thread.created'
+            AND ev.stream_id = unresolved.thread_id
+            AND ev.event_type LIKE 'thread.%'
             AND ${hasUsableForkAncestry(sql, "ev")}
         )
     )
@@ -127,18 +141,20 @@ export const shownThreadsIncomplete = (sql: SqlClient.SqlClient) => sql`(
       SELECT 1
       FROM shown
       JOIN orchestration_v2_projection_threads AS fork ON fork.thread_id = shown.thread_id
-      WHERE NOT ${hasUsableForkAncestry(sql, "fork")}
+      WHERE fork.project_id = ${projectId}
+        AND NOT ${hasUsableForkAncestry(sql, "fork")}
         AND NOT EXISTS (
           SELECT 1 FROM orchestration_events AS ev
             INDEXED BY idx_orchestration_events_agent_stream_sequence
           WHERE ev.application_event_version = 2
             AND ev.aggregate_kind = 'thread'
             AND ev.stream_id = fork.thread_id
-            AND ev.event_type = 'thread.created'
+            AND ev.event_type LIKE 'thread.%'
             AND ${hasUsableForkAncestry(sql, "ev")}
         )
     )
   )`;
+};
 
 /**
  * Deletes tool calls, their output and reasoning that nobody reads anymore. Messages, answers,
@@ -158,7 +174,7 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
       WITH RECURSIVE ${shownThreads(sql)}
       SELECT 1
       WHERE thread.thread_id IN (SELECT thread_id FROM shown WHERE thread_id IS NOT NULL)
-        OR ${shownThreadsIncomplete(sql)}
+        OR ${shownThreadsIncompleteForProject(sql, "thread")}
     )
   )`;
   // A provider's own subagent works in turns without a run.

@@ -17,8 +17,9 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import {
   expiredOutputMark,
   makeStepRetention,
+  runForkSource,
   shownThreads,
-  shownThreadsIncomplete,
+  shownThreadsIncompleteForProject,
 } from "./StepRetention.ts";
 
 export class ProjectionMaintenanceError extends Schema.TaggedError<ProjectionMaintenanceError>()(
@@ -539,30 +540,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             sql`
               SELECT ${deletedThreadId}
               UNION
-              SELECT CASE
-                WHEN json_valid(fork.payload_json)
-                THEN CASE
-                  WHEN json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
-                  THEN json_extract(fork.payload_json, '$.forkedFrom.threadId')
-                END
-                ELSE (
-                  SELECT CASE
-                    WHEN json_valid(ev.payload_json)
-                    THEN CASE
-                      WHEN json_extract(ev.payload_json, '$.forkedFrom.type') = 'run'
-                      THEN json_extract(ev.payload_json, '$.forkedFrom.threadId')
-                    END
-                  END
-                  FROM orchestration_events AS ev
-                    INDEXED BY idx_orchestration_events_agent_stream_sequence
-                  WHERE ev.application_event_version = 2
-                    AND ev.aggregate_kind = 'thread'
-                    AND ev.stream_id = fork.thread_id
-                    AND ev.event_type = 'thread.created'
-                  ORDER BY ev.sequence DESC
-                  LIMIT 1
-                )
-              END
+              SELECT ${runForkSource(sql, "fork")}
               FROM candidate
               JOIN orchestration_v2_projection_threads AS fork
                 ON fork.thread_id = candidate.thread_id
@@ -573,7 +551,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = candidate.thread_id
       WHERE thread.deleted_at IS NOT NULL
         AND thread.thread_id NOT IN (SELECT thread_id FROM shown WHERE thread_id IS NOT NULL)
-        AND NOT ${shownThreadsIncomplete(sql)}
+        AND NOT ${shownThreadsIncompleteForProject(sql, "thread")}
         -- Earlier effects still read the thread; a later purge or sweep takes it.
         AND NOT EXISTS (
           SELECT 1 FROM orchestration_v2_effect_outbox AS effect

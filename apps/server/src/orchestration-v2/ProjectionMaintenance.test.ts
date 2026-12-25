@@ -1562,9 +1562,14 @@ it.effect("pruneSteps and recursive fork checks preserve ancestors across damage
     const sql = yield* SqlClient.SqlClient;
     const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
     const now = yield* DateTime.now;
-    const root = makeThread(ThreadId.make("thread:fork-root"), now);
+    const forkProjectId = ProjectId.make("project:fork-chain");
+    const root: OrchestrationV2AppThread = {
+      ...makeThread(ThreadId.make("thread:fork-root"), now),
+      projectId: forkProjectId,
+    };
     const middle: OrchestrationV2AppThread = {
       ...makeThread(ThreadId.make("thread:fork-middle"), now),
+      projectId: forkProjectId,
       forkedFrom: {
         type: "run",
         threadId: root.id,
@@ -1573,6 +1578,7 @@ it.effect("pruneSteps and recursive fork checks preserve ancestors across damage
     };
     const leaf: OrchestrationV2AppThread = {
       ...makeThread(ThreadId.make("thread:fork-leaf"), now),
+      projectId: forkProjectId,
       forkedFrom: {
         type: "run",
         threadId: middle.id,
@@ -1580,15 +1586,21 @@ it.effect("pruneSteps and recursive fork checks preserve ancestors across damage
       },
     };
     const idle = makeThread(ThreadId.make("thread:idle-healthy"), now);
+    const otherProjectDeleted = makeThread(ThreadId.make("thread:other-project-deleted"), now);
     yield* writeThread(root, now);
     yield* writeThread(middle, now);
     yield* writeThread(leaf, now);
     yield* writeThread(idle, now);
+    yield* writeThread(otherProjectDeleted, now);
     yield* ingest([itemEvent(idle.id, now, itemSpecs[0], 69)]);
     yield* ingest([itemEvent(middle.id, now, itemSpecs[1], 69)]);
     yield* deleteThread(root, now);
     yield* deleteThread(middle, now);
-    // Damage middle's projection JSON; leaf -> middle -> root must still protect root via thread.created.
+    yield* deleteThread(otherProjectDeleted, now);
+    // Damage leaf with '{}' and middle with ''; both recover their fork links via thread.* events.
+    yield* sql`
+      UPDATE orchestration_v2_projection_threads SET payload_json = '{}' WHERE thread_id = ${leaf.id}
+    `;
     yield* sql`
       UPDATE orchestration_v2_projection_threads SET payload_json = '' WHERE thread_id = ${middle.id}
     `;
@@ -1604,6 +1616,28 @@ it.effect("pruneSteps and recursive fork checks preserve ancestors across damage
     assert.equal(yield* maintenance.purgeDeletedThread(root.id), 0);
     assert.isAbove(yield* contentRowCount(root.id), 0);
 
+    // Unusable thread events ('null', '{}', '') on middle or leaf keep ancestors in the same project
+    // protected without blocking cleanup in unrelated projects.
+    for (const badPayload of ["null", "{}", ""]) {
+      yield* sql`
+        UPDATE orchestration_events SET payload_json = ${badPayload}
+        WHERE stream_id = ${middle.id} AND event_type LIKE 'thread.%'
+      `;
+      assert.equal(yield* maintenance.purgeDeletedThread(root.id), 0);
+      assert.isAbove(yield* contentRowCount(root.id), 0);
+    }
+
+    yield* sql`
+      UPDATE orchestration_events SET payload_json = '{}'
+      WHERE stream_id = ${leaf.id} AND event_type LIKE 'thread.%'
+    `;
+    assert.equal(yield* maintenance.purgeDeletedThread(middle.id), 0);
+    assert.isAbove(yield* contentRowCount(middle.id), 0);
+
+    // Unrelated projects still purge deleted threads and prune idle steps normally.
+    assert.isAbove(yield* maintenance.purgeDeletedThread(otherProjectDeleted.id), 0);
+    assert.equal(yield* contentRowCount(otherProjectDeleted.id), 0);
+
     yield* TestClock.adjust("31 days");
     const stepSummary = yield* maintenance.pruneSteps();
     assert.equal(stepSummary.deletedStepCount, 1);
@@ -1617,26 +1651,5 @@ it.effect("pruneSteps and recursive fork checks preserve ancestors across damage
       { turn_item_id: "item:damaged-tool" },
       { turn_item_id: "turn-item:compaction:reasoning" },
     ]);
-
-    // Unusable creation payloads ('null', '{}', '') on either an intermediate or live fork must keep root protected.
-    for (const badPayload of ["null", "{}", ""]) {
-      yield* sql`
-        UPDATE orchestration_events SET payload_json = ${badPayload}
-        WHERE stream_id = ${middle.id} AND event_type = 'thread.created'
-      `;
-      assert.equal(yield* maintenance.purgeDeletedThread(root.id), 0);
-      assert.isAbove(yield* contentRowCount(root.id), 0);
-    }
-
-    // Also verify a live fork with damaged projection + unusable thread.created keeps its source protected.
-    yield* sql`
-      UPDATE orchestration_v2_projection_threads SET payload_json = '' WHERE thread_id = ${leaf.id}
-    `;
-    yield* sql`
-      UPDATE orchestration_events SET payload_json = '{}'
-      WHERE stream_id = ${leaf.id} AND event_type = 'thread.created'
-    `;
-    assert.equal(yield* maintenance.purgeDeletedThread(middle.id), 0);
-    assert.isAbove(yield* contentRowCount(middle.id), 0);
   }).pipe(Effect.provide(layerTest)),
 );
