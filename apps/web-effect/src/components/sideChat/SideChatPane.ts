@@ -1556,7 +1556,7 @@ const SideChatPaneBase = Html.component({
                               case "RequestedOpenFile":
                                 return SideChatPaneMessage.PressedFileLink({
                                   path: event.path,
-                                  line: event.line ?? 1,
+                                  line: event.line ?? 0,
                                   directory: event.isDirectory,
                                   ...(event.lookupPath === undefined || event.rowId === undefined
                                     ? {}
@@ -1688,7 +1688,7 @@ const SideChatPaneBase = Html.component({
                   case "RequestedOpenFileLink":
                     return SideChatPaneMessage.PressedFileLink({
                       path: event.path,
-                      line: event.line ?? 1,
+                      line: event.line ?? 0,
                       directory: event.isDirectory,
                     });
                   case "RequestedFork":

@@ -560,6 +560,37 @@ it.effect(
     ),
 );
 
+it.effect("a chat link to a Markdown file with no line opens it rendered, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("See", { exact: false })).toExist();
+    yield* play.mounted(
+      Locator.and(Locator.className("t3-chat-markdown"), Locator.text("See", { exact: false })),
+      DrawChatMarkdown,
+      {
+        _tag: "chip",
+        target: {
+          anchorId: "t3-chat-file-label-1",
+          path: "/workspace/codething-mvp/docs/notes.md",
+          targetPath: "/workspace/codething-mvp/docs/notes.md",
+          line: null,
+          column: null,
+          isDirectory: false,
+          relativePath: "docs/notes.md",
+          media: null,
+        },
+        gesture: "open",
+        x: 0,
+        y: 0,
+      },
+    );
+    const dialog = HtmlLocator.role("dialog");
+    yield* play
+      .expect(Locator.inside(dialog, HtmlLocator.role("button", { name: "Show markdown source" })))
+      .toExist();
+  }).pipe(Effect.provide(notesLinkApp)),
+);
+
 it.effect(
   "a file in a folder named ~ goes into the prompt as a relative mention, not a home path, as apps/web (#64350)",
   () =>

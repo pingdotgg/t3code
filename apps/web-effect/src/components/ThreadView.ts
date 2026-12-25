@@ -2109,7 +2109,7 @@ function onTimelineEvent(event: ThreadTimelineEvents): ThreadViewMessage | undef
     case "RequestedOpenFile":
       return ThreadViewMessage.RequestedOpenFileInPanel({
         path: event.path,
-        line: event.line ?? 1,
+        line: event.line ?? 0,
         link: true,
         ...(event.isDirectory ? { directory: true } : {}),
         ...(event.lookupPath === undefined || event.rowId === undefined
@@ -5346,7 +5346,7 @@ const ThreadViewBase = Html.component({
                               case "RequestedOpenFileLink":
                                 return ThreadViewMessage.RequestedOpenFileInPanel({
                                   path: event.path,
-                                  line: event.line ?? 1,
+                                  line: event.line ?? 0,
                                   link: true,
                                   ...(event.isDirectory ? { directory: true } : {}),
                                 });
