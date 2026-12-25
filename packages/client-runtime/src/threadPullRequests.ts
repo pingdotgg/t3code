@@ -1,5 +1,8 @@
 import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import type {
+  ThreadPullRequestLink,
+  ThreadPullRequestSnapshot,
+} from "@t3tools/contracts/threadPullRequest";
 import { graphemeCutIndex } from "@t3tools/shared/String";
 import {
   makeThreadPullRequests,
@@ -82,6 +85,23 @@ export function isBranchPullRequestLinkedElsewhere(
     linked.has(`${thread.projectId} ${key}`) &&
     !threadPullRequestsOf(thread).some((link) => threadPullRequestKeyOf(link) === key)
   );
+}
+
+/**
+ * What a linked pull request's row shows before, or without, a detail read. Null checks are an
+ * explicit clear; diff counts come from the snapshot only while it describes the same update.
+ */
+export function linkedPullRequestPreview(
+  summary: PullRequestSummary | null,
+  snapshot: ThreadPullRequestSnapshot | null,
+): PullRequestSummary | ThreadPullRequestSnapshot | null {
+  if (summary === null || snapshot === null) return summary ?? snapshot;
+  return {
+    ...(summary.updatedAt === snapshot.updatedAt ? snapshot : null),
+    ...summary,
+    isDraft: summary.isDraft ?? snapshot.isDraft,
+    checksState: summary.checksState === undefined ? snapshot.checksState : summary.checksState,
+  };
 }
 
 export type PullRequestRankStatus = Pick<

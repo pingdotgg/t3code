@@ -58,6 +58,7 @@ import {
   type PullRequestConversationThread,
   type PullRequestReviewThread,
   type PullRequestState,
+  type PullRequestSummary,
   type PullRequestUpdateMethod,
 } from "@t3tools/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
@@ -309,7 +310,7 @@ export function isStackedPullRequestBase(
 }
 
 export function isPullRequestConflicting(
-  detail: Pick<PullRequestDetail, "state" | "mergeability"> | null,
+  detail: Pick<PullRequestSummary, "state" | "mergeability"> | null,
 ): boolean {
   return detail?.state === "open" && detail.mergeability === "conflicting";
 }

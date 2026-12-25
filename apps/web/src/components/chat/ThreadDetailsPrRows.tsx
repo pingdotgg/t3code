@@ -5,6 +5,7 @@ import type { VcsStatusResult } from "@t3tools/contracts/git";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
+  linkedPullRequestPreview,
   pullRequestListLines,
   resolveThreadPullRequestChains,
   threadPullRequestKeyOf,
@@ -62,15 +63,11 @@ function ThreadDetailsPrLinkRow({
         ) ?? null);
   const linked = useLinkedPullRequestStatus(environmentId, projectId, link);
   const pr = linked?.pr ?? null;
-  const summary = linked?.summary;
-  const snapshot = link.snapshot;
-  const fallback = summary?.updatedAt === snapshot?.updatedAt ? snapshot : null;
-  const { isDraft = snapshot?.isDraft, checksState = snapshot?.checksState } = summary ?? {};
   return (
     <ThreadDetailsPrRow
       environmentId={environmentId}
       pr={pr}
-      summary={summary ? { ...fallback, ...summary, isDraft, checksState } : snapshot}
+      summary={linkedPullRequestPreview(linked?.summary ?? null, link.snapshot)}
       number={link.number}
       reference={link}
       status={prStatusIndicator(pr, linked?.sourceControlProvider, m)}

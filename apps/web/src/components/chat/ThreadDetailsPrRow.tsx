@@ -204,7 +204,7 @@ export function ThreadDetailsPrRow({
   if (confirmingMerge && rowAction !== "merge") {
     setConfirmingMerge(false);
   }
-  const conflicting = isPullRequestConflicting(detail);
+  const conflicting = isPullRequestConflicting(preview);
   const checksState = detail === null ? "none" : classifyPullRequestChecks(detail.checks);
   const checksRollup =
     detail === null ? (summary?.checksState ?? null) : pullRequestChecksState(detail.checks);
