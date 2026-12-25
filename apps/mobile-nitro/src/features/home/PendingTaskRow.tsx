@@ -2,6 +2,10 @@ import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import {
+  MOBILE_DEFAULT_STORED_LAYOUT,
+  resolveSidebarRowLayout,
+} from "@t3tools/client-runtime/thread-row-layout";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
@@ -11,6 +15,7 @@ import { openNewChatWithDraft } from "../../navigation/rootNavigation.ts";
 import { clearDraftAttachments } from "../../state/composerAttachments.ts";
 import { clearComposerDraft, forgetNewChatTarget } from "../../state/composerDrafts.ts";
 import { newChatDraftAtom, type PendingTask } from "../../state/newChat.ts";
+import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { clearReviewComments } from "../../state/reviewComments.ts";
 import { holdQueuedChat, removeQueuedChat, retryQueuedChat } from "../../state/threadOutbox.ts";
@@ -182,7 +187,13 @@ export function PendingTaskRow(props: {
   const handleAction = (id: string): Promise<boolean> =>
     id === "retry" && failed ? retryQueuedChat(task.messageId) : confirmDelete(task);
 
-  const titleInset = project === null ? 0 : PROJECT_ICON_SIZE + 8;
+  const hidesProjectIcon = useAtomValue(preferencesAtom, (preferences) =>
+    resolveSidebarRowLayout(preferences.threadRowLayout, MOBILE_DEFAULT_STORED_LAYOUT).hidden.some(
+      (token) => token.id === "projectIcon",
+    ),
+  );
+  const iconProject = hidesProjectIcon ? null : project;
+  const titleInset = iconProject === null ? 0 : PROJECT_ICON_SIZE + 8;
   const row = (
     <Pressable
       onPress={() => void openPendingTask(task, props.environmentLabel)}
@@ -197,14 +208,14 @@ export function PendingTaskRow(props: {
         }}
       >
         <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
-          {project === null ? null : (
+          {iconProject === null ? null : (
             <View layout={{ height: TITLE_LINE_HEIGHT, justifyContent: "center" }}>
               <ProjectFavicon
                 environmentId={task.environmentId}
-                projectTitle={project.title}
-                workspaceRoot={project.workspaceRoot}
-                faviconPath={project.faviconPath}
-                projectIcon={project.projectIcon}
+                projectTitle={iconProject.title}
+                workspaceRoot={iconProject.workspaceRoot}
+                faviconPath={iconProject.faviconPath}
+                projectIcon={iconProject.projectIcon}
                 size={PROJECT_ICON_SIZE}
                 {...(props.projectIconFallbacks === undefined
                   ? {}

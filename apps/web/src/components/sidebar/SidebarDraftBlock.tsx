@@ -39,11 +39,22 @@ import {
   sidebarCardHeightRem,
 } from "./SidebarThreadRow";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { resolveSidebarRowLines, type SidebarRowLayout } from "./sidebarRowLayout";
+import {
+  resolveSidebarRowLines,
+  type SidebarRowItemId,
+  type SidebarRowLayout,
+} from "./sidebarRowLayout";
+
+/** The project line above the preview, or null when the layout hides both of its items. */
+function draftProjectLine(layout: SidebarRowLayout) {
+  const shows = (id: SidebarRowItemId) => !layout.hidden.some((token) => token.id === id);
+  const line = { icon: shows("projectIcon"), name: shows("projectName") };
+  return line.icon || line.name ? line : null;
+}
 
 /**
  * As tall as a thread card with something for every item on the layout, but never shorter than the
- * draft's own two lines (header and preview).
+ * draft's own lines.
  */
 function draftCardHeightRem(layout: SidebarRowLayout): number {
   const titleLine =
@@ -65,7 +76,7 @@ function draftCardHeightRem(layout: SidebarRowLayout): number {
     titleLine,
     reservesWrappedTitle: titleWraps && (titleLine === "top" || layout.keepLines.length > 0),
   });
-  return Math.max(threadCardHeight, 60 / 16);
+  return Math.max(threadCardHeight, (draftProjectLine(layout) === null ? 36 : 60) / 16);
 }
 
 const EMPTY_COMPOSER_PARTS = {
@@ -134,6 +145,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   isActive: boolean;
   jumpLabel: string | null;
   cardHeight: string;
+  layout: SidebarRowLayout;
   onNavigate: (draftId: DraftId) => void;
   onDiscard: (draftId: DraftId) => void;
   onContextMenu: (
@@ -188,6 +200,18 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
     projectDisplayName: props.projectDisplayName,
     isActive: props.isActive,
   });
+  const projectLine = draftProjectLine(props.layout);
+  const previewLine = (
+    <div
+      className={cn(
+        "truncate text-start text-sm font-medium text-foreground/90",
+        projectLine === null ? "min-w-0 flex-1" : "mt-0.5",
+      )}
+      dir={markdownProseDirection(preview)}
+    >
+      {preview}
+    </div>
+  );
   const handleActivate = () => onNavigate(draftId);
   const handleKeyDown = (event: ReactKeyboardEvent) => {
     // Keys targeting the nested discard button belong to the button:
@@ -245,19 +269,22 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
         >
           <div className="flex h-5 min-w-0 items-center gap-1.5">
             <SquarePenIcon aria-hidden className={draftPenClassName} />
-            {props.project ? (
+            {projectLine?.icon && props.project ? (
               <ProjectFavicon
                 project={props.project}
                 fallbackProjects={props.projectIconFallbacks}
                 className="size-4 shrink-0"
               />
             ) : null}
-            <span
-              className="min-w-0 flex-1 truncate text-xs font-medium text-secondary-label"
-              dir={props.projectDisplayName ? textDirection(props.projectDisplayName) : undefined}
-            >
-              {props.projectDisplayName}
-            </span>
+            {projectLine === null ? previewLine : null}
+            {projectLine?.name ? (
+              <span
+                className="min-w-0 flex-1 truncate text-xs font-medium text-secondary-label"
+                dir={props.projectDisplayName ? textDirection(props.projectDisplayName) : undefined}
+              >
+                {props.projectDisplayName}
+              </span>
+            ) : null}
             <span
               className={cn(
                 "ml-auto flex h-5 min-w-5 shrink-0 items-center justify-end",
@@ -284,12 +311,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
               {props.jumpLabel ? <JumpHintBadge label={props.jumpLabel} /> : null}
             </span>
           </div>
-          <div
-            className="mt-0.5 truncate text-start text-sm font-medium text-foreground/90"
-            dir={markdownProseDirection(preview)}
-          >
-            {preview}
-          </div>
+          {projectLine === null ? null : previewLine}
         </div>
       </div>
     </li>
@@ -420,6 +442,7 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
             isActive={draftId === props.routeDraftId}
             jumpLabel={props.jumpLabelByDraftId?.get(draftId) ?? null}
             cardHeight={cardHeight}
+            layout={props.layout}
             onNavigate={props.onNavigateToDraft}
             onDiscard={discardComposerDraft}
             onContextMenu={props.onDraftContextMenu}
