@@ -2706,15 +2706,15 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           { onPrompt: (i) => prompts.push(i) },
         ).pipe(offerLayer((r) => Effect.sync(() => void offers.push(r))));
         assert.equal((yield* thread.turn("/quick")).terminal.status, "failed");
-        assert.isTrue(
-          harness
-            .eventsOf("provider_turn.updated")
-            .some(
-              ({ providerTurn }) =>
-                providerTurn.status === "running" &&
-                providerTurn.nativeTurnRef?.nativeId === "command-cursor:",
-            ),
-        );
+        // OpenCode never learns a command's ID, so no stored ID may read as a lost prompt.
+        for (const { providerTurn } of harness.eventsOf("provider_turn.updated")) {
+          assert.isTrue(
+            yield* session.nativeTurnKept!({
+              providerThread: thread.currentProviderThread(),
+              nativeTurnId: providerTurn.nativeTurnRef!.nativeId!,
+            }),
+          );
+        }
         assert.lengthOf(offers, 0);
         assert.isFalse(
           yield* session.hasPendingBackgroundWorkForThread!(thread.currentProviderThread()),

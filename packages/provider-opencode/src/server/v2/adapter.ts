@@ -787,6 +787,10 @@ type ModelRef = ReturnType<typeof Model.Ref.make>;
 // Pre-acknowledgement IDs also establish fork/rollback boundaries.
 const turnPromptId = (sessionId: string, attemptId: string) =>
   SessionMessage.ID.make(`msg_t3_turn_${sessionId}:${attemptId}`);
+// OpenCode takes no ID for a command, so a turn that may be one never stores a prompt ID it would miss.
+const COMMAND_TURN = "msg_t3_command_";
+const commandTurnId = (sessionId: string, attemptId: string) =>
+  `${COMMAND_TURN}${sessionId}:${attemptId}`;
 const steerPromptId = (sessionId: string, messageId: string) =>
   SessionMessage.ID.make(`msg_t3_steer_${sessionId}:${messageId}`);
 const isOwnPrompt = (inboxId: string) => inboxId.startsWith("msg_t3_");
@@ -833,6 +837,11 @@ const commandOf = (text: string) => {
   const match = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim());
   return match === null ? undefined : { name: match[1]!, text: match[2] ?? "" };
 };
+
+const mayBeCommand = ({ message }: ProviderAdapter.ProviderAdapterTurnInput) =>
+  message.attachments.length === 0 &&
+  message.text.trim() !== "/compact" &&
+  commandOf(message.text) !== undefined;
 
 const skillMentions = (text: string) => [
   ...new Set([...text.matchAll(SKILL_MENTION_PATTERN)].flatMap((match) => match[2] ?? [])),
@@ -5544,7 +5553,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         nativeTurnRef: ref(
           isContinuation(turnInput)
             ? wakeTurnId(state.sessionId, turnInput.attemptId)
-            : turnPromptId(state.sessionId, turnInput.attemptId),
+            : mayBeCommand(turnInput)
+              ? commandTurnId(state.sessionId, turnInput.attemptId)
+              : turnPromptId(state.sessionId, turnInput.attemptId),
           "weak",
         ),
         ordinal: turnInput.providerTurnOrdinal,
@@ -5815,8 +5826,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               ...turn.providerTurn,
               nativeTurnRef: ref(COMMAND_CURSOR + (newest.cursor.previous ?? ""), "weak"),
             };
-            // Stored before the send: after a restart, the prompt ID would read as a lost request.
-            yield* emitProviderTurn(turn, turn.providerTurn);
           }
           if (goalCommand?.type === "pause" || goalCommand?.type === "clear") {
             // OpenCode rejects pausing or clearing a missing goal; Codex treats that as a no-op.
@@ -5922,6 +5931,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const messageText = turnInput.resume ? "" : yield* promptText(turnInput);
       yield* turnInput.onPromptOffer ?? Effect.void;
       if (!sending()) return;
+      if (turn.providerTurn.nativeTurnRef?.nativeId?.startsWith(COMMAND_TURN)) {
+        turn.providerTurn = { ...turn.providerTurn, nativeTurnRef: ref(id, "weak") };
+        yield* emitProviderTurn(turn, turn.providerTurn);
+      }
       return yield* client.session
         .prompt({
           sessionID,
@@ -6093,7 +6106,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       nativeTurnKept: Effect.fn("OpenCode2Adapter.nativeTurnKept")(
         function* ({ providerThread, nativeTurnId }) {
           // Only prompts and compactions carry an ID OpenCode can look up.
-          if (!nativeTurnId.startsWith("msg_")) return true;
+          if (!nativeTurnId.startsWith("msg_") || nativeTurnId.startsWith(COMMAND_TURN))
+            return true;
           const sessionId = yield* sessionIdOf(providerThread);
           if (threads.get(sessionId)?.sentTurnId === nativeTurnId) return true;
           const sessionID = Session.ID.make(sessionId);
