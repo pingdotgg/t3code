@@ -226,7 +226,8 @@ describe("planShellResume", () => {
         expect(evictionLog.changesAfter(0)).toBeUndefined();
         expect(evictionLog.changesAfter(1)?.throughSequence).toBe(1_001);
 
-        // Archiving a subagent removes it from the active set so later updates count toward 50.
+        // Archiving a subagent removes it from the active set; unarchiving restores filtering;
+        // deleting removes it permanently so later updates count toward 50.
         const archivedIds = Array.from({ length: 51 }, (_, index) => `archived:${index}`);
         const archiveLog = makeShellChangeLog(undefined, { knownSubagentThreadIds: archivedIds });
         let archiveSeq = 1;
@@ -238,6 +239,24 @@ describe("planShellResume", () => {
           archivedIds.map((subId) => threadEvent(archiveSeq++, subId, "message.updated")),
         );
         expect(archiveLog.changesAfter(afterArchive)).toBeUndefined();
+
+        archiveLog.record(
+          archivedIds.map((subId) => threadEvent(archiveSeq++, subId, "thread.unarchived")),
+        );
+        const afterUnarchive = archiveSeq - 1;
+        archiveLog.record(
+          archivedIds.map((subId) => threadEvent(archiveSeq++, subId, "message.updated")),
+        );
+        expect(archiveLog.changesAfter(afterUnarchive)?.throughSequence).toBe(archiveSeq - 1);
+
+        archiveLog.record(
+          archivedIds.map((subId) => threadEvent(archiveSeq++, subId, "thread.deleted")),
+        );
+        const afterDelete = archiveSeq - 1;
+        archiveLog.record(
+          archivedIds.map((subId) => threadEvent(archiveSeq++, subId, "message.updated")),
+        );
+        expect(archiveLog.changesAfter(afterDelete)).toBeUndefined();
 
         // More than 50 distinct visible changes after a cursor still falls back to snapshot.
         const visibleLog = makeShellChangeLog();

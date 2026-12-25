@@ -60,6 +60,7 @@ export function makeShellChangeLog(
   // Ordered by each key's last change, oldest first.
   const changes = new Map<string, ShellChange>();
   const subagentThreadIds = new Set<string>(options?.knownSubagentThreadIds);
+  const archivedSubagentThreadIds = new Set<string>();
   let head: number | undefined;
   let coveredAfter = Number.POSITIVE_INFINITY;
 
@@ -96,10 +97,21 @@ export function makeShellChangeLog(
         }
         head = stored.sequence;
         if (!("aggregateKind" in stored)) {
+          const { threadId, type } = stored.event;
           if (isSubagentCreated(stored.event)) {
-            subagentThreadIds.add(stored.event.threadId);
-          } else if (stored.event.type === "thread.archived") {
-            subagentThreadIds.delete(stored.event.threadId);
+            subagentThreadIds.add(threadId);
+            archivedSubagentThreadIds.delete(threadId);
+          } else if (type === "thread.archived") {
+            if (subagentThreadIds.delete(threadId)) {
+              archivedSubagentThreadIds.add(threadId);
+            }
+          } else if (type === "thread.unarchived") {
+            if (archivedSubagentThreadIds.delete(threadId)) {
+              subagentThreadIds.add(threadId);
+            }
+          } else if (type === "thread.deleted") {
+            subagentThreadIds.delete(threadId);
+            archivedSubagentThreadIds.delete(threadId);
           }
         }
         const key =
