@@ -2677,8 +2677,8 @@ code {
   --diff-deletion-foreground: var(--diff-deletion);
   --diffs-addition-color-override: var(--diff-addition);
   --diffs-deletion-color-override: var(--diff-deletion);
+  /* Marks selected and annotated lines, whose default blue disappears on blue additions. */
   --diffs-modified-color-override: light-dark(var(--color-purple-600), var(--color-purple-400));
-  --diffs-selection-color-override: light-dark(var(--color-purple-600), var(--color-purple-400));
   --trees-status-added-override: var(--diff-addition);
   --trees-status-deleted-override: var(--diff-deletion);
   --trees-status-untracked-override: var(--diff-addition);
