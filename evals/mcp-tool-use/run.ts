@@ -109,6 +109,7 @@ import {
 import { transportFailure } from "../../apps/server/src/peer/PeerMcpClient.ts";
 import { proxyConfig } from "../shared/proxy.ts";
 import { changeRequestsCreatedBy } from "../../apps/server/src/orchestration-v2/PullRequestSyncReactor.ts";
+import { PULL_REQUEST_ENDED_CLOSING } from "../../apps/server/src/orchestration-v2/pullRequestWatch.ts";
 import { type BackgroundWait, makeBackgroundWait } from "./backgroundWait.ts";
 import { DeviceExpect, gradeDevice } from "./device-grading.ts";
 import { FileLinksExpect, gradeFileLinks } from "./file-link-grading.ts";
@@ -1861,7 +1862,9 @@ export const t3Default = (
       }
       return {
         ...pullRequest(sample.repo, { number }),
-        state: input.auto === true ? "open" : "merged",
+        ...(input.auto === true
+          ? { state: "open" }
+          : { state: "merged", next: PULL_REQUEST_ENDED_CLOSING }),
       };
     }
     case "ci_logs":
