@@ -3273,6 +3273,7 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
   it.effect("claims other threads' work ahead of a deleted thread's cleanup", () =>
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const sql = yield* SqlClient.SqlClient;
       const workerId = "deleted-cleanup-worker";
       const deletedThreadId = ThreadId.make("thread:foundation-deleted-cleanup:deleted");
       const deleteCommandId = CommandId.make("command:foundation-deleted-cleanup:delete");
@@ -3305,8 +3306,14 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
       ]);
 
       const claimed: Array<string> = [];
+      const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
       while (true) {
-        const next = yield* outbox.claimNext({ workerId });
+        const next = yield* outbox.claimNext({ workerId }).pipe(
+          Effect.provideService(Statement.CurrentTransformer, (statement) => {
+            statements.push(statement.compile());
+            return Effect.succeed(statement);
+          }),
+        );
         if (Option.isNone(next)) break;
         claimed.push(next.value.id);
         yield* outbox.succeed({ effectId: next.value.id, workerId });
@@ -3318,6 +3325,15 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
         "effect:foundation-deleted-cleanup:a-1-terminal.cleanup",
         "effect:foundation-deleted-cleanup:a-2-thread-content.purge",
       ]);
+      // Without this index every claim reads the whole backlog of a large deletion.
+      const [claimQuery, claimParams] = statements[0]!;
+      const plan = yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${claimQuery}`,
+        claimParams,
+      );
+      assert.isTrue(
+        plan.some((row) => row.detail.includes("orchestration_v2_effect_outbox_claim_live_idx")),
+      );
     }).pipe(Effect.provide(Layer.fresh(layerEffectOutboxProvided))),
   );
 

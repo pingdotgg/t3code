@@ -491,6 +491,11 @@ const migrationEntries = [
     () => import("./Migrations/165_RunRestartContinuationIndex.ts"),
   ],
   [166, "RefreshEscapeSearchText", () => import("./Migrations/166_RefreshEscapeSearchText.ts")],
+  [
+    167,
+    "DeletedThreadCleanupClaims",
+    () => import("./Migrations/167_DeletedThreadCleanupClaims.ts"),
+  ],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
