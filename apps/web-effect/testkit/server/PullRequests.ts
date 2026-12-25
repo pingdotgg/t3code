@@ -34,9 +34,16 @@ export interface PullRequestsOptions {
   readonly holdActivity?: boolean;
   /** The projects whose hosts refused a search, for every search (a query) the list sends. */
   readonly searchErrors?: ReadonlyArray<PullRequestListProjectError>;
+  /**
+   * Rows per list page, as a host reads them; unset answers every row in one page. A query is
+   * matched within the page read, as the server does for hosts that do not search themselves.
+   */
+  readonly pageSize?: number;
 }
 
 const VIEWER = "julius";
+/** The one cursor the paged list answers with: the offset of the next page. */
+const PAGE_CURSOR = "proj-1";
 // What the viewer writes is stamped after the hosted data, as the host stamps it now.
 const NOW = "2026-11-27T00:00:00.000Z";
 const notFound = () =>
@@ -88,11 +95,18 @@ export const install = (
   });
 
   let listsFail = false;
-  const lists = answer(ctx.host, WS_METHODS.pullRequestsList, ({ query, state, involvement }) => {
+  const lists = answer(ctx.host, WS_METHODS.pullRequestsList, (input) => {
+    const { query, state, involvement } = input;
     const q = query?.toLowerCase();
     if (listsFail) {
       return Effect.fail(new PullRequestUnavailableError({ reason: "cli-unauthenticated" }));
     }
+    const listed = entries().filter(
+      (entry) => state === undefined || state === "all" || entry.state === state,
+    );
+    const start = Number(input.cursors?.[PAGE_CURSOR] ?? 0);
+    const end = options.pageSize === undefined ? listed.length : start + options.pageSize;
+    const truncated = end < listed.length;
     return Effect.succeed({
       viewers: hosted.size === 0 ? {} : { "github.com": VIEWER },
       providers:
@@ -108,8 +122,8 @@ export const install = (
                 detail: null,
               },
             ],
-      entries: entries()
-        .filter((entry) => state === undefined || state === "all" || entry.state === state)
+      entries: listed
+        .slice(start, end)
         .filter((entry) =>
           involvement === "authored"
             ? entry.author?.login === VIEWER
@@ -125,8 +139,8 @@ export const install = (
               .includes(q),
         ),
       errors: q === undefined ? [] : (options.searchErrors ?? []),
-      truncated: false,
-      nextCursors: {},
+      truncated,
+      nextCursors: truncated ? { [PAGE_CURSOR]: String(end) } : {},
     });
   });
   // A refresh asks the hosts again; the next reads answer it.

@@ -14,7 +14,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
-import { CLEAN_MAIN_CHECKOUT, project, thread } from "../testkit/FakeServer.ts";
+import { CLEAN_MAIN_CHECKOUT, project, pullRequest, thread } from "../testkit/FakeServer.ts";
 import { storedLocally } from "../testkit/FakeBrowser.ts";
 import { actor, initialMemoryPullRequests } from "../testkit/fixtures/SourceControl.ts";
 import { makePlayApp, type PlayHost, PlayServers } from "../testkit/PlayApp.ts";
@@ -650,6 +650,43 @@ it.effect(
                     message: "o/docs could not be read.",
                   },
                 ],
+              },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
+it.effect(
+  "a search with no match on the first page loads the next page, where the match shows, as apps/web (#64272)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Nothing matches “zebra”", { exact: true })).toExist();
+      yield* play
+        .expect(
+          Locator.text(
+            "Nothing loaded so far matches it. Load more pull requests to search older ones, or try fewer words.",
+            { exact: true },
+          ),
+        )
+        .toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Load more pull requests" }));
+      yield* play.expect(row(97)).toExist();
+      yield* play.expect(Locator.text("Nothing matches “zebra”", { exact: true })).toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/pull-requests?q=zebra",
+            primary: {
+              // The first page holds the two hosted pull requests; the match is older.
+              pullRequests: {
+                hosted: hosted(),
+                entries: [pullRequest({ number: 97, title: "Zebra-striped table rows" })],
+                pageSize: 2,
               },
             },
           }),
