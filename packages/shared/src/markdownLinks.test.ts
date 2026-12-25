@@ -12,6 +12,7 @@ import {
   inlineCodeFilePathCandidate,
   isInlineCodeFileLink,
   isMarkdownFileLinkLabel,
+  markdownWithLabelLinesInFileLinks,
   parseMarkdownFileLink,
 } from "./markdownLinks.ts";
 
@@ -22,6 +23,28 @@ describe("isMarkdownFileLinkLabel", () => {
     ["example.ts:12", "/repo/src/example.ts:12", true],
   ])("classifies %s for %s", (label, href, expected) => {
     expect(isMarkdownFileLinkLabel(label, href)).toBe(expected);
+  });
+});
+
+describe("markdownWithLabelLinesInFileLinks", () => {
+  // regression: #65887 a line only the label names is part of where the link goes
+  it.each([
+    ["[a.js:141](/repo/src/a.js)", "[a.js:141](/repo/src/a.js:141)"],
+    ["[**`src/a.js:4-9`**](</repo/src/a.js>)", "[**`src/a.js:4-9`**](</repo/src/a.js:4-9>)"],
+    ["[a.js#L7](C:\\repo\\.t3\\a.js)", "[a.js#L7](C:\\repo\\.t3\\a.js:7)"],
+    ["[a.md:3](/repo/a.md#intro)", "[a.md:3](/repo/a.md:3#intro)"],
+    ["[a.js:1](/r/a.js) and [a.js:9](/r/a.js)", "[a.js:1](/r/a.js:1) and [a.js:9](/r/a.js:9)"],
+  ])("rewrites %s", (markdown, expected) => {
+    expect(markdownWithLabelLinesInFileLinks(markdown)).toBe(expected);
+  });
+
+  it.each([
+    "[a.js:141](/repo/src/a.js:12)",
+    "[b.js:141](/repo/src/a.js)",
+    "[a.js:141](https://example.com/a.js)",
+    "`[a.js:141](/repo/src/a.js)`",
+  ])("keeps %s", (markdown) => {
+    expect(markdownWithLabelLinesInFileLinks(markdown)).toBe(markdown);
   });
 });
 

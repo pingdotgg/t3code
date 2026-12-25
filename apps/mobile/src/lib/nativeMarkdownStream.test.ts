@@ -98,3 +98,12 @@ describe("nativeMarkdown", () => {
     expect(labelled).toBe(1);
   });
 });
+
+// regression: #65887 the native view reports a pressed link by its destination alone
+it("gives file links the line only their label names, except where files are not links", () => {
+  const markdown = "See [app.ts:141](/tmp/app.ts).";
+  const render = (link: RegExp | undefined) =>
+    nativeMarkdown(markdown, { fileLink: link, math: false }).markdown;
+  expect(render(fileLink)).toBe("See [app.ts:141](/tmp/app.ts:141).");
+  expect(render(undefined)).toBe(markdown);
+});

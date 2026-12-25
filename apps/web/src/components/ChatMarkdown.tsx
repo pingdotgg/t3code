@@ -7,6 +7,7 @@ import { clientHostEnvironmentAtom } from "../state/clientHostEnvironment";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t3tools/shared/fileLinks";
 import {
   isMarkdownFileLinkLabel,
+  markdownFileLinkHrefAtLabelLine,
   shouldRenderMarkdownImageAsFileLink,
   extractInlineCodeSpans,
   encodeMarkdownLinkBoundaryWhitespace,
@@ -2028,9 +2029,14 @@ const CHAT_MARKDOWN_COMPONENTS = {
           `[${(label || fileLinkMeta.basename).replace(/[\\[\]]/g, (char) => `&#${char.charCodeAt(0)};`)}](${markdownDestination(normalizedHref)})`;
     // Path, blank, and image-only labels render as a chip; any other label is the link itself.
     const labelledWithFile = isMarkdownFileLinkLabel(label, normalizedHref);
+    const openedHref = markdownFileLinkHrefAtLabelLine(normalizedHref, label);
+    const openedMeta =
+      openedHref === normalizedHref
+        ? fileLinkMeta
+        : resolveMarkdownFileLinkMeta(openedHref, cwd, imageBaseDir ?? cwd, homeDirectory);
     // Media previews resolve the parsed host path; they do not understand the sandbox: scheme.
     return fileLinkChip(
-      fileLinkMeta,
+      openedMeta ?? fileLinkMeta,
       copyMarkdown,
       labelledWithFile,
       parseMarkdownSandboxFileLink(normalizedHref) ? undefined : normalizedHref,

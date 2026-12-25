@@ -540,6 +540,25 @@ export function isMarkdownFileLinkLabel(label: string, href: string): boolean {
   );
 }
 
+/**
+ * `href` with the line its label names (`layout.js:141`) when the label names the same file and
+ * the destination has no line of its own; otherwise `href` as written.
+ */
+export function markdownFileLinkHrefAtLabelLine(href: string, label: string): string {
+  const destination = parseMarkdownFileLink(href);
+  if (!destination || destination.line !== undefined) return href;
+  const trimmed = label.trim();
+  const hashIndex = trimmed.lastIndexOf("#");
+  const { path, line, column, endLine } =
+    hashIndex < 0
+      ? splitFilePathPosition(trimmed)
+      : splitFilePathPosition(trimmed.slice(0, hashIndex), trimmed.slice(hashIndex));
+  if (line === undefined || !isMarkdownFileLinkLabel(path, href)) return href;
+  const end = endLine ? `-${endLine}` : column ? `:${column}` : "";
+  const positioned = href.replace(/(?=[?#])|$/, `:${line}${end}`);
+  return parseMarkdownFileLink(positioned)?.path === destination.path ? positioned : href;
+}
+
 /** Only a label that names its file takes precedence over math inside it, as in `$org-$repo.ts`. */
 export function literalFileLinkLabel(
   source: string,
@@ -1226,6 +1245,39 @@ export function extractMarkdownLinkHrefs(text: string): string[] {
     if (href) hrefs.push({ href, offset: from });
   });
   return hrefs.map(({ href }) => href);
+}
+
+const LABEL_LINE_PATTERN = /(?::\d+(?:[:-]\d+)?|#L[\dCL-]+)[*_`\s]*\]\(/i;
+const LABEL_MARKUP_PATTERN = /^(\*{1,3}|_{1,3}|`{1,3})([\s\S]+)\1$/;
+
+/**
+ * Writes the line a file link's label names into its destination. Native renderers report a
+ * pressed link by its destination alone, so a line only the label has would be lost.
+ */
+export function markdownWithLabelLinesInFileLinks(markdown: string): string {
+  if (!LABEL_LINE_PATTERN.test(markdown)) return markdown;
+  let out = "";
+  let cursor = 0;
+  visitLinkTails(normalizeLoneCarriageReturns(markdown), (href, from, _to, start, image) => {
+    if (image || !href) return;
+    const authored = markdown
+      .slice(start + 1, from - 1)
+      .trim()
+      .replace(LABEL_MARKUP_PATTERN, "$2")
+      .replace(LABEL_MARKUP_PATTERN, "$2");
+    const decode = (url: string) => (isWindowsAbsolutePath(url) ? url : decodeString(url));
+    const destination = decode(href);
+    const positioned = markdownFileLinkHrefAtLabelLine(destination, decode(authored));
+    if (positioned === destination) return;
+    const suffix = /:\d+(?:[:-]\d+)?(?=[?#]|$)/.exec(positioned)![0];
+    const rewritten = href.replace(/(?=[?#])|$/, suffix);
+    // A character reference such as `&#40;` holds a `#` that starts no fragment.
+    if (decode(rewritten) !== positioned) return;
+    const hrefStart = markdown.indexOf(href, from + 1);
+    out += markdown.slice(cursor, hrefStart) + rewritten;
+    cursor = hrefStart + href.length;
+  });
+  return cursor === 0 ? markdown : out + markdown.slice(cursor);
 }
 
 export function resolveMarkdownFileLinkTarget(

@@ -8,6 +8,7 @@ import {
   INLINE_CODE_FILE_LINK_REGEX,
   inlineCodeFileLinkRegexFor,
   isInlineCodeFileLink,
+  markdownWithLabelLinesInFileLinks,
   maskMultilineCodeSpans,
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
@@ -137,9 +138,10 @@ export function markdownWithMultilineFileLinks(
  * backticks past blank lines, so text after an open one cannot be scanned apart from it.
  */
 function multilineFileLinks(
-  markdown: string,
+  source: string,
   fileLink: RegExp,
 ): { readonly markdown: string; readonly closed: boolean } {
+  const markdown = markdownWithLabelLinesInFileLinks(source);
   if (!markdown.includes("`")) return { markdown, closed: true };
   // One line has no span to rewrite, so it is not scanned for open ones either.
   if (!markdown.includes("\n") && !markdown.includes("\r")) return { markdown, closed: false };

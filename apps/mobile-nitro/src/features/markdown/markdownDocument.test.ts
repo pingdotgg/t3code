@@ -312,6 +312,13 @@ describe("markdownLinksJson", () => {
     expect(entries[1].icon).toBe("file-icons/pierre_markdown.png");
   });
 
+  // regression: #65887 the native view reports a pressed link by its destination alone
+  it("gives the renderer and the link menus the line only a label names", () => {
+    const markdown = "See [app.ts:141](/tmp/app.ts).";
+    expect(preparedMarkdown(markdown, true)).toBe("See [app.ts:141](/tmp/app.ts:141).");
+    expect([...markdownLinkUrls(markdown)]).toEqual(["/tmp/app.ts:141"]);
+  });
+
   it("pills root file names with a line suffix, not URL schemes", () => {
     const entries = JSON.parse(
       markdownLinksJson("See `Makefile:3`, `index.ts:3` and [mail](mailto:a@b.co).", "#0096af"),
