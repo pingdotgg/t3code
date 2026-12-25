@@ -4175,39 +4175,42 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* titleFromConversation(thread, CommandId.make(`command:title-refinement:${runId}`));
   });
 
-  // User turns that landed after the title was last generated before the conversation is
+  // Conversation messages that landed after the title was last settled before the thread is
   // considered to have drifted far enough to deserve a fresh title.
-  const TITLE_DRIFT_USER_MESSAGES = 3;
+  const TITLE_DRIFT_MESSAGES = 6;
 
-  // A thread's subject can move on long after its title was generated (a connectivity test that
-  // becomes a shopping run). Once enough later user turns have landed since the last completed
-  // generation, title the thread again from the whole conversation. A user-renamed title, a
-  // generation already under way, a pending refinement, and threads a generation never completed
-  // for stay untouched; a generation that settles (renamed or unchanged) resets the baseline via
-  // lastTitleRegeneration.completedAt.
+  // A thread's subject can move on long after its title was settled (a connectivity test that
+  // becomes a shopping run, a launch name overtaken by an agent-delivered scope change). Once
+  // enough later messages have landed since the last completed generation — or since creation
+  // when none ever completed — title the thread again from the whole conversation, whatever
+  // role carried them. A manual rename on a user-created thread is final, and a generation
+  // already under way or a pending refinement blocks re-entry; a settled generation resets the
+  // baseline via lastTitleRegeneration.completedAt. An agent-created thread's launch name is
+  // provisional: it drifts only when an agent-delivered message arrived after the baseline, so
+  // a later manual rename there is not chased by ordinary conversation alone.
   const retitleDriftedThread = Effect.fn("Orchestrator.retitleDriftedThread")(function* (
     threadId: ThreadId,
     runId: RunId,
   ) {
     const { thread, messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
-      messageRoles: ["user"],
+      messageRoles: ["user", "assistant"],
     });
+    if (thread.titleRegeneration != null || thread.titleNeedsRefinement === true) return;
     const last = thread.lastTitleRegeneration;
-    if (
-      last == null ||
-      thread.titleRenamed === true ||
-      thread.titleRegeneration != null ||
-      thread.titleNeedsRefinement === true
-    ) {
-      return;
-    }
-    const completedAtMs = DateTime.toEpochMillis(last.completedAt);
-    const sinceGeneration = messages.filter(
+    const baselineMs = DateTime.toEpochMillis(last?.completedAt ?? thread.createdAt);
+    const sinceBaseline = messages.filter(
       (message) =>
+        !message.streaming &&
         !isNativeMaintenanceCommand(message) &&
-        DateTime.toEpochMillis(message.createdAt) > completedAtMs,
-    ).length;
-    if (sinceGeneration < TITLE_DRIFT_USER_MESSAGES) return;
+        DateTime.toEpochMillis(message.createdAt) > baselineMs,
+    );
+    if (sinceBaseline.length < TITLE_DRIFT_MESSAGES) return;
+    if (thread.titleRenamed === true) {
+      const agentDelivered = sinceBaseline.some(
+        (message) => message.linkedSender !== undefined || message.senderThreadId != null,
+      );
+      if (thread.createdBy !== "agent" || last != null || !agentDelivered) return;
+    }
     yield* titleFromConversation(thread, CommandId.make(`command:drift-thread-title:${runId}`));
   });
 

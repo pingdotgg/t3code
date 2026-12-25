@@ -4045,6 +4045,27 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           commandId: CommandId.make(`runtime-layer-drift-title-complete:${run.id}`),
           events: [
             {
+              id: EventId.make(`runtime-layer-drift-title-reply:${run.id}`),
+              type: "message.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: {
+                id: MessageId.make(`runtime-layer-drift-title-reply:${run.id}`),
+                threadId,
+                runId: run.id,
+                nodeId: null,
+                role: "assistant",
+                text: "Done.",
+                attachments: [],
+                streaming: false,
+                createdBy: "agent",
+                creationSource: "provider",
+                createdAt: now,
+                updatedAt: now,
+              },
+            },
+            {
               id: EventId.make(`runtime-layer-drift-title-complete:${run.id}`),
               type: "run.updated",
               threadId,
@@ -4130,6 +4151,119 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         `command:drift-thread-title:${fourthRun.id}`,
       );
     }),
+  );
+
+  it.effect(
+    "retitles an agent-launched thread when an agent-delivered scope change drifts it",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
+        const threadId = ThreadId.make("runtime-layer-drift-launch-thread");
+        const senderThreadId = ThreadId.make("runtime-layer-drift-launch-sender");
+        const completeLatestRun = Effect.gen(function* () {
+          const projection = yield* orchestrator.getThreadProjection(threadId);
+          const run = projection.runs[projection.runs.length - 1];
+          if (run === undefined) return yield* Effect.die(new Error("Run missing."));
+          const now = yield* DateTime.now;
+          yield* eventSink.write({
+            commandId: CommandId.make(`runtime-layer-drift-launch-complete:${run.id}`),
+            events: [
+              {
+                id: EventId.make(`runtime-layer-drift-launch-reply:${run.id}`),
+                type: "message.updated",
+                threadId,
+                runId: run.id,
+                occurredAt: now,
+                payload: {
+                  id: MessageId.make(`runtime-layer-drift-launch-reply:${run.id}`),
+                  threadId,
+                  runId: run.id,
+                  nodeId: null,
+                  role: "assistant",
+                  text: "Done.",
+                  attachments: [],
+                  streaming: false,
+                  createdBy: "agent",
+                  creationSource: "provider",
+                  createdAt: now,
+                  updatedAt: now,
+                },
+              },
+              {
+                id: EventId.make(`runtime-layer-drift-launch-complete:${run.id}`),
+                type: "run.updated",
+                threadId,
+                runId: run.id,
+                occurredAt: now,
+                payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+              },
+            ],
+          });
+          yield* TestClock.adjust("1 second");
+          return run;
+        });
+        const sendMessage = (key: string, text: string, fromAgent: boolean) =>
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`runtime-layer-drift-launch-${key}`),
+            threadId,
+            messageId: MessageId.make(`runtime-layer-drift-launch-${key}`),
+            ...(fromAgent ? { senderThreadId } : {}),
+            text,
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "start_immediately" },
+          });
+
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "agent",
+          creationSource: "mcp",
+          commandId: CommandId.make("runtime-layer-drift-launch-create"),
+          threadId,
+          projectId: ProjectId.make("runtime-layer-drift-launch-project"),
+          title: "Ultra-fast Android UI interaction",
+          titleRenamed: true,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: "/tmp/runtime-layer-drift-launch",
+        });
+        yield* TestClock.adjust("1 second");
+
+        yield* sendMessage("first", "Make Android UI interaction ultra fast", true);
+        yield* completeLatestRun;
+
+        yield* sendMessage(
+          "scope",
+          "Scope change: the same speed, all platforms, Android first",
+          true,
+        );
+        const scopeRun = yield* completeLatestRun;
+        assert.isTrue(
+          Option.isNone(
+            yield* effectOutbox.get(
+              `effect:command:drift-thread-title:${scopeRun.id}:thread-title.generate`,
+            ),
+          ),
+        );
+
+        yield* sendMessage("third", "Keep going with the daemon protocol", false);
+        const thirdRun = yield* completeLatestRun;
+
+        const effect = yield* effectOutbox.get(
+          `effect:command:drift-thread-title:${thirdRun.id}:thread-title.generate`,
+        );
+        assert.deepEqual(Option.getOrUndefined(effect)?.request, {
+          type: "thread-title.generate",
+          kind: { type: "regenerate" },
+        });
+      }),
   );
 
   // An unsettle on an already active thread keeps its unsettledAt, so only its event shows it.
