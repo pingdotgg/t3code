@@ -299,7 +299,8 @@ function RoutingProbe({ input, onPrepared }: HarnessProps) {
       ? {
           ...input,
           draftThread: draft,
-          automaticEnvironment: draft?.environmentSelection !== "manual",
+          automaticEnvironment:
+            input.automaticEnvironment && draft?.environmentSelection !== "manual",
         }
       : input,
   );
@@ -870,10 +871,47 @@ it.each([
     expect(store.getDraftSession(draftId)?.environmentSelection).toBe(opens ? "manual" : "auto"),
   );
   await screen.getByRole("button", { name: "Send" }).click();
-  await vi.waitFor(() => expect(onPrepared).toHaveBeenCalled());
-  expect(onPrepared).not.toHaveBeenCalledWith(false);
+  // Null sends as is: the machine that could not open a folder left the draft on manual.
+  await vi.waitFor(() => expect(onPrepared).toHaveBeenCalledWith(opens ? null : true));
   expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
   expect(resources.openScratchProject).toHaveBeenCalledTimes(opens);
+});
+
+it("keeps a No project draft whose prompt mentions a file before the balanced machine is ready", async () => {
+  const { a, b, draftId, input, store, scratchOn } = scratchSetup({ "machine-b": 100 });
+  const opening = Promise.withResolvers<EnvironmentProject>();
+  resources.openScratchProject.mockReturnValue(opening.promise);
+  await using screen = await render(<Harness input={input} />);
+  await vi.waitFor(() => expect(resources.openScratchProject).toHaveBeenCalled());
+  store.setPrompt(draftId, "Summarize @notes.txt");
+  // ChatView stops balancing a draft that mentions a file.
+  await screen.rerender(
+    <Harness input={{ ...input, automaticEnvironment: false, composerHasAttachments: true }} />,
+  );
+  const project = scratchOn(b);
+  resources.projects = [...resources.projects, project];
+  await act(async () => opening.resolve(project));
+  await expect.element(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+  expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
+});
+
+it("keeps a No project draft off a primary that cannot read its attached threads", async () => {
+  const { a, b, draftId, input, store } = scratchSetup({ "machine-a": 0 });
+  await using screen = await render(<Harness input={input} />);
+  await expect.element(screen.getByText(b, { exact: true })).toBeInTheDocument();
+  resources.refreshSelection.mockResolvedValue(null);
+  const attached = {
+    ...input,
+    loadBalancingSettings: { loadBalancingWeights: { [a]: 0, [b]: 0 } },
+    referencedThreadContexts: [
+      threadContextRecord(scopeThreadRef(b, ThreadId.make("thread-on-b")), "On B"),
+    ],
+  };
+  const onPrepared = vi.fn<NonNullable<HarnessProps["onPrepared"]>>();
+  await screen.rerender(<Harness input={attached} onPrepared={onPrepared} />);
+  await screen.getByRole("button", { name: "Send" }).click();
+  await vi.waitFor(() => expect(onPrepared).toHaveBeenCalledWith(true));
+  expect(store.getDraftSession(draftId)?.environmentId).toBe(b);
 });
 
 it("never moves a No project draft to a Manual only machine while the primary is offline", async () => {

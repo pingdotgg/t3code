@@ -21,6 +21,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { promptMentionsFile } from "@t3tools/shared/composerInlineTokens";
 import { isTriagePrompt, replaceTriagePlaybookLink } from "@t3tools/shared/triagePrompt";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -237,12 +238,18 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   };
   const readWorktreeBaseStable = useStableCallback(readWorktreeBase);
   // With no eligible machine, a No project draft goes to the primary one, or stays while that is
-  // offline. Any other machine could be Manual only.
-  const connectedPrimaryId =
-    logicalProjectEnvironments.find(
-      ({ environmentId, isPrimary }) =>
-        isPrimary && environmentById.get(environmentId)?.connection.phase === "connected",
-    )?.environmentId ?? null;
+  // offline or cannot read its threads. Any other machine could be Manual only.
+  const [scratchFallbackId = null] = environmentsReadingEveryThread({
+    threadContexts: referencedThreadContexts,
+    candidateEnvironmentIds: logicalProjectEnvironments
+      .filter(
+        ({ environmentId, isPrimary }) =>
+          isPrimary && environmentById.get(environmentId)?.connection.phase === "connected",
+      )
+      .map(({ environmentId }) => environmentId),
+    draftEnvironmentId,
+    linkedEnvironments,
+  });
   const retargetDraft = (
     id: DraftId,
     projectRef: ScopedProjectRef,
@@ -342,7 +349,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     return loadBalancing.refreshSelection(loadBalancingCandidates).then(async (picked) => {
       const environmentId =
         picked ??
-        (activeProjectIsScratch ? (connectedPrimaryId ?? originalDraft.environmentId) : null);
+        (activeProjectIsScratch ? (scratchFallbackId ?? originalDraft.environmentId) : null);
       const current = readCurrentRouting();
       if (!current) return "changed";
       const target = current.input.logicalProjectEnvironments.find(
@@ -574,9 +581,12 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     setBusyEnvironmentChange(null);
     const readSwitchingDraft = () => {
       const currentDraft = getDraftSession(draftId);
+      const prompt = getComposerDraft(draftId)?.prompt ?? "";
       if (
         environmentChangeRef.current !== request ||
-        pastedSecretReferenceFiles(getComposerDraft(draftId)?.prompt ?? "").length > 0 ||
+        pastedSecretReferenceFiles(prompt).length > 0 ||
+        // No project files exist only on the machine the draft would leave.
+        (selection === "auto" && promptMentionsFile(prompt)) ||
         environmentChangeScopeRef.current !== request.scope ||
         sendInFlightRef.current ||
         !currentDraft ||
@@ -727,7 +737,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       });
     }
   });
-  const scratchTargetId = loadBalancing.environmentId ?? connectedPrimaryId;
+  const scratchTargetId = loadBalancing.environmentId ?? scratchFallbackId;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves a No project draft to its load-balanced machine once the async pick settles
   useEffect(() => {
     if (

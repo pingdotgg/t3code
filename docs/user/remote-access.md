@@ -66,7 +66,7 @@ Join both devices to a tailnet with [MagicDNS and HTTPS certificates](https://ta
 
 On web and desktop with 2+ connected machines, enable **Settings → Environments → Load balancing** (per client) to auto-select a host for new threads in shared projects. Set each machine to **Prefer**, **Normal**, **Less often**, or **Manual only**.
 
-**No project** threads start on this machine as usual. To balance them too, pick **Auto balance** under **Run on** in a **No project** draft. Later drafts keep that choice until you pick a machine.
+**No project** threads are not balanced by default. To balance them too, pick **Auto balance** under **Run on** in a **No project** draft. Later drafts keep that choice until you pick a machine. A draft opened from a link in the desktop app stays on the machine that opened it.
 
 ### Machines that are often offline
 
