@@ -2054,6 +2054,8 @@ layer("GitHubPullRequestApi.layer", (it) => {
   it.effect("filters App-authored pull requests without matching a human with the same slug", () =>
     Effect.gen(function* () {
       mockedExecute.mockReturnValueOnce(Effect.succeed(emptySearch()));
+      // The provider asks whether search covers the repository before it lists it.
+      mockedExecute.mockReturnValueOnce(Effect.succeed(emptySearch()));
       mockedExecute.mockReturnValueOnce(
         Effect.succeed(
           output(
@@ -2081,6 +2083,27 @@ layer("GitHubPullRequestApi.layer", (it) => {
       });
       expect(batch.items.map((item) => item.number)).toEqual([1]);
       expect(batch.items[0]?.author?.login).toBe("example[bot]");
+    }),
+  );
+
+  it.effect("does not walk the listing of a repository search covers", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockReturnValueOnce(Effect.succeed(emptySearch()));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const batch = yield* cli.listPullRequests({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        state: "open",
+        involvement: "authored",
+        viewer: "bilal",
+        limit: 10,
+        searchCovers: Effect.succeed(true),
+      });
+
+      expect(batch).toEqual({ items: [], truncated: false, continues: true });
+      expect(mockedExecute).toHaveBeenCalledTimes(1);
     }),
   );
 
@@ -4278,6 +4301,8 @@ layer("GitHubPullRequestApi.layer", (it) => {
         };
         const bot = { __typename: "Bot", login: "example", avatarUrl: "https://avatars/bot" };
         const reviewRequests = { nodes: [{ requestedReviewer: bot }] };
+        mockedExecute.mockReturnValueOnce(Effect.succeed(emptySearch()));
+        // The provider asks whether search covers the repository before it lists it.
         mockedExecute.mockReturnValueOnce(Effect.succeed(emptySearch()));
         mockedExecute.mockReturnValueOnce(
           Effect.succeed(
