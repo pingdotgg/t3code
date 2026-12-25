@@ -434,7 +434,23 @@ function toPersistenceSqlOrDecodeError(sqlOperation: string, decodeOperation: st
 const makeEventStore = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const committedEvents = yield* PubSub.unbounded<ApplicationStoredEvent>();
-  const shellChanges = makeShellChangeLog();
+  const knownSubagentThreadIds = yield* sql<{ readonly threadId: string }>`
+    SELECT thread_id AS "threadId"
+    FROM orchestration_v2_projection_threads
+    WHERE deleted_at IS NULL
+      AND archived_at IS NULL
+      AND (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.lineage.relationshipToParent') END) = 'subagent'
+  `.pipe(
+    NodeSqliteClient.readOnly,
+    Effect.map((rows) => rows.map((row) => row.threadId)),
+    Effect.tapError((cause) =>
+      Effect.logWarning("Failed to seed active subagent thread IDs for shell change log", {
+        cause,
+      }),
+    ),
+    Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
+  );
+  const shellChanges = makeShellChangeLog(undefined, { knownSubagentThreadIds });
   // Recorded before this run appends: a cursor from the previous run is good up to here, and one
   // from a run this database never recorded belongs to a history a restore dropped.
   const runs = yield* Effect.gen(function* () {

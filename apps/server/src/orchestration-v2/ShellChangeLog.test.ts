@@ -181,4 +181,73 @@ describe("planShellResume", () => {
       expect(yield* overBudget(1_004, 1_010)).toBe("snapshot");
     }),
   );
+
+  it.effect(
+    "retains visible updates across high subagent transcript churn without forcing snapshot",
+    () =>
+      Effect.gen(function* () {
+        const seededSubagents = Array.from({ length: 100 }, (_, index) => `sub:seeded:${index}`);
+        const liveSubagents = Array.from({ length: 100 }, (_, index) => `sub:live:${index}`);
+        const allSubagents = [...seededSubagents, ...liveSubagents];
+        const log = makeShellChangeLog(undefined, { knownSubagentThreadIds: seededSubagents });
+        const events: Array<ApplicationStoredEvent> = [];
+        let seq = 1;
+        for (const subId of liveSubagents) {
+          events.push(created(seq++, subId, true));
+        }
+        const cursor = seq - 1;
+        for (let i = 0; i < 10; i++) {
+          events.push(threadEvent(seq++, `top:${i}`, "run.updated"));
+        }
+        for (const subId of allSubagents) {
+          events.push(threadEvent(seq++, subId, "message.updated"));
+          events.push(
+            threadEvent(seq++, subId, "turn-item.updated", { type: "command_execution" }),
+          );
+        }
+        log.record(events);
+        const head = seq - 1;
+
+        const resume = yield* plan(log, cursor, head, Number.MAX_SAFE_INTEGER);
+        expect(resume.kind).toBe("changes");
+        if (resume.kind !== "changes") return;
+        const replayed = shellReplayFromChanges(resume.changes, cursor, new Set(allSubagents));
+        expect(replayed).toHaveLength(10);
+        expect(
+          replayed.every((item) => "event" in item && item.event.threadId.startsWith("top:")),
+        ).toBe(true);
+
+        // Hidden subagent keys past the retention cap still evict and force a snapshot from cursor 0.
+        const hiddenIds = Array.from({ length: 1_001 }, (_, index) => `hidden:${index}`);
+        const evictionLog = makeShellChangeLog(1_000, { knownSubagentThreadIds: hiddenIds });
+        evictionLog.record(
+          hiddenIds.map((subId, index) => threadEvent(index + 1, subId, "message.updated")),
+        );
+        expect(evictionLog.changesAfter(0)).toBeUndefined();
+        expect(evictionLog.changesAfter(1)?.throughSequence).toBe(1_001);
+
+        // Archiving a subagent removes it from the active set so later updates count toward 50.
+        const archivedIds = Array.from({ length: 51 }, (_, index) => `archived:${index}`);
+        const archiveLog = makeShellChangeLog(undefined, { knownSubagentThreadIds: archivedIds });
+        let archiveSeq = 1;
+        archiveLog.record(
+          archivedIds.map((subId) => threadEvent(archiveSeq++, subId, "thread.archived")),
+        );
+        const afterArchive = archiveSeq - 1;
+        archiveLog.record(
+          archivedIds.map((subId) => threadEvent(archiveSeq++, subId, "message.updated")),
+        );
+        expect(archiveLog.changesAfter(afterArchive)).toBeUndefined();
+
+        // More than 50 distinct visible changes after a cursor still falls back to snapshot.
+        const visibleLog = makeShellChangeLog();
+        visibleLog.record(
+          Array.from({ length: 51 }, (_, index) =>
+            projectEvent(index + 1, `project:${index}`, "project.meta-updated"),
+          ),
+        );
+        expect(visibleLog.changesAfter(0)).toBeUndefined();
+        expect(visibleLog.changesAfter(1)?.changes).toHaveLength(50);
+      }),
+  );
 });
