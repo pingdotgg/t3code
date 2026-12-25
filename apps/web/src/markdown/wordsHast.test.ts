@@ -5,16 +5,17 @@ import {
   escapeAsterisksOutsideMath,
   markdownMathRanges,
   markdownReferenceDefinitions,
+  wordsBlocks,
   wordsHast,
   type WordsHastOptions,
 } from "./wordsHast";
-import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 
 const ASSISTANT: WordsHastOptions = {
   math: false,
   breaks: false,
   escapeHtml: false,
   insights: false,
+  questions: true,
   extensions: {},
 };
 
@@ -122,6 +123,33 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
 describe("wordsHast", () => {
   it.each(CASES)("renders %j as the remark pipeline did", (markdown, html) => {
     expect(wordsHtml(markdown)).toBe(html);
+  });
+
+  it("keeps IPv6 host brackets in Markdown links and autolinks without decoding the path or query", () => {
+    expect(wordsHtml("[Preview](http://[::1]:5173/)")).toContain('href="http://[::1]:5173/"');
+    expect(wordsHtml("<https://[2001:db8::1]/a[b]?q=%5Bx%5D>")).toContain(
+      'href="https://[2001:db8::1]/a%5Bb%5D?q=%5Bx%5D"',
+    );
+    expect(wordsHtml("[other](https://[::1]@example.test/)")).toContain(
+      'href="https://%5B::1%5D@example.test/"',
+    );
+    expect(wordsHtml("[invalid](http://[dead:beef]/)")).toContain('href="http://%5Bdead:beef%5D/"');
+  });
+
+  it("keeps an escaped warning marker literal and ordinary warnings tagged", () => {
+    expect(wordsHtml("> \\[!WARNING\\]\n> Body text.")).toBe(
+      '<blockquote dir="ltr">\n<p>[!WARNING]\nBody text.</p>\n</blockquote>',
+    );
+    expect(wordsHtml("> [!WARNING]\n> Body text.")).toBe(
+      '<blockquote data-alert="warning" dir="ltr">\n<p>Body text.</p>\n</blockquote>',
+    );
+    // An escaped example in a list's code, or a quote earlier in the list, shifts no other quote.
+    expect(wordsHtml("- ```md\n  > \\[!WARNING\\]\n  ```\n\n> [!WARNING]\n> Real")).toContain(
+      'data-alert="warning"',
+    );
+    expect(wordsHtml("- > ordinary\n- > &#91;!WARNING&#93;\n  > Literal")).not.toContain(
+      "data-alert",
+    );
   });
 
   it.each([
@@ -425,14 +453,20 @@ describe("wordsHast", () => {
         url: `https://forge.dev/o/r/pull/${match[1]}`,
         kind: "reference" as const,
       }));
-    const html = wordsHtml("See #12 and `#13`.\n\n![shot](/api/attachments/1)", {
-      extensions: { changeRequest: { repositoryUrl: "https://forge.dev/o/r", autolinks } },
-    });
+    const html = wordsHtml(
+      "See #12 and `#13`.\n\n![shot](/api/attachments/1) [log](/api/attachments/2)",
+      {
+        extensions: {
+          changeRequest: { provider: "github", url: "https://forge.dev/o/r/pull/1", autolinks },
+        },
+      },
+    );
     expect(html).toContain(
       '<a href="https://forge.dev/o/r/pull/12" data-pull-request-autolink="reference">#12</a>',
     );
     expect(html).toContain('<code data-inline-code="" dir="ltr">#13</code>');
     expect(html).toContain('src="https://forge.dev/api/attachments/1"');
+    expect(html).toContain('href="https://forge.dev/api/attachments/2"');
   });
 
   it("renders math as SVG, and keeps money as text", () => {
@@ -465,7 +499,11 @@ describe("wordsHast", () => {
   });
 
   it("keeps a change request's backslash-escaped brackets as text, as its forge does", () => {
-    const changeRequest = { repositoryUrl: "https://github.com/o/r", autolinks: null };
+    const changeRequest = {
+      provider: "github",
+      url: "https://github.com/o/r/pull/1",
+      autolinks: null,
+    };
     const html = wordsHtml("- [T-1](https://x.dev/T-1) - \\[Endpoint MFE\\] text, \\(foo bar\\)", {
       math: true,
       extensions: { changeRequest },
@@ -473,6 +511,18 @@ describe("wordsHast", () => {
     expect(html).not.toContain("<svg ");
     expect(html).toContain("[Endpoint MFE] text, (foo bar)");
     expect(wordsHtml("$x^2$", { math: true, extensions: { changeRequest } })).toContain("<svg ");
+  });
+
+  it("resolves an issue's GitLab uploads on its project and still typesets its math", () => {
+    const upload = `/uploads/${"0".repeat(32)}/shot.png`;
+    const html = wordsHtml(`![shot](${upload}) \\(x^2\\)`, {
+      math: true,
+      extensions: {
+        mediaPage: { provider: "gitlab", url: "https://gitlab.example.com/group/app/-/issues/3" },
+      },
+    });
+    expect(html).toContain(`src="https://gitlab.example.com/group/app${upload}"`);
+    expect(html).toContain("<svg ");
   });
 
   it.each([
@@ -613,6 +663,22 @@ describe("wordsHast", () => {
     ).not.toContain("/etc/passwd");
   });
 
+  it("renders a Codex question block without its delimiters", () => {
+    const html = wordsHtml(
+      ":::question_for_user{recommend=1}\n\n### How often?\n\n1. **Weekly**\n   _Every Friday._\n\n2. **Monthly**\n   _At the end of each month._\n\n:::",
+    );
+    expect(html).toContain("How often?</h3>");
+    expect(html).toContain("<strong>Weekly</strong>");
+    expect(html).not.toContain(":::");
+  });
+
+  it("keeps a Codex question block as written outside an agent's reply", () => {
+    const comment = ":::question_for_user{recommend=1}\n\nHow often?\n\n:::";
+    const { questions: _, ...options } = ASSISTANT;
+    expect(toHtml(wordsHast(comment, options))).toContain(":::question_for_user{recommend=1}");
+    expect(wordsHtml(comment, { questions: false })).toContain(":::question_for_user");
+  });
+
   it("loosens a list for the wide items after a directive becomes a paragraph", () => {
     expect(wordsHtml("-      one\n-      two\n- ::artifact-template{}\n-      three")).toBe(
       '<ul dir="ltr">\n<li>one</li>\n<li>two</li>\n<li>\n<p>::artifact-template{}</p>\n</li>\n<li>\n<p>three</p>\n</li>\n</ul>',
@@ -636,25 +702,38 @@ describe("wordsHast", () => {
     expect(html).not.toMatch(/onload|javascript|position|<a |<script/);
     expect(html).toContain('aria-label="y"');
   });
-});
 
-// The chunked file preview collects footnote references itself; they must match what Words links.
-describe("chunked footnote references", () => {
-  it.each([
-    ["a newline-opened $$ whose closer carries text", "$$\nx [^hidden]\n$$ text [^note]"],
-    ["multiline $$ math whose closer carries text", "$$x [^hidden]\ny$$ text [^note]"],
-  ])("match the rendered document: %s", (_name, body) => {
-    const text = `${body}\n\n${"filler paragraph text.\n\n".repeat(200)}See[^note].\n\n[^hidden]: hidden\n[^note]: note\n`;
-    const html = wordsHtml(text, { math: true });
-    const labels = new Map(
-      Array.from(html.matchAll(/id="user-content-user-content-fn-(\d+)">\s*<p>(\w+)/g), (m) => [
-        m[1],
-        m[2],
-      ]),
+  it("gives a file's blocks one at a time, last first, as it gives the whole file", () => {
+    const markdown = [
+      "# Setup\n\nSee [docs][d], a note[^n] and é $x_1$.",
+      '# Setup\n\n<a id="setup-2">x</a>',
+      // One id reads like a footnote's, and one has no space before it.
+      '# fn-1\n\n# Topic\n\n<a id="fn-1">x</a> <a href="#x"id="topic">y</a>',
+      // An HTML parser closes `<p>` at `<h2>`, and drops table parts outside a table.
+      '<p align="center">\n<h2>Setup</h2>\ntext\n</p>',
+      "text\n<td>\n\nArray<string> and `<p>`",
+      "<ul>\n<li>a\n<li>b\n</ul>\n\n<a>bare</a> <svg><b>b</svg>",
+      "> [!NOTE]\n> one\n\n> \\[!NOTE]\n> two",
+      "- [ ] task\n\n| a |\n|--|\n| $a|b$ |",
+      "<b>\n\nunclosed\n\n# Setup",
+      "[d]: https://example.com\n[^n]: Note",
+    ].join("\n\n");
+    const options = { ...ASSISTANT, questions: false, math: true, mathSearch: true };
+    const blocksHtml = (text: string) => {
+      const { blocks, hast } = wordsBlocks(text, true);
+      const html = blocks.map(() => "");
+      for (let index = blocks.length - 1; index >= 0; index--) {
+        html[index] = toHtml(hast(index, index + 1, true)).trim();
+      }
+      return html;
+    };
+    const blocks = blocksHtml(markdown);
+    expect(blocks.length).toBeGreaterThan(10);
+    expect(blocks.join("\n").replace(/\n+/g, "\n")).toBe(
+      toHtml(wordsHast(markdown, options)).replace(/\n+/g, "\n"),
     );
-    const rendered = Array.from(html.matchAll(/href="#user-content-fn-(\d+)"/g), (m) =>
-      labels.get(m[1]),
-    );
-    expect(splitMarkdown(text).footnotes?.chunkRefs.flat()).toEqual(rendered);
+    // A copied position is told from Words' own by the whole file.
+    const copied = `${markdown}\n\n<p data-sourcepos="0-5">x</p>`;
+    expect(blocksHtml(copied)).toEqual([toHtml(wordsHast(copied, options)).trim()]);
   });
 });

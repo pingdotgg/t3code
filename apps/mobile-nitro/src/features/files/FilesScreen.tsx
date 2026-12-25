@@ -1,15 +1,12 @@
+import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { msg } from "gt-i18n";
-import type {
-  EnvironmentId,
-  ProjectEntry,
-  ProjectListEntriesResult,
-  ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ProjectEntry, ProjectListEntriesResult } from "@t3tools/contracts/project";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import { fileBasename } from "@t3tools/shared/path";
-import { AsyncResult } from "effect/reactivity";
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import {
@@ -191,7 +188,7 @@ export function ThreadFilesInspectorPane(props: {
       environmentId={props.environmentId}
       threadId={props.threadId}
       initialDirectory={props.initialDirectory ?? ""}
-      selectedPath={props.selectedPath ?? null}
+      selectedPath={props.selectedPath ? projectEntryPath(props.selectedPath) : null}
       onOpenFile={(path) => {
         if (inspectorPane?.presentedInSheet) {
           inspectorPane.closeAndRun(() => props.onSelectFile(path));
@@ -401,7 +398,23 @@ function ThreadFilesBrowser(props: {
           input: { cwd: readable, query: search, limit: SEARCH_LIMIT },
         });
   const searchResult = useOptionalAtomValue(searchAtom);
-  const [rows] = useState(() => new ListDataSource<Rows>());
+  const [rows] = useState(
+    () =>
+      new ListDataSource<Rows>({
+        // Everything EntryRow reads, since each publish rebuilds the nodes.
+        isContentEqualByType: {
+          entry: (left, right) =>
+            left.data.node.path === right.data.node.path &&
+            left.data.node.name === right.data.node.name &&
+            left.data.node.kind === right.data.node.kind &&
+            left.data.node.ignored === right.data.node.ignored &&
+            left.data.depth === right.data.depth &&
+            left.data.expanded === right.data.expanded &&
+            left.data.loading === right.data.loading &&
+            left.data.selected === right.data.selected,
+        },
+      }),
+  );
 
   const handlers: FileTreeHandlers = {
     onToggleDirectory: (path, expand) => {
@@ -413,8 +426,16 @@ function ThreadFilesBrowser(props: {
         return { ...current, expandedPaths: next };
       });
     },
-    onOpenFile: props.onOpenFile,
+    onOpenFile: (path) => props.onOpenFile(projectPanelPath(path)),
   };
+  const handlersRef = useRef(handlers);
+  useLayoutEffect(() => {
+    handlersRef.current = handlers;
+  });
+  const [rowHandlers] = useState<FileTreeHandlers>(() => ({
+    onToggleDirectory: (path, expand) => handlersRef.current.onToggleDirectory(path, expand),
+    onOpenFile: (path) => handlersRef.current.onOpenFile(path),
+  }));
 
   // The native List owns its rows outside React.
   useEffect(() => {
@@ -549,7 +570,7 @@ function ThreadFilesBrowser(props: {
       : projectName;
 
   return (
-    <FileTreeHandlersContext.Provider value={handlers}>
+    <FileTreeHandlersContext.Provider value={rowHandlers}>
       <View
         layout={{ flex: 1 }}
         style={{ background: inspectorPane !== null ? theme.sheet : theme.screen }}
