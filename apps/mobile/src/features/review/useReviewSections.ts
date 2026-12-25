@@ -1,3 +1,4 @@
+import { reviewTurnDiffSource } from "@t3tools/client-runtime/review-diff-source";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import {
@@ -170,10 +171,9 @@ export function useReviewSections(input: {
     () => (activeTurnDiffData == null ? null : reviewTurnDiffText(activeTurnDiffData)),
     [activeTurnDiffData],
   );
-  // The source names the thread folder's own patch, so it serves only a turn with no other patch.
   const turnSource =
-    canReadFiles && activeTurnDiffData != null && activeTurnDiffText === activeTurnDiffData.diff
-      ? activeTurnDiffData.source
+    canReadFiles && activeTurnDiffData != null
+      ? reviewTurnDiffSource(activeTurnDiffData)
       : undefined;
 
   const reviewSections = cachedSections.map((section): ReviewSectionItem => {

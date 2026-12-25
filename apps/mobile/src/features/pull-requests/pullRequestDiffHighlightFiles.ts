@@ -1,4 +1,8 @@
 import {
+  createDiffHighlightCache,
+  withDiffSourceLoaders,
+} from "@t3tools/client-runtime/review-diff-source";
+import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
@@ -8,10 +12,7 @@ import type {
 } from "@t3tools/contracts/pullRequest";
 
 import {
-  createDiffHighlightCache,
-  withDiffSourceLoaders,
-} from "../diffs/nativeReviewDiffHighlightFiles";
-import {
+  diffHighlightTrace,
   diffHighlightTraceHash,
   diffHighlightTraceId,
   traceDiffHighlight,
@@ -25,7 +26,8 @@ type FetchContents<E> = (request: {
   readonly input: PullRequestDiffFileContentsInput;
 }) => Promise<AtomCommandResult<PullRequestDiffFileContentsResult, E>>;
 
-export const createPullRequestDiffHighlightCache = createDiffHighlightCache;
+export const createPullRequestDiffHighlightCache = () =>
+  createDiffHighlightCache(diffHighlightTrace);
 
 export function createPullRequestDiffHighlightFiles<E>(
   source: {

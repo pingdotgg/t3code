@@ -5,10 +5,6 @@ import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { parseReviewInlineComments, relocateDraftReviewComments } from "./reviewCommentSelection";
 import { setComposerDraftContext, setComposerDraftText } from "../../state/use-composer-drafts";
 import { getCachedNativeReviewDiffData } from "./nativeReviewDiffAdapter";
-import {
-  createReviewDiffHighlightFiles,
-  type ReviewDiffContentsSource,
-} from "./reviewDiffHighlightFiles";
 import { getCachedReviewParsedDiff } from "./reviewState";
 import {
   applyReviewDiffMetadata,
@@ -33,7 +29,12 @@ import { reviewFileGroupSize, reviewFilePatchQueries } from "@t3tools/client-run
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { reviewEnvironment } from "../../state/review";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { createDiffHighlightCache } from "../diffs/nativeReviewDiffHighlightFiles";
+import {
+  createDiffHighlightCache,
+  createReviewDiffHighlightFiles,
+  reviewDiffContentsSource,
+} from "@t3tools/client-runtime/review-diff-source";
+import { diffHighlightTrace } from "../diffs/nativeReviewDiffTrace";
 import type { MessageResolver } from "../../i18n/messages";
 import {
   filterPullRequestTestFiles,
@@ -364,31 +365,16 @@ export function useReviewDiffData(input: {
   const fetchContents = useAtomCommand(reviewEnvironment.diffFileContents, {
     reportFailure: false,
   });
-  const [highlightCache] = useState(createDiffHighlightCache);
+  const [highlightCache] = useState(() => createDiffHighlightCache(diffHighlightTrace));
   const turnSource = selectedSection?.turnSource;
   const nativeReviewDiffData = useMemo(() => {
-    const contentsSource: ReviewDiffContentsSource | null =
-      !environmentId || !selectedSectionId
-        ? null
-        : turnSource
-          ? {
-              environmentId,
-              cwd: turnSource.cwd,
-              sourceKind: "revision-range",
-              baseRef: turnSource.baseRef,
-              headRef: turnSource.headRef,
-              diffKey: selectedSectionId,
-            }
-          : source && cwd
-            ? {
-                environmentId,
-                cwd,
-                sourceKind: source.kind,
-                baseRef: source.baseRef,
-                headRef: source.headRef,
-                diffKey: source.diffHash,
-              }
-            : null;
+    const contentsSource = reviewDiffContentsSource({
+      environmentId,
+      sectionId: selectedSectionId,
+      cwd,
+      turnSource,
+      gitSource: source,
+    });
     if (!contentsSource) return baseNativeReviewDiffData;
     const files = createReviewDiffHighlightFiles(
       contentsSource,
