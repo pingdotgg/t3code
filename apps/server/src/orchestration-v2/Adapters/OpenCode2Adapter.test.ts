@@ -2723,7 +2723,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           path: `${WORK}/.opencode/skills/greet/SKILL.md`,
           content: "Say hello.",
         };
-        const { thread, session } = yield* openResumed(
+        const { harness, thread, session } = yield* openResumed(
           [
             ...commandSeq("quick"),
             ...activeSeq(),
@@ -2742,6 +2742,15 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           { onPrompt: (i) => prompts.push(i) },
         ).pipe(offerLayer((r) => Effect.sync(() => void offers.push(r))));
         assert.equal((yield* thread.turn("/quick")).terminal.status, "failed");
+        // OpenCode never learns a command's ID, so no stored ID may read as a lost prompt.
+        for (const { providerTurn } of harness.eventsOf("provider_turn.updated")) {
+          assert.isTrue(
+            yield* session.nativeTurnKept!({
+              providerThread: thread.currentProviderThread(),
+              nativeTurnId: providerTurn.nativeTurnRef!.nativeId!,
+            }),
+          );
+        }
         assert.lengthOf(offers, 0);
         assert.isFalse(
           yield* session.hasPendingBackgroundWorkForThread!(thread.currentProviderThread()),
@@ -4367,6 +4376,56 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         );
         assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
       }),
+  );
+
+  it.effect("[#65266] tells a prompt a restart lost from one OpenCode still has", () =>
+    Effect.gen(function* () {
+      const inbox = (data: ReadonlyArray<unknown>) =>
+        reqData("session.inbox.list", { sessionID: SESSION }, data);
+      const { harness, thread } = yield* openResumed([
+        ...inbox([]),
+        ...messageGet(turnNativeId(1), "missing"),
+        ...inbox([]),
+        ...messageGet(turnNativeId(2)),
+        ...inbox([
+          {
+            id: turnNativeId(3),
+            sessionID: SESSION,
+            time: { created: 1 },
+            type: "user",
+            payload: { text: "prompt" },
+            delivery: "steer",
+          },
+        ]),
+        ...req("command.list", "<any>", dirResp([{ name: "quick" }])),
+        ...promptSeq(),
+        execStart(),
+        execOk(),
+      ]);
+      const kept = (nativeTurnId: string) =>
+        harness.session.nativeTurnKept!({
+          providerThread: thread.currentProviderThread(),
+          nativeTurnId,
+        });
+      assert.isFalse(yield* kept(turnNativeId(1)));
+      assert.isTrue(yield* kept(turnNativeId(2)));
+      assert.isTrue(yield* kept(turnNativeId(3)));
+      assert.isTrue(yield* kept("command-cursor:c1"));
+      // Text that only looks like a command goes out as a prompt, so its turn is stored as one.
+      const { turn } = yield* thread.turn("/src/app.ts is broken");
+      assert.deepEqual(
+        [
+          ...new Set(
+            harness
+              .eventsOf("provider_turn.updated")
+              .map(({ providerTurn }) => providerTurn.nativeTurnRef?.nativeId),
+          ),
+        ],
+        [`msg_t3_turn_${SESSION}:${turn.attemptId}`],
+      );
+      // A turn that ended in this process is known without asking OpenCode.
+      assert.isTrue(yield* kept(harness.providerTurns().at(-1)!.nativeTurnRef!.nativeId!));
+    }),
   );
 
   it.effect("reverts an unloaded session without ensuring the thread first", () =>
