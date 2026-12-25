@@ -150,7 +150,8 @@ export const CopilotDriver: ProviderDriver<CopilotSettings, CopilotDriverEnv, Pa
       Effect.ignore,
       Effect.andThen(checkCopilotProvider(settings, processEnv, probeCwd, host.compatibility)),
       Effect.map((result) => {
-        if (result.models !== undefined) models = result.models;
+        // An empty answer must not cut the context window of threads already running.
+        if (result.models?.length) models = result.models;
         return stampIdentity(result.provider);
       }),
       Effect.provideService(AgentScope, agentScope),

@@ -94,6 +94,7 @@ import { copilotTodoSteps, isHiddenTool } from "./toolItems.ts";
 import { copilotUserSettings, type CopilotUserSettings } from "./userSettings.ts";
 
 const OPEN_TIMEOUT = "30 seconds";
+const MODELS_TIMEOUT = "10 seconds";
 const INTERRUPT_TIMEOUT_MS = 10_000;
 const TEXT_FLUSH_INTERVAL = "50 millis";
 // The SDK reports a dead runtime only to requests, so running work needs one to notice.
@@ -394,12 +395,8 @@ const sessionConfigKey = ({ cwd, trusted, extraRoots, systemMessage, mcp, user }
     mcp?.tools?.disabledAgentMcpServers,
   ]);
 
-const modelKey = (selection: ModelSelection) =>
-  JSON.stringify([
-    copilotModel(selection),
-    copilotInference(selection),
-    copilotAutoTier(selection),
-  ]);
+const modelKey = (selection: ModelSelection, inference: CopilotSessionOptions["inference"]) =>
+  JSON.stringify([copilotModel(selection), inference, copilotAutoTier(selection)]);
 
 /**
  * A skill or one of Copilot's commands is a prompt only its runtime can write out, so it is asked to.
@@ -1522,6 +1519,21 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         }),
       );
 
+      let listedModels: ReadonlyArray<CopilotModel> = [];
+      /** A thread can start before the status check has read the catalog, or after it failed to. */
+      const readModels = Effect.gen(function* () {
+        const checked = options.getModels?.() ?? [];
+        if (checked.length > 0) return checked;
+        if (listedModels.length === 0) {
+          listedModels = yield* copilotCall("models.list", () => client.models()).pipe(
+            Effect.timeout(MODELS_TIMEOUT),
+            Effect.tapError((cause) => Effect.logWarning("copilot.models-failed", { cause })),
+            Effect.orElseSucceed(() => []),
+          );
+        }
+        return listedModels;
+      });
+
       let requestCount = 0;
       const sessionOptions = (
         state: ThreadState,
@@ -1529,6 +1541,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         selection: ModelSelection,
         config: SessionConfig,
         withheldServers: ReadonlyArray<string>,
+        models: ReadonlyArray<CopilotModel>,
       ): CopilotSessionOptions => {
         const push = (next: ThreadInput) =>
           Queue.offerUnsafe(inputs, { type: "thread", state, session: sessionKey, input: next });
@@ -1587,7 +1600,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           workingDirectory: config.cwd,
           enableConfigDiscovery: true,
           systemMessage: { mode: "append", content: config.systemMessage },
-          inference: copilotInference(selection),
+          inference: copilotInference(selection, models),
           events: {
             streaming: true,
             includeSubAgentStreamingEvents: true,
@@ -1848,7 +1861,14 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         const withheld = config.trusted
           ? []
           : yield* copilotCall("agents.discover", () => client.projectAgentServers(config.cwd));
-        const nativeOptions = sessionOptions(state, sessionKey, selection, config, withheld);
+        const nativeOptions = sessionOptions(
+          state,
+          sessionKey,
+          selection,
+          config,
+          withheld,
+          yield* readModels,
+        );
         const create = copilotCall("session.create", () =>
           client.createSession({ ...nativeOptions, sessionId: state.nativeId }),
         );
@@ -1892,7 +1912,12 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         }
         state.session = session;
         state.configKey = configKey;
-        state.applied = { model: modelKey(selection), permissionMode: "", agentMode: "", agent };
+        state.applied = {
+          model: modelKey(selection, nativeOptions.inference),
+          permissionMode: "",
+          agentMode: "",
+          agent,
+        };
         return session;
       });
 
@@ -1915,13 +1940,14 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           }
           state.applied.agent = agent;
         }
-        const model = modelKey(selection);
+        const inference = copilotInference(selection, yield* readModels);
+        const model = modelKey(selection, inference);
         if (state.applied.model !== model) {
           const autoTier = copilotAutoTier(selection);
           state.applied.model = "";
           yield* copilotCall("model.switch", () =>
             session.switchModel(copilotModel(selection), {
-              ...copilotInference(selection),
+              ...inference,
               ...(autoTier === undefined ? {} : { autoTier }),
             }),
           );

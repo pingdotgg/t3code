@@ -25,14 +25,23 @@ export const COPILOT_FALLBACK_MODELS: ReadonlyArray<ServerProviderModel> = [
 export const copilotModel = (selection: ModelSelection) =>
   selection.model === "default" ? COPILOT_AUTO_MODEL : selection.model;
 
-export function copilotInference(selection: ModelSelection) {
+const contextTier = (selection: ModelSelection, model: CopilotModel | undefined) =>
+  getModelSelectionStringOptionValue(selection, "contextWindow") ??
+  (model !== undefined && promptBudgets(model).longIsFree ? "long_context" : "default");
+
+export function copilotInference(
+  selection: ModelSelection,
+  models: ReadonlyArray<CopilotModel> = [],
+) {
   const reasoningEffort = getModelSelectionStringOptionValue(selection, "reasoningEffort");
-  const contextWindow = getModelSelectionStringOptionValue(selection, "contextWindow");
+  const model = models.find(({ id }) => id === copilotModel(selection));
   return {
     ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
-    // Left out, Copilot picks the larger and dearer window.
+    // Left out, Copilot picks the larger window even where it is dearer.
     contextTier:
-      contextWindow === "long_context" ? ("long_context" as const) : ("default" as const),
+      contextTier(selection, model) === "long_context"
+        ? ("long_context" as const)
+        : ("default" as const),
   };
 }
 
@@ -108,9 +117,13 @@ function promptBudgets(model: CopilotModel) {
   const largest = model.capabilities.limits?.max_prompt_tokens;
   const long = prices?.longContext?.maxPromptTokens;
   const standard = prices?.maxPromptTokens;
-  return long === undefined || standard === undefined || long <= standard
-    ? { standard: largest }
-    : { standard, long };
+  if (long === undefined || standard === undefined || long <= standard) {
+    return { standard: largest, longIsFree: false };
+  }
+  const longIsFree = (
+    ["inputPrice", "outputPrice", "cacheReadPrice", "cacheWritePrice", "cacheWrite1hPrice"] as const
+  ).every((price) => (prices?.longContext?.[price] ?? prices?.[price]) === prices?.[price]);
+  return { standard, long, longIsFree };
 }
 
 export function copilotContextWindow(
@@ -120,9 +133,7 @@ export function copilotContextWindow(
   const model = models.find(({ id }) => id === selection.model);
   if (model === undefined) return undefined;
   const { standard, long } = promptBudgets(model);
-  return getModelSelectionStringOptionValue(selection, "contextWindow") === "long_context"
-    ? (long ?? standard)
-    : standard;
+  return contextTier(selection, model) === "long_context" ? (long ?? standard) : standard;
 }
 
 /**
@@ -155,7 +166,7 @@ const autoTierDescriptors = (
 
 function optionDescriptors(model: CopilotModel): ReadonlyArray<ProviderOptionDescriptor> {
   const efforts = model.supportedReasoningEfforts ?? [];
-  const { standard, long } = promptBudgets(model);
+  const { standard, long, longIsFree } = promptBudgets(model);
   return [
     ...(efforts.length === 0
       ? []
@@ -179,8 +190,8 @@ function optionDescriptors(model: CopilotModel): ReadonlyArray<ProviderOptionDes
             label: "Context Window",
             type: "select" as const,
             options: [
-              { id: "default", label: formatTokens(standard), isDefault: true },
-              { id: "long_context", label: formatTokens(long) },
+              { id: "default", label: formatTokens(standard), isDefault: !longIsFree },
+              { id: "long_context", label: formatTokens(long), isDefault: longIsFree },
             ],
           },
         ]),
