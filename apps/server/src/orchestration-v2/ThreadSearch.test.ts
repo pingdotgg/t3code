@@ -1570,6 +1570,12 @@ it("preserves multiline inline-code escapes without matching through code blocks
   const inlineCode = "Check `before\nold\\_name\nafter` in the build.";
   assert.equal(plainSearchText(inlineCode), inlineCode);
 
+  const crlfInlineCode = "Check `before\r\nold\\_name\r\nafter` in the build.";
+  assert.equal(plainSearchText(crlfInlineCode), crlfInlineCode);
+
+  const acrossHeadings = "# `one\n# \\_two\\_`";
+  assert.equal(plainSearchText(acrossHeadings), "# `one\n# _two_`");
+
   const blankLine = "See `one\r\rSee \\_two\\_";
   assert.equal(plainSearchText(blankLine), "See `one\r\rSee _two_");
 

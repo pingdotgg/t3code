@@ -23,6 +23,7 @@ export default Effect.gen(function* () {
         AND (
           instr(json_extract(payload_json, '$.text'), char(10)) > 0
           OR instr(json_extract(payload_json, '$.text'), char(13)) > 0
+          OR instr(json_extract(payload_json, '$.text'), 't3-citation://v1/') > 0
         )
       ORDER BY rowid
       LIMIT ${pageSize}

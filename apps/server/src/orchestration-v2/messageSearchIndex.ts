@@ -1,6 +1,10 @@
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
-import { markdownLinkDestinationScanner, visitMarkdownLines } from "@t3tools/shared/markdownLinks";
+import {
+  hasMarkdownBlockSyntax,
+  markdownLinkDestinationScanner,
+  visitMarkdownLines,
+} from "@t3tools/shared/markdownLinks";
 import { INDEX_DROPPED_ACCENTS } from "@t3tools/shared/paletteSearch";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -144,13 +148,16 @@ const decodeSearchText = (base: string) => {
 
   // Quoted passages and comments are plain text, even when they contain Markdown escapes.
   const literals = new Map<number, { end: number; replacement?: string }>();
+  const blockBoundaries: number[] = [];
   for (const { start, end, citation } of collectAssistantCitations(base)) {
     const comment = citation.comment === undefined ? "" : `\nComment: ${citation.comment}`;
     literals.set(start, { end, replacement: citation.text + comment });
   }
-  if (/ {4}|\t|```|~~~/.test(base)) {
-    visitMarkdownLines(base.replace(/\r(?!\n)/g, "\n"), (line, start, code) => {
+  if (hasMarkdownBlockSyntax(base)) {
+    visitMarkdownLines(base.replace(/\r(?!\n)/g, "\n"), (line, start, code, boundary) => {
       if (code) literals.set(start, { end: start + line.length });
+      if (boundary === "around") blockBoundaries.push(start, start + line.length);
+      else if (boundary === "start") blockBoundaries.push(start);
     });
   }
   const literalRanges = [...literals]
@@ -202,7 +209,7 @@ const decodeSearchText = (base: string) => {
     return nextCr === -1 || nextLf < nextCr ? nextLf : nextCr;
   };
 
-  const blankLineBreak = /(?:\r\n|\r|\n)[ \t]*(?:\r\n|\r|\n)/g;
+  const blankLineBreak = /(?:\r\n|\r(?!\n)|(?<!\r)\n)[ \t]*(?:\r\n|\r(?!\n)|(?<!\r)\n)/g;
   let nextBlankLine = -2;
   const currentParagraphEnd = (from: number) => {
     if (nextBlankLine === -2 || nextBlankLine < from) {
@@ -210,6 +217,11 @@ const decodeSearchText = (base: string) => {
       nextBlankLine = blankLineBreak.exec(base)?.index ?? base.length;
     }
     return nextBlankLine;
+  };
+  let blockBoundaryIndex = 0;
+  const crossesBlockBoundary = (start: number, end: number) => {
+    while ((blockBoundaries[blockBoundaryIndex] ?? Infinity) <= start) blockBoundaryIndex += 1;
+    return (blockBoundaries[blockBoundaryIndex] ?? Infinity) <= end;
   };
 
   for (let i = 0; i < base.length;) {
@@ -264,7 +276,8 @@ const decodeSearchText = (base: string) => {
         if (
           candidate !== undefined &&
           candidate < currentParagraphEnd(i) &&
-          !crossesLiteral(openEnd, candidate)
+          !crossesLiteral(openEnd, candidate) &&
+          !crossesBlockBoundary(openEnd, candidate)
         ) {
           closeStart = candidate;
           cursor += 1;

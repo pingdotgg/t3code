@@ -1124,10 +1124,14 @@ export function markdownLinkDestinationScanner(markdown: string) {
 const LINK_SCAN_BLOCK_PATTERN =
   / {4}|\t|```|~~~|#|>|\||:-|-:|[-*_=] *(?:[\r\n]|$)|(?:^|\n) {0,3}(?:[-+*]|\d{1,9}[.)])(?: |[\r\n]|$)|\[\^/;
 
+export function hasMarkdownBlockSyntax(text: string) {
+  return LINK_SCAN_BLOCK_PATTERN.test(text);
+}
+
 // Code blocks keep their offsets; block boundaries end inline labels and code spans.
 function linkScanSource(text: string) {
   const boundaries: number[] = [];
-  if (!LINK_SCAN_BLOCK_PATTERN.test(text)) return { markdown: text, boundaries };
+  if (!hasMarkdownBlockSyntax(text)) return { markdown: text, boundaries };
   let blanked = "";
   let copied = 0;
   visitMarkdownLines(text, (line, start, code, boundary) => {
