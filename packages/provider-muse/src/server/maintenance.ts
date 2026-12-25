@@ -12,6 +12,7 @@ import {
   enrichProviderSnapshotWithVersionAdvisory,
   makeManualOnlyProviderMaintenanceCapabilities,
   makeProviderMaintenanceCapabilities,
+  normalizeCommandPath,
   type ProviderMaintenanceCapabilities,
   type ProviderMaintenanceCapabilitiesResolver,
   resolveMiseProviderMaintenance,
@@ -125,6 +126,8 @@ export const museMaintenance: ProviderMaintenanceCapabilitiesResolver = {
         platform: context.platform,
         env: { ...context.env, ...updateEnv },
       }),
+      // The batch shim and its PowerShell launcher are one installation.
+      ...(windows ? { commandPath: normalizeCommandPath(launcherPath) } : {}),
       compareVersions: compareMuseVersions,
     };
   }),
