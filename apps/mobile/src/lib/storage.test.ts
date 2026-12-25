@@ -139,6 +139,17 @@ describe("mobile connection storage", () => {
       }).pipe(Effect.provide(PreferencesLayer)),
   );
 
+  it.effect("keeps Automatic after saving another preference", () =>
+    Effect.gen(function* () {
+      mocks.setPreferencesJson(JSON.stringify({ defaultEnvironmentId: "remote" }), 10);
+      expect(yield* loadPreferences).toEqual({ defaultEnvironmentId: "remote" });
+      yield* savePreferencesPatch({ defaultEnvironmentId: null });
+      const expected = { defaultEnvironmentId: null, baseFontSize: 19 };
+      expect(yield* savePreferencesPatch({ baseFontSize: 19 })).toEqual(expected);
+      expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual(expected);
+    }).pipe(Effect.provide(PreferencesLayer)),
+  );
+
   it.effect("reads a fresh install's empty preferences once and saves its first toggle once", () =>
     Effect.gen(function* () {
       const launch = yield* Effect.all(

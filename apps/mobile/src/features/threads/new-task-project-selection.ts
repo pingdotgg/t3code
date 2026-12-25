@@ -87,12 +87,14 @@ export function resolveNewTaskScratchOption(input: {
     readonly environmentId: EnvironmentId;
     readonly connectionState: EnvironmentConnectionPhase;
   }>;
+  readonly writable: ReadonlySet<EnvironmentId>;
   readonly defaultEnvironmentId?: EnvironmentId | null;
   readonly serverConfigs: ReadonlyMap<EnvironmentId, Pick<ServerConfig, "scratchWorkspaceRoot">>;
   readonly selectedEnvironmentId: EnvironmentId | null;
 }) {
   const offering = input.environments.filter(
     (environment) =>
+      input.writable.has(environment.environmentId) &&
       (input.serverConfigs.get(environment.environmentId)?.scratchWorkspaceRoot ?? null) !== null,
   );
   const ready = offering.filter(

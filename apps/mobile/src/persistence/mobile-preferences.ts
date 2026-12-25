@@ -542,7 +542,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (typeof parsed.workflowQuestionKind === "string") {
     preferences.workflowQuestionKind = parsed.workflowQuestionKind;
   }
-  if (isEnvironmentId(parsed.defaultEnvironmentId)) {
+  if (parsed.defaultEnvironmentId === null || isEnvironmentId(parsed.defaultEnvironmentId)) {
     preferences.defaultEnvironmentId = parsed.defaultEnvironmentId;
   }
   if (typeof parsed.useLastProjectForNewThreads === "boolean") {

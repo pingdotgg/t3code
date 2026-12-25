@@ -1,3 +1,4 @@
+import { canChooseDefaultEnvironment } from "./ConnectionsSettings.logic";
 import { describe, expect, it } from "vite-plus/test";
 import { mSource, type Msg } from "gt-react";
 
@@ -149,6 +150,24 @@ describe("searchSettings", () => {
       id: "keybinding-thread.copyReference",
       to: "/settings/keybindings",
     });
+  });
+
+  it("only lists the default environment when its control is available", () => {
+    const result = (count: number, saved: string | null) =>
+      filterAvailableSettingsSearchItems({
+        hasCloudPublicConfig: false,
+        hasEnvironment: true,
+        hasProviderSettingsEnvironment: true,
+        canManageLocalBackend: true,
+        isWslSettingsRowVisible: false,
+        hasThreadAutoSettlement: false,
+        canChooseDefaultEnvironment: canChooseDefaultEnvironment(count, saved),
+      })
+        .filter((item) => item.id === "default-environment")
+        .map((item) => item.to);
+    expect(result(1, null)).toEqual([]);
+    expect(result(1, "saved")).toEqual(["/settings/connections"]);
+    expect(result(2, null)).toEqual(["/settings/connections"]);
   });
 
   it("opens Labs search results under All environments", () => {

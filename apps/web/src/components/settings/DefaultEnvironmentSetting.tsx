@@ -1,3 +1,4 @@
+import { canChooseDefaultEnvironment } from "./ConnectionsSettings.logic";
 import {
   useClientSettings,
   updateClientSettings,
@@ -18,7 +19,7 @@ export function DefaultEnvironmentSetting({
   const searchableSetting = useSearchableSetting();
   const defaultEnvironmentId = useClientSettings((settings) => settings.defaultEnvironmentId);
   const settingsHydrated = useClientSettingsHydrated();
-  if (environments.length < 2 && defaultEnvironmentId === null) return null;
+  if (!canChooseDefaultEnvironment(environments.length, defaultEnvironmentId)) return null;
   const environmentOptions = [
     { value: "", label: gt`Automatic` },
     ...environments.map(({ environmentId, label }) => ({

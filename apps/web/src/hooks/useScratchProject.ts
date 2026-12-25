@@ -1,3 +1,5 @@
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { useEnvironmentsWithScope } from "~/state/session";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { RegistryContext } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
@@ -40,6 +42,7 @@ type ScratchEnvironment = Pick<EnvironmentPresentation, "connection" | "serverCo
 
 export function createScratchProjectActions(input: {
   readonly environments: () => Iterable<ScratchEnvironment>;
+  readonly canOperate: (environmentId: EnvironmentId) => boolean;
   readonly defaultEnvironmentId: () => EnvironmentId | null;
   readonly primaryEnvironmentId: () => EnvironmentId | null;
   readonly registry: AtomRegistry.AtomRegistry;
@@ -53,14 +56,20 @@ export function createScratchProjectActions(input: {
     return availableScratchWorkspaceRoot(environment?.connection.phase, environment?.serverConfig);
   };
 
-  const scratchEnvironmentId = (fallback: EnvironmentId | null): EnvironmentId | null => {
+  const canStartScratch = (id: EnvironmentId) =>
+    scratchWorkspaceRootFor(id) !== null && input.canOperate(id);
+  const scratchEnvironmentId = (
+    fallback: EnvironmentId | null,
+    explicit?: EnvironmentId | null,
+  ): EnvironmentId | null => {
+    if (explicit != null && canStartScratch(explicit)) return explicit;
     const preferred = input.defaultEnvironmentId();
-    if (preferred !== null && scratchWorkspaceRootFor(preferred) !== null) return preferred;
+    if (preferred !== null && canStartScratch(preferred)) return preferred;
     const primary = input.primaryEnvironmentId();
-    if (primary !== null && scratchWorkspaceRootFor(primary) !== null) return primary;
-    if (fallback !== null && scratchWorkspaceRootFor(fallback) !== null) return fallback;
-    const offering = [...input.environments()].filter(
-      (entry) => scratchWorkspaceRootFor(entry.environmentId) !== null,
+    if (primary !== null && canStartScratch(primary)) return primary;
+    if (fallback !== null && canStartScratch(fallback)) return fallback;
+    const offering = [...input.environments()].filter((entry) =>
+      canStartScratch(entry.environmentId),
     );
     return offering.length === 1 ? (offering[0]?.environmentId ?? null) : null;
   };
@@ -98,11 +107,13 @@ export function createScratchProjectActions(input: {
 export function useScratchProject() {
   const { environments } = useEnvironments();
   const defaultEnvironmentId = useClientSettings((settings) => settings.defaultEnvironmentId);
+  const writable = useEnvironmentsWithScope(environments, AuthOrchestrationOperateScope);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const registry = useContext(RegistryContext);
   const handleNewThread = useNewThreadHandler();
   return createScratchProjectActions({
     environments: () => environments,
+    canOperate: (id) => writable.has(id),
     defaultEnvironmentId: () => defaultEnvironmentId,
     primaryEnvironmentId: () => primaryEnvironmentId,
     registry,

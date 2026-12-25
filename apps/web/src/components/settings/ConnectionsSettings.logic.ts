@@ -1,3 +1,4 @@
+import type { EnvironmentPresentation } from "~/state/environments";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { mSource, msg } from "gt-react";
@@ -20,6 +21,17 @@ import {
   getDesktopUpdateDownloadedVersion,
   resolveDesktopUpdateButtonAction,
 } from "../desktopUpdate.logic";
+
+export function isEnvironmentChoice(environment: EnvironmentPresentation) {
+  return (
+    (environment.entry.target._tag === "PrimaryConnectionTarget" || environment.entry.enabled) &&
+    environment.connection.phase !== "unsupported"
+  );
+}
+
+export function canChooseDefaultEnvironment(count: number, defaultId: string | null) {
+  return count > 1 || defaultId !== null;
+}
 
 type WslEnableBridge = Pick<DesktopBridge, "setWslBackendEnabled" | "setWslDistro" | "setWslOnly">;
 

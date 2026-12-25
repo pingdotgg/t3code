@@ -794,10 +794,15 @@ function OpenCommandPaletteDialog(props: {
       connection.phase === "connected" ? [environmentId] : [],
     ),
   );
+  const defaultEnvironmentId = useClientSettings((settings) => settings.defaultEnvironmentId);
+  const manualEnvironmentId =
+    addProjectDraftId !== null && activeDraftThread?.environmentSelection === "manual"
+      ? activeDraftThread.environmentId
+      : null;
   const projectPickerEntries = buildSidebarProjectPickerEntries({
     groups: pickableProjectGroups(projectGroups),
     preferredProjectRef: contextualProjectRef,
-    defaultEnvironmentId: useClientSettings((settings) => settings.defaultEnvironmentId),
+    defaultEnvironmentId: manualEnvironmentId ?? defaultEnvironmentId,
     hasReadyProvider: ({ environmentId, id }) => {
       const providers = providersByEnvironment.get(environmentId);
       return projectHasReadyProvider(
@@ -973,7 +978,10 @@ function OpenCommandPaletteDialog(props: {
   const currentProjectEnvironmentId =
     activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null;
   const currentProjectId = activeThread?.projectId ?? activeDraftThread?.projectId ?? null;
-  const scratchTargetEnvironmentId = scratchEnvironmentId(currentProjectEnvironmentId);
+  const scratchTargetEnvironmentId = scratchEnvironmentId(
+    currentProjectEnvironmentId,
+    manualEnvironmentId,
+  );
   const supportsTriage = (environmentId: EnvironmentId | null) =>
     environments.find((environment) => environment.environmentId === environmentId)?.serverConfig
       ?.environment.capabilities.triage === true;

@@ -90,7 +90,7 @@ export function DesktopWebLinkCoordinator() {
   const primaryEnvironment = usePrimaryEnvironment();
   const openPullRequestsInApp = useClientSettings((settings) => settings.pullRequestLinksOpenInApp);
   const openChangeRequest = useOpenChangeRequestLink();
-  const { scratchEnvironmentId, scratchWorkspaceRootFor, openScratchProject } = useScratchProject();
+  const { scratchEnvironmentId, openScratchProject } = useScratchProject();
   const openThread = useNewThreadHandler();
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
   const createAssetUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
@@ -157,10 +157,10 @@ export function DesktopWebLinkCoordinator() {
     url: string,
     activeEnvironmentId: EnvironmentId | null,
   ): Promise<ScopedThreadRef | null> => {
-    const environmentId =
-      activeEnvironmentId !== null && scratchWorkspaceRootFor(activeEnvironmentId) !== null
-        ? activeEnvironmentId
-        : scratchEnvironmentId(primaryEnvironment?.environmentId ?? null);
+    const environmentId = scratchEnvironmentId(
+      primaryEnvironment?.environmentId ?? null,
+      activeEnvironmentId,
+    );
     if (environmentId === null) {
       reportFailure(url);
       return null;

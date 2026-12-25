@@ -225,6 +225,7 @@ describe("resolveNewTaskScratchOption", () => {
 
   it("falls back to the current machine when the default cannot start scratch threads", () => {
     const input = {
+      writable: new Set([otherId, environmentId]),
       environments: [
         { environmentId: otherId, connectionState: "connected" },
         { environmentId, connectionState: "connected" },
@@ -235,6 +236,14 @@ describe("resolveNewTaskScratchOption", () => {
       ]),
       selectedEnvironmentId: environmentId,
     } as const;
+    expect(
+      resolveNewTaskScratchOption({
+        ...input,
+        writable: new Set([environmentId]),
+        defaultEnvironmentId: otherId,
+      }),
+    ).toEqual({ environmentId, ready: true });
+    expect(resolveNewTaskScratchOption({ ...input, writable: new Set() })).toBeNull();
     expect(resolveNewTaskScratchOption(input)).toEqual({ environmentId, ready: true });
     expect(resolveNewTaskScratchOption({ ...input, defaultEnvironmentId: otherId })).toEqual({
       environmentId: otherId,

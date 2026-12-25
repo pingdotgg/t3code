@@ -1,4 +1,4 @@
-import { settingsTargetsAtom } from "./EnvironmentPicker.tsx";
+import { workspaceConnections } from "../../state/threadList.ts";
 import { useAtomValue } from "@effect/atom-react";
 import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
 import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
@@ -102,7 +102,9 @@ const GROUPING_OPTIONS: ReadonlyArray<{
 ];
 
 export function GeneralScreen() {
-  const targets = useAtomValue(settingsTargetsAtom);
+  const targets = useAtomValue(workspaceConnections.environmentsAtom).filter(
+    (entry) => entry.isEnabled,
+  );
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const preferences = useAtomValue(preferencesAtom);
@@ -158,7 +160,7 @@ export function GeneralScreen() {
             }
             onPress={() => void savePreferences({ defaultEnvironmentId: null })}
           />
-          {targets.map(({ environmentId, label }) => (
+          {targets.map(({ environmentId, environmentLabel: label }) => (
             <ChoiceRow
               key={environmentId}
               title={label}

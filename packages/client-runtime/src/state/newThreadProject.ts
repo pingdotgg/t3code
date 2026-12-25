@@ -90,8 +90,22 @@ export function selectProjectWithProvider<TProject extends EnvironmentProject>(
   );
 }
 
+/** A projectless start needs a writable machine with a project or a scratch workspace. */
+export function selectNewChatEnvironment(
+  connected: readonly EnvironmentId[],
+  preferred: EnvironmentId | null,
+  canStart: (id: EnvironmentId) => boolean,
+): EnvironmentId | null {
+  if (preferred !== null && connected.includes(preferred)) {
+    if (canStart(preferred)) return preferred;
+    return connected.find(canStart) ?? connected[0] ?? null;
+  }
+  return connected[0] ?? null;
+}
+
 /** `selectProjectWithProvider` over the checkouts `settings` group with `project`. */
 export function resolveNewThreadProject<TProject extends EnvironmentProject>(input: {
+  readonly explicitEnvironmentId?: EnvironmentId | null;
   readonly defaultEnvironmentId?: EnvironmentId | null;
   readonly project: TProject;
   readonly projects: ReadonlyArray<TProject>;
@@ -99,6 +113,7 @@ export function resolveNewThreadProject<TProject extends EnvironmentProject>(inp
   readonly hasReadyProvider: (project: TProject) => boolean | null;
 }): TProject {
   const { hasReadyProvider, project, projects, settings } = input;
+  if (input.explicitEnvironmentId === project.environmentId) return project;
   if (input.defaultEnvironmentId == null && hasReadyProvider(project) !== false) return project;
   const groupKey = deriveLogicalProjectKeyFromSettings(project, settings);
   return selectProjectWithProvider(

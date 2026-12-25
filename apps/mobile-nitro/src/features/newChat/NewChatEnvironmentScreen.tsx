@@ -173,6 +173,7 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
           ? props.draft.baseBranch
           : null;
       updateNewChat({
+        explicitEnvironmentId: chosen,
         environmentId: chosen,
         projectId: match?.id ?? null,
         baseBranch: base,
@@ -194,6 +195,8 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
             updateNewChat({ baseBranch: null });
         });
       }
+    } else {
+      updateNewChat({ explicitEnvironmentId: chosen });
     }
     navigation.goBack();
   };

@@ -41,6 +41,7 @@ import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import {
   applyWslEnableSelection,
   isServerNetworkAccessible,
+  isEnvironmentChoice,
   isWslSettingsRowVisible,
   isTailscaleDetectionSkipped,
   resolveLocalVersionStatusLabel,
@@ -375,10 +376,7 @@ function ConnectionsSettingsContent({
     },
   );
   const loadBalancingEnvironments = orderPinnedEnvironmentsFirst(
-    [
-      ...(primaryEnvironment ? [primaryEnvironment] : []),
-      ...savedEnvironments.filter((environment) => environment.entry.enabled),
-    ].filter((environment) => environment.connection.phase !== "unsupported"),
+    environments.filter(isEnvironmentChoice),
     (environment) => environment.pinned,
   );
   const [desktopServerExposureMutationError, setDesktopServerExposureMutationError] = useState<

@@ -1,3 +1,5 @@
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { useEnvironmentsWithScope } from "../../state/session";
 import { useAtomValue } from "@effect/atom-react";
 import { defaultEnvironmentIdAtom } from "../../state/preferences";
 import { isDraftThreadRoute } from "./thread-route-state";
@@ -177,7 +179,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const m = useMessages();
   const projects = useProjects();
   const [searchText, setSearchText] = useState("");
-  const { projectScopes, selectedEnvironmentId, setProject } = useNewTaskFlow();
+  const { projectScopes, boundEnvironmentId, selectedEnvironmentId, setProject } = useNewTaskFlow();
   const { state: catalogState } = useWorkspaceState();
   const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
@@ -240,12 +242,14 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
     reportFailure: false,
   });
   const defaultEnvironmentId = useAtomValue(defaultEnvironmentIdAtom);
+  const writable = useEnvironmentsWithScope(connectedEnvironments, AuthOrchestrationOperateScope);
   const scratchOption =
     reservedDestinationProject === null
       ? resolveNewTaskScratchOption({
           environments: connectedEnvironments,
+          writable,
           serverConfigs,
-          defaultEnvironmentId,
+          defaultEnvironmentId: boundEnvironmentId ?? defaultEnvironmentId,
           selectedEnvironmentId,
         })
       : null;
@@ -314,7 +318,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
 
   function chooseProject(project: EnvironmentProject): void {
     cancelPendingScratch();
-    void selectProject(readNewThreadProject(project));
+    void selectProject(readNewThreadProject(project, boundEnvironmentId));
   }
 
   async function startScratch(): Promise<void> {
