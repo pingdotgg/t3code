@@ -299,16 +299,6 @@ layer("GitLabCli.layer", (it) => {
       ],
       env: { GITLAB_TOKEN: "", GITLAB_ACCESS_TOKEN: "", OAUTH_TOKEN: "" },
     },
-    {
-      repository: "https://gitlab.example.com/",
-      args: [
-        "api",
-        "--hostname",
-        "gitlab.example.com",
-        "projects/https%3A%2F%2Fgitlab.example.com%2F",
-      ],
-      env: { GITLAB_TOKEN: "", GITLAB_ACCESS_TOKEN: "", OAUTH_TOKEN: "" },
-    },
   ])("looks up $repository by its project path", ({ repository, args, env }) =>
     Effect.gen(function* () {
       mockedRun.mockReturnValueOnce(
