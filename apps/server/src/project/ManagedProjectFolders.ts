@@ -290,6 +290,21 @@ const settledProbeRetry = Schedule.exponential("1 second").pipe(
 
 const isVcsProcessSpawnError = Schema.is(VcsProcessSpawnError);
 
+const isMissingFolder = (error: FolderRealPathError) => {
+  const { code } = error.cause as NodeJS.ErrnoException;
+  return code === "ENOENT" || code === "ENOTDIR";
+};
+
+const isSamePath = (left: string, right: string) =>
+  normalizeProjectPathForComparison(left) === normalizeProjectPathForComparison(right);
+
+interface ClaimedFolder {
+  readonly workspaceRoot: string;
+  /** Its real path when it was made. */
+  readonly target: string;
+  readonly identity: string;
+}
+
 const isGitMissing = (error: GitManagerServiceError) =>
   error._tag === "GitManagerError" &&
   isVcsProcessSpawnError(error.cause) &&
@@ -311,7 +326,10 @@ const make = Effect.gen(function* () {
   const claimFreeFolder = Effect.fnUntraced(function* <A, E>(
     folderFor: (attempt: number) => Effect.Effect<Option.Option<string>, E>,
     onError: (folder: string, cause: PlatformError.PlatformError) => E,
-    /** Runs right after the claim; None gives the folder up and tries the next one. */
+    /**
+     * Runs right after the claim; None tries the next folder. Removing a folder it does not accept
+     * is up to it, because something else can be at that path by then.
+     */
     accept: (folder: string) => Effect.Effect<Option.Option<A>, E>,
   ) {
     for (let attempt = 1; ; attempt++) {
@@ -326,10 +344,8 @@ const make = Effect.gen(function* () {
         Effect.mapError((cause) => onError(folder.value, cause)),
       );
       if (!claimed) continue;
-      const release = fileSystem.remove(folder.value).pipe(Effect.ignoreCause);
-      const accepted = yield* accept(folder.value).pipe(Effect.onError(() => release));
+      const accepted = yield* accept(folder.value);
       if (Option.isSome(accepted)) return accepted;
-      yield* release;
     }
   });
 
@@ -512,18 +528,13 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const reservedFolders = realPath(config.baseDir).pipe(
-    Effect.map((target) => withDriveLetter(config.baseDir, target)),
-    Effect.orElseSucceed(() => config.baseDir),
-    Effect.map(
-      (baseDir) =>
-        new Set(
-          DATA_FOLDER_NAMES.map((name) =>
-            normalizeProjectPathForComparison(path.join(baseDir, name)),
-          ),
-        ),
-    ),
-  );
+  // Compared by real path, because two drive letters can lead to the same data folder.
+  const isDataFolder = Effect.fn("ManagedProjectFolders.isDataFolder")(function* (folder: string) {
+    const baseDir = yield* realPath(config.baseDir).pipe(
+      Effect.orElseSucceed(() => config.baseDir),
+    );
+    return DATA_FOLDER_NAMES.some((name) => isSamePath(path.join(baseDir, name), folder));
+  });
 
   /** Identifies the folder at this path, and fails once a link or another location is behind it. */
   const folderIdentity = Effect.fn("ManagedProjectFolders.folderIdentity")(function* (
@@ -531,27 +542,70 @@ const make = Effect.gen(function* () {
     target: string,
   ) {
     const info = yield* fileSystem.lstat(folder);
-    if (info.type !== "Directory" || (yield* realPath(folder)) !== target) {
+    if (info.type !== "Directory" || !isSamePath(yield* realPath(folder), target)) {
       return yield* new FolderReplacedError({ folder });
     }
     return `${info.dev}:${Option.getOrNull(info.ino)}`;
   });
 
   // Projects keep the path they were added with, which can reach a folder through another link or,
-  // on macOS, in other letter case. One that cannot be resolved does not lead to an existing folder.
-  const isOwned = Effect.fn("ManagedProjectFolders.isOwned")(function* (target: string) {
+  // on macOS, in other letter case. A missing one does not lead to an existing folder; `whenUnsure`
+  // answers for one that cannot be looked up.
+  const isOwned = Effect.fn("ManagedProjectFolders.isOwned")(function* (
+    folder: Pick<ClaimedFolder, "workspaceRoot" | "target">,
+    whenUnsure: (projectRoot: string) => boolean,
+  ) {
+    const roots = (yield* projects.listShells()).map((project) => project.workspaceRoot);
+    if (
+      roots.some(
+        (root) => isSamePath(root, folder.workspaceRoot) || isSamePath(root, folder.target),
+      )
+    ) {
+      return true;
+    }
     const owners = yield* Effect.forEach(
-      yield* projects.listShells(),
-      (project) =>
-        realPath(project.workspaceRoot).pipe(
-          Effect.map((root) => root === target),
+      roots,
+      (root) =>
+        realPath(root).pipe(
+          Effect.map((target) => isSamePath(target, folder.target)),
           // An offline network drive can take minutes to answer.
           Effect.timeout("2 seconds"),
-          Effect.orElseSucceed(() => false),
+          Effect.catch((error) =>
+            Effect.succeed(
+              error._tag === "FolderRealPathError" && isMissingFolder(error)
+                ? false
+                : whenUnsure(root),
+            ),
+          ),
         ),
       { concurrency: 8 },
     );
     return owners.includes(true);
+  });
+
+  /** Removes a claimed folder, unless something else is at its path by now. */
+  const removeClaimed = Effect.fn("ManagedProjectFolders.removeClaimed")(function* (
+    { workspaceRoot, target, identity }: ClaimedFolder,
+    options: { readonly recursive: boolean },
+  ) {
+    if ((yield* folderIdentity(workspaceRoot, target)) !== identity) return;
+    yield* fileSystem.remove(workspaceRoot, options);
+  });
+
+  const acceptNamedFolder = Effect.fn("ManagedProjectFolders.acceptNamedFolder")(function* (
+    folder: ClaimedFolder,
+  ) {
+    // A project on an offline drive must not block every new project, so only one whose folder has
+    // this name counts as its owner when it cannot be looked up.
+    const name = path.basename(folder.workspaceRoot).toLowerCase();
+    if (yield* isOwned(folder, (root) => path.basename(root).toLowerCase() === name)) {
+      return Option.none();
+    }
+    // Looking up owners can take seconds.
+    if ((yield* folderIdentity(folder.workspaceRoot, folder.target)) !== folder.identity) {
+      return yield* new FolderReplacedError({ folder: folder.workspaceRoot });
+    }
+    return Option.some(folder);
   });
 
   const claimNamedFolder = Effect.fn("ManagedProjectFolders.claimNamedFolder")(function* (
@@ -569,9 +623,9 @@ const make = Effect.gen(function* () {
           )
         : yield* resolveNamedProjectParent(parentDirectory);
     const folderName = newProjectFolderName(name);
-    const isReserved = (yield* reservedFolders).has(
-      normalizeProjectPathForComparison(path.join(root, folderName)),
-    );
+    const isReserved = (yield* Effect.forEach([rootTarget, root], (parent) =>
+      isDataFolder(path.join(parent, folderName)),
+    )).includes(true);
     const claimed = yield* claimFreeFolder(
       (attempt) => {
         const number = isReserved ? attempt + 1 : attempt;
@@ -588,9 +642,14 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const target = path.join(rootTarget, path.basename(workspaceRoot));
           const identity = yield* folderIdentity(workspaceRoot, target);
-          return (yield* isOwned(target))
-            ? Option.none()
-            : Option.some({ workspaceRoot, target, identity });
+          const folder: ClaimedFolder = { workspaceRoot, target, identity };
+          return yield* acceptNamedFolder(folder).pipe(
+            Effect.onExit((exit) =>
+              Exit.isSuccess(exit) && Option.isSome(exit.value)
+                ? Effect.void
+                : removeClaimed(folder, { recursive: false }).pipe(Effect.ignoreCause),
+            ),
+          );
         }).pipe(
           Effect.mapError((cause) => new NamedProjectFolderError({ folder: workspaceRoot, cause })),
         ),
@@ -649,16 +708,15 @@ const make = Effect.gen(function* () {
   const createNamedProject: ManagedProjectFolders["Service"]["createNamedProject"] = Effect.fn(
     "ManagedProjectFolders.createNamedProject",
   )(function* (input) {
-    const { workspaceRoot, target, identity } = yield* claimNamedFolder(
-      input.name,
-      input.parentDirectory,
+    const claimed = yield* claimNamedFolder(input.name, input.parentDirectory);
+    const { workspaceRoot } = claimed;
+    // By now a project can own the folder. Keep it when that cannot be ruled out.
+    const removeFolder = isOwned(claimed, () => true).pipe(
+      Effect.flatMap((owned) =>
+        owned ? Effect.void : removeClaimed(claimed, { recursive: true }),
+      ),
+      Effect.ignoreCause,
     );
-    // Only the folder claimed above: by now a project can own it, or something else be at its path.
-    const removeFolder = Effect.gen(function* () {
-      if (yield* isOwned(target)) return;
-      if ((yield* folderIdentity(workspaceRoot, target)) !== identity) return;
-      yield* fileSystem.remove(workspaceRoot, { recursive: true });
-    }).pipe(Effect.ignoreCause);
     const prepared = yield* Effect.all([
       scaffoldRepository(workspaceRoot, input.name).pipe(
         Effect.mapError((cause) => new NamedProjectFolderError({ folder: workspaceRoot, cause })),
