@@ -1525,19 +1525,26 @@ export function messageFoldRunId(
   return null;
 }
 
-/** Every key a run's rows may fold under: its own, the turn a wake folds into, and one per steer. */
+/** Every key a run's rows may fold under: the turn holding them (its own, or a wake's) and that turn's steers above them. */
 export function runFoldIds(
   feed: ReadonlyArray<ThreadFeedEntry>,
   runId: RunId,
   latestRun: ThreadFeedLatestRun | null,
 ): ReadonlyArray<RunId> {
-  const { wakeTargetByRunId } = groupFeedEntriesByRun(feed, separateSubagentWakeRunIds(latestRun));
+  const { groupsByRunId, wakeTargetByRunId } = groupFeedEntriesByRun(
+    feed,
+    separateSubagentWakeRunIds(latestRun),
+  );
   const foldId = wakeTargetByRunId.get(runId) ?? runId;
-  const steerFoldIds = feed.flatMap((entry) =>
-    entry.type === "message" && entry.message.runId === runId && isSteerMessage(entry.message)
-      ? [steerFoldRunId(foldId, entry.id)]
+  const group = groupsByRunId.get(foldId);
+  const steerFoldIds = (group?.steerSegments ?? []).flatMap(({ startIndex, steer }, index, all) =>
+    group?.entries
+      .slice(startIndex, all[index + 1]?.startIndex)
+      .some((entry) => feedEntryFoldRunId(entry, null) === runId)
+      ? [steerFoldRunId(foldId, steer.id)]
       : [],
   );
+  // Tool visibility can drop all output before a steer, which leaves the rows after it under `foldId`.
   return [foldId, ...steerFoldIds];
 }
 

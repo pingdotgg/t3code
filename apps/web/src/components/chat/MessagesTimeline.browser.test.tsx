@@ -607,20 +607,26 @@ describe("MessagesTimeline work rows", () => {
     {
       await using reading = await renderElement(live(reader, false));
       await reading.rerender(settled(reader, false));
-      expect(reading.text()).toContain("Done");
-      expect(reading.text()).toContain("Before the steer");
-      expect(reading.text()).toContain("After the steer");
+      await vi.waitFor(() => {
+        expect(reading.text()).toContain("Done");
+        expect(reading.text()).toContain("Before the steer");
+        expect(reading.text()).toContain("After the steer");
+      });
       await reading.rerender(settled(reader, true));
-      expect(reading.text()).toContain("After the steer");
+      await vi.waitFor(() => expect(reading.text()).toContain("After the steer"));
       await reading.rerender(next);
-      expect(reading.text()).toContain("Follow-up");
-      expect(reading.text()).not.toContain("Before the steer");
-      expect(reading.text()).not.toContain("After the steer");
+      await vi.waitFor(() => {
+        expect(reading.text()).toContain("Follow-up");
+        expect(reading.text()).not.toContain("Before the steer");
+        expect(reading.text()).not.toContain("After the steer");
+      });
     }
     await using following = await renderElement(live(follower, true));
     await following.rerender(settled(follower, true));
-    expect(following.text()).toContain("Done");
-    expect(following.text()).not.toContain("After the steer");
+    await vi.waitFor(() => {
+      expect(following.text()).toContain("Done");
+      expect(following.text()).not.toContain("After the steer");
+    });
   });
 
   it("pins the live end immediately when the timeline narrows or shrinks during a turn", async () => {

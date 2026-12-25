@@ -3141,7 +3141,7 @@ export function timelineRunFoldIds(
   const foldIds = new Set<RunId>();
   for (const entry of input.timelineEntries) {
     const foldId = foldIdByEntryId.get(entry.id);
-    if (foldId !== undefined && timelineEntryRunId(entry) === runId) foldIds.add(foldId);
+    if (foldId !== undefined && timelineEntryFoldRunId(entry, null) === runId) foldIds.add(foldId);
   }
   return [...foldIds];
 }

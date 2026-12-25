@@ -16,6 +16,7 @@ import type {
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
 import * as DateTime from "effect/DateTime";
+import { mSource } from "gt-react";
 import {
   deriveTimelineEntriesFromVisibleTurnItems,
   deriveTimelineEntriesFromVisibleTurnItemsWithState,
@@ -35,6 +36,7 @@ import {
   deriveMessagesTimelineRows,
   liveAnswerPreview,
   deriveMessagesTimelineRowsWithState,
+  timelineRunFoldIds,
   type MessagesTimelineRow,
   workEntryDisplayLabel,
   workEntryIsVisibleInGroup,
@@ -3195,6 +3197,47 @@ it.each([false, true])(
     }
   },
 );
+
+it("finds the fold of a turn whose only hidden rows are subagent cards", () => {
+  const runId = RunId.make("cards-only");
+  const createdAt = "2026-01-01T00:00:00.000Z";
+  const timelineEntries: TimelineEntry[] = [
+    {
+      kind: "event",
+      id: "card",
+      createdAt,
+      projectedItem: {
+        item: { type: "subagent", runId, subagentId: "review", status: "completed" },
+      } as never,
+    },
+    {
+      kind: "message",
+      id: "final",
+      createdAt,
+      message: {
+        id: MessageId.make("final"),
+        role: "assistant",
+        text: "Done",
+        runId,
+        createdAt,
+        updatedAt: createdAt,
+        streaming: false,
+      },
+    },
+  ];
+  const input = {
+    timelineEntries,
+    latestRun: {
+      runId,
+      status: "completed" as const,
+      startedAt: createdAt,
+      completedAt: createdAt,
+    },
+    isWorking: false,
+  };
+
+  expect(timelineRunFoldIds(input, runId, mSource)).toEqual([runId]);
+});
 
 it("keeps a long answer visible when a delegated task wakes the thread after it", () => {
   const time = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();

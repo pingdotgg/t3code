@@ -37,6 +37,7 @@ import {
   feedReplyIsInProgress,
   deriveThreadFeedPresentation,
   messageFoldRunId,
+  runFoldIds,
   threadFeedEntryMatchesSource,
   type ThreadFeedCache,
   type ThreadFeedEntry,
@@ -497,6 +498,63 @@ it("folds settled subagent wakes into the response that launched them", () => {
   const rows = deriveThreadFeedPresentation(separated, latestRun("completed"), new Set());
   expect(rows.some((row) => row.id.includes("unrelated"))).toBe(true);
   expect(rows.some((row) => row.id.includes("final"))).toBe(true);
+});
+
+it("opens the steer fold that holds a subagent wake's rows", () => {
+  const at = (second: number) => `2026-06-20T00:00:${String(second).padStart(2, "0")}.000Z`;
+  const wakeRunId = RunId.make("wake");
+  const reply = (id: string, second: number, ordinal: number) => ({
+    ...assistantMessage(at(second)),
+    ...base(id, at(second), ordinal),
+    messageId: MessageId.make(id),
+  });
+  const feed = buildThreadFeed(
+    [
+      userMessage(at(1)),
+      { ...command(at(2)), ...base("before-steer", at(2), 1) },
+      {
+        ...base("child", at(2), 2),
+        type: "subagent",
+        subagentId: NodeId.make("review"),
+        origin: "app_owned",
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        childThreadId: ThreadId.make("thread-review"),
+        prompt: "review",
+        result: null,
+      } satisfies OrchestrationV2TurnItem,
+      {
+        ...userMessage(at(3)),
+        ...base("steer", at(3), 3),
+        messageId: MessageId.make("steer"),
+        inputIntent: "steer" as const,
+      },
+      reply("steered", 4, 4),
+      {
+        ...base("review-done", at(10), 5),
+        runId: wakeRunId,
+        type: "notification",
+        source: { kind: "delegated_task", taskIds: [NodeId.make("review")] },
+        outcome: "completed",
+        summary: "Subagent finished",
+      } satisfies OrchestrationV2TurnItem,
+      { ...command(at(11)), ...base("wake-work", at(11), 6), runId: wakeRunId },
+      { ...reply("final", 12, 7), runId: wakeRunId },
+    ].map((item, index) => projected(item, index)),
+  );
+  const latestRun = {
+    runId: wakeRunId,
+    status: "completed" as const,
+    startedAt: at(10),
+    completedAt: at(12),
+  };
+  const shown = (expanded: ReadonlySet<RunId>) =>
+    deriveThreadFeedPresentation(feed, latestRun, expanded).some((row) =>
+      row.id.includes("wake-work"),
+    );
+
+  expect(shown(new Set())).toBe(false);
+  expect(shown(new Set(runFoldIds(feed, wakeRunId, latestRun)))).toBe(true);
 });
 
 it("keeps a long answer visible when a delegated task wakes the run after it", () => {
