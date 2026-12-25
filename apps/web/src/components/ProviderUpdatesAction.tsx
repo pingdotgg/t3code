@@ -11,7 +11,11 @@ import {
 import { useRef, useState } from "react";
 import { useMessages, T, useGT } from "gt-react";
 
-import { useEnvironments, useProviderUpdateCandidates } from "~/state/environments";
+import {
+  useEnvironments,
+  useProviderUpdateCandidates,
+  useUncheckedProviders,
+} from "~/state/environments";
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentsWithScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -88,16 +92,20 @@ export function useProviderUpdates() {
   const { environments } = useEnvironments();
   const manageableIds = useEnvironmentsWithScope(environments, AuthProvidersManageScope);
   const candidatesByEnvironment = useProviderUpdateCandidates();
+  const uncheckedByEnvironment = useUncheckedProviders();
   const updateProvider = useAtomCommand(serverEnvironment.updateProvider, {
     reportFailure: false,
   });
-  const machines = environments.flatMap((environment) => {
-    if (
-      environment.connection.phase !== "connected" ||
-      !manageableIds.has(environment.environmentId)
-    ) {
-      return [];
-    }
+  const reachable = environments.filter(
+    (environment) =>
+      environment.connection.phase === "connected" && manageableIds.has(environment.environmentId),
+  );
+  /** Machines whose version lookup failed, so they may be missing from `machines`. */
+  const unchecked = reachable.flatMap(({ environmentId, label }) => {
+    const providers = uncheckedByEnvironment.get(environmentId);
+    return providers === undefined ? [] : [`${label} (${providers})`];
+  });
+  const machines = reachable.flatMap((environment) => {
     const candidates = candidatesByEnvironment.get(environment.environmentId) ?? [];
     return candidates.length > 0
       ? [{ environmentId: environment.environmentId, label: environment.label, candidates }]
@@ -127,7 +135,7 @@ export function useProviderUpdates() {
     return runs;
   };
 
-  return { machines, updateAll };
+  return { machines, unchecked, updateAll };
 }
 
 export function ProviderUpdatesAction() {

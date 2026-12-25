@@ -7956,6 +7956,8 @@
   "ba7fdeef79575be4": "Versão com problemas conhecidos",
   "2b9999cdd82a2860": ["Use ", ["version"], " para suporte completo."],
   "cbd76164d9b3af6b": "Atualize para ter suporte completo.",
+  "3ef224a6d1edb064": "Não foi possível verificar atualizações",
+  "0408f69f10dfe816": "Esta máquina não conseguiu consultar a versão mais recente. Pode haver uma mais nova.",
   "de77a717df4b04a4": ["Atualização disponível: instale ", ["version"], "."],
   "84f8299ec3ca6406": "Atualização disponível: instale a versão mais recente do provedor.",
   "34021b408b41eecb": "Reinstalação necessária",

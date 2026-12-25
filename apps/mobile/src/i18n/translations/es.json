@@ -7992,6 +7992,8 @@
   "ba7fdeef79575be4": "Versión con errores conocidos",
   "2b9999cdd82a2860": ["Usa ", ["version"], " para tener compatibilidad completa."],
   "cbd76164d9b3af6b": "Actualiza para tener compatibilidad completa.",
+  "3ef224a6d1edb064": "No se pudo buscar actualizaciones",
+  "0408f69f10dfe816": "Esta máquina no pudo consultar la última versión. Puede que haya una más reciente.",
   "de77a717df4b04a4": ["Actualización disponible: instala ", ["version"], "."],
   "84f8299ec3ca6406": "Actualización disponible: instala la última versión del proveedor.",
   "34021b408b41eecb": "Se requiere reinstalar",

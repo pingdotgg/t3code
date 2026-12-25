@@ -8152,6 +8152,8 @@
   "ba7fdeef79575be4": "Bekanntermaßen fehlerhafte Version",
   "2b9999cdd82a2860": ["Verwende ", ["version"], " für volle Unterstützung."],
   "cbd76164d9b3af6b": "Aktualisiere für volle Unterstützung.",
+  "3ef224a6d1edb064": "Es konnte nicht nach Updates gesucht werden",
+  "0408f69f10dfe816": "Dieser Rechner konnte die neueste Version nicht abfragen. Möglicherweise gibt es eine neuere.",
   "de77a717df4b04a4": ["Update verfügbar: installiere ", ["version"], "."],
   "84f8299ec3ca6406": "Update verfügbar: installiere die neueste Anbieterversion.",
   "34021b408b41eecb": "Neuinstallation erforderlich",

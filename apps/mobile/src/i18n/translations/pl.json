@@ -8599,6 +8599,8 @@
   "ba7fdeef79575be4": "Znana uszkodzona wersja",
   "2b9999cdd82a2860": ["Użyj wersji ", ["version"], " dla pełnego wsparcia."],
   "cbd76164d9b3af6b": "Zaktualizuj, aby mieć pełne wsparcie.",
+  "3ef224a6d1edb064": "Nie udało się sprawdzić aktualizacji",
+  "0408f69f10dfe816": "Ta maszyna nie mogła sprawdzić najnowszej wersji. Może być dostępna nowsza.",
   "de77a717df4b04a4": ["Dostępna aktualizacja: zainstaluj ", ["version"], "."],
   "84f8299ec3ca6406": "Dostępna aktualizacja: zainstaluj najnowszą wersję dostawcy.",
   "34021b408b41eecb": "Wymagana ponowna instalacja",

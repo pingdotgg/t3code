@@ -7500,6 +7500,8 @@
   "ba7fdeef79575be4": "Known broken version",
   "2b9999cdd82a2860": ["Use ", ["version"], " for full support."],
   "cbd76164d9b3af6b": "Update for full support.",
+  "3ef224a6d1edb064": "Could not check for updates",
+  "0408f69f10dfe816": "This machine could not look up the latest version. A newer one may be out.",
   "de77a717df4b04a4": ["Update available: install ", ["version"], "."],
   "84f8299ec3ca6406": "Update available: install the latest provider version.",
   "34021b408b41eecb": "Reinstall needed",

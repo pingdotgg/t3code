@@ -513,11 +513,18 @@ function SidebarUpdateControl() {
       serversOnly={localUpdateVersion === null}
       providerCount={everything.providerCount}
       rows={everything.rows}
-      notes={
-        manualVersion
+      notes={[
+        ...(manualVersion
           ? [gt`Update T3 Code to ${{ version: manualVersion }} manually on this machine.`]
-          : []
-      }
+          : []),
+        ...(everything.uncheckedProviders.length === 0
+          ? []
+          : [
+              gt`Could not check for provider updates: ${{
+                machines: everything.uncheckedProviders.join(", "),
+              }}`,
+            ]),
+      ]}
       releaseNotes={
         localUpdateVersion !== null && state && state.releaseNotes.length > 0 ? (
           <SidebarUpdateReleaseNotes embedded shell={window.desktopBridge} state={state} />

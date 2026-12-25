@@ -199,10 +199,12 @@ it.layer(NodeServices.layer)("ClaudeMaintenance", (it) => {
         Effect.provideService(HttpClient.HttpClient, client),
         Effect.provideService(ProviderLatestVersions.ProviderLatestVersions, versions),
       );
-      expect((yield* enrich).versionAdvisory).toMatchObject({
+      const { versionAdvisory } = yield* enrich;
+      expect(versionAdvisory).toMatchObject({
         status: row.advisory,
         latestVersion: row.expected,
       });
+      expect(versionAdvisory?.checkFailed === true).toBe(row.expected === null);
       // npm installs ask `npm outdated`, which applies npm's release-age settings.
       const lookups = row.npm ? f.npmProbes : requests;
       expect(lookups).toHaveLength(1);
@@ -217,7 +219,7 @@ it.layer(NodeServices.layer)("ClaudeMaintenance", (it) => {
     }),
   );
 
-  it.effect("bounds stalled feed bodies and skips disabled update checks", () =>
+  it.effect("retries a stalled feed once, then says the check failed", () =>
     Effect.gen(function* () {
       const f = yield* fixture();
       let requests = 0;
@@ -241,9 +243,12 @@ it.layer(NodeServices.layer)("ClaudeMaintenance", (it) => {
       expect((yield* enrich(false)).versionAdvisory?.status).toBe("unknown");
       expect(requests).toBe(0);
       const pending = yield* enrich(true).pipe(Effect.forkChild({ startImmediately: true }));
-      yield* TestClock.adjust("4 seconds");
-      expect((yield* Fiber.join(pending)).versionAdvisory?.status).toBe("unknown");
-      expect(requests).toBe(1);
+      yield* TestClock.adjust("8 seconds");
+      expect((yield* Fiber.join(pending)).versionAdvisory).toMatchObject({
+        status: "unknown",
+        checkFailed: true,
+      });
+      expect(requests).toBe(2);
     }),
   );
 });

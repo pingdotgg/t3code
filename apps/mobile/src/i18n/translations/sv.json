@@ -7752,6 +7752,8 @@
   "ba7fdeef79575be4": "Känd trasig version",
   "2b9999cdd82a2860": ["Använd ", ["version"], " för fullt stöd."],
   "cbd76164d9b3af6b": "Uppdatera för fullt stöd.",
+  "3ef224a6d1edb064": "Kunde inte söka efter uppdateringar",
+  "0408f69f10dfe816": "Den här datorn kunde inte slå upp den senaste versionen. Det kan finnas en nyare.",
   "de77a717df4b04a4": ["Uppdatering tillgänglig: installera ", ["version"], "."],
   "84f8299ec3ca6406": "Uppdatering tillgänglig: installera den senaste leverantörsversionen.",
   "34021b408b41eecb": "Ominstallation krävs",

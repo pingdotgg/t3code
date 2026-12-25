@@ -110,7 +110,9 @@ export function useUpdateEverything(
   const restarts = collectRestartingMachines(machines, moving, localUpdateVersion !== null);
   const providerUpdates = useProviderUpdates();
   // A track switch moves app and servers only; provider updates stay a separate choice.
-  const providers = channelSwitch ? { machines: [], updateAll: async () => [] } : providerUpdates;
+  const providers = channelSwitch
+    ? { machines: [], unchecked: [], updateAll: async () => [] }
+    : providerUpdates;
   const updateServer = useServerUpdate();
   const stageServerUpdate = useAtomCommand(serverEnvironment.stageServerUpdate, {
     reportFailure: false,
@@ -132,6 +134,7 @@ export function useUpdateEverything(
     machines,
     ...view,
     restarts,
+    uncheckedProviders: providers.unchecked,
     run: async ({
       downloadLocal,
       resolveInstallVersion,

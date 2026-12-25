@@ -1,4 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import type {
   EnvironmentTheme,
   ServerConfig,
@@ -13,6 +14,7 @@ import {
   presentConnectionState,
   type EnvironmentPresentation,
 } from "@t3tools/client-runtime/connection";
+import { providerUpdateCheckFailed } from "@t3tools/client-runtime/provider-update";
 import { createServerEnvironmentAtoms } from "@t3tools/client-runtime/state/server";
 import { createOutdatedServerUpdateCommand } from "@t3tools/client-runtime/state/outdatedServerUpdate";
 import { createEnvironmentServerConfigsAtom } from "@t3tools/client-runtime/state/shell";
@@ -293,6 +295,31 @@ export const providerUpdateCandidatesByEnvironmentAtom = Atom.make((get) => {
   );
   return previous !== null && sameProviderMaps(previous, next) ? previous : next;
 }).pipe(Atom.withLabel("web-provider-update-candidates-by-environment"));
+
+// A string per environment, so usage, model and progress pushes do not re-render its readers.
+const environmentUncheckedProvidersAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get): string => {
+    const names = (get(serverEnvironment.providersValueAtom(environmentId)) ?? [])
+      .filter(
+        (provider) =>
+          provider.enabled &&
+          provider.versionAdvisory?.canUpdate === true &&
+          providerUpdateCheckFailed(provider.versionAdvisory, provider.compatibilityAdvisory),
+      )
+      .map((provider) => PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver);
+    return Array.from(new Set(names)).join(", ");
+  }).pipe(Atom.withLabel(`web-unchecked-providers:${environmentId}`)),
+);
+
+/** Providers T3 Code could update, by environment, whose latest version it could not look up. */
+export const uncheckedProvidersByEnvironmentAtom = Atom.make((get) => {
+  const next = new Map<EnvironmentId, string>();
+  for (const environmentId of get(environmentCatalog.catalogValueAtom).entries.keys()) {
+    const names = get(environmentUncheckedProvidersAtom(environmentId));
+    if (names !== "") next.set(environmentId, names);
+  }
+  return next;
+}).pipe(Atom.withLabel("web-unchecked-providers-by-environment"));
 
 export const providersByEnvironmentIgnoringCheckedAtAtom = Atom.make((get) => {
   const next = new Map<EnvironmentId, ReadonlyArray<ServerProvider>>();

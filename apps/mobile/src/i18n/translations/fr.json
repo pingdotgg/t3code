@@ -8012,6 +8012,8 @@
   "ba7fdeef79575be4": "Version connue comme défectueuse",
   "2b9999cdd82a2860": ["Utilisez ", ["version"], " pour une prise en charge complète."],
   "cbd76164d9b3af6b": "Mettez à jour pour une prise en charge complète.",
+  "3ef224a6d1edb064": "Impossible de rechercher des mises à jour",
+  "0408f69f10dfe816": "Cette machine n’a pas pu rechercher la dernière version. Une version plus récente existe peut-être.",
   "de77a717df4b04a4": ["Mise à jour disponible : installez ", ["version"], "."],
   "84f8299ec3ca6406": "Mise à jour disponible : installez la dernière version du fournisseur.",
   "34021b408b41eecb": "Réinstallation nécessaire",
