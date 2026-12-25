@@ -522,6 +522,16 @@ export function subscribePullRequestFilesViewedAnswers(
 
 // Answers are stamped on arrival: older servers leave no other ordering for same-dated reads.
 export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connectionAtomRuntime, {
+  // The patched detail keeps its old read time, which a newer saved link would outrank.
+  actionReply: ({ environmentId, input }, reply, registry) =>
+    Effect.map(Clock.currentTimeMillis, (at) =>
+      observePullRequestSummary(
+        registry,
+        checkoutObservationKey(registry, environmentId, input),
+        reply,
+        at,
+      ),
+    ),
   acceptedEdit: ({ environmentId, input }, edit, registry) =>
     Effect.map(Clock.currentTimeMillis, (observedAt) => {
       const reference = pullRequestObservationReference(
