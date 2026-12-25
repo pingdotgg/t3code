@@ -94,11 +94,14 @@ const reply = (operation: string, data: unknown): ProviderReplayEntry => ({
 });
 const req = (op: string, input?: unknown, res: unknown = null) => [out(op, input), reply(op, res)];
 const reqData = (op: string, input: unknown, data: unknown) => req(op, input, { data });
-const listMcp = (name: string, status: string) =>
+const listMcp = (name: string, status: string, directory = WORK) =>
   req(
     "mcp.list",
-    { "location[directory]": WORK },
-    { location: { directory: WORK }, data: [{ name, status: { status } }] },
+    { "location[directory]": directory },
+    {
+      location: { directory },
+      data: [{ name, status: { status, ...(status === "failed" ? { error: "timed out" } : {}) } }],
+    },
   );
 const ev = (
   type: string,
@@ -3659,6 +3662,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           [
             addT3,
             reply("mcp.add", null),
+            ...listMcp(server, "connected"),
             ...promptSeq(),
             execOk(),
             addT3,
@@ -3711,12 +3715,27 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...req("mcp.add", { ...target, config: "<any>" }),
           ...listMcp(target.server, "failed"),
           ...req("mcp.connect", target),
+          ...listMcp(target.server, "connected"),
+          ...promptSeq(),
+          ev("mcp.status.changed", { server: target.server }),
+          execOk(),
+          // Connecting succeeds even when the server fails again, so the agent is not told of its tools.
+          ...req("mcp.add", { ...target, config: "<any>" }),
+          ...listMcp(target.server, "failed"),
+          ...req("mcp.connect", target),
+          ...listMcp(target.server, "failed"),
+          ...req("session.instructions.entry.put", {
+            sessionID: SESSION,
+            key: "t3-code",
+            value: buildRuntimeInstructions({ harness: "OpenCode", model: bigPickle.model }),
+          }),
           ...promptSeq(),
           execOk(),
           ...req("mcp.remove", target),
         ],
         { version: "2.2.6" },
       );
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
       assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
     }),
   );
@@ -3728,8 +3747,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       yield* setMcpSession(mcp);
       const server = "t3-code-c26f2f1fb6fbbcc2";
       const moved = "/work/opencode2-moved";
-      const addT3 = (directory: string) =>
-        req("mcp.add", { server, "location[directory]": directory, config: "<any>" });
+      const addT3 = (directory: string) => [
+        ...req("mcp.add", { server, "location[directory]": directory, config: "<any>" }),
+        ...listMcp(server, "connected", directory),
+      ];
       const { thread } = yield* openResumed(
         [
           ...addT3(WORK),
@@ -3760,8 +3781,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       yield* setMcpSession(mcp);
       const server = "t3-code-c26f2f1fb6fbbcc2";
       const moved = "/work/opencode2-moved";
-      const addT3 = (directory: string) =>
-        req("mcp.add", { server, "location[directory]": directory, config: "<any>" });
+      const addT3 = (directory: string) => [
+        ...req("mcp.add", { server, "location[directory]": directory, config: "<any>" }),
+        ...listMcp(server, "connected", directory),
+      ];
       const inventory = [
         ...req("rpc.call", "<any>", { output: null }),
         ...reqData("job.list", { kind: "shell" }, []),
@@ -3874,7 +3897,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...rulesOut(["docs"], ["grill-me"], ["docs_wiki"]),
           ...rmMcp("docs_wiki", { status: 500, body: { message: "busy" } }),
           ...addMcp("docs"),
-          ...listMcp(uMcp("docs"), "connected"),
+          ...listMcp(uMcp("docs"), "failed"),
+          ...req("mcp.connect", { server: uMcp("docs"), "location[directory]": WORK }),
           ...promptSeq("<any>", PROMPT_ID),
           ...reconnected({}, "succeeded"),
           ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
