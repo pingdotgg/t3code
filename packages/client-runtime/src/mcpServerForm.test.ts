@@ -5,6 +5,7 @@ import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { newArgumentRow } from "./argumentRows.ts";
 import {
   draftConfig,
   draftOf,
@@ -47,9 +48,13 @@ describe("MCP server form", () => {
     const args = ["--label", "", "two\nlines"];
     const draft = draftOf("notes", { type: "stdio", command: "notes-mcp", args, env: [] });
     expect(draftConfig(draft).transport).toMatchObject({ args });
-    expect(draftConfig({ ...draft, args: "--label\nnew" }).transport).toMatchObject({
-      args: ["--label", "new"],
-    });
+    const edited = draft.args.map((row) =>
+      row.value === "--label" ? { ...row, value: " x " } : row,
+    );
+    expect(
+      draftConfig({ ...draft, args: [...edited, newArgumentRow("last"), newArgumentRow(" ")] })
+        .transport,
+    ).toMatchObject({ args: [" x ", "two\nlines", "last"] });
   });
 
   it("saves a registered OAuth client, keeping its saved secret", () => {

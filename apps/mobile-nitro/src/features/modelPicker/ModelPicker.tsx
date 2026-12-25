@@ -68,8 +68,8 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
+import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { SwitchGlyph } from "../settings/controls.tsx";
 import {
   buildModelOptions,
   findModelOption,
@@ -333,50 +333,58 @@ function ModelRowView(props: MainRowMap["model"]) {
               size={20}
             />
           ) : null}
-          <Text
-            fontSize={16}
-            fontWeight={props.selected ? "semibold" : "medium"}
-            color={theme.foreground}
-            numberOfLines={2}
-            iosRenderer="label"
-            ellipsizeMode="tail"
-            layout={{ flexShrink: 1 }}
-          >
-            {props.option.label}
-          </Text>
-          {props.option.isDefault ? (
-            <View
-              layout={{ paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2 }}
-              style={{
-                background: themeColorWithAlpha(
-                  theme.foreground,
-                  theme.appearance === "dark" ? 0.09 : 0.07,
-                ),
-                cornerRadius: 6,
-              }}
-            >
-              <Text fontSize={11} fontWeight="semibold" color={theme.muted}>
-                {m(msg({ context: "badge on the default model" })`Default`)}
+          <View layout={{ flex: 1, paddingTop: 6, paddingBottom: 6, gap: 2 }}>
+            <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <Text
+                fontSize={16}
+                fontWeight={props.selected ? "semibold" : "medium"}
+                color={theme.foreground}
+                numberOfLines={2}
+                iosRenderer="label"
+                ellipsizeMode="tail"
+                layout={{ flexShrink: 1 }}
+              >
+                {props.option.label}
               </Text>
+              {props.option.isDefault ? (
+                <View
+                  layout={{ paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2 }}
+                  style={{
+                    background: themeColorWithAlpha(
+                      theme.foreground,
+                      theme.appearance === "dark" ? 0.09 : 0.07,
+                    ),
+                    cornerRadius: 6,
+                  }}
+                >
+                  <Text fontSize={11} fontWeight="semibold" color={theme.muted}>
+                    {m(msg({ context: "badge on the default model" })`Default`)}
+                  </Text>
+                </View>
+              ) : null}
+              {props.option.isLegacy ? (
+                <View
+                  layout={{ paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2 }}
+                  style={{
+                    background: themeColorWithAlpha(
+                      theme.foreground,
+                      theme.appearance === "dark" ? 0.08 : 0.05,
+                    ),
+                    cornerRadius: 6,
+                  }}
+                >
+                  <Text fontSize={11} fontWeight="medium" color={theme.muted}>
+                    {m(msg({ context: "badge on an older model" })`Legacy`)}
+                  </Text>
+                </View>
+              ) : null}
             </View>
-          ) : null}
-          {props.option.isLegacy ? (
-            <View
-              layout={{ paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2 }}
-              style={{
-                background: themeColorWithAlpha(
-                  theme.foreground,
-                  theme.appearance === "dark" ? 0.08 : 0.05,
-                ),
-                cornerRadius: 6,
-              }}
-            >
-              <Text fontSize={11} fontWeight="medium" color={theme.muted}>
-                {m(msg({ context: "badge on an older model" })`Legacy`)}
+            {props.option.notice ? (
+              <Text fontSize={13} color={theme.muted}>
+                {props.option.notice}
               </Text>
-            </View>
-          ) : null}
-          <View layout={{ flexGrow: 1 }} />
+            ) : null}
+          </View>
           {props.selected ? <Icon name="checkmark" size={17} color={theme.icon} /> : null}
         </Pressable>
         <Pressable
@@ -503,7 +511,13 @@ function OptionToggleRow(props: {
         {props.label}
       </Text>
       <View layout={{ flexGrow: 1 }} />
-      <SwitchGlyph classic on={props.value} disabled={false} />
+      <Switch
+        inRow
+        value={props.value}
+        trackColor={theme.online}
+        accessibilityTitle={props.label}
+        onChange={props.onChange}
+      />
     </Pressable>
   );
 }
@@ -824,6 +838,7 @@ function ModelPickerContent() {
             left.data.option.providerIconUrl === right.data.option.providerIconUrl &&
             left.data.option.isDefault === right.data.option.isDefault &&
             left.data.option.isLegacy === right.data.option.isLegacy &&
+            left.data.option.notice === right.data.option.notice &&
             left.data.selected === right.data.selected &&
             left.data.favorite === right.data.favorite &&
             left.data.showProvider === right.data.showProvider,

@@ -23,6 +23,7 @@ import { readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { showAlert } from "../../ui/uikit.ts";
+import { selectAllSettingsEnvironments } from "../settings/EnvironmentPicker.tsx";
 import {
   type ConnectDeviceApprovalPrompt,
   connectDeviceApprovalPrompts,
@@ -122,11 +123,16 @@ const markConnectDevicesSeen = (
 
 const reviewDevices = (devices: ReadonlyArray<Pick<AuthConnectDevice, "proofKeyThumbprint">>) => {
   const [device, ...others] = devices;
+  if (others.length > 0) selectAllSettingsEnvironments();
   openAppLink({
     kind: "settings",
     screen:
       device !== undefined && others.length === 0
-        ? { name: "AccessClient", clientKey: deviceRowKey(device.proofKeyThumbprint) }
+        ? {
+            name: "AccessClient",
+            clientKey: deviceRowKey(device.proofKeyThumbprint),
+            everywhere: true,
+          }
         : { name: "Access" },
   });
 };
