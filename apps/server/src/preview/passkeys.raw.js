@@ -19,7 +19,7 @@
         }, 30_000);
         try {
           const signal = AbortSignal.any(
-            options.signal ? [options.signal, deadline.signal] : [deadline.signal],
+            options.signal !== undefined ? [options.signal, deadline.signal] : [deadline.signal],
           );
           // A copy would drop inherited and non-enumerable options, which Chromium reads.
           const bounded = new Proxy(
