@@ -6,18 +6,14 @@ import {
 } from "@t3tools/client-runtime/state/provider-instance-display";
 import { msg, type M, mSource } from "gt-react-native";
 
-import type {
-  ModelCapabilities,
-  ModelSelection,
-  ProjectId,
-  RuntimeMode,
-  ServerConfig as T3ServerConfig,
-} from "@t3tools/contracts";
-import {
-  isManagedDriverAllowed,
-  isProviderDriverKind,
-  resolveReportedProviderEnabled,
-} from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
+import type { ModelCapabilities } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ServerConfig as T3ServerConfig } from "@t3tools/contracts/server";
+import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
 import { normalizeSelectionOptions } from "@t3tools/shared/model";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";

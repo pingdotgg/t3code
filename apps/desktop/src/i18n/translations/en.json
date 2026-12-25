@@ -24,6 +24,7 @@
   "2a1bb6d6e945a5e9": "Copy details",
   "36376190a4b2e0fa": "Quit",
   "8ac85f6f6b935f15": "The server wrote no output.",
+  "7ac6c5e098aabe51": "wslpath timed out waiting for WSL to respond.",
   "4b99117c06a10209": ["Version ", ["version"], ". Logs: ", ["logDir"]],
   "c7854618856ecd2f": ["Version ", ["version"], ". T3 Code tries again in the background. Logs: ", ["logDir"]],
   "4f12f349194f1c68": "WSL backend is still unavailable",
