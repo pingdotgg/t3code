@@ -130,6 +130,19 @@ const formatDays = (count: number | null) => (count === 1 ? "1 day" : `${count} 
 const SETTLE_SCRIPT_GRACE_MS = 60_000;
 // Worktree creation can precede its thread row, including review-guide checkouts.
 const ORPHAN_WORKTREE_GRACE_MS = 60 * 60 * 1_000;
+// What Git keeps in its directory while an operation is paused. Status can be clean meanwhile,
+// with local edits only in the operation's autostash.
+const PAUSED_OPERATION_STATES = [
+  "rebase-merge",
+  "rebase-apply",
+  "MERGE_HEAD",
+  "MERGE_AUTOSTASH",
+  "CHERRY_PICK_HEAD",
+  "REVERT_HEAD",
+  // Holds the rest of a multi-commit pick or revert after `git commit` ends a conflict.
+  "sequencer",
+  "BISECT_LOG",
+];
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const REPORT_ENTRY_LIMIT = 200;
@@ -977,27 +990,19 @@ const make = Effect.gen(function* () {
         result.stderr.trim().split(/\r?\n/)[0]?.slice(0, 1000) || "command failed",
       );
     });
-    const operations = [
-      "rebase-merge",
-      "rebase-apply",
-      "MERGE_HEAD",
-      "MERGE_AUTOSTASH",
-      "BISECT_LOG",
-    ];
     const paths = yield* read([
       "rev-parse",
       "--git-path",
       "index",
-      ...operations.flatMap((name) => ["--git-path", name]),
+      ...PAUSED_OPERATION_STATES.flatMap((name) => ["--git-path", name]),
     ]);
     if (paths === null) return true;
     const [index, ...states] = paths.stdout.trimEnd().split(/\r?\n/);
-    if (!index || states.length !== operations.length) return true;
+    if (!index || states.length !== PAUSED_OPERATION_STATES.length) return true;
     if (yield* fs.exists(`${path.resolve(cwd, index)}.lock`))
       return yield* failure(
         "Git index is locked. Status will resume when the index lock is removed.",
       );
-    // Even on a branch, a paused merge can have clean status and hold edits only in its autostash.
     for (const state of states) {
       if (yield* fs.exists(path.resolve(cwd, state))) return true;
     }
@@ -1507,6 +1512,10 @@ const make = Effect.gen(function* () {
             return { force: false, reason: "submodule inspection exceeded the limit" };
           if (unpushed.stdout.trim() !== "")
             return { force: false, reason: "submodule has commits not on a remote-tracking ref" };
+          for (const state of PAUSED_OPERATION_STATES) {
+            if (yield* fs.exists(path.join(directory, state)))
+              return { force: false, reason: "submodule has a git operation in progress" };
+          }
           pending.push(path.join(directory, "modules"));
         } else {
           for (const name of yield* fs.readDirectory(directory))
