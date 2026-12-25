@@ -37,6 +37,7 @@ it("keeps a new fork across a restart when the old fork's removal lands late", a
 it("keeps cleared forks cleared across a restart when the first removal fails", async () => {
   const stored = new Map<string, string>();
   const firstRemoval = Promise.withResolvers<void>();
+  const removed = Promise.withResolvers<void>();
   let removals = 0;
   const storage = {
     getItem: (key: string) => stored.get(key) ?? null,
@@ -45,6 +46,7 @@ it("keeps cleared forks cleared across a restart when the first removal fails", 
       removals += 1;
       if (removals === 1) await firstRemoval.promise;
       stored.delete(key);
+      removed.resolve();
     },
   };
   const parent = {
@@ -63,7 +65,7 @@ it("keeps cleared forks cleared across a restart when the first removal fails", 
   forks.write(parent, second);
   forks.clear(parent, second.commandId);
   firstRemoval.reject(new Error("delete failed"));
-  await new Promise<void>((resolve) => setImmediate(resolve));
+  await removed.promise;
 
   const afterRestart = makeUnconfirmedSideChatForks(() => storage);
   expect(afterRestart.readReusable(parent, () => null)).toBeNull();
