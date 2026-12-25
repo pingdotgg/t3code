@@ -92,12 +92,12 @@ function ReviewHeader(
   const sectionAction = (
     section: ReviewSectionItem | null,
     title: string,
-    selected = section !== null && section.id === props.selectedSection?.id,
+    selected?: boolean,
   ): AppBarMenuItem => ({
     id: section ? `section:${section.id}` : `unavailable:${title}`,
     title,
     disabled: section === null,
-    selected,
+    selected: selected ?? (section !== null && section.id === props.selectedSection?.id),
     onPress: () => {
       if (section) props.onSelectSection(section.id);
     },
