@@ -201,7 +201,11 @@ export const antigravityPlannerStepReply = safely((payload) => {
   if (planner === undefined) return undefined;
   return {
     hasToolCalls: messages(planner, PLANNER_TOOL_CALLS).length > 0,
-    text: text(planner, PLANNER_REPLY_TEXT),
+    // Every turn end reads this; bytes stop at the first word instead of decoding a long reply.
+    blank:
+      message(planner, PLANNER_REPLY_TEXT)?.every(
+        (byte) => byte === 0x20 || (byte >= 0x09 && byte <= 0x0d),
+      ) === true,
   };
 });
 

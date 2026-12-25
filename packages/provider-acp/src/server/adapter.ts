@@ -11673,7 +11673,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           return (
             (yield* promptInactivityPaused(context)) ||
             (yield* flavor.hasPendingReply?.(context.nativeThreadId) ?? Effect.succeed(false)) ||
-            context.interrupted
+            context.interrupted ||
+            context.finalized
           );
         });
 

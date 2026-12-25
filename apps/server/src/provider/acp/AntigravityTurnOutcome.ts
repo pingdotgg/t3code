@@ -207,7 +207,7 @@ const lastStepAfter =
             ? antigravityPlannerStepReply(full.payload)
             : undefined;
         plannerFinal = reply?.hasToolCalls === false;
-        blankReply = plannerFinal && reply?.text?.trim() === "";
+        blankReply = plannerFinal && reply?.blank === true;
       }
     }
     const reachedModel =
