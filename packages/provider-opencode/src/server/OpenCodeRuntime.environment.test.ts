@@ -85,7 +85,7 @@ describe("startOpenCodeServerProcess", () => {
       );
 
       expect(error.detail).toBe(
-        "OpenCode server exited before startup completed (Process interrupted due to receipt of signal: 'SIGKILL').\n\nstderr:\nstarting",
+        "OpenCode server exited before startup completed (signal: SIGKILL).\n\nstderr:\nstarting",
       );
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );

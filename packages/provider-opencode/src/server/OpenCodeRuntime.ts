@@ -39,7 +39,7 @@ import { isWindowsCommandNotFound } from "@t3tools/provider-core/server/snapshot
 import * as OpenCodeServerLedger from "./OpenCodeServerLedger.ts";
 import { collectStreamAsString } from "@t3tools/provider-core/server/snapshotProbe";
 import * as NetService from "@t3tools/shared/Net";
-import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
+import { trackAgentProcess, AgentScope, exitSignalFromCause } from "@t3tools/shared/AgentScope";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
@@ -763,10 +763,13 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
           }
           const stdout = (yield* Ref.get(stdoutRef)) ?? "";
           const stderr = (yield* Ref.get(stderrRef)) ?? "";
-          // A process ended by a signal has no exit code: reading it fails and names the signal.
+          // A process ended by a signal has no exit code: reading it fails.
+          const signal = Result.isFailure(exited) ? exitSignalFromCause(exited.failure) : undefined;
           const status = Result.isSuccess(exited)
             ? `code: ${String(exited.success)}`
-            : openCodeRuntimeErrorDetail(exited.failure.reason.cause);
+            : signal
+              ? `signal: ${signal}`
+              : "no exit code";
           const reason = classifyStartupExit(stderr);
           yield* Deferred.fail(
             readyDeferred,
