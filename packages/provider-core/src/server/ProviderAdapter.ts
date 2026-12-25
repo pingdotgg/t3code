@@ -40,6 +40,7 @@ import {
   ProviderApprovalDecision,
   ProviderInteractionMode,
   ProviderUserInputAnswers,
+  UserInputNotes,
   RuntimeMode,
 } from "@t3tools/contracts/providerPolicy";
 import type { ServerProviderAuth } from "@t3tools/contracts/server";
@@ -755,6 +756,7 @@ export interface ProviderAdapterRuntimeRequestResponseInput {
   readonly decision?: ProviderApprovalDecision;
   readonly feedback?: string;
   readonly answers?: ProviderUserInputAnswers;
+  readonly notesByQuestionId?: UserInputNotes;
 }
 
 export interface ProviderAdapterThreadSnapshot {

@@ -100,6 +100,10 @@ export function questionAnswerEntries(
       id,
       question: answer.questionTextById?.[id] || question?.question,
       text: getQuestionAnswerText(value, question),
+      note:
+        answer.notesByQuestionId && Object.hasOwn(answer.notesByQuestionId, id)
+          ? getQuestionAnswerText(answer.notesByQuestionId[id])
+          : undefined,
       // Shown as translated copy, not as the answer's own text.
       noneSelected: Boolean(
         question?.multiSelect && !question.required && Array.isArray(value) && value.length === 0,

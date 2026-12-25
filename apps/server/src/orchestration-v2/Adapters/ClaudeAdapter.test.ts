@@ -1923,6 +1923,7 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
         yield* h.runtime.respondToRuntimeRequest({
           requestId: questionReq.id,
           answers: { [longQuestion]: ["Production", "Staging"] },
+          notesByQuestionId: { [longQuestion]: "Staging first" },
         });
         assert.deepEqual(yield* Fiber.join(questionResult), {
           behavior: "allow",
@@ -1939,6 +1940,7 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
               },
             ],
             answers: { [longQuestion]: "Production, Staging" },
+            annotations: { [longQuestion]: { notes: "Staging first" } },
           },
           toolUseID: "tool-question-full-access",
         });

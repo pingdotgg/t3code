@@ -13960,6 +13960,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.decision === "decline" || command.decision === "cancel"
           ? ("cancelled" as const)
           : ("completed" as const);
+      const notes = command.notesByQuestionId;
+      if (
+        notes &&
+        Object.keys(notes).some(
+          (id) =>
+            resolvedNodeStatus === "cancelled" ||
+            runtimeRequest.kind !== "user_input" ||
+            approvalTurnItem?.type !== "user_input_request" ||
+            !approvalTurnItem.questions.some(
+              (question) => question.id === id && question.supportsNote,
+            ) ||
+            answers === undefined ||
+            !Object.hasOwn(answers, id) ||
+            !isMessageQuestionAnswer(answers[id]),
+        )
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Notes require an answer to a question that supports them.",
+        });
+      }
+      const replyText = (
+        question: Parameters<typeof formatQuestionReplyText>[0] & {
+          readonly id: string;
+          readonly question: string;
+        },
+        answer: string | ReadonlyArray<string>,
+      ) => {
+        const note = notes && Object.hasOwn(notes, question.id) ? notes[question.id] : undefined;
+        return `${question.question}\n${formatQuestionReplyText(question, answer)}${note ? `\nNote: ${note}` : ""}`;
+      };
       let answerModel: ModelSelection | undefined;
       const replies: string[] = [];
       if (
@@ -14034,7 +14066,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             replies.push(question.question);
             continue;
           }
-          replies.push(`${question.question}\n${formatQuestionReplyText(question, answer)}`);
+          replies.push(replyText(question, answer));
         }
         if (replies.length === 0) {
           return yield* new OrchestratorDispatchError({
@@ -14053,7 +14085,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         for (const question of approvalTurnItem.questions) {
           const answer = answers?.[question.id];
           if (!isMessageQuestionAnswer(answer)) continue;
-          replies.push(`${question.question}\n${formatQuestionReplyText(question, answer)}`);
+          replies.push(replyText(question, answer));
         }
       }
 
@@ -14206,6 +14238,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     requestId: command.requestId,
                     answers,
                     attachmentsByQuestionId: command.attachmentsByQuestionId ?? {},
+                    ...(notes === undefined ? {} : { notesByQuestionId: notes }),
                     questionTextById: Object.fromEntries(
                       approvalTurnItem.questions.map((question) => [
                         question.id,
@@ -14307,6 +14340,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(command.decision === undefined ? {} : { decision: command.decision }),
             ...(command.feedback === undefined ? {} : { feedback: command.feedback }),
             ...(answers === undefined ? {} : { answers }),
+            ...(notes === undefined ? {} : { notesByQuestionId: notes }),
           },
         } satisfies PendingOrchestrationEffectV2,
       ]);

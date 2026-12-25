@@ -2421,12 +2421,18 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       const turn = yield* thread.startTurn("Pick one.");
       const request = yield* turn.awaitRequest();
       const questionItem = harness.turnItems().find((item) => item.type === "user_input_request");
-      assert.equal(questionItem?.type, "user_input_request");
-      const publishedId =
-        questionItem?.type === "user_input_request" ? questionItem.questions[0]!.id : "";
-      yield* turn.respond({ requestId: request.id, answers: { [publishedId]: ["A"] } });
+      const question = questionItem?.questions[0];
+      assert.isDefined(question);
+      assert.isTrue(question.supportsNote);
+      yield* turn.respond({
+        requestId: request.id,
+        answers: { [question.id]: ["A"] },
+        notesByQuestionId: { [question.id]: "Keep it simple" },
+      });
       yield* turn.awaitTerminal();
-      assert.deepEqual(answerPayload, { answers: { " choice ": { answers: ["A"] } } });
+      assert.deepEqual(answerPayload, {
+        answers: { " choice ": { answers: ["A", "user_note: Keep it simple"] } },
+      });
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

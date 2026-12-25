@@ -13,6 +13,7 @@ import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/
 import type {
   ProviderApprovalDecision,
   ProviderUserInputAnswers,
+  UserInputNotes,
 } from "@t3tools/contracts/providerPolicy";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
@@ -80,6 +81,7 @@ export interface RespondToRuntimeRequestCallView extends CallViewBase {
   readonly decision: ProviderApprovalDecision | undefined;
   readonly feedback: string | undefined;
   readonly answers: ProviderUserInputAnswers | undefined;
+  readonly notesByQuestionId: UserInputNotes | undefined;
 }
 
 export interface RollbackThreadCallView extends CallViewBase {

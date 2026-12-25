@@ -87,6 +87,7 @@ import {
   ProviderRequestKind,
   ProviderUserInputAnswers,
   UserInputAttachments,
+  UserInputNotes,
   UserInputAttachmentAnswerPayload,
   RuntimeMode,
 } from "./providerPolicy.ts";
@@ -1853,6 +1854,7 @@ export const OrchestrationV2UserInputQuestion = Schema.Struct({
   /** The fewest options a non-empty multi-select answer may check. */
   minSelections: Schema.optional(PositiveInt),
   allowCustomAnswer: Schema.optional(Schema.Boolean),
+  supportsNote: Schema.optional(Schema.Boolean),
   initialAnswer: Schema.optional(Schema.String),
   required: Schema.optional(Schema.Boolean),
 });
@@ -4125,6 +4127,7 @@ export const OrchestrationV2Command = Schema.Union([
     /** Applies only when a message-mode answer starts a turn on an idle thread. */
     modelSelection: Schema.optional(ModelSelection),
     attachmentsByQuestionId: Schema.optional(UserInputAttachments),
+    notesByQuestionId: Schema.optional(UserInputNotes),
     /** Who answered, stamped by the server. Absent when the responder is unknown. */
     createdBy: Schema.optional(OrchestrationV2Actor),
     creationSource: Schema.optional(OrchestrationV2CreationSource),

@@ -25,6 +25,7 @@ import type {
   ProviderInteractionMode,
   ProviderUserInputAnswers,
   RuntimeMode,
+  UserInputNotes,
 } from "@t3tools/contracts/providerPolicy";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
@@ -628,6 +629,7 @@ export const Thread = {
     input: {
       readonly decision?: ProviderApprovalDecision;
       readonly answers?: ProviderUserInputAnswers;
+      readonly notesByQuestionId?: UserInputNotes;
       readonly feedback?: string;
     },
   ): CommandBuilder => ({

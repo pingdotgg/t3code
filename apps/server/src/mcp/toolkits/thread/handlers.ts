@@ -11,7 +11,6 @@ import type {
   OrchestrationV2Command,
 } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
-import type { ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -97,10 +96,10 @@ function unwrapQuotedQuestionId(key: string, questionIds: ReadonlySet<string>): 
  * When a key does not match a pending question ID directly, unwrap one pair of quotes if doing so
  * unambiguously matches a question ID not already answered directly.
  */
-export function normalizeAnswerKeys(
-  answers: ProviderUserInputAnswers,
+export function normalizeAnswerKeys<Value>(
+  answers: Readonly<Record<string, Value>>,
   questionIds: ReadonlySet<string>,
-): ProviderUserInputAnswers {
+) {
   const remapped = new Map<string, string>();
   const targetCounts = new Map<string, number>();
 
@@ -374,6 +373,9 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             commandId: yield* newCommandId(),
             requestId,
             answers: normalizeAnswerKeys(answers, questionIds),
+            ...(input.notesByQuestionId === undefined
+              ? {}
+              : { notesByQuestionId: normalizeAnswerKeys(input.notesByQuestionId, questionIds) }),
             createdBy: "agent",
             creationSource: "mcp",
             ...(answeredBy === undefined ? {} : { answeredBy }),

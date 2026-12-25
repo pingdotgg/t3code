@@ -590,6 +590,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
               [
                 questionTextById?.[entry.id],
                 entry.noneSelected ? (input.noneSelectedLabel ?? "None selected") : entry.text,
+                entry.note,
               ].filter((text): text is string => Boolean(text)),
           );
           answeredCards.set(payload.position, {

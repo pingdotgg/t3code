@@ -1436,6 +1436,7 @@ function turnItemText(item: OrchestrationV2TurnItem): string | null {
       );
       return jsonText({
         answers: item.questionAnswer.answers,
+        notesByQuestionId: item.questionAnswer.notesByQuestionId,
         ...(Object.keys(attachmentsByQuestionId).length === 0 ? {} : { attachmentsByQuestionId }),
         questions: item.questions,
       });
