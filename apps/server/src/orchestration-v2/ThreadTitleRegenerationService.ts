@@ -56,11 +56,15 @@ type Outcome =
   | { readonly status: "unchanged" }
   // The first message names no subject; the seed title stays until a run completes.
   | { readonly status: "needsRefinement" }
-  | { readonly status: "failed"; readonly message: string };
+  | { readonly status: "failed"; readonly message: string; readonly retryable: boolean };
 
 const MAX_FAILURE_MESSAGE_LENGTH = 300;
 // Bounds all initial-title attempts; runners otherwise wait minutes each, keeping the shimmer on.
 const INITIAL_TITLE_TIMEOUT = "45 seconds";
+// A retryable failure marks the thread for another generation at the next completed run instead
+// of keeping the seed title forever; this bounds consecutive deferrals (a settled generation
+// clears the streak, and the recorded failure stays visible after the last one).
+const MAX_DEFERRED_FAILURE_RETRIES = 3;
 const isTextGenerationError = Schema.is(TextGenerationError);
 const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotFoundError);
 // An auth, permission or quota refusal fails the same way on every attempt.
@@ -85,31 +89,50 @@ const make = Effect.gen(function* () {
   const textGeneration = yield* TextGeneration.TextGeneration;
   const fileSystem = yield* FileSystem.FileSystem;
 
+  // Consecutive deferred retries per thread, in-process only; a settled generation clears the
+  // streak, and the cap keeps a permanently failing provider from re-marking forever.
+  const deferredFailureRetries = new Map<ThreadId, number>();
+
   const complete = (input: {
     readonly threadId: ThreadId;
     readonly requestId: CommandId;
     readonly kind: { readonly type: "initial" | "regenerate" };
     readonly outcome: Outcome;
-  }) =>
-    threads
+  }) => {
+    const { outcome } = input;
+    let retryTitle = false;
+    if (outcome.status === "failed" && outcome.retryable) {
+      const retries = (deferredFailureRetries.get(input.threadId) ?? 0) + 1;
+      if (retries <= MAX_DEFERRED_FAILURE_RETRIES) {
+        deferredFailureRetries.set(input.threadId, retries);
+        retryTitle = true;
+      } else {
+        deferredFailureRetries.delete(input.threadId);
+      }
+    } else if (outcome.status !== "needsRefinement") {
+      deferredFailureRetries.delete(input.threadId);
+    }
+    return threads
       .dispatch({
         type: "thread.title.regeneration.complete",
         commandId: CommandId.make(`${input.requestId}:title-complete`),
         threadId: input.threadId,
         requestId: input.requestId,
-        ...(input.outcome.status === "renamed" ? { title: input.outcome.title } : {}),
-        ...(input.outcome.status === "needsRefinement"
-          ? { needsRefinement: true }
-          : input.kind.type === "regenerate"
-            ? {
-                outcome: {
-                  status: input.outcome.status,
-                  ...(input.outcome.status === "failed" ? { message: input.outcome.message } : {}),
-                },
-              }
-            : {}),
+        ...(outcome.status === "renamed" ? { title: outcome.title } : {}),
+        ...(outcome.status === "needsRefinement" || retryTitle ? { needsRefinement: true } : {}),
+        // Record every settled generation, initial ones too: lastTitleRegeneration is the drift
+        // baseline (when the title was last generated) and where a failure stays visible.
+        ...(outcome.status === "needsRefinement"
+          ? {}
+          : {
+              outcome: {
+                status: outcome.status,
+                ...(outcome.status === "failed" ? { message: outcome.message } : {}),
+              },
+            }),
       })
       .pipe(Effect.asVoid);
+  };
 
   const messagesThroughRun = Effect.fn("ThreadTitleRegenerationService.messagesThroughRun")(
     function* (threadId: ThreadId, runId: RunId, forkCreatedAt: DateTime.Utc) {
@@ -172,7 +195,11 @@ const make = Effect.gen(function* () {
 
       const project = yield* projects.get(projection.thread.projectId);
       if (Option.isNone(project)) {
-        return { status: "failed" as const, message: "This thread's project no longer exists." };
+        return {
+          status: "failed" as const,
+          message: "This thread's project no longer exists.",
+          retryable: false,
+        };
       }
 
       let context: {
@@ -213,6 +240,7 @@ const make = Effect.gen(function* () {
         return {
           status: "failed" as const,
           message: "This thread has no messages to title yet.",
+          retryable: false,
         };
       }
       const settings = resolveProjectSettings(
@@ -261,7 +289,13 @@ const make = Effect.gen(function* () {
               threadId: input.threadId,
               requestId: input.requestId,
               cause,
-            }).pipe(Effect.as({ status: "failed" as const, message: failureMessage(cause) })),
+            }).pipe(
+              Effect.as({
+                status: "failed" as const,
+                message: failureMessage(cause),
+                retryable: isRetryableFailure(Cause.squash(cause)),
+              }),
+            ),
       ),
     );
 

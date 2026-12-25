@@ -508,7 +508,7 @@ describe("ThreadTitleRegenerationService", () => {
       }),
   );
 
-  it.effect("clears the marker and keeps the title when generation fails", () =>
+  it.effect("clears the marker, keeps the title, and queues a retry when generation fails", () =>
     Effect.gen(function* () {
       const harness = makeHarness({
         generateTitle: () =>
@@ -545,6 +545,9 @@ describe("ThreadTitleRegenerationService", () => {
           status: "failed",
           message: "model unavailable",
         });
+        // A retryable failure marks the thread so the next completed run regenerates the title
+        // instead of keeping the seed forever.
+        assert.equal(projection.thread.titleNeedsRefinement, true);
       }).pipe(Effect.provide(harness.layer));
     }),
   );
@@ -581,6 +584,15 @@ describe("ThreadTitleRegenerationService", () => {
         yield* Fiber.join(fiber);
 
         assert.equal(harness.generateThreadTitle.mock.calls.length, 3);
+        // Exhausting the initial retries records the failure and marks the thread for a
+        // regenerate at the next completed run instead of leaving the seed in place.
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const projection = yield* threads.getThreadProjection(threadId);
+        assert.equal(projection.thread.titleNeedsRefinement, true);
+        assert.deepInclude(projection.thread.lastTitleRegeneration, {
+          requestId,
+          status: "failed",
+        });
       }).pipe(Effect.provide(harness.layer));
     }),
   );
@@ -731,5 +743,47 @@ describe("ThreadTitleRegenerationService", () => {
           );
         }).pipe(Effect.provide(harness.layer));
       }),
+  );
+
+  it.effect("does not queue a retry when the provider refuses generation", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness({
+        generateTitle: () =>
+          Effect.fail(
+            new TextGenerationError({
+              operation: "generateThreadTitle",
+              detail: "Codex CLI request failed: 401 Unauthorized",
+            }),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const threadId = yield* createThread({
+          command: "command:title:refusal:create",
+          thread: "thread:title:refusal",
+        });
+        yield* dispatchUserMessage({
+          command: "command:title:refusal:message",
+          threadId,
+          text: "Some conversation",
+        });
+        const requestId = yield* armRegeneration({
+          command: "command:title:refusal:1",
+          threadId,
+        });
+
+        yield* service.execute({ threadId, requestId, kind: { type: "regenerate" } });
+
+        assert.equal(harness.generateThreadTitle.mock.calls.length, 1);
+        const { thread } = yield* threads.getThreadProjection(threadId);
+        assert.equal(thread.title, "Seed title");
+        assert.isTrue(thread.titleNeedsRefinement !== true);
+        assert.deepInclude(thread.lastTitleRegeneration, {
+          requestId,
+          status: "failed",
+        });
+      }).pipe(Effect.provide(harness.layer));
+    }),
   );
 });

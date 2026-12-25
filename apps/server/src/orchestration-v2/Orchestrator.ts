@@ -4175,6 +4175,42 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* titleFromConversation(thread, CommandId.make(`command:title-refinement:${runId}`));
   });
 
+  // User turns that landed after the title was last generated before the conversation is
+  // considered to have drifted far enough to deserve a fresh title.
+  const TITLE_DRIFT_USER_MESSAGES = 3;
+
+  // A thread's subject can move on long after its title was generated (a connectivity test that
+  // becomes a shopping run). Once enough later user turns have landed since the last completed
+  // generation, title the thread again from the whole conversation. A user-renamed title, a
+  // generation already under way, a pending refinement, and threads a generation never completed
+  // for stay untouched; a generation that settles (renamed or unchanged) resets the baseline via
+  // lastTitleRegeneration.completedAt.
+  const retitleDriftedThread = Effect.fn("Orchestrator.retitleDriftedThread")(function* (
+    threadId: ThreadId,
+    runId: RunId,
+  ) {
+    const { thread, messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
+      messageRoles: ["user"],
+    });
+    const last = thread.lastTitleRegeneration;
+    if (
+      last == null ||
+      thread.titleRenamed === true ||
+      thread.titleRegeneration != null ||
+      thread.titleNeedsRefinement === true
+    ) {
+      return;
+    }
+    const completedAtMs = DateTime.toEpochMillis(last.completedAt);
+    const sinceGeneration = messages.filter(
+      (message) =>
+        !isNativeMaintenanceCommand(message) &&
+        DateTime.toEpochMillis(message.createdAt) > completedAtMs,
+    ).length;
+    if (sinceGeneration < TITLE_DRIFT_USER_MESSAGES) return;
+    yield* titleFromConversation(thread, CommandId.make(`command:drift-thread-title:${runId}`));
+  });
+
   // The title model cannot hear a voice message, so a thread opened by one is named from metadata
   // alone. Once the first reply shows what was asked, title the thread again from the conversation.
   const retitleVoiceThread = Effect.fn("Orchestrator.retitleVoiceThread")(function* (
@@ -20310,7 +20346,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                             }),
                           ),
                         )
-                      : Effect.void,
+                      : run.status === "completed"
+                        ? retitleDriftedThread(threadId, run.id).pipe(
+                            Effect.catchCause((cause) =>
+                              Effect.logWarning("Failed to retitle a drifted thread", {
+                                threadId,
+                                runId: run.id,
+                                cause,
+                              }),
+                            ),
+                          )
+                        : Effect.void,
                   ),
                   Effect.catchCause((cause) =>
                     Effect.logWarning("Failed to read unread steers", { threadId, cause }),

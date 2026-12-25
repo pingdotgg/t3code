@@ -4030,6 +4030,108 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }),
   );
 
+  it.effect("retitles a thread again once later turns drift from its generated title", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = ThreadId.make("runtime-layer-drift-title-thread");
+      const completeLatestRun = Effect.gen(function* () {
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        const run = projection.runs[projection.runs.length - 1];
+        if (run === undefined) return yield* Effect.die(new Error("Run missing."));
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          commandId: CommandId.make(`runtime-layer-drift-title-complete:${run.id}`),
+          events: [
+            {
+              id: EventId.make(`runtime-layer-drift-title-complete:${run.id}`),
+              type: "run.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+            },
+          ],
+        });
+        yield* TestClock.adjust("1 second");
+        return run;
+      });
+      const sendMessage = (key: string, text: string) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`runtime-layer-drift-title-${key}`),
+          threadId,
+          messageId: MessageId.make(`runtime-layer-drift-title-${key}`),
+          text,
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+        });
+
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-layer-drift-title-create"),
+        threadId,
+        projectId: ProjectId.make("runtime-layer-drift-title-project"),
+        title: "Session connectivity test",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: "/tmp/runtime-layer-drift-title",
+      });
+      yield* sendMessage("first", "ping the session endpoint");
+      yield* completeLatestRun;
+
+      // A completed generation settles the title and starts the drift baseline.
+      const generationRequestId = CommandId.make("runtime-layer-drift-title-generate");
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: generationRequestId,
+        threadId,
+        regenerateTitle: true,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.title.regeneration.complete",
+        commandId: CommandId.make("runtime-layer-drift-title-generated"),
+        threadId,
+        requestId: generationRequestId,
+        outcome: { status: "unchanged" },
+      });
+      yield* TestClock.adjust("1 second");
+
+      const driftEffectFor = (runId: string) =>
+        effectOutbox.get(`effect:command:drift-thread-title:${runId}:thread-title.generate`);
+
+      yield* sendMessage("second", "now price a used bike pump");
+      const secondRun = yield* completeLatestRun;
+      assert.isTrue(Option.isNone(yield* driftEffectFor(secondRun.id)));
+
+      yield* sendMessage("third", "compare two listings with shipping");
+      const thirdRun = yield* completeLatestRun;
+      assert.isTrue(Option.isNone(yield* driftEffectFor(thirdRun.id)));
+
+      yield* sendMessage("fourth", "draft the seller message");
+      const fourthRun = yield* completeLatestRun;
+
+      const effect = yield* driftEffectFor(fourthRun.id);
+      assert.deepEqual(Option.getOrUndefined(effect)?.request, {
+        type: "thread-title.generate",
+        kind: { type: "regenerate" },
+      });
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(
+        projection.thread.titleRegeneration?.requestId,
+        `command:drift-thread-title:${fourthRun.id}`,
+      );
+    }),
+  );
+
   // An unsettle on an already active thread keeps its unsettledAt, so only its event shows it.
   it.effect("archive keeps preparing and queued runs cancelled through disposal and replay", () =>
     Effect.gen(function* () {
