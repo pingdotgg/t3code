@@ -307,6 +307,8 @@ interface ThreadState {
   readonly calls: Map<string, SubagentCall>;
   /** When a stored thread was loaded; T3 does not track children created before it. */
   loadedAt?: DateTime.Utc;
+  /** OpenCode's clock when a stored thread was loaded; anything it dates earlier predates this load. */
+  nativeLoadedAt?: DateTime.Utc;
   subagent:
     | {
         call: SubagentCall;
@@ -5783,6 +5785,28 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const text = turnInput.message.text.trim();
       const bare = turnInput.message.attachments.length === 0;
       const id = turnPromptId(sessionId, turnInput.attemptId);
+      // A restored T3 database repeats the attempt IDs of turns it lost. OpenCode answers a prompt under
+      // a used ID with the old message, or rejects it when the types differ, and runs nothing.
+      const sendUnderUnusedId = Effect.fn("OpenCode2Adapter.sendUnderUnusedId")(function* <
+        A extends { readonly time: { readonly created: DateTime.Utc } },
+        E extends { readonly _tag: string },
+      >(send: (id: SessionMessage.ID) => Effect.Effect<A, E>) {
+        const first = yield* Effect.exit(send(id));
+        const reused = Exit.isSuccess(first)
+          ? state.nativeLoadedAt !== undefined &&
+            DateTime.isLessThanOrEqualTo(first.value.time.created, state.nativeLoadedAt)
+          : Option.exists(Exit.findErrorOption(first), (error) => error._tag === "ConflictError");
+        if (!reused) return yield* first;
+        if (state.active !== turn) return;
+        turn.unsent = true;
+        const startedAt = turn.providerTurn.startedAt ?? (yield* DateTime.now);
+        const unused = SessionMessage.ID.make(`${id}:${DateTime.toEpochMillis(startedAt)}`);
+        // Fork and rollback cut at this ID, so store it before OpenCode can run the prompt.
+        turn.providerTurn = { ...turn.providerTurn, nativeTurnRef: ref(unused, "weak") };
+        yield* emitProviderTurn(turn, turn.providerTurn);
+        if (!sending()) return;
+        yield* send(unused);
+      }, Effect.asVoid);
       const goalCommand = supportsNativeGoals() ? parseGoalCommand(turnInput.message) : null;
       if (goalCommand?.type === "show") {
         if (!sending()) return;
@@ -5791,7 +5815,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       if (bare && text === "/compact") {
         if (!sending()) return;
-        return yield* client.session.compact({ sessionID, id }).pipe(Effect.asVoid);
+        return yield* sendUnderUnusedId((id) => client.session.compact({ sessionID, id }));
       }
       const location = { directory: turnInput.runtimePolicy.cwd ?? host.paths.cwd };
       const command = bare ? commandOf(text) : undefined;
@@ -5917,8 +5941,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const messageText = turnInput.resume ? "" : yield* promptText(turnInput);
       yield* turnInput.onPromptOffer ?? Effect.void;
       if (!sending()) return;
-      return yield* client.session
-        .prompt({
+      return yield* sendUnderUnusedId((id) =>
+        client.session.prompt({
           sessionID,
           id,
           text: messageText,
@@ -5926,8 +5950,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           ...(skills.length === 0
             ? {}
             : { skills: skills.map((id) => ({ id: Skill.ID.make(id) })) }),
-        })
-        .pipe(Effect.asVoid);
+        }),
+      );
     });
 
     const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
@@ -6047,6 +6071,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (!loaded) {
             state.loadedAt = providerThread.updatedAt;
             latestLoads.set(sessionId, state.loadedAt);
+            // An update can predate a message whose response a crash cut off, so prefer the load time where clocks agree.
+            state.nativeLoadedAt = connection.external
+              ? native.time.updated
+              : DateTime.max(native.time.updated, state.loadedAt);
             yield* stopLeftoverRequests(state);
             yield* releaseLeftoverChildren(state);
           }

@@ -1807,13 +1807,34 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const turn = yield* thread.startTurn("Reply with THREE", {
         attemptId: RunAttemptId.make(`attempt:${threadId}:1`),
       });
-      const ended = yield* turn
-        .awaitTerminal()
-        .pipe(Effect.timeoutOption("5 seconds"), Effect.forkScoped);
-      yield* TestClock.adjust("5 seconds");
-      const terminal = yield* Fiber.join(ended);
-      assert.equal(terminal._tag === "Some" ? terminal.value.status : "never ended", "completed");
+      const terminal = yield* turn.awaitTerminal();
+      assert.equal(terminal.status, "completed");
       assert.deepEqual(asstTexts(harness), ["THREE"]);
+      // Rollback and fork cut at the stored ID, so it must not name the forgotten turn's message.
+      const stored = harness.eventsOf("provider_turn.updated").at(-1)?.providerTurn.nativeTurnRef;
+      assert.match(stored?.nativeId ?? "", new RegExp(`^${id}:\\d+$`));
+    }),
+  );
+
+  it.effect("compacts when OpenCode already holds a forgotten turn under its ID", () =>
+    Effect.gen(function* () {
+      const { thread } = yield* openResumed([
+        ...req("session.compact", "<any>", {
+          status: 409,
+          body: { _tag: "ConflictError", message: "Compaction input ID conflicts", resource: "id" },
+        }),
+        ...reqData("session.compact", "<any>", {
+          id: PROMPT_ID,
+          sessionID: SESSION,
+          time: { created: 1790656601410 },
+          type: "compaction",
+          payload: {},
+          delivery: "steer",
+        }),
+        execStart(),
+        execOk(),
+      ]);
+      assert.equal((yield* thread.turn("/compact")).terminal.status, "completed");
     }),
   );
 
