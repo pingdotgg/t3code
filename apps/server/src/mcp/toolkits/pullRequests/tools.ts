@@ -1,4 +1,5 @@
 import { PullRequestJob } from "@t3tools/contracts";
+import { CiWatchStatus, ThreadEventCallback, ThreadEventWait } from "@t3tools/contracts";
 import {
   GitCommandFailureReason,
   GitManagerFailureReason,
@@ -39,6 +40,7 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 import * as GitManager from "../../../git/GitManager.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
+import * as CiWatchService from "../../../ci/CiWatchService.ts";
 import {
   PullRequestUrlInvalidError,
   PullRequestTargetIncompleteError,
@@ -997,7 +999,64 @@ const RerunChecksTool = Tool.make("ci_rerun", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
 
+const CiInput = Schema.Struct({
+  environmentId: OrchestratorMcpEnvironmentTarget,
+  threadId: Schema.optional(ThreadId),
+  url: TrimmedNonEmptyString,
+});
+
+const ReadCiTool = Tool.make("ci_read", {
+  description:
+    "Read a GitHub Actions workflow run or job URL, including standalone pushes to main with no PR. Uses T3's server credentials, without linking GitHub to Codex. Returns status, conclusion, revision and attempt.",
+  parameters: CiInput,
+  success: CiWatchStatus,
+  failure: Schema.Union([OrchestratorMcpFailure, CiWatchService.CiWatchError]),
+  dependencies: [...dependencies, CiWatchService.CiWatchService],
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Idempotent, true);
+
+const WatchCiTool = Tool.make("watch_ci", {
+  description:
+    "Watch a GitHub Actions workflow run or job URL, even a push to main with no PR. T3 uses its server credentials; no Codex GitHub connection or polling automation is needed. Active targets register a durable one-shot wait for this thread; end your turn. T3 wakes it when that exact job or workflow attempt completes, fails, is cancelled or skipped. Completed targets return their result without registering. Watches survive restarts and new turns; Stop, settle, archive, or unwatch_ci cancels them. Retry calls reuse an active watch. Use ci_read for current status.",
+  parameters: Schema.Struct({
+    ...CiInput.fields,
+    continuation: Schema.optional(ThreadEventWait.fields.continuation),
+  }),
+  success: Schema.Struct({
+    state: CiWatchStatus,
+    watching: Schema.Boolean,
+    wasWatching: Schema.Boolean,
+    callback: Schema.optional(ThreadEventCallback),
+    next: Schema.String,
+  }),
+  failure: Schema.Union([OrchestratorMcpFailure, CiWatchService.CiWatchError]),
+  dependencies: [...dependencies, CiWatchService.CiWatchService],
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
+
+const UnwatchCiTool = Tool.make("unwatch_ci", {
+  description:
+    "Cancel the CI watch returned by watch_ci using callback.waitId and callback.threadId. Ends the durable wait without waking the thread; leaves other watches alone. No GitHub access is needed.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    threadId: Schema.optional(ThreadId),
+    waitId: ThreadEventWait.fields.id,
+  }),
+  success: Schema.Struct({ wasWatching: Schema.Boolean }),
+  failure: Schema.Union([OrchestratorMcpFailure, CiWatchService.CiWatchError]),
+  dependencies: [...dependencies, CiWatchService.CiWatchService],
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
+
 export const PullRequestsToolkit = Toolkit.make(
+  ReadCiTool,
+  WatchCiTool,
+  UnwatchCiTool,
   LinkPullRequestTool,
   LinkPullRequestsTool,
   UnlinkPullRequestTool,

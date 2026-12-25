@@ -771,6 +771,40 @@ it.effect(
 );
 
 layer("GitHubPullRequestApi.layer", (it) => {
+  it.effect("reads standalone Actions jobs and pins workflow run attempts across reruns", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockImplementation((call) =>
+        Effect.succeed(
+          output(
+            JSON.stringify({
+              id: 123,
+              name: "CI",
+              html_url: "https://github.com/acme/web/actions/runs/123",
+              status:
+                call.kind === "rest" && call.path.includes("/attempts/2") ? "completed" : "queued",
+              conclusion:
+                call.kind === "rest" && call.path.includes("/attempts/2") ? "failure" : null,
+              head_sha: "abc123",
+              run_attempt: 2,
+            }),
+          ),
+        ),
+      );
+      const api = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      expect(yield* api.readCi({ ...pullRequestInput, kind: "run", id: "123" })).toMatchObject({
+        finished: false,
+        status: "queued",
+        attempt: 2,
+      });
+      expect(
+        yield* api.readCi({ ...pullRequestInput, kind: "run", id: "123", attempt: 2 }),
+      ).toMatchObject({ finished: true, conclusion: "failure", attempt: 2, sha: "abc123" });
+      expect(yield* api.readCi({ ...pullRequestInput, kind: "job", id: "123" })).toMatchObject({
+        kind: "job",
+        finished: false,
+      });
+    }),
+  );
   it.effect("tails Actions job logs and re-runs a run's failed jobs together", () =>
     Effect.gen(function* () {
       const runOf: Record<string, number> = {

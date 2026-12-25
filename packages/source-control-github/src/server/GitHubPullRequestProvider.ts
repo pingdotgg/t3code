@@ -547,6 +547,23 @@ export const make = Effect.gen(function* () {
     getChangeRequestPreview: (input) =>
       cli.getPullRequestPreview(input).pipe(Effect.mapError(fail("getChangeRequestPreview"))),
 
+    readCi: (input) => cli.readCi(input).pipe(Effect.mapError(fail("readCi"))),
+
+    getJob: (input) =>
+      cli.readCi({ ...input, kind: "job", id: input.jobId }).pipe(
+        Effect.map((job) => ({
+          id: job.id,
+          name: job.name,
+          url: job.url,
+          status: job.finished
+            ? (job.conclusion ?? "unknown")
+            : job.status === "in_progress"
+              ? "running"
+              : "pending",
+        })),
+        Effect.mapError(fail("getJob")),
+      ),
+
     getChangeRequestChecks: (input) =>
       cli.revalidateChecks(input, readChecks(input)).pipe(
         Effect.map(({ state, checks, workflowApprovalsRequired }) => ({

@@ -13,7 +13,6 @@ import {
   type PullRequestReviewThread,
   type OrchestrationProjectShell,
   type PullRequestState,
-  type PullRequestWatchUntil,
   type OrchestrationV2ThreadShell,
   type SourceControlFailureReason,
   SourceControlProviderError,
@@ -36,6 +35,8 @@ import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
+import * as CiWatchService from "../../../ci/CiWatchService.ts";
+import { readThread } from "../../threadAccess.ts";
 import { resolveTarget, type ResolvedTarget } from "../../../pullRequest/pullRequestTarget.ts";
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
@@ -982,6 +983,33 @@ const make = Effect.gen(function* () {
   });
 
   return {
+    ci_read: McpToolAccess.reads((input) =>
+      Effect.gen(function* () {
+        const { projection } = yield* readThread(input.threadId);
+        return yield* (yield* CiWatchService.CiWatchService).read({
+          ...input,
+          threadId: projection.thread.id,
+        });
+      }),
+    ),
+    watch_ci: writesThread((input) =>
+      Effect.gen(function* () {
+        const { projection } = yield* readThread(input.threadId);
+        return yield* (yield* CiWatchService.CiWatchService).watch({
+          ...input,
+          threadId: projection.thread.id,
+        });
+      }),
+    ),
+    unwatch_ci: writesThread((input) =>
+      Effect.gen(function* () {
+        const { projection } = yield* readThread(input.threadId);
+        return yield* (yield* CiWatchService.CiWatchService).unwatch({
+          ...input,
+          threadId: projection.thread.id,
+        });
+      }),
+    ),
     link_pull_request: writesThread((input) =>
       Effect.gen(function* () {
         const thread = yield* requireThread(PullRequestLinkFailedError, input.threadId);

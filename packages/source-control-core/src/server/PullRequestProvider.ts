@@ -1,4 +1,4 @@
-import type { PullRequestJob } from "@t3tools/contracts";
+import type { CiWatchTarget, CiWatchStatus, PullRequestJob } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Stream from "effect/Stream";
@@ -503,7 +503,10 @@ export interface PullRequestProviderApi {
     input: ProviderRepositoryRef & { readonly number: number },
   ) => Effect.Effect<ProviderChangeRequestStack | null, PullRequestProviderError>;
 
-  /** Conversation readers only use remarks and threads. Hosts may omit timeline metadata. */
+  readonly readCi?: (
+    input: ProviderRepositoryRef & Pick<CiWatchTarget, "kind" | "id" | "attempt">,
+  ) => Effect.Effect<CiWatchStatus, PullRequestProviderError>;
+
   readonly getJob?: (
     input: ProviderRepositoryRef & { readonly jobId: string },
   ) => Effect.Effect<PullRequestJob, PullRequestProviderError>;

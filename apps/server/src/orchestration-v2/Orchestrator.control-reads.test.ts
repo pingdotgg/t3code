@@ -39,6 +39,10 @@ import * as Statement from "effect/sql/Statement";
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
+import * as CiWatchService from "../ci/CiWatchService.ts";
+import * as CiProviders from "../pullRequest/PullRequestProviderRegistry.ts";
+import * as ProjectStore from "./ProjectStore.ts";
+import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -3439,6 +3443,166 @@ it.effect(
       assert.deepEqual(warnings, []);
     }).pipe(Effect.provide(layer));
   },
+);
+
+it.effect(
+  "restores standalone CI watches, stays silent while running, and consumes completion once",
+  () =>
+    Effect.gen(function* () {
+      const engine = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:standalone-ci");
+      yield* engine.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:standalone-ci"),
+        threadId,
+        projectId: ProjectId.make("project:ci"),
+        title: "Main CI",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: "main",
+        worktreePath: "/w",
+        createdBy: "user",
+        creationSource: "web",
+      });
+      let finished = false;
+      const provider = fakePullRequestProvider("github", {
+        readCi: (target) =>
+          Effect.succeed({
+            kind: target.kind,
+            id: target.id,
+            name: "CI",
+            url: "https://github.com/acme/app/actions/runs/123",
+            status: finished ? "completed" : "in_progress",
+            conclusion: finished ? "failure" : null,
+            sha: "abc123",
+            attempt: target.attempt ?? 2,
+            finished,
+          }),
+      });
+      const make = CiWatchService.make.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeed(
+              CiProviders.PullRequestProviderRegistry,
+              CiProviders.fromProviders([provider]),
+            ),
+            ProjectStore.layer.pipe(Layer.provide(layerDatabase)),
+            NodeCrypto.layer,
+          ),
+        ),
+      );
+      const service = yield* make;
+      const input = { threadId, url: "https://github.com/acme/app/actions/runs/123" };
+      const registered = yield* service.watch(input);
+      assert.equal(registered.watching, true);
+      assert.equal((yield* service.watch(input)).wasWatching, true);
+      const pending = yield* projections.getThread(threadId);
+      assert.lengthOf(pending.eventWaits ?? [], 1);
+      assert.include(pending.eventWaits![0]!.key, '"attempt":2');
+      const restarted = yield* make;
+      yield* restarted.start();
+      yield* restarted.sweep;
+      assert.lengthOf((yield* projections.getThreadProjection(threadId)).runs, 0);
+      finished = true;
+      yield* restarted.sweep;
+      yield* restarted.sweep;
+      const completed = yield* projections.getThreadProjection(threadId);
+      assert.lengthOf(completed.runs, 1);
+      assert.deepEqual(completed.thread.eventWaits, []);
+      assert.include(completed.messages.at(-1)!.text, "failure");
+      assert.include(completed.messages.at(-1)!.text, "abc123");
+      assert.equal((yield* service.watch(input)).watching, false);
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+);
+
+it.effect(
+  "cancels CI watches individually and on Stop without cancelling unrelated event waits",
+  () =>
+    Effect.gen(function* () {
+      const engine = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:cancel-ci");
+      yield* engine.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:cancel-ci"),
+        threadId,
+        projectId: ProjectId.make("project:ci"),
+        title: "Main CI",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: "main",
+        worktreePath: "/w",
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const provider = fakePullRequestProvider("github", {
+        readCi: (target) =>
+          Effect.succeed({
+            kind: target.kind,
+            id: target.id,
+            name: "build",
+            url: "https://github.com/acme/app/actions/runs/123/job/456",
+            status: "queued",
+            conclusion: null,
+            sha: "abc123",
+            attempt: 1,
+            finished: false,
+          }),
+      });
+      const service = yield* CiWatchService.make.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeed(
+              CiProviders.PullRequestProviderRegistry,
+              CiProviders.fromProviders([provider]),
+            ),
+            ProjectStore.layer.pipe(Layer.provide(layerDatabase)),
+            NodeCrypto.layer,
+          ),
+        ),
+      );
+      const input = { threadId, url: "https://github.com/acme/app/actions/runs/123/job/456" };
+      const registration = yield* service.watch(input);
+      assert.equal(
+        (yield* service.unwatch({ threadId, waitId: registration.callback!.waitId })).wasWatching,
+        true,
+      );
+      assert.deepEqual((yield* projections.getThread(threadId)).eventWaits, []);
+      const replacement = yield* service.watch(input);
+      assert.notEqual(replacement.callback!.waitId, registration.callback!.waitId);
+      yield* engine.dispatch({
+        type: "thread.event-wait.register",
+        commandId: CommandId.make("other:wait"),
+        threadId,
+        wait: {
+          id: "other:wait",
+          event: "checkout.ready",
+          key: "other",
+          reason: "Other work",
+          continuation: "Continue other work.",
+        },
+      });
+      yield* engine.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make("stop:ci"),
+        threadId,
+      });
+      assert.deepEqual(
+        (yield* projections.getThread(threadId)).eventWaits?.map((wait) => wait.id),
+        ["other:wait"],
+      );
+      yield* engine.dispatch({
+        type: "thread.event-wait.signal",
+        commandId: CommandId.make("late:ci"),
+        threadId,
+        waitId: replacement.callback!.waitId,
+        detail: "Late completion",
+      });
+      assert.lengthOf((yield* projections.getThreadProjection(threadId)).runs, 0);
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
 );
 
 it.effect.each([false, true])("consumes event waits and resumes once (busy: %s)", (busy) =>

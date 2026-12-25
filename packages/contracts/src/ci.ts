@@ -1,5 +1,27 @@
 import * as Schema from "effect/Schema";
-import { ThreadId } from "./baseSchemas.ts";
+import { ThreadId, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+
+export const CiWatchTarget = Schema.Struct({
+  host: TrimmedNonEmptyString.check(Schema.isPattern(/^[a-zA-Z0-9.-]+$/u)),
+  repository: TrimmedNonEmptyString.check(Schema.isPattern(/^[\w.-]+\/[\w.-]+$/u)),
+  kind: Schema.Literals(["run", "job"]),
+  id: TrimmedNonEmptyString.check(Schema.isPattern(/^[1-9]\d*$/u)),
+  attempt: Schema.optionalKey(PositiveInt),
+});
+export type CiWatchTarget = typeof CiWatchTarget.Type;
+
+export const CiWatchStatus = Schema.Struct({
+  kind: CiWatchTarget.fields.kind,
+  id: Schema.String,
+  name: Schema.String,
+  url: Schema.String,
+  status: Schema.String,
+  conclusion: Schema.NullOr(Schema.String),
+  sha: Schema.String,
+  attempt: Schema.Number,
+  finished: Schema.Boolean,
+});
+export type CiWatchStatus = typeof CiWatchStatus.Type;
 
 export const CiJob = Schema.Struct({
   id: Schema.String,

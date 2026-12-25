@@ -15699,6 +15699,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     const queuedRuns = runs.filter((run) => run.status === "queued");
+    if (thread.eventWaits?.some((wait) => wait.event === "ci")) {
+      thread = {
+        ...thread,
+        eventWaits: thread.eventWaits.filter((wait) => wait.event !== "ci"),
+        updatedAt: input.now,
+      };
+      yield* emitEvent({
+        type: "thread.event-wait.cancelled",
+        threadId: thread.id,
+        occurredAt: input.now,
+        payload: thread,
+      });
+    }
     const queuedMessages =
       queuedRuns.length === 0
         ? []
