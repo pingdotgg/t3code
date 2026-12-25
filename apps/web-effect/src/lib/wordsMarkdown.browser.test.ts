@@ -111,10 +111,13 @@ it.live("a code block's header shows the Windows path its fence names, as apps/w
     );
     yield* Effect.promise(() =>
       expectElement
-        .poll(() =>
-          [...container.querySelectorAll(".t3-chat-codeblock-language")].map(
-            (header) => header.textContent,
-          ),
+        .poll(
+          () =>
+            [...container.querySelectorAll(".t3-chat-codeblock-language")].map(
+              (header) => header.textContent,
+            ),
+          // The header is drawn once the lazily loaded highlighter has run.
+          { timeout: 20_000 },
         )
         .toEqual(["C:\\repo\\.env", "C:\\repo\\src\\App.tsx"]),
     );
