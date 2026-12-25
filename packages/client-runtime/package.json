@@ -47,6 +47,7 @@
     "./argument-rows": "./src/argumentRows.ts",
     "./custom-model-editor": "./src/customModelEditor.ts",
     "./grouped-row-drag": "./src/groupedRowDrag.ts",
+    "./model-option-memory": "./src/modelOptionMemory.ts",
     "./model-ordering": "./src/modelOrdering.ts",
     "./provider-models": "./src/providerModels.ts",
     "./tools-settings": "./src/toolsSettings.ts",

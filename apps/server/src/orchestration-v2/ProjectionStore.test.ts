@@ -4842,6 +4842,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       const itemId = TurnItemId.make(`item:${key}`);
       const nodeId = NodeId.make(`node:${key}`);
       const providerTurnId = ProviderTurnId.make(`provider-turn:${key}`);
+      const storedItem = sql`
+        SELECT provider_turn_id, node_id, status FROM orchestration_v2_projection_turn_items
+        WHERE turn_item_id = ${itemId}
+      `;
 
       const parsedPayloads = yield* Effect.acquireUseRelease(
         Effect.sync(() => vi.spyOn(JSON, "parse")),
@@ -4882,6 +4886,31 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
               occurredAt: updatedAt,
               payload: { ...item.payload, providerTurnId, updatedAt },
             });
+            assert.deepStrictEqual(yield* storedItem, [
+              { provider_turn_id: providerTurnId, node_id: null, status: "running" },
+            ]);
+            // Settling keeps the item's IDs, except for a node that arrives late.
+            for (const [step, lateNodeId] of [
+              ["settled", null],
+              ["late-node", nodeId],
+            ] as const) {
+              yield* store.apply({
+                ...item,
+                id: EventId.make(`event:${key}:${step}`),
+                occurredAt: updatedAt,
+                payload: {
+                  ...item.payload,
+                  providerTurnId,
+                  nodeId: lateNodeId,
+                  status: "completed",
+                  completedAt: updatedAt,
+                  updatedAt,
+                },
+              });
+              assert.deepStrictEqual(yield* storedItem, [
+                { provider_turn_id: providerTurnId, node_id: lateNodeId, status: "completed" },
+              ]);
+            }
             return parse.mock.calls
               .filter(([json]) => typeof json === "string" && json.includes(text))
               .map(([json]) => (JSON.parse(json) as { readonly id: string }).id);
@@ -4905,10 +4934,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       );
       assert.deepStrictEqual(
         yield* sql`
-          SELECT updated_at, provider_turn_id FROM orchestration_v2_projection_turn_items
+          SELECT updated_at FROM orchestration_v2_projection_turn_items
           WHERE turn_item_id = ${itemId}
         `,
-        [{ updated_at: DateTime.formatIso(updatedAt), provider_turn_id: providerTurnId }],
+        [{ updated_at: DateTime.formatIso(updatedAt) }],
       );
     }),
   );
