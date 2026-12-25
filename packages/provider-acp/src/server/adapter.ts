@@ -3351,6 +3351,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           flavor.compactSession !== undefined || flavor.compactViaAdvertisedCommand === true;
         const runtimeRestartRequired = yield* Ref.make(false);
         const runtimeCallbackGeneration = yield* Ref.make(0);
+        // The agent process that sent the latest wake: unset once it exits or is closed.
+        let wakeAgentGeneration: number | undefined;
         const runtimeCallbackGenerationCounter = yield* Ref.make(0);
         const allocateRuntimeCallbackGeneration = Ref.updateAndGet(
           runtimeCallbackGenerationCounter,
@@ -4034,6 +4036,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           runRuntimeCallbackAtGeneration(
             runtimeGeneration,
             Effect.gen(function* () {
+              wakeAgentGeneration = undefined;
               yield* requireRuntimeRestart;
               if (!followsAgentWorkState) {
                 // An open prompt fails with its transport. A turn held open after the prompt
@@ -7382,6 +7385,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             Effect.gen(function* () {
               if (yield* Ref.get(continuationClosed)) return Option.none();
               if (yield* Ref.get(stoppedRunQuarantine)) return Option.none();
+              wakeAgentGeneration = yield* Ref.get(runtimeCallbackGeneration);
               if (yield* Ref.get(continuationRequested)) {
                 // This completion piggybacks on the already-offered wake, so attach its ids to it.
                 const unassigned = yield* Ref.getAndSet(
@@ -9672,6 +9676,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           threadId: ThreadId | null,
           resumeSessionId?: string,
         ) {
+          wakeAgentGeneration = undefined;
           if (runtimeScope !== undefined) {
             yield* Scope.close(runtimeScope, Exit.void);
           }
@@ -11666,11 +11671,24 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           };
         });
 
+        const wakeAgentRuns = Effect.map(
+          Ref.get(runtimeCallbackGeneration),
+          (generation) => wakeAgentGeneration === generation,
+        );
         const restartRuntimeAfterTeardownIfRequired = Effect.fnUntraced(function* (
           threadId: ThreadId | null,
+          restartOptions?: { readonly startsPrompt: boolean },
         ) {
           const restartRequired = yield* Ref.get(runtimeRestartRequired);
           if (!restartRequired) return false;
+          // Replacing the agent that sent a pending wake would end the work that woke it and refuse
+          // its open requests, so only a new prompt may do that.
+          if (
+            restartOptions?.startsPrompt !== true &&
+            (yield* Ref.get(continuationRequested)) !== false &&
+            (yield* wakeAgentRuns)
+          )
+            return false;
           yield* reportStartupPhase("launch");
           yield* restartAcpRuntime(threadId).pipe(
             Effect.onError(() => reportStartupPhase(undefined)),
@@ -12098,9 +12116,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             // load/resume can invoke client methods; install the incoming policy before activation.
             latestRuntimePolicy = turnInput.runtimePolicy;
             const requestedSessionId = yield* nativeThreadId(driver, turnInput.providerThread);
+            // Continuations consume existing wake traffic without re-prompting ACP.
+            const isContinuationTurn =
+              (postSettleContinuationEnabled || followsAgentWorkState) &&
+              acpIsProviderContinuationMessage(turnInput.message);
             const restartAfterInterrupt = yield* restartRuntimeAfterTeardownIfRequired(
               turnInput.threadId,
+              { startsPrompt: !isContinuationTurn },
             );
+            const wakeAgentLost = isContinuationTurn && !(yield* wakeAgentRuns);
             const needsSessionActivation =
               (yield* Ref.get(activeSessionId)) !== requestedSessionId || restartAfterInterrupt;
             if (needsSessionActivation) {
@@ -12173,10 +12197,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               threadId: turnInput.threadId,
               providerThreadId: turnInput.providerThread.id,
             });
-            // Continuations consume existing wake traffic without re-prompting ACP.
-            const isContinuationTurn =
-              (postSettleContinuationEnabled || followsAgentWorkState) &&
-              acpIsProviderContinuationMessage(turnInput.message);
             const isAppOwnedWakeTurn = acpIsAppOwnedWakeTurn(turnInput.message);
             const continuationWasRequested = yield* continuationPermit.withPermit(
               Effect.gen(function* () {
@@ -12350,6 +12370,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               });
             }
             yield* Ref.set(activeTurn, context);
+            yield* reportStartupPhase(undefined);
             yield* Ref.set(lastPromptedTurn, context);
             yield* Ref.set(stoppedRunQuarantine, false);
             yield* Ref.set(interruptedToolCallIds, null);
@@ -12457,6 +12478,28 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   next,
                 ] as const;
               });
+              // Its records still list its subagents as alive, and a resumed session has no prompt,
+              // so nothing else would end this turn.
+              const endWithoutWakeAgent = Effect.fnUntraced(function* (
+                status: "completed" | "failed",
+              ) {
+                yield* terminalizeOpenForegroundTools(context, "failed");
+                yield* terminalizeOpenSubagents(context, "failed");
+                yield* status === "completed"
+                  ? finalizeTurn(context, status)
+                  : finalizeTurn(
+                      context,
+                      status,
+                      makeProviderFailure({ class: "transport_error" }),
+                    );
+              });
+              if (wakeAgentLost) {
+                yield* Effect.forEach(yield* takeWakeBuffer, handleSessionUpdate, {
+                  discard: true,
+                });
+                yield* runtimeCallbackPermit.withPermit(endWithoutWakeAgent("completed"));
+                return;
+              }
               if (followsAgentWorkState) {
                 yield* runtimeCallbackPermit.withPermit(
                   Effect.gen(function* () {
@@ -12482,21 +12525,27 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 ),
                 Effect.map((drained) => drained.length),
               );
-              // A root woken after foreground idle ends on its next idle report.
-              if (drainedWakeCount > 0 && rootForegroundWork !== undefined) {
-                yield* runtimeCallbackPermit.withPermit(
-                  Effect.suspend(() => {
-                    if (rootForegroundWork === "idle") return finalizeTurn(context, "completed");
-                    context.workAccepted = true;
-                    return Effect.void;
-                  }),
-                );
-                return;
-              }
-              context.promptSettled = true;
-              context.promptSettledStatus = "completed";
-              // The replayed reply ended before the prompt counted as settled.
-              yield* runtimeCallbackPermit.withPermit(reconcileOutlivingSubagents(context));
+              const awaitsRootIdle = yield* runtimeCallbackPermit.withPermit(
+                Effect.gen(function* () {
+                  // The agent exited while this turn started, before its exit could fail it.
+                  if (!(yield* wakeAgentRuns)) {
+                    yield* endWithoutWakeAgent("failed");
+                    return false;
+                  }
+                  // A root woken after foreground idle ends on its next idle report.
+                  if (drainedWakeCount > 0 && rootForegroundWork !== undefined) {
+                    if (rootForegroundWork === "idle") yield* finalizeTurn(context, "completed");
+                    else context.workAccepted = true;
+                    return true;
+                  }
+                  context.promptSettled = true;
+                  context.promptSettledStatus = "completed";
+                  // The replayed reply ended before the prompt counted as settled.
+                  yield* reconcileOutlivingSubagents(context);
+                  return false;
+                }),
+              );
+              if (awaitsRootIdle || context.finalized) return;
               if (drainedWakeCount === 0) {
                 if (continuationWasRequested && defersFinalizeForBackgroundWork) {
                   // A roster wake has no coordinator reply to close with a usage update.

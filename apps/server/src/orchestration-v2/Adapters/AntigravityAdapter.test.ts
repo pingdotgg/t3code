@@ -3158,6 +3158,55 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect("keeps the agent for a wake after a quota failure and ends the wake if it exits", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-ag-quota-wake-");
+      yield* profile.seedSubagent("child-1");
+      const agy = yield* openAgyHarness({
+        profileDirectory: profile.dir,
+        runtime: {
+          onPrompt: Effect.fn("quotaWake.onPrompt")(function* (_payload, _options, ctrl) {
+            yield* ctrl.emitSessionUpdate(
+              u.tc("call_research", "Run invoke_subagent", "other", "completed", {
+                TypeName: "research",
+                Role: "Researcher",
+                Prompt: "Read it",
+              }),
+            );
+            yield* profile.appendStep(17, 3, "RESOURCE_EXHAUSTED (code 429): QUOTA_EXHAUSTED");
+            return END_TURN;
+          }),
+        },
+      });
+      assert.equal((yield* agy.thread.turn("research")).terminal.failure?.class, "usage_limit");
+
+      yield* agy.send(u.msg("Saving the file."));
+      yield* Queue.take(agy.offered);
+      const permission = yield* agy
+        .controller()
+        .requestPermission({
+          sessionId: SESSION_ID,
+          toolCall: { toolCallId: "call_save", kind: "edit", title: "Save", status: "pending" },
+          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+        })
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* agy.offers[0]!.dispatchIfCurrent!(Effect.void);
+      // A model picked before the wake makes the server resume the thread first.
+      const modelSelection = { ...agy.modelSelection, model: "gemini-test-high" };
+      yield* agy.thread.resume({ modelSelection });
+      const wake = yield* agy.thread.startTurn("wake", { ...agy.continuation, modelSelection });
+      assert.deepEqual(yield* Fiber.join(permission), {
+        outcome: { outcome: "selected", optionId: "allow" },
+      });
+      assert.equal(agy.spawnCount(), 1);
+      assert.equal(agy.harness.subagents().at(-1)?.status, "running");
+
+      yield* agy.controller().terminate(acpTransportError("agent exited"));
+      assert.equal((yield* wake.awaitTerminal()).status, "failed");
+      assert.equal(agy.harness.subagents().at(-1)?.status, "failed");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect.each([
     { ending: "Stop", cancels: 1, status: "interrupted" },
     { ending: "a new message", cancels: 0, status: "interrupted" },
