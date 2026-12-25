@@ -499,3 +499,22 @@ describe("second review findings", () => {
     expect(sent).toHaveLength(1);
   });
 });
+
+describe("third review findings", () => {
+  it("closes an open block on a pasted closer longer than its fence", async () => {
+    await using screen = await mount();
+    const { editor } = screen;
+    await type("```\none\n");
+    await paste(editor, "````");
+    expect(blocks(editor)[0]).toBe("code():one");
+    expect(value(editor).startsWith("```\none\n````")).toBe(true);
+  });
+
+  it("keeps the indentation of a closer typed inside an open block", async () => {
+    await using screen = await mount();
+    const { editor } = screen;
+    await type("```\none\n  ```");
+    expect(blocks(editor)[0]).toBe("code():one");
+    expect(value(editor).startsWith("```\none\n  ```")).toBe(true);
+  });
+});

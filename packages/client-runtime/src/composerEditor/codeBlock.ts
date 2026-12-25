@@ -121,7 +121,8 @@ export function exitCodeBlockOnClosingFence(
       .slice(0, Math.max(0, lineStart - 1))
       .split("\n")
       .at(-1) ?? "";
-  if (!/^ {0,3}$/.test(indent) && indent !== leadingWhitespace(above)) return false;
+  const carried = indent === leadingWhitespace(above);
+  if (!carried && !/^ {0,3}$/.test(indent)) return false;
 
   if (dispatch) {
     const { schema } = state;
@@ -129,9 +130,11 @@ export function exitCodeBlockOnClosingFence(
       schema.nodes.paragraph!.create(null, text ? schema.text(text) : null);
     const code = block.text.slice(0, Math.max(0, lineStart - 1));
     const rest = newlineAfter === -1 ? [] : block.text.slice(newlineAfter + 1).split("\n");
+    // Indentation auto-indent carried over was not typed; any other is kept as written.
+    const stored = carried ? closer : line;
     const closed = node.type.create(
       // `code` is also empty when its one line is, which the closer has to keep.
-      { ...node.attrs, close: !code && lineStart > 0 ? `\n\n${closer}` : `\n${closer}` },
+      { ...node.attrs, close: !code && lineStart > 0 ? `\n\n${stored}` : `\n${stored}` },
       code ? schema.text(code) : null,
     );
     const start = state.selection.$from.before();
@@ -308,14 +311,18 @@ export function pairCodeFencesBetween(
 
 /**
  * Called with the state a typed backtick or tilde leads to: the transaction that pairs the fence it
- * just completed, or null. Only the exact length of the opening fence completes it, and inside an
- * open block only on the last line, since lines below would leave the block.
+ * just completed, or null. A typed fence completes it only at the exact length of the opening one,
+ * since more may still be coming, while a pasted one may be longer. Inside an open block it completes
+ * only on the last line, since lines below would leave the block.
  */
-export function pairTypedCodeFence(state: EditorState): Transaction | null {
+export function pairTypedCodeFence(
+  state: EditorState,
+  source: "typed" | "pasted" = "typed",
+): Transaction | null {
   const { $from, empty } = state.selection;
   if (!empty || $from.depth !== 1 || $from.parentOffset !== $from.parent.content.size) return null;
   const completes = (line: string, fence: string) =>
-    isClosingFence(line, fence) && line.trim().length === fence.length;
+    isClosingFence(line, fence) && (source === "pasted" || line.trim().length === fence.length);
   if ($from.parent.type.spec.code === true) {
     const { textContent } = $from.parent;
     const line = textContent.slice(textContent.lastIndexOf("\n") + 1).trimStart();

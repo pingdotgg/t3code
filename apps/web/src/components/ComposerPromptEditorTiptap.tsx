@@ -1599,7 +1599,8 @@ function ComposerPromptEditorTiptapInner(
         ).scrollIntoView(),
       );
       // Code is pasted as it is; only a paste that is nothing but a fence closes the block.
-      const closed = /^\s*(`{3,}|~{3,})\s*$/.test(pastedText) && pairTypedCodeFence(view.state);
+      const closed =
+        /^\s*(`{3,}|~{3,})\s*$/.test(pastedText) && pairTypedCodeFence(view.state, "pasted");
       if (closed) view.dispatch(closed);
       return true;
     }
