@@ -10513,10 +10513,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const terminalizeOpenForegroundTools = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           status: "completed" | "failed" = "completed",
-          options?: { readonly unstartedOnly?: boolean },
+          options?: { readonly unstartedOnly?: boolean; readonly keepsRunningCommands?: boolean },
         ) {
           for (const tool of context.tools.values()) {
             if (status === "completed" && context.unawaitedToolCallIds.has(tool.toolCallId)) {
+              continue;
+            }
+            if (options?.keepsRunningCommands === true && isDetachableOpenPromptCommand(tool)) {
               continue;
             }
             if (!acpCompletedTurnShouldTerminalizeTool(tool, { ...flavor, extractSubagentUpdate }))
@@ -10904,7 +10907,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
           yield* Ref.set(activeTurn, null);
           yield* reportRuntimeGone;
-          if ((settledStatus === "completed" || keepsHeldWork) && !directStopQuarantine) {
+          if (
+            (settledStatus === "completed" ||
+              keepsHeldWork ||
+              (settledStatus === "failed" && options?.keepsBackgroundWork === true)) &&
+            !directStopQuarantine
+          ) {
             yield* detachUnawaitedTools(context);
           }
           steerInjections.clear();
@@ -11925,8 +11933,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     );
                     return;
                   }
+                  // The agent still takes prompts after these errors, and a restart ends its commands.
+                  const keepsRunningCommands =
+                    hiddenFailure?.threadDisposition === "reusable" &&
+                    (context.tools.values().some(isDetachableOpenPromptCommand) ||
+                      (yield* hasRunningDetachedOutlivingCommands(context.nativeThreadId, {
+                        commandsOnly: true,
+                      })));
                   // A blank reply left the session intact, and a restart ends its dev servers.
-                  if (hiddenFailure !== undefined && hiddenFailure.blankReply !== true) {
+                  if (
+                    hiddenFailure !== undefined &&
+                    hiddenFailure.blankReply !== true &&
+                    !keepsRunningCommands
+                  ) {
                     yield* requireRuntimeRestart;
                   }
                   const failure =
@@ -11947,11 +11966,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     context.promptSettledStatus = status;
                   }
                   if (failure !== undefined) {
-                    yield* terminalizeOpenForegroundTools(context, "failed");
+                    yield* terminalizeOpenForegroundTools(context, "failed", {
+                      keepsRunningCommands,
+                    });
                     // Unlike an RPC failure, the agent survives an idle error, so its
                     // background tools and subagents keep reporting to this run.
                     yield* finalizeTurn(context, "failed", failure, {
                       childTurnsContinue: hasSurvivingBackgroundWork(context),
+                      keepsBackgroundWork: keepsRunningCommands,
                       ...(hiddenFailure === undefined
                         ? {}
                         : { threadDisposition: hiddenFailure.threadDisposition }),
