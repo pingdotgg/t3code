@@ -125,7 +125,7 @@ import * as EnvironmentServices from "../services/EnvironmentServices.ts";
 import * as Environments from "../services/Environments.ts";
 import { ProjectAvatar } from "./sidebar/sidebarVisuals.ts";
 import * as FilesApi from "../services/FilesApi.ts";
-import { replyWorkingDirectories } from "../lib/markdown/fileLinkLookup.ts";
+import { replyDirectories } from "../lib/markdown/fileLinkLookup.ts";
 import { citingReply, FindChatFileLink } from "./thread/FindChatFileLink.ts";
 import * as PreviewApi from "../services/PreviewApi.ts";
 import * as T3Rpc from "../services/T3Rpc.ts";
@@ -3299,7 +3299,7 @@ const ThreadViewBase = Html.component({
                 threadId: $.props.threadId,
                 cwd: $.props.cwd,
                 lookupPath: lookup.path,
-                agentDirectories: replyWorkingDirectories(
+                ...replyDirectories(
                   snapshotOf($.queries.thread)?.detail.items ?? [],
                   lookup.rowId,
                   $.props.cwd,
@@ -3325,7 +3325,7 @@ const ThreadViewBase = Html.component({
                 threadId: $.props.threadId,
                 cwd: $.props.cwd,
                 lookupPath: lookup.path,
-                agentDirectories: replyWorkingDirectories(
+                ...replyDirectories(
                   snapshotOf($.queries.thread)?.detail.items ?? [],
                   lookup.rowId,
                   $.props.cwd,

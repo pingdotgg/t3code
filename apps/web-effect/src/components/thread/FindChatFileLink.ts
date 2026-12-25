@@ -17,8 +17,8 @@ import * as FilesApi from "../../services/FilesApi.ts";
 
 /**
  * apps/web ChatMarkdown's findWorkspaceFileMatch: the file a relative chat link means, from the
- * thread's folder, the environment's other projects or the folders the agent `cd`-ed into. Null
- * opens the link as written.
+ * thread's folder, the environment's other projects or the folders the agent `cd`-ed into or ran
+ * `git -C` in. Null opens the link as written.
  */
 export class FindChatFileLink extends Command.Service<FindChatFileLink>()(
   "t3/thread/FindChatFileLink",
@@ -29,6 +29,7 @@ export class FindChatFileLink extends Command.Service<FindChatFileLink>()(
       cwd: Schema.String,
       lookupPath: Schema.String,
       agentDirectories: Schema.Array(Schema.String),
+      gitDirectories: Schema.optionalKey(Schema.Array(Schema.String)),
       /** The reply citing the path: when it finished (null while streaming), for its delegates. */
       reply: Schema.optionalKey(
         Schema.Struct({ id: Schema.String, finishedAt: Schema.NullOr(Schema.String) }),
@@ -45,7 +46,16 @@ export class FindChatFileLink extends Command.Service<FindChatFileLink>()(
       const environments = yield* Environments.Environments;
       // Optional so a client without the shell sync (play tests) searches the thread's folder.
       const shells = yield* Effect.serviceOption(EnvironmentShells.EnvironmentShells);
-      return ({ environmentId, threadId, cwd, lookupPath, agentDirectories, reply, families }) =>
+      return ({
+        environmentId,
+        threadId,
+        cwd,
+        lookupPath,
+        agentDirectories,
+        gitDirectories,
+        reply,
+        families,
+      }) =>
         Effect.gen(function* () {
           const snapshot = Option.isNone(shells)
             ? Option.none()
@@ -109,6 +119,7 @@ export class FindChatFileLink extends Command.Service<FindChatFileLink>()(
             projectRoots,
             agentDirectories,
             delegateWorktrees,
+            gitDirectories,
           });
           return found === null ? null : resolveWorkspaceFilePath(found, cwd);
         });

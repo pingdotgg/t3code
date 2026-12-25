@@ -1,4 +1,5 @@
 import {
+  agentGitDirectories,
   agentWorkingDirectories,
   needsWorkspaceBasenameLookup,
   pickCaseInsensitiveLinkMatch,
@@ -18,32 +19,46 @@ type Files = Pick<FilesApi["Service"], "searchEntries" | "pathKinds">;
 
 const AGENT_DIRECTORY_SEARCH_LIMIT = 4;
 
+const commandSources = (items: ReadonlyArray<TimelineItem>) =>
+  items.map((item) => ({
+    sourceThreadId: "",
+    sourceItemId: item.id,
+    item:
+      item._tag === "CommandExecution"
+        ? { type: "command_execution", input: item.input }
+        : { type: item._tag },
+  }));
+
 /**
  * apps/web's agentDirectories for a reply: the folders the commands above it `cd`-ed into, the
- * latest first. A reply cites paths relative to where the agent worked.
+ * latest first, and apart from them the folders `git -C` named. A reply cites paths relative to
+ * where the agent worked.
  */
-export const replyWorkingDirectories = (
+export const replyDirectories = (
   items: ReadonlyArray<TimelineItem>,
   replyId: string,
   workspaceRoot: string,
-): ReadonlyArray<string> =>
-  agentWorkingDirectories(
-    items.map((item) => ({
-      sourceThreadId: "",
-      sourceItemId: item.id,
-      item:
-        item._tag === "CommandExecution"
-          ? { type: "command_execution", input: item.input }
-          : { type: item._tag },
-    })),
-    { sourceThreadId: "", sourceItemId: replyId },
-    workspaceRoot,
-  );
+): {
+  readonly agentDirectories: ReadonlyArray<string>;
+  readonly gitDirectories: ReadonlyArray<string>;
+} => {
+  const sources = commandSources(items);
+  const reply = { sourceThreadId: "", sourceItemId: replyId };
+  const agentDirectories = agentWorkingDirectories(sources, reply, workspaceRoot);
+  return {
+    agentDirectories,
+    gitDirectories: agentGitDirectories(sources, reply, workspaceRoot, [
+      workspaceRoot,
+      ...agentDirectories,
+    ]),
+  };
+};
 
 /**
  * apps/web ChatMarkdown's findWorkspaceFileMatch: the file a relative chat link names when it is
  * not where the link says. The thread's folder is searched first, then the environment's other
- * projects, then the folders the agent changed into. Null opens the link as written.
+ * projects, then the folders the agent changed into, and only once the thread's folder has no
+ * file for it under any case, the folders `git -C` named. Null opens the link as written.
  */
 export const findChatFileLink = Effect.fn("findChatFileLink")(
   function* (
@@ -59,6 +74,11 @@ export const findChatFileLink = Effect.fn("findChatFileLink")(
        * delegate's file never wins over one where the agent worked.
        */
       readonly delegateWorktrees?: Effect.Effect<ReadonlyArray<string>> | undefined;
+      /**
+       * Where `git -C` ran without the shell moving: a Windows host finds a file there under any
+       * case, so a hit says nothing about the link's spelling and the workspace's own file wins.
+       */
+      readonly gitDirectories?: ReadonlyArray<string> | undefined;
     },
   ) {
     const { lookupPath, cwd } = input;
@@ -102,8 +122,29 @@ export const findChatFileLink = Effect.fn("findChatFileLink")(
       Effect.succeed(input.agentDirectories),
       ...(input.delegateWorktrees === undefined ? [] : [input.delegateWorktrees]),
     ];
+    const findIn = Effect.fnUntraced(function* (directories: ReadonlyArray<string>) {
+      const roots = directories.filter((root) => root !== cwd);
+      if (roots.length === 0) return null;
+      const paths = roots.map((root) => resolveWorkspaceFilePath(exactPath, root));
+      const kinds = yield* files.pathKinds(paths);
+      const literal = paths.find((_, index) => kinds[index] === "file");
+      if (literal !== undefined) return literal;
+      if (!basenameLookup) return null;
+      for (const directory of roots.slice(0, AGENT_DIRECTORY_SEARCH_LIMIT)) {
+        const { root, entries } = yield* searchRoot(directory);
+        const match = pickWorkspaceLinkMatch(lookupPath, root, entries);
+        if (match !== null) return resolveWorkspaceFilePath(match, root);
+      }
+      return null;
+    });
+    const lastResort = Effect.suspend(() => {
+      const match = caseInsensitiveMatch();
+      return match !== null || input.gitDirectories === undefined
+        ? Effect.succeed(match)
+        : findIn(input.gitDirectories);
+    });
     if (otherRoots.length === 0 && input.agentDirectories.length === 0 && groups.length === 1) {
-      return caseInsensitiveMatch();
+      return yield* lastResort;
     }
     // Another project's file never replaces a thread-local file the search missed.
     if (basenameLookup && (yield* literalExists)) return null;
@@ -117,20 +158,10 @@ export const findChatFileLink = Effect.fn("findChatFileLink")(
     // An unresolved project lookup falls back to the agent's working directories, then its
     // delegates' worktrees, each group only once the ones before it missed.
     for (const group of groups) {
-      const roots = (yield* group).filter((root) => root !== cwd);
-      if (roots.length === 0) continue;
-      const paths = roots.map((root) => resolveWorkspaceFilePath(exactPath, root));
-      const kinds = yield* files.pathKinds(paths);
-      const literal = paths.find((_, index) => kinds[index] === "file");
-      if (literal !== undefined) return literal;
-      if (!basenameLookup) continue;
-      for (const directory of roots.slice(0, AGENT_DIRECTORY_SEARCH_LIMIT)) {
-        const { root, entries } = yield* searchRoot(directory);
-        const match = pickWorkspaceLinkMatch(lookupPath, root, entries);
-        if (match !== null) return resolveWorkspaceFilePath(match, root);
-      }
+      const match = yield* findIn(yield* group);
+      if (match !== null) return match;
     }
-    return caseInsensitiveMatch();
+    return yield* lastResort;
   },
   Effect.orElseSucceed(() => null),
 );
