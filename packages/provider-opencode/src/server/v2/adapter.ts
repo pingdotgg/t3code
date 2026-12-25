@@ -106,6 +106,7 @@ import {
   makeProviderFailure,
   makeProviderFailureTurnItem,
   makeProviderRetryTurnItem,
+  PROVIDER_RETRY_BUDGET_MS,
 } from "@t3tools/provider-core/server/failure";
 import {
   makeSubagentChildThread,
@@ -203,12 +204,18 @@ interface ActiveTurn {
         readonly retry: OrchestrationV2ProviderRetry;
         readonly failure: OrchestrationV2ProviderFailure;
         readonly startedAt: DateTime.Utc;
+        // Epoch ms after which a retry still without output fails the turn.
+        readonly deadline: number;
       }
     | undefined;
   interrupted: boolean;
   interruptAttempts: number;
   interruptConfirmed: boolean;
   unsent: boolean;
+  /** T3's own prompt. Messages delivered before it make the turn start earlier in history. */
+  promptId: string | undefined;
+  /** Neither the prompt nor an earlier message of this turn is known to be in history yet. */
+  awaitingFirstMessage: boolean;
   /** `ThreadState.starts` when a bare `/goal` began on an idle session. */
   goalShowStarts: number | undefined;
   readonly steers: Map<string, SteerAdmission>;
@@ -830,6 +837,10 @@ const promptOf = (turn: OrchestrationV2ProviderTurn) => {
   const nativeId = turn.nativeTurnRef?.nativeId;
   return nativeId?.startsWith("msg_") === true ? nativeId : undefined;
 };
+
+// A dropped prompt left nothing in history, but its turn may have joined a wake or a steer.
+const isAbsentFromHistory = (turn: OrchestrationV2ProviderTurn) =>
+  turn.promptDropped === true && promptOf(turn)?.startsWith("msg_t3_turn_") !== false;
 
 const COMMAND_CURSOR = "command-cursor:";
 
@@ -1917,12 +1928,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       { attempt, error }: Pick<EventOf<"session.retry.scheduled">["data"], "attempt" | "error">,
       delayMs: number,
     ) {
+      const previous = turn.retry;
+      const now = yield* DateTime.now;
+      const startedAt = previous?.startedAt ?? now;
+      const retryDelayMs = Math.max(0, Math.trunc(delayMs));
       turn.retry = {
         retry: {
           // OpenCode counts the first request as attempt 1, so its first retry is attempt 2.
           attempt: Math.max(1, attempt - 1),
           maxAttempts: null,
-          retryDelayMs: Math.max(0, Math.trunc(delayMs)),
+          retryDelayMs,
         },
         failure: makeProviderFailure({
           message: readableProviderErrorMessage(error.message, error.status, error.response?.body),
@@ -1930,9 +1945,61 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           class: isUsageLimit(error) ? "usage_limit" : "provider_error",
           retryable: true,
         }),
-        startedAt: turn.retry?.startedAt ?? (yield* DateTime.now),
+        startedAt,
+        // A wait the provider announced that alone outlasts the budget, such as a usage limit's
+        // reset, is not a failing provider: the attempt after it gets the budget instead.
+        deadline:
+          retryDelayMs >= PROVIDER_RETRY_BUDGET_MS
+            ? DateTime.toEpochMillis(now) + retryDelayMs + PROVIDER_RETRY_BUDGET_MS
+            : (previous?.deadline ?? DateTime.toEpochMillis(now) + PROVIDER_RETRY_BUDGET_MS),
       };
       yield* emitRetry(state, turn, "running");
+      if (previous === undefined) {
+        yield* Effect.forkIn(watchRetry(state, turn, startedAt), sessionScope);
+      }
+    });
+
+    // OpenCode 2 keeps retrying a failing provider for about an hour; one sleeping fiber per
+    // retry window ends the turn at the budget, as the Codex and Claude adapters do.
+    const watchRetry: (
+      state: ThreadState,
+      turn: ActiveTurn,
+      startedAt: DateTime.Utc,
+    ) => Effect.Effect<void> = Effect.fnUntraced(function* (state, turn, startedAt) {
+      // The provider's first output ends the window; a later retry starts one with a new startedAt.
+      const current = () =>
+        state.active === turn && turn.retry?.startedAt === startedAt ? turn.retry : undefined;
+      for (let retry = current(); retry !== undefined; retry = current()) {
+        const remaining = retry.deadline - DateTime.toEpochMillis(yield* DateTime.now);
+        if (remaining > 0) {
+          yield* Effect.sleep(remaining);
+          continue;
+        }
+        yield* lock.withPermit(
+          Effect.gen(function* () {
+            const expired = current();
+            if (
+              expired === undefined ||
+              expired.deadline > DateTime.toEpochMillis(yield* DateTime.now)
+            ) {
+              return;
+            }
+            markUnsettled(state);
+            yield* finishTurn(state, {
+              status: "failed",
+              failure: { ...expired.failure, retryable: null },
+            });
+            // Not awaited under the lock: a slow OpenCode must not stall the session's other threads.
+            yield* client.session
+              .interrupt({ sessionID: Session.ID.make(state.sessionId) })
+              .pipe(
+                Effect.timeout("2 seconds"),
+                Effect.ignore({ log: true }),
+                Effect.forkIn(sessionScope, { startImmediately: true }),
+              );
+          }),
+        );
+      }
     });
 
     // A background child's question outlives its parent's turn; keep the ingestor from dismissing it.
@@ -1981,6 +2048,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       interruptAttempts: 0,
       interruptConfirmed: false,
       unsent: false,
+      promptId: undefined,
+      awaitingFirstMessage: false,
       goalShowStarts: undefined,
       steers: new Map(),
       settledInbox: new Set(),
@@ -2776,6 +2845,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           wake.dropped ? Effect.succeedNone : Effect.asSome(dispatch),
       });
     });
+
+    // Fork and rollback cut at the first message delivered into the turn, which may not be its prompt.
+    const startHistoryAt = (turn: ActiveTurn, messageId: string) => {
+      if (!turn.awaitingFirstMessage || turn.missedEvents) return;
+      turn.awaitingFirstMessage = false;
+      turn.providerTurn = { ...turn.providerTurn, nativeTurnRef: ref(messageId, "weak") };
+    };
 
     const settleSteer = Effect.fnUntraced(function* (
       state: ThreadState,
@@ -4042,7 +4118,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const starts = state.starts;
       let steers = sentSteers(turn);
       if (steers.size === 0) return;
-      const boundary = turn.before !== undefined ? turn.before : promptOf(turn.providerTurn);
+      const boundary =
+        turn.before !== undefined ? turn.before : (turn.promptId ?? promptOf(turn.providerTurn));
       const current = () =>
         streamFailure === undefined &&
         state.active === turn &&
@@ -4411,6 +4488,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const external = state.externalPrompts.get(event.data.inboxID);
         state.externalPrompts.delete(event.data.inboxID);
         const turn = state.active;
+        if (
+          event.type === "session.inbox.delivered" &&
+          turn !== undefined &&
+          (event.data.inboxID === turn.promptId ||
+            turn.steers.has(event.data.inboxID) ||
+            external !== undefined ||
+            report !== undefined)
+        ) {
+          startHistoryAt(turn, event.data.inboxID);
+        }
         if (turn?.steers.has(event.data.inboxID)) {
           if (
             turn.heldEnd === undefined ||
@@ -4506,7 +4593,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const backfill = Effect.fnUntraced(function* (sessionId: string, state: ThreadState) {
       const turn = state.active;
       if (turn === undefined) return undefined;
-      const promptId = promptOf(turn.providerTurn);
+      const promptId = turn.promptId ?? promptOf(turn.providerTurn);
       const { before } = turn;
       if (promptId === undefined && before === undefined) return undefined;
       const start = before !== undefined ? before : promptId;
@@ -4609,7 +4696,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 )
                   turn.tools.delete(part.id);
               } else if (part.state.status === "error") {
-                yield* emitTool(state, turn, part.id, "failed", {
+                const aborted = part.state.error.type === "aborted";
+                yield* emitTool(state, turn, part.id, aborted ? "interrupted" : "failed", {
                   output: part.state.error.message,
                   metadata: part.state.metadata,
                 });
@@ -5321,7 +5409,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           (turn) =>
             turn.providerThreadId === providerThreadId &&
             turn.ordinal > (kept?.ordinal ?? 0) &&
-            !turn.promptDropped &&
+            !isAbsentFromHistory(turn) &&
             !isWakeTurn(turn) &&
             !isGoalShowTurn(turn),
         )
@@ -5341,6 +5429,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
         const prompt = promptOf(turn);
         if (prompt !== undefined && (yield* isPrompt(sessionId, prompt))) return prompt;
+        // A dropped turn's messages can also have been cut from history since.
+        if (turn.promptDropped) continue;
         if (operation === "fork" || prompt === undefined) {
           return yield* new ProviderAdapter.ProviderAdapterProtocolError({
             driver: OPENCODE_PROVIDER,
@@ -5799,6 +5889,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         completedAt: null,
       };
       const turn = makeTurn(turnInput, providerTurn, { scope: "", awaitingStart });
+      if (!isContinuation(turnInput)) {
+        turn.promptId = nativeId;
+        turn.awaitingFirstMessage = true;
+      }
       if (streamFailure !== undefined) {
         return yield* new ProviderAdapter.ProviderAdapterEventStreamError({
           driver,
@@ -5870,10 +5964,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
 
     // User prompts join running autonomous executions, taking ownership and replacing their continuation.
-    const takeRunningWake = Effect.fnUntraced(function* (state: ThreadState) {
+    const takeRunningWake = Effect.fnUntraced(function* (state: ThreadState, turn: ActiveTurn) {
       const wake = state.wakes.at(-1);
       if (wake?.running !== true) return;
       state.wakes.pop();
+      if (wake.first !== undefined) startHistoryAt(turn, wake.first);
       yield* replay(wake);
       for (const session of sessionsOf(state).toReversed()) yield* syncRoster(session);
       yield* syncRosterAncestors(state);
@@ -6057,7 +6152,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const before = newest.data[0]?.id ?? null;
           if (!sending()) return;
           turn.before = before;
-          if (newest.cursor.previous !== undefined || before === null) {
+          turn.awaitingFirstMessage = false;
+          if (
+            promptOf(turn.providerTurn) === id &&
+            (newest.cursor.previous !== undefined || before === null)
+          ) {
             turn.providerTurn = {
               ...turn.providerTurn,
               nativeTurnRef: ref(COMMAND_CURSOR + (newest.cursor.previous ?? ""), "weak"),
@@ -6460,7 +6559,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               yield* prepareTurn(sessionId, state, turnInput, model.variant);
               const turn = yield* begin;
               turn.unsent = true;
-              yield* lock.withPermit(takeRunningWake(state));
+              yield* lock.withPermit(takeRunningWake(state, turn));
               return { state, sessionId, turn, promptId };
             }),
           );
