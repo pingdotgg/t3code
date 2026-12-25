@@ -153,7 +153,7 @@ const decodeSearchText = (base: string) => {
     const comment = citation.comment === undefined ? "" : `\nComment: ${citation.comment}`;
     literals.set(start, { end, replacement: citation.text + comment });
   }
-  const markdownText = base.replace(/\r(?!\n)/g, "\n");
+  const markdownText = base.includes("\r") ? base.replace(/\r(?!\n)/g, "\n") : base;
   if (hasMarkdownBlockSyntax(markdownText)) {
     visitMarkdownLines(markdownText, (line, start, code, boundary) => {
       if (code) literals.set(start, { end: start + line.length });
