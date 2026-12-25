@@ -47,7 +47,9 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { CodexAppServerRequestError } from "effect-codex-app-server/errors";
+import * as SqlClient from "effect/sql/SqlClient";
 import { SqlError, classifySqliteError } from "effect/sql/SqlError";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 import { toPersistenceSqlError } from "../persistence/Errors.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -4845,8 +4847,8 @@ function runBackgroundItemScenario(
   options?: {
     readonly onIngest?: (
       event: ProviderAdapter.ProviderAdapterV2Event,
-      write: { readonly inSharedCommit: boolean },
-    ) => Effect.Effect<void>;
+      write: { readonly inSharedCommit: boolean; readonly keepLaterEnd: boolean },
+    ) => Effect.Effect<void, ProviderEventIngestor.ProviderEventIngestorV2Error>;
     // Consumes through the real commit coordinator, as the event sink does.
     readonly batched?: boolean;
     readonly keepEventStreamOpen?: boolean;
@@ -4925,7 +4927,12 @@ function runBackgroundItemScenario(
             ingestNormalized: (input) => {
               const write = Effect.gen(function* () {
                 const event = input.event;
-                yield* options?.onIngest?.(event, { inSharedCommit }) ?? Effect.void;
+                yield* (
+                  options?.onIngest?.(event, {
+                    inSharedCommit,
+                    keepLaterEnd: input.keepLaterEnd === true,
+                  }) ?? Effect.void
+                );
                 if (event.type === "turn_item.updated") {
                   yield* Ref.update(observed, (current) => [
                     ...current,
@@ -5044,6 +5051,82 @@ function runBackgroundItemScenario(
     return yield* Ref.get(observed);
   });
 }
+
+const failedWrite = (reason: "full disk" | "constraint") =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE entries (payload BLOB NOT NULL)`;
+    yield* sql`PRAGMA max_page_count = 2`;
+    const cause = yield* (
+      reason === "full disk"
+        ? sql`INSERT INTO entries VALUES (zeroblob(16384))`
+        : sql`INSERT INTO entries VALUES (NULL)`
+    ).pipe(Effect.flip);
+    return new ProviderEventIngestor.ProviderEventPublishError({
+      providerSessionId: ProviderSessionId.make("session:failed-write"),
+      eventCount: 1,
+      cause: toPersistenceSqlError("OrchestrationEventStore.append:query")(cause),
+    });
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })));
+
+it.effect("[#65778] stores a native child's completion once writes work again", () =>
+  Effect.gen(function* () {
+    const fullDisk = yield* failedWrite("full disk");
+    const refused = yield* Deferred.make<void>();
+    const attempts: Array<boolean> = [];
+    const scenario = yield* runBackgroundItemScenario(
+      "held-child-completion",
+      (ids) => [
+        childThreadCreatedEvent(ids),
+        subagentEvent(ids, "running"),
+        rootTerminalEvent(ids, "completed"),
+        subagentEvent(ids, "completed"),
+      ],
+      {
+        keepEventStreamOpen: true,
+        onIngest: (event, { keepLaterEnd }) => {
+          if (event.type !== "subagent.updated" || event.subagent.status !== "completed")
+            return Effect.void;
+          attempts.push(keepLaterEnd);
+          return attempts.length > 3
+            ? Effect.void
+            : Deferred.succeed(refused, undefined).pipe(Effect.andThen(Effect.fail(fullDisk)));
+        },
+      },
+    ).pipe(Effect.forkChild);
+    yield* Deferred.await(refused);
+    yield* TestClock.adjust("30 seconds");
+
+    assert.deepEqual(yield* Fiber.join(scenario), [
+      "subagent:running",
+      "root-finalized",
+      "subagent:completed",
+    ]);
+    assert.deepEqual(attempts, [false, true, true, true]);
+  }),
+);
+
+it.effect("[#65778] passes over a write that can never succeed after the run ended", () =>
+  Effect.gen(function* () {
+    const constraint = yield* failedWrite("constraint");
+    const observed = yield* runBackgroundItemScenario(
+      "refused-child-item",
+      (ids) => [
+        childThreadCreatedEvent(ids),
+        subagentEvent(ids, "running"),
+        rootTerminalEvent(ids, "completed"),
+        childBackgroundTurnItemEvent(ids, "completed", 1),
+        subagentEvent(ids, "completed"),
+      ],
+      {
+        keepEventStreamOpen: true,
+        onIngest: (event) =>
+          event.type === "turn_item.updated" ? Effect.fail(constraint) : Effect.void,
+      },
+    );
+    assert.deepEqual(observed, ["subagent:running", "root-finalized", "subagent:completed"]);
+  }),
+);
 
 it.effect("keeps a failed root's still-running native children live while the run settles", () =>
   Effect.gen(function* () {

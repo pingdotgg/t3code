@@ -419,12 +419,13 @@ layer("ProviderEventIngestorV2", (it) => {
         startedAt: now,
         completedAt: null,
       };
-      const ingestNode = (sent: OrchestrationV2ExecutionNode) =>
+      const ingestNode = (sent: OrchestrationV2ExecutionNode, keepLaterEnd = false) =>
         ingestor.ingestNormalized({
           providerSessionId,
           providerInstanceId: modelSelection.instanceId,
           threadId,
           event: { type: "node.updated", driver: CODEX_DRIVER, node: sent },
+          keepLaterEnd,
         });
 
       yield* eventSink.withProviderBatch(
@@ -440,10 +441,15 @@ layer("ProviderEventIngestorV2", (it) => {
             type: "node.updated",
             threadId,
             occurredAt: now,
-            payload: { ...node, status: "completed", completedAt: now },
+            payload: {
+              ...node,
+              status: "completed",
+              completedAt: DateTime.add(now, { seconds: 1 }),
+            },
           },
         ],
       });
+      assert.isEmpty(yield* ingestNode(node, true), "[#65778] a held write must not reopen it");
       assert.lengthOf(yield* ingestNode(node), 1);
       const projection = yield* projectionStore.getThreadProjection(threadId);
       assert.equal(projection.nodes.find((entry) => entry.id === nodeId)?.status, "waiting");
