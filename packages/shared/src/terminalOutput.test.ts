@@ -39,6 +39,7 @@ describe("appendTerminalOutput", () => {
     ["title with a return inside", "a\u001b]0;x\ry\u0007b", "ab"],
     ["unterminated title", "ok\u001b]0;title\nafter", "ok\nafter"],
     ["interrupted escape", "a\u001b[1;\u001b[32mb\u001b[0m", "a\u001b[32mb\u001b[0m"],
+    ["redraw inside a cut-off escape", "50%\u001b[1\r\u001b]0;zsh\u0007\u001b[K100%\n", "100%\n"],
     ["cursor movement between rows", "a: 10%\n\u001b[1A\u001b[2Ka: 90%\n", "a: 10%\na: 90%\n"],
   ])("shows a %s the same however it is split into chunks", (_name, input, expected) => {
     expect(feed([input]).text).toBe(expected);
