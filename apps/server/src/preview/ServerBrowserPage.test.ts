@@ -484,6 +484,12 @@ describe("server browser element refs", () => {
     ).resolves.toEqual({ selected: ["b", "late"] });
   });
 
+  it("waits for text shown inside an iframe", async () => {
+    await page.setContent('<iframe srcdoc="<p>Hello</p>"></iframe>');
+    await page.frameLocator("iframe").getByText("Hello").waitFor();
+    await ServerBrowserPage.waitFor(page, { text: "Hello", timeoutMs: 1_000 });
+  });
+
   it("evaluates top-level await and returns the last expression's value", async () => {
     await page.setContent("<title>Ready</title>");
     const result = await ServerBrowserPage.evaluate(
