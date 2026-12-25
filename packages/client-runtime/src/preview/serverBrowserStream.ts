@@ -16,6 +16,22 @@ export interface PreviewStreamViewport {
   readonly height: number;
 }
 
+const WATCHING_FIT_HYSTERESIS = 0.95;
+
+/**
+ * Watching keeps the page's size fixed, so a smaller view scales an oversized frame down again and
+ * softens its text. Compares fitted pictures because a change to the letterbox needs no new frame.
+ */
+export function previewFitShrank(
+  viewport: PreviewStreamViewport,
+  cap: PreviewStreamViewport,
+  view: PreviewStreamViewport,
+): boolean {
+  const fit = (size: PreviewStreamViewport) =>
+    Math.min(size.width / viewport.width, size.height / viewport.height);
+  return fit(view) <= fit(cap) * WATCHING_FIT_HYSTERESIS;
+}
+
 export type PreviewStreamMouseButton = "none" | "left" | "middle" | "right";
 
 export interface PreviewStreamControl {
@@ -227,6 +243,7 @@ export interface PreviewStreamTarget {
 export interface PreviewStreamEvents {
   readonly onFrame: (jpeg: ArrayBuffer) => void;
   readonly onViewport: (viewport: PreviewStreamViewport) => void;
+  readonly onFrameCapSupported?: () => void;
   readonly onProbe?: (probe: PreviewStreamProbe) => void;
   readonly onPointer?: (pointer: PreviewStreamPointer) => void;
   readonly onControl?: (control: PreviewStreamControl) => void;
@@ -246,6 +263,8 @@ export interface PreviewStreamEvents {
 }
 
 export interface PreviewStreamClient {
+  /** Whether `setFrameCap` works on the open connection; false until the server reports it. */
+  readonly canSetFrameCap: boolean;
   readonly send: (input: PreviewStreamInput) => boolean;
   readonly setPaused: (paused: boolean) => void;
   /**
@@ -362,6 +381,7 @@ export function createPreviewStreamClient(
       } = message as Record<string, unknown>;
       if (type === "frameCapSupported") {
         frameCapSupported = true;
+        events.onFrameCapSupported?.();
       } else if (type === "hostSetup") {
         hostSetup = decodeHostSetup(event.data);
       } else if (type === "unavailable" && typeof reason === "string") {
@@ -488,6 +508,9 @@ export function createPreviewStreamClient(
   connect();
 
   return {
+    get canSetFrameCap() {
+      return frameCapSupported && socket?.readyState === WebSocket.OPEN;
+    },
     send: (input) => {
       if (socket?.readyState !== WebSocket.OPEN) return false;
       if (!control?.canOperate) return false;

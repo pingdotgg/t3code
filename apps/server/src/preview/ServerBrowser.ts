@@ -142,6 +142,7 @@ const SCREENCAST_SETTLE_MS = 200;
 const SCREENCAST_MOTION_FRAMES = 4;
 const SCREENCAST_MOTION_WINDOW_MS = 300;
 const SCREENCAST_MOTION_QUALITY = 50;
+const SCREENCAST_MOTION_SHRINK_LIMIT = 0.85;
 const HOST_RECONNECT_DELAY = "1 second";
 const DESKTOP_ATTACH_TIMEOUT = "10 seconds";
 // A viewer still is best-effort; a capture Chromium never answers must not hold the capture lock.
@@ -3792,7 +3793,8 @@ const make = Effect.gen(function* () {
       return sleepUntil(ackAt);
     };
     let mayHaveDropped = false;
-    let motion = false;
+    let retryingStill = false;
+    let motion: { width: number; height: number } | null = null;
     const recentFrames: Array<number> = [];
     let lastFrameData: Buffer | null = null;
     const isDuplicateFrame = (data: Buffer) =>
@@ -3808,6 +3810,7 @@ const make = Effect.gen(function* () {
     let maxHeight = Math.max(1, Math.round(input.maxHeight));
     const startScreencast = (scale: number) => {
       screencastScale = scale;
+      motion = scale < 1 ? { width: maxWidth, height: maxHeight } : null;
       screencastParams = screencastParams.then(async () => {
         if (tab.capturing > 0 || streamPaused || viewerClosed) return;
         await session.send("Page.stopScreencast").catch(Function.constVoid);
@@ -3843,7 +3846,6 @@ const make = Effect.gen(function* () {
         if (viewerClosed || streamPaused || (!motion && !mayHaveDropped)) return;
         mayHaveDropped = false;
         if (motion) {
-          motion = false;
           recentFrames.length = 0;
           void startScreencast(1);
         }
@@ -3871,11 +3873,17 @@ const make = Effect.gen(function* () {
           ...(tab.dialog === null ? { maxWidth, maxHeight } : {}),
         });
       }).catch(() => null);
-      if (viewerClosed || streamPaused || streamGeneration !== requestedStreamGeneration || !data) {
+      if (viewerClosed || streamPaused || streamGeneration !== requestedStreamGeneration) {
         return;
       }
+      const wasRetry = retryingStill;
+      if (crispRecovery) retryingStill = false;
+      if (!data) return;
       if (liveFrameGeneration !== captureGeneration) {
-        if (crispRecovery) {
+        // A screenshot can itself trigger a duplicate screencast frame. Retry a
+        // stale still once, but don't let those echoes keep recapturing an idle page.
+        if (crispRecovery && !wasRetry) {
+          retryingStill = true;
           if (settleTimer !== null) {
             mayHaveDropped = true;
           } else {
@@ -4009,8 +4017,10 @@ const make = Effect.gen(function* () {
       );
       liveFrameGeneration += 1;
       // Set before the duplicate return: Chromium may drop the changed frame behind a duplicate.
-      if (hadInFlight) mayHaveDropped = true;
-      if (isDuplicateFrame(data)) {
+      const duplicate = isDuplicateFrame(data);
+      if (!duplicate) retryingStill = false;
+      if (hadInFlight && !retryingStill) mayHaveDropped = true;
+      if (duplicate) {
         runFork(ack);
         if (!motion || settleTimer === null) scheduleSettle();
         return;
@@ -4019,14 +4029,12 @@ const make = Effect.gen(function* () {
       recentFrames.push(arrivedAt);
       while (recentFrames[0]! < arrivedAt - SCREENCAST_MOTION_WINDOW_MS) recentFrames.shift();
       if (!motion && recentFrames.length >= SCREENCAST_MOTION_FRAMES) {
-        motion = true;
         void startScreencast(0.5);
       } else if (
         motion &&
         recentFrames.length <= 2 &&
         arrivedAt - viewer.scrolledAt > SCREENCAST_SETTLE_MS
       ) {
-        motion = false;
         // The arriving frame is still downscaled; ensure settle sends a crisp still if idle.
         mayHaveDropped = true;
         recentFrames.length = 0;
@@ -4060,8 +4068,9 @@ const make = Effect.gen(function* () {
               clearTimeout(settleTimer);
               settleTimer = null;
             }
-            motion = false;
+            motion = null;
             mayHaveDropped = false;
+            retryingStill = false;
             recentFrames.length = 0;
             screencastScale = 1;
             lastFrameData = null;
@@ -4097,6 +4106,18 @@ const make = Effect.gen(function* () {
           maxWidth = nextWidth;
           maxHeight = nextHeight;
           if (streamPaused) return;
+          // Fold small viewer shrinks into the full-quality restart on settle. Compare
+          // with the running stream so repeated shrinks still bound its bandwidth.
+          if (
+            motion &&
+            tab.control.controller !== viewer.id &&
+            maxWidth <= motion.width &&
+            maxHeight <= motion.height &&
+            maxWidth > motion.width * SCREENCAST_MOTION_SHRINK_LIMIT &&
+            maxHeight > motion.height * SCREENCAST_MOTION_SHRINK_LIMIT
+          ) {
+            return;
+          }
           const currentStreamGeneration = streamGeneration;
           const generationBeforeStart = liveFrameGeneration;
           await startScreencast(screencastScale);

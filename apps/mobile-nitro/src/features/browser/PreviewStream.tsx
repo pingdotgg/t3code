@@ -6,6 +6,7 @@ import {
   type PreviewStreamFileChooser,
   type PreviewStreamInput,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
+import { AuthPreviewOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PreviewStreamHostSetup } from "@t3tools/contracts/preview";
 import { msg } from "gt-i18n";
@@ -15,6 +16,7 @@ import { Text, View } from "nitro-ui-renderer";
 import { m, m as resolveNow, useMessages } from "../../i18n/messages.ts";
 import { copyText, t3Platform } from "../../platform/native.ts";
 import { usePreviewStreamAccess } from "../../state/preview.ts";
+import { useEnvironmentScopeDenied } from "../../state/server.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -194,6 +196,7 @@ function AuthorizedPreviewStream(
 
 function PreviewStreamDocumentView(
   props: StreamBridge & {
+    readonly environmentId: EnvironmentId;
     readonly configuration: string;
     readonly background: string;
     readonly onUnauthorizedMessage: () => boolean;
@@ -205,6 +208,7 @@ function PreviewStreamDocumentView(
   const { compact, background, pdfUri, onRetry, onRecoverProcess, configuration, ref } = props;
   const theme = useTheme();
   const m = useMessages();
+  const operateDenied = useEnvironmentScopeDenied(props.environmentId, AuthPreviewOperateScope);
   const run = useRef<RunScript | null>(null);
   const active = useRef(false);
   const failed = useRef(false);
@@ -442,6 +446,8 @@ function PreviewStreamDocumentView(
           <Text fontSize={12} color={theme.muted} layout={{ flexShrink: 1 }}>
             {previewStreamControlLabel(control, m)}
           </Text>
+          {/* Reserve the button's height so connecting doesn't resize the page after its first frame. */}
+          {control === null && !operateDenied ? <View layout={{ minHeight: 40 }} /> : null}
           {control?.canOperate ? (
             <Button
               label={m(msg("Take control"))}

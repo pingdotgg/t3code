@@ -1,6 +1,7 @@
 import {
   createPreviewFramePainter,
   createPreviewStreamClient,
+  previewFitShrank,
   previewStreamControlLabel,
   previewStreamModifiers,
   type PreviewStreamClient,
@@ -15,6 +16,7 @@ import {
   type PreviewStreamViewport,
   previewStreamHostSetupMessage,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
+import { AuthPreviewOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PreviewStreamHostSetup, PreviewViewportSetting } from "@t3tools/contracts/preview";
 import {
@@ -44,6 +46,7 @@ import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
 import { refreshPreviewStreamAccess, usePreviewStreamAccess } from "~/state/previewStream";
+import { useEnvironmentScopeDenied } from "~/state/session";
 import { observeResize } from "~/lib/observeResize";
 
 export interface ServerBrowserHandle {
@@ -227,6 +230,7 @@ export function ServerBrowserSurface(props: {
   } = props;
   const gt = useGT();
   const resolve = useMessages();
+  const operateDenied = useEnvironmentScopeDenied(environmentId, AuthPreviewOperateScope);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const controlBarRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -317,6 +321,7 @@ export function ServerBrowserSurface(props: {
   // A ref, not state: a new cap goes to the open stream, since reconnecting drops control.
   // Bumping the generation reconnects with it when the stream cannot take it in place.
   const capRef = useRef<{ width: number; height: number } | null>(null);
+  const pendingFitRef = useRef<(() => void) | null>(null);
   const [capGeneration, setCapGeneration] = useState(0);
 
   // Keep clearInput stable: a new identity reconnects the stream.
@@ -467,23 +472,49 @@ export function ServerBrowserSurface(props: {
     let timer: ReturnType<typeof setTimeout> | null = null;
     let capTimer: ReturnType<typeof setTimeout> | null = null;
     const updateCap = () => {
+      if (timer !== null) {
+        // A newer resize is waiting to be measured.
+        capTimer = setTimeout(updateCap, RESIZE_THROTTLE_MS);
+        return;
+      }
       capTimer = null;
+      pendingFitRef.current = null;
       const size = sizeRef.current;
       if (!size) return;
       const ratio = window.devicePixelRatio || 1;
       const width = Math.max(1, Math.round(size.width * ratio));
       const height = Math.max(1, Math.round(size.height * ratio));
       const current = capRef.current;
+      const viewport = viewportRef.current;
+      const control = controlRef.current;
+      const canFit = viewport && control && clientRef.current?.canSetFrameCap;
+      const fitShrank =
+        current &&
+        canFit &&
+        control.controller !== "you" &&
+        previewFitShrank(viewport, current, { width, height });
       const nextWidth =
-        current === null || width > current.width || width <= current.width * CAP_SHRINK_HYSTERESIS
+        current === null ||
+        fitShrank ||
+        width > current.width ||
+        width <= current.width * CAP_SHRINK_HYSTERESIS
           ? width
           : current.width;
       const nextHeight =
         current === null ||
+        fitShrank ||
         height > current.height ||
         height <= current.height * CAP_SHRINK_HYSTERESIS
           ? height
           : current.height;
+      // One axis can change while the other still needs a fit check after connection.
+      if (!canFit && (width < nextWidth || height < nextHeight)) {
+        pendingFitRef.current = () => {
+          pendingFitRef.current = null;
+          // Give the first frame time to be acknowledged before restarting the screencast.
+          capTimer = setTimeout(updateCap, RESIZE_THROTTLE_MS);
+        };
+      }
       if (current?.width === nextWidth && current.height === nextHeight) return;
       capRef.current = { width: nextWidth, height: nextHeight };
       if (!clientRef.current?.setFrameCap(nextWidth, nextHeight)) {
@@ -498,6 +529,7 @@ export function ServerBrowserSurface(props: {
       const previous = sizeRef.current;
       if (previous?.width === size.width && previous.height === size.height) return;
       sizeRef.current = size;
+      pendingFitRef.current = null;
       if (followSize) clientRef.current?.send({ type: "resize", ...size });
       // Updating the cap restarts the screencast; wait until resizing settles.
       if (capTimer !== null) clearTimeout(capTimer);
@@ -509,6 +541,7 @@ export function ServerBrowserSurface(props: {
     });
     return () => {
       stopObserving();
+      pendingFitRef.current = null;
       if (timer !== null) clearTimeout(timer);
       if (capTimer !== null) clearTimeout(capTimer);
     };
@@ -546,6 +579,16 @@ export function ServerBrowserSurface(props: {
       setFramesStalled(false);
       firstFrame();
     });
+    const retryPendingFit = () => {
+      if (
+        pendingFitRef.current &&
+        viewportRef.current &&
+        controlRef.current &&
+        client.canSetFrameCap
+      ) {
+        pendingFitRef.current();
+      }
+    };
     const client = createPreviewStreamClient(
       {
         access,
@@ -581,13 +624,16 @@ export function ServerBrowserSurface(props: {
         onPopup: popupOpened,
         onFileChooser: setFileChooser,
         onSelectMenu: setSelectMenu,
+        onFrameCapSupported: retryPendingFit,
         onViewport: (viewport) => {
           viewportRef.current = viewport;
+          retryPendingFit();
           viewportChanged(viewport);
         },
         onControl: (next) => {
           const previous = controlRef.current;
           controlRef.current = next;
+          retryPendingFit();
           setControl(next);
           controlChanged(next);
           const instanceId = next.dialog?.dialogId ?? next.dialog?.authChallengeId;
@@ -627,6 +673,7 @@ export function ServerBrowserSurface(props: {
           }
           syncNoFrameTimer(true);
           setFileChooser(null);
+          viewportRef.current = null;
           controlRef.current = null;
           setControl(null);
           controlChanged(null);
@@ -656,6 +703,7 @@ export function ServerBrowserSurface(props: {
       if (refreshTimer !== null) clearTimeout(refreshTimer);
       client.stop();
       if (clientRef.current === client) clientRef.current = null;
+      viewportRef.current = null;
       controlRef.current = null;
       setControl(null);
       controlChanged(null);
@@ -985,6 +1033,8 @@ export function ServerBrowserSurface(props: {
         <span role="status" className="text-xs text-muted-foreground">
           {previewStreamControlLabel(control, resolve)}
         </span>
+        {/* Reserve the xs button's height so connecting doesn't resize the page after its first frame. */}
+        {control === null && !operateDenied ? <span aria-hidden className="h-7 sm:h-6" /> : null}
         {control?.canOperate ? (
           <Button
             variant="outline"
