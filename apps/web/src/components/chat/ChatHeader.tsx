@@ -222,6 +222,19 @@ export const ChatHeader = memo(function ChatHeader({
     canShareWithGuest,
     shortcutLabel: (command) => shortcutLabelForCommand(keybindings, command),
   });
+  const { openMenu: openParentMenu } = useThreadActionMenu({
+    threadRef: parentThreadLink
+      ? scopeThreadRef(activeThreadEnvironmentId, parentThreadLink.threadId)
+      : null,
+    projectCwd: null,
+    canShareWithGuest,
+  });
+  const handleParentContextMenu = (event: ReactMouseEvent) => {
+    // The header's own handler opens the current thread's menu.
+    event.stopPropagation();
+    event.preventDefault();
+    openParentMenu({ x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
+  };
   const openMenuFromTitle = (event: ReactMouseEvent<HTMLButtonElement>) => {
     if (isTrailingDoubleClick(event.detail)) return;
     const rect = event.currentTarget.getBoundingClientRect();
@@ -328,6 +341,7 @@ export const ChatHeader = memo(function ChatHeader({
                       title: parentThreadLink.title,
                     })}
                     onClick={() => onOpenThread(parentThreadLink.threadId)}
+                    onContextMenu={handleParentContextMenu}
                     className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                     data-abandons-rename
                   />
