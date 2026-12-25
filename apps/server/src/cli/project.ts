@@ -509,10 +509,9 @@ const projectAddCommand = Command.make("add", {
           const title = Option.isSome(flags.title)
             ? yield* resolveProjectTitle(workspaceRoot, flags.title.value)
             : undefined;
-          // An update replaces the whole list of added folders.
-          const kept = (existingProject.trackedFolders ?? [])
-            .filter((folder) => folder.discovered !== true)
-            .map((folder) => ({ path: folder.path, name: folder.name }));
+          const kept = (existingProject.trackedFolders ?? []).filter(
+            (folder) => folder.discovered !== true,
+          );
           const added = named.filter(
             (folder) => !kept.some((existing) => existing.path === folder.path),
           );
@@ -529,7 +528,7 @@ const projectAddCommand = Command.make("add", {
             projectId: existingProject.id,
             archived: false,
             ...(title === undefined ? {} : { title }),
-            ...(added.length === 0 ? {} : { trackedFolders: [...kept, ...added] }),
+            ...(named.length === 0 ? {} : { trackFolders: named }),
           });
           const unarchived = `Unarchived project ${existingProject.id} (${title ?? existingProject.title}) at ${workspaceRoot}.`;
           return added.length === 0
@@ -565,8 +564,18 @@ const projectAddCommand = Command.make("add", {
           projectId,
           title,
           workspaceRoot,
-          ...(trackedFolders.length === 0 ? {} : { trackedFolders }),
+          ...(named.length === 0 ? {} : { trackedFolders: named }),
         });
+        // Creating a project saves these unmarked, and one a scan finds, now or later, would then
+        // count as found.
+        if (named.length > 0) {
+          yield* dispatch({
+            type: "project.update",
+            commandId: CommandId.make(yield* projectCommandUuid),
+            projectId,
+            trackFolders: named,
+          });
+        }
         const added = `Added project ${projectId} (${title}) at ${workspaceRoot}.`;
         if (trackedFolders.length > 0) {
           return `${added} It also covers ${trackedFolders.length} other ${trackedFolders.length === 1 ? "folder" : "folders"}.`;

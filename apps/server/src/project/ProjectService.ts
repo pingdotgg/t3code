@@ -39,6 +39,7 @@ import {
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import { planThreadDeletion } from "../orchestration-v2/ThreadDeletion.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { deletedProjectOverridePatch } from "../provider/ProjectSettingsOverrideSweep.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
@@ -57,9 +58,11 @@ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 export interface ProjectCreateInput extends ProjectCreatePayload {
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
+  readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder> | undefined;
 }
 
 export interface ProjectUpdateInput extends ProjectUpdatePayload {
+  readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder> | undefined;
   readonly expectedMissingWorkspaceRoot?: string;
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
@@ -216,6 +219,7 @@ export const make = Effect.gen(function* () {
   const legacyImporter = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
   const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
@@ -380,7 +384,11 @@ export const make = Effect.gen(function* () {
         return yield* invalid(`Tracked folder '${folderPath}' is listed twice.`);
       }
       seen.add(real);
-      normalized.push({ path: folderPath, name: folder.name });
+      normalized.push({
+        path: folderPath,
+        name: folder.name,
+        ...(folder.discovered === false ? { discovered: false } : {}),
+      });
     }
     if (normalized.length > PROJECT_TRACKED_FOLDERS_MAX) {
       return yield* invalid(
@@ -476,6 +484,7 @@ export const make = Effect.gen(function* () {
                 planned.success.payload.trackedFolders !== undefined)
             ) {
               topologyRevision += 1;
+              if (Option.isSome(providerRegistry)) yield* providerRegistry.value.rescanWorkspace();
             }
             return committedCommand;
           }),
@@ -763,8 +772,25 @@ export const make = Effect.gen(function* () {
             return command;
           const listed: ReadonlyArray<ProjectTrackedFolder> =
             input.trackedFolders ?? current.trackedFolders;
+          // An agent sends back the whole list it read, so a repository stored as found stays the
+          // scan's to list. A moved project may name one that is now outside it.
+          const found = new Set(
+            current.trackedFolders
+              .filter((folder) => folder.discovered === true && root === current.workspaceRoot)
+              .map((folder) => folder.path),
+          );
+          // Someone picked these, so they stay added when a scan finds them too.
+          const chosen = new Set(
+            [...current.trackedFolders, ...listed]
+              .filter((folder) => folder.discovered === false)
+              .concat(tracking)
+              .map((folder) => path.resolve(folder.path)),
+          );
           const kept = listed.filter(
-            (folder) => folder.discovered !== true && !untracked.has(path.resolve(folder.path)),
+            (folder) =>
+              folder.discovered !== true &&
+              !found.has(path.resolve(folder.path)) &&
+              !untracked.has(path.resolve(folder.path)),
           );
           const trackedFolders = yield* normalizeTrackedFolders(
             input.projectId,
@@ -775,7 +801,10 @@ export const make = Effect.gen(function* () {
                 (folder) =>
                   !kept.some((entry) => path.resolve(entry.path) === path.resolve(folder.path)),
               ),
-            ],
+            ].map((folder) => ({
+              ...folder,
+              discovered: chosen.has(path.resolve(folder.path)) ? false : undefined,
+            })),
             current.trackedFolders,
           );
           return { ...command, trackedFolders };

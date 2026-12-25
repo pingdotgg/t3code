@@ -40,6 +40,7 @@ import { usageProbeTime } from "@t3tools/provider-core/server/usageLimits";
 import * as ModelManifest from "./ModelManifest.ts";
 import { applyProviderCompatibility } from "./providerCompatibility.ts";
 import * as ServerConfig from "../config.ts";
+import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { refreshPathFromLoginShell, refreshWindowsPath } from "../os-jank.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
@@ -120,8 +121,9 @@ export class ProviderRegistry extends Context.Service<
     /**
      * Queues a rescan of `cwd` for every instance that already scanned it, for when T3 itself
      * changed its skills (a worktree setup script). Clients refetch when the result differs.
+     * Without `cwd`, every cwd whose skills include a project's added folders, for when those change.
      */
-    readonly rescanWorkspace: (cwd: string) => Effect.Effect<void>;
+    readonly rescanWorkspace: (cwd?: string) => Effect.Effect<void>;
 
     /**
      * Modes the instance offers that cannot run in `scanCwd`. Empty for an unknown instance and
@@ -569,6 +571,7 @@ export const layer = Layer.effect(
           ),
       );
     }
+    const workspaceFolders = yield* Effect.serviceOption(WorkspaceFolders.WorkspaceFolders);
     const instanceRegistryMutator =
       yield* ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator;
     const manifestService = yield* ModelManifest.ModelManifest;
@@ -1422,16 +1425,6 @@ export const layer = Layer.effect(
     ) {
       const workspaceSnapshotOf = (candidate: ServerProvider | undefined) =>
         candidate?.workspaceSnapshots?.find((s) => s.cwd === input.cwd);
-      const scanCwd = input.scanCwd ?? input.cwd;
-      const fallbackCwd = scanCwd === input.cwd ? undefined : scanCwd;
-      // What clients saw before the awaited scan, which may already have published the change.
-      const heldBeforeWait = input.rescan
-        ? workspaceSnapshotOf(
-            (yield* Ref.get(providersRef)).find(
-              (candidate) => candidate.instanceId === input.instanceId,
-            ),
-          )
-        : undefined;
       // A rescan waits for a running scan, which may have read files before the hook linked them.
       // Claims are read before snapshots: a scan publishes before it releases its claim.
       const runningScan = input.rescan
@@ -1450,6 +1443,15 @@ export const layer = Layer.effect(
       const providers = yield* Ref.get(providersRef);
       const provider = providers.find((candidate) => candidate.instanceId === input.instanceId);
       const scannedFrom = workspaceSnapshotOf(provider);
+      // A rescan of a cwd whose folder is still missing reads the directory its snapshot came from.
+      const borrowedCwd = input.rescan ? scannedFrom?.fallbackCwd : undefined;
+      const scanCwd =
+        input.scanCwd ??
+        (borrowedCwd !== undefined &&
+        !(yield* fileSystem.exists(input.cwd).pipe(Effect.orElseSucceed(() => true)))
+          ? borrowedCwd
+          : input.cwd);
+      const fallbackCwd = scanCwd === input.cwd ? undefined : scanCwd;
       const now = yield* DateTime.now;
       if (
         !provider ||
@@ -1487,11 +1489,16 @@ export const layer = Layer.effect(
             ),
           )
         : Effect.succeed(scannedFrom);
+      // Read by the scan itself, so a scan never lists a folder removed before it started.
+      const readSkillRoots =
+        instance.readsSkillRoots && Option.isSome(workspaceFolders)
+          ? workspaceFolders.value.skillRoots(input.cwd)
+          : Effect.succeed([]);
       const runScan = refreshMachineSnapshot.pipe(
-        Effect.zipWith(snapshotForCwd(scanCwd), (scanBase, scopedSnapshot) => ({
-          scanBase,
-          scopedSnapshot,
-        })),
+        Effect.zipWith(
+          readSkillRoots.pipe(Effect.flatMap((roots) => snapshotForCwd(scanCwd, roots))),
+          (scanBase, scopedSnapshot) => ({ scanBase, scopedSnapshot }),
+        ),
         // Scans fail on error; returned inventory remains valid even when provider health reports an error.
         Effect.flatMap(({ scanBase, scopedSnapshot }) =>
           instanceRegistry.getInstance(input.instanceId).pipe(
@@ -1521,14 +1528,14 @@ export const layer = Layer.effect(
                     },
                     fallbackCwd,
                   );
-                  // Clients keep fetched snapshots, so a changed rescan must tell them to fetch again.
+                  // Clients keep fetched snapshots, so any scan that changes one must tell them to
+                  // fetch again: the scan that finds a change is not always the rescan queued for it.
                   const rescanned = workspaceSnapshotOf(scanned);
-                  const held = heldBeforeWait ?? scanBase;
-                  return input.rescan &&
+                  return scanBase &&
                     !(
-                      Equal.equals(rescanned?.skills, held?.skills) &&
-                      Equal.equals(rescanned?.models, held?.models) &&
-                      Equal.equals(rescanned?.slashCommands, held?.slashCommands)
+                      Equal.equals(rescanned?.skills, scanBase.skills) &&
+                      Equal.equals(rescanned?.models, scanBase.models) &&
+                      Equal.equals(rescanned?.slashCommands, scanBase.slashCommands)
                     )
                     ? { ...scanned, workspaceRescannedAt: scannedAt }
                     : scanned;
@@ -1589,11 +1596,27 @@ export const layer = Layer.effect(
         Effect.ignoreCause({ log: true }),
       ),
     ).pipe(Effect.forkScoped);
-    const rescanWorkspace = Effect.fn("ProviderRegistry.rescanWorkspace")(function* (cwd: string) {
+    const rescanWorkspace = Effect.fn("ProviderRegistry.rescanWorkspace")(function* (cwd?: string) {
       const instances = yield* instanceRegistry.listInstances;
+      // Claims are read before snapshots: a scan publishes before it releases its claim.
+      const running = yield* Ref.get(workspaceRefreshesRef);
+      const providers = yield* Ref.get(providersRef);
+      const scannedBy = (instance: ProviderInstance) => {
+        if (!instance.readsSkillRoots) return [];
+        const held = providers.find((provider) => provider.instanceId === instance.instanceId);
+        return new Set([
+          ...(running.get(instance)?.keys() ?? []),
+          ...(held?.workspaceSnapshots ?? []).map((snapshot) => snapshot.cwd),
+        ]);
+      };
       yield* Queue.offerAll(
         workspaceRescans,
-        instances.map((instance) => ({ instance, cwd })),
+        instances.flatMap((instance) =>
+          Array.from(cwd === undefined ? scannedBy(instance) : [cwd], (scanned) => ({
+            instance,
+            cwd: scanned,
+          })),
+        ),
       );
     });
 

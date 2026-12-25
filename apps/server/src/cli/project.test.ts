@@ -214,11 +214,11 @@ it.effect(
       ]).pipe(Effect.provideService(HostProcess.HomeDirectory, NodeOS.tmpdir()));
       assert.deepEqual((yield* readProjects(baseDir)).projects[0]?.trackedFolders, [
         { path: NodePath.join(workspaceRoot, "api"), name: "api", discovered: true },
-        { path: shared, name: NodePath.basename(shared) },
-        { path: homeShared, name: NodePath.basename(homeShared) },
-        { path: straddling, name: "a".repeat(127) },
-        { path: fitting, name: `${"b".repeat(126)}🚀` },
-        { path: padded, name: "🚀" },
+        { path: shared, name: NodePath.basename(shared), discovered: false },
+        { path: homeShared, name: NodePath.basename(homeShared), discovered: false },
+        { path: straddling, name: "a".repeat(127), discovered: false },
+        { path: fitting, name: `${"b".repeat(126)}🚀`, discovered: false },
+        { path: padded, name: "🚀", discovered: false },
       ]);
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

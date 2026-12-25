@@ -173,6 +173,7 @@ export function workspaceFoldersTestLayer(
 ): Layer.Layer<WorkspaceFolders.WorkspaceFolders> {
   return Layer.succeed(WorkspaceFolders.WorkspaceFolders, {
     forThread: () => Effect.succeed({ folders: [], extraRoots: [] }),
+    skillRoots: () => Effect.succeed([]),
     submodules: () => Effect.succeed([]),
     list: unused("WorkspaceFolders.list"),
     scan: unused("WorkspaceFolders.scan"),
