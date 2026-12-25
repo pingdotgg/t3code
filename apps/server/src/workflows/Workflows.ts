@@ -9,7 +9,6 @@ import {
   applyWorkflowRunsUpdate,
 } from "@t2code/contracts/workflow";
 import * as Context from "effect/Context";
-import * as Layer from "effect/Layer";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -258,7 +257,6 @@ export const disabled = Workflows.of({
 });
 
 /** What `watch` sends, as the whole list every time: for a client that did not ask for changes. */
-export const layerDisabled = Layer.succeed(Workflows, disabled);
 
 export const wholeLists = (updates: Stream.Stream<WorkflowRunsUpdate>) =>
   updates.pipe(

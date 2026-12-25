@@ -31,7 +31,7 @@ export const queuedRunEdits = makeQueuedRunEditStore<EditingQueuedRun>({
 });
 
 /** Matches `queuedRunEditDraftId`, from the store's thread key. */
-export function queuedEditDraftKey(threadKey: string, runId: RunId) {
+function queuedEditDraftKey(threadKey: string, runId: RunId) {
   return `queued-edit:${threadKey}:${encodeURIComponent(runId)}`;
 }
 

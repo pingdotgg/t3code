@@ -39,6 +39,7 @@ internal data class RichStyle(
 
 private class RichSpan(val style: RichStyle) : MetricAffectingSpan() {
   override fun updateMeasureState(paint: TextPaint) = apply(paint)
+
   override fun updateDrawState(paint: TextPaint) = apply(paint)
 
   private fun apply(paint: TextPaint) {
@@ -522,6 +523,7 @@ class T2SpacesEditorView(context: Context, appContext: AppContext) : ExpoView(co
   private fun format(text: Editable, command: JSONObject): Boolean {
     val mark = command.optString("mark")
     val enabled = command.optBoolean("enabled")
+
     fun updated(style: RichStyle) = when (mark) {
       "bold" -> style.copy(bold = enabled)
       "italic" -> style.copy(italic = enabled)

@@ -1,1 +1,1 @@
-../../../../mobile/modules/t3-terminal/ios/TerminalTextSelectionViewController.swift
+../../../../mobile/modules/t2-terminal/ios/TerminalTextSelectionViewController.swift
