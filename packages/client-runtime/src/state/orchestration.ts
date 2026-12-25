@@ -300,12 +300,12 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       tag: ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot,
       execute: (input, emit, previous) =>
         loadArchivedThreads(
-          (page) =>
+          (part) =>
             request(ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot, {
               compactShell: true,
               compactIds: true,
               ...input,
-              ...page,
+              ...part,
             }),
           emit,
           previous,

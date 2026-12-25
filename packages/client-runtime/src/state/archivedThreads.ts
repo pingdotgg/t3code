@@ -2,7 +2,6 @@ import { EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
   OrchestrationV2ArchivedShellSnapshot,
-  OrchestrationV2ArchivedThreadsCursor,
   OrchestrationV2GetArchivedShellSnapshotInput,
 } from "@t3tools/contracts/orchestrationV2";
 import * as Arr from "effect/Array";
@@ -28,33 +27,29 @@ export interface ArchivedThreadSnapshotsState {
   readonly isLoading: boolean;
 }
 
-const FIRST_ARCHIVE_PAGE = 50;
-const ARCHIVE_PAGE = 500;
+const FIRST_ARCHIVED_THREADS = 50;
 
 /**
- * Reads the archive newest first and emits the first page, so an archive of thousands opens at once.
- * The result is always complete: search and worktree deletion read every archived thread. A server
- * without paging answers the first read with the whole archive.
+ * Reads the newest threads and emits them, so an archive of thousands opens at once, then reads the
+ * rest two ranges at a time. The result is always complete: search and worktree deletion read every
+ * archived thread. A server that cannot split the archive answers the first read with all of it.
  */
 export const loadArchivedThreads = Effect.fn("orchestration.loadArchivedThreads")(function* <E, R>(
   read: (
-    page: Pick<OrchestrationV2GetArchivedShellSnapshotInput, "limit" | "before">,
+    part: Pick<OrchestrationV2GetArchivedShellSnapshotInput, "newest" | "range">,
   ) => Effect.Effect<OrchestrationV2ArchivedShellSnapshot, E, R>,
-  emit: (firstPage: OrchestrationV2ArchivedShellSnapshot) => Effect.Effect<void>,
+  emit: (newest: OrchestrationV2ArchivedShellSnapshot) => Effect.Effect<void>,
   previous: Option.Option<OrchestrationV2ArchivedShellSnapshot>,
 ) {
-  const first = yield* read({ limit: FIRST_ARCHIVE_PAGE });
+  const first = yield* read({ newest: FIRST_ARCHIVED_THREADS });
   if (first.older === undefined) return first;
   // A refresh keeps the longer list it replaces on screen.
   if (Option.isNone(previous)) yield* emit(first);
-  const threads = [...first.threads];
-  let before: OrchestrationV2ArchivedThreadsCursor | undefined = first.older;
-  while (before !== undefined) {
-    const page: OrchestrationV2ArchivedShellSnapshot = yield* read({ limit: ARCHIVE_PAGE, before });
-    threads.push(...page.threads);
-    before = page.older;
-  }
-  return { ...Struct.omit(first, ["older"]), threads };
+  const parts = yield* Effect.forEach(first.older, (range) => read({ range }), { concurrency: 2 });
+  return {
+    ...Struct.omit(first, ["older"]),
+    threads: [first, ...parts].flatMap((part) => part.threads),
+  };
 });
 
 const ARCHIVED_THREADS_ENVIRONMENT_KEY_SEPARATOR = "\u001f";

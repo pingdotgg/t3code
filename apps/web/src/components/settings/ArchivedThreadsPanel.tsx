@@ -391,10 +391,11 @@ export function ArchivedThreadsPanel() {
   const incomplete = archivedSnapshots.some(({ snapshot }) => snapshot.older !== undefined);
   const statusRow = (
     <SettingsRow
+      role="status"
       title={
         <span className="inline-flex items-center gap-2">
           {isLoadingArchive ? (
-            <Spinner size="sm" tone="muted" />
+            <Spinner aria-hidden size="sm" tone="muted" />
           ) : (
             <ArchiveIcon className="size-3.5 text-muted-foreground" />
           )}

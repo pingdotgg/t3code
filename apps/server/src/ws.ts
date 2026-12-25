@@ -206,7 +206,6 @@ import {
   dedupeShellEnrichment,
   loadOlderSettledThreadsPage,
   loadShellSnapshotParts,
-  olderArchivedCursor,
   guardShellChains,
   shellStreamItemFromEnrichmentRefresh,
   shellStreamItemFromThreadShell,
@@ -3708,27 +3707,32 @@ const layerWsRpc = (
           function* (input: OrchestrationV2GetArchivedShellSnapshotInput) {
             const { threads, projects, snapshotSequence } = yield* loadShellSnapshotParts({
               sql,
-              readThreads: threadManagement.readShellSnapshot({
-                location: "archive",
-                ...(input.limit === undefined
-                  ? {}
-                  : { archivedPage: { limit: input.limit, before: input.before } }),
+              readThreads: Effect.gen(function* () {
+                const ranges =
+                  input.newest === undefined
+                    ? []
+                    : yield* threadManagement.listArchivedThreadRanges(input.newest);
+                const decode = yield* threadManagement.readShellSnapshot({
+                  location: "archive",
+                  archivedRange: ranges[0] ?? input.range,
+                });
+                return Effect.map(decode, (snapshot) => ({
+                  ...snapshot,
+                  older: ranges.slice(1),
+                }));
               }),
-              // The first page already named the projects.
+              // The answer that listed this range already named the projects.
               listProjects:
-                input.limit !== undefined && input.before !== undefined
-                  ? Effect.succeed([])
-                  : projectStore.listShells(),
+                input.range === undefined ? projectStore.listShells() : Effect.succeed([]),
               latestSequence: applicationEvents.latestApplicationSequence,
             });
             const enriched = yield* enrichProjectShells(projects);
-            const older = olderArchivedCursor(threads.archivedThreads, input.limit);
             return {
               schemaVersion: threads.schemaVersion,
               snapshotSequence,
               projects: enriched.projects,
               threads: threads.archivedThreads,
-              ...(older === undefined ? {} : { older }),
+              ...(threads.older.length === 0 ? {} : { older: threads.older }),
               ...(input.compactShell === true ? { compactShell: true as const } : {}),
               ...(input.compactIds === true ? { idTable: true as const } : {}),
             } as const;

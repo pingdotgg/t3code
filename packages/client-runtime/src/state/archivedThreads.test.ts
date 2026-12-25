@@ -2,7 +2,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
   OrchestrationV2ArchivedShellSnapshot,
-  OrchestrationV2ArchivedThreadsCursor,
+  OrchestrationV2ArchivedThreadRange,
 } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -120,32 +120,37 @@ it("drops a thread another client unarchived, keeping one with the same id on an
 });
 
 describe("loadArchivedThreads", () => {
-  // Newest first, two threads to a page, whatever the client asks for.
+  // Newest first. The server answers with one thread, then in ranges of two.
   const archive = Array.from({ length: 5 }, (_, index) => ThreadId.make(`thread-${index}`));
-  const cursor = (index: number): OrchestrationV2ArchivedThreadsCursor => ({
+  const place = (index: number) => ({
     archivedAt: `2026-01-0${9 - index}T00:00:00.000Z`,
     threadId: archive[index]!,
   });
-  const makeLoad = (options: { readonly pages: boolean; readonly failsAt?: number }) => {
+  const older: ReadonlyArray<OrchestrationV2ArchivedThreadRange> = [
+    { before: place(0), through: place(2) },
+    { before: place(2), through: place(4) },
+  ];
+  const makeLoad = (options: { readonly splits: boolean; readonly failsAt?: number }) => {
     const shown: Array<OrchestrationV2ArchivedShellSnapshot> = [];
     const starts: Array<number> = [];
     const load = (previous: Option.Option<OrchestrationV2ArchivedShellSnapshot>) =>
       loadArchivedThreads(
-        ({ before }) =>
+        ({ range }) =>
           Effect.suspend(() => {
-            const start = before === undefined ? 0 : archive.indexOf(before.threadId) + 1;
+            const indexOf = (at: { readonly threadId: ThreadId }) => archive.indexOf(at.threadId);
+            const start = range?.before === undefined ? 0 : indexOf(range.before) + 1;
             starts.push(start);
             if (start === options.failsAt) return Effect.fail("lost");
-            const end = options.pages ? start + 2 : archive.length;
+            const end = range ? indexOf(range.through) + 1 : options.splits ? 1 : archive.length;
             return Effect.succeed<OrchestrationV2ArchivedShellSnapshot>({
               schemaVersion: 1,
               snapshotSequence: 1,
               projects: start === 0 ? [v2Project] : [],
               threads: archive.slice(start, end).map((id) => ({ ...v2ThreadShell, id })),
-              ...(end < archive.length ? { older: cursor(end - 1) } : {}),
+              ...(range === undefined && options.splits ? { older } : {}),
             });
           }),
-        (page) => Effect.sync(() => void shown.push(page)),
+        (newest) => Effect.sync(() => void shown.push(newest)),
         previous,
       );
     return { shown, starts, load };
@@ -153,29 +158,27 @@ describe("loadArchivedThreads", () => {
   const ids = (snapshot: OrchestrationV2ArchivedShellSnapshot) =>
     snapshot.threads.map((thread) => thread.id);
 
-  it.effect(
-    "shows the first page while it reads the rest, and answers with the whole archive",
-    () =>
-      Effect.gen(function* () {
-        const { shown, starts, load } = makeLoad({ pages: true });
-        const result = yield* load(Option.none());
-        expect(starts).toEqual([0, 2, 4]);
-        expect(shown.map(ids)).toEqual([archive.slice(0, 2)]);
-        expect(shown[0]?.older).toEqual(cursor(1));
-        expect(ids(result)).toEqual(archive);
-        expect(result.projects).toEqual([v2Project]);
-        // Its absence tells readers that nothing is missing.
-        expect(result).not.toHaveProperty("older");
+  it.effect("shows the newest threads while it reads the rest, and answers with all of them", () =>
+    Effect.gen(function* () {
+      const { shown, starts, load } = makeLoad({ splits: true });
+      const result = yield* load(Option.none());
+      expect(starts).toEqual([0, 1, 3]);
+      expect(shown.map(ids)).toEqual([archive.slice(0, 1)]);
+      expect(shown[0]?.older).toEqual(older);
+      expect(ids(result)).toEqual(archive);
+      expect(result.projects).toEqual([v2Project]);
+      // Its absence tells readers that nothing is missing.
+      expect(result).not.toHaveProperty("older");
 
-        // A refresh must not shrink the list on screen to its first page.
-        yield* load(Option.some(result));
-        expect(shown).toHaveLength(1);
-      }),
+      // A refresh must not shrink the list on screen to its newest threads.
+      yield* load(Option.some(result));
+      expect(shown).toHaveLength(1);
+    }),
   );
 
-  it.effect("takes the whole archive in one read from a server without paging", () =>
+  it.effect("takes the whole archive in one read from a server that cannot split it", () =>
     Effect.gen(function* () {
-      const { shown, starts, load } = makeLoad({ pages: false });
+      const { shown, starts, load } = makeLoad({ splits: false });
       expect(ids(yield* load(Option.none()))).toEqual(archive);
       expect(starts).toEqual([0]);
       expect(shown).toEqual([]);
@@ -184,9 +187,9 @@ describe("loadArchivedThreads", () => {
 
   it.effect("fails instead of passing off part of the archive as all of it", () =>
     Effect.gen(function* () {
-      const { shown, load } = makeLoad({ pages: true, failsAt: 4 });
+      const { shown, load } = makeLoad({ splits: true, failsAt: 3 });
       expect(yield* Effect.flip(load(Option.none()))).toBe("lost");
-      expect(shown.map(ids)).toEqual([archive.slice(0, 2)]);
+      expect(shown.map(ids)).toEqual([archive.slice(0, 1)]);
     }),
   );
 });

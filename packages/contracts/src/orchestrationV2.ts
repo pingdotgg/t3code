@@ -2810,6 +2810,9 @@ export const OrchestrationV2LatestVisibleMessageSummary = Schema.Struct({
 export type OrchestrationV2LatestVisibleMessageSummary =
   typeof OrchestrationV2LatestVisibleMessageSummary.Type;
 
+/** Null first: a shell has many empty dates, and encoding one otherwise tries and fails a date. */
+const ShellDate = Schema.Union([Schema.Null, Schema.DateTimeUtc]);
+
 export const OrchestrationV2ThreadShell = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -2835,16 +2838,16 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
   handoff: Schema.optional(OrchestrationV2ThreadHandoff),
   latestRunId: Schema.NullOr(RunId),
-  latestRunRequestedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
-  latestRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
-  latestRunCompletedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  latestRunRequestedAt: Schema.optional(ShellDate),
+  latestRunStartedAt: Schema.optional(ShellDate),
+  latestRunCompletedAt: Schema.optional(ShellDate),
   latestRunStopRequested: Schema.optional(Schema.Boolean),
   /** The latest run answers a background-work progress wake, like a Monitor line, not a terminal one. Absent from older servers. */
   latestRunBackgroundWake: Schema.optional(Schema.Boolean),
   /** The latest run is a completed scheduled task run with no reply. Absent from older servers. */
   latestRunQuiet: Schema.optional(Schema.Boolean),
   activeRunId: Schema.NullOr(RunId),
-  activityRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  activityRunStartedAt: Schema.optional(ShellDate),
   activityRunStatus: Schema.optional(
     Schema.NullOr(Schema.Literals(["preparing", "starting", "running", "waiting"])),
   ),
@@ -2860,9 +2863,9 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   /** Guest messages waiting for the owner to send or dismiss. Absent from older servers. */
   pendingGuestMessageCount: Schema.optional(NonNegativeInt),
   latestVisibleMessage: Schema.NullOr(OrchestrationV2LatestVisibleMessageSummary),
-  latestUserMessageAt: Schema.NullOr(Schema.DateTimeUtc),
+  latestUserMessageAt: ShellDate,
   /** Excludes wakes and agent messages that advance latestUserMessageAt through the user role. */
-  latestUserAuthoredMessageAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  latestUserAuthoredMessageAt: Schema.optional(ShellDate),
   hasActionableProposedPlan: Schema.Boolean,
   pendingBackgroundTasks: Schema.optional(Schema.Array(OrchestrationV2PendingBackgroundTask)).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
@@ -2877,24 +2880,24 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   visibleItemCount: NonNegativeInt,
   createdAt: Schema.DateTimeUtc,
   updatedAt: Schema.DateTimeUtc,
-  archivedAt: Schema.NullOr(Schema.DateTimeUtc),
+  archivedAt: ShellDate,
   settledOverride: Schema.NullOr(Schema.Literals(["settled", "active"])),
-  settledAt: Schema.NullOr(Schema.DateTimeUtc),
-  unsettledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
-  snoozedUntil: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
-  snoozedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  settledAt: ShellDate,
+  unsettledAt: Schema.optional(ShellDate),
+  snoozedUntil: Schema.optional(ShellDate),
+  snoozedAt: Schema.optional(ShellDate),
   limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecovery)),
-  pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
-  autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  pinnedAt: Schema.optional(ShellDate),
+  autoSettleDisabledAt: Schema.optional(ShellDate),
   pinOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   activeOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
-  activeOrderAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  activeOrderAt: Schema.optional(ShellDate),
   /** Absent on threads written before tags existed; read as empty. */
   tags: Schema.optional(StoredThreadTags),
   group: Schema.optional(Schema.NullOr(ThreadGroup)),
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
-  lastVisitedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  lastVisitedAt: Schema.optional(ShellDate),
   opens: Schema.optional(LenientThreadOpens),
   titleRegeneration: Schema.optional(
     Schema.NullOr(
@@ -2905,7 +2908,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
     ),
   ),
   lastTitleRegeneration: Schema.optional(Schema.NullOr(OrchestrationV2LastTitleRegeneration)),
-  deletedAt: Schema.NullOr(Schema.DateTimeUtc),
+  deletedAt: ShellDate,
 });
 export type OrchestrationV2ThreadShell = typeof OrchestrationV2ThreadShell.Type;
 
@@ -4608,18 +4611,20 @@ export const OrchestrationV2PromptSuggestion = Schema.NullOr(
 );
 export type OrchestrationV2PromptSuggestion = typeof OrchestrationV2PromptSuggestion.Type;
 
-/** Where a page of archived threads starts: below this archive time, then below this id. */
-export const OrchestrationV2ArchivedThreadsCursor = Schema.Struct({
-  archivedAt: IsoDateTime,
-  threadId: ThreadId,
+const ArchivedThreadPlace = Schema.Struct({ archivedAt: IsoDateTime, threadId: ThreadId });
+/** Archived threads after `before`, or from the newest, up to and including `through`. */
+export const OrchestrationV2ArchivedThreadRange = Schema.Struct({
+  before: Schema.optionalKey(ArchivedThreadPlace),
+  through: ArchivedThreadPlace,
 });
-export type OrchestrationV2ArchivedThreadsCursor = typeof OrchestrationV2ArchivedThreadsCursor.Type;
+export type OrchestrationV2ArchivedThreadRange = typeof OrchestrationV2ArchivedThreadRange.Type;
 
+/** Answers with the whole archive unless `newest` or `range` is set. */
 export const OrchestrationV2GetArchivedShellSnapshotInput = Schema.Struct({
-  /** Reads only this many threads, newest archive first. The whole archive when absent. */
-  limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 }))),
-  /** Continues a paged read. Needs `limit`, and the page leaves `projects` empty. */
-  before: Schema.optionalKey(OrchestrationV2ArchivedThreadsCursor),
+  /** Answers with this many of the latest archived threads and lists the rest in `older`. */
+  newest: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 }))),
+  /** One range from `older`. The answer leaves `projects` empty. */
+  range: Schema.optionalKey(OrchestrationV2ArchivedThreadRange),
   compactShell: Schema.optionalKey(Schema.Boolean),
   compactIds: Schema.optionalKey(Schema.Boolean),
 });
@@ -4632,8 +4637,8 @@ export const OrchestrationV2ArchivedShellSnapshot = withCompactShellWire(
     snapshotSequence: NonNegativeInt,
     projects: Schema.Array(OrchestrationProjectShell),
     threads: Schema.Array(OrchestrationV2ThreadShell),
-    /** Set while older archived threads are missing from `threads`. */
-    older: Schema.optionalKey(OrchestrationV2ArchivedThreadsCursor),
+    /** The archived threads missing from `threads`, newest range first. Absent when none are. */
+    older: Schema.optionalKey(Schema.Array(OrchestrationV2ArchivedThreadRange)),
     compactShell: CompactShellMarker,
     idTable: IdTableMarker,
   }),
