@@ -609,6 +609,8 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                         { other: part`${{ count: folderCount }} workspaces` },
                       )}`
                     : selectionTarget.workspaceRoot;
+                // On Android the menu takes its spoken name from the row's prop.
+                const accessibilityLabel = `${scope.title}, ${subtitle}`;
                 // A press of its own would let a screen reader pass the menu by.
                 const onPress =
                   checkouts.length > 0
@@ -629,6 +631,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                   return withCheckouts(
                     <NavigationRow
                       className="bg-grouped-card"
+                      accessibilityLabel={accessibilityLabel}
                       title={scope.title}
                       subtitle={subtitle}
                       subtitleNumberOfLines={1}
@@ -665,7 +668,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                   <View className={cn(scopeIndex > 0 && "border-t border-border-subtle")}>
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel={`${scope.title}, ${subtitle}`}
+                      accessibilityLabel={accessibilityLabel}
                       disabled={reservedDestinationProject !== null}
                       onPress={onPress}
                       className="flex-row items-center gap-3 bg-grouped-card px-4 py-3.5"
