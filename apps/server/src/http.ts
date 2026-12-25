@@ -28,8 +28,10 @@ import {
   desktopReadinessProof,
 } from "@t3tools/shared/desktopReadinessProof";
 import { decodeOtlpTraceRecords } from "@t3tools/shared/observability";
+import { VIDEO_SAVE_ORIGINAL_PARAM } from "@t3tools/shared/video";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
 import * as ByteSize from "effect/ByteSize";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -60,9 +62,20 @@ import * as OtlpTracer from "effect/observability/OtlpTracer";
 import * as OtlpSerialization from "effect/observability/OtlpSerialization";
 
 import * as ServerConfig from "./config.ts";
-import { ASSET_ROUTE_PREFIX, readMcpAppHtml, resolveAsset } from "./assets/AssetAccess.ts";
+import {
+  ASSET_ROUTE_PREFIX,
+  readMcpAppHtml,
+  resolveAsset,
+  type ResolvedAsset,
+} from "./assets/AssetAccess.ts";
 import { sourceControlMediaResponse } from "./assets/sourceControlMediaResponse.ts";
-import { statMediaFile, streamMediaFile, type OpenMediaFile } from "./assets/MediaFile.ts";
+import {
+  openMediaFile,
+  statMediaFile,
+  streamMediaFile,
+  type OpenMediaFile,
+} from "./assets/MediaFile.ts";
+import * as VideoRenditions from "./assets/VideoRenditions.ts";
 import {
   ATTACHMENT_UPLOAD_ROUTE_PREFIX,
   storeAttachmentUpload,
@@ -282,6 +295,8 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     readonly renderIntent?: "mcp-app" | "file-preview";
     readonly mcpAppDocumentProof?: string;
     readonly htmlRenderScript?: string;
+    /** The bytes behind this URL never change, so a player may keep them until it expires. */
+    readonly immutable?: { readonly etag: string; readonly maxAgeSeconds: number };
   },
   rangeHeader?: string,
   ifRangeHeader?: string,
@@ -375,7 +390,20 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     // Without file identity, validators cannot guarantee byte equality; attachments must also expire with their URL.
     headers["Cache-Control"] = "private, no-store";
   }
-  const hasRangeRequest = method === "GET" && Boolean(rangeHeader) && ifRangeHeader === undefined;
+  if (asset.immutable) {
+    headers["Cache-Control"] = `private, max-age=${asset.immutable.maxAgeSeconds}, immutable`;
+    headers.ETag = asset.immutable.etag;
+    // Firefox would otherwise save the copy its player cached, not ask for the original.
+    headers.Vary = "Accept";
+    if (matchesIfNoneMatch(conditionalHeaders?.ifNoneMatch, headers.ETag)) {
+      return HttpServerResponse.empty({ status: 304, headers });
+    }
+  }
+  // If-Range requires a matching validator. A full response is safe when we cannot validate it.
+  const hasRangeRequest =
+    method === "GET" &&
+    Boolean(rangeHeader) &&
+    (ifRangeHeader === undefined || ifRangeHeader === asset.immutable?.etag);
   const isAudioOrVideo = isMedia || /^(?:audio|video)\//i.test(headers["Content-Type"] ?? "");
   if (
     isFilePreview &&
@@ -426,8 +454,7 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
   let bytesToRead: bigint | undefined;
   {
     headers["Accept-Ranges"] = "bytes";
-    // If-Range requires a matching validator. A full response is safe when we cannot validate it.
-    if (method === "GET" && rangeHeader && ifRangeHeader === undefined) {
+    if (hasRangeRequest && rangeHeader) {
       const fs = yield* FileSystem.FileSystem;
       const info = mediaInfo ?? fileInfo ?? (yield* fs.stat(asset.path));
       const range = assetByteRange(rangeHeader, info.size);
@@ -851,6 +878,58 @@ export const withRootRequestSpans = <A, E, R>(layer: Layer.Layer<A, E, R>) =>
     ),
   );
 
+/**
+ * HEAD reports whether the smaller copy can be played yet, and starts making it. GET streams it.
+ */
+const videoPlaybackResponse = Effect.fn("videoPlaybackResponse")(function* (
+  asset: Extract<ResolvedAsset, { readonly kind: "video-playback" }>,
+  request: HttpServerRequest.HttpServerRequest,
+  saveOriginal: boolean,
+) {
+  const renditions = yield* VideoRenditions.VideoRenditions;
+  if (request.method === "HEAD") {
+    const state = yield* renditions.prepare(asset.source);
+    return HttpServerResponse.empty({
+      status: state === "ready" ? 200 : state === "preparing" ? 202 : 404,
+      headers: { "Cache-Control": "no-store" },
+    });
+  }
+  // Browsers play with a Range header; the Download item in their video controls sends none.
+  if (saveOriginal && request.headers.range === undefined) {
+    const original = yield* assetFileResponse({
+      path: asset.source.path,
+      file: asset.file,
+      fileName: asset.fileName,
+      mimeType: inlineAssetMimeType(asset.source.path, undefined),
+      download: true,
+    });
+    // A resumed download sends a range, which would get bytes of the copy.
+    return HttpServerResponse.setHeader(original, "accept-ranges", "none");
+  }
+  const rendition = yield* renditions.open(asset.source);
+  const file = rendition === null ? null : yield* openMediaFile(rendition.path);
+  if (rendition === null || file === null) {
+    return HttpServerResponse.text("Not Found", { status: 404 });
+  }
+  const now = yield* Clock.currentTimeMillis;
+  return yield* assetFileResponse(
+    {
+      path: rendition.path,
+      file,
+      mimeType: "video/mp4",
+      immutable: {
+        etag: rendition.etag,
+        maxAgeSeconds: Math.max(0, Math.floor((asset.expiresAt - now) / 1000)),
+      },
+    },
+    request.headers.range,
+    request.headers["if-range"],
+    "GET",
+    false,
+    { ifNoneMatch: request.headers["if-none-match"] },
+  );
+});
+
 export const layerAssetRoute = HttpRouter.add(
   "GET",
   `${ASSET_ROUTE_PREFIX}/*`,
@@ -911,6 +990,17 @@ export const layerAssetRoute = HttpRouter.add(
             status: 502,
             headers: { "cache-control": "private, no-store", "x-content-type-options": "nosniff" },
           }),
+        ),
+      );
+    }
+    if (asset.kind === "video-playback") {
+      return yield* videoPlaybackResponse(
+        asset,
+        request,
+        url.value.searchParams.has(VIDEO_SAVE_ORIGINAL_PARAM),
+      ).pipe(
+        Effect.orElseSucceed(() =>
+          HttpServerResponse.text("Internal Server Error", { status: 500 }),
         ),
       );
     }

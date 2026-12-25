@@ -355,6 +355,8 @@ function UserVideoAttachment({
   const player = (
     <MediaVideoPlayer
       src={src}
+      playback={assetUrl._tag === "Success" ? assetUrl.playback : undefined}
+      revision={assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined}
       sourceFailed={
         file.previewUrl === undefined && resource !== null && assetUrl._tag === "Failure"
       }

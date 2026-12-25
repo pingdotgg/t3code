@@ -20,6 +20,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { useState } from "react";
 
 import { assetEnvironment } from "~/state/assets";
+import { useIsClientHostEnvironment } from "~/state/clientHostEnvironment";
 import { useFilesystemReadAccess } from "~/state/filesystem";
 import { environmentPresentations } from "~/state/presentation";
 import { usePreparedConnection } from "~/state/session";
@@ -52,12 +53,16 @@ export function useAssetUrlState(
         ? assetEnvironment.createUrl({ environmentId, input: { resource } })
         : revisionedAssetUrl({ environmentId, input: { resource }, revision }),
   );
+  // A video read from this machine's own disk gains nothing from a smaller copy.
+  const isClientHost = useIsClientHostEnvironment(environmentId);
   if (blocked !== null) return blocked;
+  const state = assetUrlStateFromResult(
+    result,
+    preparedConnection._tag === "Some" ? preparedConnection.value.httpBaseUrl : null,
+  );
   return {
-    ...assetUrlStateFromResult(
-      result,
-      preparedConnection._tag === "Some" ? preparedConnection.value.httpBaseUrl : null,
-    ),
+    ...state,
+    ...(state._tag === "Success" && isClientHost ? { playback: undefined } : {}),
     ...(result.waiting ? { waiting: true } : {}),
   };
 }

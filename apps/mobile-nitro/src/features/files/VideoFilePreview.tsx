@@ -1,11 +1,13 @@
+import { useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-i18n";
+import type { VideoPlayback } from "@t3tools/client-runtime/state/video-playback";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
 import { Image, Text, View } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { useMessages } from "../../i18n/messages.ts";
-import { useUnloadedAssetUrl } from "../../state/assets.ts";
+import { useUnloadedAssetUrl, videoPlaybackStatusAtom } from "../../state/assets.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
@@ -295,6 +297,8 @@ export function VideoPreviewScreen() {
 
 interface VideoFilePreviewProps {
   readonly url: string | null;
+  /** The asset's `playback`: a smaller copy to play when it is ready. Saving uses `url`. */
+  readonly playback?: VideoPlayback | undefined;
   readonly inline?: boolean;
   readonly autoplay?: boolean;
   readonly media?: UrlMediaInfo;
@@ -323,6 +327,15 @@ function VideoFile(
   const [error, setError] = useState<string | null>(null);
   const [aspect, setAspect] = useState<number>(16 / 9);
   const [playing, setPlaying] = useState(props.autoplay ?? false);
+  const copyStatus = useAtomValue(videoPlaybackStatusAtom(props.playback));
+  // Fixed once the player opens: a copy that is ready later must not restart it.
+  const [playerUrl, setPlayerUrl] = useState<string | null>(null);
+  if (props.url === null) {
+    // The player is gone while the host is unreachable, and the old URL may expire by then.
+    if (playerUrl !== null) setPlayerUrl(null);
+  } else if (playerUrl === null && (playing || !props.inline) && copyStatus !== "checking") {
+    setPlayerUrl((copyStatus === "ready" ? props.playback?.url : undefined) ?? props.url);
+  }
   const radius = props.cornerRadius ?? 12;
 
   if (props.url === null) {
@@ -366,6 +379,7 @@ function VideoFile(
                 compact
                 onPress={() => {
                   setError(null);
+                  setPlayerUrl(props.url);
                   setAttempt((value) => value + 1);
                 }}
               />
@@ -375,10 +389,10 @@ function VideoFile(
               layout={{ width: "100%", height, overflow: "hidden" }}
               style={{ background: "#000000", cornerRadius: radius }}
             >
-              {playing ? (
+              {playing && playerUrl !== null ? (
                 <VideoPlayerView
-                  key={`${props.url}:${attempt}`}
-                  url={props.url}
+                  key={attempt}
+                  url={playerUrl}
                   autoplay
                   showsControls
                   layout={{ flex: 1 }}
@@ -389,7 +403,7 @@ function VideoFile(
                 />
               ) : (
                 <VideoPoster
-                  url={props.url}
+                  url={props.playback?.ready ? props.playback.url : props.url}
                   name={props.media?.name}
                   onAspect={setAspect}
                   onPlay={() => setPlaying(true)}
@@ -423,14 +437,17 @@ function VideoFile(
             tone="secondary"
             onPress={() => {
               setError(null);
+              setPlayerUrl(props.url);
               setAttempt((value) => value + 1);
             }}
           />
         </View>
+      ) : playerUrl === null ? (
+        <View layout={{ flex: 1 }} />
       ) : (
         <VideoPlayerView
-          key={`${props.url}:${attempt}`}
-          url={props.url}
+          key={attempt}
+          url={playerUrl}
           autoplay={props.autoplay ?? false}
           showsControls
           layout={{ flex: 1 }}

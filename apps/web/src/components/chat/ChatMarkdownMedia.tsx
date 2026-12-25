@@ -1,5 +1,6 @@
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { mediaFileReference, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
+import type { VideoPlayback } from "@t3tools/client-runtime/state/video-playback";
 import type {
   AssetImageDimensions,
   AssetResource,
@@ -362,6 +363,8 @@ export function ChatMarkdownImage(props: {
 
 export function ChatMarkdownVideo(props: {
   readonly src: string | null;
+  readonly playback?: VideoPlayback | undefined;
+  readonly revision?: string | undefined;
   readonly alt: string;
   readonly copyMarkdown: string | undefined;
   readonly originalUrl?: string | undefined;
@@ -376,6 +379,8 @@ export function ChatMarkdownVideo(props: {
     <MediaVideoPlayer
       key={props.mediaIdentity ?? props.copyMarkdown ?? props.src}
       src={props.src}
+      playback={props.playback}
+      revision={props.revision}
       sourceFailed={props.sourceFailed}
       unavailableDetail={props.unavailableDetail}
       label={props.alt}
@@ -575,6 +580,8 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
     return (
       <ChatMarkdownVideo
         src={src}
+        playback={assetUrl._tag === "Success" ? assetUrl.playback : undefined}
+        revision={assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined}
         sourceFailed={unavailable}
         unavailableDetail={unavailableDetail}
         alt={props.alt}

@@ -268,6 +268,7 @@ function AttachmentContent(props: {
           ) : viewer === "video" ? (
             <VideoFilePreview
               url={url}
+              playback={asset._tag === "Success" ? asset.playback : undefined}
               media={{ name: attachment.name, mimeType: attachment.mimeType }}
             />
           ) : viewer === "audio" ? (

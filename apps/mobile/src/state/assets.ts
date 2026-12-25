@@ -13,6 +13,10 @@ import {
   retainShownAssetUrl,
   type ShownAssetUrl,
 } from "@t3tools/client-runtime/state/assets";
+import {
+  makeVideoPlaybackStatusAtom,
+  readyVideoUrl,
+} from "@t3tools/client-runtime/state/video-playback";
 import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { msg, useMessages } from "gt-react-native";
 import { useState } from "react";
@@ -162,6 +166,34 @@ export function useRefreshAssetUrlSuccess(
   };
 }
 
+const videoPlaybackStatusAtom = makeVideoPlaybackStatusAtom(fetch);
+
+/**
+ * {@link useRefreshAssetUrl} for playing a video: the host's smaller copy when it is ready. The
+ * host starts making the copy once `shown` is set, so it can be ready by the time of the tap.
+ */
+export function useVideoPlaybackUrl(
+  environmentId: EnvironmentId | null,
+  resource: AssetResource | null,
+  shown: AssetUrlState | null,
+): () => Promise<string | null> {
+  useAtomValue(videoPlaybackStatusAtom(shown?._tag === "Success" ? shown.playback : null));
+  const refresh = useRefreshAssetUrlSuccess(environmentId, resource);
+  return async () => {
+    const asset = await refresh();
+    return asset === null ? null : readyVideoUrl(fetch, asset);
+  };
+}
+
+/** {@link refreshAssetUrl} for playing a video: the host's smaller copy when it is ready. */
+export async function refreshVideoPlaybackUrl(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+): Promise<string | null> {
+  const asset = await refreshAsset(environmentId, resource);
+  return asset === null ? null : readyVideoUrl(fetch, asset);
+}
+
 /**
  * {@link useRefreshAssetUrl} for async tasks that resolve several resources at once. Resolves
  * null without a connection and rejects with the server's error when it refuses the URL.
@@ -171,6 +203,14 @@ export async function refreshAssetUrl(
   resource: AssetResource,
   signal?: AbortSignal,
 ): Promise<string | null> {
+  return (await refreshAsset(environmentId, resource, signal))?.url ?? null;
+}
+
+async function refreshAsset(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+  signal?: AbortSignal,
+) {
   const connectionAtom = environmentSession.preparedConnectionValueAtom(environmentId);
   if (appAtomRegistry.get(connectionAtom)._tag === "None") return null;
   const atom = assetEnvironment.createUrl({ environmentId, input: { resource } });
@@ -185,7 +225,7 @@ export async function refreshAssetUrl(
   const connection = appAtomRegistry.get(connectionAtom);
   if (connection._tag === "None") return null;
   const state = assetUrlStateFromResult(result, connection.value.httpBaseUrl);
-  return state._tag === "Success" ? state.url : null;
+  return state._tag === "Success" ? state : null;
 }
 
 export interface AuthorizedAssetUrl {

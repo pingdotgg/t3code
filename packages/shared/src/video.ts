@@ -12,6 +12,9 @@ const VIDEO_MIME_TYPE_BY_EXTENSION = new Map([
   ["webm", "video/webm"],
 ]);
 
+/** Added to a video's playback URL so the browser's own Download item saves the original file. */
+export const VIDEO_SAVE_ORIGINAL_PARAM = "t3-save-original";
+
 export const VIDEO_FILE_EXTENSIONS = Object.freeze([...VIDEO_MIME_TYPE_BY_EXTENSION.keys()]);
 
 // ASX playlists are XML text; Windows labels them video/x-ms-asf, video/x-ms-wvx, video/x-ms-wmx or audio/x-ms-wax.

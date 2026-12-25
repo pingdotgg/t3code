@@ -10,6 +10,7 @@ import {
   retainShownAssetUrl,
   type ShownAssetUrl,
 } from "@t3tools/client-runtime/state/assets";
+import { makeVideoPlaybackStatusAtom } from "@t3tools/client-runtime/state/video-playback";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import type { AssetResource } from "@t3tools/contracts/assets";
@@ -25,6 +26,8 @@ import { appAtomRegistry } from "./registry.ts";
 import { environmentSession } from "./server.ts";
 
 export type { AssetUrlState };
+
+export const videoPlaybackStatusAtom = makeVideoPlaybackStatusAtom(fetch);
 
 const IDLE_RESULT_ATOM = Atom.make(AsyncResult.initial());
 const NO_CONNECTION_PHASE_ATOM = Atom.make<EnvironmentConnectionPhase | undefined>(undefined);
