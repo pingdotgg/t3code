@@ -2367,6 +2367,7 @@ export const MERGE_REQUEST_WATCH_FINGERPRINT_GRAPHQL_QUERY = `query($fullPath: I
         }
       }
       userNotesCount
+      approvedBy(first: 100) { nodes { username } }
       notes(filter: ONLY_COMMENTS, last: 100) {
         nodes { lastEditedAt lastEditedBy { username } resolved }
       }
@@ -2415,6 +2416,15 @@ const decodeMergeRequestWatchFingerprint = decodeJsonResult(
                 }),
               ),
               userNotesCount: Schema.NullOr(Schema.Int),
+              approvedBy: Schema.optional(
+                Schema.NullOr(
+                  Schema.Struct({
+                    nodes: Schema.NullOr(
+                      Schema.Array(Schema.NullOr(Schema.Struct({ username: Schema.String }))),
+                    ),
+                  }),
+                ),
+              ),
               notes: Schema.Struct({
                 nodes: Schema.Array(
                   Schema.NullOr(
@@ -2450,6 +2460,10 @@ export function decodeMergeRequestWatchFingerprintJson(
     const editedAt = textEditedAt(note);
     return editedAt !== null && editedAt > newest ? editedAt : newest;
   }, "");
+  // GitLab counts approvals and withdrawals as system notes, which the comment fields leave out.
+  const approvers = (mr.approvedBy?.nodes ?? [])
+    .flatMap((user) => (user === null ? [] : [user.username]))
+    .toSorted();
   const pipeline = mr.headPipeline;
   const jobCounts = [pipeline?.succeeded, pipeline?.failed, pipeline?.stopped].map(
     (jobs) => jobs?.count ?? null,
@@ -2482,7 +2496,7 @@ export function decodeMergeRequestWatchFingerprintJson(
       jobCounts.map((count) => count ?? "").join("/"),
       bridges,
     ].join(" "),
-    remarks: [mr.userNotesCount ?? "", newestEdit].join(" "),
+    remarks: [mr.userNotesCount ?? "", newestEdit, ...approvers].join(" "),
     // GraphQL never asks GitLab to recheck mergeability. The REST detail read does, but only for
     // viewers who can update the merge request, so only they keep detail reads going until it settles.
     coversDetail:
