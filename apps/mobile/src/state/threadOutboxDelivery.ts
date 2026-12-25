@@ -14,7 +14,11 @@ import {
   awaitAtomResult,
   reportAtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { threadFamilyRead, type ThreadFamilyRead } from "@t3tools/client-runtime/state/threads";
+import {
+  settleTurnOnRunEnd,
+  threadFamilyRead,
+  type ThreadFamilyRead,
+} from "@t3tools/client-runtime/state/threads";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -82,7 +86,12 @@ import {
   type ThreadOutboxCommandStage,
   type ThreadOutboxFailureAction,
 } from "./thread-outbox-model";
-import { environmentThreadShells, threadEnvironment, threadFamilies } from "./threads";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  threadEnvironment,
+  threadFamilies,
+} from "./threads";
 import {
   appendComposerDraftAttachments,
   clearComposerDraft,
@@ -1020,10 +1029,16 @@ export function createThreadOutboxDelivery(): {
       settings,
       currentConfig.providers,
     );
+    // Recheck after /compact. Its watcher can leave an idle node pending removal.
+    const detail = environmentThreadDetails.stateAtom(queuedMessage);
+    const startTurnCommand = () =>
+      appAtomRegistry.getNodes().get(detail)?.canBeRemoved === false
+        ? settleTurnOnRunEnd(threadEnvironment.startTurn, environmentThreadDetails.stateAtom)
+        : threadEnvironment.startTurn;
     if (queuedMessage.compactBeforeSend === true) {
       if (!hasAccess()) return;
       // Queued, since steering a running turn with a compaction is rejected.
-      const compactionResult = yield* deliveryCommand(threadEnvironment.startTurn, {
+      const compactionResult = yield* deliveryCommand(startTurnCommand(), {
         environmentId: queuedMessage.environmentId,
         input: {
           commandId: settingsCommandId(queuedMessage, "compact"),
@@ -1062,7 +1077,7 @@ export function createThreadOutboxDelivery(): {
       if (!isQueuedMessagePayloadCurrent(persistedMessage, deliveryRevision)) return;
     }
     if (!hasAccess()) return;
-    const deliveryResult = yield* deliveryCommand(threadEnvironment.startTurn, {
+    const deliveryResult = yield* deliveryCommand(startTurnCommand(), {
       environmentId: queuedMessage.environmentId,
       input: {
         commandId: queuedMessage.commandId,

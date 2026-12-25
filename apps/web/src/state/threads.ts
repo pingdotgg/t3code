@@ -15,18 +15,16 @@ import {
   createOlderSettledThreadAtoms,
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
+  settleTurnOnRunEnd,
 } from "@t3tools/client-runtime/state/threads";
 import { isBranchPullRequestLinkedElsewhere } from "@t3tools/client-runtime/thread-pull-requests";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
-import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import * as Stream from "effect/Stream";
 
 import { environmentCatalog } from "../connection/catalog";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -55,36 +53,10 @@ export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,
 );
 
-// The host can finish a message's run before its dispatch reply arrives. An ended run proves the
-// host took the message, so the send settles instead of holding the composer and the thread's queue.
-export const startComposerTurn: typeof threadEnvironment.startTurn = {
-  label: threadEnvironment.startTurn.label,
-  run: (registry, target) => {
-    const dispatch = threadEnvironment.startTurn.run(registry, target);
-    const { environmentId, input } = target;
-    if (input.bootstrap) return dispatch;
-    const runEnded = AtomRegistry.toStream(
-      registry,
-      environmentThreadDetails.stateAtom({ environmentId, threadId: input.threadId }),
-    ).pipe(
-      Stream.filter((state) =>
-        Option.exists(state.data, (thread) =>
-          thread.runs.some(
-            (run) => run.userMessageId === input.message.messageId && run.completedAt !== null,
-          ),
-        ),
-      ),
-      Stream.runHead,
-      Effect.flatMap(
-        Option.match({
-          onNone: () => Effect.never,
-          onSome: ({ sequence }) => Effect.succeed({ sequence }),
-        }),
-      ),
-    );
-    return Effect.raceFirst(dispatch, runEnded);
-  },
-};
+export const startComposerTurn = settleTurnOnRunEnd(
+  threadEnvironment.startTurn,
+  environmentThreadDetails.stateAtom,
+);
 
 export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
