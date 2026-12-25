@@ -211,7 +211,22 @@ it.effect("a provider thread with background tasks still running keeps the machi
     ]);
     expect(yield* KeepAwake.hasActiveWork).toBe(false);
 
-    // The turn has ended (no run), but a Claude background subagent is still running.
+    // Claude publishes a running Agent as a native subagent, with an empty task roster.
+    yield* insertProviderThread("native", []);
+    yield* sql`INSERT INTO orchestration_v2_projection_threads (
+      thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+      created_at, updated_at, payload_json
+    ) VALUES ('thread-native', 'project-1', 'native', 'claudeAgent', 'full-access',
+      'default', ${at}, ${at}, '{}')`;
+    yield* sql`INSERT INTO orchestration_v2_projection_subagents (
+      subagent_id, thread_id, parent_node_id, provider, origin, status, updated_at, payload_json
+    ) VALUES ('agent', 'thread-native', 'parent', 'claudeAgent', 'provider_native', 'running', ${at}, '{}')`;
+    expect(yield* KeepAwake.hasActiveWork).toBe(true);
+    yield* sql`UPDATE orchestration_v2_projection_subagents SET status = 'waiting' WHERE subagent_id = 'agent'`;
+    expect(yield* KeepAwake.hasActiveWork).toBe(false);
+    yield* sql`UPDATE orchestration_v2_projection_subagents SET status = 'completed' WHERE subagent_id = 'agent'`;
+    expect(yield* KeepAwake.hasActiveWork).toBe(false);
+
     yield* insertProviderThread("background-agent", [
       {
         kind: "subagent",
