@@ -294,7 +294,10 @@ function DialogPanel({
   ...props
 }: React.ComponentProps<"div"> & { scrollFade?: boolean }) {
   return (
-    <ScrollArea scrollFade={scrollFade}>
+    <ScrollArea
+      scrollFade={scrollFade}
+      className="sm:not-has-[~[data-slot=dialog-footer]]:*:data-[slot=scroll-area-scrollbar]:data-[orientation=vertical]:mb-3"
+    >
       <div
         className={cn(
           "space-y-4 p-6 in-[[data-slot=dialog-popup]:has([data-slot=dialog-header])]:pt-1 in-[[data-slot=dialog-popup]:has([data-slot=dialog-footer]:not(.border-t))]:pb-1",
