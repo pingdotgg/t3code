@@ -4333,6 +4333,25 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("[#65266] tells a prompt a restart lost from one OpenCode still has", () =>
+    Effect.gen(function* () {
+      const inbox = (data: ReadonlyArray<unknown>) =>
+        reqData("session.inbox.list", { sessionID: SESSION }, data);
+      const { harness, thread } = yield* openResumed([
+        ...messageGet(turnNativeId(1), "missing"),
+        ...inbox([]),
+        ...messageGet(turnNativeId(2)),
+      ]);
+      const kept = (nativeTurnId: string) =>
+        harness.session.nativeTurnKept!({
+          providerThread: thread.currentProviderThread(),
+          nativeTurnId,
+        });
+      assert.isFalse(yield* kept(turnNativeId(1)));
+      assert.isTrue(yield* kept(turnNativeId(2)));
+    }),
+  );
+
   it.effect("reverts an unloaded session without ensuring the thread first", () =>
     Effect.gen(function* () {
       const now = yield* DateTime.now;
