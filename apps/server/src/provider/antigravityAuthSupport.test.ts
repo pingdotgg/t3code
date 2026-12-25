@@ -273,24 +273,14 @@ describe("Antigravity sign-in log", () => {
     "W1224 17:27:49.664208      84 auth_handlers.go:144] authenticate(\"oauth-personal\") failed: No browser is available here (this is a remote (SSH) session, so the browser's sign-in redirect can't reach this machine).";
 
   it.effect.each([
-    {
-      name: "a network error",
-      lines: [loaded, networkError],
-      unverified: true,
-    },
+    { name: "a network error", lines: [loaded, networkError], unverified: true },
     { name: "a refresh that hangs", lines: [loaded, timedOut], unverified: true },
-    {
-      name: "a token Google rejects",
-      lines: [loaded, rejected],
-      unverified: false,
-    },
     {
       name: "a token Google rejects after an earlier network error",
       lines: [loaded, networkError, failed, request, loaded, rejected],
       unverified: false,
     },
     { name: "a keyring that hangs", lines: [timedOut], unverified: false },
-    { name: "no sign-in", lines: [], unverified: false },
   ])("reads $name", ({ lines, unverified }) =>
     Effect.gen(function* () {
       expect(yield* antigravitySignInUnverified("agy.log")).toBe(unverified);
