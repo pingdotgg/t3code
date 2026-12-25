@@ -961,7 +961,9 @@ class TakeBackQuestionUploads extends Command.Service<TakeBackQuestionUploads>()
             }),
           ),
         ).pipe(
-          Effect.map((lists) => ComposerMessage.TookBackQuestionUploads({ files: lists.flat() })),
+          Effect.map((lists) =>
+            ComposerMessage.TookBackQuestionUploads({ ids, files: lists.flat() }),
+          ),
         );
     }),
   );
@@ -6299,6 +6301,10 @@ const attachToQuestion = (
     dragActive: false,
   }).run(
     ...accepted.map((entry) => uploadFile($, entry.file, { pendingId: entry.id })),
+    // apps/web keeps an answer's image bytes from the start, so a reload uploads it again.
+    ...accepted.flatMap((entry) =>
+      entry.type === "image" ? [ReadDraftImage.make({ id: entry.id, file: entry.file })] : [],
+    ),
     ...(byPath.length === 0
       ? []
       : [
@@ -10188,7 +10194,16 @@ export const ComposerNoDeps = ComposerDef.make({
                 ($) => (sendArmed($) ? $.evolve({ sendAfterUpload: false }) : $.model),
               ),
     ReadDraftImage: ($, { id, dataUrl }) => {
-      if (!$.model.pending.some((entry) => entry.id === id)) return $.model;
+      if (!$.model.pending.some((entry) => entry.id === id)) {
+        return $.model.questionAttachments.some(
+          (entry) => entry.id === id && entry.dataUrl === undefined,
+        )
+          ? $.evolve({
+              questionAttachments: (list) =>
+                list.map((entry) => (entry.id === id ? { ...entry, dataUrl } : entry)),
+            })
+          : $.model;
+      }
       const pending = $.model.pending.map((entry) =>
         entry.id === id ? { ...entry, dataUrl } : entry,
       );
@@ -10257,19 +10272,30 @@ export const ComposerNoDeps = ComposerDef.make({
       );
     },
     ChangedUploadLimit: ($, { oversized }) => changeUploadLimit($, oversized),
-    // A file still uploading when the composer left uploads on, and its tile waits for it again.
-    TookBackQuestionUploads: ($, { files }) => {
-      const live = files.filter(({ id }) =>
-        $.model.questionAttachments.some((entry) => entry.id === id && entry.reattach),
-      );
+    // A file still uploading when the composer left uploads on, and its tile waits for it again;
+    // an image the page no longer holds uploads again from its saved bytes, as apps/web's.
+    TookBackQuestionUploads: ($, { ids, files }) => {
+      const held = new Map(files.map((entry) => [entry.id, entry.file]));
+      const live = $.model.questionAttachments.flatMap((entry) => {
+        if (entry.reattach === undefined || !ids.includes(entry.id)) return [];
+        const file =
+          held.get(entry.id) ?? (entry.type === "image" ? fileFromDataUrl(entry.reattach) : null);
+        return file === null || file === undefined ? [] : [{ id: entry.id, file }];
+      });
       if (live.length === 0) return $.model;
       return $.evolve({
         questionAttachments: (list) =>
           list.map((entry) => {
             const taken = live.find(({ id }) => id === entry.id);
             if (taken === undefined) return entry;
-            const { reattach: _marker, ...rest } = entry;
-            return { ...rest, file: taken.file, status: "uploading" as const, error: null };
+            const { reattach: marker, ...rest } = entry;
+            return {
+              ...rest,
+              ...(marker?.dataUrl === undefined ? {} : { dataUrl: marker.dataUrl }),
+              file: taken.file,
+              status: "uploading" as const,
+              error: null,
+            };
           }),
       }).run(...live.map(({ id, file }) => uploadFile($, file, { pendingId: id })));
     },

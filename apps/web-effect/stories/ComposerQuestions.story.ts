@@ -49,6 +49,7 @@ import { I18n } from "../src/i18n/I18n.ts";
 import { PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
 import { thread } from "../testkit/FakeServer.ts";
 import { storedLocally } from "../testkit/FakeBrowser.ts";
+import { COMPOSER_DRAFTS_KEY } from "../src/components/composer/composerDraftFile.ts";
 import * as Timeline from "../testkit/fixtures/Timeline.ts";
 import { threadApp } from "../testkit/ThreadHost.ts";
 
@@ -1201,6 +1202,77 @@ it.effect(
         // Picked again, the file takes its marker's row and uploads.
         yield* play.drop(surface, { files: [new File(["hi"], "notes.txt")] });
         yield* play.expect(HtmlLocator.role("button", { name: "Remove notes.txt" })).toHaveCount(1);
+        assert.lengthOf((yield* PlayServers).primary.attachments.uploads, 1);
+      }).pipe(
+        Effect.provide(
+          threadApp({
+            url: "/local/thread-1",
+            storage: { local: saved.local ?? {} },
+            primary: {
+              shell: {
+                threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Asking thread" })],
+              },
+              threads: { timelines: { "thread-1": appAskingTimeline } },
+              attachments: { upload: () => Effect.never },
+            },
+          }),
+        ),
+      );
+    }),
+);
+
+/** The images apps/web's composer drafts file holds, by draft. */
+const decodeSavedImageDrafts = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      state: Schema.Struct({
+        draftsByThreadKey: Schema.Record(
+          Schema.String,
+          Schema.Struct({
+            attachments: Schema.optional(
+              Schema.Array(
+                Schema.Struct({ name: Schema.String, dataUrl: Schema.optional(Schema.String) }),
+              ),
+            ),
+          }),
+        ),
+      }),
+    }),
+  ),
+);
+
+it.effect(
+  "a question's image still uploading at a reload keeps its bytes and uploads again, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const saved = yield* Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+        yield* play.expect(Locator.text("Which database?")).toExist();
+        yield* play.drop(surface, { files: [pngFile("shot.png")] });
+        yield* play.expect(HtmlLocator.role("button", { name: "Remove shot.png" })).toExist();
+        yield* TestClock.adjust("1 second");
+        return yield* storedLocally;
+      }).pipe(Effect.provide(appAskingUploadsHang));
+      // apps/web's draft of the question's answer holds the image as bytes, not yet uploaded.
+      const drafts = decodeSavedImageDrafts(saved.local?.[COMPOSER_DRAFTS_KEY] ?? "");
+      const images = Object.values(drafts.state.draftsByThreadKey).flatMap(
+        (entry) => entry.attachments ?? [],
+      );
+      assert.match(images.find((image) => image.name === "shot.png")?.dataUrl ?? "", /^data:image/);
+
+      yield* Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+        yield* play.expect(Locator.text("Which database?")).toExist();
+        yield* play.expect(HtmlLocator.role("button", { name: "Remove shot.png" })).toExist();
+        yield* submitAnswer(play);
+        yield* play
+          .expect(
+            Locator.text("Wait for attachments to finish uploading, or remove failed uploads."),
+          )
+          .toExist();
+        yield* play
+          .expect(Locator.text("Attach the interrupted file again or remove it"))
+          .toBeAbsent();
         assert.lengthOf((yield* PlayServers).primary.attachments.uploads, 1);
       }).pipe(
         Effect.provide(

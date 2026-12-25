@@ -1197,8 +1197,9 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   SavedDraft: { unsaved: Schema.Array(Schema.String) },
   RemovedPendingAttachment: { id: Schema.String },
   RemovedQuestionAttachment: { id: Schema.String },
-  /** Question files saved unfinished whose uploads the page's queue still holds. */
+  /** Question files saved unfinished, asked back by id: those the page's queue still holds. */
   TookBackQuestionUploads: {
+    ids: Schema.Array(Schema.String),
     files: Schema.Array(Schema.Struct({ id: Schema.String, file: Schema.instanceOf(File) })),
   },
   /** The files not uploaded yet that the server's known file limit doesn't take. */
