@@ -30,6 +30,7 @@ const workEvents: ReadonlySet<OrchestrationV2DomainEvent["type"]> = new Set([
   "run.created",
   "run.updated",
   "provider-thread.updated",
+  "subagent.updated",
   "thread.pull-request-synced",
   "thread.pull-request-link-updated",
   // Carries a pull request unlink made through `thread.metadata.update`.
@@ -158,7 +159,8 @@ class KeepAwakeInhibitorExited extends Schema.TaggedError<KeepAwakeInhibitorExit
   }
 }
 
-// Background work `backgroundWorkHoldsCompletion` holds a thread for.
+// Background work `backgroundWorkHoldsCompletion` holds a thread for. Claude's subagents are only in
+// the subagents projection, never in `pendingBackgroundTasks`.
 const pendingBackgroundWork = (sql: SqlClient.SqlClient) => sql`
       EXISTS (
         SELECT 1 FROM orchestration_v2_projection_provider_threads AS provider_thread
@@ -179,6 +181,20 @@ const pendingBackgroundWork = (sql: SqlClient.SqlClient) => sql`
             ) AS task
             WHERE json_extract(task.value, '$.awaited') = 1
               OR json_extract(task.value, '$.kind') IN ('subagent', 'background_task')
+          )
+      )
+      OR EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_subagents AS subagent
+          INDEXED BY orchestration_v2_projection_subagents_native_running_idx
+        WHERE subagent.origin = 'provider_native' AND subagent.status IN ('pending', 'running')
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_threads AS owner
+            WHERE owner.thread_id = subagent.thread_id AND owner.deleted_at IS NOT NULL
+          )
+          -- A subagent still reads as running while its run waits on a person.
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_runs AS run
+            WHERE run.run_id = subagent.run_id AND run.status IN ('waiting', 'rolled_back')
           )
       )
 `;

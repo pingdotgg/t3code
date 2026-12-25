@@ -250,6 +250,15 @@ it.effect("a native subagent still running after its turn ended keeps the machin
       )
     `;
     expect(yield* KeepAwake.hasActiveWork).toBe(true);
+    expect(yield* KeepAwake.hasProviderWork).toBe(true);
+
+    // An approval can stay open for days, and the subagent asking for it still reads as running.
+    yield* sql`INSERT INTO orchestration_v2_projection_runs (
+      run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+    ) VALUES ('run-1', 'thread-1', 1, 'claudeAgent', 'waiting', ${at}, '{}')`;
+    expect(yield* KeepAwake.hasActiveWork).toBe(false);
+    yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed'`;
+    expect(yield* KeepAwake.hasActiveWork).toBe(true);
 
     yield* sql`UPDATE orchestration_v2_projection_subagents SET status = 'completed',
       completed_at = ${at}, payload_json = '{"origin":"provider_native","status":"completed"}'`;
