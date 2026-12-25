@@ -642,13 +642,16 @@ const make = Effect.gen(function* () {
     ) {
       const checkout = (project: OrchestrationProjectShell) =>
         PullRequestReviewGuideService.checkoutFor(project, target);
-      // A bare Azure name can match distinct repositories. Reading a stored guide needs only one
-      // repository; writing one also needs one checkout.
-      const settled = (matches: ReadonlyArray<NonNullable<ReturnType<typeof checkout>>>) =>
+      type Matches = ReadonlyArray<NonNullable<ReturnType<typeof checkout>>>;
+      // A bare Azure name can match distinct repositories.
+      const oneRepository = (matches: Matches) =>
         matches.every(
           ({ key }) =>
             key.host === matches[0]?.key.host && key.repository === matches[0].key.repository,
-        ) &&
+        );
+      // Reading a stored guide needs only one repository; writing one also needs one checkout.
+      const settled = (matches: Matches) =>
+        oneRepository(matches) &&
         (operation === "read" ||
           !PullRequestReviewGuideService.hasMultipleCheckouts(
             matches.map(({ project }) => project),
@@ -656,7 +659,7 @@ const make = Effect.gen(function* () {
       if (callerProject && checkout(callerProject)) return callerProject;
       const local = (yield* callerCheckouts).map(checkout).filter((match) => match !== undefined);
       if (local[0] && settled(local)) return local[0].project;
-      const root = known.find(checkout);
+      const root = oneRepository(local) ? known.find(checkout) : undefined;
       if (root) return root;
       const matches = (yield* allCheckouts).map(checkout).filter((match) => match !== undefined);
       if (settled(matches)) return matches[0]?.project;
