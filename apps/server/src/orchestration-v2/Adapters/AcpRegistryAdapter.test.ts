@@ -1,13 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  ProviderInstanceId,
-  ProviderSessionId,
-  ThreadId,
-  type ModelSelection,
-  type ProviderUserInputAnswers,
-  type RuntimeMode,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderUserInputAnswers, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import { AcpRegistryAdapterDriver } from "@t3tools/provider-acp-registry/server";
@@ -1353,6 +1348,49 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("a late Copilot reply cannot replace a newer turn's delivered instructions", () =>
+    Effect.gen(function* () {
+      const replies = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      const prompts: Array<string> = [];
+      const reg = yield* openRegistryHarness({
+        settings: "github-copilot-cli",
+        continuationEnabled: false,
+        runtime: {
+          sessionId: "copilot-session",
+          initializeResult: COPILOT_INIT,
+          onPrompt: Effect.fn("lateReply.onPrompt")(function* (payload, _o, ctrl) {
+            const reply = replies[prompts.length];
+            prompts.push(JSON.stringify(payload.prompt));
+            yield* copilotEvt(ctrl, "assistant.turn_start");
+            yield* emit(ctrl, u.chunk("ok"));
+            yield* copilotEvt(ctrl, "assistant.idle");
+            if (reply !== undefined) yield* Deferred.await(reply);
+            return END_TURN;
+          }),
+        },
+      });
+      const planMode = "T3 Code interaction mode: Plan";
+      const defaultMode = "T3 Code interaction mode: Default";
+      yield* reg.thread.turn("one");
+      yield* reg.thread.turn("two", { runtimePolicy: { interactionMode: "plan" } });
+      assert.include(prompts[0], defaultMode);
+      assert.include(prompts[1], planMode);
+      const settled = reg.thread.currentProviderThread().nativeMetadata?.deliveredInstructions;
+      assert.isDefined(settled?.instructions);
+
+      yield* Deferred.succeed(replies[1]!, undefined);
+      yield* Deferred.succeed(replies[0]!, undefined);
+      yield* reg.awaitMarker("late replies");
+      const stored = reg.thread.currentProviderThread().nativeMetadata?.deliveredInstructions;
+      assert.deepEqual(stored, settled);
+
+      yield* reg.thread.turn("three", { runtimePolicy: { interactionMode: "plan" } });
+      assert.notInclude(prompts[2], planMode);
+      yield* reg.thread.turn("four");
+      assert.include(prompts[3], defaultMode);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("does not drop Copilot's root reply when a finished background agent wakes it", () =>
     Effect.gen(function* () {
       const wakeGate = yield* Deferred.make<void>();
@@ -2281,6 +2319,34 @@ describe("AcpRegistryAdapter", () => {
       assert.equal(qTerminal.status, "interrupted");
       assert.isNull(qTerminal.failure);
       assert.isFalse(yield* queued.harness.session.hasPendingBackgroundWork!);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps the reset time when an ACP agent rejects a prompt for exceeding quota", () =>
+    Effect.gen(function* () {
+      const reg = yield* openRegistryHarness({
+        settings: "test-agent",
+        runtime: {
+          initializeResult: defaultAcpInitializeResult({ protocolVersion: 1 }),
+          onPrompt: () =>
+            Effect.fail(
+              acpRequestError({
+                code: -32003,
+                message: "Weekly limit reached",
+                data: { resetsAt: "2026-10-09T09:00:00Z" },
+              }),
+            ),
+        },
+      });
+      const { terminal } = yield* reg.thread.turn("test prompt");
+      assert.equal(terminal.status, "failed");
+      assert.deepEqual(terminal.failure, {
+        class: "usage_limit",
+        code: "-32003",
+        message: "Weekly limit reached",
+        retryable: null,
+        resetAt: "2026-10-09T09:00:00.000Z",
+      });
     }).pipe(Effect.provide(layerTest)),
   );
 

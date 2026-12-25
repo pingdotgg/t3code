@@ -1,5 +1,5 @@
 import { normalizeHost } from "@t3tools/source-control-core/server/pullRequestUtils";
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -61,7 +61,7 @@ export class GitHubApiAuthenticationError extends Schema.TaggedError<GitHubApiAu
   { host: Schema.String, operation: Schema.String },
 ) {
   override get message(): string {
-    return `GitHub refused the credential for ${this.host}. Run \`gh auth login --hostname ${this.host}\` and retry.`;
+    return `GitHub refused the credential for ${this.host}. Run \`gh auth login --hostname ${this.host}\`, or check the account in Settings → Source control & issues.`;
   }
 }
 
