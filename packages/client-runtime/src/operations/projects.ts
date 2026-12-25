@@ -31,12 +31,12 @@ import {
   ensureBrowseDirectoryPath,
   findProjectByPath,
   getBrowseParentPath,
-  hasTrailingPathSeparator,
   inferProjectTitleFromPath,
   isExplicitRelativeProjectPath,
   isUnsupportedWindowsProjectPath,
   preferredPathSeparator,
   resolveProjectPathForDispatch,
+  withTrailingPathSeparator,
 } from "../state/projects.ts";
 import type { EnvironmentProject } from "../state/models.ts";
 import { sourceControlClients } from "../sourceControlClients.ts";
@@ -349,11 +349,7 @@ export function getCloneDestinationPath(
 }
 
 export function getNewProjectPathPreview(newProjectsRoot: string, name: string): string {
-  // Not trimmed: a picked folder's name can end in a space, and the server keeps it.
-  const separator = hasTrailingPathSeparator(newProjectsRoot)
-    ? ""
-    : preferredPathSeparator(newProjectsRoot);
-  return `${newProjectsRoot}${separator}${newProjectFolderName(name)}`;
+  return `${withTrailingPathSeparator(newProjectsRoot)}${newProjectFolderName(name)}`;
 }
 
 /** Parent folders picked for New project, by environment. Picking the default folder forgets one. */
@@ -364,8 +360,9 @@ export function rememberNewProjectParent(
   newProjectsRoot: string | null,
 ): Record<string, string> {
   const { [environmentId]: _previous, ...others } = parents;
-  // Not trimmed: a folder name can end in a space.
-  const withoutSeparator = (path: string) => path.replace(/[\\/]+$/, "");
+  // Not trimmed: a folder name can end in a space, or in a backslash outside Windows.
+  const withoutSeparator = (path: string) =>
+    path.replace(preferredPathSeparator(path) === "/" ? /\/+$/ : /[\\/]+$/, "");
   return newProjectsRoot !== null &&
     withoutSeparator(parentDirectory) === withoutSeparator(newProjectsRoot)
     ? others

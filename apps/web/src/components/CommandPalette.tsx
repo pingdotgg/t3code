@@ -174,7 +174,6 @@ import {
 import { readNewThreadProjectRef } from "../lib/newThreadProject";
 import {
   appendBrowsePathSegment,
-  ensureBrowseDirectoryPath,
   findProjectByPath,
   getBrowseDirectoryPath,
   hasTrailingPathSeparator,
@@ -185,6 +184,7 @@ import {
   isUnrepresentablePickedProjectPath,
   isUnsupportedWindowsProjectPath,
   resolveProjectPathForDispatch,
+  withTrailingPathSeparator,
 } from "@t3tools/client-runtime/state/projects";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import {
@@ -3067,7 +3067,7 @@ function OpenCommandPaletteDialog(props: {
       initialQuery:
         newProjectParentDirectory === null
           ? getAddProjectInitialQueryForEnvironment(newProjectFlow.environmentId)
-          : ensureBrowseDirectoryPath(newProjectParentDirectory),
+          : withTrailingPathSeparator(newProjectParentDirectory),
     });
   };
   const newProjectFolderGroup: CommandPaletteView["groups"][number] | null =

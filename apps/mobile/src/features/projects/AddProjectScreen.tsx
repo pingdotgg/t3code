@@ -50,10 +50,10 @@ import {
 } from "@t3tools/client-runtime/state/filesystem";
 import {
   appendBrowsePathSegment,
-  ensureBrowseDirectoryPath,
   inferProjectTitleFromPath,
   isExplicitRelativeProjectPath,
   isWindowsPlatform,
+  withTrailingPathSeparator,
 } from "@t3tools/client-runtime/state/projects";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import {
@@ -1602,7 +1602,7 @@ export function AddProjectLocalFolderScreen(props: {
   const { isBrowseNavigating, navigateToBrowsePath, pathInput, setPathInput, resolveHomePath } =
     useBrowsePathInput(
       environment && newProjectParent
-        ? { ...environment, baseDirectory: newProjectParent }
+        ? { ...environment, baseDirectory: withTrailingPathSeparator(newProjectParent) }
         : environment,
     );
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -1655,7 +1655,7 @@ export function AddProjectLocalFolderScreen(props: {
     if (newProjectParent !== null) {
       const folder = await loadBrowsePath({
         environmentId: environment.environmentId,
-        input: { partialPath: ensureBrowseDirectoryPath(resolved.path) },
+        input: { partialPath: withTrailingPathSeparator(resolved.path) },
       });
       setIsSubmitting(false);
       if (AsyncResult.isFailure(folder)) {

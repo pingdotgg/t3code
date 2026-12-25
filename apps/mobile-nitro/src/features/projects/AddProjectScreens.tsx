@@ -33,10 +33,10 @@ import {
 } from "@t3tools/client-runtime/state/filesystem";
 import {
   appendBrowsePathSegment,
-  ensureBrowseDirectoryPath,
   inferProjectTitleFromPath,
   isExplicitRelativeProjectPath,
   isWindowsPlatform,
+  withTrailingPathSeparator,
 } from "@t3tools/client-runtime/state/projects";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -550,25 +550,33 @@ function LocalFolderScreen(props: {
   );
   const { path, seed, browseTo, onTextChanged, inputRef, resolveHomePath } = usePathInput(
     environment && newProjectParent
-      ? { ...environment, baseDirectory: newProjectParent }
+      ? { ...environment, baseDirectory: withTrailingPathSeparator(newProjectParent) }
       : environment,
   );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const pickNewProjectParent = (
+  const pickNewProjectParent = async (
     { environmentId, newProjectsRoot }: AddProjectEnvironment,
     parentDirectory: string,
   ) => {
-    void savePreferences({
-      newProjectParents: rememberNewProjectParent(
-        readPreferences().newProjectParents,
-        environmentId,
-        parentDirectory,
-        newProjectsRoot,
-      ),
-    });
-    navigation.goBack();
+    setError(null);
+    setSubmitting(true);
+    try {
+      await savePreferences({
+        newProjectParents: rememberNewProjectParent(
+          readPreferences().newProjectParents,
+          environmentId,
+          parentDirectory,
+          newProjectsRoot,
+        ),
+      });
+      if (navigation.isFocused()) navigation.goBack();
+    } catch (cause) {
+      setError(formatQueryError(Cause.fail(cause)));
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const submit = async () => {
@@ -606,7 +614,7 @@ function LocalFolderScreen(props: {
         appAtomRegistry,
         filesystemEnvironment.browse({
           environmentId: environment.environmentId,
-          input: { partialPath: ensureBrowseDirectoryPath(resolved.path) },
+          input: { partialPath: withTrailingPathSeparator(resolved.path) },
         }),
         { reportFailure: false },
       );
@@ -614,7 +622,7 @@ function LocalFolderScreen(props: {
       if (folder._tag === "Failure") {
         setError(formatQueryError(folder.cause));
       } else if (navigation.isFocused()) {
-        pickNewProjectParent(environment, folder.value.parentPath);
+        await pickNewProjectParent(environment, folder.value.parentPath);
       }
       return;
     }
@@ -732,7 +740,9 @@ function LocalFolderScreen(props: {
           {...(newProjectParent
             ? {
                 defaultPath: environment.newProjectsRoot,
-                onUseDefault: (path: string) => pickNewProjectParent(environment, path),
+                onUseDefault: (path: string) => {
+                  if (!submitting) void pickNewProjectParent(environment, path);
+                },
               }
             : {})}
         />

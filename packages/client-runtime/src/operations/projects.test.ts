@@ -297,6 +297,9 @@ describe("New project location", () => {
     expect(rememberNewProjectParent({}, environmentId, "/t3/projects ", "/t3/projects")).toEqual({
       env: "/t3/projects ",
     });
+    expect(rememberNewProjectParent({}, environmentId, "/t3/projects\\", "/t3/projects")).toEqual({
+      env: "/t3/projects\\",
+    });
   });
 });
 
