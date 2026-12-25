@@ -3461,6 +3461,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         number: 7,
       });
       expect(retried.patch).toContain("src/file1.ts");
+      assert.isTrue(retried.withheldFilesReadable);
       assert.strictEqual(mockedExecute.mock.calls.length, 5);
 
       // Only a refused whole diff falls back; a refused files page is not read twice.

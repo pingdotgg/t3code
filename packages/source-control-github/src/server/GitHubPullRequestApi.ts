@@ -2819,17 +2819,20 @@ export const make = Effect.gen(function* () {
       return fullDiff(DIFF_MAX_OUTPUT_BYTES).pipe(
         Effect.catchTags({
           GitHubApiNotFoundError: (error) => filesPage(1).pipe(Effect.mapError(() => error)),
+          GitHubApiResponseError: (error) => filesPage(1).pipe(Effect.mapError(() => error)),
         }),
         Effect.flatMap((read) =>
           "patch" in read
             ? Effect.succeed(read)
             : read.truncated
-              ? readableFirstPage()
+              ? readableFirstPage().pipe(
+                  Effect.catchTags({
+                    GitHubApiResponseError: (error) =>
+                      readableFirstPage().pipe(Effect.mapError(() => error)),
+                  }),
+                )
               : Effect.succeed({ patch: read.body, truncated: false, nextCursor: null }),
         ),
-        Effect.catchTags({
-          GitHubApiResponseError: (error) => filesPage(1).pipe(Effect.mapError(() => error)),
-        }),
       );
     }),
 
