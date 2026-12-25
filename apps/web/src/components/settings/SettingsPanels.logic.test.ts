@@ -17,8 +17,16 @@ describe("mixed workflow setting status", () => {
       workflowSettingStatusValues([
         { environmentId: laptopId, label: "Laptop", settings: { workflowsEnabled: true } },
         { environmentId: serverId, label: "Server", settings: { workflowsEnabled: false } },
-        { environmentId: laptopId, label: "Laptop checkout A", settings: { workflowsEnabled: true } },
-        { environmentId: laptopId, label: "Laptop checkout B", settings: { workflowsEnabled: false } },
+        {
+          environmentId: laptopId,
+          label: "Laptop checkout A",
+          settings: { workflowsEnabled: true },
+        },
+        {
+          environmentId: laptopId,
+          label: "Laptop checkout B",
+          settings: { workflowsEnabled: false },
+        },
       ]),
     ).toEqual([
       { environmentId: laptopId, label: "Laptop", enabled: true },
