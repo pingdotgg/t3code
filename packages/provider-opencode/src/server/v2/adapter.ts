@@ -2353,7 +2353,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             const held = wakeLaunchingShell(state, info.id);
             shells.set(info.id, {
               state: owner,
-              directory: owner.directory,
+              directory: shellInfo.get(info.id)?.directory ?? owner.directory,
               ...(target === undefined
                 ? {
                     recoveredRunId:
