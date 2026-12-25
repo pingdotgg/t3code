@@ -18,6 +18,7 @@ import {
   isCompactionCommandMessage,
   isDelegatedAppThread,
   isDeliveredProviderTurn,
+  isAgentRelayedPrompt,
   parseGoalCommand,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ContextHandoff,
@@ -97,6 +98,8 @@ import {
 import {
   deliverContextHandoffs,
   isSlashCommandMessage,
+  runOpensThread,
+  slashCommandMessageIdsOf,
   scheduledResponseContext,
   withInlineContext,
 } from "./ContextHandoffDelivery.ts";
@@ -1088,9 +1091,7 @@ export const layer: Layer.Layer<
       const deliveredAttemptIds = new Set(
         projection.providerTurns.filter(isDeliveredProviderTurn).map((turn) => turn.runAttemptId),
       );
-      const slashCommandMessageIds = new Set(
-        projection.messages.filter(isSlashCommandMessage).map((candidate) => candidate.id),
-      );
+      const slashCommandMessageIds = slashCommandMessageIdsOf(projection);
       let deliveredRuns: ReadonlySet<RunId> | undefined;
       const deliveredRunIds = () =>
         (deliveredRuns ??= new Set(
@@ -1849,6 +1850,9 @@ export const layer: Layer.Layer<
           ? projectionStore.getThreadRecords(threadId, ["runs", "attempts", "providerTurns"])
           : Effect.succeed(projection),
       );
+      const followUp = resumeSource ?? run;
+      const opensThread = runOpensThread(followUp, projection.attempts);
+      const agentRelayed = isAgentRelayedPrompt(providerMessage, opensThread);
       const preparedCompaction =
         session.applyPreparedCompaction === undefined ||
         cutTurn !== undefined ||
@@ -1880,7 +1884,7 @@ export const layer: Layer.Layer<
           ),
           message: isCompactionCommandMessage(providerMessage)
             ? "compaction"
-            : isSlashCommandMessage(providerMessage)
+            : isSlashCommandMessage(providerMessage, opensThread)
               ? "other_slash"
               : "normal",
           run,
@@ -1913,18 +1917,12 @@ export const layer: Layer.Layer<
       });
       let effectiveHandoffs = handoffs;
       let resumeFellBack = false;
-      const slashCommand = isSlashCommandMessage(providerMessage);
+      const slashCommand = isSlashCommandMessage(providerMessage, opensThread);
       const goalDriver =
         session.driver === "codex" ||
         session.driver === "claudeAgent" ||
         session.providerSession.capabilities.turns.supportsNativeGoals === true;
       const goalCommand = goalDriver && parseGoalCommand(providerMessage) !== null;
-      const followUp = resumeSource ?? run;
-      const opensThread =
-        followUp.ordinal === 1 &&
-        !projection.attempts.some(
-          (candidate) => candidate.runId === followUp.id && candidate.reason === "steering_restart",
-        );
       const promptMessage = withMessageReferences(providerMessage, session, opensThread);
       // Keep the item ID in the handoff so the next turn knows the retry delivered it.
       const historyWithPromptReference = (
@@ -1944,6 +1942,7 @@ export const layer: Layer.Layer<
         attempts: projection.attempts,
         providerMessage: promptMessage,
         manualResume,
+        opensThread,
         session,
       }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
@@ -1972,7 +1971,7 @@ export const layer: Layer.Layer<
         reply.scheduledTaskId === undefined &&
         reply.notification === undefined &&
         !reply.context?.records.some((record) => record.kind === "response") &&
-        !isSlashCommandMessage(reply);
+        !isSlashCommandMessage(reply, false);
       let scheduledContext = "";
       // An answered question continued a scheduled session, whose reply the conversation never saw.
       const continuedScheduledSession = (continued: typeof run) => {
@@ -2042,9 +2041,7 @@ export const layer: Layer.Layer<
       );
       let compactionMessageIdSet: ReadonlySet<string> | undefined;
       const compactionMessageIds = () =>
-        (compactionMessageIdSet ??= new Set(
-          projection.messages.filter(isSlashCommandMessage).map((candidate) => candidate.id),
-        ));
+        (compactionMessageIdSet ??= slashCommandMessageIdsOf(projection));
       const restartCancelledWork = pendingRestartCancelledBackgroundWork({
         runs: projection.runs,
         providerTurns: projection.providerTurns,
@@ -2325,7 +2322,11 @@ export const layer: Layer.Layer<
             const source = runsById.get(attempt.runId);
             if (source === undefined) continue;
             const message = messagesById.get(source.userMessageId);
-            if (message !== undefined && isSlashCommandMessage(message)) continue;
+            if (
+              message !== undefined &&
+              isSlashCommandMessage(message, runOpensThread(source, projection.attempts))
+            )
+              continue;
             lastPromptOrdinal = Math.max(lastPromptOrdinal, source.ordinal);
           }
           const attachments = missedHistory.flatMap((item) =>
@@ -3768,6 +3769,7 @@ export const layer: Layer.Layer<
           ...(message.senderThreadId === undefined
             ? {}
             : { senderThreadId: message.senderThreadId }),
+          ...(agentRelayed ? { agentRelayed: true } : {}),
         },
         modelSelection: run.modelSelection,
         runtimePolicy: resolvedRuntimePolicy,

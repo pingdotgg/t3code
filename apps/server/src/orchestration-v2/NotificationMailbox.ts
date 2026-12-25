@@ -32,8 +32,8 @@ function threadMessageReference(message: PromptMessage): string {
 }
 
 /**
- * Another thread's message, unless it opens this thread: that one is the thread's task. Commands
- * and skill mentions get no sender note and must reach the provider as sent.
+ * Another thread's message, unless it opens this thread: that one is the thread's task.
+ * One that starts with a command or skill mention is sent in full, whatever its length.
  */
 function isThreadMessage(message: PromptMessage, opensThread: boolean) {
   return (
@@ -42,7 +42,7 @@ function isThreadMessage(message: PromptMessage, opensThread: boolean) {
     !message.context?.records.length &&
     message.createdBy === "agent" &&
     (message.senderThreadId !== undefined || message.linkedSender !== undefined) &&
-    withMessageSenderNote(message, message.text) !== message.text
+    withMessageSenderNote(message, message.text, true) !== message.text
   );
 }
 

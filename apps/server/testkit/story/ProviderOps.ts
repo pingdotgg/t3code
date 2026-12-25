@@ -40,6 +40,7 @@ interface ResumeTurnCallView extends CallViewBase {
 }
 
 export interface StartTurnCallView extends CallViewBase {
+  readonly agentRelayed: boolean;
   readonly runId: RunId;
   readonly messageId: MessageId;
   readonly text: string;
@@ -59,6 +60,7 @@ export interface CompactThreadCallView extends CallViewBase {
 }
 
 export interface SteerTurnCallView extends CallViewBase {
+  readonly agentRelayed: boolean;
   readonly providerThreadId: ProviderThreadId;
   readonly providerTurnId: ProviderTurnId;
   readonly messageId: MessageId;

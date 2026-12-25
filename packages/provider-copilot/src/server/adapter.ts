@@ -2534,7 +2534,10 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         session: CopilotSessionHandle,
         message: ProviderAdapter.ProviderAdapterTurnMessage,
       ) {
-        const text = yield* expandCommands(session, message.text);
+        const text =
+          message.agentRelayed === true
+            ? message.text
+            : yield* expandCommands(session, message.text);
         const prompt = yield* providerMessageTextWithAttachmentPaths({
           text,
           attachments: message.attachments,

@@ -18,6 +18,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
     readonly attempts: ReadonlyArray<OrchestrationV2RunAttempt>;
     readonly providerMessage: OrchestrationV2ConversationMessage;
     readonly manualResume: boolean;
+    readonly opensThread: boolean;
     readonly session: ProviderAdapterSessionRuntime;
   }) {
     const { attempt, providerMessage } = input;
@@ -27,7 +28,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
       attempt.reason === "steering_restart" &&
       input.session.supportsRestartSteerReceipts?.() === true &&
       !input.manualResume &&
-      !isSlashCommandMessage(providerMessage) &&
+      !isSlashCommandMessage(providerMessage, input.opensThread) &&
       !isProviderCommand(providerMessage) &&
       input.attempts.some(
         (previous) =>
@@ -46,7 +47,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
               item.providerThreadId === attempt.providerThreadId &&
               item.messageId !== providerMessage.id &&
               !item.textOmitted &&
-              !isSlashCommandMessage({ role: "user", text: item.text }) &&
+              !isSlashCommandMessage({ ...item, role: "user" }, false) &&
               (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
                 ? [withMessageReferences(item, input.session, false)]
                 : [],
@@ -62,6 +63,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
             text: part.text,
             records: part.context?.records ?? [],
           }),
+          part === providerMessage && input.opensThread,
         );
         return part.createdBy === "user" && promptMessages[index - 1]?.createdBy === "agent"
           ? `User message:\n${text}`

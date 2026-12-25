@@ -21,6 +21,7 @@ import {
   normalizeAntigravityToolCall,
   sanitizeAntigravityToolPayload,
   makeAntigravityReadRepair,
+  inertAntigravityCommands,
 } from "./AntigravityProtocol.ts";
 import {
   mergeToolCallState,
@@ -1228,4 +1229,12 @@ describe("Antigravity forwarded child tool updates", () => {
       }),
     ).toBe("finalize_prior_reply");
   });
+});
+
+// regression: #24667 agy armed goal mode for a relayed message that only mentioned `/goal`
+it("keeps agy from running a command a relayed message mentions, and leaves paths alone", () => {
+  const text = "Then /goal finish /tmp and src/goal";
+  const inert = "Then /\u2060goal finish /tmp and src/goal";
+  expect(inertAntigravityCommands(text, new Set(["goal", "plan"]))).toBe(inert);
+  expect(inertAntigravityCommands("/goal x", undefined)).toBe("/\u2060goal x");
 });

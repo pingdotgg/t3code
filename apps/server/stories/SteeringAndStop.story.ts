@@ -327,6 +327,26 @@ describe("Spec: Steering & Completion Races", () => {
     );
   });
 
+  it.effect("[#24667] promoting an agent's queued command still moves it to the front", () => {
+    const t1 = Thread.ref("promote-relayed-command");
+    return story(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.queue(t1, "ordinary")),
+      Story.when(
+        Thread.queue(t1, "/review changes", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: Thread.ref("relayed-sender"),
+        }),
+      ),
+      Story.when(Thread.promoteQueued(t1, 1)),
+      Story.runs(t1, ["running", "queued", "queued"]),
+
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, /\n\n\/review changes$/),
+    );
+  });
+
   it.effect(
     "moves a promoted message that needs its own turn to the front instead of steering",
     () => {
