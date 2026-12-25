@@ -1,3 +1,4 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import {
   matrixState,
   matrixStateLabel,
@@ -54,7 +55,6 @@ import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { openMcpSignInSheet } from "../thread/McpSignInSheet.tsx";
 import { Note, SettingsPage } from "./controls.tsx";
 import { MatrixListRow, type MatrixNote } from "./EnvironmentMatrix.tsx";
-import { MACHINE_SYMBOLS } from "./EnvironmentRows.tsx";
 import { startMcpServerEditor } from "./mcpServerEditor.ts";
 import { runToolWrite, toolCommands, useTools } from "./tools.ts";
 import { UnreadToolsSection, useAddedServerSignIn } from "./ToolsScreen.tsx";

@@ -253,7 +253,7 @@ export function PullRequestsScreen(
   });
   const filters = usePullRequestListFilters({
     environments: environments.map((item) => ({
-      id: String(item.environmentId),
+      id: item.environmentId,
       label: item.environmentLabel,
     })),
     environmentId,
