@@ -4474,13 +4474,13 @@ export const make = Effect.gen(function* () {
           ),
         );
     };
-    return yield* Effect.gen(function* () {
-      const normalizedReference = normalizePullRequestReference(input.reference);
-      const provider = yield* changeRequestProvider(input.cwd, normalizedReference);
-      const pullRequestSummary = yield* provider.getChangeRequest({
-        cwd: input.cwd,
-        reference: normalizedReference,
-      });
+    const normalizedReference = normalizePullRequestReference(input.reference);
+    const provider = yield* changeRequestProvider(input.cwd, normalizedReference);
+    const pullRequestSummary = yield* provider.getChangeRequest({
+      cwd: input.cwd,
+      reference: normalizedReference,
+    });
+    const checkout = Effect.gen(function* () {
       const pullRequest = toResolvedPullRequest(pullRequestSummary);
 
       if (input.mode === "local") {
@@ -4934,7 +4934,10 @@ export const make = Effect.gen(function* () {
             Effect.orElseSucceed(() => false),
           )),
       };
-    }).pipe(
+    });
+    return yield* (
+      provider.withChangeRequestCheckout?.(pullRequestSummary, checkout) ?? checkout
+    ).pipe(
       Effect.tap((result) =>
         gitCore
           .writeConfigValue({

@@ -1146,8 +1146,51 @@ export const make = Effect.gen(function* () {
     return { title: subject.title, body: subject.body ?? null };
   });
 
+  const fetchHelper = (account: string, base: string, head: string | undefined) =>
+    Effect.fn("GitHubSourceControlProvider.fetchCredentialHelper")(function* (
+      cwd: string,
+      remote: string,
+    ) {
+      const result = yield* gitRead(cwd, ["remote", "get-url", "--", remote]).pipe(Effect.option);
+      if (Option.isNone(result) || result.value.exitCode !== 0 || result.value.stdoutTruncated)
+        return null;
+      const url = result.value.stdout.trim();
+      const repository = /^https:\/\/github\.com\/([\w-]+\/[\w.-]+?)(?:\.git)?\/?$/i
+        .exec(url)?.[1]
+        ?.toLowerCase();
+      if (!repository || (repository !== base && repository !== head)) return null;
+      // Git invokes helpers through a shell. Only the validated login enters the command.
+      return {
+        url,
+        helper: `!f() { test "$1" = get || return 0; token=$(gh auth token --hostname github.com --user ${account}) || return 1; printf "username=x-access-token\\npassword=%s\\n" "$token"; }; f`,
+      };
+    });
+
   return SourceControlProvider.SourceControlProvider.of({
     kind: SourceControlProviderKind.make("github"),
+    withChangeRequestCheckout: Effect.fn("GitHubSourceControlProvider.withChangeRequestCheckout")(
+      function <A, E, R>(request: ChangeRequest, checkout: Effect.Effect<A, E, R>) {
+        const parsed = parsePullRequestReference(request.url);
+        if (parsed.kind !== "url" || parsed.locator.host !== "github.com") return checkout;
+        const { owner, name } = parsed.locator;
+        const base = `${owner}/${name}`.toLowerCase();
+        const head = request.headRepositoryNameWithOwner?.toLowerCase();
+        return asAccountOf(
+          parsed.locator,
+          Effect.gen(function* () {
+            const held = (yield* GitHubRequestPolicy.GitHubCredentialRepository)?.held;
+            const account = held?.account;
+            if (!held?.namedLogin || !account || !GitHubCredentials.LOGIN.test(account))
+              return yield* checkout;
+            return yield* Effect.provideService(
+              checkout,
+              SourceControlProvider.FetchCredentialHelper,
+              fetchHelper(account, base, head),
+            );
+          }),
+        );
+      },
+    ),
     refineRepositoryIdentity,
     resolveRemoteWebHost: Effect.fn("GitHubSourceControlProvider.resolveRemoteWebHost")(
       ({ context }) => Effect.succeed(gitHubApiHostForRemote(context.remoteUrl)),

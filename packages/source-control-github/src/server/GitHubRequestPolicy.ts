@@ -339,6 +339,7 @@ const originOf = (held: GitHubCredentialOrigin): GitHubCredentialOrigin => ({
 });
 
 export interface GitHubHeldCredential {
+  readonly namedLogin?: true;
   readonly source?: GitHubCredentials.GitHubCredentialSource;
   readonly account?: string;
   readonly token: Redacted.Redacted<string>;
@@ -383,6 +384,7 @@ export const make = Effect.gen(function* () {
         token: held.token,
         fingerprint: held.fingerprint,
         ...originOf(held),
+        ...(held.namedLogin ? { namedLogin: true } : {}),
         fromApp: false,
       })),
     );

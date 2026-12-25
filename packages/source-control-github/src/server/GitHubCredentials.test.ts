@@ -185,6 +185,7 @@ describe("GitHubCredentials", () => {
       const picked = yield* credentials.get("github.com");
       expect(Redacted.value(picked.token)).toBe("token-for-work");
       expect(picked.account).toBe("work");
+      expect(picked.namedLogin).toBe(true);
       const hint = GitHubCredentials.credentialAccessHint(picked);
       expect(hint).toContain("the gh account work for github.com");
       expect(hint).not.toContain(Redacted.value(picked.token));
@@ -252,22 +253,26 @@ describe("GitHubCredentials", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("uses the active login when gh rejects --user for a repository rule", () => {
-    const { layer } = harness(
-      { "github.com": { repositories: { "acme/web": "work" } } },
-      [],
-      {},
-      "personal",
-      "--user",
-    );
-    return Effect.gen(function* () {
-      const credentials = yield* GitHubCredentials.GitHubCredentials;
-      const credential = yield* credentials.get("github.com", "acme/web");
-      expect(Redacted.value(credential.token)).toBe("active-token");
-      expect(credential.account).toBe("personal");
-      expect(credential.ruled).toBeUndefined();
-    }).pipe(Effect.provide(layer));
-  });
+  it.effect.each(["personal", "work"])(
+    "keeps Git credentials when gh rejects --user and %s is active",
+    (active) => {
+      const { layer } = harness(
+        { "github.com": { repositories: { "acme/web": "work" } } },
+        [],
+        {},
+        active,
+        "--user",
+      );
+      return Effect.gen(function* () {
+        const credentials = yield* GitHubCredentials.GitHubCredentials;
+        const credential = yield* credentials.get("github.com", "acme/web");
+        expect(Redacted.value(credential.token)).toBe("active-token");
+        expect(credential.account).toBe(active);
+        expect(credential.namedLogin).toBeUndefined();
+        expect(credential.ruled === true).toBe(active === "work");
+      }).pipe(Effect.provide(layer));
+    },
+  );
 
   it.effect("falls back to the active login when the pinned one is no longer signed in", () => {
     const { layer, calls } = harness({ "github.com": { account: "gone" } }, ["gone"]);
