@@ -1403,45 +1403,63 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
-  it.effect("ends a recovered shell whose location OpenCode no longer has", () =>
-    Effect.gen(function* () {
-      const id = "sh_lost";
-      const { harness, thread, session } = yield* openResumed([], {
-        version: "2.2.6",
-        external: true,
-        shellRecovery: [
-          ...reqData("job.list", { kind: "shell" }, [
-            {
-              kind: "shell",
-              shellID: id,
-              sessionID: SESSION,
-              command: "sleep 600",
-              status: "running",
-            },
-          ]),
-          ...req(
-            "shell.get",
-            { id },
-            {
-              status: 404,
-              body: {
-                _tag: "LocationNotFoundError",
-                location: { directory: WORK },
-                message: `Location not found: ${WORK}`,
+  it.effect(
+    "ends a recovered shell whose location is gone and does not look it up on the next resume",
+    () =>
+      Effect.gen(function* () {
+        const id = "sh_lost";
+        const inventory = reqData("job.list", { kind: "shell" }, [
+          {
+            kind: "shell",
+            shellID: id,
+            sessionID: SESSION,
+            command: "sleep 600",
+            status: "running",
+          },
+        ]);
+        const { harness, thread, session } = yield* openResumed([], {
+          version: "2.2.6",
+          external: true,
+          shellRecovery: [
+            ...inventory,
+            ...req(
+              "shell.get",
+              { id },
+              {
+                status: 404,
+                body: {
+                  _tag: "LocationNotFoundError",
+                  location: { directory: WORK },
+                  message: `Location not found: ${WORK}`,
+                },
               },
-            },
-          ),
-        ],
-      });
-      const pt = thread.currentProviderThread();
-      assert.isFalse(yield* session.hasPendingBackgroundWorkForThread!(pt));
-      assert.deepEqual(
-        harness
-          .turnItems()
-          .flatMap((item) => (item.type === "command_execution" ? [item.status] : [])),
-        ["interrupted"],
-      );
-    }),
+            ),
+            ...reqData(
+              "session.get",
+              { sessionID: SESSION },
+              sessionInfo({ permissions: externalT3Rules }),
+            ),
+            ...openRequests(),
+            ...req("rpc.call", "<any>", { output: null }),
+            ...inventory,
+          ],
+        });
+        const pt = thread.currentProviderThread();
+        assert.isFalse(yield* session.hasPendingBackgroundWorkForThread!(pt));
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "interrupted",
+        );
+        yield* session.unloadThread!({ providerThread: pt });
+        yield* session.resumeThread({ providerThread: pt });
+        assert.isFalse(yield* session.hasPendingBackgroundWorkForThread!(pt));
+        assert.deepEqual(
+          harness
+            .eventsOf("turn_item.updated")
+            .flatMap((e) => (e.turnItem.type === "command_execution" ? [e.turnItem.status] : [])),
+          ["interrupted"],
+        );
+      }),
   );
 
   it.effect("recovers and stops shells launched on either side of a missed session move", () =>

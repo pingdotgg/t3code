@@ -901,6 +901,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   let nativeGoalSupport: boolean | undefined;
   /** Shared by this server's provider sessions: when each stored thread was last loaded. */
   const latestLoads = new Map<string, DateTime.Utc>();
+  /**
+   * Shells recovery already settled, by root session. OpenCode keeps listing jobs it lost in a
+   * restart as running, so a later resume would settle them again.
+   */
+  const settledShells = new Map<string, string>();
   /** Approvals of left-behind children that have had their decline note, so a repeat sends none. */
   const declineNotes = new Set<string>();
   const mcpServerNameFor = (threadId: string) =>
@@ -2154,15 +2159,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ) {
       const get = (directory: string) =>
         client.shell.get({ id: Shell.ID.make(id), location: { directory } });
+      // Jobs omit the launch directory. The shell may have started on either side of a missed move.
+      const elsewhere = Effect.fnUntraced(function* <E>(error: E) {
+        if (!shell.directoryUnconfirmed) return yield* Effect.fail(error);
+        yield* refreshDirectory(shell.state);
+        if (shell.directory === shell.state.directory) return yield* Effect.fail(error);
+        return yield* get(shell.state.directory);
+      });
       const found = yield* get(shell.directory).pipe(
         Effect.catchTags({
-          // Jobs omit the launch directory. The shell may have started on either side of a missed move.
-          ShellNotFoundError: Effect.fnUntraced(function* (error) {
-            if (!shell.directoryUnconfirmed) return yield* error;
-            yield* refreshDirectory(shell.state);
-            if (shell.directory === shell.state.directory) return yield* error;
-            return yield* get(shell.state.directory);
-          }),
+          ShellNotFoundError: (error) => elsewhere(error),
+          LocationNotFoundError: (error) => elsewhere(error),
         }),
       );
       shell.directory = found.location.directory;
@@ -2370,15 +2377,26 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           connection.shellJobs !== undefined
             ? yield* connection.shellJobs(state.sessionId).pipe(Effect.option)
             : undefined;
+        if (jobs?._tag === "Some") {
+          const listed = new Set(jobs.value.data.map((job) => job.shellID));
+          for (const [id, sessionId] of settledShells) {
+            if (sessionId === state.sessionId && !listed.has(id)) settledShells.delete(id);
+          }
+        }
         const data =
           jobs?._tag === "Some"
-            ? jobs.value.data.map((job) => ({
-                id: Shell.ID.make(job.shellID),
-                command: job.command,
-                metadata: { sessionID: job.sessionID },
-              }))
+            ? jobs.value.data
+                .filter((job) => !settledShells.has(job.shellID))
+                .map((job) => ({
+                  id: Shell.ID.make(job.shellID),
+                  command: job.command,
+                  metadata: { sessionID: job.sessionID },
+                }))
             : [
-                ...(yield* client.shell.list({ location: { directory: state.directory } })).data,
+                ...(yield* client.shell.list({ location: { directory: state.directory } }).pipe(
+                  Effect.map((listed) => listed.data),
+                  Effect.catchTags({ LocationNotFoundError: () => Effect.succeed([]) }),
+                )),
                 // shell.list sees only one directory. A move can precede the launch's tool result.
                 ...[...shellInfo.values()].filter(
                   (info) =>
@@ -2443,13 +2461,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (!shell.running || !sessionsOf(state).includes(shell.state)) continue;
           yield* Effect.gen(function* () {
             const info = yield* lookupShell(id, shell).pipe(
-              Effect.catchTags({ ShellNotFoundError: () => Effect.undefined }),
+              Effect.catchTags({
+                ShellNotFoundError: () => Effect.undefined,
+                LocationNotFoundError: () => Effect.undefined,
+              }),
             );
             if (info === undefined) {
               shellInfo.delete(id);
               shell.running = false;
               yield* emitShell(id, "interrupted");
               shells.delete(id);
+              settledShells.set(id, rootOf(state).sessionId);
               return;
             }
             shell.startedAt = DateTime.makeUnsafe(info.time.started);
@@ -2464,6 +2486,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 info.exit,
               );
               shells.delete(id);
+              settledShells.set(id, rootOf(state).sessionId);
             } else {
               if (shell.published !== true || needsOutputRow(shell))
                 yield* emitShell(id, "running");
