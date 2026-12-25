@@ -1263,6 +1263,68 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("asks a required MCP form choice in Full access and returns the picked value", () =>
+    Effect.gen(function* () {
+      const replies: unknown[] = [];
+      const codexResolves = yield* Deferred.make<void>();
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "mcp-form-choice",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              const ask = (message: string) =>
+                controller.sendServerRequest("mcpServer/elicitation/request", {
+                  threadId,
+                  turnId,
+                  serverName: "deploys",
+                  mode: "form",
+                  message,
+                  requestedSchema: {
+                    type: "object",
+                    properties: {
+                      decision: {
+                        type: "string",
+                        oneOf: [
+                          { const: "apply", title: "Apply this change" },
+                          { const: "cancel", title: "Cancel" },
+                        ],
+                      },
+                    },
+                    required: ["decision"],
+                  },
+                });
+              replies.push(yield* ask("Apply the first change?"));
+              replies.push(yield* ask("Apply the second change?"));
+              // The protocol interrupts the handler when Codex resolves its own request.
+              const resolvedByCodex = yield* ask("Apply the third change?").pipe(Effect.forkChild);
+              yield* Deferred.await(codexResolves);
+              yield* Fiber.interrupt(resolvedByCodex);
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const turn = yield* thread.startTurn("Apply both changes.", {
+        runtimePolicy: { runtimeMode: "full-access" },
+      });
+      const first = yield* turn.awaitRequest();
+      assert.equal(first.kind, "user_input");
+      assert.isEmpty(replies);
+      yield* turn.respond({ requestId: first.id, answers: { decision: "apply" } });
+      const second = yield* turn.awaitRequest((request) => request.id !== first.id);
+      yield* turn.respond({ requestId: second.id, answers: { decision: "cancel" } });
+      yield* turn.awaitRequest((request) => request.id !== first.id && request.id !== second.id);
+      yield* Deferred.succeed(codexResolves, undefined);
+      yield* turn.awaitTerminal();
+      assert.deepEqual(replies, [
+        { action: "accept", content: { decision: "apply" } },
+        { action: "accept", content: { decision: "cancel" } },
+      ]);
+      const asked = harness.turnItems().filter((item) => item.type === "user_input_request");
+      assert.equal(new Set(asked.map((item) => item.id)).size, 3);
+      assert.equal(asked.at(-1)?.status, "cancelled");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { runtimeMode: "full-access" as const, turnIdKind: "present" as const },
     { runtimeMode: "auto-accept-edits" as const, turnIdKind: "null" as const },
