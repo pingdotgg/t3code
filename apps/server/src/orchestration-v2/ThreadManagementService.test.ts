@@ -1322,7 +1322,14 @@ it.effect("opens a thread while one client reads many whole threads at once", ()
       const threads = yield* ThreadManagementService.ThreadManagementService;
       const burst = yield* Effect.forEach(
         Array.from({ length: 8 }),
-        () => threads.getThreadSnapshot(threadId),
+        (_, index) =>
+          index % 2 === 0
+            ? threads
+                .getThreadSnapshot(threadId)
+                .pipe(Effect.map((snapshot) => snapshot.projection.thread.id))
+            : threads
+                .getThreadTranscript(threadId)
+                .pipe(Effect.map((transcript) => transcript.threadId)),
         { concurrency: "unbounded" },
       ).pipe(Effect.forkChild);
       yield* Queue.take(started);
@@ -1334,10 +1341,7 @@ it.effect("opens a thread while one client reads many whole threads at once", ()
       expect(peak).toBe(2);
 
       yield* Deferred.succeed(release, undefined);
-      const snapshots = yield* Fiber.join(burst);
-      expect(snapshots.map((snapshot) => snapshot.projection.thread.id)).toEqual(
-        Array.from({ length: 8 }, () => threadId),
-      );
+      expect(yield* Fiber.join(burst)).toEqual(Array.from({ length: 8 }, () => threadId));
       expect(peak).toBe(2);
     }).pipe(
       Effect.provide(
@@ -1346,7 +1350,12 @@ it.effect("opens a thread while one client reads many whole threads at once", ()
         ),
       ),
     );
-  }).pipe(Effect.provide(makeLayer())),
+  }).pipe(
+    Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, {
+      getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:whole-read-burst")),
+    }),
+    Effect.provide(makeLayer()),
+  ),
 );
 
 it.effect("reads a whole thread while exports wait for old transcripts to import", () =>
