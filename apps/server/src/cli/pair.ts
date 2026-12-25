@@ -27,6 +27,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
+import * as CliError from "effect/cli/CliError";
 import { Command, Flag, GlobalFlag } from "effect/cli";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
@@ -80,6 +81,10 @@ export class NoRunningServerError extends Schema.TaggedError<NoRunningServerErro
       `Start one with \`${this.serveCommand}\`, or link this machine to an AgentVela Connect server: \`${this.relayCommand}\`.`,
     ].join("\n");
   }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
 }
 
 export class IncompatibleServerProtocolError extends Schema.TaggedError<IncompatibleServerProtocolError>()(
@@ -95,6 +100,10 @@ export class IncompatibleServerProtocolError extends Schema.TaggedError<Incompat
       `The running AgentVela server (${this.serverVersion}) speaks orchestration protocol ${String(this.serverProtocolVersion)}, but this CLI speaks protocol ${String(ORCHESTRATION_PROTOCOL_VERSION)}.`,
       `Pair with the matching CLI instead: \`${this.pairCommand}\` from AgentVela ${this.serverVersion}.`,
     ].join("\n");
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 
@@ -114,6 +123,10 @@ export class MagicDnsNameMissingError extends Schema.TaggedError<MagicDnsNameMis
   override get message(): string {
     return "This machine has no MagicDNS name. Run `tailscale up` and enable MagicDNS.";
   }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
 }
 
 export class TailscaleServeNotEnabledError extends Schema.TaggedError<TailscaleServeNotEnabledError>()(
@@ -123,6 +136,10 @@ export class TailscaleServeNotEnabledError extends Schema.TaggedError<TailscaleS
   override get message(): string {
     return "Tailscale Serve is not enabled on your tailnet. Enable HTTPS certificates at https://login.tailscale.com/admin/dns, then run this command again.";
   }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
 }
 
 export class ServesOtherEnvironmentError extends Schema.TaggedError<ServesOtherEnvironmentError>()(
@@ -131,6 +148,10 @@ export class ServesOtherEnvironmentError extends Schema.TaggedError<ServesOtherE
 ) {
   override get message(): string {
     return `Tailscale Serve on HTTPS port ${String(this.servePort)} already fronts a different AgentVela server. Pass --tailscale-serve-port to publish this one on another port.`;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 
@@ -150,6 +171,10 @@ export class TailscaleOperatorRequiredError extends Schema.TaggedError<Tailscale
   override get message(): string {
     return "Tailscale refused the Serve config because this user is not its operator. Run `sudo tailscale set --operator=$USER` once, then run this command again.";
   }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
 }
 
 export class TailscaleServeTargetRefusedError extends Schema.TaggedError<TailscaleServeTargetRefusedError>()(
@@ -159,6 +184,10 @@ export class TailscaleServeTargetRefusedError extends Schema.TaggedError<Tailsca
   override get message(): string {
     return `This Tailscale install can only proxy to localhost, and the server listens on ${this.localHost}. Restart it with \`--host 127.0.0.1\` or \`--host 0.0.0.0\`, then run this command again.`;
   }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
 }
 
 export class ServePortOccupiedError extends Schema.TaggedError<ServePortOccupiedError>()(
@@ -167,6 +196,10 @@ export class ServePortOccupiedError extends Schema.TaggedError<ServePortOccupied
 ) {
   override get message(): string {
     return `HTTPS port ${String(this.servePort)} on the tailnet already serves something that is not an AgentVela server. Pass --tailscale-serve-port to publish this one on another port.`;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 
@@ -186,6 +219,10 @@ export class DevServerNotProxiableError extends Schema.TaggedError<DevServerNotP
 ) {
   override get message(): string {
     return `Tailscale Serve can only proxy plain-HTTP local targets, and this dev server runs at ${this.devUrl}. Pair without --tailscale instead.`;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 
