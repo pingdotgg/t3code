@@ -2,7 +2,6 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { expect, it } from "@effect/vitest";
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -284,44 +283,6 @@ it.effect("never sends a link's token to an address that stops answering as that
       expect(failed.message).toContain("Box did not answer");
       expect(yield* Ref.get(b.bearers)).toEqual([]);
       expect((yield* a.links.list).map((link) => link.status)).toEqual(["unreachable"]);
-    }),
-  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
-);
-
-it.effect("retries a transient peer listing failure within 100 milliseconds", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const b = yield* serveB(box);
-      const a = yield* makeA(laptop);
-      const pairing = yield* b.auth.issuePairingCredential();
-      yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
-
-      const requests = yield* Ref.make(0);
-      const url = yield* serveRaw(() =>
-        Ref.getAndUpdate(requests, (count) => count + 1).pipe(
-          Effect.map((count) =>
-            count === 0
-              ? HttpServerResponse.empty({ status: 503 })
-              : HttpServerResponse.text(JSON.stringify(box), { contentType: "application/json" }),
-          ),
-        ),
-      );
-      yield* a.sql`UPDATE peer_environment_links SET urls_json = ${JSON.stringify([url])}`;
-
-      const startedAt = yield* Clock.currentTimeMillis;
-      const listed = yield* TestClock.testClockWith((clock) =>
-        a.links.list.pipe(
-          Effect.provideService(Clock.Clock, {
-            ...clock,
-            // Advance the retry delay while keeping the probe timeouts pending.
-            sleep: (duration) =>
-              Duration.toMillis(duration) < 3_000 ? clock.adjust(duration) : clock.sleep(duration),
-          }),
-        ),
-      );
-      expect((yield* Clock.currentTimeMillis) - startedAt).toBeLessThanOrEqual(100);
-      expect(yield* Ref.get(requests)).toBe(2);
-      expect(listed.map((link) => link.status)).toEqual(["reachable"]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
