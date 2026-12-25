@@ -1460,7 +1460,14 @@ export const make = Effect.gen(function* () {
     if (Option.isNone(window) || window.value.isDestroyed()) return;
     const targetWindow = window.value;
     const send = Effect.sync(() => {
-      if (!targetWindow.isDestroyed()) targetWindow.webContents.send(channel, payload);
+      if (targetWindow.isDestroyed()) return;
+      if (Option.isNone(existingWindow) && payload === "open-settings") {
+        // A new window starts listening only after this load, so its address carries the request.
+        const url = `${getDesktopUrl(environment.isDevelopment)}#/settings`;
+        void targetWindow.loadURL(url).catch(() => undefined);
+        return;
+      }
+      targetWindow.webContents.send(channel, payload);
     });
     // Send before best-effort reveal; another process may refuse to yield foreground focus.
     const dispatch = reveal

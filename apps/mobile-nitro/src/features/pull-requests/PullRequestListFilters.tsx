@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   DEFAULT_PR_LIST_CONTROLS,
   distinctIgnoringCase,
@@ -10,6 +11,7 @@ import type { ReactNode } from "react";
 import { Platform } from "nitro-ui-core";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import { ChipRow, FilterMenuChip } from "../../ui/MenuChips.tsx";
 import type { NavigationFilter } from "../../ui/NavigationBar.tsx";
 
@@ -67,7 +69,7 @@ function choices(
 
 /** apps/mobile's usePullRequestListFilters: the pills' menus and what each selection changes. */
 export function usePullRequestListFilters(props: {
-  readonly environments: readonly { readonly id: string; readonly label: string }[];
+  readonly environments: readonly { readonly id: EnvironmentId; readonly label: string }[];
   readonly environmentId: string | null;
   readonly onEnvironmentChange: (id: string | null) => void;
   readonly value: PullRequestListControls;
@@ -238,6 +240,7 @@ export function usePullRequestListFilters(props: {
     ...(author && author !== "me" ? [author] : []),
     ...props.authors,
   ]).slice(0, 60);
+  const symbolOf = useEnvironmentSymbol();
   const labelItems: NavigationFilter[] = [
     { id: id("search", "labels"), title: m(msg("Search labels…")), group: "", on: false },
     {
@@ -283,7 +286,12 @@ export function usePullRequestListFilters(props: {
         ...props.environments.map((environment) => [environment.id, environment.label]),
       ]),
       props.environmentId ?? "",
-    ),
+    ).map((item) => {
+      const environment = props.environments.find(
+        (candidate) => id("environment", candidate.id) === item.id,
+      );
+      return environment === undefined ? item : { ...item, systemImage: symbolOf(environment.id) };
+    }),
     state: value.state,
     stateItems: choices(
       m(msg({ context: "filter menu" })`State`),

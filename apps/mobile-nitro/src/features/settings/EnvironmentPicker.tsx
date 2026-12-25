@@ -14,6 +14,7 @@ import { msg, part, plural } from "gt-i18n";
 import { useMemo } from "react";
 
 import { useLocale, useMessages } from "../../i18n/messages.ts";
+import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -188,6 +189,7 @@ export function useSettingsEnvironmentMenu({
     selectProject,
   } = useSettingsScopeFilter();
 
+  const symbolOf = useEnvironmentSymbol();
   const envGroup = m(msg({ context: "filter menu heading" })`Environment`);
   const projectGroup = m(msg({ context: "filter menu heading" })`Project`);
   const items: NavigationFilter[] = [];
@@ -207,6 +209,7 @@ export function useSettingsEnvironmentMenu({
       items.push({
         id: `env:${entry.environmentId}`,
         title: entry.label,
+        systemImage: symbolOf(entry.environmentId),
         group: envGroup,
         on: selectedIds === null || selectedIds.has(entry.environmentId),
       });
