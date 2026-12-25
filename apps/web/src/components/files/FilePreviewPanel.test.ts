@@ -398,6 +398,19 @@ describe("document preview contents", () => {
     );
   });
 
+  it("hides RTF bookmark names written without the optional destination marker", () => {
+    // Doxygen writes each section's bookmark this way.
+    const result = openRtf(
+      bytes(
+        String.raw`{\rtf1\ansi{\pard\plain Thing Class Reference\par}{\bkmkstart AAAAAAAAAC}{\bkmkend AAAAAAAAAC}{\pard\plain {\b add}{\*\bkmkstart AAAAAAAAAD}{\*\bkmkend AAAAAAAAAD} (int a)}}`,
+      ),
+    );
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p data-rtf-whitespace>Thing Class Reference<br><strong>add</strong> (int a)</p>",
+    );
+  });
+
   it("shows RTF runs that star their character style unless the style hides them", () => {
     const html = (source: string) => {
       const result = openRtf(bytes(source));
