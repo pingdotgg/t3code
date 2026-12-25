@@ -1731,6 +1731,53 @@ describe("sidebar thread group rows", () => {
 
     expect(groupedRow()!.querySelector('[data-slot="project-monogram"]')).toBeNull();
   });
+
+  // regression: #65764 a removed provider instance left an empty line under a grouped title
+  it("folds the line under a grouped title when the thread's provider instance is gone", async () => {
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    const activeProject = project("active");
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      makeThreadFixture({
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+        id: ThreadId.make("grouped-thread"),
+        title: "Grouped thread",
+        group: { id: "provider-group", name: "Provider group" },
+      }),
+    ]);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(
+      new Set([activeProject.environmentId]),
+    );
+    const groupedRowHeight = async (bottom: string[], hidden: string[]) => {
+      __setClientSettingsForTests({
+        ...DEFAULT_CLIENT_SETTINGS,
+        sidebarRowLayout: {
+          top: ["title", "time"],
+          bottom,
+          hidden: ["environment", "branch", "pullRequest", ...hidden],
+        },
+      });
+      await using screen = await render(
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>,
+      );
+      const row = screen.getByTestId("sidebar-row-outline");
+      await expect.element(row).toBeVisible();
+      return row.element().getBoundingClientRect().height;
+    };
+
+    const oneLine = await groupedRowHeight([], ["agents"]);
+    // No provider entry exists for the thread's instance, so its icon draws nothing.
+    expect(await groupedRowHeight(["agents"], [])).toBe(oneLine);
+  });
 });
 
 describe("sidebar thread hover card", () => {
