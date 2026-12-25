@@ -165,6 +165,8 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
         )
         .join("/")}
       accessibilityLabel={[props.title, props.subtitle].filter(Boolean).join(", ")}
+      // The bar may cut the title off, so the menu shows it in full.
+      title={props.title}
       actions={menuActionsFromAppBarItems(titleMenu)}
       onPressAction={({ nativeEvent }) => selectMenuItem(titleMenu, nativeEvent.event)}
     >
