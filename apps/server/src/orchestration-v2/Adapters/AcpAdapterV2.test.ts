@@ -1693,6 +1693,9 @@ describe("AcpAdapterV2", () => {
       const promptTexts: Array<string> = [];
       // Checks 1, 3 and 4 fail: turn 1 resumes and completes, turn 2 fails after one resume.
       let checks = 0;
+      let blankReply: { readonly blankReply?: true } = {};
+      let toolStatus: "completed" | "failed" | undefined;
+      let spawned = 0;
       const watchedChecks: Array<unknown> = [];
       const turnStarts: Array<unknown> = [];
       const adapter = yield* makeAcpAdapterV2({
@@ -1709,6 +1712,7 @@ describe("AcpAdapterV2", () => {
                 checks === 2
                   ? undefined
                   : {
+                      ...blankReply,
                       failure: notFound,
                       threadDisposition: "reusable" as const,
                       resumeWith: "continue",
@@ -1721,18 +1725,37 @@ describe("AcpAdapterV2", () => {
           makeRuntime: makeMockRuntime({
             childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
             mockAgentPath: yield* bundledMockAgentPath,
-            wrapRuntime: (runtime) => ({
-              ...runtime,
-              prompt: (payload) =>
-                Effect.sync(() => {
-                  promptTexts.push(
-                    payload.prompt
+            wrapRuntime: (runtime) => {
+              spawned += 1;
+              let onUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
+              return {
+                ...runtime,
+                handleSessionUpdate: (handler) =>
+                  Effect.sync(() => {
+                    onUpdate = handler;
+                  }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+                prompt: (payload) =>
+                  Effect.gen(function* () {
+                    const text = payload.prompt
                       .flatMap((block) => (block.type === "text" ? [block.text] : []))
-                      .join("\n"),
-                  );
-                  return { stopReason: "end_turn" as const };
-                }),
-            }),
+                      .join("\n");
+                    promptTexts.push(text);
+                    if (toolStatus !== undefined && text !== "continue") {
+                      yield* onUpdate!({
+                        sessionId: (yield* runtime.start()).sessionId,
+                        update: {
+                          sessionUpdate: "tool_call",
+                          toolCallId: `t3-${toolStatus}`,
+                          title: "Run mcp_t3-code_watch_pull_request",
+                          status: toolStatus,
+                          rawInput: { ServerName: "t3-code", ToolName: "watch_pull_request" },
+                        },
+                      });
+                    }
+                    return { stopReason: "end_turn" as const };
+                  }),
+              };
+            },
           }),
         },
       });
@@ -1796,6 +1819,24 @@ describe("AcpAdapterV2", () => {
       assert.deepEqual(promptTexts.slice(3), ["continue"], "a turn resumes only once");
       // The resume reads evidence from its whole turn, and a new turn starts over.
       assert.deepEqual(turnStarts, [undefined, watchedChecks[0], undefined, watchedChecks[2]]);
+
+      // A blank reply keeps the runtime, and may follow an app tool that worked.
+      blankReply = { blankReply: true };
+      yield* runTurn(3);
+      const spawnedBefore = spawned;
+      for (const [ordinal, status, resends] of [
+        [4, "completed", 0],
+        [5, "failed", 1],
+      ] as const) {
+        const sent = promptTexts.length;
+        toolStatus = status;
+        const terminal = (yield* runTurn(ordinal)).at(-1);
+        assert.equal(terminal?.type === "turn.terminal" ? terminal.status : null, status);
+        assert.equal(promptTexts.length - sent - 1, resends);
+      }
+      // A restart would only show when the next turn starts.
+      yield* runTurn(6);
+      assert.equal(spawned, spawnedBefore);
     }).pipe(Effect.provide(layerTest)),
   );
 
