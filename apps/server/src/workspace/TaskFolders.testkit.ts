@@ -1,4 +1,5 @@
 import {
+  GitCommandError,
   type ManagedPolicyDocument,
   type OrchestrationV2ThreadShell,
   ProjectId,
@@ -18,6 +19,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as LayoutCommandApprovals from "./LayoutCommandApprovals.ts";
 import * as LayoutCommandApprovalWrites from "./LayoutCommandApprovalWrites.ts";
@@ -49,7 +51,7 @@ export interface TaskFoldersTestState {
 
 /**
  * The real service and record over real Git, for tests that create and remove worktrees. The
- * workflow service only adds settings lookups on top of the driver, so the driver stands in.
+ * driver stands in for the workflow service, which also refuses a folder Git has no work tree in.
  */
 export const layerTaskFoldersWithGit = (
   state: TaskFoldersTestState,
@@ -58,6 +60,7 @@ export const layerTaskFoldersWithGit = (
   const layerWorkflow = Layer.unwrap(
     Effect.gen(function* () {
       const git = yield* GitVcsDriver.GitVcsDriver;
+      const registry = yield* VcsDriverRegistry.VcsDriverRegistry;
       const succeeds = (cwd: string, args: ReadonlyArray<string>) =>
         git
           .execute({ operation: "task-folders-test", cwd, args, allowNonZeroExit: true })
@@ -70,9 +73,20 @@ export const layerTaskFoldersWithGit = (
         removeWorktree: git.removeWorktree,
         deleteLocalBranch: git.deleteLocalBranch,
         listLocalBranchNames: (cwd) =>
-          git
-            .listLocalBranchNames(cwd)
-            .pipe(Effect.tap(() => Effect.suspend(() => state.onBranchListing ?? Effect.void))),
+          registry.resolve({ cwd }).pipe(
+            Effect.mapError(
+              (cause) =>
+                new GitCommandError({
+                  operation: "task-folders-test",
+                  command: "vcs-route",
+                  cwd,
+                  detail: "Failed to resolve the VCS driver for this Git command.",
+                  cause,
+                }),
+            ),
+            Effect.andThen(git.listLocalBranchNames(cwd)),
+            Effect.tap(() => Effect.suspend(() => state.onBranchListing ?? Effect.void)),
+          ),
         pruneWorktrees: git.pruneWorktrees,
         renameBranch: git.renameBranch,
         fetchWorktreeBaseCommit: git.fetchWorktreeBaseCommit,
@@ -85,6 +99,10 @@ export const layerTaskFoldersWithGit = (
         currentBranch: (cwd) => succeeds(cwd, ["symbolic-ref", "--short", "--quiet", "HEAD"]),
       });
     }),
+  ).pipe(
+    Layer.provide(VcsDriverRegistry.layer),
+    Layer.provide(VcsProcess.layer),
+    Layer.provide(NodeServices.layer),
   );
   const project = () => ({
     projectId: taskFoldersTestProjectId,
