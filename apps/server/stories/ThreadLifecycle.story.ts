@@ -188,9 +188,13 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
       Story.when(Thread.send(t1, "check 2", scheduled)),
       ...quietRun(/check 2/),
       lastResultIs(0),
+      Story.when(Thread.visit(t1)),
       Story.when(Thread.markUnread(t1)),
       Story.shell(t1, (shell) => {
-        assert.isTrue(DateTime.isLessThan(shell.lastVisitedAt!, shell.lastResultAt!));
+        assert.deepEqual(
+          shell.lastVisitedAt,
+          DateTime.subtract(shell.lastResultAt!, { milliseconds: 1 }),
+        );
       }),
 
       // This report ends while the next check already waits in the queue.
