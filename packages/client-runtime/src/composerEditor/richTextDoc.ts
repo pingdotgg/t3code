@@ -418,6 +418,7 @@ export const ComposerCodeBlockExtension = CodeBlock.extend({
       ...this.parent?.(),
       language: { default: "" },
       fence: { default: "```" },
+      indent: { default: "" },
       close: { default: "\n```" },
     };
   },
@@ -455,13 +456,14 @@ function codeBlockSource(
   let fence = typeof attrs.fence === "string" && attrs.fence ? attrs.fence : "```";
   const language = typeof attrs.language === "string" ? attrs.language : "";
   let close = typeof attrs.close === "string" ? attrs.close : "";
+  const indent = typeof attrs.indent === "string" ? attrs.indent : "";
   const content = node.textContent;
   // Use a longer fence when code contains a closing fence.
   const longest = Math.max(
     0,
     ...content
       .split("\n")
-      .filter((line) => isClosingFence(line.replace(/^ {1,3}/, ""), fence))
+      .filter((line) => isClosingFence(line, fence))
       .map((line) => /^ {0,3}([`~]+)/.exec(line)![1]!.length),
   );
   if (longest > 0) {
@@ -470,7 +472,7 @@ function codeBlockSource(
   }
   // Close before a following block so rebuilding does not absorb it as code.
   if (!close && followed) close = `\n${fence}`;
-  return { open: `${fence}${language}${content ? "\n" : ""}`, content, close };
+  return { open: `${indent}${fence}${language}${content ? "\n" : ""}`, content, close };
 }
 
 const ComposerListItemExtension = ListItem.extend({
@@ -627,18 +629,22 @@ function parseTaskPrefix(head: string): { prefix: TaskLinePrefix; markerLength: 
   };
 }
 
-export function parseOpeningFence(line: string): { fence: string; language: string } | null {
+/** An opening fence line, indented by at most three spaces as in CommonMark. */
+export function parseOpeningFence(
+  line: string,
+): { indent: string; fence: string; language: string } | null {
   // Unlike `.`, `[^\n]` accepts the stored \r in CRLF lines.
-  const match = /^(`{3,}|~{3,})([^\n]*)$/.exec(line);
+  const match = /^( {0,3})(`{3,}|~{3,})([^\n]*)$/.exec(line);
   if (!match) return null;
-  const fence = match[1]!;
-  const language = match[2]!;
+  const indent = match[1]!;
+  const fence = match[2]!;
+  const language = match[3]!;
   if (fence.startsWith("`") && language.includes("`")) return null;
-  return { fence, language };
+  return { indent, fence, language };
 }
 
 export function isClosingFence(line: string, fence: string): boolean {
-  const match = /^(`{3,}|~{3,})[ \t]*\r?$/.exec(line);
+  const match = /^ {0,3}(`{3,}|~{3,})[ \t]*\r?$/.exec(line);
   if (!match) return false;
   const run = match[1]!;
   return run[0] === fence[0] && run.length >= fence.length;
@@ -1091,7 +1097,7 @@ export function buildTiptapContent(
     entries.push({
       code: {
         type: "codeBlock",
-        attrs: { language, fence: opening.fence, close },
+        attrs: { language, fence: opening.fence, indent: opening.indent, close },
         ...(content ? { content: [{ type: "text", text: content }] } : {}),
       },
     });

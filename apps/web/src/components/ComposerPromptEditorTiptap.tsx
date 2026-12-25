@@ -130,6 +130,8 @@ import {
   exitCodeBlockOnTrailingBlankLines,
   indentCodeBlock,
   indentedNewlineInCodeBlock,
+  pairCodeFencesBetween,
+  pairTypedCodeFence,
   selectionInOneCodeBlock,
 } from "@t3tools/client-runtime/composer-editor/code-block";
 import {
@@ -1575,6 +1577,8 @@ function ComposerPromptEditorTiptapInner(
   };
 
   const capturedPastes = useRef(new WeakMap<ClipboardEvent, PastedComposerClipboard>());
+  /** The editor as a typed closing fence left it, so the Enter that habitually follows is not a send. */
+  const typedFence = useRef<EditorState | null>(null);
 
   /** `newLineAt` inserts on a fresh line created at that block boundary, in the same undo step. */
   const insertClipboardText = (
@@ -1594,6 +1598,9 @@ function ComposerPromptEditorTiptapInner(
           "paste",
         ).scrollIntoView(),
       );
+      // Code is pasted as it is; only a paste that is nothing but a fence closes the block.
+      const closed = /^\s*(`{3,}|~{3,})\s*$/.test(pastedText) && pairTypedCodeFence(view.state);
+      if (closed) view.dispatch(closed);
       return true;
     }
     // Shown Markdown source is parsed when the caret leaves, so paste one line into it as text.
@@ -1655,6 +1662,7 @@ function ComposerPromptEditorTiptapInner(
               $paste.node(-1),
             )
           : undefined;
+      const firstPasted = $paste.index(0);
       insertMarkdownParagraphs(
         text,
         skillLabelFor,
@@ -1715,6 +1723,11 @@ function ComposerPromptEditorTiptapInner(
             .run();
         },
       );
+      const paired =
+        richText &&
+        !literalText &&
+        pairCodeFencesBetween(view.state, firstPasted, view.state.selection.$from.index(0));
+      if (paired) view.dispatch(paired);
       scrollTiptapCaretIntoView(editorInstance);
     }
     return true;
@@ -1958,6 +1971,19 @@ function ComposerPromptEditorTiptapInner(
               view.dispatch(tr),
             );
           }
+          const fenced = typedFence.current;
+          if (
+            event.key === "Enter" &&
+            !event.shiftKey &&
+            fenced &&
+            fenced.doc === view.state.doc &&
+            fenced.selection.eq(view.state.selection)
+          ) {
+            typedFence.current = null;
+            event.preventDefault();
+            event.stopPropagation();
+            return true;
+          }
           if (
             event.key === "Enter" &&
             richText &&
@@ -1976,7 +2002,7 @@ function ComposerPromptEditorTiptapInner(
                 newlineInCode(view.state, dispatch)
               );
             }
-            if (convertCodeFenceOnEnter(view.state, (tr) => view.dispatch(tr))) {
+            if (!literalText && convertCodeFenceOnEnter(view.state, (tr) => view.dispatch(tr))) {
               event.preventDefault();
               event.stopPropagation();
               return true;
@@ -2041,6 +2067,16 @@ function ComposerPromptEditorTiptapInner(
         },
         handleTextInput: (view, from, to, text) => {
           if (!richText || view.composing || text.length !== 1) return false;
+          if (!literalText && (text === "`" || text === "~")) {
+            const typed = () => view.state.tr.insertText(text, from, to);
+            if (pairTypedCodeFence(view.state.apply(typed()))) {
+              view.dispatch(typed());
+              // Its own undo step, so undo gives the typed fence back.
+              view.dispatch(closeHistory(pairTypedCodeFence(view.state)!));
+              typedFence.current = view.state;
+              return true;
+            }
+          }
           const closer = SURROUND_CLOSE[text];
           const { selection } = view.state;
           // Compose preedit updates replace a range even without a user selection.

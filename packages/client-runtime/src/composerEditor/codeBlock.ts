@@ -112,7 +112,9 @@ export function exitCodeBlockOnClosingFence(
   const lineEnd = newlineAfter === -1 ? block.text.length : newlineAfter;
   const line = block.text.slice(lineStart, lineEnd);
   const node = state.selection.$from.parent;
-  if (caret !== lineEnd || !isClosingFence(line, String(node.attrs.fence))) return false;
+  // Auto-indent carries the code's indentation onto the closing line.
+  const closer = line.trimStart();
+  if (caret !== lineEnd || !isClosingFence(closer, String(node.attrs.fence))) return false;
 
   if (dispatch) {
     const { schema } = state;
@@ -121,7 +123,7 @@ export function exitCodeBlockOnClosingFence(
     const code = block.text.slice(0, Math.max(0, lineStart - 1));
     const rest = newlineAfter === -1 ? [] : block.text.slice(newlineAfter + 1).split("\n");
     const closed = node.type.create(
-      { ...node.attrs, close: `\n${line}` },
+      { ...node.attrs, close: `\n${closer}` },
       code ? schema.text(code) : null,
     );
     const start = state.selection.$from.before();
@@ -180,6 +182,134 @@ export function indentCodeBlock(
   return true;
 }
 
+interface Fence {
+  readonly indent: string;
+  readonly fence: string;
+  readonly language: string;
+}
+
+interface FencePair extends Fence {
+  /** Top-level block indexes of the two fence lines. */
+  readonly opener: number;
+  readonly closer: number;
+  readonly from: number;
+  readonly to: number;
+  readonly code: string;
+  readonly closeLine: string;
+}
+
+/**
+ * Pairs the literal fence lines among the top-level blocks in document order and returns the first
+ * pair `wanted` accepts. Lists and quotes cannot hold fences, and a finished code block ends the
+ * search for a partner; one the parser left unclosed still counts as an opening fence.
+ */
+function findFencePair(
+  state: EditorState,
+  wanted: (opener: number, closer: number) => boolean,
+): FencePair | null {
+  let open:
+    | (Fence & { readonly index: number; readonly from: number; readonly body: string })
+    | null = null;
+  let from = 0;
+  for (let index = 0; index < state.doc.childCount; index += 1) {
+    const node = state.doc.child(index);
+    const to = from + node.nodeSize;
+    const unclosed = node.type.name === "codeBlock" && !node.attrs.close;
+    const bare = unclosed && node.content.size === 0 && !node.attrs.language;
+    const line =
+      node.type.name === "paragraph"
+        ? serializeSelection(state.doc, from + 1, to - 1)
+        : bare
+          ? `${node.attrs.indent}${node.attrs.fence}`
+          : null;
+    if (open && line !== null && isClosingFence(line, open.fence)) {
+      if (wanted(open.index, index)) {
+        const openerEnd = open.from + state.doc.child(open.index).nodeSize;
+        const between =
+          index === open.index + 1 ? null : serializeSelection(state.doc, openerEnd + 1, from - 1);
+        const code = [open.body || null, between].filter((part) => part !== null).join("\n");
+        return { ...open, opener: open.index, closer: index, to, code, closeLine: line };
+      }
+      open = null;
+    } else if (unclosed) {
+      const { indent, fence, language } = node.attrs as Fence;
+      open = { indent, fence, language, index, from, body: node.textContent };
+    } else if (node.type.name === "codeBlock") {
+      open = null;
+    } else if (!open && line !== null) {
+      const opening = parseOpeningFence(line);
+      if (opening) open = { ...opening, index, from, body: "" };
+    }
+    from = to;
+  }
+  return null;
+}
+
+/** Replaces a pair with its block; `caret` says where typing carries on. */
+function pairingTransaction(
+  state: EditorState,
+  pair: FencePair,
+  caret: "inside" | "after" | "keep",
+): Transaction {
+  const { schema } = state;
+  const { indent, fence, language, code, closeLine, from, to } = pair;
+  const block = schema.nodes.codeBlock!.create(
+    { language, fence, indent, close: `\n${closeLine}` },
+    code ? schema.text(code) : null,
+  );
+  const transaction = state.tr.replaceWith(from, to, block);
+  const end = from + block.nodeSize;
+  const selectionReplaced = state.selection.from >= from && state.selection.from <= to;
+  if (caret === "after" || (caret === "keep" && selectionReplaced)) {
+    if (caret === "after" || !transaction.doc.resolve(end).nodeAfter) {
+      transaction.insert(end, schema.nodes.paragraph!.create());
+    }
+    transaction.setSelection(TextSelection.create(transaction.doc, end + 1));
+  } else if (caret === "inside") {
+    transaction.setSelection(TextSelection.create(transaction.doc, from + 1));
+  }
+  return transaction.scrollIntoView();
+}
+
+/** Pairs any fence lines that blocks `first` to `last` complete, as after a paste. */
+export function pairCodeFencesBetween(
+  state: EditorState,
+  first: number,
+  last: number,
+): Transaction | null {
+  const touched = (index: number) => index >= first && index <= last;
+  const pair = findFencePair(state, (opener, closer) => touched(opener) || touched(closer));
+  return pair ? pairingTransaction(state, pair, "keep") : null;
+}
+
+/**
+ * Called with the state a typed backtick or tilde leads to: the transaction that pairs the fence it
+ * just completed, or null. Only the exact length of the opening fence completes it, and inside an
+ * open block only on the last line, since lines below would leave the block.
+ */
+export function pairTypedCodeFence(state: EditorState): Transaction | null {
+  const { $from, empty } = state.selection;
+  if (!empty || $from.depth !== 1 || $from.parentOffset !== $from.parent.content.size) return null;
+  const completes = (line: string, fence: string) =>
+    isClosingFence(line, fence) && line.trim().length === fence.length;
+  if ($from.parent.type.spec.code === true) {
+    const { textContent } = $from.parent;
+    const line = textContent.slice(textContent.lastIndexOf("\n") + 1).trimStart();
+    if (!completes(line, String($from.parent.attrs.fence))) return null;
+    let exit: Transaction | null = null;
+    exitCodeBlockOnClosingFence(state, (transaction) => {
+      exit = transaction;
+    });
+    return exit;
+  }
+  if ($from.parent.type.name !== "paragraph") return null;
+  const caret = $from.index(0);
+  const pair = findFencePair(state, (_, closer) => closer === caret);
+  return pair && completes(pair.closeLine, pair.fence)
+    ? pairingTransaction(state, pair, "after")
+    : null;
+}
+
 /** Tiptap's input rules only fire on a space, leaving a fence followed by Enter literal. */
 export function convertCodeFenceOnEnter(
   state: EditorState,
@@ -189,17 +319,23 @@ export function convertCodeFenceOnEnter(
   // List and quote serializers cannot write fences, so allow only top-level paragraphs.
   if (!empty || $from.parent.type.name !== "paragraph" || $from.depth !== 1) return false;
   if ($from.parentOffset !== $from.parent.content.size) return false;
+  const caret = $from.index(0);
+  const pair = findFencePair(state, (opener, closer) => opener === caret || closer === caret);
+  if (pair) {
+    dispatch?.(pairingTransaction(state, pair, pair.closer === caret ? "after" : "inside"));
+    return true;
+  }
   const opening = parseOpeningFence(serializeSelection(state.doc, $from.start(), $from.end()));
   const codeBlock = state.schema.nodes.codeBlock;
   if (!opening || !codeBlock) return false;
 
   if (dispatch) {
     const blockStart = $from.before();
-    const { fence, language } = opening;
+    const { indent, fence, language } = opening;
     const transaction = state.tr.replaceWith(
       blockStart,
       blockStart + $from.parent.nodeSize,
-      codeBlock.create({ language, fence, close: `\n${fence}` }),
+      codeBlock.create({ language, fence, indent, close: `\n${fence}` }),
     );
     transaction.setSelection(TextSelection.create(transaction.doc, blockStart + 1));
     dispatch(transaction.scrollIntoView());
