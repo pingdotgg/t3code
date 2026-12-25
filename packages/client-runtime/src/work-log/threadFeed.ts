@@ -41,6 +41,7 @@ import {
   workEntryFileAction,
   workEntryFileLabel,
   resolveWorkEntryToolPresentation,
+  splitActiveWorkDurations,
   summarizeToolGroup,
   toolGroupSummaryKind,
   workEntriesViewedImages,
@@ -1838,6 +1839,10 @@ function deriveThreadFeedRunFolds(
         entries: group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex),
       })),
     ].filter((segment) => hidesNonCompactionWork(segment.entries));
+    const segmentDurations = splitActiveWorkDurations(
+      activeSpans,
+      segments.flatMap(({ steer }) => (steer === null ? [] : [steer.createdAt])),
+    ).slice(segments[0]?.steer ? 1 : 0);
     for (const [index, segment] of segments.entries()) {
       const firstHiddenEntry = segment.entries.find((entry) => hiddenEntryIds.has(entry.id));
       if (!firstHiddenEntry) continue;
@@ -1845,14 +1850,8 @@ function deriveThreadFeedRunFolds(
       const startsTurn = steer === null;
       const nextSegment = segments[index + 1];
       const showsStop = interrupted && nextSegment === undefined;
-      // Split active time at visible continuation folds, leaving wake gaps out of every fold.
-      const start = steer === null ? -Infinity : Date.parse(steer.createdAt);
-      const end = nextSegment?.steer ? Date.parse(nextSegment.steer.createdAt) : Infinity;
-      const elapsedMs = activeSpans.reduce(
-        (total, span) => total + Math.max(0, Math.min(end, span.end) - Math.max(start, span.start)),
-        0,
-      );
-      const duration = Number.isFinite(elapsedMs) ? formatDuration(elapsedMs, resolve) : null;
+      const elapsedMs = segmentDurations[index] ?? null;
+      const duration = elapsedMs !== null ? formatDuration(elapsedMs, resolve) : null;
       const label = startsTurn
         ? showsStop
           ? duration

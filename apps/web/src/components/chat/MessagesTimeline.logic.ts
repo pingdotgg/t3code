@@ -37,6 +37,7 @@ import {
   liveActivityToolStatus,
   normalizeCompactToolLabel,
   resolveWorkEntryToolPresentation,
+  splitActiveWorkDurations,
   summarizeToolGroup,
   toolGroupAction,
   workEntryFileAction,
@@ -1559,16 +1560,6 @@ function deriveTurnFolds(input: {
               .reduce<string | null>(maxIsoTimestamp, null) ?? span.start);
       return { start: Date.parse(span.start), end: Date.parse(end) };
     });
-    // Split active time at visible continuation folds, leaving wake gaps out of every fold.
-    const elapsedBetween = (from?: string, to?: string) => {
-      const start = from === undefined ? -Infinity : Date.parse(from);
-      const end = to === undefined ? Infinity : Date.parse(to);
-      const elapsed = activeSpans.reduce(
-        (total, span) => total + Math.max(0, Math.min(end, span.end) - Math.max(start, span.start)),
-        0,
-      );
-      return Number.isFinite(elapsed) ? elapsed : null;
-    };
     const firstSteer = group.steerSegments[0];
     const continuedSegments = group.steerSegments.flatMap(({ startIndex, steer }, index) => {
       const entries = group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex);
@@ -1577,7 +1568,10 @@ function deriveTurnFolds(input: {
         ? [{ steer, entries, anchorEntry }]
         : [];
     });
-    const elapsedMs = elapsedBetween(undefined, continuedSegments[0]?.steer.createdAt);
+    const [elapsedMs = null, ...continuedDurations] = splitActiveWorkDurations(
+      activeSpans,
+      continuedSegments.map(({ steer }) => steer.createdAt),
+    );
     const { resolve } = input;
     const duration = elapsedMs !== null ? formatDuration(elapsedMs, resolve) : null;
     const label =
@@ -1602,7 +1596,7 @@ function deriveTurnFolds(input: {
     });
     for (const [index, { steer, entries, anchorEntry }] of continuedSegments.entries()) {
       const nextSegment = continuedSegments[index + 1];
-      const segmentMs = elapsedBetween(steer.createdAt, nextSegment?.steer.createdAt);
+      const segmentMs = continuedDurations[index] ?? null;
       const continuationLabel =
         segmentMs !== null
           ? resolve(msg`Continued for ${{ duration: formatDuration(segmentMs, resolve) }}`)

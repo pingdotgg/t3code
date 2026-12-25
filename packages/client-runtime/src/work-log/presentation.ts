@@ -44,6 +44,28 @@ import type { M } from "gt-i18n";
 
 export type WorkLogToolLifecycleStatus = RuntimeItemStatus | "stopped" | "idle";
 
+export function splitActiveWorkDurations(
+  activeSpans: ReadonlyArray<{ start: number; end: number }>,
+  visibleSteerTimestamps: ReadonlyArray<string>,
+): Array<number | null> {
+  // Steers are in event order, even when their wall-clock timestamps move backward.
+  let latestBoundary = -Infinity;
+  const boundaries = visibleSteerTimestamps.map((timestamp) => {
+    const boundary = Date.parse(timestamp);
+    if (!Number.isFinite(boundary)) return boundary;
+    latestBoundary = Math.max(latestBoundary, boundary);
+    return latestBoundary;
+  });
+  return [...boundaries, Infinity].map((end, index) => {
+    const start = boundaries[index - 1] ?? -Infinity;
+    const elapsed = activeSpans.reduce(
+      (total, span) => total + Math.max(0, Math.min(end, span.end) - Math.max(start, span.start)),
+      0,
+    );
+    return Number.isFinite(elapsed) ? elapsed : null;
+  });
+}
+
 export function toolItemForDisplay(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   switch (item.type) {
     case "command_execution":
