@@ -280,7 +280,10 @@ export const makeLiveStreamBudget = Effect.fn("makeLiveStreamBudget")(function* 
           release(inFlight);
           inFlight = [];
           yield* check;
-          const items = yield* Effect.raceFirst(source.pull, Deferred.await(failed));
+          const items = yield* Effect.raceFirst(source.pull, Deferred.await(failed)).pipe(
+            // Closing the source on overflow can interrupt its pull before `failed` settles the race.
+            Effect.tapCause(() => check),
+          );
           inFlight = items;
           yield* check;
           return Arr.map(items, (item) => item.value);
