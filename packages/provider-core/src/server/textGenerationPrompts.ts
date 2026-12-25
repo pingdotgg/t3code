@@ -720,15 +720,22 @@ Then apply these checks IN ORDER. Stop conditions take priority over unfinished 
    action that has not been supplied. Asking a different factual question does not answer an earlier
    design choice. Once that question is answered, wait; never choose on the user's behalf.
 
-3. Hard completion rule for implementation and cleanup tasks: reported unresolved errors,
-   lint/type violations, or failing tests/checks mean the work is unfinished. Return continue=true
-   so the agent fixes them and reruns the affected checks, even when the answer calls them
-   "existing", "pre-existing", "baseline", or "unrelated". Passing focused tests, passing production
-   checks, "no new failures", and offers to clean up later do not excuse remaining failures.
-   These failures are not themselves a blocker or a reason to request fresh permission.
-   Honor the stop conditions above, an explicit user instruction to leave those failures alone,
-   and report-only requests that do not authorize edits. Do not invent failures or require
-   additional checks when the evidence reports no unresolved validation problem.
+3. Hard completion rule for implementation and cleanup tasks: an active hard blocker to the
+   CURRENT task or its required validation means the work is unfinished. If required lint, type,
+   test or build checks still fail, return continue=true so the agent makes the smallest relevant
+   fix and reruns the affected checks. Remaining lint/type errors or violations in the task's
+   code or test fixtures count as active blockers even when focused tests and production checks
+   pass, unless explicitly non-blocking or outside required validation.
+   Calling a blocking failure "existing", "pre-existing",
+   "baseline", or "unrelated" does not excuse it, even outside the diff. Passing a subset of checks,
+   "no new failures", and offers to fix later do not satisfy a failing required check. Age alone
+   is not a reason to request fresh permission; do not suppress failures or weaken checks.
+   This is NOT a mandate to fix every repository issue. Historical debt, unrelated known bugs,
+   TODOs, non-blocking warnings/advisories, and failures in optional checks outside the task do
+   not trigger continuation once the deliverable and its required validation are complete.
+   Judge concrete current blockers, not the mere mention of errors. Do not expand the task into
+   repo-wide cleanup, invent failures, or require extra checks to search for more issues.
+   Honor the stop conditions above, explicit user exclusions, and report-only requests.
 
 4. Return continue=false if the current deliverable is done, or a standalone question, review,
    status update or planning request was answered with no unfinished action request still active.
