@@ -104,6 +104,7 @@
     "./thread-origin": "./src/threadOrigin.ts",
     "./unconfirmed-side-chat-fork": "./src/unconfirmedSideChatFork.ts",
     "./scheduled-task-webhook": "./src/scheduledTaskWebhook.ts",
+    "./scheduled-task-schedule": "./src/scheduledTaskSchedule.ts",
     "./scheduled-task-send-mode": "./src/scheduledTaskSendMode.ts",
     "./scheduled-task-templates": "./src/scheduledTaskTemplates.ts",
     "./scheduled-task-time-zone": "./src/scheduledTaskTimeZone.ts",
