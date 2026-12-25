@@ -1,6 +1,6 @@
 import { CommandId, MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { IDLE_COMPACTION_TEXT } from "@t3tools/contracts/orchestrationV2";
-import { scheduledTaskThreadMode } from "@t3tools/contracts/scheduledTask";
+import { type ScheduledTask, scheduledTaskThreadMode } from "@t3tools/contracts/scheduledTask";
 import {
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
@@ -21,10 +21,23 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
+/** When this task next continues the thread's conversation, or null. */
+function nextRunInThreadMs(task: ScheduledTask, threadId: ThreadId): number | null {
+  if (
+    !task.enabled ||
+    task.threadId !== threadId ||
+    scheduledTaskThreadMode(task) !== "continue" ||
+    task.nextRunAt === null
+  )
+    return null;
+  const nextRunMs = Date.parse(task.nextRunAt);
+  return Number.isFinite(nextRunMs) ? nextRunMs : null;
+}
+
 /**
  * Sends `/compact` to an idle Claude thread shortly before its prompt cache expires, or right
- * away when its scheduled task fires again after expiry (Codex's cache never expires). Timers
- * live in memory, so a restart skips compactions still waiting.
+ * away after a scheduled run when no task continues it before expiry (Codex's cache never
+ * expires). Timers live in memory, so a restart skips compactions still waiting.
  */
 export const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -44,16 +57,7 @@ export const make = Effect.gen(function* () {
     );
     if (message?.scheduledTaskId === undefined) return null;
     const task = yield* scheduledTasks.findSettled(message.scheduledTaskId);
-    if (
-      task === null ||
-      !task.enabled ||
-      task.threadId !== threadId ||
-      scheduledTaskThreadMode(task) !== "continue" ||
-      task.nextRunAt === null
-    )
-      return null;
-    const nextRunMs = Date.parse(task.nextRunAt);
-    return Number.isFinite(nextRunMs) ? nextRunMs : null;
+    return task === null ? null : nextRunInThreadMs(task, threadId);
   });
 
   const compactWhenDue = Effect.fn("IdleCompactionService.compactWhenDue")(
@@ -138,8 +142,16 @@ export const make = Effect.gen(function* () {
         if (window?.runId !== run.id) return;
         // The next scheduled run would miss the cache, so compact while it is warm, unless
         // this run's own native background work is still running.
-        const compactNow =
+        let compactNow =
           nextRunMs !== null && nextRunMs > window.endMs && !window.hasNativeBackgroundWork;
+        if (compactNow) {
+          // Another task may still reuse the warm cache.
+          const { tasks } = yield* scheduledTasks.list();
+          compactNow = tasks.every((task) => {
+            const taskRunMs = nextRunInThreadMs(task, threadId);
+            return taskRunMs === null || taskRunMs > window.endMs;
+          });
+        }
         if (!compactNow && recordsMode !== "beforeCacheExpires") return;
         if (!compactNow && nowMs < window.startMs) {
           yield* Effect.sleep(Duration.millis(window.startMs - nowMs));
