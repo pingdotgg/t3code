@@ -4946,6 +4946,17 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("tells a grouped command from a path", () =>
+    Effect.gen(function* () {
+      const list = req("command.list", "<any>", dirResp([{ name: "git/hello" }]));
+      const { session } = yield* openHarness([...opening, ...list, ...list]);
+      const runs = (text: string) =>
+        session.runsAsCommand!({ message: { text, attachments: [] }, cwd: WORK });
+      assert.isTrue(yield* runs("/git/hello WORLD"));
+      assert.isFalse(yield* runs("/home/me/x.ts fails"));
+    }),
+  );
+
   it.effect("preserves legacy /goal command", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openResumed(

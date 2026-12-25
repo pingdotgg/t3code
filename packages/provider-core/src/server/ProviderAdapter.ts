@@ -1046,6 +1046,14 @@ export interface ProviderAdapterSessionRuntime {
    * arrive as references the agent reads with a tool.
    */
   readonly prefersMessageReferences?: boolean;
+  /**
+   * Whether the provider would run this message as one of its own commands. Asked only when the
+   * first word could also be a path (`/git/hello`); a provider without such names leaves it out.
+   */
+  readonly runsAsCommand?: (input: {
+    readonly message: Pick<ProviderAdapterTurnInput["message"], "text" | "attachments">;
+    readonly cwd: string | null;
+  }) => Effect.Effect<boolean>;
   /** Whether the running provider can confirm which restart prompt it recorded. */
   readonly supportsRestartSteerReceipts?: () => boolean;
   /** Native steers stay pending from submission until this session reports a receipt. */

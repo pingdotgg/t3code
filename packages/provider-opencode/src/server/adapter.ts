@@ -4074,6 +4074,18 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             .filter(Boolean)
             .join("\n\n");
 
+        const findCommand = Effect.fnUntraced(function* (text: string, signal?: AbortSignal) {
+          const match = text.trim().match(/^\/(\S+)(?:\s+([\s\S]*))?$/);
+          if (!match) return undefined;
+          const commands = yield* OpenCodeRuntime.loadOpenCodeCommands(client, signal).pipe(
+            Effect.timeout("10 seconds"),
+            Effect.orElseSucceed(() => []),
+          );
+          return commands.some((entry) => entry.name === match[1])
+            ? { name: match[1]!, arguments: match[2] ?? "" }
+            : undefined;
+        });
+
         // Native commands await generation; user-message receipts admit their background requests.
         const submitPrompt = Effect.fn("OpenCode.submitPrompt")(function* (
           state: OpenCodeThreadState,
@@ -4111,13 +4123,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             system: turnSystemPrompt(turn, selectedVariant),
             ...(selectedVariant === undefined ? {} : { variant: selectedVariant }),
           };
-          const match = messageText.trim().match(/^\/(\S+)(?:\s+([\s\S]*))?$/);
-          const command = match
-            ? (yield* OpenCodeRuntime.loadOpenCodeCommands(client, abortController.signal).pipe(
-                Effect.timeout("10 seconds"),
-                Effect.orElseSucceed(() => []),
-              )).find((entry) => entry.name === match[1])
-            : undefined;
+          const command = yield* findCommand(messageText, abortController.signal);
           yield* onPromptOffer;
           if (!command) {
             return yield* sdkCall(
@@ -4137,7 +4143,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             sessionID: payload.sessionID,
             messageID: payload.messageID,
             command: command.name,
-            arguments: match?.[2] ?? "",
+            arguments: command.arguments,
             ...(payload.model
               ? { model: `${payload.model.providerID}/${payload.model.modelID}` }
               : {}),
@@ -4914,6 +4920,8 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           applyPreparedCompaction,
           discardPreparedCompaction,
           compactionThreshold,
+          runsAsCommand: ({ message }) =>
+            findCommand(message.text).pipe(Effect.map((command) => command !== undefined)),
           resumeTurn: (input) => runtimeSession.startTurn(ProviderAdapter.resumeTurnInput(input)),
           startTurn: Effect.fn("OpencodeAdapter.startTurn")(
             function* (turnInput) {

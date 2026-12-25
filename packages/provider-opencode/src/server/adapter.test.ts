@@ -2294,6 +2294,10 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
             promptAsync: async () => ((promptCalls += 1), ok(true)),
           },
         });
+        const runsAsCommand = (text: string) =>
+          a.session.runsAsCommand!({ message: { text, attachments: [] }, cwd: "/workspace" });
+        assert.isTrue(yield* runsAsCommand("/git/review staged changes"));
+        assert.isFalse(yield* runsAsCommand("/home/me/x.ts fails"));
         const start = yield* a.thread
           .startTurn("/git/review staged changes", {
             attachments: [

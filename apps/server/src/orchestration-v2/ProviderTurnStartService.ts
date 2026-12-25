@@ -96,6 +96,7 @@ import {
 } from "@t3tools/provider-core/server/handoffBudget";
 import {
   deliverContextHandoffs,
+  isPathOrCommandMessage,
   isSlashCommandMessage,
   scheduledResponseContext,
   withInlineContext,
@@ -1093,6 +1094,12 @@ export const layer: Layer.Layer<
       const slashCommandMessageIds = new Set(
         projection.messages.filter(isSlashCommandMessage).map((candidate) => candidate.id),
       );
+      // Before the session can tell a grouped command from a path. Only for undelivered handoffs:
+      // a completed turn that opened with a path has delivered its own.
+      const mayBeCommandMessageIds = new Set([
+        ...slashCommandMessageIds,
+        ...projection.messages.filter(isPathOrCommandMessage).map((candidate) => candidate.id),
+      ]);
       let deliveredRuns: ReadonlySet<RunId> | undefined;
       const deliveredRunIds = () =>
         (deliveredRuns ??= new Set(
@@ -1142,7 +1149,7 @@ export const layer: Layer.Layer<
         isRewoundBoundaryHandoff &&
         firstHandoff.delivery === undefined &&
         keptAcceptedAfterFirstHandoff.every((source) =>
-          slashCommandMessageIds.has(source.userMessageId),
+          mayBeCommandMessageIds.has(source.userMessageId),
         )
           ? firstHandoff
           : undefined;
@@ -1173,7 +1180,7 @@ export const layer: Layer.Layer<
                   (source.status === "completed" &&
                     handoff.delivery === undefined &&
                     // Slash command turns defer history to the next turn.
-                    slashCommandMessageIds.has(source.userMessageId))),
+                    mayBeCommandMessageIds.has(source.userMessageId))),
             )));
       const isSideChatHandoff = (handoff: OrchestrationV2ContextHandoff) =>
         projection.thread.lineage.sideChat === true &&
@@ -1744,6 +1751,29 @@ export const layer: Layer.Layer<
         return;
       }
       const session = sessionResult.success;
+      if (session.runsAsCommand !== undefined) {
+        // Turns since the last ordinary prompt may still owe context; that prompt settled the rest.
+        const unsettled = [providerMessage];
+        const messagesById = new Map(projection.messages.map((source) => [source.id, source]));
+        for (const source of projection.runs.toReversed()) {
+          if (source.ordinal >= run.ordinal || source.providerThreadId !== run.providerThreadId)
+            continue;
+          const sent = messagesById.get(source.userMessageId);
+          if (sent === undefined) continue;
+          if (isPathOrCommandMessage(sent)) unsettled.push(sent);
+          else if (source.status === "completed" && !isSlashCommandMessage(sent)) break;
+        }
+        for (const candidate of unsettled) {
+          if (
+            isPathOrCommandMessage(candidate) &&
+            (yield* session.runsAsCommand({ message: candidate, cwd: resolvedRuntimePolicy.cwd }))
+          ) {
+            slashCommandMessageIds.add(candidate.id);
+          }
+        }
+      }
+      const isCommandMessage = (candidate: typeof message) =>
+        isSlashCommandMessage(candidate) || slashCommandMessageIds.has(candidate.id);
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       // A compaction carries no inline history, so with a full summary still pending the native
       // session holds none of the conversation: compacting it would summarize nothing.
@@ -1910,7 +1940,7 @@ export const layer: Layer.Layer<
           ),
           message: isCompactionCommandMessage(providerMessage)
             ? "compaction"
-            : isSlashCommandMessage(providerMessage)
+            : isCommandMessage(providerMessage)
               ? "other_slash"
               : "normal",
           run,
@@ -1943,7 +1973,7 @@ export const layer: Layer.Layer<
       });
       let effectiveHandoffs = handoffs;
       let resumeFellBack = false;
-      const slashCommand = isSlashCommandMessage(providerMessage);
+      const slashCommand = isCommandMessage(providerMessage);
       const goalDriver =
         session.driver === "codex" ||
         session.driver === "claudeAgent" ||
@@ -2002,7 +2032,7 @@ export const layer: Layer.Layer<
         reply.scheduledTaskId === undefined &&
         reply.notification === undefined &&
         !reply.context?.records.some((record) => record.kind === "response") &&
-        !isSlashCommandMessage(reply);
+        !isCommandMessage(reply);
       let scheduledContext = "";
       // An answered question continued a scheduled session, whose reply the conversation never saw.
       const continuedScheduledSession = (continued: typeof run) => {
@@ -2070,11 +2100,7 @@ export const layer: Layer.Layer<
         projection.providerTurns,
         projection.attempts,
       );
-      let compactionMessageIdSet: ReadonlySet<string> | undefined;
-      const compactionMessageIds = () =>
-        (compactionMessageIdSet ??= new Set(
-          projection.messages.filter(isSlashCommandMessage).map((candidate) => candidate.id),
-        ));
+      const compactionMessageIds = () => slashCommandMessageIds;
       const restartCancelledWork = pendingRestartCancelledBackgroundWork({
         runs: projection.runs,
         providerTurns: projection.providerTurns,
@@ -2355,7 +2381,7 @@ export const layer: Layer.Layer<
             const source = runsById.get(attempt.runId);
             if (source === undefined) continue;
             const message = messagesById.get(source.userMessageId);
-            if (message !== undefined && isSlashCommandMessage(message)) continue;
+            if (message !== undefined && isCommandMessage(message)) continue;
             lastPromptOrdinal = Math.max(lastPromptOrdinal, source.ordinal);
           }
           const attachments = missedHistory.flatMap((item) =>

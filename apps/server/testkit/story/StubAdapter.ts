@@ -38,6 +38,8 @@ export interface StoryProviderConfig {
   readonly supportsResumeTurn?: boolean;
   readonly reportsSteerAcceptance?: boolean;
   readonly prefersMessageReferences?: boolean;
+  /** Commands the provider knows, for names that could also be a path. */
+  readonly commands?: ReadonlyArray<string>;
   readonly backgroundTasksEndWithProcess?: true;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   readonly hasRunningDetachedCommand?: Effect.Effect<boolean>;
@@ -185,6 +187,15 @@ export const make = (input: {
         prefersMessageReferences: input.config.prefersMessageReferences === true,
         supportsRestartSteerReceipts: () => driver === "codex",
         reportsSteerAcceptance: input.config.reportsSteerAcceptance === true,
+        ...(input.config.commands === undefined
+          ? {}
+          : {
+              runsAsCommand: ({ message }) =>
+                Effect.succeed(
+                  input.config.commands?.includes(message.text.trim().split(/\s/u)[0]!.slice(1)) ===
+                    true,
+                ),
+            }),
         ...(input.config.backgroundTasksEndWithProcess === true
           ? { backgroundTasksEndWithProcess: true as const }
           : {}),

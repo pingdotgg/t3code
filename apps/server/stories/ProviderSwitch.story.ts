@@ -731,7 +731,7 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
     providers: {
       codex: { driver: "codex" },
       claude: { driver: "claudeAgent" },
-      opencode: { driver: "opencode" },
+      opencode: { driver: "opencode", commands: ["git/hello"] },
     },
   });
   const { codex, claude, opencode } = story.providers;
@@ -758,6 +758,24 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
       );
     },
   );
+
+  it.effect("hands history to a message that opens with a path", () => {
+    const t1 = Thread.ref("path-handoff");
+    return story(
+      Story.runningTurn(t1, "analyze bug"),
+      Story.emit(Provider.assistantMessage(t1, "ROOT_CAUSE_XYZ")),
+      Story.emit(Provider.turnCompleted(t1)),
+
+      Story.when(Thread.switchProvider(t1, opencodeModel)),
+      Story.when(Thread.send(t1, "/home/me/x.ts fails")),
+      Story.call(codex.unloadThread, { threadId: t1 }),
+      Story.succeed(codex.unloadThread),
+      Story.turnStarts(t1, /ROOT_CAUSE_XYZ[\s\S]*\/home\/me\/x\.ts fails$/, {
+        provider: opencode,
+      }),
+      Story.emit(Provider.turnCompleted(t1)),
+    );
+  });
 
   it.effect(
     "[PR #40670] preserves handoff context on the next turn when the first switched turn fails",

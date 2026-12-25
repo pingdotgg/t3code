@@ -5888,6 +5888,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return mentions.filter((name) => known.has(name));
     });
 
+    const hasCommand = (name: string, location: { readonly directory: string }) =>
+      client.command.list({ location }).pipe(
+        Effect.timeout(INVENTORY_TIMEOUT),
+        Effect.map((list) => list.data.some((entry) => entry.name === name)),
+        Effect.orElseSucceed(() => false),
+      );
+
     const submit = Effect.fnUntraced(function* (
       sessionId: string,
       turnInput: ProviderAdapter.ProviderAdapterTurnInput,
@@ -5921,12 +5928,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const location = { directory: turnInput.runtimePolicy.cwd ?? host.paths.cwd };
       const command = bare ? commandOf(text) : undefined;
       if (command !== undefined) {
-        const commands = yield* client.command.list({ location }).pipe(
-          Effect.timeout(INVENTORY_TIMEOUT),
-          Effect.map((list) => list.data),
-          Effect.orElseSucceed(() => []),
-        );
-        if (commands.some((entry) => entry.name === command.name)) {
+        if (yield* hasCommand(command.name, location)) {
           // session.command neither accepts nor returns our ID; record the preceding history boundary.
           const newest = yield* client.message.list({ sessionID, order: "desc", limit: 1 });
           const before = newest.data[0]?.id ?? null;
@@ -6213,6 +6215,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       ),
       compactThread: (turnInput) =>
         runtime.startTurn({ ...turnInput, message: { ...turnInput.message, text: "/compact" } }),
+      runsAsCommand: ({ message, cwd }) => {
+        const command = message.attachments.length === 0 ? commandOf(message.text) : undefined;
+        return command === undefined
+          ? Effect.succeed(false)
+          : hasCommand(command.name, { directory: cwd ?? host.paths.cwd });
+      },
       resumeTurn: (input) => runtime.startTurn(ProviderAdapter.resumeTurnInput(input)),
       startTurn: Effect.fn("OpenCode2Adapter.startTurn")(
         function* (turnInput) {
