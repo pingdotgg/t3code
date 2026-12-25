@@ -3707,20 +3707,7 @@ const layerWsRpc = (
           function* (input: OrchestrationV2GetArchivedShellSnapshotInput) {
             const { threads, projects, snapshotSequence } = yield* loadShellSnapshotParts({
               sql,
-              readThreads: Effect.gen(function* () {
-                const ranges =
-                  input.newest === undefined
-                    ? []
-                    : yield* threadManagement.listArchivedThreadRanges(input.newest);
-                const decode = yield* threadManagement.readShellSnapshot({
-                  location: "archive",
-                  archivedRange: ranges[0] ?? input.range,
-                });
-                return Effect.map(decode, (snapshot) => ({
-                  ...snapshot,
-                  older: ranges.slice(1),
-                }));
-              }),
+              readThreads: threadManagement.readArchivedThreads(input),
               // The answer that listed this range already named the projects.
               listProjects:
                 input.range === undefined ? projectStore.listShells() : Effect.succeed([]),

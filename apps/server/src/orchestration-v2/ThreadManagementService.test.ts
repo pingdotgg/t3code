@@ -1274,3 +1274,47 @@ it.effect("item, timeline and transcript reads carry a running command's live ou
     }),
   );
 });
+
+it.effect("reads the newest archived threads and names the ranges after them", () =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const older = ThreadId.make("thread:archive-parts:older");
+    const newer = ThreadId.make("thread:archive-parts:newer");
+    for (const threadId of [older, newer]) {
+      yield* threads.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`${threadId}:create`),
+        threadId,
+        projectId: ProjectId.make("project:archive-parts"),
+        title: "Archived",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* TestClock.adjust("1 second");
+      yield* threads.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make(`${threadId}:archive`),
+        threadId,
+      });
+    }
+    const read = Effect.fnUntraced(function* (
+      part: Parameters<typeof threads.readArchivedThreads>[0],
+    ) {
+      const snapshot = yield* yield* threads.readArchivedThreads(part);
+      return { ids: snapshot.archivedThreads.map(({ id }) => id), older: snapshot.older };
+    });
+
+    const newest = yield* read({ newest: 1 });
+    expect(newest.ids).toEqual([newer]);
+    expect(newest.older).toHaveLength(1);
+    expect(yield* read({ range: newest.older[0]! })).toEqual({ ids: [older], older: [] });
+    const whole = yield* read({});
+    expect(whole.ids).toHaveLength(2);
+    expect(whole.older).toEqual([]);
+  }).pipe(Effect.provide(makeLayer())),
+);

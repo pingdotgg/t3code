@@ -24,7 +24,9 @@ import {
   type OrchestrationV2ForceStopThreadInput,
   type OrchestrationV2ForceStopThreadResult,
   type OrchestrationV2Actor,
+  type OrchestrationV2ArchivedThreadRange,
   type OrchestrationV2Command,
+  type OrchestrationV2GetArchivedShellSnapshotInput,
   type OrchestrationV2GetTurnItemResult,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2ConversationMessage,
@@ -534,12 +536,23 @@ export interface ThreadManagementServiceShape {
   readonly listActiveShellIndex: Orchestrator.OrchestratorV2["Service"]["listActiveShellIndex"];
   readonly listActiveThreadPage: Orchestrator.OrchestratorV2["Service"]["listActiveThreadPage"];
   readonly listOlderSettledThreads: Orchestrator.OrchestratorV2["Service"]["listOlderSettledThreads"];
-  readonly listArchivedThreadRanges: Orchestrator.OrchestratorV2["Service"]["listArchivedThreadRanges"];
-  readonly readShellSnapshot: (
-    options?: Pick<
-      ShellSnapshotOptions,
-      "location" | "familyOf" | "worktreePath" | "threadIds" | "archivedRange"
+  /**
+   * Reads one part of the archive, or all of it. `older` lists the ranges after the `newest` threads.
+   * The returned decode runs after the caller's transaction, like that of `readShellSnapshot`.
+   */
+  readonly readArchivedThreads: (
+    part: Pick<OrchestrationV2GetArchivedShellSnapshotInput, "newest" | "range">,
+  ) => Effect.Effect<
+    Effect.Effect<
+      OrchestrationV2ThreadShellSnapshot & {
+        readonly older: ReadonlyArray<OrchestrationV2ArchivedThreadRange>;
+      },
+      Orchestrator.OrchestratorV2Error
     >,
+    Orchestrator.OrchestratorV2Error
+  >;
+  readonly readShellSnapshot: (
+    options?: Pick<ShellSnapshotOptions, "location" | "familyOf" | "worktreePath" | "threadIds">,
   ) => Effect.Effect<
     Effect.Effect<OrchestrationV2ThreadShellSnapshot, Orchestrator.OrchestratorV2Error>,
     Orchestrator.OrchestratorV2Error
@@ -2650,7 +2663,18 @@ const make = Effect.gen(function* () {
     listActiveShellIndex: orchestrator.listActiveShellIndex,
     listActiveThreadPage: orchestrator.listActiveThreadPage,
     listOlderSettledThreads: orchestrator.listOlderSettledThreads,
-    listArchivedThreadRanges: orchestrator.listArchivedThreadRanges,
+    readArchivedThreads: Effect.fn("ThreadManagementService.readArchivedThreads")(function* ({
+      newest,
+      range,
+    }) {
+      const ranges =
+        newest === undefined ? [] : yield* orchestrator.listArchivedThreadRanges(newest);
+      const decode = yield* orchestrator.readShellSnapshot({
+        location: "archive",
+        archivedRange: ranges[0] ?? range,
+      });
+      return Effect.map(decode, (snapshot) => ({ ...snapshot, older: ranges.slice(1) }));
+    }),
     readShellSnapshot: orchestrator.readShellSnapshot,
     getThreadShell: orchestrator.getThreadShell,
     findAppOwnedTaskThreadId: orchestrator.findAppOwnedTaskThreadId,
