@@ -9,9 +9,6 @@
     "./server/driver": "./src/server/driver.ts",
     "./server/usage": "./src/server/usage.ts"
   },
-  "scripts": {
-    "test": "vp test run --config ../../vite.config.ts --dir ."
-  },
   "dependencies": {
     "@t3tools/contracts": "workspace:*",
     "@t3tools/provider-core": "workspace:*",

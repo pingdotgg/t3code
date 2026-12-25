@@ -451,14 +451,12 @@ export function customModelSlugProblem(
   resolve: M,
 ): string | null {
   const slug = normalizeCustomModelSlug(input);
-  if (!slug) return resolve(msg("Enter a model slug."));
+  if (!slug) return resolve(msg("Enter a model ID."));
   if (models.some((model) => !model.isCustom && model.slug === slug)) {
     return resolve(msg("That model is already built in."));
   }
   if (slug.length > MAX_CUSTOM_MODEL_LENGTH) {
-    return resolve(
-      msg`Model slugs must be ${{ max: MAX_CUSTOM_MODEL_LENGTH }} characters or less.`,
-    );
+    return resolve(msg`Model IDs must be ${{ max: MAX_CUSTOM_MODEL_LENGTH }} characters or fewer.`);
   }
   return customModels.some((entry) => entry.slug === slug)
     ? resolve(msg("That custom model is already saved."))
