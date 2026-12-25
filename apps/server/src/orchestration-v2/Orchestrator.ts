@@ -14522,6 +14522,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       return yield* unattendedRefusal;
     }
+    const alreadyFirst =
+      queuedRunsInDeliveryOrder(projection).find(
+        (run) => !isAutomaticCompletionRun(projection, run),
+      )?.id === queuedRun.id;
     // A compacting turn cannot take steering input, so steering skips the compaction instead.
     if (
       target !== undefined &&
@@ -14530,6 +14534,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       if (goalCommand !== null) {
         yield* ensureGoalCommandSupported(command, queuedMessage, modelSelection.instanceId);
+      }
+      const canStop =
+        isLiveRun(target) && !(yield* stopReachedRun(command, command.threadId, target.id));
+      const { turnItems } = yield* loadProjectionForCommand(command, ["turnItems"], {
+        turnItemTypes: ["command_execution", "dynamic_tool", "subagent"],
+        turnItemStatuses: ["pending", "running", "waiting"],
+      });
+      // Stopping would end the provider's background work too, so the compaction finishes first.
+      // Delegated tasks and workspace preparation run outside the provider and survive. Session
+      // probes don't fit here: some providers report their own running turn as pending work.
+      const waitsForCompaction =
+        canStop &&
+        (projection.providerThreads.some(
+          (thread) =>
+            thread.id === target.providerThreadId &&
+            (thread.pendingBackgroundTasks ?? []).length > 0,
+        ) ||
+          pendingBackgroundTurnItems({ turnItems, runs: projection.runs }).some((item) =>
+            item.type === "subagent"
+              ? item.origin !== "app_owned"
+              : item.type !== "command_execution" || item.input !== WORKSPACE_PREPARATION_INPUT,
+          ));
+      if (waitsForCompaction && alreadyFirst) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause:
+            "Background agents or commands are still running, so this message runs after the compaction.",
+        });
       }
       yield* emitEvent({
         type: "run.updated",
@@ -14540,15 +14573,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: { ...queuedRun, queuePosition: 1 },
       });
-      const stops =
-        isLiveRun(target) && !(yield* stopReachedRun(command, command.threadId, target.id));
       return yield* stopRunForQueuedCommand({
         command,
         events,
         effects,
         projection,
         queuedRunId: queuedRun.id,
-        targetRunId: stops ? target.id : undefined,
+        targetRunId: canStop && !waitsForCompaction ? target.id : undefined,
         reason: "Skipped compaction to send a queued message",
         now,
       });
@@ -14602,10 +14633,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         goalCommandStopsActiveRun(goalCommand, goal?.status ?? null) &&
         (targetMessage === undefined || !isNativeMaintenanceCommand(targetMessage)) &&
         !(yield* stopReachedRun(command, command.threadId, target.id));
-      const alreadyFirst =
-        queuedRunsInDeliveryOrder(projection).find(
-          (run) => !isAutomaticCompletionRun(projection, run),
-        )?.id === queuedRun.id;
       if (!stops && alreadyFirst) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
