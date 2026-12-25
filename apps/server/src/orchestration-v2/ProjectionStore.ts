@@ -47,7 +47,6 @@ import {
   ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
   orchestrationV2RunWorkStartedAt,
   type OrchestrationV2ThreadLinkMetadata,
-  type OrchestrationV2SearchThreadInput,
   type OrchestrationV2SearchThreadResult,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2AppThread,
@@ -87,7 +86,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { HANDOFF_COMMAND_OUTPUT_CHARS } from "@t3tools/provider-core/server/handoffBudget";
-import { makeThreadFind } from "./ThreadFind.ts";
+import { makeThreadFind, type ThreadFindInput } from "./ThreadFind.ts";
 import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { truncatedCommandNotificationPrefix } from "@t3tools/shared/toolActivity";
@@ -893,10 +892,10 @@ export interface OlderSettledThreadsListing {
 
 export interface ProjectionStoreV2Shape {
   readonly searchThreadStream: (
-    input: OrchestrationV2SearchThreadInput,
+    input: ThreadFindInput,
   ) => Stream.Stream<OrchestrationV2SearchThreadResult, ProjectionStoreV2Error>;
   readonly searchThread: (
-    input: OrchestrationV2SearchThreadInput,
+    input: ThreadFindInput,
   ) => Effect.Effect<OrchestrationV2SearchThreadResult, ProjectionStoreV2Error>;
   /** Files thread deletion may remove; `includeShownByLiveFork` adds ones a live fork shows. */
   readonly getThreadAttachmentIds: (

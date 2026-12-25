@@ -5,11 +5,10 @@ import {
 } from "@t3tools/contracts/filesystem";
 import {
   extractInlineCodeSpans,
-  inlineCodeFilePathCandidate,
-  resolveMarkdownFileLink,
+  inlineCodeHostPath,
+  mayHaveHostPathInlineCode,
 } from "@t3tools/shared/markdownLinks";
 import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
-import { isAbsolutePath, isNetworkPath, isWindowsDrivePath } from "@t3tools/shared/path";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -34,30 +33,6 @@ const NONE: ReadonlySet<string> = new Set();
 const NONE_ATOM = Atom.make(NONE).pipe(
   Atom.withLabel("environment-data:filesystem:missing-inline-code-files:none"),
 );
-
-/**
- * The file `span` names, when that is the only place opening it looks. A relative path that is
- * not in the workspace can still be in another project or a folder the agent worked in, and only
- * the searches a click runs can tell, so it is never reported missing.
- */
-function inlineCodeHostPath(
-  span: string,
-  { cwd, homeDirectory, windowsDrivePaths }: MissingInlineCodeFilesTarget,
-): string | null {
-  const candidate = inlineCodeFilePathCandidate(span);
-  if (candidate === null || !(isAbsolutePath(candidate) || candidate.startsWith("~/"))) return null;
-  // A backslash the candidate turned into `/` can be part of a POSIX name, which a click opens.
-  if (span.includes("\\") && !candidate.includes("\\")) return null;
-  if (windowsDrivePaths === false && isWindowsDrivePath(candidate)) return null;
-  const path = resolveMarkdownFileLink(candidate, cwd, cwd ?? homeDirectory, homeDirectory)
-    ?.position.path;
-  // Checking a network path makes a Windows host send its user's credentials there.
-  return path === undefined ||
-    isNetworkPath(path) ||
-    path.length > FILESYSTEM_METADATA_PATH_MAX_LENGTH
-    ? null
-    : path;
-}
 
 /**
  * The inline code spans whose file the environment cannot find or read, so opening them fails. A
@@ -97,7 +72,9 @@ export function createMissingInlineCodeFilesAtom<E>(
     if (target === null) return NONE_ATOM;
     const files = [...new Set(target.spans.map((span) => span.trim()))].flatMap((span) => {
       const path = inlineCodeHostPath(span, target);
-      return path === null ? [] : [{ span, path } satisfies HostPathSpan];
+      return path === null || path.length > FILESYSTEM_METADATA_PATH_MAX_LENGTH
+        ? []
+        : [{ span, path } satisfies HostPathSpan];
     });
     return files.length === 0
       ? NONE_ATOM
@@ -105,7 +82,6 @@ export function createMissingInlineCodeFilesAtom<E>(
   };
 }
 
-const HOST_PATH_SPAN_START = /`\s*(?:[\\/]|~[\\/]|[A-Za-z]:[\\/])/;
 const NO_SPANS: ReadonlyArray<string> = [];
 const foldSpans = createMarkdownBlockFold(
   (block) => extractInlineCodeSpans(block),
@@ -114,11 +90,11 @@ const foldSpans = createMarkdownBlockFold(
 
 /** `spans` for a renderer that does not collect them: a streamed reply rescans only its open block. */
 export function hostPathInlineCodeSpans(markdown: string): ReadonlyArray<string> {
-  if (!HOST_PATH_SPAN_START.test(markdown)) return NO_SPANS;
+  if (!mayHaveHostPathInlineCode(markdown)) return NO_SPANS;
   const blocks = foldSpans(markdown);
   const spans =
     blocks === null
       ? extractInlineCodeSpans(markdown)
       : [...blocks.finished, ...extractInlineCodeSpans(blocks.tail)];
-  return spans.filter((span) => HOST_PATH_SPAN_START.test(`\`${span}`));
+  return spans.filter((span) => mayHaveHostPathInlineCode(`\`${span}`));
 }

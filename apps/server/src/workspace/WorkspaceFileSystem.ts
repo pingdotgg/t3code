@@ -35,6 +35,7 @@ import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
 import { toHostDrivePath } from "./hostDrivePath.ts";
+import { makeStatHostPath } from "./hostPathStat.ts";
 
 const PROJECT_READ_FILE_MAX_BYTES = 1024 * 1024;
 // A file that was opened below the read limit can grow past it while somebody types.
@@ -275,6 +276,7 @@ export const make = Effect.gen(function* () {
   const knownWorkspaces = yield* KnownWorkspaces.KnownWorkspaces;
   const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
   const isServerInternalPath = yield* makeIsServerInternalPath;
+  const statHostPath = yield* makeStatHostPath;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 
   const toHostPath = (requestedPath: string) =>
@@ -294,20 +296,13 @@ export const make = Effect.gen(function* () {
     ).pipe(Effect.timeout(FILE_READ_TIMEOUT));
 
   const metadataForPath = Effect.fnUntraced(function* (requestedPath: string) {
-    const expandedPath = expandHomePath(
-      yield* toHostPath(requestedPath),
-      yield* HostProcess.HomeDirectory,
-    );
-    // Chips ask as soon as an agent's message renders, and touching a network
-    // path makes Windows sign in to its host with the user's NTLM credentials.
-    if (!path.isAbsolute(expandedPath) || isNetworkPath(expandedPath)) return null;
-    const stat = yield* fileSystem.stat(expandedPath).pipe(Effect.option);
-    // Server state files answer like missing paths, as readFile refuses them.
-    if (stat._tag === "None" || (yield* isServerInternalPath(expandedPath))) return null;
-    if (stat.value.type === "Directory") return { kind: "directory" } as const;
-    if (stat.value.type !== "File") return { kind: "other" } as const;
+    const found = yield* statHostPath(requestedPath);
+    if (found === null) return null;
+    const { hostPath: expandedPath, info } = found;
+    if (info.type === "Directory") return { kind: "directory" } as const;
+    if (info.type !== "File") return { kind: "other" } as const;
     let mimeType: string | undefined;
-    if (path.extname(expandedPath) === "" && stat.value.size > 0) {
+    if (path.extname(expandedPath) === "" && info.size > 0) {
       mimeType = yield* inReadLane(
         Effect.tryPromise({
           try: async () => {
@@ -330,7 +325,7 @@ export const make = Effect.gen(function* () {
     }
     return {
       kind: "file",
-      byteLength: Number(stat.value.size),
+      byteLength: Number(info.size),
       ...(mimeType === undefined ? {} : { mimeType }),
     } satisfies FilesystemEntryMetadata;
   });

@@ -884,6 +884,35 @@ describe("V2 thread find", () => {
     ),
   );
 
+  it.effect("matches paths to missing files as code, only for callers that may read files", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-find-files-" });
+      yield* fs.writeFileString(`${dir}/real.md`, "real");
+      yield* putItems([
+        item("files", 1, `Create \`${dir}/planned.md\` like \`${dir}/real.md\` and \`src/a.ts\`.`),
+      ]);
+      const count = (query: string, canReadFiles: boolean) =>
+        Effect.map(
+          projection.searchThread({ threadId, query, canReadFiles }),
+          (result) => result.totalMatches,
+        );
+      assert.equal(yield* count(`${dir}/planned.md`, false), 0);
+      assert.equal(yield* count(`${dir}/planned.md`, true), 1);
+      assert.equal(yield* count(`${dir}/real.md`, true), 0);
+      assert.equal(yield* count("src/a.ts", true), 0);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerTest.pipe(
+          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-find-" })),
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
+    ),
+  );
+
   it.effect("rejects deleted threads and keeps results scoped to their thread", () =>
     Effect.gen(function* () {
       const projection = yield* setup;

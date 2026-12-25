@@ -7,6 +7,7 @@ import type { PhrasingContent } from "mdast";
 import { decodeString } from "micromark-util-decode-string";
 import type { mediaKindFromPath } from "./mediaPreview.ts";
 import {
+  isAbsolutePath,
   isHostPath,
   isNetworkPath,
   isWindowsAbsolutePath,
@@ -1482,3 +1483,36 @@ export function absoluteFilePathMatches(
 
 // A drive path that has not reached whitespace yet: `C:`, `C:\Users\me`, `C:/work`.
 export const UNFINISHED_DRIVE_PATH = /(?:^|\W)[A-Za-z]:(?:[\\/]\S*)?$/;
+
+const HOST_PATH_SPAN_START = /`\s*(?:[\\/]|~[\\/]|[A-Za-z]:[\\/])/;
+
+/** A cheap check for text with inline code that `inlineCodeHostPath` could accept. */
+export function mayHaveHostPathInlineCode(markdown: string): boolean {
+  return HOST_PATH_SPAN_START.test(markdown);
+}
+
+/**
+ * The file inline code names, when that is the only place opening it looks. A relative path that
+ * is not in the workspace can still be in another project or a folder the agent worked in, and
+ * only the searches a click runs can tell, so it has no answer here.
+ */
+export function inlineCodeHostPath(
+  span: string,
+  host: {
+    readonly cwd?: string | undefined;
+    readonly homeDirectory: string | undefined;
+    /** On `false` a drive path is code already. */
+    readonly windowsDrivePaths: boolean | undefined;
+  },
+): string | null {
+  const { cwd, homeDirectory, windowsDrivePaths } = host;
+  const candidate = inlineCodeFilePathCandidate(span);
+  if (candidate === null || !(isAbsolutePath(candidate) || candidate.startsWith("~/"))) return null;
+  // A backslash the candidate turned into `/` can be part of a POSIX name, which a click opens.
+  if (span.includes("\\") && !candidate.includes("\\")) return null;
+  if (windowsDrivePaths === false && isWindowsDrivePath(candidate)) return null;
+  const path = resolveMarkdownFileLink(candidate, cwd, cwd ?? homeDirectory, homeDirectory)
+    ?.position.path;
+  // Checking a network path makes a Windows host send its user's credentials there.
+  return path === undefined || isNetworkPath(path) ? null : path;
+}

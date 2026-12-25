@@ -17,7 +17,6 @@ import {
 } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  type OrchestrationV2SearchThreadInput,
   type OrchestrationV2SearchThreadResult,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2StopWorkflowInput,
@@ -52,6 +51,7 @@ import type {
   ProjectionRecords,
   ShellSnapshotOptions,
 } from "./ProjectionStore.ts";
+import type { ThreadFindInput } from "./ThreadFind.ts";
 import {
   delegatedTaskProgress,
   delegatedTaskReportRuns,
@@ -491,10 +491,10 @@ type ThreadManagementFailure = ThreadManagementError | Orchestrator.Orchestrator
 
 export interface ThreadManagementServiceShape {
   readonly searchThreadStream: (
-    input: OrchestrationV2SearchThreadInput,
+    input: ThreadFindInput,
   ) => Stream.Stream<OrchestrationV2SearchThreadResult, Orchestrator.OrchestratorV2Error>;
   readonly searchThread: (
-    input: OrchestrationV2SearchThreadInput,
+    input: ThreadFindInput,
   ) => Effect.Effect<OrchestrationV2SearchThreadResult, Orchestrator.OrchestratorV2Error>;
   readonly ensureLegacyTranscript: (
     threadId: ThreadId,

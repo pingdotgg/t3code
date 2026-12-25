@@ -19,10 +19,16 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as RcRef from "effect/RcRef";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import {
+  extractInlineCodeSpans,
+  inlineCodeHostPath,
+  mayHaveHostPathInlineCode,
+} from "@t3tools/shared/markdownLinks";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -31,11 +37,18 @@ import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { JAVASCRIPT_TRIM_WHITESPACE } from "./deferredCommandMessage.ts";
 import { opensWindowsDrivePaths } from "../workspace/hostDrivePath.ts";
+import { makeStatHostPath } from "../workspace/hostPathStat.ts";
 import {
   ProjectionStoreReadError,
   ProjectionStoreThreadNotFoundError,
   type ProjectionStoreV2Error,
 } from "./ProjectionStore.ts";
+
+export interface ThreadFindInput extends OrchestrationV2SearchThreadInput {
+  /** Whether the caller may read host files. Without it chat links every path, so find does too,
+   * and the counts do not tell which files exist. */
+  readonly canReadFiles?: boolean;
+}
 
 interface FindRow {
   readonly position: number;
@@ -85,21 +98,26 @@ class TextKey extends Data.Class<{
   cwd: string | undefined;
   skills: NonNullable<OrchestrationV2SearchThreadInput["skills"]>;
   theme: OrchestrationV2SearchThreadInput["theme"];
+  missingFiles: readonly string[];
 }> {}
+
+function itemText(item: OrchestrationV2TurnItem): string {
+  return item.type === "proposed_plan"
+    ? item.markdown
+    : item.type === "user_message" || item.type === "assistant_message"
+      ? item.text
+      : "";
+}
 
 function textKey(
   item: OrchestrationV2TurnItem,
   cwd: string | undefined,
   skills: TextKey["skills"],
   theme: TextKey["theme"],
+  missingFiles: TextKey["missingFiles"],
 ) {
   return new TextKey({
-    text:
-      item.type === "proposed_plan"
-        ? item.markdown
-        : item.type === "user_message" || item.type === "assistant_message"
-          ? item.text
-          : "",
+    text: itemText(item),
     role:
       item.type === "proposed_plan" ? "plan" : item.type === "user_message" ? "user" : "assistant",
     streaming: item.type === "assistant_message" && item.streaming,
@@ -107,6 +125,7 @@ function textKey(
     cwd,
     skills,
     theme,
+    missingFiles,
   });
 }
 
@@ -121,6 +140,7 @@ function parseText(
   windowsDrivePaths: boolean,
   homeDirectory: string,
 ): readonly string[] {
+  const missingFiles = new Set(key.missingFiles);
   return key.role === "plan"
     ? threadFindText.searchablePlanSegments(
         key.text,
@@ -128,6 +148,7 @@ function parseText(
         key.theme,
         windowsDrivePaths,
         homeDirectory,
+        missingFiles,
       )
     : (threadFindText.searchableMessageSegments(
         {
@@ -141,6 +162,7 @@ function parseText(
         key.theme,
         windowsDrivePaths,
         homeDirectory,
+        missingFiles,
       ) ?? []);
 }
 
@@ -316,6 +338,38 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
   );
   // Chat expands `~/` against this home, so find's chip labels do too.
   const homeDirectory = yield* HostProcess.HomeDirectory;
+  const path = yield* Effect.serviceOption(Path.Path);
+  const statHostPath =
+    fileSystem && config && Option.isSome(path) && Option.isSome(spawner)
+      ? yield* makeStatHostPath.pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(ServerConfig.ServerConfig, config),
+          Effect.provideService(Path.Path, path.value),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
+        )
+      : null;
+  // Chat shows inline code as written when it names a file this host does not have.
+  const missingInlineCodeFiles = Effect.fnUntraced(function* (
+    text: string,
+    cwd: string | undefined,
+    known: Map<string, boolean>,
+  ) {
+    if (statHostPath === null || !mayHaveHostPathInlineCode(text)) return [];
+    const host = { cwd, homeDirectory, windowsDrivePaths: yield* windowsDrivePaths };
+    const spans = [...new Set(extractInlineCodeSpans(text).map((span) => span.trim()))];
+    const missing = yield* Effect.forEach(
+      spans,
+      Effect.fnUntraced(function* (span) {
+        const hostPath = inlineCodeHostPath(span, host);
+        if (hostPath === null) return [];
+        const exists = known.get(hostPath) ?? (yield* statHostPath(hostPath)) !== null;
+        known.set(hostPath, exists);
+        return exists ? [] : [span];
+      }),
+      { concurrency: 8 },
+    );
+    return missing.flat();
+  });
   const encodeCacheKey = Schema.encodeEffect(
     Schema.fromJsonString(
       Schema.Struct({
@@ -325,6 +379,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         skills: OrchestrationV2SearchThreadInput.fields.skills,
         theme: OrchestrationV2SearchThreadInput.fields.theme,
         noneSelectedLabel: OrchestrationV2SearchThreadInput.fields.noneSelectedLabel,
+        canReadFiles: Schema.Boolean,
       }),
     ),
   );
@@ -404,11 +459,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
     idleTimeToLive: "1 minute",
   });
   const snapshot = Effect.fn("ThreadFind.snapshot")(
-    function* (
-      input: OrchestrationV2SearchThreadInput,
-      scans: CompletedScans,
-      renderedSnapshot: RenderedSnapshot,
-    ) {
+    function* (input: ThreadFindInput, scans: CompletedScans, renderedSnapshot: RenderedSnapshot) {
       const { threadId, theme, noneSelectedLabel } = input;
       // The newest event of the thread and its fork sources identifies the snapshot. Reading it with
       // the thread answers a cached search in one round trip.
@@ -442,6 +493,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         skills: input.skills ?? [],
         ...(theme === undefined ? {} : { theme }),
         ...(noneSelectedLabel === undefined ? {} : { noneSelectedLabel }),
+        canReadFiles: input.canReadFiles === true,
       });
       // Completed scans keep counts only; a snippet's hit is found in the rendered text.
       const cached = input.start?.near ? undefined : scans.get(cacheKey);
@@ -457,6 +509,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         skills: input.skills ?? [],
         ...(theme === undefined ? {} : { theme }),
         ...(noneSelectedLabel === undefined ? {} : { noneSelectedLabel }),
+        canReadFiles: input.canReadFiles === true,
       });
       const rendered = renderedSnapshot.current;
       if (rendered?.key === documentKey && rendered.sequence === sequence)
@@ -548,7 +601,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         ),
       ),
   );
-  const searchThreadStream = (input: OrchestrationV2SearchThreadInput) =>
+  const searchThreadStream = (input: ThreadFindInput) =>
     Stream.unwrap(
       Effect.gen(function* () {
         const { scans, rendered: renderedSnapshot, ...textCache } = yield* RcRef.get(findCaches);
@@ -662,6 +715,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           MutableHashMap.set(largeSeen, key, segments);
           return segments;
         });
+        const knownFiles = new Map<string, boolean>();
         let scannedLength = 0;
         const count = Effect.fnUntraced(function* (row: FindPayload | RenderedDocument) {
           const cached = documents.get(row.position);
@@ -674,7 +728,10 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             rendered = card;
           } else {
             const decoded = yield* decode(row);
-            const key = textKey(decoded.item, cwd, input.skills ?? [], input.theme);
+            const missingFiles = input.canReadFiles
+              ? yield* missingInlineCodeFiles(itemText(decoded.item), cwd, knownFiles)
+              : [];
+            const key = textKey(decoded.item, cwd, input.skills ?? [], input.theme, missingFiles);
             const segments =
               decoded.item.type === "assistant_message" &&
               row.emptyText &&
@@ -768,7 +825,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
     );
   return {
     searchThreadStream,
-    searchThread: (input: OrchestrationV2SearchThreadInput) =>
+    searchThread: (input: ThreadFindInput) =>
       searchThreadStream(input).pipe(
         Stream.runCollect,
         Effect.map((results) => results[results.length - 1]!),
