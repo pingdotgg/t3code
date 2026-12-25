@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import {
+  type SourceControlDiscoveryResult,
+  SourceControlProviderKind,
+} from "@t3tools/contracts/sourceControl";
+import * as Option from "effect/Option";
 
 import {
   findExistingAddProject,
@@ -114,6 +119,41 @@ describe("add project shared logic", () => {
     ] as const) {
       expect.soft(normalizePastedCloneUrl(pageUrl)).toBe(repositoryUrl);
     }
+  });
+
+  it("clones the repository from a page on a GitHub Enterprise host gh is signed in to", () => {
+    const discovery: SourceControlDiscoveryResult = {
+      versionControlSystems: [],
+      sourceControlProviders: [
+        {
+          kind: SourceControlProviderKind.make("github"),
+          label: "GitHub",
+          status: "available",
+          version: Option.none(),
+          installHint: "Install gh.",
+          detail: Option.none(),
+          auth: {
+            status: "authenticated",
+            account: Option.some("octocat"),
+            host: Option.some("github.com"),
+            detail: Option.none(),
+            accounts: ["github.com", "code.example.com"].map((host) => ({
+              host,
+              account: "octocat",
+              active: true,
+              authenticated: true,
+            })),
+          },
+        },
+      ],
+    };
+    for (const page of ["tree/main", "pull/3", "releases"]) {
+      expect
+        .soft(normalizePastedCloneUrl(`https://code.example.com/acme/web/${page}`, discovery), page)
+        .toBe("https://code.example.com/acme/web");
+    }
+    const otherHost = "https://other.example.com/acme/web/tree/main";
+    expect(normalizePastedCloneUrl(otherHost, discovery)).toBe(otherHost);
   });
 
   it("clones the repository from any page of a Bitbucket repository", () => {

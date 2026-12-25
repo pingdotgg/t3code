@@ -287,6 +287,11 @@ export function AddProjectRepositoryScreen() {
   const params = useRoute().params as AddProjectRoutes["AddProjectRepository"];
   const environment = useEnvironmentFromParam(params.environmentId);
   const source = parseAddProjectRemoteSource(params.source);
+  const discovery = useAtomValue(
+    environment === null || source !== "url"
+      ? NO_RESULT
+      : sourceControlEnvironment.discovery({ environmentId: environment.environmentId, input: {} }),
+  );
   const [input, setInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -303,7 +308,10 @@ export function AddProjectRepositoryScreen() {
     setError(null);
     const provider = addProjectRemoteSourceProvider(source);
     if (!provider) {
-      const remoteUrl = normalizePastedCloneUrl(input);
+      const remoteUrl = normalizePastedCloneUrl(
+        input,
+        AsyncResult.getOrElse(discovery, () => null),
+      );
       navigation.push("AddProjectDestination", {
         environmentId: environment.environmentId,
         remoteUrl,

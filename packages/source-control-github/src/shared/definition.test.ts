@@ -172,8 +172,7 @@ describe("GitHub media URLs", () => {
 });
 
 describe("GitHub repository page URLs", () => {
-  const repositoryUrl = (url: string, known = false) =>
-    definition.repositoryUrlFromPage(new URL(url), known);
+  const repositoryUrl = (url: string) => definition.repositoryUrlFromPage(new URL(url), false);
 
   it("normalizes repository pages and bare URLs while leaving reserved and unknown paths alone", () => {
     expect(repositoryUrl("https://github.com/o/r?tab=readme-ov-file#readme")).toBe(
@@ -191,18 +190,5 @@ describe("GitHub repository page URLs", () => {
     ]) {
       expect(repositoryUrl(url), url).toBeNull();
     }
-  });
-
-  it("normalizes pages on a known GitHub Enterprise host without github in its hostname", () => {
-    expect(repositoryUrl("https://code.example.com/acme/web/tree/main", true)).toBe(
-      "https://code.example.com/acme/web",
-    );
-    expect(repositoryUrl("https://code.example.com/acme/web/pull/3", true)).toBe(
-      "https://code.example.com/acme/web",
-    );
-    expect(repositoryUrl("https://code.example.com/acme/web/releases", true)).toBe(
-      "https://code.example.com/acme/web",
-    );
-    expect(repositoryUrl("https://code.example.com/acme/web/tree/main", false)).toBeNull();
   });
 });
