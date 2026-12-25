@@ -1,6 +1,6 @@
-import { CommandId, MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import { IDLE_COMPACTION_TEXT, type OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
-import { scheduledTaskThreadMode } from "@t3tools/contracts/scheduledTask";
+import { CommandId, MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { IDLE_COMPACTION_TEXT } from "@t3tools/contracts/orchestrationV2";
+import { type ScheduledTask, scheduledTaskThreadMode } from "@t3tools/contracts/scheduledTask";
 import {
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
@@ -21,10 +21,14 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
+function continuesThread(task: ScheduledTask, threadId: ThreadId): boolean {
+  return task.enabled && task.threadId === threadId && scheduledTaskThreadMode(task) === "continue";
+}
+
 /**
  * Sends `/compact` to an idle Claude thread shortly before its prompt cache expires, or right
- * after a scheduled run if the next continuation would miss the cache. Codex's cache never
- * expires. Timers live in memory, so a restart skips compactions still waiting.
+ * away after a scheduled run when no task continues it before expiry (Codex's cache never
+ * expires). Timers live in memory, so a restart skips compactions still waiting.
  */
 export const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -34,28 +38,27 @@ export const make = Effect.gen(function* () {
   const backgroundCompactions = yield* BackgroundCompactions;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
 
-  /** The next task that can reuse this scheduled run's session, if any. */
-  const nextScheduledRunMs = Effect.fn("IdleCompactionService.nextScheduledRunMs")(function* (
-    run: OrchestrationV2Run,
-  ) {
-    if (run.freshContext) return null;
-    const { threadId, userMessageId } = run;
-    const message = (yield* projections.getMessagesById(threadId, [userMessageId])).get(
-      userMessageId,
-    );
-    if (message?.scheduledTaskId === undefined) return null;
-    const task = yield* scheduledTasks.findSettled(message.scheduledTaskId);
-    // A one-time task has no next run and may already be gone when its turn completes.
-    if (
-      task !== null &&
-      (!task.enabled || task.threadId !== threadId || scheduledTaskThreadMode(task) !== "continue")
-    )
-      return null;
-    return yield* scheduledTasks.nextContinuationMs(threadId);
-  });
+  const isScheduledContinuation = Effect.fn("IdleCompactionService.isScheduledContinuation")(
+    function* (threadId: ThreadId, userMessageId: MessageId) {
+      const message = (yield* projections.getMessagesById(threadId, [userMessageId])).get(
+        userMessageId,
+      );
+      if (message?.scheduledTaskId === undefined) return false;
+      const task = yield* scheduledTasks.findSettled(message.scheduledTaskId);
+      // A one-time task can already be gone when its turn completes.
+      return task === null || continuesThread(task, threadId);
+    },
+  );
 
   const compactWhenDue = Effect.fn("IdleCompactionService.compactWhenDue")(
-    function* (threadId: ThreadId, completedRun: OrchestrationV2Run) {
+    function* (
+      threadId: ThreadId,
+      completedRun: {
+        readonly id: RunId;
+        readonly userMessageId: MessageId;
+        readonly freshContext?: boolean | undefined;
+      },
+    ) {
       let run = completedRun;
       // Loops after the wait or a retarget: the thread may have moved on.
       while (true) {
@@ -75,8 +78,9 @@ export const make = Effect.gen(function* () {
           )
         )
           return;
-        const nextRunMs = yield* nextScheduledRunMs(run);
-        if (mode !== "beforeCacheExpires" && nextRunMs === null) return;
+        const scheduled =
+          !run.freshContext && (yield* isScheduledContinuation(threadId, run.userMessageId));
+        if (mode !== "beforeCacheExpires" && !scheduled) return;
         const activeProviderThreadIds =
           thread.activeProviderThreadId === null ? [] : [thread.activeProviderThreadId];
         const records = yield* projections.getThreadRecords(
@@ -109,7 +113,7 @@ export const make = Effect.gen(function* () {
         const recordsMode = resolveIdleCompaction(current, records.thread.providerInstanceId);
         if (
           recordsMode === "off" ||
-          (recordsMode !== "beforeCacheExpires" && nextRunMs === null) ||
+          (recordsMode !== "beforeCacheExpires" && !scheduled) ||
           !resolveProjectProviderInstanceEnabled(
             current,
             records.thread.projectId,
@@ -131,8 +135,18 @@ export const make = Effect.gen(function* () {
         const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
         const window = idleCompactionWindow(records, nowMs);
         if (window?.runId !== run.id) return;
-        const compactNow =
-          nextRunMs !== null && nextRunMs > window.endMs && !window.hasNativeBackgroundWork;
+        // The next continuation can belong to a different task, including after a one-time run.
+        let compactNow = false;
+        if (scheduled && !window.hasNativeBackgroundWork) {
+          const { tasks } = yield* scheduledTasks.list();
+          let nextRunMs: number | null = null;
+          for (const task of tasks) {
+            if (!continuesThread(task, threadId) || task.nextRunAt === null) continue;
+            const ms = Date.parse(task.nextRunAt);
+            if (Number.isFinite(ms) && (nextRunMs === null || ms < nextRunMs)) nextRunMs = ms;
+          }
+          compactNow = nextRunMs !== null && nextRunMs > window.endMs;
+        }
         if (!compactNow && recordsMode !== "beforeCacheExpires") return;
         if (!compactNow && nowMs < window.startMs) {
           yield* Effect.sleep(Duration.millis(window.startMs - nowMs));

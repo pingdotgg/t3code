@@ -120,7 +120,7 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "ProviderSessions":
     case "ProviderVariable":
     case "UsageSource":
-    case "AddUsageSource":
+    case "UsageSourceForm":
     case "TextGenerator":
     case "TextGeneratorForm":
     case "TextGeneratorModels":
