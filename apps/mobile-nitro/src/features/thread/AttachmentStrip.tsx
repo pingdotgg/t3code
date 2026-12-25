@@ -1,5 +1,6 @@
 import { wholeUploadPercent } from "@t3tools/client-runtime/upload-progress";
-import type { ChatAttachment, EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { msg } from "gt-i18n";
 import { Image, ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
@@ -7,16 +8,16 @@ import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";
-import { useAssetUrl } from "../../state/assets.ts";
+import { useAssetUrlState } from "../../state/assets.ts";
 import {
   type DraftAttachment,
   retryAttachmentUpload,
   useAttachmentUploadStatus,
 } from "../../state/composerAttachments.ts";
+import { useAssetImageLoader } from "../../ui/assetImages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { formatVoiceElapsed } from "../voice/voiceInputPresentation.ts";
 
@@ -39,18 +40,31 @@ const FILES_MENU_ITEM = {
   on: false,
   systemImage: "folder",
 } as const;
+const SECRET_MENU_ITEM = {
+  id: "secret",
+  title: msg("Add Secret"),
+  group: "",
+  on: false,
+  systemImage: "lock",
+} as const;
 
-/** apps/mobile's ComposerAttachmentButton: Camera / Photo Library / Choose Files. */
+/** apps/mobile's ComposerAttachmentButton: Camera / Photo Library / Choose Files / Add Secret. */
 export function AttachButton(props: {
   readonly size: number;
   readonly enabled: boolean;
   /** Without server config only photos can be offered. */
   readonly supportsFiles: boolean;
   readonly onPick: (source: "media" | "camera" | "files") => void;
+  /** Present when the environment can keep a key out of chat. */
+  readonly onAddSecret?: () => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const items = props.supportsFiles ? [...MEDIA_MENU, FILES_MENU_ITEM] : MEDIA_MENU;
+  const items = [
+    ...MEDIA_MENU,
+    ...(props.supportsFiles ? [FILES_MENU_ITEM] : []),
+    ...(props.onAddSecret ? [SECRET_MENU_ITEM] : []),
+  ];
   return (
     <View
       layout={{
@@ -72,7 +86,8 @@ export function AttachButton(props: {
           }))}
           onSelect={(id) => {
             const item = items.find((candidate) => candidate.id === id);
-            if (item !== undefined) props.onPick(item.id);
+            if (item?.id === "secret") props.onAddSecret?.();
+            else if (item !== undefined) props.onPick(item.id);
           }}
         />
       ) : null}
@@ -93,10 +108,12 @@ function localImageLoader(path: string): ImageLoader {
   return loader;
 }
 
-function RemoveButton(props: { readonly onPress: () => void }) {
+function RemoveButton(props: { readonly name: string; readonly onPress: () => void }) {
+  const m = useMessages();
   return (
     <Pressable
       onPress={props.onPress}
+      accessibilityTitle={m(msg`Remove ${{ name: props.name }}`)}
       layout={{
         position: "absolute",
         top: 0,
@@ -282,24 +299,27 @@ function QueuedTile(props: {
   const theme = useTheme();
   const { attachment } = props;
   const isImage = attachment.type === "image" || attachment.mimeType.startsWith("image/");
-  const url = useAssetUrl(props.environmentId, {
+  const resource = {
     _tag: "attachment",
     attachmentId: attachment.id,
     fileName: attachment.name,
     mimeType: attachment.mimeType,
     disposition: "inline",
-  });
+  } as const;
+  const state = useAssetUrlState(props.environmentId, resource);
+  // By the file's own key, so a URL minted again after a reconnect downloads nothing.
+  const loader = useAssetImageLoader(props.environmentId, resource, isImage ? state : null);
   const duration = voiceMessageDuration(attachment);
   if (duration !== null) return <VoiceMessage duration={duration} />;
   if (!isImage) return <FileTile name={attachment.name} />;
-  return url === null ? (
+  return loader === null ? (
     <View
       layout={{ width: TILE, height: TILE }}
       style={{ background: theme.subtle, cornerRadius: RADIUS }}
     />
   ) : (
     <Image
-      image={imageLoaderFor(url)}
+      image={loader}
       resizeMode="cover"
       layout={{ width: TILE, height: TILE, overflow: "hidden" }}
       style={{ background: theme.subtle, cornerRadius: RADIUS }}
@@ -340,7 +360,10 @@ export function AttachmentStrip(props: {
               <QueuedTile environmentId={props.environmentId} attachment={attachment} />
             </Pressable>
             {props.enabled ? (
-              <RemoveButton onPress={() => props.onRemoveQueued(attachment.id)} />
+              <RemoveButton
+                name={attachment.name}
+                onPress={() => props.onRemoveQueued(attachment.id)}
+              />
             ) : null}
           </View>
         ))}
@@ -350,7 +373,9 @@ export function AttachmentStrip(props: {
               <DraftTile environmentId={props.environmentId} attachment={attachment} />
             </Pressable>
             <UploadBadge environmentId={props.environmentId} attachment={attachment} />
-            {props.enabled ? <RemoveButton onPress={() => props.onRemove(attachment.id)} /> : null}
+            {props.enabled ? (
+              <RemoveButton name={attachment.name} onPress={() => props.onRemove(attachment.id)} />
+            ) : null}
           </View>
         ))}
       </ScrollViewContent>
@@ -366,11 +391,13 @@ function CompactUploadBadge(props: {
   readonly attachment: DraftAttachment;
 }) {
   const theme = useTheme();
+  const m = useMessages();
   const status = useAttachmentUploadStatus(props.environmentId, props.attachment.id);
   if (status?.status !== "failed") return null;
   return (
     <Pressable
       onPress={() => retryAttachmentUpload(props.environmentId, props.attachment.id)}
+      accessibilityTitle={m(msg`Retry uploading ${{ name: props.attachment.name }}`)}
       layout={{
         position: "absolute",
         top: 0,
@@ -400,6 +427,7 @@ export function CompactAttachments(props: {
   readonly onPreview: (id: string) => void;
 }) {
   const theme = useTheme();
+  const m = useMessages();
   const rest = props.attachments.length - props.limit;
   return (
     <View
@@ -412,6 +440,7 @@ export function CompactAttachments(props: {
           <View key={attachment.id} layout={{ width: COMPACT_TILE, height: COMPACT_TILE }}>
             <Pressable
               onPress={() => props.onPreview(attachment.id)}
+              accessibilityTitle={m(msg`Open ${{ name: attachment.name }}`)}
               layout={{
                 width: COMPACT_TILE,
                 height: COMPACT_TILE,
@@ -435,6 +464,7 @@ export function CompactAttachments(props: {
             {props.onRemove === undefined ? null : (
               <Pressable
                 onPress={() => props.onRemove?.(attachment.id)}
+                accessibilityTitle={m(msg`Remove ${{ name: attachment.name }}`)}
                 layout={{
                   position: "absolute",
                   top: -7,

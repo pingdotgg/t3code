@@ -16,7 +16,9 @@ export function ThemeCssEditor({
   const [tabIndents, setTabIndents] = useState(true);
 
   function updatePosition(editor: HTMLTextAreaElement) {
-    const preceding = editor.value.slice(0, editor.selectionStart).split("\n");
+    const caret =
+      editor.selectionDirection === "backward" ? editor.selectionStart : editor.selectionEnd;
+    const preceding = editor.value.slice(0, caret).split("\n");
     setPosition({ line: preceding.length, column: (preceding.at(-1)?.length ?? 0) + 1 });
   }
 

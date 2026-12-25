@@ -174,7 +174,7 @@ function DialogPopup({
           bottomStickOnMobile && DIALOG_MOBILE_SHEET_CLASS,
           className,
         )}
-        data-slot="dialog-popup"
+        data-slot={variant === "media" ? "media-dialog-popup" : "dialog-popup"}
         initialFocus={initialFocus}
         finalFocus={fallbackFinalFocus}
         render={renderRetainedPopup}
@@ -214,6 +214,12 @@ function DialogPopup({
             : undefined
         }
       >
+        {variant === "media" && mediaControlsPlacement === "inside" && nativeTitlebarHeight > 0 && (
+          <div
+            aria-hidden
+            className="absolute inset-x-0 top-0 h-(--media-dialog-titlebar-height) max-h-[50dvh] [-webkit-app-region:drag]"
+          />
+        )}
         {popup}
       </DialogViewport>
     </DialogPortal>

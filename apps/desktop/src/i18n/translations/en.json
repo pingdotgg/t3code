@@ -2,20 +2,11 @@
   "eb8939d7f18bd058": "T3 Code failed to start",
   "eb7a98801da6a8d7": "This T3 home is unavailable",
   "a296e790f9a214aa": ["Switch to ", ["requestedApp"], "?"],
-  "0ce4afa127b42905": [
-    "Switching will close ",
-    ["runningApp"],
-    ". Commands in local terminals will stop, and running agents may be interrupted."
-  ],
+  "0ce4afa127b42905": ["Switching will close ", ["runningApp"], ". Commands in local terminals will stop, and running agents may be interrupted."],
   "ca6445ddae9080f7": ["Switch to ", ["requestedApp"]],
   "a1f25b9eb19f653d": ["Can't switch to ", ["requestedApp"]],
   "e596d72661bcd5cc": "Check that the app is still installed and you have permission to open it.",
-  "bc6141a0927f0417": [
-    ["runningApp"],
-    " will close after this message. Open ",
-    ["requestedApp"],
-    " yourself to continue."
-  ],
+  "bc6141a0927f0417": [["runningApp"], " will close after this message. Open ", ["requestedApp"], " yourself to continue."],
   "64e0499bb84f2dbc": "Enter the root URL of a running T3 Code development server on this device, your LAN or your tailnet.",
   "be9c862bf6362cf6": "Enter the full path to a build folder containing index.html.",
   "2fcf62b16083c240": "Could not save the frontend preference",
@@ -33,13 +24,9 @@
   "2a1bb6d6e945a5e9": "Copy details",
   "36376190a4b2e0fa": "Quit",
   "8ac85f6f6b935f15": "The server wrote no output.",
+  "7ac6c5e098aabe51": "wslpath timed out waiting for WSL to respond.",
   "4b99117c06a10209": ["Version ", ["version"], ". Logs: ", ["logDir"]],
-  "c7854618856ecd2f": [
-    "Version ",
-    ["version"],
-    ". T3 Code tries again in the background. Logs: ",
-    ["logDir"]
-  ],
+  "c7854618856ecd2f": ["Version ", ["version"], ". T3 Code tries again in the background. Logs: ", ["logDir"]],
   "4f12f349194f1c68": "WSL backend is still unavailable",
   "1f0546c43b56fda7": "T3 Code will use the Windows backend for this launch and retry WSL the next time the app starts.",
   "1d2cdba7f33a334f": "WSL backend couldn't start",
@@ -50,26 +37,8 @@
     ["flag"],
     "` to each command. Then reopen T3 Code. You can also set a separate T3CODE_HOME and pair with the running server."
   ],
-  "da633553704329ef": [
-    "The T3 Code background service is using this T3 home (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    ", version ",
-    ["version"],
-    "). Stop it with `",
-    ["command"],
-    "` and reopen T3 Code. You can also set a separate T3CODE_HOME and pair with the running server."
-  ],
-  "8d2a42527fff502b": [
-    "The T3 Code background service is using this T3 home (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    "). Stop it with `",
-    ["command"],
-    "` and reopen T3 Code. You can also set a separate T3CODE_HOME and pair with the running server."
-  ],
+  "da633553704329ef": ["The T3 Code background service is using this T3 home (PID ", ["pid"], ", port ", ["port"], ", version ", ["version"], "). Stop it with `", ["command"], "` and reopen T3 Code. You can also set a separate T3CODE_HOME and pair with the running server."],
+  "8d2a42527fff502b": ["The T3 Code background service is using this T3 home (PID ", ["pid"], ", port ", ["port"], "). Stop it with `", ["command"], "` and reopen T3 Code. You can also set a separate T3CODE_HOME and pair with the running server."],
   "57a607f86f2e172e": [
     "Another T3 Code server (for example `t3 serve`, or one started over SSH) is using this T3 home (PID ",
     ["pid"],
@@ -86,6 +55,9 @@
     ["port"],
     "). If a T3 Code app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen T3 Code. You can also set a separate T3CODE_HOME and pair with the running server."
   ],
+  "98f22d2462790e6b": "Turn off local environment?",
+  "d477df43f982cd14": "The background service is already running, so T3 Code can't start its own server. The service keeps running, and you can connect to it in Settings → Environments.",
+  "ef38662af2745542": "Turn off and open",
   "8d0e24a49eef1cd1": "Check the dev server, then try again.",
   "84da4a267b180590": "Build the web app into this folder. The window reloads when index.html appears.",
   "248cca9d2ff58753": "Custom frontend unavailable",
@@ -153,17 +125,7 @@
   "2a756fa33474e953": "Restart",
   "ff98238d55935e08": "Update check failed",
   "fd5639b545281ae6": "Could not check for updates.",
-  "e370358afa225f8f": [
-    "This ",
-    ["build"],
-    " build can't update from the ",
-    ["saved"],
-    " track on its own. Switch the update track back to ",
-    ["build"],
-    ", or use Review beside Update track to retry the switch to ",
-    ["saved"],
-    "."
-  ],
+  "e370358afa225f8f": ["This ", ["build"], " build can't update from the ", ["saved"], " track on its own. Switch the update track back to ", ["build"], ", or use Review beside Update track to retry the switch to ", ["saved"], "."],
   "1f5f812f6dfbddce": "An unknown error occurred. Please try again later.",
   "21f3082feec7a4a3": "Updates unavailable",
   "f50c240922fc42a6": "Automatic updates are not available right now.",

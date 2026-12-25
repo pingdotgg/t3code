@@ -83,12 +83,12 @@ on:
         required: false
         default: ""
         type: string
-      # Whether this job saves the workspace pnpm store. Release's two Macs
-      # install the same store on the same runner type, so only one saves it.
-      save_pnpm_store:
+      # The job in this run that is still building the `js-bundle` artifact, so
+      # setup can overlap it. Empty when the bundle was uploaded before this call.
+      bundle_job:
         required: false
-        default: true
-        type: boolean
+        default: ""
+        type: string
       version:
         required: true
         type: string
@@ -134,6 +134,8 @@ jobs:
     # Windows waits for the Linux CLI archive inside its own budget (see
     # "Wait for Linux CLI archive"), so it gets that wait on top of the usual 30.
     timeout-minutes: ${{ inputs.platform == 'win' && 70 || 30 }}
+    outputs:
+      windows_signed: ${{ steps.build_desktop.outputs.windows_signed }}
     env:
       T3CODE_CLERK_PUBLISHABLE_KEY: ${{ inputs.clerk_publishable_key }}
       T3CODE_CLERK_JWT_TEMPLATE: ${{ inputs.clerk_jwt_template }}
@@ -180,7 +182,8 @@ jobs:
         uses: ./.github/actions/setup-ci-deps
         with:
           install-args: --filter=@t3tools/desktop... --filter=t3... --filter=@t3tools/scripts...
-          save-pnpm-store: ${{ inputs.save_pnpm_store }}
+          # On the Macs a save takes about 34s and a later hit wins back about 8s.
+          save-pnpm-store: ${{ inputs.platform != 'mac' }}
         env:
           pnpm_config_cache_dir: ${{ runner.temp }}/pnpm-metadata
 
@@ -272,24 +275,6 @@ jobs:
       - name: Align package versions to release version
         run: node scripts/update-release-package-versions.ts "${{ inputs.version }}"
 
-      # The artifact root is `apps/` (upload-artifact keeps the least common
-      # ancestor of its paths), so extracting into `apps` restores
-      # apps/server/dist and apps/desktop/dist-electron at their build paths.
-      - name: Download JS bundle
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: js-bundle
-          path: apps
-
-      - name: Restore web asset manifest
-        shell: bash
-        run: |
-          client=apps/server/dist/client
-          if [[ -f "$client/vite-manifest.release.json" ]]; then
-            mkdir -p "$client/.vite"
-            mv "$client/vite-manifest.release.json" "$client/.vite/manifest.json"
-          fi
-
       - name: Install cargo-xwin
         if: inputs.platform == 'win' && steps.resource_monitor_cache.outputs.cache-hit != 'true'
         uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
@@ -317,17 +302,6 @@ jobs:
           printf '#!/bin/sh\nexec java -jar "%s" "$@"\n' "$dir/jsign.jar" > "$dir/jsign"
           chmod +x "$dir/jsign"
           echo "T3CODE_JSIGN=$dir/jsign" >> "$GITHUB_ENV"
-
-      # The desktop build applies the same branding to apps/server/dist/client
-      # (resolveDesktopWebAssetBrand in scripts/build-desktop-artifact.ts); the
-      # CLI archive below ships that client and is now built first.
-      - name: Apply web client branding
-        if: inputs.cli_archive
-        shell: bash
-        run: |
-          brand=production
-          if [[ "${{ inputs.version }}" =~ -nightly\.[0-9]{8}\.[0-9]+$ ]]; then brand=nightly; fi
-          node scripts/apply-web-brand-assets.ts "$brand" apps/server/dist/client
 
       - name: Resolve target Node.js for the CLI executable
         id: target_node
@@ -385,6 +359,75 @@ jobs:
           mkdir -p "$dest"
           (cd "$dir" && grep " $name.zip\$" SHASUMS256.txt | sha256sum -c -)
           unzip -p "$dir/$name.zip" "$name/node.exe" > "$dest/node.exe"
+
+      # Polls instead of using `needs` so the setup above overlaps the bundle build.
+      # Resolves the artifact by ID, because a re-run of every job leaves the
+      # previous attempt's bundle in this run under the same name.
+      # Inline because `ref` can be older than this file.
+      - name: Wait for JS bundle
+        id: js_bundle
+        timeout-minutes: 30
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          BUNDLE_JOB: ${{ inputs.bundle_job }}
+        with:
+          script: |
+            const run = { ...context.repo, run_id: context.runId, per_page: 100 };
+            const attempt_number = Number(process.env.GITHUB_RUN_ATTEMPT);
+            const bundleJob = process.env.BUNDLE_JOB;
+            let giveUpAt = Date.now() + 2 * 60_000;
+            while (Date.now() < giveUpAt) {
+              try {
+                const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, { ...run, attempt_number });
+                const job = jobs.find(({ name }) => name === bundleJob);
+                if (job?.conclusion && job.conclusion !== 'success') {
+                  return core.setFailed(`${bundleJob} ended (${job.conclusion}), so js-bundle will not arrive.`);
+                }
+                if (job && !job.conclusion) {
+                  giveUpAt = Date.now() + 2 * 60_000;
+                } else if (job || !bundleJob) {
+                  const { data } = await github.rest.actions.listWorkflowRunArtifacts({ ...run, name: 'js-bundle' });
+                  const bundle = data.artifacts
+                    .filter(({ created_at }) => !job || created_at >= job.started_at)
+                    .sort((a, b) => b.id - a.id)[0];
+                  if (bundle) return core.setOutput('artifact_id', bundle.id);
+                }
+              } catch (error) {
+                core.warning(`Could not read this run's jobs or artifacts: ${error.message}`);
+              }
+              await new Promise((resolve) => setTimeout(resolve, 5_000));
+            }
+            core.setFailed('No js-bundle artifact in this run.');
+
+      # The artifact root is `apps/` (upload-artifact keeps the least common
+      # ancestor of its paths), so extracting into `apps` restores
+      # apps/server/dist and apps/desktop/dist-electron at their build paths.
+      - name: Download JS bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.js_bundle.outputs.artifact_id }}
+          github-token: ${{ github.token }}
+          path: apps
+
+      - name: Restore web asset manifest
+        shell: bash
+        run: |
+          client=apps/server/dist/client
+          if [[ -f "$client/vite-manifest.release.json" ]]; then
+            mkdir -p "$client/.vite"
+            mv "$client/vite-manifest.release.json" "$client/.vite/manifest.json"
+          fi
+
+      # The desktop build applies the same branding to apps/server/dist/client
+      # (resolveDesktopWebAssetBrand in scripts/build-desktop-artifact.ts); the
+      # CLI archive below ships that client and is now built first.
+      - name: Apply web client branding
+        if: inputs.cli_archive
+        shell: bash
+        run: |
+          brand=production
+          if [[ "${{ inputs.version }}" =~ -nightly\.[0-9]{8}\.[0-9]+$ ]]; then brand=nightly; fi
+          node scripts/apply-web-brand-assets.ts "$brand" apps/server/dist/client
 
       # Setup Vite+ selects the exact engines.node version from package.json.
       # Native builds embed that executable; cross-target builds download the
@@ -592,6 +635,7 @@ jobs:
           github-token: ${{ github.token }}
 
       - name: Build desktop artifact
+        id: build_desktop
         shell: bash
         env:
           # pnpm only goes to the registry for packages or versions the cache lacks.
@@ -674,6 +718,7 @@ jobs:
               "$AZURE_TRUSTED_SIGNING_PUBLISHER_NAME"; then
               echo "Windows signing enabled (Azure Trusted Signing)."
               args+=(--signed)
+              echo "windows_signed=true" >> "$GITHUB_OUTPUT"
             else
               echo "Windows signing disabled (missing one or more Azure Trusted Signing secrets)."
             fi
@@ -774,7 +819,8 @@ jobs:
           set -euo pipefail
           mkdir -p verify
           unpacked=$(ls -d "${TMPDIR:-/tmp}"/t3code-desktop-${{ inputs.platform }}-stage-*/app/dist/"$UNPACKED_DIR")
-          tar -C "$(dirname "$unpacked")" -cf verify/unpacked.tar "$(basename "$unpacked")"
+          # Nothing in the verify job reads the WSL runtime, a third of this upload.
+          tar -C "$(dirname "$unpacked")" --exclude=wsl-runtime.tar.gz -cf verify/unpacked.tar "$(basename "$unpacked")"
           esbuild=scripts/node_modules/.bin/esbuild
           banner="import{createRequire as __cr}from'node:module';const require=__cr(import.meta.url);"
           # build-desktop-artifact.ts's own import.meta.main guard must not run
@@ -876,32 +922,85 @@ jobs:
     runs-on: ${{ inputs.verify_runner }}
     timeout-minutes: 15
     steps:
+      - name: Download CLI archive
+        id: cli_archive
+        if: inputs.cli_archive
+        background: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cli-${{ inputs.platform }}-${{ inputs.arch }}
+          path: release-cli
+
       - name: Download verification inputs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: verify-${{ inputs.platform }}-${{ inputs.arch }}
           path: verify
 
-      - name: Download CLI archive
-        if: inputs.cli_archive
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: cli-${{ inputs.platform }}-${{ inputs.arch }}
-          path: release-cli
+      - name: Unpack the packaged app
+        shell: bash
+        run: tar -C verify -xf verify/unpacked.tar
 
       - name: Verify packaged natives
+        id: natives
+        background: true
         shell: bash
         run: |
           set -euo pipefail
-          tar -C verify -xf verify/unpacked.tar
           node verify/verify-windows-desktop-artifact.mjs \
             --app-dir "$(cygpath -w "$PWD/verify/$UNPACKED_DIR")" \
             --arch "${{ inputs.arch }}" --build-version "${{ inputs.version }}" --verbose
 
+      - name: Wait for the CLI archive
+        wait: cli_archive
+
       - name: Smoke-test CLI archive
+        id: cli_smoke
         if: inputs.cli_archive
+        background: true
         shell: bash
         run: node verify/smoke-cli-archive.mjs --archive release-cli/* --expect-version "${{ inputs.version }}"
+
+      # Windows PowerShell runs on .NET Framework, so the PowerShell 7 crash on
+      # Windows ARM described below does not apply to it.
+      - name: Verify signatures
+        id: signatures
+        if: needs.build.outputs.windows_signed == 'true'
+        background: true
+        shell: powershell
+        run: |
+          # Otherwise the first cmdlet scans every module on the runner, about 45s on ARM.
+          $env:PSModulePath = "$PSHOME/Modules"
+          $app = Join-Path $PWD "verify/$env:UNPACKED_DIR"
+          $files = @(Get-ChildItem -LiteralPath $app -Recurse -File | Where-Object { $_.Extension -in '.exe', '.dll', '.node' })
+          $archive = Get-ChildItem release-cli -Filter *.zip -ErrorAction SilentlyContinue
+          if ($archive) {
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $zip = [IO.Compression.ZipFile]::OpenRead($archive.FullName)
+            $entry = $zip.Entries | Where-Object { $_.Name -eq 't3.exe' }
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, "$PWD/t3.exe")
+            $zip.Dispose()
+            $files += Get-Item t3.exe
+          }
+          # Every file carries the app's own certificate, including files their vendor had signed.
+          # Get-AuthenticodeSignature reports the catalog signer for files Windows also ships
+          # (DirectML.dll), so the signer is read from the file itself.
+          function Get-Signer($path) {
+            try { [Security.Cryptography.X509Certificates.X509Certificate]::CreateFromSignedFile($path).Subject } catch { 'none' }
+          }
+          $publisher = Get-Signer (Get-ChildItem -LiteralPath $app -Filter 'T3 Code*.exe').FullName
+          $bad = @($files | ForEach-Object {
+            $signature = Get-AuthenticodeSignature -LiteralPath $_.FullName
+            $signer = Get-Signer $_.FullName
+            if ($signature.Status -ne 'Valid' -or -not $signature.TimeStamperCertificate -or $signer -ne $publisher) {
+              "$($_.FullName): $($signature.Status), signer '$signer', timestamp '$($signature.TimeStamperCertificate.Subject)'"
+            }
+          })
+          if ($bad) {
+            $bad | ForEach-Object { Write-Host "::error::$_" }
+            exit 1
+          }
+          Write-Host "$($files.Count) files are signed by $publisher and timestamped."
 
       # cargo-xwin links this binary on Linux, and nothing else runs it before users do.
       # Node rather than pwsh: PowerShell on Windows ARM crashes intermittently
@@ -946,3 +1045,6 @@ jobs:
           }
           console.log(`Resource monitor sampled ${sample.scannedProcessCount} processes.`);
           EOF
+
+      - name: Wait for the checks
+        wait-all:

@@ -1,10 +1,11 @@
 import {
   FILE_PREVIEW_SCROLL_SCRIPT,
   HTML_RENDER_ESCAPE_SCRIPT,
+  HTML_RENDER_SELECTION_SCRIPT,
   injectHtmlRenderBootstrap,
   readFilePreviewScroll,
 } from "@t3tools/shared/htmlRender";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -33,6 +34,7 @@ vi.mock(import("~/state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const { compileResolvedKeybindingsConfig } = await import("@t3tools/shared/keybindings");
   const keybindings = compileResolvedKeybindingsConfig([
+    { key: "ctrl+shift+u", command: "chat.citeSelection" },
     { key: "mod+shift+]", command: "thread.next" },
     { key: "mod+f", command: "preview.find", when: "previewFocus" },
     { key: "mod+f", command: "chat.find", when: "!previewFocus" },
@@ -47,6 +49,78 @@ const sizeChanged = (height: number) => ({
 });
 
 describe("HtmlRenderDocument", () => {
+  it("offers the same selection toolbar for preview text as for replies", async () => {
+    const html = injectHtmlRenderBootstrap(
+      '<!doctype html><html><body style="margin:0;height:1500px"><span style="position:absolute;top:276px">Revenue</span></body></html>',
+    );
+    const src = URL.createObjectURL(
+      new Blob([html, HTML_RENDER_SELECTION_SCRIPT], { type: "text/html" }),
+    );
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const onCite = vi.fn(() => true);
+    const onAskInSideChat = vi.fn(() => true);
+    await using screen = await render(
+      <div data-testid="scrollport" style={{ height: 300, overflowY: "auto" }}>
+        <div className="relative" style={{ height: 1500 }}>
+          <HtmlRenderDocument
+            src={src}
+            title="Chart"
+            className="block size-full"
+            onCite={onCite}
+            onAskInSideChat={onAskInSideChat}
+          />
+        </div>
+      </div>,
+    );
+    const revenue = page.frameLocator(screen.getByTitle("Chart")).getByText("Revenue");
+    await revenue.dblClick();
+    const cite = screen.getByRole("button", { name: "Cite selection in composer" });
+    await expect.element(cite).toBeVisible();
+    const menu = screen.getByRole("toolbar", { name: "Selection actions" });
+    expect(menu.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      screen.getByTestId("scrollport").element().getBoundingClientRect().bottom,
+    );
+    await menu.getByRole("button", { name: "Ask in side chat" }).click();
+    expect(onAskInSideChat).toHaveBeenCalledWith("Revenue");
+    expect(onCite).not.toHaveBeenCalled();
+    await expect.element(menu).not.toBeInTheDocument();
+    await revenue.click();
+    await revenue.dblClick();
+    await expect.element(cite).toBeVisible();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(cite).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(onCite).toHaveBeenCalledWith("Revenue");
+    await expect.element(cite).not.toBeInTheDocument();
+
+    await revenue.dblClick();
+    await expect.element(cite).toBeVisible();
+    const chord = { modifiers: 10, key: "U", code: "KeyU", windowsVirtualKeyCode: 85 };
+    await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "rawKeyDown" });
+    await expect.element(menu).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "keyUp" });
+    expect(onCite).toHaveBeenCalledTimes(1);
+
+    await revenue.click();
+    await revenue.dblClick();
+    await expect.element(cite).toBeVisible();
+    await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "rawKeyDown" });
+    await expect.element(menu).toHaveFocus();
+    await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "keyUp" });
+    await vi.waitFor(() => expect(onCite).toHaveBeenCalledTimes(2));
+    await expect.element(cite).not.toBeInTheDocument();
+
+    await revenue.dblClick();
+    await expect.element(cite).toBeVisible();
+    await userEvent.keyboard("{Control>}{Shift>}{u>}");
+    await expect.element(menu).toHaveFocus();
+    await userEvent.keyboard("{/Shift}{/Control}");
+    expect(onCite).toHaveBeenCalledTimes(2);
+    await userEvent.keyboard("{/u}");
+    await vi.waitFor(() => expect(onCite).toHaveBeenCalledTimes(3));
+  });
+
   it("focuses the fullscreen document and closes on an unhandled Escape", async () => {
     const reported = vi.fn();
     const listener = new AbortController();
@@ -86,18 +160,29 @@ describe("HtmlRenderDocument", () => {
     await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
   });
 
-  it("reports the page's first height and ignores messages from other windows", async () => {
+  it("reports the rounded-up height at each frame width and ignores other windows", async () => {
     using pageUrl = (() => {
-      const page = `<script>parent.postMessage(${JSON.stringify(sizeChanged(321))}, "*");</script>`;
+      const page = injectHtmlRenderBootstrap(
+        '<!doctype html><html style="width:250px;height:600.4px"><body></body></html>',
+      );
       const url = URL.createObjectURL(new Blob([page], { type: "text/html" }));
       return { url, [Symbol.dispose]: () => URL.revokeObjectURL(url) };
     })();
     const onContentHeight = vi.fn();
-    await using _screen = await render(
+    await using screen = await render(
       <HtmlRenderDocument src={pageUrl.url} title="Report" onContentHeight={onContentHeight} />,
     );
 
-    await vi.waitFor(() => expect(onContentHeight).toHaveBeenCalledWith(321));
+    const frame = screen.getByTitle("Report").element() as HTMLIFrameElement;
+    await vi.waitFor(() =>
+      expect(onContentHeight).toHaveBeenCalledWith(601, { width: frame.clientWidth, height: 601 }),
+    );
+
+    const nextWidth = frame.clientWidth + 100;
+    frame.style.width = `${nextWidth}px`;
+    await vi.waitFor(() =>
+      expect(onContentHeight).toHaveBeenCalledWith(601, { width: nextWidth, height: 601 }),
+    );
 
     // Listeners run in registration order, so once this one sees the message the frame's has too.
     const delivered = new Promise<void>((resolve) =>
@@ -105,7 +190,7 @@ describe("HtmlRenderDocument", () => {
     );
     window.postMessage(sizeChanged(999), "*");
     await delivered;
-    expect(onContentHeight).toHaveBeenCalledTimes(1);
+    expect(onContentHeight).toHaveBeenCalledTimes(2);
   });
 
   it("opens a clicked issue link beside the thread, as chat Markdown does", async () => {
@@ -130,6 +215,35 @@ describe("HtmlRenderDocument", () => {
       issueUrl,
       threadRef.environmentId,
     );
+  });
+
+  it("cancels a clicked thread link so the frame does not navigate away from the report", async () => {
+    const html = injectHtmlRenderBootstrap(`<!doctype html><html><body>
+      <a href="t3-thread://v2/environment/thread">Open owner</a>
+      <script>
+        document.addEventListener("click", (event) => {
+          parent.postMessage({ linkClick: true, cancelled: event.defaultPrevented }, "*");
+        });
+      </script>
+    </body></html>`);
+    const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const reported = vi.fn();
+    const listener = new AbortController();
+    using _listener = { [Symbol.dispose]: () => listener.abort() };
+    window.addEventListener(
+      "message",
+      (event) => {
+        if (event.data?.linkClick) reported(event.data.cancelled);
+      },
+      { signal: listener.signal },
+    );
+    await using screen = await render(<HtmlRenderDocument src={src} title="Report" />);
+
+    await page.frameLocator(screen.getByTitle("Report")).getByRole("link").click();
+
+    await vi.waitFor(() => expect(reported).toHaveBeenCalled());
+    expect(reported).toHaveBeenCalledWith(true);
   });
 
   it("forwards Ctrl+Shift+] typed as } on a Japanese keyboard", async () => {
@@ -273,6 +387,56 @@ describe("HtmlRenderDocument", () => {
 
     await frame.getByAltText("Top").click();
     await expect.element(page.getByRole("dialog").getByRole("img", { name: "Top" })).toBeVisible();
+  });
+
+  it("leaves images the page zooms in place to the page", async () => {
+    const swatch = (color: string) =>
+      `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="${color}"/></svg>`)}`;
+    const html = injectHtmlRenderBootstrap(`<!doctype html><html><head><style>
+      img { display: block; width: 40px; height: 40px; }
+      #eased { transition: transform 1s 200ms; }
+      #eased.zoomed { transform: scale(2); }
+      #faded { transition: filter 1s; }
+      #faded.selected { filter: brightness(0.5); }
+    </style></head><body>
+      <img id="resized" alt="Resized" src="${swatch("#1b7a8c")}">
+      <img id="eased" alt="Eased" src="${swatch("#d97706")}">
+      <img id="faded" alt="Faded" src="${swatch("#2d6a4f")}">
+      <script>
+        document.getElementById("resized").addEventListener("click", (event) => {
+          event.currentTarget.style.width = "80px";
+          parent.postMessage("zoomed resized", "*");
+        });
+        document.getElementById("eased").addEventListener("click", (event) => {
+          event.currentTarget.classList.add("zoomed");
+          parent.postMessage("zoomed eased", "*");
+        });
+        document.getElementById("faded").addEventListener("click", (event) => {
+          event.currentTarget.classList.add("selected");
+        });
+      </script>
+    </body></html>`);
+    const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const reported = vi.fn();
+    const listener = new AbortController();
+    using _listener = { [Symbol.dispose]: () => listener.abort() };
+    window.addEventListener("message", (event) => reported(event.data), {
+      signal: listener.signal,
+    });
+    await using screen = await render(
+      <HtmlRenderDocument src={src} title="Zoom" className="h-72 w-60" />,
+    );
+
+    const frame = page.frameLocator(screen.getByTitle("Zoom"));
+    await frame.getByAltText("Resized").click();
+    await vi.waitFor(() => expect(reported).toHaveBeenCalledWith("zoomed resized"));
+    await frame.getByAltText("Eased").click();
+    await vi.waitFor(() => expect(reported).toHaveBeenCalledWith("zoomed eased"));
+    await frame.getByAltText("Faded").click();
+    await expect
+      .element(page.getByRole("dialog").getByRole("img", { name: "Faded" }))
+      .toBeVisible();
   });
 });
 

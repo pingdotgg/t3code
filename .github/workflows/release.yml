@@ -124,15 +124,25 @@ jobs:
       make_latest: ${{ steps.release_meta.outputs.make_latest }}
       ref: ${{ needs.resolve_commit.outputs.ref }}
     steps:
+      # Every release waits on this. With a sparse checkout, actions/checkout fetches
+      # file contents in a second round trip, about 8s slower than one shallow fetch.
+      # The repository is public, so Git needs no credentials.
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          ref: ${{ needs.resolve_commit.outputs.ref }}
-          fetch-depth: 0
-          sparse-checkout: |
-            /*
-            !/.repos/
-          sparse-checkout-cone-mode: false
+        shell: bash
+        env:
+          CHECKOUT_REF: ${{ needs.resolve_commit.outputs.ref }}
+        run: &shallow_checkout |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git init .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags --depth=1 origin "$CHECKOUT_REF"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git -c checkout.workers=0 checkout --detach FETCH_HEAD
+
+      # "Resolve previous release tag" reads tag names only.
+      - name: Fetch release tags
+        run: git fetch --depth=1 --filter=tree:0 origin 'refs/tags/v*:refs/tags/v*' 'refs/tags/nightly-v*:refs/tags/nightly-v*'
 
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
@@ -452,34 +462,32 @@ jobs:
       CLERK_CLI_OAUTH_CLIENT_ID: ${{ vars.CLERK_CLI_OAUTH_CLIENT_ID }}
     steps:
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          ref: ${{ needs.resolve_commit.outputs.ref }}
-          sparse-checkout: |
-            /*
-            !/.repos/
-          sparse-checkout-cone-mode: false
+        shell: bash
+        env:
+          CHECKOUT_REF: ${{ needs.resolve_commit.outputs.ref }}
+        run: *shallow_checkout
 
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
           install-args: --filter=t3code-relay...
 
-      # The deployed stack's outputs, read from Alchemy's state store without
-      # planning or applying. Select the backend explicitly to avoid loading
-      # the stack's unrelated provider credentials; suppress informational logs
-      # and strip the credential-refresh progress prefix before parsing JSON.
-      # Redacted values are persisted as
-      # {"__redacted__": "<value>"}; the token is masked before it is written.
+      # The client config the prod deploy published, read from Alchemy's state store
+      # without planning or applying. Its tokens ship in every client build, so the
+      # PublishClientConfig record holds no secret and is never sealed: reading it needs
+      # no AWS access, unlike the stack output. Select the backend explicitly to avoid
+      # loading the stack's provider credentials; suppress informational logs and strip
+      # the credential-refresh progress prefix before parsing JSON. The token is masked
+      # before it is written.
       - name: Read production relay tracing config
         shell: bash
         working-directory: infra/relay
         run: |
           set -euo pipefail
-          output="$(npx alchemy state read T3CodeRelay/prod/output --backend cloudflare --log-level error --no-input | sed -n '/^{/,$p')"
+          output="$(npx alchemy state read T3CodeRelay/prod/PublishClientConfig --backend cloudflare --log-level error --no-input | sed -n '/^{/,$p')"
           field() {
-            jq -er --arg key "$1" '.[$key] | if type == "object" then .__redacted__ else . end | select(. != null and . != "")' <<<"$output" \
-              || { echo "Relay stack output is missing $1" >&2; exit 1; }
+            jq -er --arg key "$1" '.input[$key] | select(type == "string" and . != "")' <<<"$output" \
+              || { echo "Relay client config is missing $1" >&2; exit 1; }
           }
           url="$(field clientTracingUrl)"
           dataset="$(field clientTracingDataset)"
@@ -562,13 +570,10 @@ jobs:
       T3CODE_RELAY_URL: ${{ needs.relay_public_config.outputs.relay_url }}
     steps:
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          ref: ${{ needs.preflight.outputs.ref }}
-          sparse-checkout: |
-            /*
-            !/.repos/
-          sparse-checkout-cone-mode: false
+        shell: bash
+        env:
+          CHECKOUT_REF: ${{ needs.preflight.outputs.ref }}
+        run: *shallow_checkout
 
       # pnpm checks the lockfile and policy before reusing this result. A missing
       # artifact leaves the cache empty, so installation runs the checks again.
@@ -640,7 +645,8 @@ jobs:
           fi
 
       # Two paths under apps/ so the artifact root is apps/; consumers download
-      # into `apps` to restore both at their original locations.
+      # into `apps` to restore both at their original locations. Packaging drops
+      # every source map but reads the server's to check for inlined native packages.
       - name: Upload JS bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -648,6 +654,8 @@ jobs:
           path: |
             apps/server/dist
             apps/desktop/dist-electron
+            !apps/server/dist/client/**/*.map
+            !apps/desktop/dist-electron/**/*.map
           if-no-files-found: error
           retention-days: 1
 
@@ -667,18 +675,19 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # One job per platform and architecture (see release-desktop.yml), each
-  # gated only on the JS bundle. Windows targets build on Linux and run their
-  # native checks on a Windows runner of their own architecture.
-  # The Windows jobs also embed the same-arch Linux CLI archive as the WSL
-  # runtime; they wait for that artifact partway through instead of for the
-  # whole Linux job. Every job builds the desktop app; all but macOS x64 also
-  # build the CLI archive for their platform, so a target either ships fully or
-  # not at all.
+  # One job per platform and architecture (see release-desktop.yml). Each starts
+  # with build_bundle and waits for its artifact after the setup that does not
+  # need it; `bundle_job` must match that job's name.
+  # Windows targets build on Linux and run their native checks on a Windows
+  # runner of their own architecture. The Windows jobs also embed the same-arch
+  # Linux CLI archive as the WSL runtime; they wait for that artifact partway
+  # through instead of for the whole Linux job. Every job builds the desktop app;
+  # all but macOS x64 also build the CLI archive for their platform, so a target
+  # either ships fully or not at all.
   desktop_mac_arm64:
     name: Desktop macOS arm64
-    needs: [preflight, relay_public_config, build_bundle]
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.relay_public_config.result == 'success' && needs.build_bundle.result == 'success' }}
+    needs: [preflight, relay_public_config]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.relay_public_config.result == 'success' }}
     uses: ./.github/workflows/release-desktop.yml
     secrets: inherit
     with:
@@ -689,6 +698,7 @@ jobs:
       clerk_jwt_template: ${{ needs.relay_public_config.outputs.clerk_jwt_template }}
       clerk_cli_oauth_client_id: ${{ needs.relay_public_config.outputs.clerk_cli_oauth_client_id }}
       relay_url: ${{ needs.relay_public_config.outputs.relay_url }}
+      bundle_job: Build JS bundle
       label: macOS arm64
       runner: blacksmith-12vcpu-macos-26
       platform: mac
@@ -698,13 +708,11 @@ jobs:
       resource_key: darwin-arm64
       cli_archive: true
       launch_check: true
-      # desktop_mac_x64 saves the shared pnpm store; this job finishes last.
-      save_pnpm_store: false
 
   desktop_mac_x64:
     name: Desktop macOS x64
-    needs: [preflight, relay_public_config, build_bundle]
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.relay_public_config.result == 'success' && needs.build_bundle.result == 'success' }}
+    needs: [preflight, relay_public_config]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.relay_public_config.result == 'success' }}
     uses: ./.github/workflows/release-desktop.yml
     secrets: inherit
     with:
@@ -715,6 +723,7 @@ jobs:
       clerk_jwt_template: ${{ needs.relay_public_config.outputs.clerk_jwt_template }}
       clerk_cli_oauth_client_id: ${{ needs.relay_public_config.outputs.clerk_cli_oauth_client_id }}
       relay_url: ${{ needs.relay_public_config.outputs.relay_url }}
+      bundle_job: Build JS bundle
       label: macOS x64
       runner: blacksmith-12vcpu-macos-26
       platform: mac
@@ -729,8 +738,8 @@ jobs:
 
   desktop_linux_x64:
     name: Desktop Linux x64
-    needs: [preflight, relay_public_config, build_bundle]
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.relay_public_config.result == 'success' && needs.build_bundle.result == 'success' }}
+    needs: [preflight, relay_public_config]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.relay_public_config.result == 'success' }}
     uses: ./.github/workflows/release-desktop.yml
     secrets: inherit
     with:
@@ -741,6 +750,7 @@ jobs:
       clerk_jwt_template: ${{ needs.relay_public_config.outputs.clerk_jwt_template }}
       clerk_cli_oauth_client_id: ${{ needs.relay_public_config.outputs.clerk_cli_oauth_client_id }}
       relay_url: ${{ needs.relay_public_config.outputs.relay_url }}
+      bundle_job: Build JS bundle
       label: Linux x64
       runner: blacksmith-32vcpu-ubuntu-2404
       platform: linux
@@ -755,8 +765,8 @@ jobs:
   # and archive are built on arm64 hardware rather than cross-built.
   desktop_linux_arm64:
     name: Desktop Linux arm64
-    needs: [preflight, relay_public_config, build_bundle]
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.relay_public_config.result == 'success' && needs.build_bundle.result == 'success' }}
+    needs: [preflight, relay_public_config]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.relay_public_config.result == 'success' }}
     uses: ./.github/workflows/release-desktop.yml
     secrets: inherit
     with:
@@ -767,6 +777,7 @@ jobs:
       clerk_jwt_template: ${{ needs.relay_public_config.outputs.clerk_jwt_template }}
       clerk_cli_oauth_client_id: ${{ needs.relay_public_config.outputs.clerk_cli_oauth_client_id }}
       relay_url: ${{ needs.relay_public_config.outputs.relay_url }}
+      bundle_job: Build JS bundle
       label: Linux arm64
       runner: blacksmith-16vcpu-ubuntu-2404-arm
       platform: linux
@@ -783,8 +794,8 @@ jobs:
   # Windows.
   desktop_win_x64:
     name: Desktop Windows x64
-    needs: [preflight, relay_public_config, build_bundle]
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.relay_public_config.result == 'success' && needs.build_bundle.result == 'success' }}
+    needs: [preflight, relay_public_config]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.relay_public_config.result == 'success' }}
     uses: ./.github/workflows/release-desktop.yml
     secrets: inherit
     with:
@@ -795,6 +806,7 @@ jobs:
       clerk_jwt_template: ${{ needs.relay_public_config.outputs.clerk_jwt_template }}
       clerk_cli_oauth_client_id: ${{ needs.relay_public_config.outputs.clerk_cli_oauth_client_id }}
       relay_url: ${{ needs.relay_public_config.outputs.relay_url }}
+      bundle_job: Build JS bundle
       label: Windows x64
       runner: blacksmith-16vcpu-ubuntu-2404
       verify_runner: windows-2025
@@ -807,8 +819,8 @@ jobs:
 
   desktop_win_arm64:
     name: Desktop Windows arm64
-    needs: [preflight, relay_public_config, build_bundle]
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.relay_public_config.result == 'success' && needs.build_bundle.result == 'success' }}
+    needs: [preflight, relay_public_config]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.relay_public_config.result == 'success' }}
     uses: ./.github/workflows/release-desktop.yml
     secrets: inherit
     with:
@@ -819,6 +831,7 @@ jobs:
       clerk_jwt_template: ${{ needs.relay_public_config.outputs.clerk_jwt_template }}
       clerk_cli_oauth_client_id: ${{ needs.relay_public_config.outputs.clerk_cli_oauth_client_id }}
       relay_url: ${{ needs.relay_public_config.outputs.relay_url }}
+      bundle_job: Build JS bundle
       label: Windows arm64
       runner: blacksmith-16vcpu-ubuntu-2404
       verify_runner: windows-11-arm
@@ -901,28 +914,17 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-  release:
-    name: Publish GitHub Release
-    needs:
-      [
-        preflight,
-        relay_public_config,
-        quality,
-        test,
-        test_web,
-        test_server,
-        desktop_mac_arm64,
-        desktop_mac_x64,
-        desktop_linux_x64,
-        desktop_linux_arm64,
-        desktop_win_x64,
-        desktop_win_arm64,
-        nitro_android,
-      ]
-    if: ${{ !failure() && !cancelled() && needs.preflight.result == 'success' && needs.relay_public_config.result == 'success' && needs.quality.result == 'success' && needs.test.result == 'success' && needs.test_web.result == 'success' && needs.test_server.result == 'success' && needs.desktop_mac_arm64.result == 'success' && needs.desktop_mac_x64.result == 'success' && needs.desktop_linux_x64.result == 'success' && needs.desktop_linux_arm64.result == 'success' && needs.desktop_win_x64.result == 'success' && needs.desktop_win_arm64.result == 'success' }}
+  # A short model summary over GitHub's full list. It runs beside the builds and
+  # never holds up a release, which uses GitHub's generated notes without it.
+  release_notes:
+    name: Write release notes
+    needs: [preflight]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.release_channel != 'preview' && needs.preflight.outputs.previous_tag != '' }}
     runs-on: blacksmith-8vcpu-ubuntu-2404
-    timeout-minutes: 30
+    timeout-minutes: 8
+    continue-on-error: true
     permissions:
+      # GitHub's generate-notes endpoint needs write access.
       contents: write
       # Release notes read PR bodies and authors.
       pull-requests: read
@@ -938,6 +940,69 @@ jobs:
             /*
             !/.repos/
           sparse-checkout-cone-mode: false
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/scripts...
+
+      - name: Write release notes
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          node scripts/generate-release-notes.ts \
+            --repository "${{ github.repository }}" \
+            --tag "${{ needs.preflight.outputs.tag }}" \
+            --ref "${{ needs.preflight.outputs.ref }}" \
+            --previous-tag "${{ needs.preflight.outputs.previous_tag }}" \
+            --version "${{ needs.preflight.outputs.version }}" \
+            --output release-notes.md
+          if [[ -f release-notes.md ]]; then
+            cat release-notes.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload release notes
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-notes
+          path: release-notes.md
+          if-no-files-found: ignore
+          retention-days: 7
+
+  release:
+    name: Publish GitHub Release
+    needs:
+      [
+        preflight,
+        relay_public_config,
+        build_bundle,
+        release_notes,
+        quality,
+        test,
+        test_web,
+        test_server,
+        desktop_mac_arm64,
+        desktop_mac_x64,
+        desktop_linux_x64,
+        desktop_linux_arm64,
+        desktop_win_x64,
+        desktop_win_arm64,
+        nitro_android,
+      ]
+    if: ${{ !failure() && !cancelled() && needs.preflight.result == 'success' && needs.relay_public_config.result == 'success' && needs.build_bundle.result == 'success' && needs.quality.result == 'success' && needs.test.result == 'success' && needs.test_web.result == 'success' && needs.test_server.result == 'success' && needs.desktop_mac_arm64.result == 'success' && needs.desktop_mac_x64.result == 'success' && needs.desktop_linux_x64.result == 'success' && needs.desktop_linux_arm64.result == 'success' && needs.desktop_win_x64.result == 'success' && needs.desktop_win_arm64.result == 'success' }}
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        shell: bash
+        env:
+          CHECKOUT_REF: ${{ needs.preflight.outputs.ref }}
+        run: *shallow_checkout
 
       - name: Check nightly order
         if: needs.preflight.outputs.release_channel == 'nightly'
@@ -1075,26 +1140,19 @@ jobs:
             echo 'EOF'
           } >> "$GITHUB_OUTPUT"
 
-      # A short model summary over GitHub's full list. Without a notes file, the
-      # release falls back to GitHub's generated notes.
-      - name: Write release notes
-        if: needs.preflight.outputs.release_channel != 'preview' && needs.preflight.outputs.previous_tag != ''
+      # Without this file the release falls back to GitHub's generated notes.
+      - id: release_notes
+        name: Download release notes
+        if: needs.release_notes.result == 'success'
         continue-on-error: true
-        timeout-minutes: 5
-        env:
-          GH_TOKEN: ${{ github.token }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-        run: |
-          node scripts/generate-release-notes.ts \
-            --repository "${{ github.repository }}" \
-            --tag "${{ needs.preflight.outputs.tag }}" \
-            --ref "${{ needs.preflight.outputs.ref }}" \
-            --previous-tag "${{ needs.preflight.outputs.previous_tag }}" \
-            --version "${{ needs.preflight.outputs.version }}" \
-            --output release-notes.md
-          if [[ -f release-notes.md ]]; then
-            cat release-notes.md >> "$GITHUB_STEP_SUMMARY"
-          fi
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/release-notes
+
+      - name: Use release notes
+        if: steps.release_notes.outcome == 'success'
+        run: mv "$RUNNER_TEMP/release-notes/release-notes.md" release-notes.md
 
       # A preview release gets a warning instead of generated notes. Generated
       # notes would list every commit since the previous preview, which is

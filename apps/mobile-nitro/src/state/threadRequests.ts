@@ -6,7 +6,9 @@ import {
 } from "@t3tools/client-runtime/state/pending-user-input";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
+  appendUnsentAnswers,
   declinePendingApprovals,
+  displacedCustomAnswer,
   onThreadRequestsResolved,
   pruneResolvedUserInputDrafts,
   questionAnswerModel,
@@ -15,16 +17,15 @@ import {
   type ThreadPendingApproval,
   type ThreadPendingUserInput,
   type ThreadUserInputQuestion,
+  unsentCustomAnswers,
   userInputDraftKey,
 } from "@t3tools/client-runtime/state/thread-requests";
-import type {
-  EnvironmentId,
-  ProviderApprovalDecision,
-  RuntimeRequestId,
-  ThreadId,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
+import * as Atom from "effect/reactivity/Atom";
 
+import { queueComposerDraft } from "../features/thread/Composer.tsx";
+import { readComposerDraft, waitForComposerDraftsLoaded } from "./composerDrafts.ts";
 import { appAtomRegistry } from "./registry.ts";
 import {
   composerSettingsAtom,
@@ -46,8 +47,20 @@ export const respondingRequestsAtom = Atom.make<Readonly<Record<string, true>>>(
 );
 
 // Another device, an interrupt or the turn ending can resolve a request; its drafts go with it.
-onThreadRequestsResolved(({ environmentId, threadId, pendingRequestIds }) => {
+// Stop, expiry or dismissal sent nothing, so typed answers move to the thread's composer first.
+onThreadRequestsResolved(({ environmentId, threadId, pendingRequestIds, unansweredRequestIds }) => {
   const drafts = appAtomRegistry.get(userInputDraftsAtom);
+  const unsentAnswers = unsentCustomAnswers(drafts, environmentId, threadId, unansweredRequestIds);
+  if (unsentAnswers.length > 0) {
+    void waitForComposerDraftsLoaded().then(() => {
+      const text = readComposerDraft(`${environmentId}:${threadId}`).text;
+      queueComposerDraft(
+        { environmentId, threadId },
+        appendUnsentAnswers(text, unsentAnswers),
+        "append",
+      );
+    });
+  }
   const pruned = pruneResolvedUserInputDrafts(drafts, environmentId, threadId, pendingRequestIds);
   if (pruned !== drafts) appAtomRegistry.set(userInputDraftsAtom, pruned);
 });
@@ -85,9 +98,19 @@ export function selectUserInputOption(
   question: ThreadUserInputQuestion,
   value: string,
 ) {
-  updateDraft(ref, request, question, (draft) =>
-    togglePendingUserInputOptionSelection(question, draft, value),
-  );
+  let displaced = "";
+  updateDraft(ref, request, question, (draft) => {
+    const next = togglePendingUserInputOptionSelection(question, draft, value);
+    displaced = displacedCustomAnswer(draft, next);
+    return next;
+  });
+  // The typed text is the user's own words: keep it in the thread's composer, not nowhere.
+  if (displaced) {
+    void waitForComposerDraftsLoaded().then(() => {
+      const text = readComposerDraft(`${ref.environmentId}:${ref.threadId}`).text;
+      queueComposerDraft(ref, appendUnsentAnswers(text, [displaced]), "append");
+    });
+  }
 }
 
 export function setUserInputCustomAnswer(

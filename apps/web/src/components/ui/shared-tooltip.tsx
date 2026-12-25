@@ -26,6 +26,7 @@ import {
   Tooltip,
   TooltipPopup,
   TooltipTrigger,
+  setAriaDescribedBy,
   type TooltipVariant,
   useTooltipHoldPositionOnExit,
   useTooltipScrollTracker,
@@ -75,6 +76,7 @@ interface SharedTooltipApi {
   show(anchor: HTMLElement, content: SharedTooltipContent, immediate: boolean): void;
   refresh(anchor: HTMLElement, content: SharedTooltipContent): void;
   hide(anchor: HTMLElement): void;
+  blur(anchor: HTMLElement, next: EventTarget | null): void;
   /** A press closes it at once, as Base UI's closeOnClick does. */
   dismiss(anchor: HTMLElement): void;
   /** An unmounting trigger drops its own pending open and closes the popup only if it is its. */
@@ -89,17 +91,6 @@ function resolvePopupSide(popup: HTMLElement, fallback: SafePolygonSide): SafePo
     return side;
   }
   return fallback;
-}
-
-function setAriaDescribedBy(element: HTMLElement, id: string, present: boolean) {
-  const tokens = (element.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean);
-  const next = present
-    ? tokens.includes(id)
-      ? tokens
-      : [...tokens, id]
-    : tokens.filter((token) => token !== id);
-  if (next.length > 0) element.setAttribute("aria-describedby", next.join(" "));
-  else element.removeAttribute("aria-describedby");
 }
 
 // Sliding between unlike tooltips (a row's side card and its button's label) sweeps the popup across
@@ -328,6 +319,18 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         commit({ ...active, ...content });
       },
       hide,
+      blur(anchor, next) {
+        // A menu moves focus to the item under the pointer, which blurs the trigger it just left.
+        const guard = safePolygon.current;
+        if (
+          guard?.anchor === anchor &&
+          next instanceof Node &&
+          (guard.pending?.contains(next) || popupRef.current?.contains(next))
+        ) {
+          return;
+        }
+        hide(anchor);
+      },
       dismiss(anchor) {
         clearTimer();
         if (safePolygon.current) {
@@ -411,6 +414,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
 
 export interface SharedTooltipTriggerProps {
   onPointerEnter: (event: PointerEvent<HTMLElement>) => void;
+  onPointerMoveCapture: (event: PointerEvent<HTMLElement>) => void;
   onPointerLeave: (event: PointerEvent<HTMLElement>) => void;
   onFocus: (event: FocusEvent<HTMLElement>) => void;
   onBlur: (event: FocusEvent<HTMLElement>) => void;
@@ -435,6 +439,9 @@ export function useSharedTooltip(
   const anchorRef = useRef<HTMLElement | null>(null);
   // A trigger enabled by the layout its own hover causes (a truncation check) gets no new pointerenter.
   const hoveredWhileDisabled = useRef(false);
+  // A trigger that appears under a resting pointer (Save in a popover that opens beneath it) gets
+  // pointerenter without any pointermove; it opens only once the pointer moves over it.
+  const awaitingPointerMove = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes an open shared tooltip when its trigger's label changes, closes it when the trigger is disabled, and opens it when a hovered trigger is enabled
   useEffect(() => {
     const anchor = anchorRef.current;
@@ -466,6 +473,13 @@ export function useSharedTooltip(
     // Touch never opens it, as Base UI's mouseOnly trigger; taps also send compatibility mouse events.
     onPointerEnter: (event) => {
       if (event.pointerType === "touch") return;
+      anchorRef.current = event.currentTarget;
+      awaitingPointerMove.current = true;
+    },
+    // Capture runs outer triggers first, so a nested trigger still wins as it did on pointerenter.
+    onPointerMoveCapture: (event) => {
+      if (!awaitingPointerMove.current || event.pointerType === "touch") return;
+      awaitingPointerMove.current = false;
       const trigger = event.currentTarget;
       anchorRef.current = trigger;
       hoveredWhileDisabled.current = !enabled;
@@ -476,6 +490,7 @@ export function useSharedTooltip(
       );
     },
     onPointerLeave: (event) => {
+      awaitingPointerMove.current = false;
       hoveredWhileDisabled.current = false;
       api.leave(event.currentTarget, {
         type: event.type,
@@ -494,7 +509,7 @@ export function useSharedTooltip(
         api.show(event.currentTarget, content, true);
       }
     },
-    onBlur: (event) => api.hide(event.currentTarget),
+    onBlur: (event) => api.blur(event.currentTarget, event.relatedTarget),
     onPointerDown: (event) => api.dismiss(event.currentTarget),
   };
 }

@@ -1,15 +1,14 @@
+import { ClientActivityReportInput } from "@t3tools/contracts/background";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
-  ClientActivityReportInput,
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
   ServerConfig,
   ServerConfigStreamEvent,
-  WS_METHODS,
   compactProviderModelCapabilities,
-  encodeSparseServerSettings,
   type ServerConfig as ServerConfigType,
   type ServerConfigStreamEvent as ServerConfigStreamEventType,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS, encodeSparseServerSettings } from "@t3tools/contracts/settings";
 import { splitSocketFrame } from "@t3tools/shared/socketFrameParts";
 import { expect } from "@effect/vitest";
 import * as Clock from "effect/Clock";
@@ -41,7 +40,7 @@ import * as EnvironmentRegistry from "../../src/connection/registry.ts";
 import * as EnvironmentSupervisor from "../../src/connection/supervisor.ts";
 import { makeBackgroundActivity } from "../../src/rpc/backgroundActivity.ts";
 import * as RpcSession from "../../src/rpc/session.ts";
-import { makeEnvironmentServerConfigState } from "../../src/state/server.ts";
+import { makeEnvironmentServerConfigState } from "../../src/state/environmentServers.ts";
 import {
   FakeWebSocket,
   type FakeHost,

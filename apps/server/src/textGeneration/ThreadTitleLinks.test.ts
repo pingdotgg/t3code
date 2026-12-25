@@ -1,6 +1,9 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { SourceControlProviderError, SourceControlProviderKind } from "@t3tools/contracts";
+import {
+  SourceControlProviderError,
+  SourceControlProviderKind,
+} from "@t3tools/contracts/sourceControl";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -100,6 +103,18 @@ it.effect("keeps lookup and driver failures out of generation and skips unlinked
     ).toBe("https://forge.test/change/1: unavailable");
     expect(
       yield* resolveThreadTitleLinks({ cwd: "/tmp", message: "https://forge。test\\change\\1" }),
+    ).toBe("https://forge.test/change/1: unavailable");
+    expect(
+      yield* resolveThreadTitleLinks({
+        cwd: "/tmp",
+        message: "看看 https://forge。test/change/1。 （https://forge。test\\change\\1）",
+      }),
+    ).toBe("https://forge.test/change/1: unavailable");
+    expect(
+      yield* resolveThreadTitleLinks({
+        cwd: "/tmp",
+        message: "|https://forge.test/change/1|Open|",
+      }),
     ).toBe("https://forge.test/change/1: unavailable");
   }).pipe(
     Effect.provide(

@@ -1,6 +1,8 @@
 dependencies {
   implementation("com.squareup.okhttp3:okhttp:4.12.0")
   implementation("com.google.firebase:firebase-messaging:24.1.0")
+  implementation("com.google.android.play:app-update:2.1.0")
+  implementation("com.google.android.play:review:2.0.2")
   implementation("androidx.core:core:1.17.0")
   implementation("androidx.lifecycle:lifecycle-process:2.9.3")
 }

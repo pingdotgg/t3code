@@ -1,7 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { type ProviderAuthState, ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderAuthState } from "@t3tools/contracts/providerSetup";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -11,26 +12,41 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { claudeSignInUrl, makeClaudeAuth } from "./ClaudeAuth.ts";
+import {
+  claudeSignInUrl,
+  claudeSignInUsesLoopbackCallback,
+  extractClaudeSignInUrl,
+  makeClaudeAuth,
+} from "./ClaudeAuth.ts";
 
 const testLayer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
 const owner = "session-1";
 const PRINTED_URL = "https://claude.ai/oauth/authorize?abc123";
 const OPENED_URL =
   "https://claude.com/cai/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A40123%2Fcallback&state=s";
+const OPENED_CODE_URL =
+  "https://claude.ai/oauth/authorize?code=true&redirect_uri=https%3A%2F%2Fconsole.anthropic.com%2Foauth%2Fcode%2Fcallback&state=s";
 
 // Mirrors `claude auth` 2.1.337 over pipes: a link, a prompt, then the code on stdin.
 // In "browser" mode it opens $BROWSER and waits for the localhost callback, a FIFO here.
-const fakeClaude = (dir: string) => `#!/bin/sh
+const fakeClaude = (
+  dir: string,
+  options: {
+    readonly openedUrl?: string;
+    readonly skipBrowser?: boolean;
+    readonly browserFlags?: string;
+    readonly printedLine?: string;
+  } = {},
+) => `#!/bin/sh
 dir='${dir}'
 case "$1 $2" in
 "auth login")
   echo "$3" > "$dir/method"
   echo $$ > "$dir/pid"
   echo "Opening browser to sign in…"
-  if [ -n "$BROWSER" ] && [ "$BROWSER" != true ]; then "$BROWSER" '${OPENED_URL}'; fi
+  ${options.skipBrowser ? ":" : `if [ -n "$BROWSER" ] && [ "$BROWSER" != true ]; then "$BROWSER" ${options.browserFlags ?? ""} '${options.openedUrl ?? OPENED_URL}'; fi`}
   echo "If the browser didn't open, visit:"
-  echo '${PRINTED_URL}'
+  printf '%s\\n' '${options.printedLine ?? PRINTED_URL}'
   printf 'Paste code here if prompted > '
   if [ -e "$dir/callback" ]; then
     read -r done < "$dir/callback"
@@ -51,12 +67,18 @@ esac
 `;
 
 const makeHarness = Effect.fn("ClaudeAuth.test.makeHarness")(function* (
-  options: { readonly statusSaysSignedOut?: boolean } = {},
+  options: {
+    readonly statusSaysSignedOut?: boolean;
+    readonly openedUrl?: string;
+    readonly skipBrowser?: boolean;
+    readonly browserFlags?: string;
+    readonly printedLine?: string;
+  } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
   const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-auth-" });
   const binaryPath = `${dir}/claude`;
-  const script = fakeClaude(dir);
+  const script = fakeClaude(dir, options);
   yield* fs.writeFileString(
     binaryPath,
     options.statusSaysSignedOut ? script.replace('touch "$dir/signed-in"', ":") : script,
@@ -117,6 +139,34 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude Code si
       yield* fs.writeFileString(`${dir}/callback`, "done\n");
       assert.strictEqual((yield* finished).phase, "succeeded");
       assert.strictEqual((yield* fs.readFileString(`${dir}/method`)).trim(), "--claudeai");
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.live.each([
+    {
+      label: "opened URL uses a code callback (with $BROWSER flags)",
+      options: { openedUrl: OPENED_CODE_URL, browserFlags: "--new-tab" },
+      expectedUrl: OPENED_CODE_URL,
+    },
+    {
+      label: "CLI skips $BROWSER and prints an ANSI-wrapped link",
+      options: { skipBrowser: true, printedLine: `\u001b[36mVisit: ${PRINTED_URL}\u001b[0m` },
+      expectedUrl: PRINTED_URL,
+    },
+  ])("accepts a pasted auth code in server mode when $label", ({ options, expectedUrl }) =>
+    Effect.gen(function* () {
+      const { fs, dir, controller, waiting, finished } = yield* makeHarness(options);
+      yield* controller.start(owner, Effect.void, undefined, undefined, "server");
+      const prompt = yield* waiting;
+      assert.deepInclude(prompt.interaction, {
+        type: "browser",
+        url: expectedUrl,
+        acceptsCallback: true,
+        callbackKind: "code",
+      });
+      yield* controller.complete(owner, { flowId: prompt.flowId!, callbackUrl: "good-code" });
+      assert.strictEqual((yield* finished).phase, "succeeded");
+      assert.strictEqual(yield* fs.readFileString(`${dir}/received`), "good-code");
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
@@ -185,5 +235,33 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude Code si
     ]) {
       assert.isUndefined(claudeSignInUrl(url));
     }
+  });
+
+  it("detects whether a Claude sign-in URL uses a loopback callback or a code page", () => {
+    const withRedirect = (uri: string) =>
+      `https://claude.ai/oauth/authorize?redirect_uri=${encodeURIComponent(uri)}`;
+    assert.isTrue(claudeSignInUsesLoopbackCallback(OPENED_URL));
+    for (const uri of [
+      "http://127.0.0.1:54321/cb",
+      "http://[::1]:54321/cb",
+      "http://localhost.:54321/cb",
+    ]) {
+      assert.isTrue(claudeSignInUsesLoopbackCallback(withRedirect(uri)));
+    }
+    for (const uri of [
+      "https://console.anthropic.com/oauth/code/callback",
+      "https://platform.claude.com/oauth/code/callback",
+      "https://localhost:40123/callback",
+      "http://localhost:0/callback",
+      "http://user:pass@localhost:40123/callback",
+      "http://localhost.evil.test:40123/callback",
+    ]) {
+      assert.isFalse(claudeSignInUsesLoopbackCallback(withRedirect(uri)));
+    }
+    assert.isFalse(claudeSignInUsesLoopbackCallback(PRINTED_URL));
+    assert.strictEqual(
+      extractClaudeSignInUrl(`\u001b[4mOpen (${PRINTED_URL}).\u001b[0m`),
+      PRINTED_URL,
+    );
   });
 });
