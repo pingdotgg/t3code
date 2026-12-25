@@ -2668,10 +2668,12 @@ const make = Effect.gen(function* () {
       range,
     }) {
       const ranges =
-        newest === undefined ? [] : yield* orchestrator.listArchivedThreadRanges(newest);
+        range !== undefined || newest === undefined
+          ? []
+          : yield* orchestrator.listArchivedThreadRanges(newest);
       const decode = yield* orchestrator.readShellSnapshot({
         location: "archive",
-        archivedRange: ranges[0] ?? range,
+        archivedRange: range ?? ranges[0],
       });
       return Effect.map(decode, (snapshot) => ({ ...snapshot, older: ranges.slice(1) }));
     }),

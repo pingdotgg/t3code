@@ -1312,7 +1312,9 @@ it.effect("reads the newest archived threads and names the ranges after them", (
     const newest = yield* read({ newest: 1 });
     expect(newest.ids).toEqual([newer]);
     expect(newest.older).toHaveLength(1);
-    expect(yield* read({ range: newest.older[0]! })).toEqual({ ids: [older], older: [] });
+    const range = newest.older[0]!;
+    expect(yield* read({ range })).toEqual({ ids: [older], older: [] });
+    expect(yield* read({ newest: 1, range })).toEqual({ ids: [older], older: [] });
     const whole = yield* read({});
     expect(whole.ids).toHaveLength(2);
     expect(whole.older).toEqual([]);

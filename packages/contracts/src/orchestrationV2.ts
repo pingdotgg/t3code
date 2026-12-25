@@ -4623,7 +4623,7 @@ export type OrchestrationV2ArchivedThreadRange = typeof OrchestrationV2ArchivedT
 export const OrchestrationV2GetArchivedShellSnapshotInput = Schema.Struct({
   /** Answers with this many of the latest archived threads and lists the rest in `older`. */
   newest: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 }))),
-  /** One range from `older`. The answer leaves `projects` empty. */
+  /** One range from `older`; `newest` is then ignored. The answer leaves `projects` empty. */
   range: Schema.optionalKey(OrchestrationV2ArchivedThreadRange),
   compactShell: Schema.optionalKey(Schema.Boolean),
   compactIds: Schema.optionalKey(Schema.Boolean),
