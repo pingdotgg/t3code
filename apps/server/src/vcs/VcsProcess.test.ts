@@ -17,6 +17,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { VcsProcessExitError, VcsProcessSpawnError } from "@t3tools/contracts/vcs";
+import * as NonBlockingSpawner from "../process/NonBlockingSpawner.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 
@@ -543,6 +544,51 @@ describe("VcsProcess.run", () => {
       expect(error).toHaveProperty("cause");
       expect(error.message).not.toContain(secretArgument);
     }).pipe(provideLive),
+  );
+
+  it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+    "checks Git's paths only after a launch failed, and still reports why it failed",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-git-launch-" });
+        const access = NonBlockingSpawner.AccessProbe.defaultValue();
+        let probes = 0;
+        const git = (input: Partial<VcsProcess.VcsProcessInput>) =>
+          run({ operation: "test.git-launch", command: "git", args: ["version"], cwd, ...input });
+        yield* Effect.gen(function* () {
+          expect((yield* git({})).stdout).toContain("git version");
+          expect(probes).toBe(0);
+
+          for (const input of [{ cwd: `${cwd}/missing` }, { env: { PATH: cwd } }]) {
+            const deferred = yield* Effect.flip(git({ ...input, allowNonZeroExit: true }));
+            let spawned = false;
+            // `onSpawn` keeps the checks ahead of the launch, so it reports the reference error.
+            const checkedFirst = yield* Effect.flip(
+              git({
+                ...input,
+                onSpawn: () => {
+                  spawned = true;
+                },
+              }),
+            );
+            expect(spawned).toBe(false);
+            expect(deferred).toBeInstanceOf(VcsProcessSpawnError);
+            expect(deferred).toEqual(checkedFirst);
+          }
+          expect(probes).toBeGreaterThan(0);
+        }).pipe(
+          Effect.provide(
+            VcsProcess.layer.pipe(
+              Layer.provide(NonBlockingSpawner.layer.pipe(Layer.provideMerge(NodeServices.layer))),
+            ),
+          ),
+          Effect.provideService(NonBlockingSpawner.AccessProbe, (path, mode) => {
+            probes += 1;
+            return access(path, mode);
+          }),
+        );
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("streams all stdout bytes beyond the buffered output cap", () =>

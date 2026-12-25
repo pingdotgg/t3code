@@ -2,7 +2,7 @@
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
-import { envTrampoline, supportsEnvChdir } from "@t3tools/shared/envTrampoline";
+import { ENV, envTrampoline, supportsEnvChdir } from "@t3tools/shared/envTrampoline";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -30,6 +30,20 @@ export const InterruptiblePathChecks = Context.Reference<boolean>(
   "t3/process/NonBlockingSpawner/InterruptiblePathChecks",
   { defaultValue: () => false },
 );
+
+/**
+ * Launches without the path checks, which cost a busy event loop some twenty turns and only give a
+ * failed launch its native error. The caller tests the exit with `isLaunchFailure` and, when true,
+ * spawns again with the checks on to get that error.
+ */
+export const DeferPathChecks = Context.Reference<boolean>(
+  "t3/process/NonBlockingSpawner/DeferPathChecks",
+  { defaultValue: () => false },
+);
+
+/** Whether GNU `env` exited because it could not enter the cwd or run the command, which never ran. */
+export const isLaunchFailure = (exitCode: number | null, stderr: string) =>
+  exitCode !== null && exitCode >= 125 && exitCode <= 127 && stderr.startsWith(`${ENV}: `);
 
 interface PendingCheck {
   readonly directory: string;
@@ -298,6 +312,8 @@ const make = Effect.gen(function* () {
     const cwd = givenCwd === undefined ? undefined : path.resolve(givenCwd);
     const trampoline = envTrampoline(command.command, command.args, cwd);
     if (trampoline === undefined) return input;
+    const launch = ChildProcess.make(trampoline.command, trampoline.args, options);
+    if (yield* DeferPathChecks) return launch;
     if (givenCwd !== undefined && cwd !== undefined) {
       const error = yield* check(cwd, givenCwd, NodeFS.constants.F_OK);
       if (error !== undefined) return yield* cwdFailure(givenCwd, error);
@@ -307,7 +323,7 @@ const make = Effect.gen(function* () {
       if (chdirError?.code === "EACCES") return yield* spawnFailure(command, "EACCES");
     }
     yield* findExecutable(ChildProcess.make(command.command, command.args, options), cwd);
-    return ChildProcess.make(trampoline.command, trampoline.args, options);
+    return launch;
   });
 
   const prepare = (

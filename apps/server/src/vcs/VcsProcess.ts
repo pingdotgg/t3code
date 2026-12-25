@@ -25,6 +25,7 @@ import type { SourceControlProcessInput } from "@t3tools/source-control-core/ser
 
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
 import * as ServerConfig from "../config.ts";
+import * as NonBlockingSpawner from "../process/NonBlockingSpawner.ts";
 import * as ProcessRunner from "../processRunner.ts";
 
 export interface VcsProcessInput {
@@ -414,7 +415,15 @@ export const make = Effect.gen(function* () {
       argumentCount: input.args.length,
     };
 
-    let result = yield* spawn(input, baseError);
+    // `onSpawn` promises that the command itself started, which only the checks can tell up front.
+    const deferChecks =
+      hostPlatform === "linux" && input.command === "git" && input.onSpawn === undefined;
+    let result = yield* spawn(input, baseError).pipe(
+      Effect.provideService(NonBlockingSpawner.DeferPathChecks, deferChecks),
+    );
+    if (deferChecks && NonBlockingSpawner.isLaunchFailure(result.code, result.stderr)) {
+      result = yield* spawn(input, baseError);
+    }
 
     if (
       hostPlatform === "darwin" &&
