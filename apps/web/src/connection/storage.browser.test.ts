@@ -72,6 +72,24 @@ describe("IndexedDB thread cache", () => {
       expect(yield* cache.listThreads(environmentId)).toEqual([]);
     }).pipe(Effect.provide(ConnectionStorage.layer)),
   );
+
+  it.effect("a background save replaces a copy from before the server's backup was restored", () =>
+    Effect.gen(function* () {
+      const cache = yield* Persistence.EnvironmentCacheStore;
+      const environmentId = EnvironmentId.make("thread-restored-backup");
+      const projection = makeThreadProjectionFixture();
+      yield* cache.saveThread(environmentId, {
+        snapshotSequence: 500,
+        eventLogId: "log-before-restore",
+        projection,
+      });
+      const restored = { snapshotSequence: 100, eventLogId: "log-restored", projection };
+      yield* cache.saveThreadIfNewer(environmentId, restored, () => true);
+      const saved = yield* cache.loadThread(environmentId, projection.thread.id);
+      expect(Option.map(saved, (snapshot) => snapshot.snapshotSequence)).toEqual(Option.some(100));
+      yield* cache.clear(environmentId);
+    }).pipe(Effect.provide(ConnectionStorage.layer)),
+  );
 });
 
 describe("saved thread readers without Web Locks", () => {

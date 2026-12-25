@@ -54,7 +54,7 @@ export interface BranchNameGenerationInput {
   attachments?: ReadonlyArray<ChatAttachment> | undefined;
   modelSelection: ModelSelection;
   projectId?: ProjectId | null | undefined;
-  /** How long to wait for the model's answer once the provider is ready, not for it to start. */
+  /** Limits the model's answer, and separately any wait for a provider update. Startup is not counted. */
   responseTimeout?: `${number} ${Duration.Unit}` | undefined;
 }
 
@@ -78,6 +78,8 @@ export interface ThreadTitleGenerationInput {
 export interface ThreadTitleGenerationResult {
   title: string;
   needsRefinement?: boolean | undefined;
+  /** The model would not title the thread, so `title` is not one. */
+  declined?: boolean | undefined;
 }
 
 export interface ReviewGuideStackLayer {

@@ -339,6 +339,11 @@ export const make = Effect.gen(function* () {
           // Failures are read by English patterns; without LANG, macOS Git follows the system language.
           // LANGUAGE leaves LC_CTYPE, which hooks inherit, alone.
           ...(input.command === "git" ? { LANGUAGE: "C" } : {}),
+          // glab can wait on gitlab.com for updates even on --version. Older releases
+          // only read CHECK_UPDATE, while newer ones prefer GLAB_CHECK_UPDATE.
+          ...(input.command === "glab"
+            ? { CHECK_UPDATE: "false", GLAB_CHECK_UPDATE: "false" }
+            : {}),
           ...input.env,
           ...serverGitConfigEnv({ ...process.env, ...input.env }, hostPlatform),
           ...(input.command === "git" && Option.isSome(baseDir)

@@ -209,6 +209,7 @@ type RawThreadFeedEntry = (
     }
   | {
       readonly type: "html-render";
+      readonly itemId: TurnItemId;
       readonly id: string;
       readonly createdAt: string;
       readonly runId: RunId | null;
@@ -1475,7 +1476,8 @@ export function threadFeedEntryMatchesSource(
   sourceId: string,
 ): boolean {
   if (entry.type === "message") return entry.id === sourceId;
-  if (entry.type === "sent-message") return entry.itemId === sourceId;
+  if (entry.type === "sent-message" || entry.type === "html-render")
+    return entry.itemId === sourceId;
   if (entry.type !== "activity-group") return false;
   const item = entry.activities?.[0]?.projectedItem.item;
   return item?.type === "proposed_plan" && item.id === sourceId;
@@ -1727,10 +1729,37 @@ function deriveFeedFoldRetainedAssistantIds(
 }
 
 /** A note the agent sent alongside its turn, which is never the turn's answer. */
-export function isAsyncFeedMessage(message: ThreadFeedMessage): boolean {
+function isAsyncFeedMessage(message: ThreadFeedMessage): boolean {
   return (
     message.projectedItem?.item.type === "assistant_message" &&
     message.projectedItem.item.delivery === "async"
+  );
+}
+
+/** The last reply of each response. Replies with no run, as in imported threads, answer the prompt above them. */
+export function terminalAnswerIds(feed: ReadonlyArray<ThreadFeedEntry>): ReadonlySet<MessageId> {
+  const lastAnswerByResponse = new Map<string, MessageId>();
+  let runlessKey = "runless";
+  for (const entry of feed) {
+    if (entry.type !== "message") continue;
+    const { message } = entry;
+    if (message.role === "user") {
+      runlessKey = `runless:${message.id}`;
+    } else if (!isAsyncFeedMessage(message)) {
+      lastAnswerByResponse.set(message.runId ?? runlessKey, message.id);
+    }
+  }
+  return new Set(lastAnswerByResponse.values());
+}
+
+/** Whether a reply's response is still being written, so its footer has to wait. */
+export function feedReplyIsInProgress(
+  message: Pick<ThreadFeedMessage, "runId" | "streaming">,
+  active: { readonly unsettledRunId: RunId | null; readonly runlessWorkActive: boolean },
+): boolean {
+  return (
+    message.streaming ||
+    (message.runId === null ? active.runlessWorkActive : message.runId === active.unsettledRunId)
   );
 }
 
@@ -3231,12 +3260,13 @@ function appendToolGroupRows(
     });
     return;
   }
-  const primarySourceActivity = activities.find(
+  const headerActivities = live ? [latestActivity] : activities;
+  const primarySourceActivity = headerActivities.find(
     (activity) => activity.workEntry.toolSource !== undefined,
   );
   const primarySourceKey = primarySourceActivity?.workEntry.toolSource?.key;
   const primarySourceIcon = primarySourceKey
-    ? (activities.find(
+    ? (headerActivities.find(
         (activity) =>
           activity.workEntry.toolSource?.key === primarySourceKey &&
           activity.workEntry.toolIcon !== undefined,
@@ -3245,12 +3275,12 @@ function appendToolGroupRows(
   const groupToolSurface =
     primarySourceActivity?.workEntry.toolSurface ??
     latestActivity.workEntry.toolSurface ??
-    activities.findLast((activity) => activity.workEntry.toolSurface !== undefined)?.workEntry
+    headerActivities.findLast((activity) => activity.workEntry.toolSurface !== undefined)?.workEntry
       .toolSurface;
   const groupToolIcon =
     primarySourceIcon ??
     latestActivity.workEntry.toolIcon ??
-    activities.findLast((activity) => activity.workEntry.toolIcon !== undefined)?.workEntry
+    headerActivities.findLast((activity) => activity.workEntry.toolIcon !== undefined)?.workEntry
       .toolIcon;
   const summaryToolIcon = live
     ? resolveWorkEntryToolPresentation(latestActivity.workEntry, undefined, resolve)?.icon
@@ -3265,9 +3295,7 @@ function appendToolGroupRows(
     hiddenCount: activities.length,
     expanded,
     summary,
-    summaryKind: toolGroupSummaryKind(
-      (live ? [latestActivity] : activities).map((activity) => activity.workEntry),
-    ),
+    summaryKind: toolGroupSummaryKind(headerActivities.map((activity) => activity.workEntry)),
     ...(groupToolSurface ? { toolSurface: groupToolSurface } : {}),
     ...(groupToolIcon ? { toolIcon: groupToolIcon } : {}),
     ...(primarySourceKey ? { toolSourceKey: primarySourceKey } : {}),
@@ -3577,6 +3605,7 @@ export function buildThreadFeed(
     if (render) {
       const entry: RawThreadFeedEntry = {
         type: "html-render",
+        itemId: item.id,
         id: `html-render:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
         historyEndOrdinal: item.ordinal,
         createdAt,

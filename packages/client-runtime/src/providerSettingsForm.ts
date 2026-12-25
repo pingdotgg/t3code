@@ -12,6 +12,8 @@ import { acceptsSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 import { mSource, msg, type M, type Msg } from "gt-i18n";
 
+import { type ArgumentRow, newArgumentRow } from "./argumentRows.ts";
+
 export type SettingsFormDefinition = Pick<ProviderClientDefinition, "settingsSchema"> & {
   readonly driverKind?: ProviderClientDefinition["driverKind"];
 };
@@ -106,6 +108,7 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["Server URL", msg("Server URL")],
   ["Server password", msg("Server password")],
   ["Access token", msg("Access token")],
+  ["HTTP access token", msg("HTTP access token")],
   ["Atlassian account email", msg("Atlassian account email")],
   ["API token", msg("API token")],
   ["Token", msg({ context: "settings field, an access token" })`Token`],
@@ -219,6 +222,16 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
     msg("Reaches every repository your Atlassian account can."),
   ],
   ["Create an API token", msg("Create an API token")],
+  [
+    "The address you open Bitbucket at, including any path below the host.",
+    msg("The address you open Bitbucket at, including any path below the host."),
+  ],
+  [
+    "Create it in Bitbucket under Manage account → HTTP access tokens, with write access to repositories.",
+    msg(
+      "Create it in Bitbucket under Manage account → HTTP access tokens, with write access to repositories.",
+    ),
+  ],
   [
     "A git.cafe token, used before CAFE_TOKEN and the cafe login, so GitCafe works without the CLI signed in.",
     msg(
@@ -356,7 +369,6 @@ export function deriveProviderSettingsFields(
     });
 }
 
-let commandArgumentDraftId = 0;
 /**
  * Editable rows seeded from a configured value. `seen` is the value the rows
  * were last reconciled against; `lastPublished` is what the rows last sent to
@@ -387,17 +399,12 @@ export function reconcileRowsDraft<V, R>(
   return { rows: echo ? draft.rows : toRows(incoming), seen: incoming, lastPublished: undefined };
 }
 
-export const makeCommandArgumentDraftRow = (value: string) => ({
-  id: `provider-argument-${commandArgumentDraftId++}`,
-  value,
-});
-
 // A reseed keeps the id of the next unclaimed row with the same value, so another tab's edit
 // does not remount a row mid-typing and drop what it holds. A value that lost copies remounts:
 // nothing says which copy went, so a deleted row's unfinished edit must not land on a survivor.
 export function toCommandArgumentRows(
   args: ReadonlyArray<string>,
-  previousRows: ReadonlyArray<{ readonly id: string; readonly value: string }> = [],
+  previousRows: ReadonlyArray<ArgumentRow> = [],
 ) {
   const count = (values: ReadonlyArray<string>, value: string) =>
     values.filter((candidate) => candidate === value).length;
@@ -408,12 +415,8 @@ export function toCommandArgumentRows(
   return args.map((value) => {
     const match = unclaimed.findIndex((row) => row.value === value);
     const [previous] = match < 0 ? [] : unclaimed.splice(match, 1);
-    return previous === undefined ? makeCommandArgumentDraftRow(value) : { id: previous.id, value };
+    return previous === undefined ? newArgumentRow(value) : { id: previous.id, value };
   });
-}
-
-export function commandArgumentsEqual(left: ReadonlyArray<string>, right: ReadonlyArray<string>) {
-  return left.length === right.length && left.every((argument, index) => argument === right[index]);
 }
 
 export function configuredCommandArgs(value: unknown) {
