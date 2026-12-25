@@ -2077,6 +2077,40 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("keeps a session-scoped allow after an idle unload and resume", () =>
+    Effect.gen(function* () {
+      const granted = [
+        ...supervisedRules.slice(0, 3),
+        rule("shell", "echo *", "allow"),
+        ...supervisedRules.slice(3),
+      ];
+      const { thread, session } = yield* openResumed(
+        [
+          ...promptSeq(),
+          ev("permission.asked", shellAsk),
+          ...req("session.update", { sessionID: SESSION, permissions: granted }),
+          ...permReply(shellAsk.id),
+          ev("permission.replied", { sessionID: SESSION, requestID: shellAsk.id, reply: "once" }),
+          execOk(),
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo({ permissions: granted })),
+          ...openRequests(),
+          ...activeSeq(),
+        ],
+        { supervised: true },
+      );
+      const turn = yield* thread.startTurn("hi", { runtimePolicy: policy("approval-required") });
+      const request = yield* turn.awaitRequest();
+      yield* turn.respond({ requestId: request.id, decision: "acceptForSession" });
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      const providerThread = thread.currentProviderThread();
+      yield* session.unloadThread!({ providerThread });
+      yield* session.resumeThread({
+        providerThread,
+        runtimePolicy: policy("approval-required"),
+      });
+    }),
+  );
+
   it.effect("allows a thread's extra roots except ones matching siblings", () =>
     Effect.gen(function* () {
       const permissions = [
