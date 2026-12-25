@@ -103,6 +103,13 @@ export const minuteTick: ClockStore<string> = makeTickStore(
 // How far each environment's clock runs ahead of this one. Timers read it on
 // every tick, so a reconnect's new reading lands without a re-render.
 const serverClockOffsets = new Map<EnvironmentId, number>();
+let roundTripMs = 0;
+
+/** Measured once per connection, so a picture keeps the size it was first drawn in. */
+export const recordRoundTrip = (millis: number) => {
+  roundTripMs = millis;
+};
+export const linkLooksSlow = () => roundTripMs >= 400;
 
 /**
  * The host stamped `serverTimeMs` between the request and its reply, so the
