@@ -235,7 +235,7 @@ Without a supported hosting integration, the link is saved but its status cannot
 ## Background CI
 
 Create `.t3code/ci.json` to track CI after pushes made through T3, including MCP and stack
-publication, and local Git pushes from your IDE or terminal while T3 is running. GitLab is currently supported. Tracking runs on the connected server, persists across
+publication, and local Git pushes from your IDE or terminal while T3 is running. GitHub Actions and GitLab are supported, including pushes to `main` without a pull request. Tracking runs on the connected server, persists across
 restarts, and leaves checkout actions available. The CI entry shows the pushed revision, job status
 and recovery outcome; selecting it returns to the originating thread without switching branches.
 Local pushes are detected from Git’s remote-tracking reflogs within about 20 seconds; fetches do not
@@ -244,7 +244,7 @@ the pushed branch, the activity links to it; ambiguous pushes are tracked withou
 repair. External pushes start CI tracking and recovery; local `afterPush` hooks still run only for T3
 push actions. Pushes made before the server starts are not discovered retrospectively.
 
-Use **Refresh CI** to recheck visible pipelines after retrying jobs in GitLab. Failed or cancelled
+Use **Refresh CI** to recheck visible pipelines after retrying jobs. Failed or cancelled
 entries resume tracking if the pipeline is running again; recovery allowances are preserved.
 
 Successful activities disappear automatically. A newer push to the same repository and branch
@@ -279,6 +279,16 @@ failures:
 command's lifetime. Exit 0 permits recovery, exit 1 declines it, and any other exit reports a
 classification error. Commands run from the directory containing `.t3code`, using argv directly.
 Project scripts decide what a failure means; T3 has no project-specific failure classifications.
+
+GitHub job names include their workflow name, such as `CI / build`. GitHub supports `retry-job`
+recovery; `play-job` is available only on GitLab. GitHub tracks all workflows reported for the
+pushed revision, so one successful workflow cannot hide another workflow's failure.
+
+Ask the agent to watch a specific GitHub Actions run or job URL for a one-time completion
+notification. This also works without a PR and uses the connected server's GitHub credentials.
+The watch follows that workflow attempt or exact job, survives restarts, and ends on completion.
+Stopping, settling or archiving the thread cancels its watches; the agent can also cancel one
+individually. Watching CI does not require connecting GitHub to the agent provider's account.
 
 The rule key identifies its persisted allowance for a pushed revision. T3 rechecks the remote head
 and job before a recovery attempt and records the allowance before sending the request. A lost

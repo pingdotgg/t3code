@@ -1,5 +1,3 @@
-import type * as PullRequestService from "./PullRequestService.ts";
-import { PullRequestOperationError } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
   EventId,
@@ -133,7 +131,7 @@ interface HarnessOptions {
   readonly readChecksState?: PullRequestSummary["checksState"];
   readonly snoozedUntil?: string;
   readonly jobStatus?: string;
-  readonly jobReadFailure?: PullRequestService.PullRequestError;
+  readonly jobReadFailure?: PullRequestProviderError;
 }
 
 const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
@@ -181,6 +179,15 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
     projects: [makeProject()],
     providers: [
       fakePullRequestProvider("github", {
+        getJob: ({ jobId }) =>
+          options.jobReadFailure !== undefined
+            ? Effect.fail(options.jobReadFailure)
+            : Effect.succeed({
+                id: jobId,
+                name: "build",
+                status: options.jobStatus ?? "running",
+                url: null,
+              }),
         getChangeRequestSummary: ({ number, repository }) =>
           options.readFailure !== undefined
             ? Effect.fail(options.readFailure)
@@ -228,7 +235,7 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
 describe("PullRequestWatchService", () => {
   it.effect("validates exact job activity before registering and propagates read failures", () =>
     Effect.gen(function* () {
-      const target = { url: "https://gitlab.example.com/team/project/-/merge_requests/9" };
+      const target = { url: "https://github.com/T3Tools/T3Code/pull/9" };
       for (const status of [
         "created",
         "pending",
@@ -253,12 +260,19 @@ describe("PullRequestWatchService", () => {
         });
         expect(yield* Ref.get(harness.commands)).toEqual([]);
       }
-      const failure = new PullRequestOperationError({
-        operation: "job",
+      const failure = new PullRequestProviderError({
+        provider: SourceControlProviderKind.make("github"),
+        operation: "getJob",
+        reason: "failed",
         detail: "Job unavailable.",
       });
       const harness = yield* makeHarness({ jobReadFailure: failure });
-      expect(yield* harness.setWatching(true, target, "42").pipe(Effect.flip)).toEqual(failure);
+      expect(yield* harness.setWatching(true, target, "42").pipe(Effect.flip)).toMatchObject({
+        _tag: "PullRequestOperationError",
+        operation: "job",
+        detail: "Job unavailable.",
+        cause: failure,
+      });
       expect(yield* Ref.get(harness.commands)).toEqual([]);
       yield* harness.setWatching(false, target, "42");
       expect(yield* Ref.get(harness.commands)).toMatchObject([{ watching: false, jobId: "42" }]);

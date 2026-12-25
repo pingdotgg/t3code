@@ -174,6 +174,7 @@ const LOCAL_FAILURE_CODES = {
   "project-unreadable": "PullRequestProjectUnreadable",
   "several-repositories": "PullRequestSeveralRepositories",
   "unknown-host": "PullRequestUnknownHost",
+  "force-push-required": "PullRequestForcePushRequired",
   "push-hooks-declined": "PullRequestPushHooksDeclined",
   "push-hooks-unconfirmed": "PullRequestPushHooksUnconfirmed",
   "push-hooks-changing": "PullRequestPushHooksChanging",
@@ -342,7 +343,9 @@ export const PullRequestWatchInput = Schema.Struct({
   ...PullRequestTargetInput.fields,
   until: Schema.optional(PullRequestWatchUntil),
   jobId: Schema.optional(
-    TrimmedNonEmptyString.annotate({ description: "Exact GitLab job ID. Omit for all PR events." }),
+    TrimmedNonEmptyString.annotate({
+      description: "Exact GitHub Actions or GitLab job ID. Omit for all PR events.",
+    }),
   ),
 });
 export type PullRequestWatchInput = typeof PullRequestWatchInput.Type;
@@ -497,19 +500,9 @@ const ListThreadPullRequestsTool = Tool.make("list_thread_pull_requests", {
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false);
 
-const WatchPullRequestInput = Schema.Struct({
-  ...PullRequestTargetInput.fields,
-  until: Schema.optional(
-    PullRequestWatchUntil.annotate({
-      description:
-        'How long this thread stays working. Omit to keep the current value; a new watch starts at "checks". "checks": until checks finish, for a PR you hand to the user. "merged": until it merges, closes or is unwatched, when you act on it yourself, such as merging after approval.',
-    }),
-  ),
-});
-
 const WatchPullRequestTool = Tool.make("watch_pull_request", {
   description:
-    "Watch an open PR for this thread, linking it first if needed. T3 wakes you on failed checks, passed required checks, new comments or reviews, or conflicts. It also wakes once on merge or close unless you did it via CLI. With jobId (GitLab), watch only that exact job until it finishes; registration fails unless it is active. Job watches accumulate and can coexist with the broad PR watch. If registration fails, handle the returned status or error; no new watch was added. Handle old comments first. Only later ones wake you. Register all needed watches, then end your turn. Broad PR watches stay on after each wake; do not register them again. A job watch ends when that job finishes. A wake is not a merge decision. Check readiness yourself.",
+    "Watch an open PR for this thread, linking it first if needed. T3 wakes you on failed checks, passed required checks, new comments or reviews, or conflicts. It also wakes once on merge or close unless you did it via CLI. With jobId (GitHub Actions or GitLab), watch only that exact job until it finishes; registration fails unless it is active. Job watches accumulate and can coexist with the broad PR watch. If registration fails, handle the returned status or error; no new watch was added. Handle old comments first. Only later ones wake you. Register all needed watches, then end your turn. Broad PR watches stay on after each wake; do not register them again. A job watch ends when that job finishes. For CI without a PR, use watch_ci. A wake is not a merge decision. Check readiness yourself.",
   parameters: PullRequestWatchInput,
   success: WatchPullRequestResult,
   failure: PullRequestToolError,
