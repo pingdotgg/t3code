@@ -1285,7 +1285,7 @@ const make = Effect.gen(function* () {
       { concurrency: REPOSITORY_CONCURRENCY },
     )).flat();
     const remoteHosts = yield* resolveRemoteHosts(expanded, filter);
-    const supported: Array<Omit<SupportedProject, "address" | "credentialScope">> = [];
+    const supported: Array<Omit<SupportedProject, "credentialScope">> = [];
     const unimplemented = new Map<
       string,
       { kind: SourceControlProviderKind; projectCount: number }
@@ -1294,6 +1294,7 @@ const make = Effect.gen(function* () {
     const refinedProjectIdsByHost = new Map<string, ProjectId[]>();
     const projectIdsByRepoKey = new Map<string, ProjectId[]>();
     const reposByProjectId = new Map<ProjectId, Array<IndexedProjectRepo>>();
+    const firstKeyByName = new Map<string, string>();
     const seen = new Set<string>();
     for (const project of expanded) {
       if (filter.projectId !== undefined && project.id !== filter.projectId) continue;
@@ -1346,6 +1347,8 @@ const make = Effect.gen(function* () {
           projectRepos.push(repoEntry);
         }
       }
+      const nameKey = `${project.id} ${listCursorKey(host, repository)}`;
+      if (api !== null && !firstKeyByName.has(nameKey)) firstKeyByName.set(nameKey, key);
       if (seen.has(key)) continue;
       seen.add(key);
       if (api === null) {
@@ -1354,33 +1357,23 @@ const make = Effect.gen(function* () {
         else counted.projectCount += 1;
         continue;
       }
+      const remoteKey =
+        repositoryKey ??
+        sourceControlDefinitions.repositoryKeyFromRemote(`https://${host}/${repository}`);
+      // A bare name reads the first of a project's same-named repositories, so later ones need more.
+      const path = firstKeyByName.get(nameKey) === key ? null : splitRepositoryKey(remoteKey);
       supported.push({
         cursorKey: key,
         project,
         api: withRateLimitBackoff(api, host, rateLimits),
         kind,
         repository,
+        address: path?.host === host ? path.repository : repository,
         host,
-        remote:
-          repositoryKey ??
-          sourceControlDefinitions.repositoryKeyFromRemote(`https://${host}/${repository}`),
+        remote: remoteKey,
         repositoryKey: canonicalKey,
       });
     }
-    // A bare name reads the first of a project's same-named repositories, so later ones need more.
-    const addressOf = (entry: (typeof supported)[number]) => {
-      const first = reposByProjectId
-        .get(entry.project.id)
-        ?.find(
-          (repo) =>
-            repo.host === entry.host &&
-            repo.repository.toLowerCase() === entry.repository.toLowerCase(),
-        );
-      const path = splitRepositoryKey(entry.remote);
-      return first?.key !== entry.cursorKey && path?.host === entry.host
-        ? path.repository
-        : entry.repository;
-    };
     const topologyAfter = yield* projects.topologyRevision;
     syncTopologyRevision(topologyAfter);
     const topologyStable = topologyBefore === topologyAfter;
@@ -1439,11 +1432,9 @@ const make = Effect.gen(function* () {
     }
     return {
       projects: expanded,
-      supported: yield* Effect.forEach(
-        supported,
-        (project) => withCredentialScope({ ...project, address: addressOf(project) }),
-        { concurrency: REPOSITORY_CONCURRENCY },
-      ),
+      supported: yield* Effect.forEach(supported, withCredentialScope, {
+        concurrency: REPOSITORY_CONCURRENCY,
+      }),
       unimplemented,
       viewerRoots,
       refinedProjectIdsByHost,
@@ -2304,7 +2295,7 @@ const make = Effect.gen(function* () {
         : {
             ended: selected.flatMap((project) =>
               merged.ended.includes(project.cursorKey)
-                ? [{ host: project.host, repository: project.repository }]
+                ? [{ host: project.host, repository: project.address }]
                 : [],
             ),
           }),
