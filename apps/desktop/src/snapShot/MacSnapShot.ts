@@ -29,14 +29,13 @@ async function isCompletePng(path: string): Promise<boolean> {
 function runMacSnapShot(windowId: number, outputPath: string): Promise<void> {
   return new Promise((resolve, reject) => {
     let saved = false;
-    let stoppedAfterSave = false;
     const child = NodeChildProcess.execFile(
       MAC_SCREEN_CAPTURE_PATH,
       macSnapShotArguments(windowId, outputPath),
       { timeout: MAC_SCREEN_CAPTURE_TIMEOUT_MS },
       (error) => {
         clearInterval(poll);
-        if (error && !stoppedAfterSave) reject(error);
+        if (error && !(saved && error.signal === "SIGKILL")) reject(error);
         else resolve();
       },
     );
@@ -44,7 +43,7 @@ function runMacSnapShot(windowId: number, outputPath: string): Promise<void> {
     // answer. A healthy one exits within milliseconds of saving, so it gets one more poll to do so.
     const poll = setInterval(async () => {
       if (!saved) saved = await isCompletePng(outputPath);
-      else if (child.kill("SIGKILL")) stoppedAfterSave = true;
+      else child.kill("SIGKILL");
     }, MAC_SCREEN_CAPTURE_POLL_MS);
   });
 }
