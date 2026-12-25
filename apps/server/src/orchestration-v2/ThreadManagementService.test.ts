@@ -990,6 +990,7 @@ it.effect.each([
     const awaiting = makeRun(threadId, RunId.make("awaiting"), now, {
       ordinal: 2,
       providerThreadId,
+      rootNodeId: started.rootNodeId,
     });
     const later = makeRun(threadId, RunId.make("later"), now, {
       ordinal: 3,
@@ -1036,9 +1037,50 @@ it.effect.each([
 
     expect(result).toMatchObject(
       stops
-        ? { type: "interrupt_requested", run: { id: pending ? later.id : continuation.id } }
+        ? { type: "interrupt_requested", run: { id: pending ? awaiting.id : continuation.id } }
         : { type: "already_terminal", run: { id: later.id } },
     );
+    if (!stops) return;
+
+    if (pending) {
+      // The effect was already on its way when the cancel committed.
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("late-continuation"),
+        threadId,
+        messageId: MessageId.make("late-continuation"),
+        text: "Restart the build",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "agent",
+        creationSource: "server",
+        restartContinuationOfRunId: later.id,
+      });
+      const { runs, turnItems } = yield* threads.getThreadRecords(threadId, ["runs", "turnItems"]);
+      expect(runs.some((run) => run.restartContinuationOfRunId === later.id)).toBe(false);
+      expect(
+        turnItems.flatMap((item) => (item.type === "run_interrupt_request" ? [item.runId] : [])),
+      ).toEqual([awaiting.id]);
+      return;
+    }
+    yield* sink.write({
+      events: [
+        runEvent("stopped", "run.updated", {
+          ...continuation,
+          status: "interrupted",
+          completedAt: now,
+        }),
+      ],
+    });
+    // The other step's turn keeps its own ending.
+    const waited = yield* threads.waitForThread({
+      projectId,
+      threadId,
+      runId: later.id,
+      timeoutMs: 1,
+    });
+    expect(waited.run).toMatchObject({ id: later.id, status: "completed" });
   }).pipe(Effect.provide(makeLayer())),
 );
 

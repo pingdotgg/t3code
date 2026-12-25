@@ -210,10 +210,10 @@ import {
   delegatedTaskAwaitsWork,
   delegatedTaskResultRun,
   delegatedTaskRuns,
-  isAwaitedWork,
   isRestartContinuationSource,
   isRestartNoteSource,
   latestRestartContinuation,
+  otherLostWorkOwners,
   restartContinuationBlockReason,
   runOutcome,
 } from "./RestartBackgroundNote.ts";
@@ -8753,10 +8753,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   ) {
     // A source cut mid-turn still owes its own report.
     if (!isRestartNoteSource(source, providerTurns)) return source;
-    const runIds = (source.restartCancelledBackgroundWork ?? [])
-      .filter(isAwaitedWork)
-      .map((work) => work.runId ?? source.id);
-    if (runIds.length === 0 || runIds.includes(source.id)) return source;
+    const runIds = otherLostWorkOwners(source);
+    if (runIds.length === 0) return source;
     // The dispatch projection can omit older completed runs.
     const { runs } = yield* projectionStore.getThreadRecords(source.threadId, ["runs"], { runIds });
     return runs.toSorted((a, b) => b.ordinal - a.ordinal)[0] ?? source;
@@ -8976,7 +8974,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           now,
           isRestartNoteSource(source, projection.providerTurns),
         ) !== undefined ||
-        (yield* stopReachedRun(command, command.threadId, source.id))
+        (yield* stopReachedRun(command, command.threadId, source.id)) ||
+        (yield* stopReachedRun(
+          command,
+          command.threadId,
+          (yield* lostWorkOwner(source, projection.providerTurns).pipe(mapDispatchError(command)))
+            .id,
+        ))
       ) {
         // Preserve the current row so stale automatic deliveries receive an
         // accepted receipt without changing work or repeatedly retrying.
@@ -20494,7 +20498,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
           let latest: OrchestrationV2Run | undefined;
           for (const run of projection.runs.toSorted((a, b) => b.ordinal - a.ordinal)) {
-            const target = { ...command, runId: run.id };
             if (yield* continuesSource(run)) {
               latest ??= run;
               if (run.status === "queued") {
@@ -20512,7 +20515,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ) {
                   return { run };
                 }
-                const dispatch = yield* dispatchWithReceiptEffect(target);
+                const dispatch = yield* dispatchWithReceiptEffect({ ...command, runId: run.id });
                 return { run, dispatch };
               }
             }
@@ -20525,19 +20528,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (yield* readContinuationStartRetry(command.threadId, run.id).pipe(
                   mapDispatchError(command),
                 )) !== undefined;
-            if (!owesContinuation || !(yield* continuesSource(yield* workOwner(run)))) continue;
-            if (run.rootNodeId === null || run.providerThreadId === null) {
+            if (!owesContinuation) continue;
+            // The Stop belongs to the run whose work it ends, not to a finished run that only carries the note.
+            const owner = yield* workOwner(run);
+            if (!(yield* continuesSource(owner))) continue;
+            if (owner.rootNodeId === null || owner.providerThreadId === null) {
               return yield* new OrchestratorDispatchError({
                 commandId: command.commandId,
                 commandType: command.type,
-                cause: `Run ${run.id} is not interruptible.`,
+                cause: `Run ${owner.id} is not interruptible.`,
               });
             }
-            const dispatch = yield* dispatchWithReceiptEffect(target, [], undefined, {
-              thread: projection.thread,
-              run,
-            });
-            return { run, dispatch };
+            const dispatch = yield* dispatchWithReceiptEffect(
+              { ...command, runId: owner.id },
+              [],
+              undefined,
+              { thread: projection.thread, run: owner },
+            );
+            return { run: owner, dispatch };
           }
           return { run: latest ?? source };
         }),
