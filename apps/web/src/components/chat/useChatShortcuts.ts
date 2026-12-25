@@ -1,4 +1,4 @@
-import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
 import { useEffect, useEffectEvent, useRef } from "react";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
@@ -56,6 +56,7 @@ const SIDE_CHAT_OWN_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
 ]);
 // The narrow right panel renders as a sheet-popup, so it must not block closing itself.
 const OPEN_LAYER = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sheet-popup"])`;
+const OPEN_LAYER_EXCEPT_THREAD_DETAILS = `${OPEN_LAYER}:not([data-slot="popover-popup"][data-workspace-area="details"])`;
 
 // The mobile sidebar is a layer of the app, not a popup a chat opened.
 const PORTALLED_POPUP = `${OPEN_LAYER}:not([data-slot="sidebar"])`;
@@ -244,6 +245,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       if (
         !claimsCiteSelection &&
         !shortcutContext.terminalFocus &&
+        !shortcutContext.previewFocus &&
         !shortcutContext.modelPickerOpen &&
         input.composerRef.current?.insertTextAtEnd(event.key) === true
       ) {
@@ -268,8 +270,14 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       command === "rightPanel.close" ||
       command === "rightPanel.toggle" ||
       command === "rightPanel.toggleMaximized" ||
-      command === "terminal.toggle";
-    if (isBlockedByOpenLayer && doc.querySelector(OPEN_LAYER) !== null) return;
+      command === "terminal.toggle" ||
+      command === "diff.toggle" ||
+      command === "threadPanel.toggle";
+    if (isBlockedByOpenLayer) {
+      const selector =
+        command === "threadPanel.toggle" ? OPEN_LAYER_EXCEPT_THREAD_DETAILS : OPEN_LAYER;
+      if (doc.querySelector(selector)) return;
+    }
     if (command === "thread.stop" && deferEscapeStop(event, doc)) return;
     const run =
       input.commands[command] ??

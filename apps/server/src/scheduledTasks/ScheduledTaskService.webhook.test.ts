@@ -2,12 +2,10 @@
 import * as NodeCrypto from "node:crypto";
 
 import { assert, it } from "@effect/vitest";
-import {
-  type ManagedPolicyDocument,
-  ScheduledTaskUpsertInput,
-  SecretRequestError,
-  ThreadId,
-} from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
+import { ScheduledTaskUpsertInput } from "@t3tools/contracts/scheduledTask";
+import { SecretRequestError } from "@t3tools/contracts/secretRequest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -188,6 +186,15 @@ it.effect("dispatches exactly the rendered prompt and logs the delivery", () =>
       });
       assert.equal(delivery.body, new TextDecoder().decode(pullRequestBody));
       assert.equal(delivery.renderedPrompt, launched.initialMessage?.text);
+      const {
+        query: _query,
+        headers: _headers,
+        body: _body,
+        bodyTruncated: _bodyTruncated,
+        renderedPrompt: _renderedPrompt,
+        ...summary
+      } = delivery;
+      assert.deepEqual(deliveries[0], summary);
 
       yield* service.triggerWebhook(requestFor(task));
       const next = framed.exec((yield* Queue.take(launches)).initialMessage?.text ?? "")?.[1];

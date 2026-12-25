@@ -1,13 +1,14 @@
-// oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- Synchronous before-input-event handler; key events must be timed and the watchdog scheduled outside any Effect runtime.
+// oxlint-disable effecttsgo/global-timers -- Synchronous before-input-event handler; key events must be timed and the watchdog scheduled outside any Effect runtime.
 
-import type { QuitConfirmationMode, QuitShortcutHintEvent } from "@t3tools/contracts";
+import type { QuitShortcutHintEvent } from "@t3tools/contracts/ipc";
+import type { QuitConfirmationMode } from "@t3tools/contracts/settings";
 import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 
 export const QUIT_HOLD_DURATION_MS = 1200;
 export const QUIT_DOUBLE_PRESS_MS = 500;
-// Auto-repeat keydowns prove the hold: macOS drops a letter keyUp while Command is down,
-// so a release-based timer would quit anyway. Once held, quitting waits for Q keyUp or a
-// quiet grace period so trailing repeats cannot reach the next app.
+// An auto-repeat keydown or the system key state proves the hold: macOS drops a letter keyUp
+// while Command is down, so a release-based timer would quit anyway. Once held, quitting waits
+// for Q keyUp or a quiet grace period so trailing repeats cannot reach the next app.
 const QUIT_HOLD_RELEASE_GRACE_MS = 600;
 // A slow repeat rate can exceed the fixed grace. Waiting for two observed
 // cadences keeps the timer behind the next repeat without slowing normal rates.
@@ -27,6 +28,8 @@ export interface QuitHoldKeyInput {
 export interface QuitShortcutOptions {
   readonly platform: NodeJS.Platform;
   readonly getMode: () => Promise<QuitConfirmationMode>;
+  /** Starts at a press; the result says whether the key has stayed down since. */
+  readonly watchKeyHold?: (() => () => boolean) | undefined;
   readonly notify: (event: QuitShortcutHintEvent) => void;
   readonly concealWindow: () => void;
   readonly quit: () => void;
@@ -43,7 +46,8 @@ export function makeQuitShortcutHandler(
   let armed = false;
   let quitOnRelease = false;
   let heldSince = 0;
-  let lastPressAt = 0;
+  let isStillHeld = () => false;
+  let lastPressAt: number | undefined;
   let lastRepeatAt = 0;
   let repeatCadenceMs = 0;
   // A key release must not invalidate a pending direct-mode read; only superseding/cancelled presses do.
@@ -77,7 +81,7 @@ export function makeQuitShortcutHandler(
 
   const quitNow = () => {
     release();
-    lastPressAt = 0;
+    lastPressAt = undefined;
     options.quit();
   };
 
@@ -87,7 +91,17 @@ export function makeQuitShortcutHandler(
       QUIT_HOLD_RELEASE_GRACE_MS,
       repeatCadenceMs * QUIT_HOLD_REPEAT_CADENCE_MULTIPLIER,
     );
-    watchdog = setTimeout(quitNow, quietPeriodMs);
+    watchdog = setTimeout(() => {
+      if (isStillHeld()) quitAfterQuietPeriod();
+      else quitNow();
+    }, quietPeriodMs);
+  };
+
+  const completeHold = () => {
+    armed = false;
+    quitOnRelease = true;
+    options.concealWindow();
+    quitAfterQuietPeriod();
   };
 
   return (event, input) => {
@@ -123,8 +137,14 @@ export function makeQuitShortcutHandler(
     const modifierDown = options.platform === "darwin" ? input.meta : input.control;
     const extraModifierDown =
       (options.platform === "darwin" ? input.control : input.meta) || input.alt || input.shift;
-    if (input.isAutoRepeat && modifierDown && !extraModifierDown && isQ) {
-      const now = Date.now();
+    // Some Macs deliver repeats as ordinary keydowns.
+    const isRepeat =
+      modifierDown &&
+      !extraModifierDown &&
+      isQ &&
+      (input.isAutoRepeat || (mode === "hold" && holding && isStillHeld()));
+    if (isRepeat) {
+      const now = performance.now();
       repeatCadenceMs = now - (lastRepeatAt === 0 ? heldSince : lastRepeatAt);
       lastRepeatAt = now;
     }
@@ -139,7 +159,7 @@ export function makeQuitShortcutHandler(
 
       // release() also runs on fresh keydown after a missing macOS keyUp.
       if (!input.isAutoRepeat) {
-        lastPressAt = 0;
+        lastPressAt = undefined;
         release();
       }
       return;
@@ -147,23 +167,23 @@ export function makeQuitShortcutHandler(
 
     event.preventDefault();
 
-    if (input.isAutoRepeat) {
-      if (mode === "hold" && armed && Date.now() - heldSince >= QUIT_HOLD_DURATION_MS) {
-        armed = false;
-        quitOnRelease = true;
-        options.concealWindow();
-        quitAfterQuietPeriod();
+    if (isRepeat) {
+      if (mode === "hold" && armed && performance.now() - heldSince >= QUIT_HOLD_DURATION_MS) {
+        completeHold();
       }
       return;
     }
 
-    const now = Date.now();
+    const now = performance.now();
     const previousPressAt = lastPressAt;
+    const previousMode = mode;
+    const isDoublePress =
+      previousPressAt !== undefined && now - previousPressAt <= QUIT_DOUBLE_PRESS_MS;
     lastPressAt = now;
     if (holding || notified) release();
 
     generation += 1;
-    if (previousPressAt !== 0 && now - previousPressAt <= QUIT_DOUBLE_PRESS_MS) {
+    if (isDoublePress && previousMode === "double-click") {
       quitNow();
       return;
     }
@@ -171,6 +191,7 @@ export function makeQuitShortcutHandler(
     const pressGeneration = generation;
     holding = true;
     heldSince = now;
+    isStillHeld = options.watchKeyHold?.() ?? (() => false);
     void options.getMode().then(
       (resolvedMode) => {
         if (generation !== pressGeneration) return;
@@ -179,7 +200,11 @@ export function makeQuitShortcutHandler(
           return;
         }
         if (resolvedMode === "double-click") {
-          const remainingMs = QUIT_DOUBLE_PRESS_MS - (Date.now() - now);
+          if (isDoublePress) {
+            quitNow();
+            return;
+          }
+          const remainingMs = QUIT_DOUBLE_PRESS_MS - (performance.now() - now);
           if (remainingMs <= 0) {
             release();
             return;
@@ -199,9 +224,9 @@ export function makeQuitShortcutHandler(
 
         armed = true;
         watchdog = setTimeout(() => {
-          watchdog = undefined;
-          release();
-        }, QUIT_HOLD_DURATION_MS + QUIT_HOLD_RELEASE_GRACE_MS);
+          if (isStillHeld()) completeHold();
+          else watchdog = setTimeout(release, QUIT_HOLD_RELEASE_GRACE_MS);
+        }, QUIT_HOLD_DURATION_MS);
       },
       () => {
         if (generation !== pressGeneration) return;

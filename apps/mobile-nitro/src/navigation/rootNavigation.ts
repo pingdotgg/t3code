@@ -2,12 +2,12 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   EnvironmentId,
   ProjectId,
-  type ScheduledTaskId,
-  type ScopedThreadRef,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+  type ScheduledTaskId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import type { ComponentRef } from "react";
 import { Platform } from "nitro-ui-core";
@@ -528,6 +528,9 @@ export function openAppLink(link: AppLink): void {
         (route) =>
           route.name === (detail === null ? "Thread" : detail.name) &&
           isThread(route) &&
+          (!("deviceKey" in link) || routeParams(route).deviceKey === link.deviceKey) &&
+          (!("terminalId" in link) || routeParams(route).terminalId === link.terminalId) &&
+          (!("tabId" in link) || routeParams(route).tabId === link.tabId) &&
           (link.kind !== "thread-file" || routeParams(route).path === link.path) &&
           (link.kind !== "thread-mcp-app" || routeParams(route).itemId === link.itemId),
       );

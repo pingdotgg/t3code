@@ -1,11 +1,11 @@
 import { msg } from "gt-i18n";
 import { MarkedText, translatableMessage } from "../errors/translatable.ts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { VcsStatusResult } from "@t3tools/contracts/git";
 import {
-  WS_METHODS,
   PullRequestActivity,
   PullRequestDetail as PullRequestDetailSchema,
   PullRequestPreview,
-  PullRequestReviewGuideResult,
   PullRequestStack,
   PullRequestListResult,
   PullRequestChecks,
@@ -13,8 +13,8 @@ import {
   PullRequestChangeBreakdown,
   PullRequestFilesViewedResult,
   PullRequestLinkedThreadsResult,
-  type EnvironmentId,
-  type ProjectId,
+  PullRequestOperationError,
+  PullRequestSummary,
   type PullRequestActor,
   type PullRequestActionInput,
   type PullRequestListInput,
@@ -33,11 +33,10 @@ import {
   type PullRequestRefreshScope,
   type PullRequestState,
   type PullRequestSubscribeRefreshesInput,
-  PullRequestOperationError,
-  PullRequestSummary,
-  type ThreadPullRequestLink,
-  type VcsStatusResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import { PullRequestReviewGuideResult } from "@t3tools/contracts/pullRequestReviewGuide";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
@@ -46,7 +45,9 @@ import { persistPullRequestStats } from "./pullRequestStatsPersistence.ts";
 import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
   type AtomCommand,
@@ -57,6 +58,7 @@ import {
   createEnvironmentQueryAtomFamily,
   queryPersistenceKey,
   type QueryAnswerHandler,
+  revalidateOnMount,
 } from "./runtime.ts";
 import { createPullRequestRouter } from "./pullRequestRouting.ts";
 import { resendAfterSocketLoss } from "../operations/commands.ts";
@@ -65,6 +67,7 @@ import * as PullRequestRefreshes from "./pullRequestRefreshes.ts";
 import type { PullRequestRefreshLog } from "./pullRequestRefreshes.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { canPerformPullRequestAction } from "../pullRequestActions.ts";
 import { isStalePullRequestReply } from "../pullRequestReply.ts";
 import { sourceControlClients } from "../sourceControlClients.ts";
 import { reuseUnchanged } from "./serverConfigProjection.ts";
@@ -401,6 +404,36 @@ function settleEdit(
     );
   }
 }
+
+export type PullRequestArtifactSelection = {
+  readonly revision: string;
+  readonly page: number;
+  readonly expanded: number | null;
+};
+
+export function pullRequestArtifactPage(
+  target: { readonly environmentId: EnvironmentId; readonly input: PullRequestRef },
+  pr: PullRequestDetail | null,
+  selection: PullRequestArtifactSelection | null,
+) {
+  if (!pr?.capabilities.artifacts) return null;
+  const url = sourceControlClients.get(pr.provider).changeRequestArtifactsUrl?.(pr.url);
+  if (!url) return null;
+  const revision = `${url}:${pr.headSha}`;
+  const current = selection?.revision === revision ? selection : null;
+  return {
+    url,
+    provider: pr.provider,
+    revision,
+    expanded: current?.expanded ?? null,
+    target: {
+      environmentId: target.environmentId,
+      input: { ...target.input, headSha: pr.headSha, page: current?.page ?? 1 },
+    },
+  };
+}
+
+export type PullRequestArtifactPage = NonNullable<ReturnType<typeof pullRequestArtifactPage>>;
 
 function pullRequestReference(input: PullRequestRef): PullRequestRef {
   const { projectId, host, repository, number, expectedAccountId } = input;
@@ -1536,7 +1569,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     mode: "serial",
     key: ({ environmentId }: { readonly environmentId: string }) => environmentId,
   } as const;
-  const activity = writableQueryFamily(
+  const heldActivity = writableQueryFamily(
     createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:pull-requests:activity",
       persistence: persistQuery(PullRequestActivity),
@@ -1546,6 +1579,16 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       refreshTrigger: refRefreshTrigger,
     }),
   );
+  // The held reader keeps the query built for its idle TTL, so the query's own check on mount
+  // does not run when a view returns. Nothing polls activity: without this layer a returning
+  // view shows the comments it left with until a refresh event arrives.
+  const activityReaders = Atom.family(
+    (held: ReturnType<typeof heldActivity>) =>
+      // `Atom.transform` forwards writes to a writable source; the layer's signature drops that.
+      held.pipe(revalidateOnMount(PULL_REQUEST_ACTIVITY_STALE_TIME_MS)) as typeof held,
+  );
+  const activity = (target: Parameters<typeof heldActivity>[0]) =>
+    activityReaders(heldActivity(target));
   const detailAnswerAtoms = Atom.family((_key: string) =>
     Atom.make<{ readonly value: PullRequestDetail; readonly version: number } | null>(null).pipe(
       Atom.setIdleTTL(5 * 60_000),
@@ -1790,12 +1833,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       const { projectId, host, repository, number } = actionInput;
       const reference = { projectId, host, repository, number, allowStale: false };
       const detail = yield* routedRequest(WS_METHODS.pullRequestsDetail, reference);
-      if (
-        detail.state !== "open" ||
-        detail.isDraft ||
-        !detail.capabilities.actions.includes("merge") ||
-        !detail.viewerPermissions.actions.includes("merge")
-      ) {
+      if (!canPerformPullRequestAction(detail, "merge")) {
         return yield* new PullRequestOperationError({
           operation: "runAction",
           detail: "This pull request cannot be merged.",
@@ -1981,6 +2019,12 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     previewCard,
     checks,
     activity,
+    artifacts: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:pull-requests:artifacts",
+      tag: WS_METHODS.pullRequestsArtifacts,
+      execute: (input) => routedRequest(WS_METHODS.pullRequestsArtifacts, input),
+      staleTimeMs: 60_000,
+    }),
     threadComments: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:pull-requests:thread-comments",
       tag: WS_METHODS.pullRequestsThreadComments,
@@ -2027,14 +2071,18 @@ export function createPullRequestEnvironmentAtoms<R, E>(
           ]),
       },
     }),
-    filesViewed: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:pull-requests:files-viewed",
-      ...(onAnswer.filesViewed === undefined ? {} : { onAnswer: onAnswer.filesViewed }),
-      persistence: persistQuery(PullRequestFilesViewedResult),
-      tag: WS_METHODS.pullRequestsFilesViewed,
-      execute: (input) => routedRequest(WS_METHODS.pullRequestsFilesViewed, input),
-      staleTimeMs: 15_000,
-    }),
+    // Normalized like `detail`, whose answer handlers refresh this query when the head moves:
+    // queries are keyed by the serialized input, so another field order is another query.
+    filesViewed: normalizePullRequestQuery(
+      createEnvironmentRpcQueryAtomFamily(runtime, {
+        label: "environment-data:pull-requests:files-viewed",
+        ...(onAnswer.filesViewed === undefined ? {} : { onAnswer: onAnswer.filesViewed }),
+        persistence: persistQuery(PullRequestFilesViewedResult),
+        tag: WS_METHODS.pullRequestsFilesViewed,
+        execute: (input) => routedRequest(WS_METHODS.pullRequestsFilesViewed, input),
+        staleTimeMs: 15_000,
+      }),
+    ),
     changeBreakdown: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:pull-requests:change-breakdown",
       persistence: persistQuery(PullRequestChangeBreakdown),

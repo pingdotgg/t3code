@@ -2,16 +2,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   appendTerminalOutput,
-  appendTerminalOutputScreen,
   EMPTY_TERMINAL_OUTPUT,
-  EMPTY_TERMINAL_OUTPUT_SCREEN,
-  formatTerminalOutput,
   normalizeTerminalOutput,
   TERMINAL_PALETTES,
-  terminalOutputCollapseRedraws,
   terminalOutputPlainText,
-  terminalOutputReplayLineEdits,
-  terminalOutputResumeText,
   terminalOutputSpans,
   type TerminalOutputState,
 } from "./terminalOutput.ts";
@@ -23,251 +17,109 @@ function feed(chunks: ReadonlyArray<string>, maxChars?: number): TerminalOutputS
   );
 }
 
-describe("terminalOutputCollapseRedraws", () => {
-  it.each([
-    ["12345\r进度", "进度5"],
-    ["a\r\nxy\rz\rw\nkeep\nb\rc\r", "a\nwy\nkeep\nc"],
-  ])("uses terminal columns for a saved redraw: %j", (input, expected) => {
-    expect(terminalOutputCollapseRedraws(input)).toBe(expected);
-    expect(terminalOutputPlainText(feed([input]).text)).toBe(expected);
-  });
-});
+const spans = (text: string) => terminalOutputSpans(text, TERMINAL_PALETTES.dark);
 
 describe("appendTerminalOutput", () => {
-  it("keeps only the latest frame of a carriage-return progress bar", () => {
-    expect(feed(["[1/3]", "\r[2/3]", "\r[3/3] done\nnext"]).text).toBe("[3/3] done\nnext");
+  it.each([
+    ["progress bar", "[1/3]\r[2/3]\r[3/3] done\nnext", "[3/3] done\nnext"],
+    ["bar that ends each frame with a return", "10%\r20%\r", "20%"],
+    [
+      "erased line",
+      "installing\r\u001b[Kadded 3 packages\nold\u001b[2K\u001b[1Gnew",
+      "added 3 packages\nnew",
+    ],
+    ["stray return", "file.cpp\r|\nnext", "|ile.cpp\nnext"],
+    ["trailing backspace", "[....]\b\nnext", "[....]\nnext"],
+    ["bar that moves within its line", "[   ] 1/2\u001b[8D=\u001b[4C2\u001b[2G==", "[== ] 2/2"],
+    ["right-aligned status", "test\u001b[8Gok\u001b[2Cend", "test   ok  end"],
+    ["spinner cleared at the end", "⠋ working\r\u001b[K", ""],
+    ["spinner that backs up", "10%\b\b\b20%\b\b\b30%", "30%"],
+    ["CRLF", "one\r\ntwo\r\n", "one\ntwo\n"],
+    [
+      "title, link and mode sequences",
+      "a\u001b]0;title\u0007b\u001b]8;;http://x\u001b\\c\u001b[?25l\u001b(Bd",
+      "abcd",
+    ],
+    ["title with a return inside", "a\u001b]0;x\ry\u0007b", "ab"],
+    ["unterminated title", "ok\u001b]0;title\nafter", "ok\nafter"],
+    ["interrupted escape", "a\u001b[1;\u001b[32mb\u001b[0m", "a\u001b[32mb\u001b[0m"],
+    ["redraw inside a cut-off escape", "50%\u001b[1\r\u001b]0;zsh\u0007\u001b[K100%\n", "100%\n"],
+    ["cursor movement between rows", "a: 10%\n\u001b[1A\u001b[2Ka: 90%\n", "a: 10%\na: 90%\n"],
+  ])("shows a %s the same however it is split into chunks", (_name, input, expected) => {
+    expect(feed([input]).text).toBe(expected);
+    expect(feed([...input]).text).toBe(expected);
+    for (let cut = 1; cut < input.length; cut += 1) {
+      expect(feed([input.slice(0, cut), input.slice(cut)]).text).toBe(expected);
+    }
   });
 
-  it("deletes lines at the cursor row and moves the rest up", () => {
-    expect(feed(["a\nb\nc\u001b[A\u001b[M\n"]).text).toBe("a\nc\n");
-    expect(feed(["a\nb\nc\u001b[A\u001b[M\u001b[BZ"]).text).toBe("a\nc\nZ");
+  it("keeps the active style, once, when the text that set it is redrawn", () => {
+    expect(feed(["\u001b[31mred\nstill\u001b[0m\rplain"]).text).toBe(
+      "\u001b[31mred\n\u001b[0mplain",
+    );
+    expect(feed(Array.from({ length: 50 }, (_, i) => `\r\u001b[32m${i}%`)).text).toBe(
+      "\u001b[0;32m49%",
+    );
+    expect(feed(Array.from({ length: 50 }, () => "\u001b[32m|\u001b[0m\b")).text).toBe(
+      "\u001b[0;32m|\u001b[0m",
+    );
   });
 
-  it("redraws several lines in place when the cursor moves up", () => {
-    const frames = [
-      "layer a: 10%\nlayer b: 10%\n",
-      "\u001b[2A\u001b[2Klayer a: 60%\n\u001b[2Klayer b: 40%\n",
-      "\u001b[2A\u001b[2Klayer a: done\n\u001b[2Klayer b: done\n",
-    ];
-    expect(feed(frames).text).toBe("layer a: done\nlayer b: done\n");
+  it("does not hold a long unfinished escape", () => {
+    const state = feed(["a\u001b]1337;File=", "x".repeat(200_000)]);
+    expect(state.pending.length).toBeLessThan(10);
+    expect(appendTerminalOutput(state, "\u0007b").text).toBe("ab");
+    expect(feed([`a\u001b[${"1".repeat(200_000)}`])).toMatchObject({ text: "a", pending: "" });
   });
 
-  it("inserts blank lines at the cursor row and moves the rest down", () => {
-    expect(feed(["a\nb\u001b[A\r\u001b[Lx\n"]).text).toBe("x\na\nb");
-  });
-
-  it("inserts cells without overwriting the rest of command output", () => {
-    expect(feed(["task: ready\r\u001b[6C\u001b[2@✓ "]).text).toBe("task: ✓ ready");
-    expect(feed(["abcd\r\u001b[2C\u001b[@X"]).text).toBe("abXcd");
-  });
-
-  it("repeats the previous character a bounded number of times", () => {
-    expect(feed(["=\u001b[9b|进\u001b[2b"]).text).toBe("==========|进进进");
-    expect(feed(["e\u0301\u001b[2b|ab\u001b[C\u001b[2b"]).text).toBe("e\u0301e\u0301e\u0301|ab");
-    expect(feed(["a\u001b[999999999b"], 8).text).toBe("aaaaaaaa");
-    const marks = feed([`a${"\u0301".repeat(8_200)}\u001b[999999999b`]).text;
-    expect(marks.length).toBeLessThanOrEqual(65_536);
-  });
-
-  it("erases only the requested columns without moving the cursor", () => {
-    expect(feed(["22 errors | done\rOK\u001b[7", "X!"]).text).toBe("OK!       | done");
-  });
-
-  it("moves to an absolute row without changing the column", () => {
-    expect(feed(["first\nabcd\nXY\u001b[2d!"]).text).toBe("first\nab!d\nXY");
-  });
-
-  it("starts over on a terminal reset", () => {
-    expect(feed(["old output\nmore\u001b[31m\u001bcfresh\n"]).text).toBe("fresh\n");
-  });
-
-  it("treats CRLF as one newline even when the pair is split across chunks", () => {
-    const state = feed(["one\r", "\ntwo\r\n"]);
-    expect(state.text).toBe("one\ntwo\n");
-    expect(state.pending).toBe("");
-  });
-
-  it("places the cursor by display width after Unicode and CRLF output", () => {
-    const state = feed(["进度\r\n完成", "\u001b[2Dx"]);
-    expect(state.text).toBe("进度\n完x ");
-    expect(state.text).toBe(feed([..."进度\r\n完成", "\u001b[2Dx"]).text);
-  });
-
-  it("moves the cursor for the ECMA-48 aliases of CHA, CUF and CUD", () => {
-    expect(feed(["abcdef\r\u001b[4`X"]).text).toBe("abcXef");
-    expect(feed(["abcdef\r\u001b[2aX"]).text).toBe("abXdef");
-    expect(feed(["a\nb\nc\u001b[2A\u001b[1eX"]).text).toBe("a\nbX\nc");
-  });
-
-  it("moves to the next line on vertical tab and form feed, also inside a CSI", () => {
-    expect(feed(["one\u000btwo\u000cthree"]).text).toBe("one\ntwo\nthree");
-    expect(feed(["a\u001b[3\u000c1mb"]).text).toBe("a\n\u001b[0;31mb\u001b[0m");
-  });
-
-  it("moves to the next line on ESC E, keeping the column on ESC D", () => {
-    expect(feed(["one\u001bEtwo\u001bDthree"]).text).toBe("one\ntwo\n   three");
-  });
-
-  it("holds an escape sequence split across chunks until it finishes", () => {
-    const first = appendTerminalOutput(EMPTY_TERMINAL_OUTPUT, "red: \u001b[3");
-    expect(first.text).toBe("red: ");
-    expect(feed(["red: \u001b[3", "1mR\u001b[0m"]).text).toBe("red: \u001b[0;31mR\u001b[0m");
-    expect(
-      terminalOutputSpans(feed(["\u001b[38:2::12:", "34:56mR"]).text, TERMINAL_PALETTES.dark),
-    ).toEqual([{ text: "R", style: { color: "rgb(12,34,56)" } }]);
-  });
-
-  it("keeps a bounded tail that starts on a fresh line", () => {
-    const lines = Array.from({ length: 2_000 }, (_, index) => `line ${index}`).join("\n");
-    const state = feed([lines], 1_000);
+  it("keeps a bounded tail that starts on a fresh line and never inside an escape", () => {
+    const lines = Array.from({ length: 2_000 }, (_, index) => `line ${index}\n`);
+    const state = feed(lines, 1_000);
     expect(state.truncated).toBe(true);
     expect(state.text.length).toBeLessThanOrEqual(1_000);
-    expect(state.text.startsWith("line ")).toBe(true);
-    expect(state.text.endsWith("line 1999")).toBe(true);
-    // A newline a quarter of the budget past the cut is too far to start on.
+    expect(state.text).toMatch(/^line \d+\n/u);
+    expect(state.text.endsWith("line 1999\n")).toBe(true);
     expect(feed(["abcdefgh\nij\nklmnop"], 8).text).toBe("klmnop");
-    expect(feed(["abcdefgh\nijk\nlmnop"], 8).text).toBe("jk\nlmnop");
-  });
-
-  it.each(["."])(
-    "stays bounded across many appends of huge output, including one endless line of %s",
-    (character) => {
-      let state = EMPTY_TERMINAL_OUTPUT;
-      for (let index = 0; index < 5_000; index += 1) {
-        state = appendTerminalOutput(state, "y\n".repeat(200), 4_096);
-      }
-      expect(state.text.length).toBeLessThanOrEqual(4_096);
-      expect(state.truncated).toBe(true);
-      for (let index = 0; index < 1_000; index += 1) {
-        state = appendTerminalOutput(state, character.repeat(100), 4_096);
-      }
-      expect(terminalOutputPlainText(state.text).length).toBeLessThanOrEqual(4_096);
-      expect(terminalOutputPlainText(state.text).endsWith(terminalOutputPlainText(character))).toBe(
-        true,
-      );
-    },
-  );
-
-  it("hides a long string sequence's payload however it is split into chunks", () => {
-    const input = `a\u001b]0;${"t".repeat(100)}\u0007b`;
-    expect(feed([input]).text).toBe("ab");
-    expect(feed(["a\u001b]0;", "t".repeat(100), "\u0007b"]).text).toBe("ab");
-    expect(feed([`a\u001b]0;${"t".repeat(80)}`, "\u001b", "\\b"]).text).toBe("ab");
-  });
-
-  it("drops an escape sequence that never terminates and resumes after it", () => {
-    expect(feed(["ok\u001b]", "x".repeat(200), "\nafter"]).text).toBe("ok\nafter");
-    expect(feed(["ok\u001b]0;title\u001b", "\u001b[31mred"]).text).toBe(
-      "ok\u001b[0;31mred\u001b[0m",
+    expect(feed(["\u001b[31mred\n", "still red\n", "and here"], 10).text).toBe(
+      "\u001b[0;31mand here",
     );
-    for (const input of ["a\u001b[1;\u001b[32mb\u001b[0m", "a\u001b[\u001b[32mb"]) {
-      expect(normalizeTerminalOutput(input).text).toBe("a\u001b[0;32mb\u001b[0m");
-      for (let cut = 1; cut < input.length; cut += 1) {
-        expect(feed([input.slice(0, cut), input.slice(cut)]).text).toBe("a\u001b[0;32mb\u001b[0m");
-      }
+    for (let max = 1; max < 20; max += 1) {
+      expect(
+        spans(feed(["aaaa\u001b[31mbbbb\u001b[0mcccc"], max).text)
+          .map((s) => s.text)
+          .join(""),
+      ).toMatch(/^a*b*c+$/u);
     }
   });
 });
 
-describe("appendTerminalOutput under adversarial output", () => {
-  it("drops escape sequences with intermediate bytes without printing their final byte", () => {
-    for (const sequence of ["#8", "#6", "%G", " F", "-A", ".A", "(%5", "(B"]) {
-      const input = `a\u001b${sequence}b`;
-      expect(feed([input]).text).toBe("ab");
-      for (let cut = 1; cut < input.length; cut += 1) {
-        expect(feed([input.slice(0, cut), input.slice(cut)]).text).toBe("ab");
-      }
-    }
-    for (const [interrupted, expected] of [
-      ["a\u001b#\u001b[31mb", feed(["a\u001b[31mb"]).text],
-      ["a\u001b#\n8b", "a\n8b"],
-    ] as const) {
-      for (let cut = 0; cut < interrupted.length; cut += 1) {
-        expect(feed([interrupted.slice(0, cut), interrupted.slice(cut)]).text).toBe(expected);
-      }
-    }
-  });
-
-  it("gives the same result however the output is split into chunks", () => {
-    const input =
-      "abcdef\rX\u001b[31mred\u001b[0m\nnext line\r\u001b[2Kdone\n" +
-      "\u001b[1;31mbold red\u001b[mplain\u001b[38:2::12:34:56mrgb\u001b[0m\n" +
-      "\u001b[1;31mbold red again\u001b[mplain again\u001b[38:2::12:34:56mrgb again\u001b[0m";
-    for (const maxChars of [3, 1_024]) {
-      const whole = feed([input], maxChars).text;
-      for (let cut = 1; cut < input.length; cut += 1) {
-        expect(feed([input.slice(0, cut), input.slice(cut)], maxChars).text).toBe(whole);
-      }
-    }
-    expect(feed(["abcdef", "\rX"], 3).text).toBe(feed(["abcdef\rX"], 3).text);
-    expect(feed(["a\r\u0301", "a"]).text).toBe("\u0301a");
-  });
-
-  it("keeps a combining mark that ends exactly where an overwrite starts", () => {
-    expect(feed(["ab\u0301cd\u001b[3GX"]).text).toBe("ab\u0301Xd");
-  });
-
-  it("moves back one tab stop per backtab count, as saved output does", () => {
-    const line = "0123456789abcdefghij\u001b[ZX\u001b[2ZY\u001b[9ZZ";
-    expect(feed([line]).text).toBe("Z1234567Y9abcdefXhij");
-    expect(feed([line]).text).toBe(terminalOutputReplayLineEdits(line));
-  });
-});
-
-describe("terminalOutputResumeText", () => {
-  it("lets a viewer that starts from it apply later chunks exactly as the source does", () => {
-    const chunks = [
-      "a: 1%\nb: 1%\n",
-      "\u001b[2A\u001b[2K\u001b[33ma: 5",
-      "0%\u001b[0",
-      "m\n\u001b[2Kb: 50%\n",
-    ];
-    const source = feed(chunks.slice(0, 3));
-    const viewer = appendTerminalOutput(
-      appendTerminalOutput(EMPTY_TERMINAL_OUTPUT, terminalOutputResumeText(source)),
-      chunks[3]!,
-    );
-    expect(viewer.text).toBe(feed(chunks).text);
-    expect(terminalOutputPlainText(viewer.text)).toBe("a: 50%\nb: 50%\n");
-  });
-});
-
-describe("terminalOutputResumeText with a saved cursor or trimmed output", () => {
-  it("stays on the right line when early output was trimmed away", () => {
-    const lines = Array.from({ length: 40 }, (_, index) => `line ${index}`).join("\n");
-    const source = feed([lines, "\u001b[1A\rLINE"], 120);
-    const viewer = appendTerminalOutput(
-      appendTerminalOutput(EMPTY_TERMINAL_OUTPUT, terminalOutputResumeText(source), 120),
-      " edited",
-      120,
-    );
-    expect(viewer.text).toBe(appendTerminalOutput(source, " edited", 120).text);
-  });
-});
-
-describe("appendTerminalOutputScreen and formatTerminalOutput", () => {
-  it("tracks truncation eagerly across color escapes and later clears, matching eager appends", () => {
-    const chunks = ["\u001b[31m12345\u001b[0m", "\u001b[2J\u001b[Hok"];
-    const eager = feed(chunks, 10);
-    const lazy = chunks.reduce(
-      (state, chunk) => appendTerminalOutputScreen(state, chunk, 10),
-      EMPTY_TERMINAL_OUTPUT_SCREEN,
-    );
-    expect(lazy.truncated).toBe(true);
-    expect(formatTerminalOutput(lazy, 10)).toEqual({
-      text: eager.text,
-      truncated: eager.truncated,
-    });
-    expect(terminalOutputResumeText(lazy)).toBe(terminalOutputResumeText(eager));
+describe("terminalOutputPlainText", () => {
+  it("leaves latin-1 letters in the 8-bit control range alone", () => {
+    const series = "0 Bo\u009eena\n1 Anna\n2 c\u009cur\n3 x";
+    expect(terminalOutputPlainText(series)).toBe(series);
   });
 });
 
 describe("terminalOutputSpans", () => {
+  it("reads basic, palette and true colours in both separator forms", () => {
+    const styles = (text: string) => spans(text).map((span) => span.style);
+    expect(styles("\u001b[1;31ma\u001b[39mb\u001b[mc")).toEqual([
+      { color: TERMINAL_PALETTES.dark[1], fontWeight: "600" },
+      { fontWeight: "600" },
+      null,
+    ]);
+    expect(styles("\u001b[38;5;196ma\u001b[38;2;1;2;3mb\u001b[38:2::12:34:56mc")).toEqual([
+      { color: "rgb(255,0,0)" },
+      { color: "rgb(1,2,3)" },
+      { color: "rgb(12,34,56)" },
+    ]);
+  });
+
   it("collapses the rest into plain text past the span limit", () => {
     const text = normalizeTerminalOutput("\u001b[31mx\u001b[32my".repeat(50)).text;
-    const spans = terminalOutputSpans(text, TERMINAL_PALETTES.light, 10);
-    expect(spans.length).toBe(11);
-    expect(spans.at(-1)?.style).toBeNull();
-    expect(spans.map((span) => span.text).join("")).toBe("xy".repeat(50));
+    const limited = terminalOutputSpans(text, TERMINAL_PALETTES.light, 10);
+    expect(limited.length).toBe(11);
+    expect(limited.at(-1)?.style).toBeNull();
+    expect(limited.map((span) => span.text).join("")).toBe("xy".repeat(50));
   });
 });

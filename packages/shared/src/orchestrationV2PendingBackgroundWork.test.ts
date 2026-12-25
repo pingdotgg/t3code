@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ProviderInstanceId, ProviderThreadId } from "@t3tools/contracts";
+import { ProviderThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   backgroundWorkHoldsCompletion,
   derivePendingBackgroundWork,
@@ -574,6 +575,30 @@ describe("deriveRunningSubagentCount", () => {
         ],
       }),
     ).toBe(3);
+  });
+
+  it("counts follow-ups queued to one linked-environment thread as one subagent", () => {
+    const remoteChild = { environmentId: "linked", threadId: "remote-thread" };
+    const followUp = (id: string, status: "running" | "pending") => ({
+      id,
+      type: "subagent" as const,
+      status,
+      title: "Remote work",
+      origin: "app_owned",
+      subagentId: id,
+      childThreadId: null,
+      remoteChild,
+    });
+    const input = {
+      latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" as const },
+      providerThreads: [],
+      turnItems: [followUp("follow-up-1", "running"), followUp("follow-up-2", "pending")],
+    };
+
+    expect(derivePendingBackgroundWork(input)).toMatchObject([
+      { taskId: "follow-up-1", kind: "subagent" },
+    ]);
+    expect(deriveRunningSubagentCount(input)).toBe(1);
   });
 
   it("returns 0 when the latest run is rolled back and skips items from rolled-back runs", () => {

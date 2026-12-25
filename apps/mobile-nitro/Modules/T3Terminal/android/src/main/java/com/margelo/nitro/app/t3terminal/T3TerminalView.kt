@@ -426,13 +426,14 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
       if (readOnly) return@setOnKeyListener true
       if (navigationKeys.onKey(inputView, keyCode, event)) return@setOnKeyListener true
       if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
+      val ctrlOnly = event.hasModifiers(KeyEvent.META_CTRL_ON)
       when {
         keyCode == KeyEvent.KEYCODE_DEL -> {
           sentText.removeCodePoints(1)
           onInput?.invoke("\u007F")
           true
         }
-        event.isCtrlPressed && event.isShiftPressed && keyCode == KeyEvent.KEYCODE_V -> {
+        event.hasModifiers(KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON) && keyCode == KeyEvent.KEYCODE_V -> {
           val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
           val text = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
             ?.coerceToText(context)?.toString()
@@ -441,6 +442,15 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
         }
         event.isCtrlPressed && keyCode in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z -> {
           onInput?.invoke((keyCode - KeyEvent.KEYCODE_A + 1).toChar().toString())
+          true
+        }
+        ctrlOnly && keyCode == KeyEvent.KEYCODE_SLASH -> {
+          onInput?.invoke("\u001F")
+          true
+        }
+        ctrlOnly && keyCode in KeyEvent.KEYCODE_2..KeyEvent.KEYCODE_8 -> {
+          val controls = "\u0000\u001B\u001C\u001D\u001E\u001F\u007F"
+          onInput?.invoke(controls[keyCode - KeyEvent.KEYCODE_2].toString())
           true
         }
         else -> false
