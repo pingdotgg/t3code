@@ -26,10 +26,13 @@ const wakeAwareVisitShell = Atom.family((key: string) => {
     const shell = get(environmentThreadShells.threadShellAtom(ref));
     if (shell === null) return null;
     const nowMs = Date.now();
-    const wokeAt = threadWokeAt(shell, { now: new Date(nowMs).toISOString() });
+    let wokeAt = threadWokeAt(shell, { now: new Date(nowMs).toISOString() });
     const wakeAtMs = shell.snoozedUntil == null ? NaN : Date.parse(shell.snoozedUntil);
     if (wokeAt === null && wakeAtMs > nowMs) {
-      get.addFinalizer(deadlineStore(wakeAtMs).subscribe(() => get.refreshSelf()));
+      const wake = deadlineStore(wakeAtMs);
+      get.addFinalizer(wake.subscribe(() => get.refreshSelf()));
+      // A wake that passed before this subscribed never notifies it.
+      if (wake.getSnapshot()) wokeAt = threadWokeAt(shell, { now: new Date().toISOString() });
     }
     return { ...shell, wokeAt };
   }).pipe(Atom.withLabel(`web-thread-visit-shell:${key}`));
