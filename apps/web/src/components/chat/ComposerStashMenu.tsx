@@ -285,7 +285,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
       view.document.removeEventListener("pointerdown", onPointerDown, true);
       view.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [view]);
+  }, [composerFormRef, view]);
 
   return (
     <ComposerBanner.Root

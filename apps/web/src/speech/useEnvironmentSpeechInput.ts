@@ -326,6 +326,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       mountedRef.current = false;
       startRequestRef.current += 1;
     };
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a new destination runs the cleanup, which drops setup requests for the old one
   }, [destinationSession]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release a recording that cannot outlive its editor, even when it belongs to a previous destination
   useEffect(() => () => session?.ownerChanged(latestRef.current.input.ownerKey), [session]);
