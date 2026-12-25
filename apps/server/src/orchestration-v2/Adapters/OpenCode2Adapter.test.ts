@@ -412,6 +412,23 @@ const withInstructions = (
       ];
 };
 
+const childInstructions = (sessionID: string, value = "<any>") =>
+  req("session.instructions.entry.put", { sessionID, key: "t3-code", value });
+/** Each new native subagent session is given the instructions, unless the script already says so. */
+const withChildInstructions = (entries: ReadonlyArray<ProviderReplayEntry>) =>
+  entries.flatMap((entry, i) => {
+    const event =
+      entry.type === "emit_inbound"
+        ? (entry.frame as { event?: { type: string; data: Record<string, unknown> } }).event
+        : undefined;
+    if (event?.type !== "session.created" || event.data.parentID === undefined) return [entry];
+    const next = entries[i + 1];
+    return next?.type === "expect_outbound" &&
+      (next.frame as { type: string }).type === "session.instructions.entry.put"
+      ? [entry]
+      : [entry, ...childInstructions(String(event.data.sessionID))];
+  });
+
 const baseProviderThread = (
   now: DateTime.Utc,
   ov: Partial<OrchestrationV2ProviderThread> = {},
@@ -506,7 +523,7 @@ const openHarness = Effect.fn("openHarness")(function* (
   entries: ReadonlyArray<ProviderReplayEntry>,
   opts?: ReplayOpts,
 ) {
-  const adapter = yield* openCode2ReplayAdapter(entries, opts);
+  const adapter = yield* openCode2ReplayAdapter(withChildInstructions(entries), opts);
   return yield* AdapterHarness.open(adapter, {
     threadId,
     providerSessionId,
@@ -1591,11 +1608,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     Effect.gen(function* () {
       const { thread } = yield* openResumed([
         ...bgLaunch(CHILD).slice(0, -1),
-        ...req("session.instructions.entry.put", {
-          sessionID: CHILD,
-          key: "t3-code",
-          value: "<any>",
-        }),
+        ...childInstructions(
+          CHILD,
+          // Names no model: the subagent may run on another one than the main agent.
+          buildRuntimeInstructions({ harness: "OpenCode", runtimePolicy: policy() }),
+        ),
         ...bgLaunch(CHILD).slice(-1),
         returnedRunning(),
         execOk(),
@@ -3331,7 +3348,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const { harness, thread } = yield* openResumed([
         ...promptSeq(),
         execStart(),
-        ...callAgain(),
+        ...callAgain().slice(0, 3),
+        ...childInstructions(CHILD),
+        ...callAgain().slice(3),
         execStart(CHILD),
         ev("session.step.started", {
           sessionID: CHILD,

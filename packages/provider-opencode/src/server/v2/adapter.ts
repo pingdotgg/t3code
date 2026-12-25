@@ -362,6 +362,8 @@ interface ThreadState {
     };
   }>;
   instructions: string | undefined;
+  /** Written to this thread's native subagents, which may run another model than the thread. */
+  childInstructions: string | undefined;
 }
 
 type AskedRequest =
@@ -1141,6 +1143,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       mcp: undefined,
       userMcp: [],
       instructions: undefined,
+      childInstructions: undefined,
     });
 
     const rootOf = (state: ThreadState): ThreadState => {
@@ -2535,6 +2538,24 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       };
     };
 
+    const putInstructions = (sessionId: string, value: string) =>
+      client.session.instructions.entry.put({
+        sessionID: Session.ID.make(sessionId),
+        key: INSTRUCTIONS_KEY,
+        value,
+      });
+
+    // In the background: the caller holds the event lock, and the parent must keep streaming.
+    const instructChild = (childId: string, instructions: string | undefined) =>
+      instructions === undefined
+        ? Effect.void
+        : putInstructions(childId, instructions).pipe(
+            Effect.timeout(REQUEST_REPLY_TIMEOUT),
+            Effect.ignore({ log: true }),
+            Effect.forkIn(sessionScope, { startImmediately: true }),
+            Effect.asVoid,
+          );
+
     const attachChild = Effect.fnUntraced(function* (call: SubagentCall, childId: string) {
       if (call.child !== undefined) return;
       const info = announced.get(childId);
@@ -2621,6 +2642,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       threads.set(childId, child);
       childOwners.set(childId, rootOf(call.state));
       call.child = child;
+      const { childInstructions } = rootOf(call.state);
+      if (info === undefined && child.instructions !== childInstructions) {
+        yield* instructChild(childId, childInstructions);
+      }
+      child.instructions = childInstructions;
       yield* emit({ type: "app_thread.created", driver, appThread });
       yield* emitProviderThread(child);
       yield* emitSubagent(call);
@@ -4266,6 +4292,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (owner !== undefined) {
           childOwners.set(event.data.sessionID, owner);
           announced.set(event.data.sessionID, event.data);
+          yield* instructChild(event.data.sessionID, owner.childInstructions);
           holderOf(event.data.parentID)?.wakes.at(-1)?.children.add(event.data.sessionID);
         }
         return;
@@ -5719,31 +5746,32 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               environment: connection.environment,
             }),
       );
-      const instructions = [
-        buildRuntimeInstructions({
-          agentFeedback: mcpAvailable ? (turnInput.agentFeedback ?? "off") : "off",
-          harness: "OpenCode",
-          model: turnInput.modelSelection.model,
-          reasoningEffort: variant,
-          runtimePolicy: turnInput.runtimePolicy,
-        }),
-        t3OrchestrationSystemPrompt(
-          mcpAvailable,
-          mcpSession?.capabilities?.has("device") === true,
-          mcpSession?.capabilities?.has("preview") === true,
-        ),
-        mcpAvailable
-          ? 'To wait for a background shell you started (tests, a build), call `t3_background_wait` with `taskIds: ["<shellId>"]` before you end your turn. If it ends only after the user acts, such as approving a sign-in link you sent, also pass `needsUserAction: true`. Do not mark work you leave running, or PRs.'
-          : undefined,
-      ]
-        .filter((part) => part !== undefined && part.length > 0)
-        .join("\n\n");
+      const instructionsFor = (running: { model?: string; reasoningEffort?: string | undefined }) =>
+        [
+          buildRuntimeInstructions({
+            agentFeedback: mcpAvailable ? (turnInput.agentFeedback ?? "off") : "off",
+            harness: "OpenCode",
+            ...running,
+            runtimePolicy: turnInput.runtimePolicy,
+          }),
+          t3OrchestrationSystemPrompt(
+            mcpAvailable,
+            mcpSession?.capabilities?.has("device") === true,
+            mcpSession?.capabilities?.has("preview") === true,
+          ),
+          mcpAvailable
+            ? 'To wait for a background shell you started (tests, a build), call `t3_background_wait` with `taskIds: ["<shellId>"]` before you end your turn. If it ends only after the user acts, such as approving a sign-in link you sent, also pass `needsUserAction: true`. Do not mark work you leave running, or PRs.'
+            : undefined,
+        ]
+          .filter((part) => part !== undefined && part.length > 0)
+          .join("\n\n");
+      state.childInstructions = instructionsFor({});
+      const instructions = instructionsFor({
+        model: turnInput.modelSelection.model,
+        reasoningEffort: variant,
+      });
       if (instructions !== state.instructions) {
-        yield* client.session.instructions.entry.put({
-          sessionID: Session.ID.make(sessionId),
-          key: INSTRUCTIONS_KEY,
-          value: instructions,
-        });
+        yield* putInstructions(sessionId, instructions);
         state.instructions = instructions;
       }
     });
