@@ -1795,15 +1795,15 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           }
           if (action === "deny") return { action: "deny" };
           if (action === "new-tab") {
+            const openedByAgent = browserHost.agentLedPage(wc);
             runFork(
               emitOpenLink({
                 tabId,
                 url: details.url,
-                // A person's own click or key leaves the guest a focused frame; GuestInput hands
-                // focus back after the agent's press, so a foreground tab would take it again.
-                background:
-                  details.disposition === "background-tab" ||
-                  (wc.focusedFrame === null && browserHost.agentLedPage(wc)),
+                // GuestInput hands focus back after the agent's press; a foreground tab would take
+                // it again.
+                background: openedByAgent || details.disposition === "background-tab",
+                openedByAgent,
               }),
             );
             return { action: "deny" };

@@ -176,6 +176,13 @@ export const make = Effect.gen(function* PreviewManagerMake() {
   const open: PreviewManager["Service"]["open"] = Effect.fn("PreviewManager.open")(
     function* (input) {
       const runtime = input.runtime;
+      const agentOpener = input.agentOpenerTabId
+        ? (yield* SynchronizedRef.get(stateRef)).sessions.get(
+            compositeKey(input.threadId, input.agentOpenerTabId),
+          )
+        : undefined;
+      const automationOwner = input.automationOwner ?? agentOpener?.automationOwner;
+      const openerTabId = input.openerTabId ?? agentOpener?.tabId;
       // Persisted client surfaces must not bind to a different tab after a server restart.
       const tabId = `${newPreviewTabId()}${runtime === "server" ? `_${serverEpoch}` : ""}`;
       const updatedAt = yield* currentIsoTimestamp;
@@ -192,11 +199,9 @@ export const make = Effect.gen(function* PreviewManagerMake() {
         ...(runtime === undefined ? {} : { runtime }),
         ...(input.colorScheme === undefined ? {} : { colorScheme: input.colorScheme }),
         ...(input.zoomFactor === undefined ? {} : { zoomFactor: input.zoomFactor }),
-        ...(runtime === "server" && input.automationOwner !== undefined
-          ? { automationOwner: input.automationOwner }
-          : {}),
+        ...(runtime === "server" && automationOwner !== undefined ? { automationOwner } : {}),
         ...(input.reveal === undefined ? {} : { reveal: input.reveal }),
-        ...(input.openerTabId === undefined ? {} : { openerTabId: input.openerTabId }),
+        ...(openerTabId === undefined ? {} : { openerTabId }),
         updatedAt,
       };
       yield* SynchronizedRef.modifyEffect(stateRef, (state) =>

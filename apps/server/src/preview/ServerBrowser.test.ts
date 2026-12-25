@@ -1202,6 +1202,40 @@ it.effect("enforces provider ownership and explicit targets when a session has m
       expect((yield* manager.list({ threadId: scope.thread.threadId })).sessions).toContainEqual(
         expect.objectContaining({ tabId: unclaimed.tabId }),
       );
+
+      const openLink = manager.open({
+        threadId: scope.thread.threadId,
+        runtime: "server",
+        agentOpenerTabId: tabId,
+      });
+      const linked = yield* openLink;
+      const link = { scope, tabId: PreviewTabId.make(linked.tabId) };
+      // An owned tab from `manager.open` starts on first use.
+      yield* broker.invoke({ ...link, operation: "evaluate", input: { expression: "linked()" } });
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        ...link,
+        operation: "status",
+        input: {},
+      });
+      expect(status.tabs).toContainEqual(
+        expect.objectContaining({ tabId: linked.tabId, openerTabId: tabId, ownedByCaller: true }),
+      );
+      yield* broker.invoke<void>({ ...link, operation: "close", input: {} });
+      const unstarted = yield* openLink;
+      contextFailure = new Error("Chromium launch failed");
+      const closeUnstarted = (session: typeof scope) =>
+        broker.invoke<void>({
+          scope: session,
+          tabId: PreviewTabId.make(unstarted.tabId),
+          operation: "close",
+          input: {},
+        });
+      expect(yield* closeUnstarted(asSession("agent-b")).pipe(Effect.flip)).toMatchObject({
+        _tag: "PreviewAutomationTabNotFoundError",
+      });
+      yield* closeUnstarted(scope);
+      const { sessions } = yield* manager.list({ threadId: scope.thread.threadId });
+      expect(sessions.filter(({ openerTabId }) => openerTabId === tabId)).toEqual([]);
     }),
   ).pipe(Effect.provide(layer)),
 );
