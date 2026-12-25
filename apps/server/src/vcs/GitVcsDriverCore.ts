@@ -7806,6 +7806,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return { unavailable: "Untracked files are too large to count." };
     return index;
   });
+  // Tracked records can push status over the limit even when ls-files fits. Remember
+  // only the overflow, so each preview still discovers new paths during the backoff.
+  const oversizedReviewScans = yield* Cache.make<string, void>({
+    capacity: 128,
+    timeToLive: Duration.minutes(1),
+    lookup: () => Effect.void,
+  });
+
   // Git for Windows preloads directories in parallel for status. One walk finds both
   // untracked paths and staged deletions, including files recreated after git rm --cached.
   const scanReviewWorktree = (cwd: string) =>
@@ -7833,7 +7841,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           .map((line) => line.slice(2))
           .filter((file) => !deleted.has(file));
       }),
-      // Tracked records can push status over the output limit even if the new paths fit.
+      Effect.tapError((error) =>
+        error.outputLength !== undefined
+          ? Cache.set(oversizedReviewScans, cwd, undefined)
+          : Effect.void,
+      ),
       Effect.orElseSucceed(() => undefined),
     );
 
@@ -7845,7 +7857,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       listed: ReadonlyArray<string> | undefined,
     ) {
       const scanned =
-        hostPlatform === "win32" && pathArgs.length === 0 && listed === undefined
+        hostPlatform === "win32" &&
+        pathArgs.length === 0 &&
+        listed === undefined &&
+        !(yield* Cache.has(oversizedReviewScans, cwd))
           ? yield* scanReviewWorktree(cwd)
           : undefined;
       const dotGit = path.join(cwd, ".git");

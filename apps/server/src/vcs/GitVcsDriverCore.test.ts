@@ -5727,6 +5727,46 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("backs off oversized Windows status scans without caching untracked paths", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const other = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* initRepoWithCommit(other);
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        let scans = 0;
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (
+            ChildProcess.isStandardCommand(command) &&
+            command.args.includes("--untracked-files=all")
+          ) {
+            if (++scans === 1)
+              return Effect.succeed(makeSuccessfulHandle("a".repeat(16 * 1024 * 1024 + 1)));
+          }
+          return delegate.spawn(command);
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(HostProcess.Platform, "win32"),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provide(layerServerConfig),
+        );
+        const files = (root: string) =>
+          driver
+            .getReviewDiffPreview({ cwd: root, sourceKind: "working-tree", metadataOnly: true })
+            .pipe(Effect.map((preview) => preview.sources[0]!.files?.map((file) => file.path)));
+        yield* writeTextFile(cwd, "a.txt", "first\n");
+        assert.deepStrictEqual(yield* files(cwd), ["a.txt"]);
+        yield* writeTextFile(cwd, "b.txt", "second\n");
+        assert.deepStrictEqual(yield* files(cwd), ["a.txt", "b.txt"]);
+        assert.equal(scans, 1);
+        assert.deepStrictEqual(yield* files(other), []);
+        assert.equal(scans, 2);
+        yield* TestClock.adjust("1 minute");
+        assert.deepStrictEqual(yield* files(cwd), ["a.txt", "b.txt"]);
+        assert.equal(scans, 3);
+      }),
+    );
+
     it.effect.each(["fails", "exceeds the output limit"] as const)(
       "keeps tracked changes visible when untracked discovery %s",
       (scenario) =>
