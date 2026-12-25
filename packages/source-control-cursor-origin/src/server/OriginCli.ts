@@ -1,7 +1,8 @@
 /**
  * Requests borrow the `origin` CLI's session token and go straight to `api.cursor.com/v1/origin`
  * over one long-lived HTTP/2 connection: spawning the CLI per request costs about 0.8s, a warm
- * request about 0.2s.
+ * request about 0.2s. A login bound to a key on this machine (DPoP) has no token to borrow, so its
+ * requests do go through `origin api`.
  */
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -28,7 +29,7 @@ import type { SourceControlProviderContext } from "@t3tools/source-control-core/
 import { repositoryPathFromRemoteUrl } from "@t3tools/source-control-core/server/SourceControlProvider";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
-const MISSING_TOKEN_TTL_MS = 10_000;
+const MISSING_SESSION_TTL_MS = 10_000;
 /** How long a session is trusted before the CLI is asked again, as the GitHub and GitCafe credentials are. */
 const SESSION_TTL_MS = 5 * 60_000;
 const MAX_OUTPUT_BYTES = 8_000_000;
@@ -76,6 +77,10 @@ export const ORIGIN_AUTH_STATUS_ARGS = [
   "--json",
   "authenticated,tokenValid,account",
 ] as const;
+
+const OriginSessionBindingSchema = Schema.Struct({
+  sessionBinding: Schema.NullOr(Schema.String),
+});
 
 export function parseOriginAuthStatus(raw: string): OriginAuthStatus | null {
   const decoded = decodeJsonResult(OriginAuthStatusSchema)(raw);
@@ -242,6 +247,50 @@ function classifyOriginResponse(input: {
   });
 }
 
+interface OriginResponse {
+  readonly status: number;
+  readonly headers: Readonly<Record<string, string | undefined>>;
+  readonly body: string;
+}
+
+const isSuccessStatus = (status: number) => status >= 200 && status < 300;
+
+/**
+ * Reads what `origin api --verbose` printed. Request and response headers are the `> ` and `< `
+ * lines on stderr. The body is on stdout, or on stderr after the headers when the status is an
+ * error. Null when no response arrived.
+ */
+function parseOriginApiOutput(output: {
+  readonly stdout: string;
+  readonly stderr: string;
+}): OriginResponse | null {
+  const lines = output.stderr.split(/\r?\n/u);
+  const start = lines.findLastIndex((line) => /^< HTTP\/\S+ \d{3}\b/u.test(line));
+  if (start === -1) return null;
+  const status = Number(lines[start]?.split(" ")[2]);
+  const headers: Record<string, string> = {};
+  let end = start + 1;
+  for (; /^<(?: |$)/u.test(lines[end] ?? ""); end++) {
+    const header = /^< ([^:]+):\s*(.*)$/u.exec(lines[end] ?? "");
+    if (header?.[1]) headers[header[1].toLowerCase()] = header[2] ?? "";
+  }
+  return {
+    status,
+    headers,
+    body: isSuccessStatus(status)
+      ? output.stdout
+      : lines
+          .slice(end)
+          .filter((line) => !line.startsWith("Error: origin api:"))
+          .join("\n"),
+  };
+}
+
+/** How requests are signed in: with the login's own token, or by the CLI that holds its key. */
+type OriginSession =
+  | { readonly kind: "bearer"; readonly token: Redacted.Redacted<string> }
+  | { readonly kind: "cli" };
+
 interface OriginApiInput {
   readonly cwd: string;
   readonly operation: string;
@@ -282,13 +331,16 @@ const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const scope = yield* Effect.scope;
 
-  const run = (input: Parameters<OriginCli["Service"]["execute"]>[0]) =>
+  const run = (
+    input: Parameters<OriginCli["Service"]["execute"]>[0] & { readonly stdin?: string },
+  ) =>
     host.process
       .run({
         operation: `CursorOrigin.${input.operation}`,
         command: ORIGIN_COMMAND,
         args: input.args,
         cwd: input.cwd,
+        ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
         env: { NO_COLOR: "1" },
         allowNonZeroExit: true,
         timeoutMs: DEFAULT_TIMEOUT_MS,
@@ -321,48 +373,55 @@ const make = Effect.gen(function* () {
     },
   );
 
-  // The CLI's session token, kept a few minutes or until Origin refuses it. One read at a time, so a burst of
+  const readSession = Effect.fn("OriginCli.readSession")(function* (cwd: string) {
+    const read = { cwd, operation: "authToken" };
+    const result = yield* run({ ...read, args: ["auth", "token"] });
+    if (result.exitCode === 0) {
+      const token = result.stdout.trim();
+      if (token.length > 0)
+        return { kind: "bearer", token: Redacted.make(token) } satisfies OriginSession;
+      return yield* new OriginCliError({
+        ...read,
+        reason: "unauthenticated",
+        detail: UNAUTHENTICATED_DETAIL,
+      });
+    }
+    // The refusal for a key-bound login also suggests `origin auth login`, so its text reads as
+    // signed out. A CLI too old to know this field has no such logins.
+    const status = yield* run({ ...read, args: ["auth", "status", "--json", "sessionBinding"] });
+    const binding = decodeJsonResult(OriginSessionBindingSchema)(status.stdout);
+    if (Result.isSuccess(binding) && binding.success.sessionBinding === "dpop")
+      return { kind: "cli" } satisfies OriginSession;
+    return yield* classifyOriginFailure({ ...read, ...result });
+  });
+
+  // The CLI's session, kept a few minutes or until Origin refuses it. One read at a time, so a burst of
   // requests on a cold server spawns the CLI once; a failed read is shared for a few seconds, so
   // a burst while signed out does not queue one CLI process per request either.
-  const tokenLock = yield* Semaphore.make(1);
-  let token: Result.Result<Redacted.Redacted<string>, OriginCliError> | null = null;
-  let tokenExpiresAt = 0;
+  const sessionLock = yield* Semaphore.make(1);
+  let session: Result.Result<OriginSession, OriginCliError> | null = null;
+  let sessionExpiresAt = 0;
   let viewerAccount: string | null = null;
   let viewerExpiresAt = 0;
   let sessionEpoch = 0;
-  const currentToken = (cwd: string) =>
-    tokenLock.withPermits(1)(
+  const currentSession = (cwd: string) =>
+    sessionLock.withPermits(1)(
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
-        if (token !== null && tokenExpiresAt > now) return yield* Effect.fromResult(token);
-        token = yield* execute({ cwd, operation: "authToken", args: ["auth", "token"] }).pipe(
-          Effect.flatMap((stdout) => {
-            const read = stdout.trim();
-            if (read.length === 0)
-              return Effect.fail(
-                new OriginCliError({
-                  operation: "authToken",
-                  cwd,
-                  reason: "unauthenticated",
-                  detail: UNAUTHENTICATED_DETAIL,
-                }),
-              );
-            return Effect.succeed(Redacted.make(read));
-          }),
-          Effect.result,
-        );
-        tokenExpiresAt =
+        if (session !== null && sessionExpiresAt > now) return yield* Effect.fromResult(session);
+        session = yield* Effect.result(readSession(cwd));
+        sessionExpiresAt =
           (yield* Clock.currentTimeMillis) +
-          (Result.isSuccess(token) ? SESSION_TTL_MS : MISSING_TOKEN_TTL_MS);
-        return yield* Effect.fromResult(token);
+          (Result.isSuccess(session) ? SESSION_TTL_MS : MISSING_SESSION_TTL_MS);
+        return yield* Effect.fromResult(session);
       }),
     );
-  const forgetSession = (refused: Redacted.Redacted<string>) =>
-    tokenLock.withPermits(1)(
+  const forgetSession = (refused: OriginSession) =>
+    sessionLock.withPermits(1)(
       Effect.sync(() => {
-        // A late 401 from an old request must not discard another request's fresh token.
-        if (token !== null && Result.isSuccess(token) && token.success === refused) {
-          token = null;
+        // A late 401 from an old request must not discard another request's fresh session.
+        if (session !== null && Result.isSuccess(session) && session.success === refused) {
+          session = null;
           viewerAccount = null;
           viewerExpiresAt = 0;
           sessionEpoch += 1;
@@ -370,10 +429,10 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  const send = (input: OriginApiInput, bearer: string) => {
+  const sendWithToken = (input: OriginApiInput, token: Redacted.Redacted<string>) => {
     const request = HttpClientRequest.make(input.method ?? "GET")(
       `${API_BASE_URL}${input.path}`,
-    ).pipe(HttpClientRequest.bearerToken(bearer), HttpClientRequest.acceptJson);
+    ).pipe(HttpClientRequest.bearerToken(token), HttpClientRequest.acceptJson);
     return httpClient
       .execute(
         input.body === undefined ? request : HttpClientRequest.bodyJsonUnsafe(request, input.body),
@@ -405,29 +464,56 @@ const make = Effect.gen(function* () {
                   detail: "Cursor Origin sent a response too large to read.",
                 }),
               )
-            : Effect.succeed({ response, body: collected.text }),
+            : Effect.succeed<OriginResponse>({
+                status: response.status,
+                headers: response.headers,
+                body: collected.text,
+              }),
         ),
       );
   };
 
+  const sendThroughCli = (input: OriginApiInput) =>
+    run({
+      cwd: input.cwd,
+      operation: input.operation,
+      args: [
+        "api",
+        "--verbose",
+        "-X",
+        input.method ?? "GET",
+        ...(input.body === undefined ? [] : ["--input", "-"]),
+        input.path,
+      ],
+      ...(input.body === undefined ? {} : { stdin: JSON.stringify(input.body) }),
+    }).pipe(
+      Effect.flatMap((output) => {
+        const response = parseOriginApiOutput(output);
+        if (response !== null) return Effect.succeed(response);
+        const stderr = output.stderr.replace(/^>.*$/gmu, "");
+        return Effect.fail(classifyOriginFailure({ ...input, stdout: output.stdout, stderr }));
+      }),
+    );
+
+  const send = (input: OriginApiInput, session: OriginSession) =>
+    session.kind === "bearer" ? sendWithToken(input, session.token) : sendThroughCli(input);
+
   const api: OriginCli["Service"]["api"] = Effect.fn("OriginCli.api")(function* (input, schema) {
-    const bearer = yield* currentToken(input.cwd);
-    let exchange = yield* send(input, Redacted.value(bearer));
-    // A refused token may have been rotated by `origin auth login`; read it again once.
-    if (exchange.response.status === 401) {
-      yield* forgetSession(bearer);
-      exchange = yield* send(input, Redacted.value(yield* currentToken(input.cwd)));
+    const current = yield* currentSession(input.cwd);
+    let response = yield* send(input, current);
+    // `origin auth login` may have replaced a refused session; read it again once.
+    if (response.status === 401) {
+      yield* forgetSession(current);
+      response = yield* send(input, yield* currentSession(input.cwd));
     }
-    if (exchange.response.status < 200 || exchange.response.status >= 300)
+    if (!isSuccessStatus(response.status))
       return yield* classifyOriginResponse({
         operation: input.operation,
         cwd: input.cwd,
-        status: exchange.response.status,
-        body: exchange.body,
-        headers: exchange.response.headers,
+        ...response,
         now: yield* Clock.currentTimeMillis,
       });
-    const body = exchange.body.trim().length === 0 ? "{}" : exchange.body;
+    const body = response.body.trim().length === 0 ? "{}" : response.body;
     return yield* Schema.decodeEffect(Schema.fromJsonString(schema))(body).pipe(
       Effect.mapError(
         (cause) =>
@@ -461,12 +547,12 @@ const make = Effect.gen(function* () {
     );
 
   // A session's first question is who is signed in, which the CLI answers in most of a second.
-  // The token read and the API connection's TLS handshake happen meanwhile, so the request that
+  // The session read and the API connection's TLS handshake happen meanwhile, so the request that
   // follows starts warm. The API's root takes no credentials and counts against no limit.
   const warmUp = (cwd: string) =>
     Effect.all(
       [
-        currentToken(cwd),
+        currentSession(cwd),
         httpClient.execute(HttpClientRequest.get(API_BASE_URL)).pipe(Effect.flatMap((r) => r.text)),
       ],
       { concurrency: "unbounded", discard: true },
