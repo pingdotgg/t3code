@@ -31,10 +31,11 @@ const backgroundWorkRefusals: ReadonlySet<string> = new Set(
 
 /** Read from the text because command receipts replay a rejection as text alone. */
 export function dispatchErrorCode(
-  detail: string | undefined,
+  message: string | undefined,
   threadId: ThreadId | undefined,
 ): string | undefined {
-  if (detail === undefined) return undefined;
+  if (message === undefined) return undefined;
+  const detail = message.replace(/^Command .+? was previously rejected: /, "");
   if (backgroundWorkRefusals.has(detail)) return ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE;
   return threadId !== undefined &&
     (detail === new ProjectionStoreThreadNotFoundError({ threadId }).message ||
