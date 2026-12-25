@@ -76,6 +76,23 @@ jobs:
             !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
 
+      - name: Require co-authors in the last paragraph
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          COMMITS: ${{ github.event.pull_request.commits }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # Fetch commit messages through Git to preserve the shared GitHub API quota.
+          git fetch --quiet --no-tags --filter=tree:0 --depth="$COMMITS" origin "$HEAD_SHA"
+          commits="$(git log -z --first-parent --no-merges -n "$COMMITS" --format='%h %B' "$HEAD_SHA" |
+            { grep -ziP '(?s)\nco-authored-by:.*\n\s*\n\s*\S' || test "$?" = 1; } |
+            cut -zd ' ' -f1 | tr '\0' ' ')"
+          if test -n "$commits"; then
+            echo "::error::GitHub will ignore co-authors in ${commits% }. Put all Co-authored-by lines together in the last paragraph of each commit message."
+            exit 1
+          fi
+
       - name: Reject repository-owned PR assets
         run: |
           files="$(git ls-files .github/pr-assets)"
