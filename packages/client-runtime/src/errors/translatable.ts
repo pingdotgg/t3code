@@ -1,5 +1,6 @@
 import { isMsg, mSource, type M, type Msg } from "gt-i18n";
 import * as Schema from "effect/Schema";
+import { gitCommandErrorDetail } from "./git.ts";
 
 /** What `msg()` returns: plain text, or an object that carries the text's values or context. */
 export type Marked = string | Msg;
@@ -46,11 +47,13 @@ export function errorI18nMessage(error: unknown): MarkedText | undefined {
 
 /**
  * What to show for an error: its marked text in the active language when it has one,
- * otherwise its non-empty `message`, otherwise null.
+ * otherwise a Git failure's reason, otherwise its non-empty `message`, otherwise null.
  */
 export function errorDisplayMessage(error: unknown, resolve: M = mSource): string | null {
   const text = errorI18nMessage(error);
   if (text !== undefined) return resolveMarkedText(text, resolve);
+  const gitDetail = gitCommandErrorDetail(error);
+  if (gitDetail !== null) return gitDetail;
   if (typeof error !== "object" || error === null || !("message" in error)) return null;
   return typeof error.message === "string" && error.message.trim().length > 0
     ? error.message
@@ -58,13 +61,15 @@ export function errorDisplayMessage(error: unknown, resolve: M = mSource): strin
 }
 
 /**
- * A thrown `Error`'s text in the active language, its plain `message` (even empty) when it has no
- * marked text, and null for anything that is not an `Error`.
+ * A thrown `Error`'s text in the active language, a Git failure's reason or the plain `message`
+ * (even empty) when it has no marked text, and null for anything that is not an `Error`.
  */
 export function thrownErrorMessage(error: unknown, resolve: M = mSource): string | null {
   if (!(error instanceof Error)) return null;
   const text = errorI18nMessage(error);
-  return text === undefined ? error.message : resolveMarkedText(text, resolve);
+  return text === undefined
+    ? (gitCommandErrorDetail(error) ?? error.message)
+    : resolveMarkedText(text, resolve);
 }
 
 /** Carries another error's message, and its marked text when it has one, into `detail`. */

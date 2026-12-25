@@ -39,7 +39,8 @@ import {
   type PullRequestContextMetadata,
 } from "@t3tools/contracts/composerContext";
 import type { RepositoryIdentity } from "@t3tools/contracts/environment";
-import { GitCommandError, type VcsRef } from "@t3tools/contracts/git";
+import type { VcsRef } from "@t3tools/contracts/git";
+import { gitCommandErrorDetail } from "@t3tools/client-runtime/errors";
 import {
   PullRequestDetail,
   PullRequestOperationError,
@@ -1663,16 +1664,9 @@ export function readableFailure(failure: unknown, hint: string): string {
   return `${detail.slice(0, end).trimEnd()}…`;
 }
 
-const isGitCommandError = Schema.is(GitCommandError);
-
 export function checkoutFailureDescription(failure: unknown, m: M): string {
-  const description = isGitCommandError(failure)
-    ? failure.reason === undefined
-      ? failure.detail
-      : `${failure.detail} (${failure.reason})`
-    : failure;
   return readableFailure(
-    description,
+    gitCommandErrorDetail(failure) ?? failure,
     m(msg("Check that the branch still exists and is not checked out elsewhere, then try again.")),
   );
 }

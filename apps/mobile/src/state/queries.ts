@@ -9,6 +9,7 @@ import {
 } from "@t3tools/shared/composerPullRequestMatches";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { environmentSession } from "./session";
 import { useEnvironmentConnection } from "./presentation";
 import { mergeBranchRefPages, type VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
@@ -436,9 +437,10 @@ export function usePaginatedBranches(
     failed?._tag === "Failure"
       ? (() => {
           const cause = Cause.squash(failed.cause);
-          return cause instanceof Error && cause.message.trim().length > 0
-            ? cause.message
-            : resolve(msg("Failed to load refs."));
+          return (
+            (cause instanceof Error ? errorDisplayMessage(cause, resolve) : null) ??
+            resolve(msg("Failed to load refs."))
+          );
         })()
       : null;
   const refresh = () => {
