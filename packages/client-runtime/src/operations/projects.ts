@@ -407,7 +407,13 @@ export function resolveNewProjectParent(
       ),
     };
   }
-  return { ok: true, path: withTrailingPathSeparator(path) };
+  // Outside Windows a backslash is part of a name, so it says nothing about the separator.
+  return {
+    ok: true,
+    path: isWindowsPlatform(input.platform)
+      ? withTrailingPathSeparator(path)
+      : `${path.replace(/\/+$/, "")}/`,
+  };
 }
 
 /**

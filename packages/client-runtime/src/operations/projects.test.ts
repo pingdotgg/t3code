@@ -314,6 +314,8 @@ describe("New project location", () => {
     expect(parent("~")).toBe("~/");
     expect(parent(" /srv/code ")).toBe("/srv/code/");
     expect(parent("~/demo\\/")).toBe("~/demo\\/");
+    expect(parent("~/foo\\bar")).toBe("~/foo\\bar/");
+    expect(parent("~/demo\\")).toBe("~/demo\\/");
     expect(parent("~/demo /")).toBe("~/demo /");
     expect(parent("C:\\code", "Win32")).toBe("C:\\code\\");
     for (const refused of ["", "code", "./code", "../code", "C:\\code"]) {
