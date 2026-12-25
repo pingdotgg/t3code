@@ -33,6 +33,9 @@ const SETTINGS_SEARCH_TERMS = {
     msg("agent activity", { $context: "settings search keyword" }),
   ],
   SettingsAppearance: [
+    msg("Monospace font", {
+      $context: "settings row for the typeface of code, diffs, and the terminal",
+    }),
     msg("Color scheme"),
     msg("Themes"),
     msg("theme", { $context: "settings search keyword" }),
@@ -112,6 +115,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg("new projects", { $context: "settings search keyword" }),
     msg("new projects directory", { $context: "settings search keyword" }),
     msg("add project starts in", { $context: "settings search keyword" }),
+    msg("Auto-settle"),
     msg("new threads", { $context: "settings search keyword" }),
     msg("default workspace", { $context: "settings search keyword" }),
     msg("default permissions", { $context: "settings search keyword" }),
