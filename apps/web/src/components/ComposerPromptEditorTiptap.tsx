@@ -2039,20 +2039,29 @@ function ComposerPromptEditorTiptapInner(
           }
           return handled;
         },
-        handleTextInput: (view, from, to, text) => {
+        handleTextInput: (view, inputFrom, inputTo, text) => {
           if (!richText || view.composing || text.length !== 1) return false;
           const closer = SURROUND_CLOSE[text];
           const { selection } = view.state;
+          const textSelection =
+            selection instanceof AllSelection
+              ? TextSelection.between(selection.$from, selection.$to)
+              : selection;
+          const inputMatchesSelection =
+            (inputFrom === textSelection.from && inputTo === textSelection.to) ||
+            (selection instanceof AllSelection &&
+              inputFrom === selection.from &&
+              inputTo === selection.to);
           // Compose preedit updates replace a range even without a user selection.
           if (
             !closer ||
-            !(selection instanceof TextSelection) ||
-            selection.empty ||
-            selection.from !== from ||
-            selection.to !== to
+            !(textSelection instanceof TextSelection) ||
+            textSelection.empty ||
+            !inputMatchesSelection
           ) {
             return false;
           }
+          const { from, to } = textSelection;
           // Do not wrap chips, atoms, or styled text; default replacement preserves marks.
           // Shown Markdown source is plain text, so typed delimiters wrap it.
           let touchesSpecial = false;
@@ -2067,7 +2076,7 @@ function ComposerPromptEditorTiptapInner(
             return true;
           });
           if (touchesSpecial) return false;
-          if (!selectionInOneCodeBlock(view.state)) {
+          if (!selectionInOneCodeBlock({ selection: textSelection })) {
             const map = serializeEditorDoc(view.state.doc);
             const startMd = flatToMarkdown(map, pmToFlat(map, from));
             const endMd = flatToMarkdown(map, pmToFlat(map, to));

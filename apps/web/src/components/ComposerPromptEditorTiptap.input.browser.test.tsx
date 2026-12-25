@@ -489,6 +489,45 @@ it.each([{ richText: true, composing: false, text: "*", expected: "*word*" }])(
   },
 );
 
+it.each([
+  ["a bracket", "word", "(", "(word)"],
+  ["an asterisk", "word", "*", "*word*"],
+  ["a code block with an @ word", "```\necho @prod next\n```", "(", "```\n(echo @prod next)\n```"],
+])("wraps the whole draft after Select All with $0", async (_name, value, text, expected) => {
+  await using screen = await mountEditor(value);
+  const { editor } = screen;
+  await act(async () => {
+    editor.commands.selectAll();
+    typeText(editor, editor.state.selection.from, editor.state.selection.to, text);
+  });
+  expect(serializeEditorDoc(editor.state.doc).value).toBe(expected);
+});
+
+it("does not wrap a selected file chip after Select All", async () => {
+  const value = `before ${formatInlineContextReference({ kind: "file", contextId: "file_a", label: "a.ts" })} after`;
+  await using screen = await mountEditor(value);
+  const { editor } = screen;
+  await act(async () => {
+    editor.commands.selectAll();
+    typeText(editor, editor.state.selection.from, editor.state.selection.to, "[");
+  });
+  expect(serializeEditorDoc(editor.state.doc).value).toBe("[");
+});
+
+it("undoes a Select All wrapper in one step", async () => {
+  await using screen = await mountEditor("word");
+  const { editor } = screen;
+  await act(async () => {
+    editor.commands.selectAll();
+    typeText(editor, editor.state.selection.from, editor.state.selection.to, "(");
+  });
+  expect(serializeEditorDoc(editor.state.doc).value).toBe("(word)");
+  await act(async () => {
+    editor.commands.undo();
+  });
+  expect(serializeEditorDoc(editor.state.doc).value).toBe("word");
+});
+
 it("collects a typed draft's context references once per keystroke", async () => {
   const chip = (id: string) => `[${id}](t3-context://v1/thread/${id})`;
   const value = [
