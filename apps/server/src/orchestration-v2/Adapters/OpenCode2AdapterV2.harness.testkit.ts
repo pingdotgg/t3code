@@ -34,7 +34,7 @@ const providerSessionId = ProviderSessionId.make("provider-session:opencode2-ada
 
 const bigPickle: ModelSelection = { instanceId, model: "opencode/big-pickle" };
 
-const defaultModel = { id: "big-pickle", providerID: "opencode", variant: "default" };
+export const defaultModel = { id: "big-pickle", providerID: "opencode", variant: "default" };
 
 const policy = (runtimeMode: "full-access" | "approval-required" = "full-access", cwd = WORK) => ({
   runtimeMode,
