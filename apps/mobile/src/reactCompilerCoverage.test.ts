@@ -1,13 +1,18 @@
 import * as NodeFS from "node:fs";
-import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeWorkerThreads from "node:worker_threads";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
-import { createMetroCompiler } from "./reactCompilerCoverage.worker.cjs";
 
-const mobileRoot = NodePath.resolve(__dirname, "..");
-const requireFromMobile = NodeModule.createRequire(NodePath.join(mobileRoot, "package.json"));
+import {
+  compileLikeMetro,
+  compilerBailouts,
+  type CompilerWorkerData,
+  type CompilerWorkerMessage,
+  mobileRoot,
+  requireFromMobile,
+} from "./reactCompilerCoverage.worker.mts";
+
 const metroConfig: Promise<{ transformer: { babelTransformerPath: string } }> =
   requireFromMobile("./metro.config.js");
 
@@ -28,151 +33,49 @@ const sourceFiles = NodeFS.readdirSync(NodePath.join(mobileRoot, "src"), { recur
   .map((file) => `src/${file.split(NodePath.sep).join("/")}`)
   .sort();
 
-const { compileLikeMetro, compilerBailouts } = createMetroCompiler(mobileRoot);
+const MAX_WORKERS = 8;
+// Loading Babel in a thread costs more than compiling a few files here.
+const MIN_POOL_FILES = 8;
 
-interface WorkerErrorPayload {
-  readonly message: string;
-  readonly stack?: string;
-}
-
-type WorkerMessage =
-  | { readonly done: true }
-  | {
-      readonly done?: false;
-      readonly file: string;
-      readonly bailouts?: readonly string[];
-      readonly error?: WorkerErrorPayload;
-    };
-
-interface WorkerFileResult {
-  readonly bailouts?: readonly string[];
-  readonly error?: WorkerErrorPayload;
-}
-
-interface CompilerWorkerPool {
-  readonly has: (file: string) => boolean;
-  readonly get: (file: string) => Promise<WorkerFileResult>;
-  readonly terminate: () => Promise<void>;
-}
-
-const workerScriptPath = NodePath.join(__dirname, "reactCompilerCoverage.worker.cjs");
-const WORKER_POOL_MIN_FILES = 8;
-
-function selectedCompileFiles(suite: object): readonly string[] {
-  if (!("tasks" in suite) || !Array.isArray(suite.tasks)) return sourceFiles;
-  const selected: string[] = [];
-  for (const task of suite.tasks) {
-    if (
-      typeof task === "object" &&
-      task !== null &&
-      "mode" in task &&
-      (task.mode === "run" || task.mode === "only") &&
-      "name" in task &&
-      typeof task.name === "string" &&
-      task.name.startsWith("compiles ")
-    ) {
-      selected.push(task.name.slice("compiles ".length));
-    }
-  }
-  return selected;
-}
-
-function createCompilerWorkerPool(files: readonly string[]): CompilerWorkerPool | null {
-  if (files.length < WORKER_POOL_MIN_FILES) return null;
-  const workerCount = Math.min(
-    files.length,
-    Math.min(8, Math.max(1, NodeOS.availableParallelism())),
+function startCompilerPool(files: readonly string[]) {
+  const results = new Map(
+    files.map((file) => [file, Promise.withResolvers<readonly string[]>()] as const),
   );
-  if (workerCount <= 1) return null;
-
-  const fileSet = new Set(files);
-  const nextIndexBuffer = new SharedArrayBuffer(4);
-  const results = new Map<string, WorkerFileResult>();
-  const waiters = new Map<
-    string,
-    { resolve: (result: WorkerFileResult) => void; reject: (error: Error) => void }
-  >();
-  const workers: NodeWorkerThreads.Worker[] = [];
-  let fatalError: Error | null = null;
-  let finishedWorkers = 0;
-  let terminated = false;
-
-  const failAll = (error: Error) => {
-    if (fatalError || terminated) return;
-    fatalError = error;
-    for (const waiter of waiters.values()) waiter.reject(error);
-    waiters.clear();
-    void Promise.allSettled(workers.map((worker) => worker.terminate()));
+  // Each test awaits its own file later; until then a rejection is not unhandled.
+  for (const { promise } of results.values()) promise.catch(() => {});
+  const rejectPending = (error: unknown) => {
+    for (const { reject } of results.values()) reject(error);
   };
 
-  try {
-    for (let i = 0; i < workerCount; i += 1) {
-      const worker = new NodeWorkerThreads.Worker(workerScriptPath, {
-        workerData: {
-          kind: "react-compiler-coverage",
-          mobileRoot,
-          files,
-          nextIndexBuffer,
-        },
-      });
-      workers.push(worker);
-      let workerDone = false;
-
-      worker.on("message", (message: WorkerMessage) => {
-        if (message.done) {
-          workerDone = true;
-          finishedWorkers += 1;
-          if (finishedWorkers === workerCount && waiters.size > 0) {
-            failAll(new Error("React Compiler workers finished with missing file results"));
-          }
-          return;
-        }
-        const result: WorkerFileResult = message.error
-          ? { error: message.error }
-          : { bailouts: message.bailouts };
-        results.set(message.file, result);
-        const waiter = waiters.get(message.file);
-        if (waiter) {
-          waiters.delete(message.file);
-          waiter.resolve(result);
-        }
-      });
-
-      worker.once("error", (error) => {
-        failAll(error instanceof Error ? error : new Error(String(error)));
-      });
-
-      worker.once("exit", (code) => {
-        if (!workerDone && !fatalError) {
-          failAll(new Error(`React Compiler worker exited with code ${code}`));
-        }
-      });
-    }
-  } catch (error) {
-    terminated = true;
-    void Promise.allSettled(workers.map((worker) => worker.terminate()));
-    throw error;
-  }
+  const workerData: CompilerWorkerData = {
+    kind: "react-compiler-coverage",
+    files,
+    nextIndex: new Int32Array(new SharedArrayBuffer(4)),
+  };
+  let running = Math.min(MAX_WORKERS, NodeOS.availableParallelism());
+  const workers = Array.from({ length: running }, () => {
+    const worker = new NodeWorkerThreads.Worker(
+      NodePath.join(import.meta.dirname, "reactCompilerCoverage.worker.mts"),
+      { workerData },
+    );
+    worker.on("message", (message: CompilerWorkerMessage) => {
+      const result = results.get(message.file);
+      if ("error" in message) result?.reject(message.error);
+      else result?.resolve(message.bailouts);
+    });
+    worker.once("error", rejectPending);
+    worker.once("exit", (code) => {
+      running -= 1;
+      if (code !== 0 || running === 0) {
+        rejectPending(new Error(`React Compiler worker exited with code ${code}`));
+      }
+    });
+    return worker;
+  });
 
   return {
-    has: (file) => fileSet.has(file),
-    get: (file) => {
-      const existing = results.get(file);
-      if (existing) return Promise.resolve(existing);
-      if (fatalError) return Promise.reject(fatalError);
-      if (finishedWorkers === workerCount) {
-        return Promise.reject(
-          new Error(`React Compiler workers finished without producing a result for ${file}`),
-        );
-      }
-      return new Promise<WorkerFileResult>((resolve, reject) => {
-        waiters.set(file, { resolve, reject });
-      });
-    },
-    terminate: async () => {
-      terminated = true;
-      await Promise.allSettled(workers.map((worker) => worker.terminate()));
-    },
+    bailouts: (file: string) => results.get(file)?.promise,
+    terminate: () => Promise.all(workers.map((worker) => worker.terminate())),
   };
 }
 
@@ -199,7 +102,7 @@ function walkAst(
 // For each call to `callee`, whether it runs only on the cache-miss branch of
 // an `if ($[n] !== dep)` block rather than on every render.
 function compilerCachedCalls(file: string, callee: string): boolean[] {
-  const result = compileLikeMetro(file, [], { ast: true });
+  const result = compileLikeMetro(file, { ast: true });
   const cached: boolean[] = [];
   if (typeof result !== "object" || result === null || !("ast" in result)) return cached;
   walkAst(result.ast, (node, ancestors) => {
@@ -248,35 +151,23 @@ describe("React Compiler coverage", () => {
   });
 
   describe("source files", () => {
-    let pool: CompilerWorkerPool | null = null;
+    let pool: ReturnType<typeof startCompilerPool> | undefined;
 
-    // Non-blocking: starts workers only for the matched files when enough files are selected,
-    // so `vp run check:changed` and small `-t` filters stay on the main thread.
-    // oxlint-disable-next-line no-empty-pattern -- Vitest 5 requires destructuring arg 1 to receive suite as arg 2.
+    // `vp run check:changed` filters to the changed files, so pool only the selected ones.
+    // oxlint-disable-next-line no-empty-pattern -- Vitest requires destructuring the first argument.
     beforeAll(({}, suite) => {
-      pool = createCompilerWorkerPool(selectedCompileFiles(suite));
+      const files = suite.tasks
+        .filter((task) => task.mode === "run")
+        .map((task) => task.name.slice("compiles ".length));
+      if (files.length >= MIN_POOL_FILES) pool = startCompilerPool(files);
     });
 
     afterAll(async () => {
       await pool?.terminate();
-      pool = null;
     });
 
     it.each(sourceFiles)("compiles %s", async (file) => {
-      let bailouts: readonly string[];
-      if (pool?.has(file)) {
-        const result = await pool.get(file);
-        if (result.error) {
-          throw Object.assign(
-            new Error(result.error.message),
-            result.error.stack ? { stack: result.error.stack } : {},
-          );
-        }
-        bailouts = result.bailouts ?? [];
-      } else {
-        bailouts = compilerBailouts(file);
-      }
-
+      const bailouts = await (pool ? pool.bailouts(file) : compilerBailouts(file));
       if (file in KNOWN_BAILOUTS) {
         expect(bailouts, `${file} compiles now; remove it from KNOWN_BAILOUTS`).not.toEqual([]);
       } else {
