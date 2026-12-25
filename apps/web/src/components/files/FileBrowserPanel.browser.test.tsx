@@ -332,7 +332,7 @@ describe("FileBrowserPanel", () => {
     using _choice = chooseContextMenuItem("download");
     downloadFile.mockClear();
     const onSelectedFilesChange = vi.fn();
-    const screen = await render(
+    await using screen = await render(
       <FileBrowserPanel
         environmentId={EnvironmentId.make("env-files-multi")}
         cwd="/repo-multi"

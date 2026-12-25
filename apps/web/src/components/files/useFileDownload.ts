@@ -31,7 +31,7 @@ export function useFileDownload(environmentId: EnvironmentId | null) {
     const isLocal = environmentId !== null && environmentId === readHostEnvironmentId();
     const timer = isLocal ? setTimeout(showProgress, 300) : undefined;
     if (!isLocal) showProgress();
-    void (async () => {
+    return (async () => {
       let error: unknown;
       for (const [index, file] of files.entries()) {
         // Browsers drop downloads that start back to back.

@@ -1621,6 +1621,10 @@ it("saves every file selected in the explorer and carries on past one that fails
 
   await expect.element(screen.getByRole("button", { name: "Save file" })).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Select three files" }));
-  await userEvent.click(screen.getByRole("button", { name: "Save 3 files" }));
-  await vi.waitFor(() => expect(saved).toEqual(["b.txt", "c.txt"]));
+  const save = screen.getByRole("button", { name: "Save 3 files" });
+  await userEvent.dblClick(save);
+  await vi.waitFor(() => expect(saved).toContain("c.txt"));
+  await expect.element(save).toBeEnabled();
+  // The second click lands while the first batch is still saving.
+  expect(saved).toEqual(["b.txt", "c.txt"]);
 });

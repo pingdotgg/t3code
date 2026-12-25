@@ -1699,6 +1699,7 @@ function FilePreviewPanelContent({
   const previewPath = isFolder ? null : relativePath;
   const [explorerOpen, setExplorerOpen] = useState(() => !dialog && initialExplorerOpen());
   const [selectedFiles, setSelectedFiles] = useState<readonly string[]>([]);
+  const [saving, setSaving] = useState(false);
   const [documentActionsSlot, setDocumentActionsSlot] = useState<HTMLElement | null>(null);
   const showExplorer = shouldShowFileExplorer({
     relativePath: previewPath,
@@ -1894,7 +1895,7 @@ function FilePreviewPanelContent({
   // PDFs, large text, and binary or document files render their own Save button.
   const rendersOwnSave = isPdf || showsLargeText || rendersDocumentPreview;
   const count = selectedFiles.length;
-  const savesSelection = downloadFile !== null && count > 1;
+  const savesSelection = downloadFile !== null && count > (previewPath === null ? 0 : 1);
   const handleSave = savesSelection
     ? () => downloadFile(cwd, selectedFiles)
     : downloadFile && previewPath !== null && absolutePath !== null && !rendersOwnSave
@@ -2124,7 +2125,11 @@ function FilePreviewPanelContent({
                   ? gt`${plural({ count }, { one: part`Save ${{ count }} file`, other: part`Save ${{ count }} files` })}`
                   : gt`Save file`
               }
-              onPress={handleSave}
+              disabled={saving}
+              onPress={() => {
+                setSaving(true);
+                void handleSave().finally(() => setSaving(false));
+              }}
             >
               <DownloadIcon className="size-3.5" />
             </FileSurfaceAction>
