@@ -6298,6 +6298,7 @@ type LandedAttachment = {
   readonly annotation?: string | null;
   readonly dedupKey?: string | null;
   readonly replaces?: ReadonlyArray<string>;
+  readonly later?: ReadonlyArray<string>;
 };
 
 /**
@@ -6313,7 +6314,12 @@ const landAttachments = (
   /** Chips of a repeat the draft did not take, pointed at the copy it holds. */
   repoint: ReadonlyMap<string, string> = new Map(),
 ) => {
-  const attachments = [...$.model.attachments, ...landed.map((entry) => entry.attachment)];
+  const attachments = [...$.model.attachments];
+  for (const { attachment, later } of landed) {
+    const ahead =
+      later === undefined ? -1 : attachments.findIndex((held) => later.includes(held.id));
+    attachments.splice(ahead === -1 ? attachments.length : ahead, 0, attachment);
+  }
   const previews = { ...$.model.previews };
   const screenshots = { ...$.model.screenshots };
   const imageKeys = { ...$.model.imageKeys };
@@ -6980,15 +6986,35 @@ const succeededUpload = (
     attachment,
     previewUrl,
     dataUrl,
+    snapShotId,
   }: {
     readonly attachment: UploadedAttachment;
     readonly previewUrl: string | null;
     readonly dataUrl?: string | undefined;
+    readonly snapShotId?: string | undefined;
   },
-) =>
-  landAttachments($, [{ attachment, previewUrl, inlineChip: true, dataUrl: dataUrl ?? null }], {
-    uploading: Math.max(0, $.model.uploading - 1),
-  });
+) => {
+  const earlier = new Set(
+    $.model.snapShotLandings.find((landing) => landing.id === snapShotId)?.earlier,
+  );
+  return landAttachments(
+    $,
+    [{ attachment, previewUrl, inlineChip: true, dataUrl: dataUrl ?? null }],
+    {
+      uploading: Math.max(0, $.model.uploading - 1),
+      // apps/web: a tile staged before the capture still lands ahead of it.
+      ...(earlier.size === 0
+        ? {}
+        : {
+            pending: $.model.pending.map((entry) =>
+              earlier.has(entry.id)
+                ? { ...entry, later: [...(entry.later ?? []), attachment.id] }
+                : entry,
+            ),
+          }),
+    },
+  );
+};
 
 /**
  * Lands the uploaded tiles at the front of `pending`: one still uploading holds back those picked
@@ -7038,6 +7064,7 @@ const flushPending = (
       dedupKey: entry.dedupKey,
       pastedText: entry.pastedText,
       replaces: entry.replaces,
+      ...(entry.later === undefined ? {} : { later: entry.later }),
     });
   }
   const step = landAttachments(
@@ -7095,6 +7122,9 @@ const succeededPendingUpload = (
     ),
     Math.max(0, $.model.uploading - 1),
   );
+
+const uploadingPendingIds = ($: ComposerStep) =>
+  $.model.pending.flatMap((entry) => (entry.status === "uploading" ? [entry.id] : []));
 
 const endSnapShotLanding = ($: ComposerStep, id: string | undefined) =>
   id === undefined || !$.model.snapShotLandings.some((landing) => landing.id === id)
@@ -10064,9 +10094,21 @@ export const ComposerNoDeps = ComposerDef.make({
     StartedSnapShot: ($, { id }) =>
       $.model.snapShotLandings.some((landing) => landing.id === id)
         ? $.model
-        : $.evolve({ snapShotLandings: (list) => [...list, { id, previewUrl: null }] }),
+        : $.evolve({
+            snapShotLandings: (list) => [
+              ...list,
+              { id, previewUrl: null, earlier: uploadingPendingIds($) },
+            ],
+          }),
     ReceivedSnapShot: ($, { id, file, previewUrl, source }) => {
-      const landing = { id, previewUrl, ...(source ? { source } : {}) };
+      const landing = {
+        id,
+        previewUrl,
+        ...(source ? { source } : {}),
+        earlier:
+          $.model.snapShotLandings.find((entry) => entry.id === id)?.earlier ??
+          uploadingPendingIds($),
+      };
       // Without animations no Started came, so the capture's landing begins here.
       return $.evolve({
         uploading: (n) => n + 1,

@@ -6910,8 +6910,9 @@ function titleHeading(h: H, model: ThreadViewModel, title: string) {
 }
 
 /**
- * apps/web ChatHeader: pressing one of the header's buttons while renaming drops the edit instead
- * of saving it. The press lands before the title field's blur, which then finds nothing to save.
+ * apps/web ChatHeader: pressing a breadcrumb button while renaming drops the edit instead of saving
+ * it; any other blur saves it. The press lands before the title field's blur, which then finds
+ * nothing to save.
  */
 function cancelRename(model: ThreadViewModel) {
   return model.isRenamingTitle ? ThreadViewMessage.PressedHeaderButtonWhileRenaming() : undefined;
@@ -7163,14 +7164,12 @@ function renderHeader(
       options.guestShare !== null &&
         h.div
           .class("contents")
-          .on("pointerdown", () => cancelRename(model))
           .children(renderGuestShareIndicator(h, m, options.guestShare, options.nowMs)),
       Tooltip.Provider(h, {
         key: "panel-layout-tips",
         props: {},
         view: () =>
           h.div
-            .on("pointerdown", () => cancelRename(model))
             .attr("data-panel-layout-controls", "true")
             .class("flex h-full shrink-0 items-center gap-1")
             .onMount(PreloadPanelOnIntent({}))

@@ -22,6 +22,8 @@ import { threadApp } from "../testkit/ThreadHost.ts";
 import { DrawChatMarkdown } from "../src/lib/wordsMarkdown.ts";
 import { makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
 import { MountPdfPages } from "../src/components/files/pdfPages.ts";
+import { editorValue } from "../testkit/ComposerHost.ts";
+import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 
 const at = (iso: string) => DateTime.makeUnsafe(iso);
 const mod = () => (isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true });
@@ -456,4 +458,71 @@ it.effect(
       yield* play.expect(HtmlLocator.role("tab", { name: /notes\.md/ })).toExist();
       yield* play.expect(HtmlLocator.role("button", { name: "Show markdown source" })).toExist();
     }).pipe(Effect.provide(notesLinkApp)),
+);
+
+it.effect(
+  "a file in a folder named ~ goes into the prompt as a relative mention, not a home path, as apps/web (#64350)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* openPanel;
+      yield* play.click(HtmlLocator.role("button", { name: /^Files/ }));
+      yield* play.click(HtmlLocator.role("treeitem", { name: "~" }));
+      yield* play.fire(HtmlLocator.role("treeitem", { name: "notes.md" }), "contextmenu", pointer);
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Add to chat" }));
+      assert.include(yield* editorValue, serializeComposerFileLink("./~/notes.md"));
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/local/thread-1",
+            primary: {
+              shell: {
+                threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" })],
+              },
+              workspace: { files: { "~/notes.md": "# Notes\n" } },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
+it.effect(
+  "Go to file opens a file in a folder named ~ from the project, not the home folder, as apps/web (#64586)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const search = HtmlLocator.label("Command palette search");
+      yield* play.press("k", mod());
+      yield* play.type(search, "go to file");
+      yield* play.keydown(search, "Enter");
+      yield* play.type(search, "notes");
+      yield* play.expect(HtmlLocator.role("option", { name: /notes\.md/ })).toExist();
+      yield* play.keydown(search, "Enter");
+      yield* play.expect(HtmlLocator.role("tab", { name: /notes\.md/ })).toExist();
+      const { reads } = (yield* PlayServers).primary.workspace;
+      assert.deepStrictEqual(
+        reads.map((read) => read.relativePath),
+        ["./~/notes.md"],
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/local/thread-1",
+            primary: {
+              shell: {
+                threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" })],
+              },
+              workspace: {
+                files: { "~/notes.md": "# Notes\n" },
+                searches: { notes: ["~/notes.md"] },
+              },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
 );
