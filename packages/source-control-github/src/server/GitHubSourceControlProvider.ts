@@ -378,7 +378,7 @@ export const makeDiscovery = Effect.gen(function* () {
                     ),
             }),
           ),
-        { concurrency: 4 },
+        { concurrency: "unbounded" },
       );
       const auth =
         enterprise.find((entry) => entry.status === "authenticated") ??

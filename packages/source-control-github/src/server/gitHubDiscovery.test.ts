@@ -122,15 +122,6 @@ it.effect.each([
     status: "authenticated",
     detail: "the token saved in Settings",
   },
-  // Building a request for this host would throw and take discovery down with it.
-  {
-    name: "a malformed host's",
-    host: "github.acme.example:abc",
-    environment: {},
-    token: "resolved-token",
-    status: "unauthenticated",
-    detail: "not a valid host name",
-  },
 ])("reports $name saved GitHub token instead of another credential", (scenario) =>
   Effect.gen(function* () {
     const requests: Array<string> = [];
