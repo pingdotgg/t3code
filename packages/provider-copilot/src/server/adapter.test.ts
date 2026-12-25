@@ -56,7 +56,7 @@ const askToWrite = (session: FakeCopilotSession, file: string, humanOnly = false
         ...(humanOnly ? { requiresHumanApproval: true } : {}),
       } as never,
     ),
-  );
+  ).then((answer) => (answer?.kind === "attributed" ? answer.result : answer));
 };
 
 const launchBackgroundAgent = (session: FakeCopilotSession, message: CopilotMessageOptions) => {
@@ -266,6 +266,80 @@ describe("CopilotAdapter", () => {
       ),
     );
 
+    it.effect("shows a background command's output and exit code after the turn has ended", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({
+            onSend: (session, message) => {
+              session.readPrompt(message);
+              session.emit("tool.execution_start", {
+                toolCallId: "shell-1",
+                toolName: "bash",
+                arguments: { command: "make test", mode: "async" },
+              });
+              session.tasks = [
+                {
+                  id: "tests",
+                  type: "shell",
+                  status: "running",
+                  executionMode: "background",
+                  command: "make test",
+                  description: "Run tests",
+                } as never,
+              ];
+              session.emit("session.background_tasks_changed");
+              session.emit("tool.execution_complete", {
+                toolCallId: "shell-1",
+                success: true,
+                result: {
+                  content: "<command started in background with shellId: tests>",
+                  structuredContent: { shellId: "tests" },
+                },
+              });
+              session.say("Started");
+              session.idle();
+            },
+          });
+          yield* thread.turn("Run the tests");
+          const command = () =>
+            harness
+              .events()
+              .flatMap((event) =>
+                event.type === "turn_item.updated" && event.turnItem.type === "command_execution"
+                  ? [event.turnItem]
+                  : [],
+              )
+              .at(-1);
+          assert.equal(command()?.status, "running");
+          const itemId = command()?.nativeItemRef?.nativeId;
+          assert.isDefined(itemId);
+          yield* harness.awaitEventOf(
+            "provider_thread.updated",
+            ({ providerThread }) =>
+              providerThread.pendingBackgroundTasks?.[0]?.nativeItemId === itemId,
+          );
+
+          const { session } = copilot;
+          session.emit(
+            "tool.shell_output",
+            { toolCallId: "shell-1", text: "1 failed\n" },
+            { ephemeral: true },
+          );
+          session.emit("system.notification", {
+            content: "done",
+            kind: { type: "shell_completed", shellId: "tests", exitCode: 1 },
+          });
+          yield* harness.awaitEventOf(
+            "turn_item.updated",
+            ({ turnItem }) => turnItem.type === "command_execution" && turnItem.status === "failed",
+          );
+          const ended = command();
+          assert.isTrue(ended?.type === "command_execution");
+          assert.include(ended, { output: "1 failed\n", exitCode: 1 });
+        }),
+      ),
+    );
+
     it.effect("keeps track of a finished agent that is given more work", () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -388,7 +462,8 @@ describe("CopilotAdapter", () => {
             onSend: (session, message) => {
               session.readPrompt(message);
               void askToWrite(session, `${CWD}/a.ts`, humanOnly).then((answer) => {
-                result = answer?.kind;
+                // Copilot abandons the turn after a refusal that carries no feedback.
+                result = answer?.kind === "reject" && answer.feedback ? "refused" : answer?.kind;
                 session.idle();
               });
             },
@@ -397,7 +472,7 @@ describe("CopilotAdapter", () => {
           const pending = yield* turn.awaitRequest();
           yield* turn.respond({ requestId: pending.id, decision: "decline" });
           yield* turn.awaitTerminal();
-          assert.equal(result, "reject");
+          assert.equal(result, "refused");
         }),
       ),
     );
@@ -522,6 +597,23 @@ describe("CopilotAdapter", () => {
       ),
     );
 
+    it.effect("does not continue a conversation that another Copilot process has open", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, thread } = yield* open({});
+          yield* thread.turn("Hello");
+          copilot.openElsewhere = true;
+          const refused = yield* thread.turn("Lost").pipe(Effect.flip, Effect.forkScoped);
+          yield* TestClock.adjust("5 seconds");
+          assert.include(String(Reflect.get(yield* Fiber.join(refused), "cause")), "another");
+
+          copilot.openElsewhere = false;
+          assert.equal((yield* thread.turn("Again")).terminal.status, "completed");
+          assert.lengthOf(copilot.sessions, 2);
+        }),
+      ),
+    );
+
     it.effect("does not rewind while Copilot keeps background work running", () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -565,7 +657,13 @@ describe("CopilotAdapter", () => {
         ),
     );
 
-    it.effect("reports a steer Copilot never read as undelivered when the turn is stopped", () =>
+    it.effect.each([
+      "before send",
+      "before acknowledgement",
+      "after acknowledgement",
+      "as a separate run after acknowledgement",
+      "from the queue after the answer",
+    ])("finishes the next turn when Copilot echoes a cancelled steer %s", (timing) =>
       Effect.scoped(
         Effect.gen(function* () {
           const { copilot, harness, thread } = yield* open({
@@ -583,14 +681,37 @@ describe("CopilotAdapter", () => {
           );
           assert.equal(steer.status, "cancelled");
 
-          // Copilot then reads it anyway, but T3 has already sent it again as the next turn.
-          copilot.session.emit("user.message", { content: "Also this", clientTurnId: messageId });
-          copilot.session.say("Late answer");
-          copilot.session.idle();
-          copilot.onSend = (session, message) => session.reply(message, "Real answer");
+          const echo = { content: "Also this", clientTurnId: messageId };
+          if (timing === "before send") {
+            const aborted = Promise.withResolvers<void>();
+            copilot.onAbort = () => aborted.resolve();
+            copilot.session.emit("user.message", echo);
+            copilot.session.say("Late answer");
+            copilot.session.idle();
+            yield* Effect.promise(() => aborted.promise);
+          }
+          copilot.onSend = (session, message) => {
+            if (timing === "before acknowledgement") {
+              session.emit("user.message", echo);
+              session.say("Late answer");
+            }
+            session.readPrompt(message);
+            if (timing === "after acknowledgement") session.emit("user.message", echo);
+            if (timing === "as a separate run after acknowledgement") {
+              session.emit("user.message", { ...echo, delivery: "idle" });
+              session.say("Late answer");
+              session.idle();
+            }
+            session.say("Real answer");
+            if (timing === "from the queue after the answer") {
+              session.emit("user.message", { ...echo, delivery: "queued" });
+              session.say("Late answer");
+            }
+            session.idle();
+          };
           const next = yield* thread.turn("Also this");
           assert.equal(next.terminal.status, "completed");
-          assert.notInclude(harness.assistantText(), "Late answer");
+          assert.equal(harness.assistantText(), "Real answer");
         }),
       ),
     );
@@ -623,6 +744,52 @@ describe("CopilotAdapter", () => {
             }
           }),
         ),
+    );
+
+    it.effect("ends a turn whose prompt a hook blocked, and keeps one whose hook only failed", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({
+            onSend: (session, message) => {
+              session.emit("session.warning", {
+                warningType: "policy_blocked",
+                message: "Blocked by a hook",
+                originatingMessageId: `sent:${message.clientTurnId}`,
+              });
+              session.emit("assistant.idle", {}, { ephemeral: true });
+            },
+          });
+          const { terminal } = yield* thread.turn("Secret");
+          assert.equal(terminal.status, "failed");
+          assert.include(
+            terminal.status === "failed" ? terminal.failure.message : "",
+            "Blocked by a hook",
+          );
+
+          copilot.onSend = (session, message) => {
+            session.readPrompt(message);
+            session.emit("hook.end", {
+              hookInvocationId: "hook-1",
+              hookType: "preToolUse",
+              success: false,
+              error: { message: "exit code 1", source: "lint-plugin" },
+            });
+            session.emit("session.error", { errorType: "hook", message: "Hook timed out" });
+            session.say("Done");
+            session.idle();
+          };
+          assert.equal((yield* thread.turn("Work")).terminal.status, "completed");
+          const notices = harness
+            .events()
+            .flatMap((event) =>
+              event.type === "turn_item.updated" && event.turnItem.type === "system_notice"
+                ? [event.turnItem.message]
+                : [],
+            );
+          assert.lengthOf(notices, 2);
+          assert.include(notices[0], "lint-plugin");
+        }),
+      ),
     );
 
     it.effect("keeps a turn whose error Copilot recovered from", () =>

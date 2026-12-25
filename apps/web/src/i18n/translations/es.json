@@ -5097,6 +5097,7 @@
   "2a38ecc77815d9a8": "Los agentes esperan una y otra vez mientras el sistema libera memoria.",
   "b4d3e3d43fd03323": "Disco",
   "8ab1235557b08956": "Elige qué mostrar",
+  "d22ff87215e7cd15": "Resuelve todas las conversaciones antes de fusionar",
   "f3e7ef7251a8e6f4": "Añadido al cuadro de mensaje",
   "14f9582ca9470f21": "La tarea está en el cuadro de mensaje. Revísala y envíala.",
   "3ea879ebf405b05e": [["term", "select", { "cr": "Solicitud de cambios", "mr": "Merge request", "other": "Pull request" }], " #", ["number"], ", ", ["state"], ": ", ["title"]],
