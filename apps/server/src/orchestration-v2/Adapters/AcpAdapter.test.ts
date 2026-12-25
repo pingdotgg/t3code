@@ -1787,6 +1787,17 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("marks the closing reply of a completed turn as final_answer", () =>
+    Effect.gen(function* () {
+      const items = yield* runScriptedTextTurn([u.msg("Done")]);
+      const reply = items.findLast((i) => i.type === "assistant_message");
+      assert.equal(reply?.text, "Done");
+      assert.equal(reply?.status, "completed");
+      assert.equal(reply?.streaming, false);
+      assert.equal(reply?.phase, "final_answer");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect(
     "keeps a named pre-tool assistant message out of final_answer when a new named reply follows",
     () =>
