@@ -21,6 +21,8 @@ import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
+import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProjectService from "./ProjectService.ts";
 
@@ -67,6 +69,10 @@ export class ScratchProjectError extends Schema.TaggedError<ScratchProjectError>
 export const scratchFolderRoot = (baseDir: string, path: Path.Path) =>
   path.resolve(baseDir, "scratch");
 
+// The receipt of this command is what identifies the No project after its folder moved.
+const scratchProjectCommandId = (projectId: string) =>
+  CommandId.make(`scratch-project:${projectId}`);
+
 export type ScratchError = ScratchUnavailableError | ScratchFolderError | ScratchProjectError;
 
 // The spawner checks cwd before spawning, so NotFound from spawn itself means a missing executable.
@@ -111,6 +117,11 @@ export class ManagedProjectFolders extends Context.Service<
     readonly scratchRoot: Effect.Effect<Option.Option<string>>;
     /** Like scratchRoot, but waits out failed Git checks until Git answers. */
     readonly settledScratchRoot: Effect.Effect<Option.Option<string>>;
+    /**
+     * Points the No project and its threads at today's scratch folder when the data folder was
+     * moved or renamed. Does its work once per process.
+     */
+    readonly relocateScratchProject: Effect.Effect<void>;
     readonly ensureScratchProject: Effect.Effect<{ readonly projectId: ProjectId }, ScratchError>;
     readonly isScratchProject: (projectId: ProjectId) => Effect.Effect<boolean>;
     readonly folderForThread: (input: {
@@ -238,6 +249,8 @@ const make = Effect.gen(function* () {
   const gitWorkflow = yield* GitWorkflow.GitWorkflowService;
   const git = yield* GitVcsDriver.GitVcsDriver;
   const projects = yield* ProjectService.ProjectService;
+  const projectStore = yield* ProjectStore.ProjectStoreV2;
+  const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const random = yield* SecureRandom.SecureRandom;
 
   // Non-recursive mkdir atomically claims a name; racers move on after AlreadyExists.
@@ -325,17 +338,64 @@ const make = Effect.gen(function* () {
       .makeDirectory(folder, { recursive: true })
       .pipe(Effect.mapError((cause) => new ScratchFolderError({ folder, cause })));
 
+  const isMissing = (folder: string) =>
+    fileSystem.stat(folder).pipe(
+      Effect.as(false),
+      Effect.catch((error) => Effect.succeed(error.reason._tag === "NotFound")),
+    );
+
+  const relocateIfMoved = Effect.fn("ManagedProjectFolders.relocateIfMoved")(
+    function* (project: ProjectStore.ProjectRow, root: string) {
+      const previousRoot = project.workspaceRoot;
+      if (previousRoot === root || path.basename(previousRoot) !== path.basename(root)) return;
+      const receipt = yield* receipts.getProjectByCommandId(
+        scratchProjectCommandId(project.projectId),
+      );
+      if (!Option.exists(receipt, ({ status }) => status === "accepted")) return;
+      if (!(yield* isMissing(previousRoot))) return;
+      yield* makeScratchFolder(root);
+      yield* projects.update({
+        commandId: CommandId.make(`scratch-project-relocate:${yield* random.uuidV4()}`),
+        projectId: project.projectId,
+        workspaceRoot: root,
+        expectedMissingWorkspaceRoot: previousRoot,
+        moveThreadFolders: true,
+      });
+    },
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Failed to move the No project to the current data folder.", cause),
+    ),
+  );
+
+  const relocateScratchProject = yield* Effect.cached(
+    projectStore.list().pipe(
+      Effect.flatMap(
+        Effect.forEach(
+          (project) => relocateIfMoved(project, scratchFolderRoot(config.baseDir, path)),
+          { discard: true },
+        ),
+      ),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Failed to look for a moved No project.", cause),
+      ),
+      // An interrupted caller must not leave its interruption cached for the others.
+      Effect.uninterruptible,
+      Effect.withSpan("ManagedProjectFolders.relocateScratchProject"),
+    ),
+  );
+
   const ensureScratchProject: ManagedProjectFolders["Service"]["ensureScratchProject"] = Effect.gen(
     function* () {
       const probedRoot = yield* scratchProbe.pipe(Effect.flatMap(Effect.fromResult));
       yield* makeScratchFolder(probedRoot);
+      yield* relocateScratchProject;
       const workspaceRoot = yield* scratchProjectRoot(probedRoot);
       const id = yield* random
         .uuidV4()
         .pipe(Effect.mapError((cause) => new ScratchProjectError({ workspaceRoot, cause })));
       const bootstrapped = yield* projects
         .bootstrap({
-          commandId: CommandId.make(`scratch-project:${id}`),
+          commandId: scratchProjectCommandId(id),
           projectId: ProjectId.make(id),
           title: "No project",
           workspaceRoot,
@@ -545,6 +605,7 @@ const make = Effect.gen(function* () {
   return ManagedProjectFolders.of({
     scratchRoot,
     settledScratchRoot,
+    relocateScratchProject,
     ensureScratchProject,
     isScratchProject,
     folderForThread,
@@ -553,4 +614,6 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(ManagedProjectFolders, make);
+export const layer = Layer.effect(ManagedProjectFolders, make).pipe(
+  Layer.provide(Layer.merge(ProjectStore.layer, CommandReceiptStore.layer)),
+);

@@ -1,10 +1,11 @@
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { CommandId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { VcsProcessSpawnError, VcsProcessTimeoutError } from "@t3tools/contracts/vcs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -17,8 +18,11 @@ import * as PlatformError from "effect/PlatformError";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 
+import { makeThread } from "../../testkit/PersistenceFixtures.ts";
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -221,7 +225,7 @@ it.effect("creates one Scratch project, even for concurrent first requests", () 
   ),
 );
 
-it.effect("keeps the same Scratch project after the data folder moves", () =>
+it.effect("keeps the same Scratch project and thread folders after the data folder moves", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -232,8 +236,34 @@ it.effect("keeps the same Scratch project after the data folder moves", () =>
     const ensure = ManagedProjectFolders.ManagedProjectFolders.pipe(
       Effect.flatMap((scratch) => scratch.ensureScratchProject),
     );
-    const before = yield* ensure.pipe(
-      Effect.provide(layer(oldBaseDir, { databasePath: path.join(oldBaseDir, "state.sqlite") })),
+    const threadId = ThreadId.make("thread-before-move");
+    const before = yield* Effect.gen(function* () {
+      const project = yield* ensure;
+      const now = yield* DateTime.now;
+      const events = yield* EventSink.EventSinkV2;
+      yield* events.write({
+        events: [
+          {
+            id: EventId.make("thread-before-move-created"),
+            type: "thread.created",
+            threadId,
+            occurredAt: now,
+            payload: makeThread(threadId, now, {
+              projectId: project.projectId,
+              worktreePath: path.join(oldBaseDir, "scratch", "notes"),
+            }),
+          },
+        ],
+      });
+      return project;
+    }).pipe(
+      Effect.provide(
+        RuntimeLayer.layerEventSink.pipe(
+          Layer.provideMerge(
+            layer(oldBaseDir, { databasePath: path.join(oldBaseDir, "state.sqlite") }),
+          ),
+        ),
+      ),
     );
 
     yield* fileSystem.rename(oldBaseDir, newBaseDir);
@@ -241,6 +271,11 @@ it.effect("keeps the same Scratch project after the data folder moves", () =>
     yield* Effect.gen(function* () {
       const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
       assert.equal((yield* ensure).projectId, before.projectId);
+      const threads = yield* ProjectionStore.ProjectionStoreV2;
+      assert.equal(
+        (yield* threads.getThread(threadId)).worktreePath,
+        path.join(newBaseDir, "scratch", "notes"),
+      );
       const folder = yield* scratch.folderForThread({
         projectId: before.projectId,
         threadId: ThreadId.make("thread-after-move"),
@@ -248,7 +283,13 @@ it.effect("keeps the same Scratch project after the data folder moves", () =>
       });
       assert.equal(path.dirname(Option.getOrThrow(folder)), path.join(newBaseDir, "scratch"));
     }).pipe(
-      Effect.provide(layer(newBaseDir, { databasePath: path.join(newBaseDir, "state.sqlite") })),
+      Effect.provide(
+        ProjectionStore.layer.pipe(
+          Layer.provideMerge(
+            layer(newBaseDir, { databasePath: path.join(newBaseDir, "state.sqlite") }),
+          ),
+        ),
+      ),
     );
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
