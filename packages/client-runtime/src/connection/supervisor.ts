@@ -1825,9 +1825,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         continue;
       }
 
-      // The system cuts a closed app's sockets each time it suspends it, so a new one lasts
-      // until then and serves nobody. The return is a wakeup, which connects at once. A move to
-      // a better route goes on, since its live session waits for the replacement.
+      // The system can cut a closed app's sockets whenever it suspends it, so a new one may not
+      // last and serves nobody. The return is a wakeup, which connects at once. A move to a
+      // better route goes on, since its live session waits for the replacement.
       if (
         !retryRequested &&
         replacement === undefined &&
