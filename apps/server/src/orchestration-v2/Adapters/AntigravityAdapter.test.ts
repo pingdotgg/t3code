@@ -3740,18 +3740,26 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
-  it.effect("keeps a running command when a provider error fails the turn", () =>
+  it.effect.each([
+    { command: "an awaited", awaited: true },
+    { command: "a released", awaited: false },
+  ])("keeps $command running command when a provider error fails the turn", ({ awaited }) =>
     Effect.gen(function* () {
       const profile = yield* makeAgyProfile("t3-agy-error-command-");
+      const failPrompt = yield* Deferred.make<void>();
       const agy = yield* openRunningCommand(
         { WaitMsBeforeAsync: 500 },
         {
           profileDirectory: profile.dir,
           agentVersion: "1.6.1",
-          beforeFirstPromptEnds: profile.appendStep(
-            17,
-            3,
-            "Error 400, Message: Request contains an invalid argument., Status: INVALID_ARGUMENT, Details: []",
+          beforeFirstPromptEnds: Deferred.await(failPrompt).pipe(
+            Effect.andThen(
+              profile.appendStep(
+                17,
+                3,
+                "Error 400, Message: Request contains an invalid argument., Status: INVALID_ARGUMENT, Details: []",
+              ),
+            ),
           ),
           onFollowUpPrompt: ({ send }) =>
             send(u.msg("The command is still running.")).pipe(Effect.as(END_TURN)),
@@ -3763,15 +3771,32 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
           .filter((e) => e.turnItem.nativeItemRef?.nativeId === agy.command.toolCallId)
           .map((e) => e.turnItem.status);
 
-      const failed = yield* agy.thread.turn("turn 1");
-      assert.equal(failed.terminal.status, "failed");
-      assert.equal(failed.terminal.failure?.code, "INVALID_ARGUMENT");
+      const hasPendingWork = () =>
+        agy.harness.session.hasPendingBackgroundWorkForThread!(agy.thread.currentProviderThread());
+
+      const turn1 = yield* agy.thread.startTurn("turn 1");
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message",
+      );
+      if (!awaited) {
+        yield* agy.harness.session.awaitBackgroundTasks!({
+          providerThread: agy.thread.currentProviderThread(),
+          taskIds: ["task-1"],
+          awaited: false,
+        });
+      }
+      yield* Deferred.succeed(failPrompt, undefined);
+      const failed = yield* turn1.awaitTerminal();
+      assert.equal(failed.status, "failed");
+      assert.equal(failed.failure?.code, "INVALID_ARGUMENT");
       assert.equal(commandStatuses().at(-1), "running");
       assert.lengthOf(
         agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
           .pendingBackgroundTasks ?? [],
-        1,
+        awaited ? 1 : 0,
       );
+      assert.isTrue(yield* hasPendingWork(), "the failed run stops before the command ends");
 
       const spawned = agy.spawnCount();
       yield* agy.thread.startTurn("turn 2");
@@ -3791,6 +3816,7 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
           e.turnItem.status === "completed",
       );
       assert.notInclude(commandStatuses(), "failed");
+      assert.isFalse(yield* hasPendingWork());
     }).pipe(Effect.provide(layerSession)),
   );
 

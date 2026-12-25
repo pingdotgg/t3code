@@ -10907,12 +10907,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
           yield* Ref.set(activeTurn, null);
           yield* reportRuntimeGone;
-          if (
-            (settledStatus === "completed" ||
-              keepsHeldWork ||
-              (settledStatus === "failed" && options?.keepsBackgroundWork === true)) &&
-            !directStopQuarantine
-          ) {
+          if ((settledStatus === "completed" || keepsHeldWork) && !directStopQuarantine) {
             yield* detachUnawaitedTools(context);
           }
           steerInjections.clear();
@@ -11966,6 +11961,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     context.promptSettledStatus = status;
                   }
                   if (failure !== undefined) {
+                    if (keepsRunningCommands) {
+                      // The run decides whether to keep reading as soon as it sees the failure.
+                      yield* keepAwaitingTools(context, isDetachableOpenPromptCommand);
+                      yield* detachUnawaitedTools(context);
+                    }
                     yield* terminalizeOpenForegroundTools(context, "failed", {
                       keepsRunningCommands,
                     });
@@ -13083,16 +13083,28 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           ...(flavor.backgroundTasksEndWithProcess === true
             ? { backgroundTasksEndWithProcess: true as const }
             : {}),
-          // Root-subscription probe: only T3's own trailing transcript reads. Replacement checks
+          // Root-subscription probe: T3's own trailing transcript reads, and commands a failed turn
+          // left running, which its run would otherwise stop reading. Replacement checks
           // (includeSubagents) keep the session-wide answer they used before this probe existed.
           hasPendingBackgroundWorkForThread: (providerThread, options) =>
             options?.includeSubagents === true
               ? sessionHasPendingBackgroundWork
-              : Effect.sync(() =>
-                  [...trailingTranscriptDrains].some(
-                    (subagent) =>
-                      subagent.rootSessionId === providerThread.nativeThreadRef?.nativeId,
-                  ),
+              : Effect.map(
+                  Ref.get(detachedUnawaitedTools),
+                  (detached) =>
+                    [...trailingTranscriptDrains].some(
+                      (subagent) =>
+                        subagent.rootSessionId === providerThread.nativeThreadRef?.nativeId,
+                    ) ||
+                    [...detached].some(([toolCallId, owner]) => {
+                      const tool = owner.tools.get(toolCallId);
+                      return (
+                        owner.finalizedStatus === "failed" &&
+                        owner.nativeThreadId === providerThread.nativeThreadRef?.nativeId &&
+                        tool !== undefined &&
+                        isDetachableOpenPromptCommand(tool)
+                      );
+                    }),
                 ),
           ensureThread: Effect.fn("AcpAdapter.ensureThread")(
             function* (threadInput: ProviderAdapter.ProviderAdapterEnsureThreadInput) {
