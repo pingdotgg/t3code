@@ -148,6 +148,7 @@ describe("V2 preview upgrade", () => {
         [166, "RefreshEscapeSearchText"],
         [167, "DeletedThreadCleanupClaims"],
         [168, "LatestAuthoredMessageIndex"],
+        [169, "FewerEventIndexWrites"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -339,6 +340,7 @@ describe("V2 preview upgrade", () => {
         [166, "RefreshEscapeSearchText"],
         [167, "DeletedThreadCleanupClaims"],
         [168, "LatestAuthoredMessageIndex"],
+        [169, "FewerEventIndexWrites"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

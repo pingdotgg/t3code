@@ -153,9 +153,9 @@ describe("runMigrations", () => {
       `;
       const indexNames = indexes.map((row) => row.name);
       assert.notInclude(indexNames, "idx_orch_events_correlation_id");
+      assert.notInclude(indexNames, "idx_orch_events_stream_sequence");
       for (const kept of [
         "idx_orch_events_stream_version",
-        "idx_orch_events_stream_sequence",
         "idx_orch_events_command_id",
         "idx_orchestration_events_agent_stream_sequence",
       ]) {
@@ -327,6 +327,36 @@ describe("runMigrations", () => {
       assert.include(
         indexes.map((index) => index.name),
         "orchestration_v2_projection_messages_latest_authored_idx",
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("keeps event lookups on an index after dropping the redundant ones", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 168 });
+      yield* sql`
+        INSERT INTO orchestration_events (
+          event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
+          command_id, actor_kind, payload_json, metadata_json, application_event_version
+        )
+        VALUES
+          ('event-1', 'thread', 'thread-1', 0, 'thread.created', '2026-01-01', 'command-1', 'client', '{}', '{}', 2),
+          ('event-2', 'thread', 'thread-1', 1, 'node.updated', '2026-01-01', NULL, 'provider', '{}', '{}', 2)
+      `;
+
+      yield* runMigrations({ toMigrationInclusive: 169 });
+
+      const lookup = (where: string) => sql<{ readonly detail: string }>`
+        EXPLAIN QUERY PLAN SELECT MAX(sequence) FROM orchestration_events ${sql.literal(where)}
+      `;
+      const [command] = yield* lookup("WHERE command_id = 'command-1'");
+      assert.include(command?.detail, "idx_orch_events_command_id");
+      const [newest] = yield* lookup("GROUP BY aggregate_kind, stream_id");
+      assert.include(newest?.detail, "idx_orch_events_stream_version");
+      assert.deepStrictEqual(
+        yield* sql`SELECT event_id FROM orchestration_events WHERE command_id = 'command-1'`,
+        [{ event_id: "event-1" }],
       );
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

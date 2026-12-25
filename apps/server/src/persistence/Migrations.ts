@@ -501,6 +501,7 @@ const migrationEntries = [
     "LatestAuthoredMessageIndex",
     () => import("./Migrations/168_LatestAuthoredMessageIndex.ts"),
   ],
+  [169, "FewerEventIndexWrites", () => import("./Migrations/169_FewerEventIndexWrites.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -672,7 +673,8 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   const executedMigrations: Array<readonly [id: number, name: string]> = [...previewMigrations];
   yield* Effect.gen(function* () {
     const prefetch =
-      latestRecordedId > 0 && pending.some(([id]) => id === 125 || id === 126 || id === 131)
+      latestRecordedId > 0 &&
+      pending.some(([id]) => id === 125 || id === 126 || id === 131 || id === 169)
         ? yield* migrationPrefetch()
         : undefined;
     for (const [index, [id, name]] of pending.entries()) {
