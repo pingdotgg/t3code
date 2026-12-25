@@ -1925,9 +1925,14 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
 
       const cancelPendingPrompts = Effect.fn("PiAdapter.cancelPendingPrompts")(function* (
         resolvedAt: DateTime.Utc,
+        turnId?: OrchestrationV2ProviderTurn["id"],
       ) {
-        const pending = Array.from(pendingPrompts.values());
-        pendingPrompts.clear();
+        const pending: PendingPiPrompt[] = [];
+        for (const [id, prompt] of pendingPrompts) {
+          if (turnId !== undefined && prompt.node.providerTurnId !== turnId) continue;
+          pendingPrompts.delete(id);
+          pending.push(prompt);
+        }
         customAnswerFollowUps.clear();
         yield* Effect.forEach(pending, (prompt) => cancelPrompt(prompt, resolvedAt), {
           discard: true,
@@ -2303,7 +2308,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             turn.activeProviderRetry = null;
           }
         }
-        yield* cancelPendingPrompts(completedAt);
+        yield* cancelPendingPrompts(completedAt, closed ? undefined : turn.providerTurnId);
         // Stop or process exit drops Pi's queue, so an unread steer was lost; otherwise Pi read it before settling.
         for (const messageId of turn.unreadSteers.splice(0)) {
           yield* emitSteerStatus(
@@ -4241,12 +4246,13 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         idleTimeoutMs: PI_IDLE_CACHE_WARMING_MS,
         events: Stream.fromQueue(events),
         backgroundTasksEndWithProcess: true,
-        // An async pi-subagents run or outlived open tool dies with the Pi process, so the session stays loaded.
+        // An async pi-subagents run, open extension prompt, or outlived open tool dies with the Pi process, so the session stays loaded.
         hasPendingBackgroundWork: Effect.sync(
           () =>
             pendingWake !== null ||
             piAsyncRuns.size > 0 ||
             asyncCompletionWakeHolds.size > 0 ||
+            pendingPrompts.size > 0 ||
             hasOutlivedOpenTools(),
         ),
         hasPendingBackgroundWorkForThread: (providerThread, probe) =>
@@ -4254,6 +4260,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             () =>
               (pendingWake !== null && pendingWake.state.providerThread.id === providerThread.id) ||
               hasOutlivedOpenTools(providerThread.id) ||
+              [...pendingPrompts.values()].some(
+                (prompt) => prompt.node.providerThreadId === providerThread.id,
+              ) ||
               (probe?.includeSubagents === true &&
                 ([...piAsyncRuns.values()].some(
                   (run) => run.turn.turnInput.providerThread.id === providerThread.id,

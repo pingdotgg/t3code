@@ -3950,6 +3950,26 @@ describe("PiAdapter", () => {
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
     }),
   );
+
+  piTest(
+    "keeps a dialog asked between turns open when a later turn ends",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      const providerThread = thread.currentProviderThread();
+      yield* finishTurn(thread, fake, "first");
+      yield* fake.emit(pi.select("ui-idle", "Which way?", ["A", "B"]));
+      const request = yield* harness.awaitRequest();
+      assert.isNull(request.providerTurnId);
+      assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+      assert.isTrue(yield* harness.session.hasPendingBackgroundWorkForThread!(providerThread));
+
+      yield* finishTurn(thread, fake, "second");
+
+      assert.isEmpty(fake.requestsOf("extension_ui_response"));
+      assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+      assert.isTrue(yield* harness.session.hasPendingBackgroundWorkForThread!(providerThread));
+    }),
+  );
 });
 
 describe("PiRpc framing", () => {
