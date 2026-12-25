@@ -32,6 +32,45 @@ export const UNAUTHENTICATED_DETAIL =
 type OriginOperation = Pick<OriginRequest, "operation" | "cwd"> &
   Partial<Pick<OriginRequest, "method">>;
 
+/** Why `origin` exited with an error. The order matters: most messages suggest a new login. */
+function explainExit(stdout: string, stderr: string): Pick<OriginCliError, "reason" | "detail"> {
+  const text = `${stderr}\n${stdout}`;
+  const cliMessage =
+    stderr
+      .split(/\r?\n/u)
+      .map((line) => line.trim())
+      .find((line) => line.length > 0)
+      ?.replace(/^Error:\s*/u, "") ?? "Cursor Origin CLI command failed.";
+  // A token that could not be renewed, or a key that cannot be used right now. The CLI keeps the
+  // login and tries it again next time.
+  if (/could not be refreshed|login is kept/iu.test(text))
+    return { reason: "failed", detail: cliMessage };
+  // Either variable overrides the login. The CLI says the same whether Cursor refused the API key
+  // or could not answer.
+  if (/failed to exchange api key/iu.test(text))
+    return {
+      reason: "unauthenticated",
+      detail:
+        "Cursor Origin could not exchange `CURSOR_API_KEY` for a session. Try again, and replace or unset the key if this continues.",
+    };
+  if (/CURSOR_AUTH_TOKEN [\w ]+ has expired/iu.test(text))
+    return {
+      reason: "unauthenticated",
+      detail: "The token in `CURSOR_AUTH_TOKEN` has expired. Replace or unset it.",
+    };
+  if (
+    /not authenticated|not (?:logged|signed) in|origin auth login|unauthenticated|unauthorized/iu.test(
+      text,
+    )
+  )
+    return { reason: "unauthenticated", detail: UNAUTHENTICATED_DETAIL };
+  const detail = errorBodyMessage(stdout) ?? cliMessage;
+  if (/rate.?limit|too many requests|\b429\b/iu.test(text))
+    return { reason: "rate-limited", detail };
+  if (/\bnot[_ ]found\b/iu.test(text)) return { reason: "not-found", detail };
+  return { reason: "failed", detail };
+}
+
 export class OriginCliError extends Schema.TaggedError<OriginCliError>()("OriginCliError", {
   operation: Schema.String,
   cwd: Schema.String,
@@ -80,57 +119,13 @@ export class OriginCliError extends Schema.TaggedError<OriginCliError>()("Origin
   }
 
   /** A failed `origin` command, read from its exit and output. */
-  static fromExit(input: {
-    readonly operation: string;
-    readonly cwd: string;
-    readonly stdout: string;
-    readonly stderr: string;
-  }): OriginCliError {
-    const text = `${input.stderr}\n${input.stdout}`;
-    const cliMessage =
-      input.stderr
-        .split(/\r?\n/u)
-        .map((line) => line.trim())
-        .find((line) => line.length > 0)
-        ?.replace(/^Error:\s*/u, "") ?? "Cursor Origin CLI command failed.";
-    // A token that could not be renewed, or a key that cannot be used right now. The CLI keeps the
-    // login and tries it again next time, though it also suggests a new one.
-    if (/could not be refreshed|login is kept/iu.test(text))
-      return new OriginCliError({
-        operation: input.operation,
-        cwd: input.cwd,
-        reason: "failed",
-        detail: cliMessage,
-      });
-    // `origin auth login` does not help here, as either variable overrides the login.
-    if (/failed to exchange api key|CURSOR_AUTH_TOKEN [\w ]+ has expired/iu.test(text))
-      return new OriginCliError({
-        operation: input.operation,
-        cwd: input.cwd,
-        reason: "unauthenticated",
-        detail:
-          "Cursor Origin did not accept `CURSOR_API_KEY` or `CURSOR_AUTH_TOKEN`. Replace or unset it.",
-      });
-    const reason: OriginCliError["reason"] =
-      /not authenticated|not (?:logged|signed) in|origin auth login|unauthenticated|unauthorized/iu.test(
-        text,
-      )
-        ? "unauthenticated"
-        : /rate.?limit|too many requests|\b429\b/iu.test(text)
-          ? "rate-limited"
-          : /\bnot[_ ]found\b/iu.test(text)
-            ? "not-found"
-            : "failed";
+  static fromExit(
+    input: OriginOperation & { readonly stdout: string; readonly stderr: string },
+  ): OriginCliError {
     return new OriginCliError({
       operation: input.operation,
       cwd: input.cwd,
-      reason,
-      detail:
-        reason === "unauthenticated"
-          ? UNAUTHENTICATED_DETAIL
-          : input.operation === "authToken"
-            ? "Cursor Origin CLI could not hand over a session token. Check `origin auth status`."
-            : (errorBodyMessage(input.stdout) ?? cliMessage),
+      ...explainExit(input.stdout, input.stderr),
     });
   }
 
