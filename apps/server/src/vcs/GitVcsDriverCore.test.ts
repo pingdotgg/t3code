@@ -60,6 +60,8 @@ import { removeWorktreeContents } from "./worktreeContentsWorker.ts";
 const encodeGitCommandError = Schema.encodeEffect(Schema.fromJsonString(GitCommandError));
 const decodeVcsRef = Schema.decodeUnknownSync(VcsRef);
 const decodeVcsListRefsResult = Schema.decodeUnknownSync(VcsListRefsResult);
+const listsUntracked = (args: readonly CommandLine.Word[]) =>
+  args.includes("--others") || args.includes("--untracked-files=all");
 
 const layerServerConfig = ServerConfig.layerTest(process.cwd(), {
   prefix: "t3-git-vcs-driver-test-",
@@ -1356,10 +1358,8 @@ it.effect("resolves a branch's base once while its refs and branch config are un
         cwd,
         completionToken: tracked.completionToken!,
       });
-      assert.deepStrictEqual(
-        spawnedArgs.map((args) => args.find((arg) => !arg.startsWith("-") && !arg.includes("="))),
-        ["ls-files"],
-      );
+      assert.lengthOf(spawnedArgs, 1);
+      assert.isTrue(listsUntracked(spawnedArgs[0]!));
       assert.isUndefined(complete.incomplete);
       assert.deepStrictEqual(complete.sources, tracked.sources);
       spawnedArgs.length = 0;
@@ -3524,6 +3524,9 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           const spawner = ChildProcessSpawner.make((command) => {
             if (ChildProcess.isStandardCommand(command)) {
               if (command.args.includes("--numstat")) numstatReads += 1;
+              if (command.args.includes("--untracked-files=all")) {
+                return Effect.succeed(makeNonRepositoryHandle());
+              }
               if (command.args.includes("ls-files") && command.args.includes("--others")) {
                 return Effect.succeed(makeSuccessfulHandle(untracked));
               }
@@ -3590,20 +3593,26 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
     );
 
     it.effect(
-      "returns an incomplete selected tracked preview while untracked discovery is held",
+      "overlaps untracked discovery with the merge base and lets tracked previews through",
       () =>
         Effect.gen(function* () {
           const cwd = yield* makeTmpDir();
-          yield* initRepoWithCommit(cwd);
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
           yield* writeTextFile(cwd, "README.md", "changed\n");
           yield* writeTextFile(cwd, "new.txt", "untracked\n");
           const started = yield* Deferred.make<void>();
+          const mergeBaseStarted = yield* Deferred.make<void>();
           const release = yield* Deferred.make<void>();
           let untrackedReads = 0;
           const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
           const spawner = ChildProcessSpawner.make((command) =>
             Effect.gen(function* () {
-              if (ChildProcess.isStandardCommand(command) && command.args.includes("--others")) {
+              if (!ChildProcess.isStandardCommand(command)) return yield* delegate.spawn(command);
+              if (command.args.includes("merge-base")) {
+                yield* Deferred.succeed(mergeBaseStarted, undefined);
+                yield* Deferred.await(release);
+              }
+              if (listsUntracked(command.args)) {
                 assert.equal(
                   ++untrackedReads,
                   1,
@@ -3620,8 +3629,9 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             Effect.provide(layerServerConfig),
           );
           const full = yield* driver
-            .getReviewDiffPreview({ cwd, sourceKind: "working-tree" })
+            .getReviewDiffPreview({ cwd, sourceKind: "branch-range", baseRef: initialBranch })
             .pipe(Effect.forkChild);
+          yield* Deferred.await(mergeBaseStarted);
           yield* Deferred.await(started);
           yield* Effect.gen(function* () {
             const preview = yield* driver.getReviewDiffPreview({
@@ -5487,8 +5497,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    // A driver whose Git runs `afterListing` as soon as `ls-files --others` has listed the
-    // untracked files, like a build changing its own output while the review reads it.
+    // A build can change its own output after Git has listed the untracked files.
     const makeDriverChangingAfterListing = (
       afterListing: Effect.Effect<void, PlatformError.PlatformError>,
     ) =>
@@ -5498,7 +5507,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           Effect.gen(function* () {
             const handle = yield* delegate.spawn(command);
             const args = ChildProcess.isStandardCommand(command) ? command.args.map(String) : [];
-            if (!args.includes("ls-files") || !args.includes("--others")) return handle;
+            if (!listsUntracked(args)) return handle;
             return ChildProcessSpawner.makeHandle({
               ...handle,
               exitCode: handle.exitCode.pipe(
@@ -5519,10 +5528,15 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const cwd = yield* makeTmpDir();
         yield* initRepoWithCommit(cwd);
         const fileSystem = yield* FileSystem.FileSystem;
-        yield* writeTextFile(cwd, "README.md", "# tracked change\n");
         yield* writeTextFile(cwd, "screenshot.png", "short-lived\n");
         const driver = yield* makeDriverChangingAfterListing(
-          fileSystem.remove(NodePath.join(cwd, "screenshot.png"), { force: true }),
+          fileSystem
+            .remove(NodePath.join(cwd, "screenshot.png"), { force: true })
+            .pipe(
+              Effect.andThen(
+                fileSystem.writeFileString(NodePath.join(cwd, "README.md"), "# tracked change\n"),
+              ),
+            ),
         );
 
         const preview = yield* driver.getReviewDiffPreview({ cwd, ignoreWhitespace: false });
@@ -5687,7 +5701,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             if (!ChildProcess.isStandardCommand(command)) {
               return Effect.die("expected a standard Git command");
             }
-            if (command.args[0] !== "ls-files" || command.args[1] !== "--others") {
+            if (!listsUntracked(command.args)) {
               return delegate.spawn(command);
             }
             return Effect.succeed(
@@ -6261,11 +6275,20 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
         // Reads reuse a refreshed copy of the index, which staging must replace.
         yield* git(cwd, ["add", "new.txt"]);
-        yield* writeTextFile(cwd, "later.txt", "later\n");
+        yield* git(cwd, ["config", "status.showUntrackedFiles", "no"]);
+        yield* writeTextFile(cwd, "nested/later.txt", "later\n");
         const staged = yield* driver.getReviewDiffPreview({ cwd, baseRef: initialBranch });
         assert.deepStrictEqual(
           sourceFiles(staged, "branch-range")?.map((file) => file.path),
-          ["README.md", "later.txt", "new.txt"],
+          ["README.md", "nested/later.txt", "new.txt"],
+        );
+        // The same path now appears as both a staged deletion and an untracked file.
+        yield* git(cwd, ["rm", "--cached", "README.md"]);
+        const removed = yield* driver.getReviewDiffPreview({ cwd, metadataOnly: true });
+        assert.equal(
+          sourceFiles(removed, "working-tree")?.find((file) => file.path === "README.md")
+            ?.changeType,
+          "deleted",
         );
       }),
     );

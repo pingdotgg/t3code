@@ -7550,10 +7550,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     knownIndexPath: string | undefined,
     isolated: boolean,
     gitConfigArgs: ReadonlyArray<string>,
+    checkedDeletions: boolean,
   ) {
     const [stagedDeletionsStdout, indexValue] = yield* Effect.all(
       [
-        isolated
+        isolated || checkedDeletions
           ? Effect.succeed("")
           : runGitStdoutWithOptions(
               "GitVcsDriver.readUnifiedWorkingTreeReviewDiff.stagedDeletions",
@@ -7756,14 +7757,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     allowPartial: boolean,
     knownIndexPath?: string,
     gitConfigArgs: ReadonlyArray<string> = [],
-    /** What `pathArgs` name, when all of it is already listed as untracked. */
-    listed?: ReadonlyArray<string>,
+    listed?: { readonly paths: ReadonlyArray<string>; readonly isolated: boolean },
   ) {
-    // Only the untracked path itself in the pathspec: a rename's tracked previous path needs its
-    // real index entry.
-    const isolated = listed !== undefined || (onlyPath !== undefined && pathArgs.length === 1);
+    // A file group can use an empty index. A full preview or rename needs the tracked entries.
+    const isolated = listed?.isolated ?? (onlyPath !== undefined && pathArgs.length === 1);
     const untracked =
-      listed ??
+      listed?.paths ??
       (yield* listUntrackedReviewPaths(cwd, pathArgs, isolated, gitConfigArgs).pipe(
         Effect.catchTags({
           GitCommandError: (error) =>
@@ -7786,6 +7785,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       knownIndexPath,
       isolated,
       gitConfigArgs,
+      listed !== undefined,
     ).pipe(
       Effect.catchTags({
         PlatformError: (cause) =>
@@ -7805,21 +7805,72 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return { unavailable: "Untracked files are too large to count." };
     return index;
   });
-  const prepareUntrackedReviewIndex = (
+  // Git for Windows preloads directories in parallel for status. One walk finds both
+  // untracked paths and staged deletions, including files recreated after git rm --cached.
+  const scanReviewWorktree = (cwd: string) =>
+    executeGit(
+      "GitVcsDriver.review.listUntracked",
+      cwd,
+      [
+        ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+        "status",
+        "--porcelain=v2",
+        "-z",
+        "--no-renames",
+        "--untracked-files=all",
+        "--ignore-submodules=dirty",
+      ],
+      { maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
+    ).pipe(
+      Effect.map((result) => {
+        const records = splitNullSeparatedGitStdoutPaths(result);
+        const deleted = new Set(
+          records.filter((line) => line.startsWith("1 D")).map(parsePorcelainPath),
+        );
+        const untracked = records
+          .filter((line) => line.startsWith("? "))
+          .map((line) => line.slice(2))
+          .filter((file) => !deleted.has(file));
+        // Bound speculative attribute lookups even when a checkout changes thousands of files.
+        const changed =
+          records.length <= 32
+            ? records.map(parsePorcelainPath).filter((file) => file !== null)
+            : [];
+        return { untracked, changed };
+      }),
+      // Tracked records can push status over the output limit even if the new paths fit.
+      Effect.orElseSucceed(() => undefined),
+    );
+
+  const prepareUntrackedReviewIndex = Effect.fnUntraced(function* (
     cwd: string,
     pathArgs: ReadonlyArray<string>,
     onlyPath: string | undefined,
     listed: ReadonlyArray<string> | undefined,
-  ) =>
-    prepareUntrackedReviewIndexOrReason(
+  ) {
+    const status =
+      hostPlatform === "win32" && pathArgs.length === 0 && listed === undefined
+        ? yield* scanReviewWorktree(cwd)
+        : undefined;
+    const dotGit = path.join(cwd, ".git");
+    // A linked worktree or separate Git directory has a .git file. Ask Git for its index.
+    const plain =
+      status?.untracked.length &&
+      (yield* fileSystem.lstat(dotGit).pipe(Effect.orElseSucceed(() => null)))?.type ===
+        "Directory";
+    const result = yield* prepareUntrackedReviewIndexOrReason(
       cwd,
       pathArgs,
       onlyPath,
       true,
+      plain ? path.join(dotGit, "index") : undefined,
       undefined,
-      undefined,
-      listed,
-    ).pipe(Effect.map((result) => ("unavailable" in result ? null : result)));
+      listed === undefined
+        ? status && { paths: status.untracked, isolated: false }
+        : { paths: listed, isolated: true },
+    );
+    return "unavailable" in result ? null : { ...result, changed: status?.changed };
+  });
 
   const resolveReviewMergeBase = Effect.fn("resolveReviewMergeBase")(function* (
     cwd: string,
@@ -9280,6 +9331,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
 
     const dirtyRef = sourceKind === "branch-range" ? null : "HEAD";
+    const prepareIndex = prepareUntrackedReviewIndex(
+      cwd,
+      pathArgs,
+      group.length === 1 ? group[0]?.path : undefined,
+      untracked,
+    );
+    // A whole preview can scan the worktree while Git finds the merge base. A file preview
+    // first checks the real index below, which can avoid the scan entirely.
+    const pendingIndex =
+      !input.file && !input.trackedOnly && !tracked && needsCurrentBranch
+        ? yield* Effect.forkScoped(prepareIndex)
+        : undefined;
     const review =
       tracked?.review ??
       (sourceKind === "working-tree"
@@ -9411,16 +9474,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
       return { ...patch, files };
     });
-    const [dirtyTrackedResult, baseResult, completionUnchanged] = yield* Effect.gen(function* () {
+    const readDiffs = Effect.fnUntraced(function* () {
       const index =
         input.trackedOnly || indexed
           ? { env: undefined, omitted: false }
-          : yield* prepareUntrackedReviewIndex(
-              cwd,
-              pathArgs,
-              group.length === 1 ? group[0]?.path : undefined,
-              untracked,
-            );
+          : pendingIndex
+            ? yield* Fiber.join(pendingIndex)
+            : yield* prepareIndex;
       // Untracked files left out make the file list partial, so the bounded patch is sent instead.
       const complete = index !== null && !index.omitted;
       // With no untracked files to add, the tracked read already is the complete diff.
@@ -9432,6 +9492,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         : input.metadataOnly === true && !input.file
           ? "metadata"
           : "patch";
+      // Use status only as a hint. The full diff can include commits, submodules or
+      // changes made since the scan, and still looks up any missing paths on demand.
+      const hints = index && "changed" in index ? index.changed : undefined;
+      if (mode === "metadata" && input.includeFileFingerprints && hints?.length) {
+        yield* Effect.forkScoped(readConversionConfig());
+        yield* Effect.forkScoped(pathAttributes.read(hints, index?.env));
+      }
       const [dirty, base] =
         review.mergeBase === dirtyRef
           ? yield* readTrackedDiff(dirtyRef, index?.env, mode).pipe(
@@ -9449,7 +9516,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const incomplete = (ref: string | null, result: typeof dirty) =>
         ref === null ? result : { ...result, files: undefined, stdoutTruncated: true };
       return [incomplete(dirtyRef, dirty), incomplete(review.mergeBase, base), false] as const;
-    }).pipe(Effect.scoped);
+    });
+    const [dirtyTrackedResult, baseResult, completionUnchanged] = yield* readDiffs();
     if (completionUnchanged && input.completionDelta === true) {
       return {
         cwd: input.cwd,
@@ -9566,7 +9634,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ...(input.trackedOnly ? { incomplete: true } : {}),
       ...(completionToken === undefined ? {} : { completionToken }),
     };
-  });
+  }, Effect.scoped);
 
   // Answers each file of a group as a read of that file alone would. A file it leaves out, such as
   // one past the output limit, needs a read of its own. Tracked files, untracked files and renames
