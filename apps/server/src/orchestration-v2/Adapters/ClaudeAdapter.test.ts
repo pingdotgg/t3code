@@ -5857,6 +5857,161 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #42868 Sign in works after an idle release ended the process that asked for it
+  it.effect("opens Claude for an MCP sign-in, and never takes a turn's process away", () =>
+    Effect.gen(function* () {
+      const turnRace = {
+        opening: yield* Deferred.make<void>(),
+        release: yield* Deferred.make<void>(),
+      };
+      const preparing = {
+        opening: Promise.withResolvers<void>(),
+        release: Promise.withResolvers<void>(),
+      };
+      let stallPreparation = false;
+      const authorizationUrl = "https://linear.example/authorize";
+      const h = yield* makeClaudeHarness({
+        environment: yield* savedClaudeHome(NATIVE_SESSION),
+        // The last sign-in stalls here, before it looks for a process, until a turn has opened one.
+        resolveSettings: async (options) => {
+          if (stallPreparation) {
+            stallPreparation = false;
+            preparing.opening.resolve();
+            await preparing.release.promise;
+          }
+          return NOOP_RESOLVE_SETTINGS(options);
+        },
+        query: {
+          mcp: { mcpAuthenticate: () => Effect.succeed(authorizationUrl) },
+          // The second sign-in's process stalls until a turn has opened its own.
+          onOpen: (_input, _controller, processIndex) =>
+            processIndex === 3
+              ? Deferred.succeed(turnRace.opening, undefined).pipe(
+                  Effect.andThen(Deferred.await(turnRace.release)),
+                )
+              : Effect.void,
+        },
+      });
+      yield* h.startTurn("Plan the sprint.");
+      yield* h.claude.emitAndWait(F.init());
+      yield* h.finishTurn();
+
+      const reopen = Effect.fnUntraced(function* (id: string) {
+        const session = yield* h.adapter.openSession({
+          threadId: h.threadId,
+          providerSessionId: ProviderSessionId.make(id),
+          modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+          runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+        });
+        const providerThread = yield* session.resumeThread({
+          providerThread: h.lastProviderThread(),
+          threadId: h.threadId,
+          modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+          runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+        });
+        return {
+          signIn: session.mcpSignIn!.start({ providerThread, server: "linear" }),
+          finish: session.mcpSignIn!.complete({
+            providerThread,
+            server: "linear",
+            callbackUrl: "http://localhost:1/callback?code=c",
+          }),
+          startTurn: (runtimeMode: "full-access" | "approval-required" = "full-access") =>
+            h
+              .buildTurnInput("Use Linear.", {
+                providerThread,
+                nativeThreadHasTurns: true,
+                runtimePolicy: { runtimeMode },
+              })
+              .pipe(Effect.flatMap(session.startTurn)),
+        };
+      });
+
+      const idle = yield* reopen("provider-session-sign-in");
+      assert.deepStrictEqual(yield* idle.signIn, { authorizationUrl });
+      yield* idle.finish;
+      assert.isDefined(h.claude.openedInputs()[1]?.options.resume);
+      // The sign-in's process has none of a turn's launch settings, so the turn replaces it.
+      yield* idle.startTurn();
+      assert.equal(h.claude.processCount(), 3);
+      assert.equal(h.claude.closeCount(), 1);
+      // The turn's process never started that sign-in.
+      assert.equal((yield* Effect.flip(idle.finish))._tag, "ProviderAdapterSessionStoppedError");
+
+      const racing = yield* reopen("provider-session-sign-in-race");
+      const signIn = yield* racing.signIn.pipe(Effect.forkScoped);
+      yield* Deferred.await(turnRace.opening);
+      yield* racing.startTurn();
+      yield* Deferred.succeed(turnRace.release, undefined);
+      assert.deepStrictEqual(yield* Fiber.join(signIn), { authorizationUrl });
+      assert.equal(h.claude.processCount(), 5);
+      // Only the sign-in's own process closed; the turn still runs on its own.
+      assert.equal(h.claude.closeCount(), 2);
+
+      // The turn's policy differs from the one the session opened with.
+      const restricted = yield* reopen("provider-session-sign-in-prepare");
+      // Finishing needs the process that started the sign-in, so it opens none.
+      const unowned = yield* Effect.flip(restricted.finish);
+      assert.equal(unowned._tag, "ProviderAdapterSessionStoppedError");
+      assert.equal(h.claude.processCount(), 5);
+      stallPreparation = true;
+      const late = yield* restricted.signIn.pipe(Effect.forkScoped);
+      yield* Effect.promise(() => preparing.opening.promise);
+      yield* restricted.startTurn("approval-required");
+      preparing.release.resolve();
+      assert.deepStrictEqual(yield* Fiber.join(late), { authorizationUrl });
+      assert.equal(h.claude.processCount(), 6);
+      assert.equal(h.claude.closeCount(), 2);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("closes the Claude that a cancelled MCP sign-in launched", () =>
+    Effect.gen(function* () {
+      const launched = yield* Deferred.make<void>();
+      let stallNext = false;
+      const h = yield* makeClaudeHarness({
+        environment: yield* savedClaudeHome(NATIVE_SESSION),
+        installationGate: ProviderInstallationGate.ProviderInstallationGate.of({
+          execute: (_instanceId, effect) =>
+            effect.pipe(
+              Effect.tap(() =>
+                stallNext
+                  ? Deferred.succeed(launched, undefined).pipe(Effect.andThen(Effect.never))
+                  : Effect.void,
+              ),
+            ),
+          update: () => Effect.die("unused"),
+          setInstallationResolver: () => Effect.void,
+        }),
+        query: { mcp: { mcpAuthenticate: () => Effect.succeed("https://linear.example") } },
+      });
+      yield* h.startTurn("Plan the sprint.");
+      yield* h.claude.emitAndWait(F.init());
+      yield* h.finishTurn();
+      const session = yield* h.adapter.openSession({
+        threadId: h.threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-sign-in-cancelled"),
+        modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+        runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+      });
+      const signIn = session.mcpSignIn!.start({
+        providerThread: h.lastProviderThread(),
+        server: "linear",
+      });
+      stallNext = true;
+      const cancelled = yield* signIn.pipe(Effect.forkScoped);
+      yield* Deferred.await(launched);
+      yield* Fiber.interrupt(cancelled);
+      assert.equal(h.claude.processCount(), 2);
+      assert.equal(h.claude.closeCount(), 1);
+
+      stallNext = false;
+      yield* signIn;
+      assert.equal(h.claude.processCount(), 3);
+      assert.equal(h.claude.closeCount(), 1);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   describe("MCP elicitations", () => {
     const approvalOnly: ElicitationRequest = {
       serverName: "deploys",

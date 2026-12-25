@@ -21,7 +21,7 @@ import {
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -84,7 +84,7 @@ const makeSessionAdapter = (options: {
         },
         events: Stream.never,
         ensureThread: unsupported,
-        resumeThread: unsupported,
+        resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
         startTurn: unsupported,
         steerTurn: unsupported,
         interruptTurn: unsupported,
@@ -236,8 +236,12 @@ const withHarness = <A, E>(
     readonly unrouted?: boolean;
     /** The provider can't connect a server again in its live session. */
     readonly noReconnect?: boolean;
+    /** The session is live, but its agent process ended. */
+    readonly processEnded?: boolean;
     /** Another thread still works on the shared provider session. */
     readonly othersWorking?: boolean;
+    /** The thread's session was released while idle. */
+    readonly sessionReleased?: boolean;
   },
   body: (input: {
     readonly service: McpSignIn.McpSignIn["Service"];
@@ -247,6 +251,7 @@ const withHarness = <A, E>(
       readonly released: () => number;
       readonly reconnected: Array<string>;
     };
+    readonly providerSessions: ProviderSessionManager.ProviderSessionManagerV2["Service"];
   }) => Effect.Effect<A, E>,
 ) => {
   let releasedCount = 0;
@@ -269,7 +274,9 @@ const withHarness = <A, E>(
       ? {}
       : {
           reconnect: ({ server }: { readonly server: string }) =>
-            Effect.sync(() => void calls.reconnected.push(server)),
+            options.processEnded
+              ? Effect.fail(new ProviderAdapter.ProviderAdapterSessionStoppedError({ driver }))
+              : Effect.sync(() => void calls.reconnected.push(server)),
         }),
   };
   const layerDb = SqlitePersistence.layerMemory;
@@ -359,16 +366,18 @@ const withHarness = <A, E>(
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const gateway = yield* McpGateway.McpGateway;
     yield* seedThread({ id: threadId, providerThreadId, providerSessionId });
-    yield* providerSessions.open({
-      threadId,
-      providerSessionId,
-      modelSelection,
-      runtimePolicy: {
-        cwd: process.cwd(),
-        runtimeMode: "full-access",
-        interactionMode: "default",
-      },
-    });
+    if (options.sessionReleased !== true) {
+      yield* providerSessions.open({
+        threadId,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy: {
+          cwd: process.cwd(),
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        },
+      });
+    }
     if (options.othersWorking) {
       yield* seedThread({ id: otherThreadId, runningRun: true });
       yield* providerSessions.open({
@@ -403,7 +412,7 @@ const withHarness = <A, E>(
       });
     }
     const service = yield* McpSignIn.McpSignIn;
-    return yield* body({ service, calls });
+    return yield* body({ service, calls, providerSessions });
   }).pipe(Effect.provide(layerAll));
 };
 
@@ -444,6 +453,40 @@ it.effect(
         );
       }
     }),
+);
+
+// regression: #42868 Sign in must reopen a session that was released while idle
+it.effect("reopens a released session for the agent's sign-in, but not after T3's own", () =>
+  Effect.gen(function* () {
+    yield* withHarness(
+      { enabled: false, sessionReleased: true },
+      ({ service, calls, providerSessions }) =>
+        Effect.gen(function* () {
+          const started = yield* service.start(input);
+          assert.strictEqual(started.authorizationUrl, "https://agent.example/authorize");
+          yield* service.complete({ ...input, callbackUrl });
+          assert.deepStrictEqual(calls.native, ["start", "complete"]);
+
+          // A replacement session would not hold the sign-in the released one started.
+          yield* service.start(input);
+          yield* providerSessions.close(providerSessionId);
+          const error = yield* Effect.flip(service.complete({ ...input, callbackUrl }));
+          assert.strictEqual(error.detail, "Start the sign-in to logs again.");
+          assert.isFalse(yield* providerSessions.isLive(providerSessionId));
+        }),
+    );
+    // T3's own sign-in is done either way; the next message connects the server.
+    for (const ended of [{ sessionReleased: true }, { processEnded: true }]) {
+      yield* withHarness({ enabled: true, routed: true, ...ended }, ({ service, calls }) =>
+        Effect.gen(function* () {
+          yield* service.start(input);
+          yield* service.complete({ ...input, callbackUrl });
+          assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
+          assert.deepStrictEqual(calls.reconnected, []);
+        }),
+      );
+    }
+  }),
 );
 
 it.effect("finishes a sign-in only with the owner that started it", () =>
@@ -511,6 +554,22 @@ it.effect("checks the server against current settings, and spares a session alre
       }),
     );
   }),
+);
+
+it.effect("keeps the session while the agent's sign-in to another server is pending", () =>
+  withHarness({ enabled: true, unrouted: true, sessionReleased: true }, ({ service, calls }) =>
+    Effect.gen(function* () {
+      const agentOnly = { ...input, server: McpServerName.make("agent-only") };
+      yield* service.start(agentOnly);
+      yield* service.start(input);
+      yield* service.complete({ ...input, callbackUrl });
+      assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
+      assert.strictEqual(calls.released(), 0);
+
+      yield* service.complete({ ...agentOnly, callbackUrl });
+      assert.deepStrictEqual(calls.native, ["start", "complete"]);
+    }),
+  ),
 );
 
 it.effect("keeps a provider session another thread still works on", () =>

@@ -2545,6 +2545,42 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("routes a sign-in reported before the first turn to the saved provider thread", () =>
+    Effect.gen(function* () {
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "mcp-startup-saved-thread",
+      });
+      const saved = {
+        ...thread.currentProviderThread(),
+        id: ProviderThreadId.make("provider-thread:saved-before-codex-opened"),
+        nativeThreadRef: null,
+      };
+      const opened = yield* harness.session.ensureThread({
+        threadId: thread.threadId,
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        existingProviderThread: saved,
+        forceNewNativeThread: true,
+      });
+      yield* controller.emitNotification("mcpServer/startupStatus/updated", {
+        threadId: opened.nativeThreadRef!.nativeId!,
+        name: "login_mcp",
+        status: "failed",
+        error: "The login_mcp MCP server is not logged in. Run `codex mcp login login_mcp`.",
+        failureReason: null,
+      });
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const failures = yield* sessions.startupFailureChanges.pipe(
+        Stream.filter((current) => current.length === 1),
+        Stream.runHead,
+      );
+      assert.deepEqual(Option.getOrThrow(failures)[0]?.signIn, {
+        threadId: thread.threadId,
+        providerThreadId: saved.id,
+      });
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("stops asking for commands the user allowed for the session", () =>
     Effect.gen(function* () {
       const decisions: Array<[string, unknown]> = [];

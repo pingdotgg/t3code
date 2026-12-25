@@ -404,6 +404,7 @@ const layerMcpSignInProvided = McpSignIn.layer.pipe(
       McpSignInNotices.layer.pipe(Layer.provide(Layer.merge(layerEventSink, IdAllocator.layer))),
     ),
   ),
+  Layer.provide(layerRuntimePolicyProvided),
 );
 
 /**

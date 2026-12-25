@@ -2066,6 +2066,121 @@ it.effect.each([
     }),
 );
 
+// regression: #42868 an idle release must not end the process holding a started MCP sign-in
+it.effect("ProviderSessionManagerV2 keeps a session loaded while an MCP sign-in can finish", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const backgroundWork = yield* Ref.make(true);
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-mcp-sign-in-hold");
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      const runtime = yield* manager.open({
+        threadId,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = makeProviderThread({ idAllocator, threadId, providerSessionId, now });
+
+      // Background work has kept the session loaded for almost as long as it may.
+      yield* TestClock.adjust("350 seconds");
+      // Starting takes longer than the idle timeout.
+      const starting = yield* runtime
+        .mcpSignIn!.start({ providerThread, server: "linear" })
+        .pipe(Effect.forkScoped);
+      yield* TestClock.adjust("10 seconds");
+      yield* Fiber.join(starting);
+      yield* Ref.set(backgroundWork, false);
+      yield* TestClock.adjust("2 minutes");
+      const second = yield* runtime
+        .mcpSignIn!.start({ providerThread, server: "notion" })
+        .pipe(Effect.forkScoped);
+      yield* TestClock.adjust("10 seconds");
+      yield* Fiber.join(second);
+
+      // Finishing a sign-in leaves the time of a newer one to the same server, and of the other's.
+      const complete = (server: string) =>
+        runtime
+          .mcpSignIn!.complete({
+            providerThread,
+            server,
+            callbackUrl: "http://localhost:1/callback?code=c",
+          })
+          .pipe(Effect.forkScoped);
+      const older = yield* complete("linear");
+      yield* TestClock.adjust("5 seconds");
+      const newer = yield* runtime
+        .mcpSignIn!.start({ providerThread, server: "linear" })
+        .pipe(Effect.forkScoped);
+      yield* TestClock.adjust("10 seconds");
+      yield* Fiber.join(newer);
+      yield* TestClock.adjust("5 seconds");
+      yield* Fiber.join(older);
+      const other = yield* complete("notion");
+      yield* TestClock.adjust("20 seconds");
+      yield* Fiber.join(other);
+      yield* TestClock.adjust("4 minutes");
+      assert.isTrue(yield* manager.isLive(providerSessionId));
+      const last = yield* complete("linear");
+      yield* TestClock.adjust("20 seconds");
+      yield* Fiber.join(last);
+
+      // Finishing the earlier sign-in to a server leaves the time of one still starting.
+      const slow = yield* runtime
+        .mcpSignIn!.start({ providerThread, server: "slow" })
+        .pipe(Effect.forkScoped);
+      yield* TestClock.adjust("5 seconds");
+      const earlier = yield* complete("slow");
+      yield* TestClock.adjust("20 seconds");
+      yield* Fiber.join(earlier);
+      yield* TestClock.adjust("5 seconds");
+      assert.isTrue(yield* manager.isLive(providerSessionId));
+      yield* TestClock.adjust("10 seconds");
+      yield* Fiber.join(slow);
+      const finished = yield* complete("slow");
+      yield* TestClock.adjust("20 seconds");
+      yield* Fiber.join(finished);
+      yield* TestClock.adjust("2 seconds");
+      assert.isFalse(yield* manager.isLive(providerSessionId));
+
+      // Nothing would close an agent process started on the released session.
+      const stopped = yield* Effect.flip(
+        runtime.mcpSignIn!.start({ providerThread, server: "linear" }),
+      );
+      assert.strictEqual(stopped._tag, "ProviderAdapterSessionStoppedError");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerTest({
+          state,
+          idleTimeoutMs: 1_000,
+          maxIdlePinMs: 6 * 60_000,
+          hasPendingBackgroundWork: Ref.get(backgroundWork),
+          runtime: {
+            mcpSignIn: {
+              start: ({ server }) =>
+                Effect.sleep(server === "slow" ? "40 seconds" : "10 seconds").pipe(
+                  Effect.as({ authorizationUrl: "https://mcp.example/authorize" }),
+                ),
+              complete: () => Effect.sleep("20 seconds"),
+            },
+          },
+        }),
+      ),
+    );
+  }),
+);
+
 it.effect.each(["completed", "stalled"] as const)(
   "ProviderSessionManagerV2 defers idle release for a background compaction up to the pin limit (%s)",
   (outcome) =>
