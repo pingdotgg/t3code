@@ -250,9 +250,7 @@ export default function FileBrowserPanel({
         return;
       }
       const relativePath = item.path.replace(/\/$/, "");
-      const mention = serializeComposerFileLink(
-        hostFolder ? hostEntryPath(relativePath) : relativePath,
-      );
+      const mention = serializeComposerFileLink(panelPath(relativePath));
       const pointer = contextMenuPointerRef.current;
       const pointerIsFresh = pointer !== null && performance.now() - pointer.at < 1000;
       const anchorRect = context.anchorElement.getBoundingClientRect();
@@ -356,9 +354,7 @@ export default function FileBrowserPanel({
 
   const loadingDirectoriesRef = useRef(loadingDirectories);
   const revalidateDirectory = useStableCallback(revalidate);
-  const dragMention = createFileTreeDragMentionController(
-    hostFolder ? { mentionPath: hostEntryPath } : {},
-  );
+  const dragMention = createFileTreeDragMentionController({ mentionPath: panelPath });
   const { model } = useFileTree({
     composition: {
       contextMenu: {

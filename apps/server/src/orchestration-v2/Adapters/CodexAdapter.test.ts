@@ -2049,6 +2049,15 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("asks Codex to refresh MCP tools when a server says its list changed", () =>
+    Effect.gen(function* () {
+      const { controller } = yield* openCodexHarness({ scenario: "mcp-tool-list-changed" });
+      const startParams = controller.requests().find((request) => request.method === "thread/start")
+        ?.params as { readonly config?: Record<string, unknown> };
+      assert.equal(startParams?.config?.["features.mcp_tool_list_changed"], true);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("waits for native start before interrupting an acknowledged queued turn", () =>
     Effect.gen(function* () {
       let interruptSent = false;
@@ -3384,6 +3393,8 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
           readonly config?: Record<string, unknown>;
         };
         assert.equal(olderStart.config?.["features.async_compaction"], true);
+        // Codex before 0.164.0 does not know this feature and can refuse the thread over it.
+        assert.notProperty(olderStart.config, "features.mcp_tool_list_changed");
 
         // A user's own compact limit can sit below 85%, where Codex would never start in the background.
         const limited = yield* openCodexHarness({

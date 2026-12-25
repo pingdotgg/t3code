@@ -67,6 +67,7 @@ const pressureCodes = new Set([
   "api_error_529",
   "overloaded",
   "rate_limit",
+  "provider.rate-limit",
 ]);
 
 type LimitSignal =

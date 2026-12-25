@@ -9,6 +9,7 @@ describe("classifyChangedFile", () => {
     ["MODULE.bazel.lock", "generated"],
     ["pixi.lock", "generated"],
     ["gen/user_pb.d.ts", "generated"],
+    ["lib/google/cloud/speech/v1/cloud_speech_pb.rb", "generated"],
     ["proto/user_pb2_grpc.pyi", "generated"],
     ["lib/models/user.freezed.dart", "generated"],
     ["Sources/Proto/user.pb.swift", "generated"],

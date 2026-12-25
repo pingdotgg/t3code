@@ -1,3 +1,4 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import { appThreadOpens } from "@t3tools/client-runtime/state/thread-search";
 import {
@@ -7,6 +8,7 @@ import {
   matchComposerThreadItems,
 } from "@t3tools/client-runtime/composerThreadItems";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
 import {
@@ -78,7 +80,6 @@ import { openModelPicker, useThreadPicks } from "../modelPicker/ModelPicker.tsx"
 import type { ModelOption } from "../modelPicker/modelOptions.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { pullRequestStatus, toneColor } from "../pull-requests/pullRequestPresentation.ts";
-import { MACHINE_SYMBOLS } from "../settings/EnvironmentRows.tsx";
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { randomUUID } from "../../platform/native.ts";
@@ -895,7 +896,7 @@ function MenuPopover(props: {
                 return {
                   id: `path:${entry.path}`,
                   type: "path",
-                  path: entry.path,
+                  path: projectPanelPath(entry.path),
                   kind: entry.kind,
                   label: parts[parts.length - 1] ?? entry.path,
                   description: parts.length > 1 ? parts.slice(0, -1).join("/") : "",

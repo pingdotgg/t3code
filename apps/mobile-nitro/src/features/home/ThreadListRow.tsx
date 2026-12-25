@@ -1,3 +1,4 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { issueChoiceLabels } from "@t3tools/client-runtime/issue-presentation";
@@ -418,16 +419,6 @@ function threadRowContextsEqual(left: ThreadRowContext, right: ThreadRowContext)
   );
 }
 
-export const ENVIRONMENT_MACHINE_SYMBOLS: Record<EnvironmentMachineKind, string> = {
-  server: "server.rack",
-  cloud: "cloud",
-  linux: "terminal",
-  desktop: "desktopcomputer",
-  laptop: "laptopcomputer",
-  "mac-mini": "macmini",
-  "mac-studio": "macstudio",
-};
-
 const TRIAGE_ACTION_IDS = new Set(["select", "settle", "snooze", "unsettle", "unsnooze"]);
 
 const defaultSnoozePresets: ReadonlyArray<SnoozePresetSetting> = [];
@@ -567,7 +558,7 @@ function preloadRowIcons(theme: Theme, tone: ThreadRowTone) {
       size: 12,
       color,
     })),
-    ...Object.values(ENVIRONMENT_MACHINE_SYMBOLS).map((name) => ({
+    ...Object.values(MACHINE_SYMBOLS).map((name) => ({
       name,
       size: 13,
       color: tone.tertiary,
@@ -1146,7 +1137,7 @@ function defaultThreadCard(
           <View layout={ENV_ROW_LAYOUT}>
             {context.machine === undefined ? null : (
               <Icon
-                name={ENVIRONMENT_MACHINE_SYMBOLS[context.machine]}
+                name={MACHINE_SYMBOLS[context.machine]}
                 size={13}
                 color={tone.tertiary}
                 opacity={fadeOpacity}

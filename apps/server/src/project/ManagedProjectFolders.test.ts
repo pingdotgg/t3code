@@ -415,6 +415,12 @@ it.effect("starts a named project as a committed repository, and suffixes a take
           "main",
         );
         assert.equal(yield* gitOutput(first.workspaceRoot, ["status", "--porcelain"]), "");
+
+        // The first project still owns its path after its folder is deleted from disk.
+        yield* fileSystem.remove(first.workspaceRoot, { recursive: true });
+        const third = yield* folders.createNamedProject({ name: "Pinball Stats" });
+        assert.equal(third.workspaceRoot, path.join(root, "pinball-stats-3"));
+        assert.isFalse(yield* fileSystem.exists(first.workspaceRoot));
       }),
     ),
   ),

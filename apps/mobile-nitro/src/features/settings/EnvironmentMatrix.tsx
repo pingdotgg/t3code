@@ -1,3 +1,4 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import {
   type MatrixEnvironment,
   matrixColumnLabels,
@@ -23,11 +24,12 @@ import { useTheme } from "../../ui/theme.ts";
 import { rem, useTextRoles } from "../../ui/typography.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { useScreenSize } from "../thread/embedWidth.ts";
-import { MACHINE_SYMBOLS } from "./EnvironmentRows.tsx";
 
 // The leading edge of ActionRow, which ends the list.
 const ROW_LEFT = 18;
 const GRID_RIGHT = 4;
+// The icon column every settings row has.
+const ICON_GAP = 14;
 
 export interface MatrixNote {
   readonly tone: "danger" | "warning" | "muted";
@@ -53,11 +55,14 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
   readonly environments: ReadonlyArray<MatrixEnvironment>;
   readonly renderIcon: (row: Row) => ReactNode;
   readonly note: (row: Row) => MatrixNote | null;
-  readonly onOpen: (row: Row) => void;
+  /** Absent for a list that only shows states. */
+  readonly onOpen?: (row: Row) => void;
   readonly title?: string;
   /** False for a list right under another one with the same columns. */
   readonly labelledColumns?: boolean;
   readonly footer?: string | undefined;
+  /** With one environment, draws its state as in a column instead of writing it out. */
+  readonly marks?: boolean;
   readonly children?: ReactNode;
 }) {
   const m = useMessages();
@@ -78,6 +83,7 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
         {...(props.footer ? { footer: props.footer } : {})}
       >
         {rows.map((row) => {
+          const onPress = props.onOpen && (() => props.onOpen?.(row));
           if (column !== null) {
             return (
               <GridRow
@@ -86,11 +92,13 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
                 environments={environments}
                 column={column}
                 leading={props.renderIcon(row)}
-                onPress={() => props.onOpen(row)}
+                onPress={onPress}
               />
             );
           }
-          const count = matrixCount(row, environments);
+          const only =
+            props.marks === true && environments.length === 1 ? environments[0] : undefined;
+          const count = only === undefined ? matrixCount(row, environments) : undefined;
           return (
             <MatrixListRow
               key={row.key}
@@ -99,8 +107,11 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
               note={props.note(row)}
               oneLine
               {...(count === undefined ? {} : { value: m(count) })}
-              chevron
-              onPress={() => props.onOpen(row)}
+              {...(only === undefined
+                ? {}
+                : { trailing: <StateMark state={matrixState(row, only)} /> })}
+              chevron={onPress !== undefined}
+              onPress={onPress}
             />
           );
         })}
@@ -160,7 +171,7 @@ function GridRow(props: {
   readonly environments: ReadonlyArray<MatrixEnvironment>;
   readonly column: number;
   readonly leading: ReactNode;
-  readonly onPress: () => void;
+  readonly onPress: (() => void) | undefined;
 }) {
   const theme = useTheme();
   const size = useTextRoles();
@@ -168,7 +179,8 @@ function GridRow(props: {
   const { name, detail } = row.grid ?? row;
   return (
     <Pressable
-      onPress={props.onPress}
+      disabled={props.onPress === undefined}
+      onPress={() => props.onPress?.()}
       layout={{
         flexDirection: "row",
         alignItems: "center",
@@ -180,7 +192,7 @@ function GridRow(props: {
       }}
     >
       {props.leading}
-      <View layout={{ flex: 1, paddingLeft: 8 }}>
+      <View layout={{ flex: 1, paddingLeft: props.leading == null ? 0 : ICON_GAP }}>
         <Text fontSize={size("body")} color={theme.foreground} numberOfLines={1}>
           {name}
         </Text>
@@ -269,8 +281,12 @@ export function MatrixListRow(props: {
   /** Cuts the title and the note off after one line, where the row's page has them in full. */
   readonly oneLine?: boolean;
   readonly value?: string;
+  readonly valueIcon?: ReactNode;
   /** Drawn as text. The whole row performs it, unless a menu takes the rest. */
   readonly action?: string;
+  readonly actionTone?: "danger";
+  /** Drawn last, such as a chevron that turns when the row opens. */
+  readonly trailing?: ReactNode;
   readonly leading?: ReactNode;
   readonly chevron?: boolean;
   readonly dimmed?: boolean;
@@ -292,7 +308,7 @@ export function MatrixListRow(props: {
   const layout = {
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
+    gap: ICON_GAP,
     minHeight: rem(3.5),
     paddingTop: split ? 6 : 12,
     paddingBottom: split ? 6 : 12,
@@ -302,7 +318,10 @@ export function MatrixListRow(props: {
   const style = { opacity: props.dimmed === true || disabled ? 0.45 : 1 };
   const actionText =
     action === undefined ? null : (
-      <Text fontSize={size("body")} color={theme.primaryText}>
+      <Text
+        fontSize={size("body")}
+        color={props.actionTone === "danger" ? theme.danger : theme.primaryText}
+      >
         {action}
       </Text>
     );
@@ -339,6 +358,7 @@ export function MatrixListRow(props: {
           </Text>
         )}
       </View>
+      {props.valueIcon}
       {props.value === undefined ? null : (
         <Text
           fontSize={size("footnote")}
@@ -383,6 +403,7 @@ export function MatrixListRow(props: {
           />
         </>
       )}
+      {props.trailing}
       {props.chevron === true ? (
         <Icon name="chevron.right" size={16} color={theme.chevron} />
       ) : null}

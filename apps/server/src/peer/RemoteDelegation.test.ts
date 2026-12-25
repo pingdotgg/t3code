@@ -1496,10 +1496,16 @@ it.effect.each([
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("a task naming another driver there never runs its model on the parent's instance", () =>
+it.effect("a task naming another driver there runs on it with the options saved there", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { thread, a } = yield* setupDelegation();
+      const { thread, a, b } = yield* setupDelegation();
+      const saved = {
+        instanceId: boxClaude.instanceId,
+        model: "claude-sonnet-4-6",
+        options: [{ id: "effort", value: "high" }],
+      };
+      yield* b.settings.updateSettings({ defaultModelSelection: saved });
 
       const result = yield* a.call("delegate_task", {
         task: "Run the suite on the box.",
@@ -1510,9 +1516,7 @@ it.effect("a task naming another driver there never runs its model on the parent
         },
       });
       expect(result.isError).toBe(false);
-      expect((yield* Ref.get(thread.launchedWith))?.modelSelection.instanceId).toBe(
-        boxClaude.instanceId,
-      );
+      expect((yield* Ref.get(thread.launchedWith))?.modelSelection).toEqual(saved);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
@@ -1654,7 +1658,8 @@ it.effect.each<{
       expect(result.isError, JSON.stringify(result.content)).toBe(false);
       expect((yield* Ref.get(thread.launchedWith))?.modelSelection).toEqual({
         ...modelSelection,
-        ...(options === undefined ? {} : { options }),
+        // Unset here stays unset there.
+        options: options ?? [],
       });
       expect(yield* Ref.get(thread.tags)).toEqual([]);
     }),

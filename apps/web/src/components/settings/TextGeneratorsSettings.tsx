@@ -1,3 +1,10 @@
+import {
+  nextTextGeneratorId,
+  TEXT_GENERATOR_PRESETS,
+  type TextGeneratorPreset,
+  textGeneratorBrand,
+  textGeneratorDisplayName,
+} from "@t3tools/client-runtime/text-generators";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { SecretReference } from "@t3tools/contracts/secretReference";
@@ -25,15 +32,10 @@ import { serverEnvironment } from "../../state/server";
 import {
   checkTextGeneratorConfig,
   rereadTextGeneratorModels,
-  nextTextGeneratorId,
   refreshTextGeneratorModels,
   testTextGeneratorModel,
   useTextGenerationTargets,
   useTextGeneratorModels,
-  TEXT_GENERATOR_PRESETS,
-  type TextGeneratorPreset,
-  textGeneratorBrand,
-  textGeneratorDisplayName,
 } from "../../textGenerators";
 import { getTextGenerationModelOptionsByInstance } from "../../modelSelection";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";

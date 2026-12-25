@@ -726,9 +726,9 @@ export const make = Effect.gen(function* () {
     const cwd = yield* withFileSystem(normalizeCwd(rawCwd));
     upstreamReads.delete(cwd);
     const local = yield* refreshLocalStatusCore(cwd);
-    const cached = yield* getCachedStatus(cwd);
+    let cached = yield* getCachedStatus(cwd);
     // Divergence is local Git data; a slow forge lookup must not delay turn-end updates.
-    if (cached?.remote?.value?.hasUpstream) {
+    for (let reads = 0; reads < 3 && cached?.remote?.value?.hasUpstream; reads += 1) {
       const divergence = yield* workflow.upstreamDivergence(cwd);
       const latest = yield* getCachedStatus(cwd);
       if (divergence && latest?.remote?.value && latest.remote.branch === divergence.refName) {
@@ -737,17 +737,20 @@ export const make = Effect.gen(function* () {
           aheadCount: divergence.aheadCount,
           behindCount: divergence.behindCount,
         };
+        const fingerprint = fingerprintStatusPart(value);
+        // No write lock here, so different counts that landed during the read can be newer.
+        if (latest.remote !== cached.remote && latest.remote.fingerprint !== fingerprint) {
+          cached = latest;
+          continue;
+        }
         yield* updateCachedRemoteStatus(
           cwd,
-          {
-            branch: divergence.refName,
-            value,
-            fingerprint: fingerprintStatusPart(value),
-          },
+          { branch: divergence.refName, value, fingerprint },
           { publish: true },
         );
         upstreamReads.set(cwd, divergence.details);
       }
+      break;
     }
     return local;
   });

@@ -492,7 +492,10 @@ const make = Effect.gen(function* () {
       const page: {
         readonly projects: ReadonlyArray<
           ThreadHandoffProjectChoice & {
-            readonly repositoryIdentity?: RepositoryIdentity | null | undefined;
+            readonly repositoryIdentity?:
+              | Pick<RepositoryIdentity, "canonicalKey" | "origin">
+              | null
+              | undefined;
           }
         >;
         readonly nextCursor: number | null;

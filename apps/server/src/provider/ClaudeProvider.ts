@@ -1012,7 +1012,10 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
 
   // A proxy's ANTHROPIC_AUTH_TOKEN reads as an API key; the endpoint is what the token is for.
   const authMetadata =
-    apiProviderAuthMetadata(capabilities.apiProvider) ??
+    // A gateway is the custom endpoint itself, unlike a cloud deployment.
+    (customApiEndpoint && capabilities.apiProvider === "gateway"
+      ? undefined
+      : apiProviderAuthMetadata(capabilities.apiProvider)) ??
     (customApiEndpoint
       ? { type: "customEndpoint", label: "Custom API endpoint", ...(endpoint ? { endpoint } : {}) }
       : undefined) ??
