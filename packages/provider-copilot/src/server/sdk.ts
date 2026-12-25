@@ -810,8 +810,11 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
     return { session, registerModel };
   };
   const deleteSession = async (session: SdkSession) => {
-    await session.disconnect();
-    await client.deleteSession(session.sessionId);
+    try {
+      await session.disconnect();
+    } finally {
+      await client.deleteSession(session.sessionId);
+    }
   };
   /** The user's own MCP servers start in every session that does not name them as disabled. */
   const createIsolatedSession = async (options: CopilotSessionOptions) => {
