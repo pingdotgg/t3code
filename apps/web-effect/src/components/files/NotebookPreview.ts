@@ -2,11 +2,8 @@ import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
 import { EXTENSION_TO_FILE_FORMAT } from "@pierre/diffs";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
-import {
-  notebookOutputGroups,
-  notebookPlainText,
-  notebookStreamText,
-} from "@t3tools/shared/notebookOutput";
+import { notebookOutputGroups } from "@t3tools/shared/notebookOutput";
+import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 import { tryParseXmlFast } from "@t3tools/client-runtime/xml-document";
 import { msg, part, plural } from "gt-i18n";
 import * as Schema from "effect/Schema";
@@ -107,18 +104,18 @@ function notebookOutputText(
   data: Readonly<Record<string, unknown>>,
 ) {
   // Jupyter writes an empty or control-only text/plain beside the Markdown it renders.
-  const plainIsBlank = !notebookPlainText(notebookText(data["text/plain"])).trim();
+  const plainIsBlank = !terminalOutputPlainText(notebookText(data["text/plain"])).trim();
   const raw = notebookText(
     output.text ??
       (plainIsBlank ? undefined : data["text/plain"]) ??
       data["text/markdown"] ??
       tracebackLines(output.traceback),
   );
-  const text = output.output_type === "stream" ? notebookStreamText(raw) : notebookPlainText(raw);
+  const text = terminalOutputPlainText(raw);
   if (text.trim() || output.output_type !== "error") return text;
   return [output.ename, output.evalue]
     .filter((value): value is string => typeof value === "string")
-    .map(notebookPlainText)
+    .map(terminalOutputPlainText)
     .filter((value) => value.trim().length > 0)
     .join(": ");
 }
@@ -165,7 +162,7 @@ export function readNotebook(text: string): Notebook | { readonly code: string }
       outputs: groups
         .map((group) =>
           group.kind === "stream"
-            ? { kind: "text" as const, text: notebookStreamText(group.text) }
+            ? { kind: "text" as const, text: terminalOutputPlainText(group.text) }
             : notebookOutput(group.output),
         )
         .filter((output) => output.text.trim().length > 0),
