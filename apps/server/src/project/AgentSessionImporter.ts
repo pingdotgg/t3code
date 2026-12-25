@@ -607,7 +607,7 @@ const make = Effect.gen(function* () {
           cwd: thread.worktreePath ?? input.workspaceRoot,
         },
         initialNativeThreadId: nativeThreadId,
-        requireExistingSession: true,
+        requireExistingSession: "always",
         ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
           ? {}
           : {

@@ -72,6 +72,7 @@ export type Step =
     }
   | { readonly _tag: "ResumeQueuedRuns" }
   | { readonly _tag: "Advance"; readonly by: Duration.Input }
+  | { readonly _tag: "HistoryImported"; readonly threadId: ThreadId; readonly text: string }
   | {
       readonly _tag: "Reconcile";
       readonly trigger: "startup" | "shutdown";
@@ -175,6 +176,13 @@ export const browserFocus = (threadId: ThreadId, expected: boolean): Step => ({
 export const resumeQueuedRuns = (): Step => ({ _tag: "ResumeQueuedRuns" });
 
 export const advance = (by: Duration.Input): Step => ({ _tag: "Advance", by });
+
+/** The history importer copied one user message of the native session into the thread. */
+export const historyImported = (threadId: ThreadId, text: string): Step => ({
+  _tag: "HistoryImported",
+  threadId,
+  text,
+});
 
 /** `abortInFlightCalls` models a process death: in-flight provider calls never return. */
 export const reconcile = (

@@ -298,7 +298,7 @@ export interface ProviderSessionManagerV2Shape {
     readonly initialTurnAllowsPromptSuggestions?: boolean;
     readonly resumeFromSession?: OrchestrationV2ProviderSession;
     readonly initialNativeThreadId?: string;
-    readonly requireExistingSession?: boolean;
+    readonly requireExistingSession?: ProviderAdapter.ProviderAdapterOpenSessionInput["requireExistingSession"];
     readonly initialProviderItemIdentityVersion?: 2;
   }) => Effect.Effect<
     ProviderAdapter.ProviderAdapterSessionRuntime,
@@ -4135,7 +4135,9 @@ export const layerWithOptions = (
                     ...(input.initialNativeThreadId === undefined
                       ? {}
                       : { initialNativeThreadId: input.initialNativeThreadId }),
-                    ...(input.requireExistingSession ? { requireExistingSession: true } : {}),
+                    ...(input.requireExistingSession === undefined
+                      ? {}
+                      : { requireExistingSession: input.requireExistingSession }),
                     ...(input.initialProviderItemIdentityVersion === undefined
                       ? {}
                       : {

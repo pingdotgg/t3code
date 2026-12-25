@@ -368,8 +368,12 @@ export class ProviderAdapterCloseSessionError extends Schema.TaggedError<Provide
   }
 }
 
-/** The agent did not load or resume the thread's native session, and received no prompt. */
-const NativeSessionLoadFailed = Schema.optional(Schema.Boolean);
+/**
+ * Why the thread's native session did not load; the agent received no prompt. "rejected": the agent
+ * answered the load with an error. "interrupted": the load timed out or the connection was lost, so
+ * the session may still exist.
+ */
+const NativeSessionLoadFailure = Schema.optional(Schema.Literals(["rejected", "interrupted"]));
 
 export class ProviderAdapterResumeThreadError extends Schema.TaggedError<ProviderAdapterResumeThreadError>()(
   "ProviderAdapterResumeThreadError",
@@ -377,7 +381,7 @@ export class ProviderAdapterResumeThreadError extends Schema.TaggedError<Provide
     driver: ProviderDriverKind,
     providerSessionId: ProviderSessionId,
     providerThreadId: ProviderThreadId,
-    nativeSessionLoadFailed: NativeSessionLoadFailed,
+    nativeSessionLoadFailure: NativeSessionLoadFailure,
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
@@ -488,7 +492,7 @@ export class ProviderAdapterTurnStartError extends Schema.TaggedError<ProviderAd
     threadId: ThreadId,
     providerThreadId: ProviderThreadId,
     runId: RunId,
-    nativeSessionLoadFailed: NativeSessionLoadFailed,
+    nativeSessionLoadFailure: NativeSessionLoadFailure,
     cause: Schema.optional(Schema.Defect()),
     /** The agent received no part of the turn, so context staged for it is still unsent. */
     refusedBeforePrompt: Schema.optional(Schema.Boolean),
@@ -661,8 +665,11 @@ export interface ProviderAdapterOpenSessionInput {
   readonly backgroundCompaction?: Effect.Effect<boolean>;
   readonly resumeFromSession?: OrchestrationV2ProviderSession;
   readonly initialNativeThreadId?: string;
-  /** Fail when `initialNativeThreadId` cannot be loaded instead of opening another session. */
-  readonly requireExistingSession?: boolean;
+  /**
+   * Fail when `initialNativeThreadId` cannot be loaded instead of opening another session.
+   * "until-rejected" still opens another one once the agent rejects the load.
+   */
+  readonly requireExistingSession?: "always" | "until-rejected";
   readonly initialProviderItemIdentityVersion?: 2;
 }
 

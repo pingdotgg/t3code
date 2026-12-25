@@ -270,6 +270,7 @@ const claudeUnrelated: ReadonlyArray<EmitItem> = [
 
 interface OpenRegistryHarnessOptions {
   readonly importedSessionId?: string;
+  readonly requireExistingSession?: "always" | "until-rejected";
   readonly settings?: string | Record<string, unknown>;
   readonly environment?: NodeJS.ProcessEnv;
   readonly runtime?:
@@ -378,7 +379,10 @@ const openRegistryHarness = Effect.fn("openRegistryHarness")(function* (
   const harness = yield* AdapterHarness.open(adapter, {
     ...(options.importedSessionId === undefined
       ? {}
-      : { initialNativeThreadId: options.importedSessionId, requireExistingSession: true }),
+      : {
+          initialNativeThreadId: options.importedSessionId,
+          requireExistingSession: options.requireExistingSession ?? "always",
+        }),
     threadId,
     providerSessionId: ProviderSessionId.make("session-acp-registry-test"),
     modelSelection,
@@ -418,24 +422,38 @@ const openRegistryHarness = Effect.fn("openRegistryHarness")(function* (
 });
 
 describe("AcpRegistryAdapter", () => {
-  it.effect("fails an unavailable import without starting a replacement session", () =>
-    Effect.gen(function* () {
-      const starts: Array<string | undefined> = [];
-      const failure = yield* openRegistryHarness({
-        importedSessionId: "missing",
-        runtime: (_, input) => {
-          starts.push(input.resumeSessionId);
-          return {
-            onStart: () =>
-              Effect.fail(
-                acpRequestError({ method: "session/load", code: -32602, message: "missing" }),
-              ),
-          };
-        },
-      }).pipe(Effect.flip);
-      assert.equal(failure._tag, "ProviderAdapterOpenSessionError");
-      assert.deepEqual(starts, ["missing"]);
-    }).pipe(Effect.provide(layerTest)),
+  const loadRejected = acpRequestError({
+    method: "session/load",
+    code: -32602,
+    message: "missing",
+  });
+  const loadTimedOut = new AcpTransportError({
+    operation: "call-rpc",
+    method: "session/load",
+    detail: "timeout",
+    cause: undefined,
+  });
+
+  it.effect.each([
+    { require: "always", outcome: "rejects", error: loadRejected, replaced: false },
+    { require: "until-rejected", outcome: "times out", error: loadTimedOut, replaced: false },
+    { require: "until-rejected", outcome: "rejects", error: loadRejected, replaced: true },
+  ] as const)(
+    "opening an import ($require) whose load $outcome replaces the session: $replaced",
+    ({ require, error, replaced }) =>
+      Effect.gen(function* () {
+        const starts: Array<string | undefined> = [];
+        const opened = yield* openRegistryHarness({
+          importedSessionId: "missing",
+          requireExistingSession: require,
+          runtime: (_, input) => {
+            starts.push(input.resumeSessionId);
+            return input.resumeSessionId === undefined ? {} : { onStart: () => Effect.fail(error) };
+          },
+        }).pipe(Effect.result);
+        assert.equal(opened._tag, replaced ? "Success" : "Failure");
+        assert.deepEqual(starts, replaced ? ["missing", undefined] : ["missing"]);
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect.each([
@@ -2369,12 +2387,7 @@ describe("AcpRegistryAdapter", () => {
             onStart: () =>
               Effect.gen(function* () {
                 if (index === 1) {
-                  return yield* new AcpTransportError({
-                    operation: "call-rpc",
-                    method: "session/load",
-                    detail: "timeout",
-                    cause: undefined,
-                  });
+                  return yield* loadTimedOut;
                 }
                 if (index === 2) {
                   yield* Deferred.succeed(retryStarted, undefined);
@@ -2392,7 +2405,7 @@ describe("AcpRegistryAdapter", () => {
       const error = yield* reg.thread.startTurn("second").pipe(Effect.flip);
       assert.include(error, {
         _tag: "ProviderAdapterTurnStartError",
-        nativeSessionLoadFailed: true,
+        nativeSessionLoadFailure: "interrupted",
       });
       const retry = yield* reg.thread.turn("retry").pipe(Effect.forkScoped);
       yield* Deferred.await(retryStarted);
@@ -2401,6 +2414,41 @@ describe("AcpRegistryAdapter", () => {
       assert.equal((yield* Fiber.join(retry)).terminal.status, "completed");
       assert.isUndefined(reg.harness.session.providerSession.startupPhase);
       assert.deepEqual(starts, ["copilot-session", "copilot-session", "copilot-session"]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("replaces an import on request after a restarted agent rejects loading it", () =>
+    Effect.gen(function* () {
+      const starts: Array<string | undefined> = [];
+      const reg = yield* openRegistryHarness({
+        importedSessionId: "copilot-session",
+        requireExistingSession: "until-rejected",
+        settings: "github-copilot-cli",
+        continuationEnabled: false,
+        runtime: (index, input) => {
+          starts.push(input.resumeSessionId);
+          const sessionId = index < 2 ? "copilot-session" : "replacement";
+          return {
+            sessionId,
+            initializeResult: COPILOT_INIT,
+            onStart: () =>
+              index === 1
+                ? Effect.fail(loadRejected)
+                : Effect.succeed(startResult(sessionId, COPILOT_INIT)),
+            onPrompt: () =>
+              index === 0 ? Effect.fail(acpRequestError(lostSession)) : Effect.succeed(END_TURN),
+          };
+        },
+      });
+      assert.equal((yield* reg.thread.turn("first")).terminal.status, "failed");
+      const error = yield* reg.thread.startTurn("second").pipe(Effect.flip);
+      assert.include(error, {
+        _tag: "ProviderAdapterTurnStartError",
+        nativeSessionLoadFailure: "rejected",
+      });
+      const replacement = yield* reg.harness.ensureThread({ forceNewNativeThread: true });
+      assert.equal((yield* replacement.turn("second")).terminal.status, "completed");
+      assert.deepEqual(starts, ["copilot-session", "copilot-session", undefined]);
     }).pipe(Effect.provide(layerTest)),
   );
 

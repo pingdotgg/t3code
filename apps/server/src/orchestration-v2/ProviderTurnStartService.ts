@@ -1648,12 +1648,22 @@ export const layer: Layer.Layer<
               nativeThreadId: initialNativeThreadId,
             });
       // A subagent's provider thread derives the same id but records what it was forked from.
-      const requireExistingSession =
+      const boundToImport =
         importedId !== undefined &&
         providerThread.forkedFrom === null &&
         (providerThread.id === importedId ||
           providerThread.id ===
             IdAllocator.deriveReimportedProviderThread(importedId, projection.thread.id));
+      // A fresh session can only take over an import whose history was copied into this thread.
+      const requireExistingSession = !boundToImport
+        ? undefined
+        : projection.thread.historyOrigin === "v1_import"
+          ? ("until-rejected" as const)
+          : ("always" as const);
+      const keepsNativeSession = (failure: "rejected" | "interrupted" | undefined) =>
+        requireExistingSession === "always"
+          ? failure !== undefined
+          : requireExistingSession === "until-rejected" && failure === "interrupted";
       // Opened without the broken native id, a session that was not live starts fresh.
       const opensFreshSession =
         brokenNativeThread &&
@@ -1677,7 +1687,10 @@ export const layer: Layer.Layer<
             : { resumeFromSession: existingSessionProjection }),
           ...(initialNativeThreadId == null
             ? {}
-            : { initialNativeThreadId, requireExistingSession }),
+            : {
+                initialNativeThreadId,
+                ...(requireExistingSession === undefined ? {} : { requireExistingSession }),
+              }),
           ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
             ? {}
             : {
@@ -2916,14 +2929,13 @@ export const layer: Layer.Layer<
         resumedRetryHandoff = undefined;
         if (!(yield* isCurrentAttemptInStatus("starting"))) return undefined;
         // Another client is still writing to the native thread, the provider may have resumed it
-        // without answering, or the user picked this session to import. A fresh session would split
-        // the conversation.
+        // without answering, or it is an import that may still load. A fresh session would split the
+        // conversation.
         if (
           resumed._tag === "Failure" &&
           (resumed.failure._tag === "ProviderAdapterThreadInUseError" ||
-            (requireExistingSession &&
-              resumed.failure._tag === "ProviderAdapterResumeThreadError" &&
-              resumed.failure.nativeSessionLoadFailed === true) ||
+            (resumed.failure._tag === "ProviderAdapterResumeThreadError" &&
+              keepsNativeSession(resumed.failure.nativeSessionLoadFailure)) ||
             outcomeUnknown(resumed.failure))
         ) {
           return yield* loadFromProvider(Effect.fail(resumed.failure));
@@ -3509,7 +3521,7 @@ export const layer: Layer.Layer<
             Effect.tapError((error) =>
               refusedBeforePrompt(error) ||
               (error._tag === "ProviderAdapterTurnStartError" &&
-                error.nativeSessionLoadFailed === true)
+                error.nativeSessionLoadFailure !== undefined)
                 ? Effect.all(
                     [
                       delivery.unsent,
@@ -3593,9 +3605,9 @@ export const layer: Layer.Layer<
         ) {
           if (
             resumeFellBack ||
-            requireExistingSession ||
             error._tag !== "ProviderAdapterTurnStartError" ||
-            error.nativeSessionLoadFailed !== true ||
+            error.nativeSessionLoadFailure === undefined ||
+            keepsNativeSession(error.nativeSessionLoadFailure) ||
             outcomeUnknown(error) ||
             !(yield* isCurrentAttemptInStatus("running")) ||
             (yield* hasPendingWork(runningProviderThread))

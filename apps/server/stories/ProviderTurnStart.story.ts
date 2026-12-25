@@ -296,40 +296,52 @@ const assertStartupFailure = (thread: ThreadId, title: string) =>
   });
 
 describe("Regressions: Provider turn startup", () => {
-  it.effect("retries the imported ACP session when the agent cannot resume it", () => {
-    const thread = Thread.ref("imported-session");
-    const driver = ProviderDriverKind.make("acpRegistry");
-    const ref = { driver, nativeId: "original", strength: "strong" } as const;
-    const resume = [
-      Story.call(Provider.resumeThread, { threadId: thread, nativeThreadId: ref.nativeId }),
-      Story.fail(
-        Provider.resumeThread,
-        ({ providerThreadId }) =>
-          new ProviderAdapter.ProviderAdapterResumeThreadError({
-            driver,
-            providerThreadId,
-            providerSessionId: ProviderSessionId.make("import"),
-            nativeSessionLoadFailed: true,
-          }),
-      ),
-    ];
-    return Story.make({
-      name: "imported-session",
-      providers: { codex: { driver, scriptResumeThread: true } },
-    })(
-      Story.when(Thread.create(thread, { importedNativeThread: { ref } })),
-      Story.when(Thread.send(thread, "Continue here")),
-      resume,
-      ...retryDelays.map((delay) => [Story.advance(delay), ...resume]),
-      Story.runs(thread, ["failed"]),
-      Story.projection(thread, ({ providerThreads }) => {
-        assert.deepEqual(
-          providerThreads.map((item) => item.nativeThreadRef),
-          [ref],
-        );
-      }),
-    );
-  });
+  it.effect.each([
+    { history: "missing", failure: "rejected", recovers: false },
+    { history: "copied", failure: "interrupted", recovers: false },
+    { history: "copied", failure: "rejected", recovers: true },
+  ] as const)(
+    "an import with its history $history whose load is $failure moves to a fresh session: $recovers",
+    ({ history, failure, recovers }) => {
+      const thread = Thread.ref("imported-session");
+      const driver = ProviderDriverKind.make("acpRegistry");
+      const ref = { driver, nativeId: "original", strength: "strong" } as const;
+      const resume = [
+        Story.call(Provider.resumeThread, { threadId: thread, nativeThreadId: ref.nativeId }),
+        Story.fail(
+          Provider.resumeThread,
+          ({ providerThreadId }) =>
+            new ProviderAdapter.ProviderAdapterResumeThreadError({
+              driver,
+              providerThreadId,
+              providerSessionId: ProviderSessionId.make("import"),
+              nativeSessionLoadFailure: failure,
+            }),
+        ),
+      ];
+      return Story.make({
+        name: "imported-session",
+        providers: { codex: { driver, scriptResumeThread: true } },
+      })(
+        Story.when(Thread.create(thread, { importedNativeThread: { ref } })),
+        history === "copied" ? Story.historyImported(thread, "Imported constraints") : [],
+        Story.when(Thread.send(thread, "Continue here")),
+        resume,
+        recovers
+          ? Story.turnStarts(thread, /Imported constraints[\s\S]*Continue here/)
+          : [
+              ...retryDelays.flatMap((delay) => [Story.advance(delay), ...resume]),
+              Story.runs(thread, ["failed"]),
+              Story.projection(thread, ({ providerThreads }) => {
+                assert.deepEqual(
+                  providerThreads.map((item) => item.nativeThreadRef),
+                  [ref],
+                );
+              }),
+            ],
+      );
+    },
+  );
 
   it.effect(
     "[#59997] a failed native resume restores prompts before the latest completed run",

@@ -1,4 +1,10 @@
-import { CommandId, MessageId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  EventId,
+  MessageId,
+  ProjectId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2DomainEvent,
@@ -20,6 +26,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as ImportedHistory from "../../src/orchestration-v2/importedHistory.ts";
 import * as SqlitePersistence from "../../src/persistence/Sqlite.ts";
 import * as PreviewAgentActivity from "../../src/preview/PreviewAgentActivity.ts";
 import * as EffectWorker from "../../src/orchestration-v2/EffectWorker.ts";
@@ -431,6 +438,34 @@ const run = Effect.fn("Story.run")(function* (
       }
       case "Advance": {
         yield* TestClock.adjust(step.by);
+        return yield* settle;
+      }
+      case "HistoryImported": {
+        const { threadId, text } = step;
+        const { thread } = yield* orchestrator
+          .getThreadRecords(threadId, [])
+          .pipe(Effect.mapError((cause) => new StepFailed({ message: cause.message })));
+        const now = yield* DateTime.now;
+        yield* eventSink
+          .write({
+            events: [
+              ...ImportedHistory.importedMessageEvents({
+                prefix: "story-import",
+                threadId,
+                index: 0,
+                message: { role: "user", text, createdAt: DateTime.formatIso(now) },
+              }),
+              {
+                id: EventId.make(`story-import:${threadId}`),
+                type: "thread.metadata-updated",
+                threadId,
+                providerInstanceId: thread.providerInstanceId,
+                occurredAt: now,
+                payload: { ...thread, historyOrigin: "v1_import" },
+              },
+            ],
+          })
+          .pipe(Effect.mapError((cause) => new StepFailed({ message: cause.message })));
         return yield* settle;
       }
       case "Reconcile": {
