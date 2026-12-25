@@ -1,5 +1,9 @@
 import type { AnyRouter } from "@tanstack/react-router";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  DesktopThreadNotification,
+  DesktopThreadNotificationTarget,
+} from "@t3tools/contracts/ipc";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
@@ -332,6 +336,100 @@ it.each(["hasPendingApprovals"] as const)(
     expect(TestNotification.sent.map(({ title }) => title)).toEqual([title, title]);
   },
 );
+
+it("uses native Windows completion notifications without a persistent browser banner", async () => {
+  await using app = setup();
+  const show = vi.fn<(notification: DesktopThreadNotification) => Promise<boolean>>(
+    async () => true,
+  );
+  const revealWindow = vi.fn(async () => undefined);
+  let activate: ((target: DesktopThreadNotificationTarget) => void) | undefined;
+  using _bridge = stubGlobal("desktopBridge", {
+    getClientPlatform: () => "win32",
+    threadNotifications: {
+      show,
+      close: async () => undefined,
+      setReady: async () => undefined,
+      onActivated: (listener: (target: DesktopThreadNotificationTarget) => void) => {
+        activate = listener;
+        return () => undefined;
+      },
+    },
+    revealWindow,
+    onNotificationBadgeClear: () => () => undefined,
+  });
+  app.start();
+  using _timers = fakeTimers();
+  state.shells.set(
+    "one",
+    shell({
+      latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:00:01.000Z" },
+    }),
+  );
+  await vi.runOnlyPendingTimersAsync();
+  expect(show).toHaveBeenCalledWith(
+    expect.objectContaining({
+      environmentId: "one",
+      threadId: "thread",
+      title: "Thread completed",
+      body: "Test thread",
+    }),
+  );
+  expect(TestNotification.sent).toEqual([]);
+  const shown = show.mock.calls[0]![0];
+  activate!({ id: shown.id, environmentId: shown.environmentId, threadId: shown.threadId });
+  expect(revealWindow).toHaveBeenCalledTimes(1);
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: "one", threadId: "thread" },
+  });
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+});
+
+it("falls back to a tracked browser notification when native delivery fails", async () => {
+  await using app = setup();
+  state.mode = "notifications-and-sound";
+  const show = vi.fn<(notification: DesktopThreadNotification) => Promise<boolean>>(
+    async () => false,
+  );
+  const close = vi.fn(async () => undefined);
+  using _bridge = stubGlobal("desktopBridge", {
+    getClientPlatform: () => "win32",
+    threadNotifications: {
+      show,
+      close,
+      setReady: async () => undefined,
+      onActivated: () => () => undefined,
+    },
+    onNotificationBadgeClear: () => () => undefined,
+    revealWindow: async () => undefined,
+  });
+  app.start();
+  state.badge.mockClear();
+  state.shells.set("one", shell({ hasPendingApprovals: true }));
+  await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(1));
+  const shown = show.mock.calls[0]![0];
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  const notification = TestNotification.sent[0]!;
+  expect(notification.title).toBe("Approval needed");
+  expect(notification.options).toMatchObject({
+    body: "Test thread",
+    tag: expect.stringContaining(shown.tag),
+  });
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+  expect(state.badge.mock.calls).not.toContainEqual([0]);
+  expect(state.sound).toHaveBeenCalledTimes(1);
+  expect(close).toHaveBeenCalledWith(shown.id);
+  notification.dispatchEvent(new Event("click"));
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: "one", threadId: "thread" },
+  });
+  state.mode = "off";
+  app.changeSettings();
+  expect(notification.close).toHaveBeenCalled();
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+});
 
 it.each([false])(
   "presents one completion when a monitor ends with a final wake (disconnected: %s)",
