@@ -785,7 +785,11 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           };
           const caller = {
             ...makeProject(),
-            trackedFolders: [{ name: "docs", path: "/caller/docs" }],
+            // Two checkouts of acme/web, which is also another project's root.
+            trackedFolders: ["docs", "web", "web-2"].map((name) => ({
+              name,
+              path: `/caller/${name}`,
+            })),
           };
           const tools = {
             ...makeProject(null),
@@ -795,6 +799,8 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           };
           const identities = new Map([
             ["/caller/docs", docs.repositoryIdentity],
+            ["/caller/web", other.repositoryIdentity],
+            ["/caller/web-2", other.repositoryIdentity],
             ["/tools/web", fork.repositoryIdentity],
           ]);
           const harness = yield* makeHarness({

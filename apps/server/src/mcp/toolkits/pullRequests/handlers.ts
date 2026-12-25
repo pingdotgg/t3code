@@ -642,32 +642,27 @@ const make = Effect.gen(function* () {
     ) {
       const checkout = (project: OrchestrationProjectShell) =>
         PullRequestReviewGuideService.checkoutFor(project, target);
-      if (callerProject && checkout(callerProject)) return callerProject;
-      const local = (yield* callerCheckouts).map(checkout).filter((match) => match !== undefined);
-      if (local.length === 0) {
-        const root = known.find(checkout);
-        if (root) return root;
-      }
-      const matches =
-        local.length > 0
-          ? local
-          : (yield* allCheckouts).map(checkout).filter((match) => match !== undefined);
-      const [first] = matches;
-      if (!first) return undefined;
       // A bare Azure name can match distinct repositories. Reading a stored guide needs only one
       // repository; writing one also needs one checkout.
-      if (
-        matches.some(
-          ({ key }) => key.host !== first.key.host || key.repository !== first.key.repository,
-        ) ||
-        (operation === "write" &&
-          PullRequestReviewGuideService.hasMultipleCheckouts(matches.map(({ project }) => project)))
-      ) {
-        return yield* new PullRequestGuideFailedError({
-          detail: PullRequestReviewGuideService.AMBIGUOUS_CHECKOUT,
-        });
-      }
-      return first.project;
+      const settled = (matches: ReadonlyArray<NonNullable<ReturnType<typeof checkout>>>) =>
+        matches.every(
+          ({ key }) =>
+            key.host === matches[0]?.key.host && key.repository === matches[0].key.repository,
+        ) &&
+        (operation === "read" ||
+          !PullRequestReviewGuideService.hasMultipleCheckouts(
+            matches.map(({ project }) => project),
+          ));
+      if (callerProject && checkout(callerProject)) return callerProject;
+      const local = (yield* callerCheckouts).map(checkout).filter((match) => match !== undefined);
+      if (local[0] && settled(local)) return local[0].project;
+      const root = known.find(checkout);
+      if (root) return root;
+      const matches = (yield* allCheckouts).map(checkout).filter((match) => match !== undefined);
+      if (settled(matches)) return matches[0]?.project;
+      return yield* new PullRequestGuideFailedError({
+        detail: PullRequestReviewGuideService.AMBIGUOUS_CHECKOUT,
+      });
     });
     return yield* Effect.forEach(targets, (input) =>
       Effect.gen(function* () {
@@ -677,13 +672,12 @@ const make = Effect.gen(function* () {
             ? yield* guideProject({ host: input.host, repository: input.repository })
             : undefined;
         const target = yield* resolveTarget(input, urlProject ?? callerProject);
-        return {
-          input,
-          target,
-          project: yield* guideProject(target),
-          callerProject,
-          failure: null,
-        };
+        return yield* guideProject(target).pipe(
+          Effect.map((project) => ({ input, target, project, callerProject, failure: null })),
+          Effect.catch(({ message }) =>
+            Effect.succeed({ input, target, project: undefined, callerProject, failure: message }),
+          ),
+        );
       }).pipe(
         Effect.catch((error) =>
           Effect.succeed({
@@ -1336,9 +1330,10 @@ const make = Effect.gen(function* () {
                 return {
                   ...identity,
                   outcome: "failed" as const,
-                  detail: new PullRequestProjectNotFoundError({
-                    repository: entry.target.repository,
-                  }).message,
+                  detail:
+                    entry.failure ??
+                    new PullRequestProjectNotFoundError({ repository: entry.target.repository })
+                      .message,
                 };
               }
               return yield* reviewGuides.generate(guideReference(entry.project, entry.target)).pipe(
@@ -1370,8 +1365,8 @@ const make = Effect.gen(function* () {
           named = yield* branchTarget(thread, yield* projectOf(thread, PullRequestForgeError));
         }
         const [entry] = yield* locateAll([named], "read");
-        if (entry !== undefined && entry.target === null) {
-          return yield* new PullRequestGuideFailedError({ detail: entry.failure ?? "" });
+        if (entry !== undefined && entry.failure !== null) {
+          return yield* new PullRequestGuideFailedError({ detail: entry.failure });
         }
         // Hosts readable without a checkout (GitHub, Bitbucket, Forgejo) are read through the
         // caller's project; PullRequestService decides whether the host allows that.
