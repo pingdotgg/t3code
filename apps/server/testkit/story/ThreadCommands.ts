@@ -515,6 +515,10 @@ export const Thread = {
       readonly as?: ThreadId;
       readonly remoteChild?: OrchestrationV2RemoteTaskChild;
       readonly completionWake?: "always" | "settled_only";
+      readonly workspaceStrategy?: Extract<
+        OrchestrationV2Command,
+        { readonly type: "delegated_task.request" }
+      >["workspaceStrategy"];
     } = {},
   ): CommandBuilder => {
     const alias = options.as;
@@ -553,6 +557,9 @@ export const Thread = {
           interactionMode: "default" as const,
           createdBy: "agent" as const,
           creationSource: "mcp" as const,
+          ...(options.workspaceStrategy === undefined
+            ? {}
+            : { workspaceStrategy: options.workspaceStrategy }),
         };
       }),
       ...(alias === undefined
@@ -569,6 +576,36 @@ export const Thread = {
           }),
     };
   },
+
+  /** The workspace setup commands that ThreadLaunchService sends for the thread's latest run. */
+  preparedRun: (threadId: ThreadId, action: "fail" | "retry" | "release"): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `prepared-run.${action}`,
+    threadId,
+    build: Effect.fn("Story.Thread.preparedRun")(function* (ctx, tid) {
+      const run = yield* orFail(
+        (yield* projectionOf(ctx.orchestrator, tid)).runs.at(-1),
+        `Thread.preparedRun: ${tid} has no run`,
+      );
+      const command = {
+        commandId: ctx.nextCommandId(`prepared-run-${action}`),
+        threadId: tid,
+        runId: run.id,
+      };
+      if (action === "retry") return { ...command, type: "prepared-run.retry" as const };
+      if (action === "release") return { ...command, type: "prepared-run.release" as const };
+      return {
+        ...command,
+        type: "prepared-run.fail" as const,
+        failure: {
+          class: "unknown" as const,
+          message: "git worktree add failed.",
+          code: null,
+          retryable: null,
+        },
+      };
+    }),
+  }),
 
   completeRemoteDelegated: (
     parentThreadId: ThreadId,

@@ -83,6 +83,37 @@ describe("Spec: Delegated Completion Delivery", () => {
     },
   );
 
+  it.effect("[#65341] a delegated task retried after a failed setup reports to its parent", () => {
+    const parent = Thread.ref("setup-retry-parent");
+    const child = Thread.ref("setup-retry-child");
+    return story(
+      Story.runningTurn(parent, "delegate a review"),
+      Story.when(
+        Thread.delegate(parent, "review diff", {
+          as: child,
+          completionWake: "always",
+          workspaceStrategy: { type: "worktree", baseRef: "main" },
+        }),
+      ),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.when(Thread.preparedRun(child, "fail")),
+      Story.turnStarts(parent, /git worktree add failed/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.when(Thread.preparedRun(child, "retry")),
+      Story.when(Thread.preparedRun(child, "release")),
+      Story.turnStarts(child, /review diff/),
+      Story.emit(Provider.assistantMessage(child, "DIFF_REVIEWED")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.runs(child, ["completed"]),
+      Story.turnStarts(parent, /DIFF_REVIEWED/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.projection(parent, (p) => {
+        assert.equal(p.subagents[0]?.status, "completed");
+        assert.equal(p.subagents[0]?.result, "DIFF_REVIEWED");
+      }),
+    );
+  });
+
   it.effect(
     "batches sibling completions into one queued wake, rewrites on partial ack, and cancels once all are acked",
     () => {
