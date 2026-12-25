@@ -52,6 +52,7 @@ const environment = (
   machine: "server",
   online,
   canManage: true,
+  canWriteSettings: true,
   providers: [],
   config: online
     ? ({
