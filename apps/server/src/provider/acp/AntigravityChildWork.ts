@@ -506,6 +506,112 @@ function transcriptStepToolStatus(
   return { status: "completed" };
 }
 
+const EDIT_OLD_TEXT_KEYS = ["Target", "TargetContent", "old_str", "oldText"] as const;
+const EDIT_NEW_TEXT_KEYS = [
+  "Replacement",
+  "ReplacementContent",
+  "Content",
+  "CodeContent",
+  "new_str",
+  "newText",
+] as const;
+const EDIT_BATCH_KEYS = ["Edits", "ReplacementChunks"] as const;
+const MAX_FULL_TRANSCRIPT_BYTES = 16 * 1024 * 1024;
+const MAX_FULL_TRANSCRIPT_LINE_BYTES = 512 * 1024;
+const FULL_TRANSCRIPT_CHUNK_BYTES = 64 * 1024;
+
+function isTruncatedTranscriptArg(
+  rawArgs: Record<string, unknown> | undefined,
+  key: string,
+): boolean {
+  if (rawArgs === undefined || !(key in rawArgs)) return false;
+  const value = rawArgs[key];
+  if (typeof value !== "string") return false;
+  if (Option.isSome(decodeArgument(value))) return false;
+  return TRUNCATION_MARKER.test(value) || /^["[{]/u.test(value.trimStart());
+}
+
+function hasTruncatedEditArgs(call: NonNullable<TranscriptStep["tool_calls"]>[number]): boolean {
+  if (!EDIT_TOOL_NAMES.has(call.name.trim().toLowerCase())) return false;
+  const rawArgs = Predicate.isObject(call.args)
+    ? (call.args as Record<string, unknown>)
+    : undefined;
+  for (const key of [...EDIT_OLD_TEXT_KEYS, ...EDIT_NEW_TEXT_KEYS, ...EDIT_BATCH_KEYS]) {
+    if (isTruncatedTranscriptArg(rawArgs, key)) return true;
+  }
+  return false;
+}
+
+function truncatedEditStepIndices(contents: string): Set<number> {
+  const needed = new Set<number>();
+  for (const line of contents.split("\n")) {
+    if (!line.includes('"PLANNER_RESPONSE"')) continue;
+    const step = Option.getOrUndefined(decodeTranscriptLine(line));
+    if (step?.type !== "PLANNER_RESPONSE" || step.tool_calls === undefined) continue;
+    if (step.tool_calls.some(hasTruncatedEditArgs)) {
+      needed.add(step.step_index);
+    }
+  }
+  return needed;
+}
+
+function transcriptEditDiffContent(
+  targetPath: string | undefined,
+  rawArgs: Record<string, unknown> | undefined,
+  rawInput: Record<string, unknown> | undefined,
+) {
+  // Always attach an omitted diff when no valid patch can be built so the adapter does not
+  // fall back to rawOutput summary text as a diffStr.
+  const omitted = [
+    {
+      type: "diff",
+      ...(targetPath === undefined ? {} : { path: targetPath }),
+      patch: { format: "omitted" },
+    },
+  ];
+  if (targetPath === undefined || rawInput === undefined) return omitted;
+
+  for (const key of [...EDIT_OLD_TEXT_KEYS, ...EDIT_NEW_TEXT_KEYS, ...EDIT_BATCH_KEYS]) {
+    if (isTruncatedTranscriptArg(rawArgs, key)) return omitted;
+  }
+
+  for (const batchKey of EDIT_BATCH_KEYS) {
+    const batch = rawInput[batchKey];
+    if (batch === undefined) continue;
+    if (!Array.isArray(batch) || batch.length === 0) return omitted;
+    const entries: Array<{
+      readonly type: "diff";
+      readonly path: string;
+      readonly oldText: string;
+      readonly newText: string;
+    }> = [];
+    for (const item of batch) {
+      if (!Predicate.isObject(item)) return omitted;
+      const record = item as Record<string, unknown>;
+      const oldText = rawStringField(record, EDIT_OLD_TEXT_KEYS);
+      const newText = rawStringField(record, EDIT_NEW_TEXT_KEYS);
+      if (oldText === undefined || newText === undefined) return omitted;
+      if (oldText !== newText) {
+        entries.push({ type: "diff", path: targetPath, oldText, newText });
+      }
+    }
+    return entries.length > 0 ? entries : omitted;
+  }
+
+  const oldText = rawStringField(rawInput, EDIT_OLD_TEXT_KEYS);
+  const newText = rawStringField(rawInput, EDIT_NEW_TEXT_KEYS);
+  if (newText === undefined) return omitted;
+  if (oldText !== undefined && oldText === newText) return omitted;
+  return [
+    {
+      type: "diff",
+      path: targetPath,
+      ...(oldText === undefined ? {} : { oldText }),
+      newText,
+    },
+  ];
+}
+
 function transcriptToolCallToAcpState(input: {
   readonly toolCallId: string;
   readonly call: NonNullable<TranscriptStep["tool_calls"]>[number];
@@ -515,6 +621,9 @@ function transcriptToolCallToAcpState(input: {
   readonly toolCall: AcpToolCallState;
   readonly projectedStatus?: "interrupted" | undefined;
 } {
+  const rawArgs = Predicate.isObject(input.call.args)
+    ? (input.call.args as Record<string, unknown>)
+    : undefined;
   const decodedArgs = toolArguments(input.call.args);
   const rawInput = Predicate.isObject(decodedArgs)
     ? (decodedArgs as Record<string, unknown>)
@@ -569,28 +678,7 @@ function transcriptToolCallToAcpState(input: {
       "file_path",
       "filePath",
     ]);
-    const oldText = rawStringField(rawInput, ["Target", "TargetContent", "old_str", "oldText"]);
-    const newText = rawStringField(rawInput, [
-      "Replacement",
-      "ReplacementContent",
-      "Content",
-      "CodeContent",
-      "new_str",
-      "newText",
-    ]);
-    const diffContent =
-      targetPath !== undefined && newText !== undefined
-        ? [
-            {
-              type: "diff",
-              path: targetPath,
-              ...(oldText === undefined
-                ? {}
-                : { oldText: boundAntigravityToolText(oldText, TOOL_OUTPUT_CAP) }),
-              newText: boundAntigravityToolText(newText, TOOL_OUTPUT_CAP),
-            },
-          ]
-        : undefined;
+    const diffContent = transcriptEditDiffContent(targetPath, rawArgs, rawInput);
     return {
       projectedStatus,
       toolCall: {
@@ -602,7 +690,7 @@ function transcriptToolCallToAcpState(input: {
           ...(sanitizedInput === undefined ? {} : { rawInput: sanitizedInput }),
           ...(boundedOutput === undefined ? {} : { rawOutput: boundedOutput }),
           ...(targetPath === undefined ? {} : { locations: [{ path: targetPath }] }),
-          ...(diffContent === undefined ? {} : { content: diffContent }),
+          content: diffContent,
         },
       },
     };
@@ -791,6 +879,9 @@ export function transcriptToSubagentEntries(
     readonly finalize?: boolean | undefined;
     /** `contents` is a tail whose earlier steps were cut off. */
     readonly truncated?: boolean | undefined;
+    readonly fullToolCallsByStep?:
+      | ReadonlyMap<number, NonNullable<TranscriptStep["tool_calls"]>>
+      | undefined;
   },
 ): ReadonlyArray<AcpSubagentTranscriptEntry> {
   const steps = contents.split("\n").flatMap((line) => {
@@ -900,8 +991,16 @@ export function transcriptToSubagentEntries(
         }
         index = cursor - 1;
 
+        const fullCalls = options.fullToolCallsByStep?.get(step.step_index);
         for (let callIndex = 0; callIndex < calls.length; callIndex += 1) {
-          const call = calls[callIndex]!;
+          const compactCall = calls[callIndex]!;
+          const fullCall = fullCalls?.[callIndex];
+          const call =
+            fullCall !== undefined &&
+            fullCall.name === compactCall.name &&
+            EDIT_TOOL_NAMES.has(compactCall.name.trim().toLowerCase())
+              ? fullCall
+              : compactCall;
           const resultStep = resultSteps[callIndex];
           const itemId = `${prefix}step:${step.step_index}:tool:${callIndex}`;
           const { toolCall, projectedStatus } = transcriptToolCallToAcpState({
@@ -1044,6 +1143,97 @@ async function readChildTranscriptRaw(
   }
 }
 
+async function readChildFullEditToolCalls(
+  profileRoot: string,
+  child: InvokeRecord["children"][number],
+  neededSteps: ReadonlySet<number>,
+): Promise<ReadonlyMap<number, NonNullable<TranscriptStep["tool_calls"]>> | undefined> {
+  if (neededSteps.size === 0) return undefined;
+  const expected = (
+    await antigravityManagedPath(
+      profileRoot,
+      [
+        "antigravity-acp",
+        "brain",
+        child.conversationId,
+        ".system_generated",
+        "logs",
+        "transcript_full.jsonl",
+      ],
+      "file",
+    )
+  )?.path;
+  if (expected === undefined) return undefined;
+  const handle = await NodeFSP.open(
+    expected,
+    NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NOFOLLOW ?? 0),
+  );
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile()) return undefined;
+    const found = new Map<number, NonNullable<TranscriptStep["tool_calls"]>>();
+    const chunk = Buffer.alloc(FULL_TRANSCRIPT_CHUNK_BYTES);
+    let position = 0;
+    let lineChunks: Array<Buffer> = [];
+    let lineBytes = 0;
+    let skipLine = false;
+
+    const processLine = () => {
+      if (!skipLine && lineBytes > 0) {
+        const line = Buffer.concat(lineChunks, lineBytes).toString("utf8");
+        if (line.includes('"PLANNER_RESPONSE"')) {
+          const step = Option.getOrUndefined(decodeTranscriptLine(line));
+          if (
+            step?.type === "PLANNER_RESPONSE" &&
+            neededSteps.has(step.step_index) &&
+            step.tool_calls !== undefined
+          ) {
+            found.set(step.step_index, step.tool_calls);
+          }
+        }
+      }
+      lineChunks = [];
+      lineBytes = 0;
+      skipLine = false;
+    };
+
+    while (position < MAX_FULL_TRANSCRIPT_BYTES && found.size < neededSteps.size) {
+      const toRead = Math.min(chunk.length, MAX_FULL_TRANSCRIPT_BYTES - position);
+      const { bytesRead } = await handle.read(chunk, 0, toRead, position);
+      if (bytesRead === 0) break;
+      position += bytesRead;
+      let start = 0;
+      while (start < bytesRead && found.size < neededSteps.size) {
+        const newline = chunk.indexOf(0x0a, start);
+        const end = newline === -1 || newline >= bytesRead ? bytesRead : newline;
+        if (!skipLine && end > start) {
+          const sliceLen = end - start;
+          if (lineBytes + sliceLen > MAX_FULL_TRANSCRIPT_LINE_BYTES) {
+            lineChunks = [];
+            lineBytes = 0;
+            skipLine = true;
+          } else {
+            lineChunks.push(Buffer.from(chunk.subarray(start, end)));
+            lineBytes += sliceLen;
+          }
+        }
+        if (newline !== -1 && newline < bytesRead) {
+          processLine();
+          start = newline + 1;
+        } else {
+          start = bytesRead;
+        }
+      }
+    }
+    if (found.size < neededSteps.size) {
+      processLine();
+    }
+    return found.size > 0 ? found : undefined;
+  } finally {
+    await handle.close();
+  }
+}
+
 async function readChildTranscript(
   profileRoot: string,
   child: InvokeRecord["children"][number],
@@ -1155,6 +1345,13 @@ export const readAntigravitySubagentTranscript = Effect.fn("readAntigravitySubag
           );
           if (raw === undefined || raw.contents.length === 0)
             return { entries: [], model: undefined };
+          const neededSteps = truncatedEditStepIndices(raw.contents);
+          const fullToolCallsByStep =
+            neededSteps.size === 0
+              ? undefined
+              : await readChildFullEditToolCalls(profileRoot, child, neededSteps).catch(
+                  () => undefined,
+                );
           const launch = launches[index];
           // Prefix even a lone child, so its item ids hold when a sibling appears later.
           const entries = transcriptToSubagentEntries(raw.contents, {
@@ -1163,6 +1360,7 @@ export const readAntigravitySubagentTranscript = Effect.fn("readAntigravitySubag
             childLabel: multiChild ? launch?.role || child.conversationId : undefined,
             finalize: input.finalize,
             truncated: raw.truncated,
+            fullToolCallsByStep,
           }).map((entry) => ({ ...entry, childKey: child.conversationId }));
           return { entries, model: latestPlannerModel(raw.contents) };
         }),
