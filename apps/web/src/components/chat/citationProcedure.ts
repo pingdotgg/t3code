@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
+import { htmlRenderFromToolItem, sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import type * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -109,7 +109,9 @@ export function resolveCitationPhase(input: {
   const source = input.entries.find(
     (entry) =>
       (entry.kind === "message" && entry.message.id === input.messageId) ||
-      ((entry.kind === "sent-message" || entry.kind === "proposed-plan") &&
+      ((entry.kind === "html-render" ||
+        entry.kind === "sent-message" ||
+        entry.kind === "proposed-plan") &&
         entry.id === input.messageId),
   );
   // The history store can hold the message a render before the entries do.
@@ -118,7 +120,9 @@ export function resolveCitationPhase(input: {
   const row = input.rows.find(
     (candidate) =>
       (candidate.kind === "message" && candidate.message.id === input.messageId) ||
-      ((candidate.kind === "sent-message" || candidate.kind === "proposed-plan") &&
+      ((candidate.kind === "html-render" ||
+        candidate.kind === "sent-message" ||
+        candidate.kind === "proposed-plan") &&
         candidate.id === input.messageId),
   );
   if (row) return { _tag: "ready", rowId: row.id };
@@ -158,7 +162,8 @@ export function citedThreadSnapshot(input: {
       (item.type === "dynamic_tool" &&
         item.id === input.messageId &&
         item.status === "completed" &&
-        sentMessageFromToolItem(item) !== undefined),
+        (sentMessageFromToolItem(item) !== undefined ||
+          htmlRenderFromToolItem(item) !== undefined)),
   )?.item;
   const deferredTurnFolds = input.thread.projection.visibleTurnItems.filter(
     (row) => row.item.deferredWork?.deferredTurn === true,

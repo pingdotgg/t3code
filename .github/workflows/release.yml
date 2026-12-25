@@ -375,7 +375,7 @@ jobs:
           vp run --filter @t3tools/web build
           node apps/web/scripts/verify-built-boot.ts
 
-  # Server test files run one at a time, so more small runners beat fewer big ones.
+  # Each server test file runs in its own process, one per vCPU, as in ci.yml.
   test_server:
     name: Release server tests ${{ matrix.shard }}
     needs: [preflight]
@@ -396,10 +396,10 @@ jobs:
             !/.repos/
           sparse-checkout-cone-mode: false
 
+      # No task cache token, unlike ci.yml: a release must run every test, and
+      # without it `test:cached` below has no earlier results to replay.
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
-        with:
-          task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
 
       # No Electron setup here: `t3` (apps/server) has no Electron dependency
       # and none of its tests touch the runtime. Only the non-server `test`
@@ -428,8 +428,24 @@ jobs:
             node apps/server/node_modules/playwright-core/cli.js install-deps chromium
           fi
 
+      # Transformed modules keyed by content, not test results. ci.yml saves them on main.
+      - name: Restore Vitest module cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules/.vitest-cache
+          key: vitest-modules-server-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ needs.preflight.outputs.ref }}
+          restore-keys: vitest-modules-server-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
+
+      # A ref older than test:cached runs its files one at a time.
       - name: Test
-        run: vp run --filter t3 test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+        env:
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: |
+          if [[ -f scripts/test-cached.ts ]]; then
+            vp run test:cached -- --shard "$SHARD" --concurrency 4 apps/server
+          else
+            vp run --filter t3 test --shard "$SHARD"
+          fi
 
   relay_public_config:
     name: Resolve T3 Connect public config
