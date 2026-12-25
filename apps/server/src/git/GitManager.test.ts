@@ -146,7 +146,7 @@ type FakeProviderCall =
       readonly force: boolean;
     }
   | { readonly operation: "getRepositoryCloneUrls"; readonly repository: string }
-  | { readonly operation: "getDefaultBranch" };
+  | { readonly operation: "getDefaultBranch"; readonly headSelector: string | undefined };
 
 const listed = (calls: ReadonlyArray<FakeProviderCall>) =>
   calls.flatMap((call) => (call.operation === "listChangeRequests" ? [call] : []));
@@ -515,7 +515,10 @@ function createFakeSourceControlProvider(scenario: FakeProviderScenario = {}): {
           ...(input.private === undefined ? {} : { private: input.private }),
         }),
       getDefaultBranch: (input) =>
-        record(input.cwd, { operation: "getDefaultBranch" }).pipe(
+        record(input.cwd, {
+          operation: "getDefaultBranch",
+          headSelector: input.headSelector,
+        }).pipe(
           Effect.map(() => {
             const value = (scenario.defaultBranch ?? "main").trim();
             return value.length > 0 ? value : null;
@@ -4177,7 +4180,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           draft: true,
         }),
       ).toMatchObject({ status: "created", number: 8, baseBranch: "develop" });
-      expect(otherBase.providerCalls).not.toContainEqual({ operation: "getDefaultBranch" });
+      expect(otherBase.providerCalls.map((call) => call.operation)).not.toContain(
+        "getDefaultBranch",
+      );
       expect(created(otherBase.providerCalls)).toMatchObject([{ baseRefName: "develop" }]);
       expect(otherBase.providerCalls).toContainEqual({
         operation: "listChangeRequests",
@@ -4969,6 +4974,11 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(created(calls)).toEqual([
         { baseRefName: "main", headSelector: "octocat:feature/fork-only" },
       ]);
+      // The host picks the repository by the head, so the base has to come from the same one.
+      expect(calls).toContainEqual({
+        operation: "getDefaultBranch",
+        headSelector: "octocat:feature/fork-only",
+      });
     }),
   );
 

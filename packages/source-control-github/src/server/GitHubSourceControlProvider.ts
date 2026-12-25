@@ -462,6 +462,12 @@ const RawRepositorySchema = Schema.Struct({
 });
 const decodeRawRepository = decodeJsonResult(RawRepositorySchema);
 const decodeRepositoryId = decodeJsonResult(Schema.Struct({ id: Schema.Number }));
+const decodeForkNetwork = decodeJsonResult(
+  Schema.Union([
+    Schema.Struct({ fork: Schema.Literal(false), id: Schema.Number }),
+    Schema.Struct({ fork: Schema.Literal(true), source: Schema.Struct({ id: Schema.Number }) }),
+  ]),
+);
 
 function repositoryCloneUrls(
   raw: typeof RawRepositorySchema.Type,
@@ -635,11 +641,43 @@ export const make = Effect.gen(function* () {
       })),
     );
 
+  /**
+   * gh's pick, and origin beside it when the two are unrelated. gh ranks `upstream` over `origin`
+   * by name, but GitHub only opens pull requests inside one fork network, and a project started
+   * from a template keeps the template as `upstream`.
+   */
+  const resolveFromRemotes = Effect.fn("GitHubSourceControlProvider.resolveFromRemotes")(
+    function* (input: {
+      readonly cwd: string;
+      readonly hostHint: string | undefined;
+      readonly defaultHost: string;
+    }) {
+      const { remotes, resolved } = yield* readRemotes(input.cwd);
+      const picked = resolveGitHubRepository({ ...input, remotes, resolved });
+      // `gh repo set-default` is the user's own choice, and a third remote may be origin's parent.
+      if (picked.locator === null || resolved !== "" || parseFetchRemotes(remotes).length !== 2) {
+        return { ...picked, unrelatedOrigin: null };
+      }
+      const { locator: origin } = resolveGitHubRepository({
+        remotes: remotes
+          .split("\n")
+          .filter((line) => /^origin\s/u.test(line))
+          .join("\n"),
+        resolved,
+        hostHint: picked.host,
+        defaultHost: input.defaultHost,
+      });
+      const unrelated = origin !== null && (yield* inSeparateForkNetworks(origin, picked.locator));
+      return { ...picked, unrelatedOrigin: unrelated ? origin : null };
+    },
+  );
+
   const resolveRepository = Effect.fn("GitHubSourceControlProvider.resolveRepository")(
     function* (input: {
       readonly cwd: string;
       readonly host?: string | undefined;
       readonly context?: SourceControlProvider.SourceControlProviderContext | undefined;
+      readonly headSelector?: string | undefined;
     }) {
       const envRepository = environment.GH_REPO?.trim();
       const hostHint = input.host ?? contextHost(input.context);
@@ -648,12 +686,18 @@ export const make = Effect.gen(function* () {
         const locator = parseGitHubRepositorySelector(envRepository, defaultHost);
         if (locator !== null) return locator;
       }
-      const { host, locator } = resolveGitHubRepository({
-        ...(yield* readRemotes(input.cwd)),
+      const { host, locator, unrelatedOrigin } = yield* resolveFromRemotes({
+        cwd: input.cwd,
         hostHint,
         defaultHost,
       });
-      if (locator !== null) return locator;
+      if (locator !== null) {
+        // A branch in the other repository arrives as `owner:branch`, and one in origin without it.
+        const headInPick = input.headSelector
+          ?.toLowerCase()
+          .startsWith(`${locator.owner}:`.toLowerCase());
+        return headInPick ? locator : (unrelatedOrigin ?? locator);
+      }
       if (input.context) {
         const remote = normalizeGitRemoteUrl(input.context.remoteUrl);
         const fallback = parseGitHubRepositorySelector(
@@ -724,7 +768,10 @@ export const make = Effect.gen(function* () {
     readonly repository?: string | undefined;
     readonly allowReserve: boolean;
   }) {
-    const base = yield* resolveRepository(input);
+    // Without the head: an owner of both an unrelated `upstream` and origin would send a lookup for
+    // origin's branch to `upstream`.
+    const { headSelector: _, ...checkout } = input;
+    const base = yield* resolveRepository(checkout);
     const locator =
       input.repository === undefined
         ? base
@@ -904,6 +951,57 @@ export const make = Effect.gen(function* () {
       Effect.map(([a, b]) => a === b),
       Effect.orElseSucceed(() => false),
     );
+
+  // The id of the repository at the root of a fork network. An answer is kept for good: were it
+  // dropped and the next read to fail, a pull request could go to another repository than the one
+  // its head was chosen for.
+  const forkNetworks = yield* Cache.makeWith(
+    (key: string) => {
+      const [host = "", owner = "", name = ""] = key.split("/");
+      return asAccountOf(
+        { host, owner, name },
+        rest({
+          host,
+          operation: "getRepository",
+          path: `repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`,
+        }),
+      ).pipe(
+        Effect.flatMap((response) => {
+          const decoded = decodeForkNetwork(response.body);
+          if (Result.isFailure(decoded)) {
+            return Effect.fail(failure("GitHub returned an invalid repository.", decoded.failure));
+          }
+          const repository = decoded.success;
+          return Effect.succeed(repository.fork ? repository.source.id : repository.id);
+        }),
+      );
+    },
+    {
+      capacity: Number.POSITIVE_INFINITY,
+      timeToLive: (exit) => {
+        if (Exit.isSuccess(exit)) return Duration.infinity;
+        // A background read stops at the quota's reserve, which creating a pull request may use.
+        return Option.exists(Exit.findErrorOption(exit), ({ reason }) => reason === "rate-limited")
+          ? Duration.zero
+          : REPOSITORY_ID_FAILURE_TTL;
+      },
+    },
+  );
+  /** False unless GitHub answered for both, so an unreadable repository keeps gh's pick. */
+  const inSeparateForkNetworks = (
+    left: GitHubRepositoryLocator,
+    right: GitHubRepositoryLocator,
+  ) => {
+    const key = ({ host, owner, name }: GitHubRepositoryLocator) =>
+      `${host}/${owner}/${name}`.toLowerCase();
+    if (key(left) === key(right)) return Effect.succeed(false);
+    return Effect.all([Cache.get(forkNetworks, key(left)), Cache.get(forkNetworks, key(right))], {
+      concurrency: 2,
+    }).pipe(
+      Effect.map(([leftRoot, rightRoot]) => leftRoot !== rightRoot),
+      Effect.orElseSucceed(() => false),
+    );
+  };
 
   const readViewerLogin = Effect.fn("GitHubSourceControlProvider.readViewerLogin")(function* (
     host: string,
@@ -1161,8 +1259,8 @@ export const make = Effect.gen(function* () {
     ),
     // `createChangeRequest` targets what `resolveRepository` picks: GH_REPO when it parses, else
     // gh's pick among the checkout's remotes, led by the one `gh repo set-default` marked
-    // (`gh-resolved`). An HTTPS remote keeps a non-default port in the context's host, and the
-    // mark is then ignored.
+    // (`gh-resolved`). When origin is unrelated to that pick, each takes its own branches. An HTTPS
+    // remote keeps a non-default port in the context's host, and the mark is then ignored.
     createsChangeRequestsIn: Effect.fn("GitHubSourceControlProvider.createsChangeRequestsIn")(
       function* ({ cwd, context, repository }) {
         const host = URL.canParse(context.provider.baseUrl)
@@ -1186,12 +1284,17 @@ export const make = Effect.gen(function* () {
           const selected = `${owner}/${name}`.toLowerCase();
           return selected === target || (yield* sameRepository(host, selected, target));
         }
-        const { locator } = resolveGitHubRepository({
-          ...(yield* readRemotes(cwd)),
+        const { locator, unrelatedOrigin } = yield* resolveFromRemotes({
+          cwd,
           hostHint: host ?? undefined,
           defaultHost: host ?? "github.com",
         });
-        return locator === null || `${locator.owner}/${locator.name}`.toLowerCase() === target;
+        return (
+          locator === null ||
+          [locator, unrelatedOrigin].some(
+            (taker) => taker !== null && `${taker.owner}/${taker.name}`.toLowerCase() === target,
+          )
+        );
       },
     ),
     // `gh pr create` run in the checkout, as an agent in a T3 worktree often does, takes its base
@@ -1257,7 +1360,9 @@ export const make = Effect.gen(function* () {
     refusesDuplicateChangeRequests: true,
     createChangeRequest: Effect.fn("GitHubSourceControlProvider.createChangeRequest")(
       function* (input) {
-        const locator = yield* resolveRepository(input);
+        const locator = yield* resolveRepository(input).pipe(
+          Effect.provideService(SourceControlRateLimit.Interactive, true),
+        );
         const body = yield* fileSystem
           .readFileString(input.bodyFile)
           .pipe(
@@ -1414,6 +1519,7 @@ export const make = Effect.gen(function* () {
       function* (input) {
         const locator = yield* resolveRepository({
           cwd: input.cwd,
+          headSelector: input.headSelector,
           host: contextHost(input.context),
           context: input.context,
         });

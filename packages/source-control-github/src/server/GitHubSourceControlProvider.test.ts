@@ -309,6 +309,9 @@ describe("GitHubSourceControlProvider repository resolution", () => {
           Effect.sync(() => {
             paths.push(`${input.host} ${input.path}`);
             return restResponse({
+              ...(input.path === "repos/me/web"
+                ? { id: 1, fork: true, source: { id: 2 } }
+                : { id: 2, fork: false }),
               full_name: "acme/web",
               html_url: "https://github.com/acme/web",
               ssh_url: "git@github.com:acme/web.git",
@@ -320,7 +323,13 @@ describe("GitHubSourceControlProvider repository resolution", () => {
     return Effect.gen(function* () {
       const gh = yield* GitHubSourceControlProvider.make;
       assert.strictEqual(yield* gh.getDefaultBranch({ cwd: "/repo" }), "trunk\u00a0");
-      assert.deepStrictEqual(paths, ["github.com repos/acme/web"]);
+      yield* gh.getDefaultBranch({ cwd: "/repo" });
+      assert.deepStrictEqual(paths, [
+        "github.com repos/me/web",
+        "github.com repos/acme/web",
+        "github.com repos/acme/web",
+        "github.com repos/acme/web",
+      ]);
     }).pipe(Effect.provide(layer));
   });
 
@@ -575,6 +584,8 @@ describe("GitHubSourceControlProvider writes", () => {
       api: {
         rest: (input) =>
           Effect.sync(() => {
+            // GitHub does not answer for the fork network, so gh's pick stands.
+            if (input.method !== "POST") return restResponse({});
             requests.push(input);
             // The first reply names no more than its number.
             return restResponse(requests.length === 1 ? { number: 1 } : restNode(9, null), 201);
@@ -1044,25 +1055,55 @@ it.live.each(["git@code.example.test:team/project.git"])(
   },
 );
 
-it.effect.each([{ host: "github.com", resolved: "", envRepository: "", expected: "acme/web" }])(
-  "preserves repository precedence on $host: $resolved $envRepository",
-  ({ host, resolved, envRepository, expected }) => {
+it.effect.each([
+  { name: "a fork", originIsFork: true, expected: "acme/web" },
+  // A project started from a template keeps it as `upstream`, where GitHub refuses its branches.
+  { name: "an unrelated upstream", headSelector: "feature", unrelated: true, expected: "me/web" },
+  {
+    name: "a branch pushed there",
+    headSelector: "acme:feature",
+    unrelated: true,
+    expected: "acme/web",
+  },
+  { name: "gh's default", resolved: "remote.upstream.gh-resolved base", expected: "acme/web" },
+  { name: "a third remote", third: ["github", "acme/web-fork"] as const, expected: "acme/web" },
+])(
+  "preserves repository precedence for $name",
+  ({
+    resolved = "",
+    headSelector = "me:feature",
+    third,
+    originIsFork = false,
+    unrelated = false,
+    expected,
+  }) => {
+    const host = "github.com";
     const targets: string[] = [];
+    let answers = true;
     const { layer } = harness({
       remotes: remotesOutput(
         ["origin", `git@${host}:me/web.git`],
         ["upstream", `git@${host}:acme/web.git`],
+        ...(third ? [[third[0], `git@${host}:${third[1]}.git`] as const] : []),
       ),
       resolved,
       api: {
         rest: (input) =>
           Effect.sync(() => {
-            targets.push(`${input.host}/${input.path}`);
+            if (input.method === "POST" || input.path.includes("/pulls?")) {
+              targets.push(`${input.host}/${input.path.split("?")[0]}`);
+              if (input.method !== "POST") return restResponse([]);
+            } else if (!answers) return restResponse({});
+            const isOrigin = input.path.startsWith("repos/me/web");
+            const repository = isOrigin ? "me/web" : "acme/web";
             return restResponse({
-              full_name: expected,
-              html_url: `https://${host}/${expected}`,
-              ssh_url: `git@${host}:${expected}.git`,
-              default_branch: "main",
+              id: isOrigin ? 1 : 2,
+              fork: isOrigin && originIsFork,
+              ...(isOrigin && originIsFork ? { source: { id: 2 } } : {}),
+              full_name: repository,
+              html_url: `https://${host}/${repository}`,
+              ssh_url: `git@${host}:${repository}.git`,
+              default_branch: `${repository}-main`,
             });
           }),
       },
@@ -1084,25 +1125,30 @@ it.effect.each([{ host: "github.com", resolved: "", envRepository: "", expected:
           remoteUrl: `git@${host}:me/web.git`,
         },
       };
-      yield* provider.getDefaultBranch(input);
+      assert.strictEqual(
+        yield* provider.getDefaultBranch({ ...input, headSelector }),
+        `${expected}-main`,
+      );
+      // The target must hold for the head already chosen, even if GitHub stops answering.
+      answers = false;
+      yield* TestClock.adjust("1 day");
       yield* provider.createChangeRequest({
         ...input,
         baseRefName: "main",
-        headSelector: "me:feature",
+        headSelector,
         title: "PR",
         bodyFile,
       });
+      // Lookups ignore the head's owner, who can own both repositories.
+      yield* provider.listChangeRequests({ ...input, headSelector: "acme:main", state: "open" });
       assert.deepStrictEqual(targets, [
-        `${host}/repos/${expected}`,
         `${host}/repos/${expected}/pulls`,
+        `${host}/repos/${unrelated ? "me/web" : "acme/web"}/pulls`,
       ]);
       assert.deepStrictEqual(
         yield* provider.createsChangeRequestsIn!({ ...input, repository: "me/web" }),
-        expected === "me/web",
+        unrelated,
       );
-    }).pipe(
-      Effect.provide(layer),
-      Effect.provideService(HostProcess.Environment, { GH_REPO: envRepository }),
-    );
+    }).pipe(Effect.provide(layer), Effect.provideService(HostProcess.Environment, {}));
   },
 );
