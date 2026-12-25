@@ -197,6 +197,9 @@ describe("OIDC identity provider", () => {
         const { build, signId, server } = yield* makeOidc();
         const identity = yield* build(idTokenEnv);
         const expected = { sub: `oidc:${idTokenEnv.OIDC_ISSUER}|user_1`, kind: "session" };
+        for (const typ of [undefined, "jwt", "application/jwt"]) {
+          expect(yield* identity.verifyToken(yield* signId({}, { typ }))).toEqual(expected);
+        }
         expect(yield* identity.verifyToken(yield* signId({ typ: "ID", azp: "t3-app" }))).toEqual(
           expected,
         );

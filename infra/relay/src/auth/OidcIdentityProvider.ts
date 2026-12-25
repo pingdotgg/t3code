@@ -122,11 +122,9 @@ export const layerIdToken = (oidc: { readonly issuer: string; readonly clientId:
         verifyToken: Effect.fn("IdentityProvider.verifyToken")(
           function* (token) {
             const { protectedHeader } = yield* Jwt.decodeUnverified(token);
-            if (protectedHeader.typ !== undefined && protectedHeader.typ !== "JWT") {
-              return yield* new IdentityJwt.TokenRejected({ reason: "wrong_type" });
-            }
             const { claims } = yield* verify(claimsSchema, token, protectedHeader.kid, {
               algorithms: ["RS256", "ES256", "EdDSA"],
+              typ: protectedHeader.typ === undefined ? undefined : "JWT",
               issuer: oidc.issuer,
               audience: oidc.clientId,
             });
