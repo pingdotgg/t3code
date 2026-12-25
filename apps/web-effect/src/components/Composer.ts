@@ -41,6 +41,7 @@ import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
 import type { IndirectUploadRoute } from "@t3tools/client-runtime/connection";
 import {
   fileAttachmentTooLargeMessage,
+  fileFitsUploadLimit,
   formatAttachmentSize,
   uploadTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
@@ -930,6 +931,38 @@ class ReleaseUpload extends Command.Service<ReleaseUpload>()("t3/ComposerRelease
       const uploads = yield* AttachmentUploads.AttachmentUploads;
       return ({ id, environmentId, uploaded }) =>
         uploaded ? uploads.discard(environmentId, id) : uploads.release(id);
+    }),
+  );
+}
+
+/** Question files saved unfinished come back from the page's queue while it still uploads them. */
+class TakeBackQuestionUploads extends Command.Service<TakeBackQuestionUploads>()(
+  "t3/ComposerTakeBackQuestionUploads",
+  { args: { ids: Schema.Array(Schema.String) }, success: ComposerMessage },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const uploads = yield* AttachmentUploads.AttachmentUploads;
+      return ({ ids }) =>
+        Effect.forEach(ids, (id) =>
+          Effect.map(
+            uploads.job(id),
+            Option.match({
+              onNone: () => [],
+              onSome: (job) => [
+                {
+                  id,
+                  file:
+                    job.file instanceof File
+                      ? job.file
+                      : new File([job.file], job.name, { type: job.mimeType }),
+                },
+              ],
+            }),
+          ),
+        ).pipe(
+          Effect.map((lists) => ComposerMessage.TookBackQuestionUploads({ files: lists.flat() })),
+        );
     }),
   );
 }
@@ -2439,7 +2472,7 @@ const optionsFor = (model: Pick<ComposerModel, "optionsByModel">, props: Compose
 
 /** Why sending waits: the parent's reason, else the project's clone still running or failed. */
 const sendBlockReason = (
-  model: Pick<ComposerModel, "projectClone">,
+  model: Pick<ComposerModel, "projectClone" | "pending" | "limitHeld">,
   props: ComposerProps,
   /** Files the draft lost, which the footer gets apart from the prompt text. */
   reattachCount: number,
@@ -2449,7 +2482,92 @@ const sendBlockReason = (
   props.sendDisabledReason ??
   keysBlock ??
   projectCloneSendBlockReason(model.projectClone) ??
+  limitHeldError(model, model.pending) ??
   reattachBlockReason(reattachCount);
+
+/** apps/web's fileAttachmentCapabilityBlockReason: a file the server's limit no longer takes. */
+const limitHeldError = (
+  model: Pick<ComposerModel, "limitHeld">,
+  entries: ReadonlyArray<{ readonly id: string; readonly error: string | null }>,
+) => entries.find((entry) => model.limitHeld.includes(entry.id))?.error ?? null;
+
+/**
+ * apps/web's upload effect: files not uploaded yet whose size the server's known file limit
+ * doesn't take (none at all when it takes no files), in the draft and in question answers.
+ */
+const oversizedUploads = (
+  model: Pick<ComposerView, "pending" | "questionAttachments" | "catalog">,
+  environmentId: string,
+): ReadonlyArray<string> => {
+  const catalog = model.catalog;
+  if (catalog === null) return [];
+  const oversized = (entry: {
+    readonly type: "image" | "file";
+    readonly uploaded: UploadedAttachment | null;
+    readonly file: File;
+  }) =>
+    entry.type === "file" &&
+    entry.uploaded === null &&
+    !fileFitsUploadLimit(
+      { sizeBytes: entry.file.size },
+      catalog.fileAttachmentMaxBytes,
+      environmentId,
+    );
+  return [...model.pending, ...model.questionAttachments]
+    .filter(oversized)
+    .map((entry) => entry.id);
+};
+
+/** Why a held file can't upload: too large for the limit, or a server that takes no files. */
+const uploadLimitError = (catalog: ComposerView["catalog"], file: File, m: Messages) => {
+  const limit = catalog?.fileAttachmentMaxBytes ?? null;
+  return limit === null
+    ? m(msg("This server does not accept file attachments right now. Remove the files to send."))
+    : uploadTooLargeMessage(
+        { name: file.name, sizeBytes: file.size },
+        limit,
+        catalog?.indirectUploadRoute ?? null,
+        m,
+      );
+};
+
+/**
+ * apps/web's upload effect on a limit change: an upload the limit no longer takes stops and the
+ * server drops it, leaving the file to block the send; one that fits again starts over.
+ */
+const changeUploadLimit = ($: ComposerStep, oversized: ReadonlyArray<string>) => {
+  const m = messagesFor($.reads.i18n.locale);
+  const catalog = viewOf($).catalog;
+  const releasing = new Set(oversized.filter((id) => !$.model.limitHeld.includes(id)));
+  const resuming = new Set($.model.limitHeld.filter((id) => !oversized.includes(id)));
+  if (releasing.size === 0 && resuming.size === 0) return $.model;
+  const hold = <A extends PendingAttachment | QuestionAttachment>(entry: A): A =>
+    releasing.has(entry.id)
+      ? { ...entry, status: "failed", error: uploadLimitError(catalog, entry.file, m) }
+      : resuming.has(entry.id) && entry.status === "failed"
+        ? { ...entry, status: "uploading", error: null }
+        : entry;
+  const stopped = $.model.pending.filter(
+    (entry) => releasing.has(entry.id) && entry.status === "uploading",
+  ).length;
+  const resumed = [...$.model.pending, ...$.model.questionAttachments].filter(
+    (entry) => resuming.has(entry.id) && entry.status === "failed",
+  );
+  const resumedPending = resumed.filter((entry) =>
+    $.model.pending.some((candidate) => candidate.id === entry.id),
+  ).length;
+  return $.evolve({
+    limitHeld: [...oversized],
+    uploading: (n) => Math.max(0, n - stopped) + resumedPending,
+    pending: (list) => list.map(hold),
+    questionAttachments: (list) => list.map(hold),
+  }).run(
+    ...[...releasing].map((id) =>
+      ReleaseUpload.make({ id, environmentId: $.props.environmentId, uploaded: false }),
+    ),
+    ...resumed.map((entry) => uploadFile($, entry.file, { pendingId: entry.id, retry: true })),
+  );
+};
 
 /** apps/web: a file the draft lost blocks Send until it is attached again or removed. */
 const reattachBlockReason = (count: number) =>
@@ -3123,6 +3241,8 @@ const FOOTER_FIELDS = [
   "defaultRuntimeMode",
   "uploading",
   "projectClone",
+  "pending",
+  "limitHeld",
   "replacing",
   "stopPhase",
   "alternateHeld",
@@ -4212,6 +4332,8 @@ function AttachmentRow(
           ]
         : [];
     }
+    // apps/web: a file the limit doesn't take has no Retry; it blocks the send until removed.
+    if (model.limitHeld.includes(entry.id)) return [];
     const retry = WithTooltip(h, {
       id: `retry-${entry.id}`,
       label: entry.error ?? m(msg("Upload failed")),
@@ -4352,7 +4474,7 @@ function AttachmentRow(
  */
 function QuestionAttachmentRow(
   h: Html.H<ComposerMessage>,
-  model: Pick<ComposerView, "questionAttachments">,
+  model: Pick<ComposerView, "questionAttachments" | "limitHeld">,
   progress: QuestionProgress,
   answering: boolean,
   m: Messages,
@@ -4374,7 +4496,9 @@ function QuestionAttachmentRow(
     const status =
       entry.status === "uploading"
         ? Spinner(h, { size: 10, resolve: m }).key("uploading")
-        : entry.status === "failed"
+        : entry.status === "failed" &&
+            entry.reattach === undefined &&
+            !model.limitHeld.includes(entry.id)
           ? WithTooltip(h, {
               id: `retry-${entry.id}`,
               label: entry.error ?? m(msg("Upload failed")),
@@ -6152,8 +6276,24 @@ const attachToQuestion = (
     });
     reserved += 1;
   }
+  // apps/web: a file picked again in place of a marker with its name and size takes its row.
+  const replaced = new Set(
+    $.model.questionAttachments.flatMap((entry) =>
+      entry.reattach !== undefined &&
+      entry.questionId === target.questionId &&
+      accepted.some(
+        (added) =>
+          added.file.name === entry.reattach?.name && added.file.size === entry.reattach.sizeBytes,
+      )
+        ? [entry.id]
+        : [],
+    ),
+  );
   return $.evolve({
-    questionAttachments: (list) => [...list, ...accepted],
+    questionAttachments: (list) => [
+      ...list.filter((entry) => !replaced.has(entry.id)),
+      ...accepted,
+    ],
     questionImports: (list) => list.filter((entry) => entry !== landed),
     uploadError: error,
     dragActive: false,
@@ -6178,22 +6318,52 @@ const savedQuestionFiles = (
   model: Pick<ComposerModel, "questionAttachments">,
   requestId: string,
 ): ReadonlyArray<SavedQuestionFile> =>
-  model.questionAttachments.flatMap((entry) =>
-    entry.requestId !== requestId || entry.status !== "ready" || entry.uploaded === null
-      ? []
-      : [
-          {
-            questionId: entry.questionId,
-            uploaded: entry.uploaded,
-            ...(entry.dataUrl === undefined ? {} : { dataUrl: entry.dataUrl }),
-          },
-        ],
-  );
+  model.questionAttachments.flatMap((entry): ReadonlyArray<SavedQuestionFile> => {
+    if (entry.requestId !== requestId) return [];
+    if (entry.status === "ready" && entry.uploaded !== null) {
+      return [
+        {
+          questionId: entry.questionId,
+          uploaded: entry.uploaded,
+          ...(entry.dataUrl === undefined ? {} : { dataUrl: entry.dataUrl }),
+        },
+      ];
+    }
+    // apps/web saves a file still uploading as a marker, which a reload asks to attach again.
+    const marker = entry.reattach ?? {
+      id: entry.id,
+      name: entry.file.name,
+      mimeType: entry.file.type || "application/octet-stream",
+      sizeBytes: entry.file.size,
+      replaces: [],
+      ...(entry.dataUrl === undefined ? {} : { dataUrl: entry.dataUrl }),
+    };
+    return [{ questionId: entry.questionId, marker }];
+  });
+
+/** apps/web's needs-reattach row for a question file saved before its upload finished. */
+const reattachQuestionFile = (
+  requestId: RuntimeRequestId,
+  questionId: string,
+  marker: StoredDraftFile,
+  m: Messages,
+): QuestionAttachment => ({
+  id: marker.id,
+  requestId,
+  questionId,
+  file: new File([], marker.name, { type: marker.mimeType }),
+  type: marker.mimeType.startsWith("image/") ? "image" : "file",
+  status: "failed",
+  error: m(reattachBlockReason(1) ?? msg("Upload failed")),
+  uploaded: null,
+  previewUrl: marker.dataUrl ?? null,
+  reattach: marker,
+});
 
 /** A saved file of the question's, uploaded, back on its answer; its bytes stay on the server. */
 const restoredQuestionFile = (
   requestId: RuntimeRequestId,
-  { questionId, uploaded, dataUrl }: SavedQuestionFile,
+  { questionId, uploaded, dataUrl }: Extract<SavedQuestionFile, { readonly uploaded: unknown }>,
 ): QuestionAttachment => ({
   id: `question-saved-${uploaded.id}`,
   requestId,
@@ -7436,9 +7606,12 @@ const advanceQuestion = ($: ComposerStep, progress: QuestionProgress) => {
   for (const entry of files) {
     if (entry.uploaded === null) {
       return $.evolve({
-        uploadError: messagesFor($.reads.i18n.locale)(
-          msg("Wait for attachments to finish uploading, or remove failed uploads."),
-        ),
+        uploadError:
+          limitHeldError($.model, files) ??
+          files.find((file) => file.reattach !== undefined)?.error ??
+          messagesFor($.reads.i18n.locale)(
+            msg("Wait for attachments to finish uploading, or remove failed uploads."),
+          ),
       });
     }
     (attachments[entry.questionId] ??= []).push(entry.uploaded);
@@ -7953,7 +8126,9 @@ const retryUpload = ($: ComposerStep, entry: PendingAttachment) =>
 
 const retryPending = ($: ComposerStep, id: string) => {
   const entry = $.model.pending.find((candidate) => candidate.id === id);
-  if (entry === undefined || entry.status !== "failed") return $.model;
+  if (entry === undefined || entry.status !== "failed" || $.model.limitHeld.includes(id)) {
+    return $.model;
+  }
   return $.evolve({
     uploading: (n) => n + 1,
     pending: (list) =>
@@ -8178,7 +8353,9 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
     return $.model;
   }
   // apps/web: sending retries failed uploads first, once, and never sends without them.
-  const failed = $.model.pending.filter((entry) => entry.status === "failed");
+  const failed = $.model.pending.filter(
+    (entry) => entry.status === "failed" && !$.model.limitHeld.includes(entry.id),
+  );
   // apps/web's held send: the draft clears now and the message goes once its files land, even
   // after the composer leaves. A send the page can't carry that way waits here instead.
   const held =
@@ -9234,6 +9411,7 @@ export const ComposerNoDeps = ComposerDef.make({
       setAsideAnswers: [],
       questionAttachments: [],
       questionImports: [],
+      limitHeld: [],
     }).run(
       LoadComposerState.make({ draftKey: key }),
       CheckFolderPicking.make({ environmentId: $.props.environmentId }),
@@ -9893,6 +10071,12 @@ export const ComposerNoDeps = ComposerDef.make({
       );
     },
     SucceededUploadFile: ($, payload) => {
+      // An upload the file limit stopped was dropped; it starts over once the file fits.
+      if (payload.pendingId !== undefined && $.model.limitHeld.includes(payload.pendingId)) {
+        return payload.fullUrl === undefined
+          ? $.model
+          : $.run(RevokePreview.make({ url: payload.fullUrl }));
+      }
       // An answer's file lands in its question's list, not the thread's draft.
       const asked = questionAttachment($, payload.pendingId);
       if (asked !== undefined) {
@@ -9964,43 +10148,45 @@ export const ComposerNoDeps = ComposerDef.make({
       );
     },
     FailedUploadFile: ($, { message, snapShotId, pendingId, refused }) =>
-      questionAttachment($, pendingId) !== undefined && pendingId !== undefined
-        ? // A refused answer file leaves; a failed one keeps its tile with Retry.
-          updateQuestionAttachment($, pendingId, (entry) =>
-            refused === true ? null : { ...entry, status: "failed", error: message },
-          ).evolve(refused === true ? { uploadError: message } : {})
-        : pendingId !== undefined && !$.model.pending.some((entry) => entry.id === pendingId)
-          ? $.model
-          : $.combine(
-              // A failed upload keeps its tile with Retry; a refused file leaves, as apps/web's intake.
-              ($) =>
-                flushPending(
-                  $,
-                  messagesFor($.reads.i18n.locale),
-                  $.model.pending.flatMap((entry) =>
-                    entry.id !== pendingId
-                      ? [entry]
-                      : refused === true
-                        ? []
-                        : [{ ...entry, status: "failed" as const, error: message }],
+      pendingId !== undefined && $.model.limitHeld.includes(pendingId)
+        ? $.model
+        : questionAttachment($, pendingId) !== undefined && pendingId !== undefined
+          ? // A refused answer file leaves; a failed one keeps its tile with Retry.
+            updateQuestionAttachment($, pendingId, (entry) =>
+              refused === true ? null : { ...entry, status: "failed", error: message },
+            ).evolve(refused === true ? { uploadError: message } : {})
+          : pendingId !== undefined && !$.model.pending.some((entry) => entry.id === pendingId)
+            ? $.model
+            : $.combine(
+                // A failed upload keeps its tile with Retry; a refused file leaves, as apps/web's intake.
+                ($) =>
+                  flushPending(
+                    $,
+                    messagesFor($.reads.i18n.locale),
+                    $.model.pending.flatMap((entry) =>
+                      entry.id !== pendingId
+                        ? [entry]
+                        : refused === true
+                          ? []
+                          : [{ ...entry, status: "failed" as const, error: message }],
+                    ),
+                    Math.max(0, $.model.uploading - 1),
+                    refused === true && pendingId !== undefined
+                      ? $.model.pending.flatMap((entry) =>
+                          entry.id === pendingId ? [pendingChipId(entry)] : [],
+                        )
+                      : [],
                   ),
-                  Math.max(0, $.model.uploading - 1),
-                  refused === true && pendingId !== undefined
-                    ? $.model.pending.flatMap((entry) =>
-                        entry.id === pendingId ? [pendingChipId(entry)] : [],
-                      )
-                    : [],
-                ),
-              ($) =>
-                pendingId === undefined || refused === true
-                  ? $.evolve({ uploadError: message })
-                  : $.model,
-              ($) => endSnapShotLanding($, snapShotId),
-              // apps/web cancels a held send when one of its files is refused.
-              ($) => (refused === true ? $.evolve({ sendAfterUpload: false }) : $.model),
-              ($) => (sendArmed($) ? submit($, false) : $.model),
-              ($) => (sendArmed($) ? $.evolve({ sendAfterUpload: false }) : $.model),
-            ),
+                ($) =>
+                  pendingId === undefined || refused === true
+                    ? $.evolve({ uploadError: message })
+                    : $.model,
+                ($) => endSnapShotLanding($, snapShotId),
+                // apps/web cancels a held send when one of its files is refused.
+                ($) => (refused === true ? $.evolve({ sendAfterUpload: false }) : $.model),
+                ($) => (sendArmed($) ? submit($, false) : $.model),
+                ($) => (sendArmed($) ? $.evolve({ sendAfterUpload: false }) : $.model),
+              ),
     ReadDraftImage: ($, { id, dataUrl }) => {
       if (!$.model.pending.some((entry) => entry.id === id)) return $.model;
       const pending = $.model.pending.map((entry) =>
@@ -10070,6 +10256,23 @@ export const ComposerNoDeps = ComposerDef.make({
         ($) => (sendArmed($) ? $.evolve({ sendAfterUpload: false }) : $.model),
       );
     },
+    ChangedUploadLimit: ($, { oversized }) => changeUploadLimit($, oversized),
+    // A file still uploading when the composer left uploads on, and its tile waits for it again.
+    TookBackQuestionUploads: ($, { files }) => {
+      const live = files.filter(({ id }) =>
+        $.model.questionAttachments.some((entry) => entry.id === id && entry.reattach),
+      );
+      if (live.length === 0) return $.model;
+      return $.evolve({
+        questionAttachments: (list) =>
+          list.map((entry) => {
+            const taken = live.find(({ id }) => id === entry.id);
+            if (taken === undefined) return entry;
+            const { reattach: _marker, ...rest } = entry;
+            return { ...rest, file: taken.file, status: "uploading" as const, error: null };
+          }),
+      }).run(...live.map(({ id, file }) => uploadFile($, file, { pendingId: id })));
+    },
     // apps/web leaves an answer's files alone while the answer is sent.
     RemovedQuestionAttachment: ($, { id }) => {
       const entry = questionAttachment($, id);
@@ -10082,7 +10285,11 @@ export const ComposerNoDeps = ComposerDef.make({
     },
     PressedRetryQuestionAttachment: ($, { id }) => {
       const entry = questionAttachment($, id);
-      return entry === undefined || entry.status !== "failed" || $.props.answeringQuestion === true
+      return entry === undefined ||
+        entry.status !== "failed" ||
+        entry.reattach !== undefined ||
+        $.model.limitHeld.includes(id) ||
+        $.props.answeringQuestion === true
         ? $.model
         : updateQuestionAttachment($, id, (current) => ({
             ...current,
@@ -10687,7 +10894,12 @@ export const ComposerNoDeps = ComposerDef.make({
           entry.uploaded === null ? [] : [entry.uploaded.id],
         ),
       );
-      const restored = (files ?? []).filter((file) => !held.has(file.uploaded.id));
+      const present = new Set($.model.questionAttachments.map((entry) => entry.id));
+      const restored = (files ?? []).filter((file) =>
+        "marker" in file ? !present.has(file.marker.id) : !held.has(file.uploaded.id),
+      );
+      const m = messagesFor($.reads.i18n.locale);
+      const markers = restored.flatMap((file) => ("marker" in file ? [file.marker.id] : []));
       const seeded =
         stored !== undefined && $.model.questionDraft?.requestId !== requestId
           ? $.evolve({ questionDraft: stored })
@@ -10709,10 +10921,17 @@ export const ComposerNoDeps = ComposerDef.make({
               .evolve({
                 questionAttachments: (list) => [
                   ...list.filter((entry) => entry.requestId === requestId),
-                  ...restored.map((file) => restoredQuestionFile(requestId, file)),
+                  ...restored.map((file) =>
+                    "marker" in file
+                      ? reattachQuestionFile(requestId, file.questionId, file.marker, m)
+                      : restoredQuestionFile(requestId, file),
+                  ),
                 ],
               })
-              .run(...revokeQuestionPreviews(resolved));
+              .run(
+                ...revokeQuestionPreviews(resolved),
+                ...(markers.length === 0 ? [] : [TakeBackQuestionUploads.make({ ids: markers })]),
+              );
       return $.model.typingEdits > 0
         ? step.evolve({ heldQuestion: requestId })
         : step.evolve({ shownQuestion: requestId, heldQuestion: null });
@@ -11711,7 +11930,12 @@ export const ComposerNoDeps = ComposerDef.make({
   subscriptions: ({ props, model: stored, queries }) => {
     const model = withData(stored, queries);
     const onScreen = props.onScreen !== false;
+    const oversized = oversizedUploads(model, props.environmentId);
     return [
+      (oversized.length > 0 || model.limitHeld.length > 0) &&
+        Subscription.make("upload-limit", JSON.stringify(oversized), () =>
+          Stream.succeed(ComposerMessage.ChangedUploadLimit({ oversized })),
+        ),
       persistDraftContext(model.replacing === null ? storageKeyOf(props) : null, {
         annotations: model.annotations,
         threadMentions: model.threadMentions,
@@ -12873,6 +13097,7 @@ export const Composer = ComposerNoDeps.pipe(
       ListMentionablePullRequests.layer,
       UploadFile.layer,
       ReleaseUpload.layer,
+      TakeBackQuestionUploads.layer,
       RestoreHeldUploads.layer,
       ReadMovedUploads.layer,
       ForgetUploads.layer,

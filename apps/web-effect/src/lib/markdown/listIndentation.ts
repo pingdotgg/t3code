@@ -1,4 +1,5 @@
 import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation";
+import { codexDirectivesHtml } from "./codexDirectives.ts";
 import { utf16Offsets } from "./wordsSource.ts";
 
 /**
@@ -90,6 +91,28 @@ function isLooseList(list: Element, source: string, offsetOf: (byte: number) => 
       source.slice(offsetOf(previous.end), offsetOf(current.start)),
     );
   });
+}
+
+/**
+ * apps/web resets a list's looseness at an item holding a block directive, which can become a
+ * paragraph: items up to `item` with one that does make the list loose for `item`.
+ */
+function directiveParagraphBefore(
+  list: Element,
+  item: Element,
+  source: string,
+  offsetOf: (byte: number) => number,
+): boolean {
+  for (const candidate of list.children) {
+    if (candidate.tagName !== "LI") continue;
+    for (const child of candidate.children) {
+      if (child.tagName === "DIV" && child.hasAttribute("data-directive")) {
+        if (codexDirectivesHtml(child.outerHTML, source, offsetOf).startsWith("<p>")) return true;
+      }
+    }
+    if (candidate === item) return false;
+  }
+  return false;
 }
 
 const isBlank = (node: Node | null | undefined) =>
@@ -193,6 +216,9 @@ export function recoverIndentedListItems(
     if (isLoose === undefined && list !== null) {
       isLoose = isLooseList(list, source, offsetOf);
       loose.set(list, isLoose);
+    }
+    if (isLoose === false && list !== null) {
+      isLoose = directiveParagraphBefore(list, item, source, offsetOf);
     }
     let blocks = [...recovered.content.childNodes].filter((node) => !isBlank(node));
     if (!isLoose) {

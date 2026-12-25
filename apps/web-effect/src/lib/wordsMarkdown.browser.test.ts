@@ -174,6 +174,23 @@ it("keeps a change request's backslash-escaped brackets as text, as its forge do
   expect(renderWordsHtml("$x^2$", false, false, "dollar")).toContain("<svg ");
 });
 
+it("a wide-indented item after one whose directive stays text keeps its paragraph, as apps/web", () => {
+  const items = (markdown: string) => {
+    const template = document.createElement("template");
+    template.innerHTML = renderWordsHtml(markdown);
+    return [...template.content.querySelectorAll("li")].map((item) => item.innerHTML.trim());
+  };
+  // The written directive becomes a paragraph, so the list is loose from that item on.
+  expect(items("- ::artifact-template{bad}\n-       **wide** text")).toEqual([
+    "<p>::artifact-template{bad}</p>",
+    "<p><strong>wide</strong> text</p>",
+  ]);
+  expect(items("-       **wide** text\n- ::artifact-template{bad}")).toEqual([
+    "<strong>wide</strong> text",
+    "<p>::artifact-template{bad}</p>",
+  ]);
+});
+
 it("runs summary and definition list text together, paragraphs inside a dd apart, as apps/web's minimap (#53750)", () => {
   expect(
     markdownPlainText(

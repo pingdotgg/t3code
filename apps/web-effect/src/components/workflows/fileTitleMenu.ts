@@ -44,16 +44,16 @@ const revealKindForOs = (os: string): FileManagerRevealKind =>
 
 /**
  * apps/web's useFileContextMenu capabilities: the server's editors, reveal when it can, and on
- * desktop Copy file.
+ * Copy file where the desktop bridge can copy files.
  */
 export const fileTitleMenuActions = (
   config: Pick<
     ServerConfig,
     "availableEditors" | "environment" | "shellRevealInFileManager" | "shellRevealInFileManagerKind"
   > | null,
-  desktop: boolean,
+  canCopyFiles: boolean,
 ) => ({
-  copyFile: desktop,
+  copyFile: canCopyFiles,
   editors: config?.availableEditors ?? [],
   revealKind:
     config?.shellRevealInFileManager === true && config.availableEditors.includes("file-manager")

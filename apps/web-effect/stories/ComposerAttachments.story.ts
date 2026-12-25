@@ -49,6 +49,7 @@ import { storedLocally } from "../testkit/FakeBrowser.ts";
 import { thread, refusal } from "../testkit/FakeServer.ts";
 
 import {
+  advertiseFileLimit,
   BUILD_FAILURE,
   COPIED_SHOT,
   HostedComposer,
@@ -650,6 +651,47 @@ it.effect("removing a file while it uploads lets a draft's held send go without 
     );
     assert.lengthOf(server.attachments.uploads, 1);
   }).pipe(Effect.provide(playComposer({ attachments: { upload: () => Effect.never } }))),
+);
+
+it.effect(
+  "a file the server's new limit doesn't take stops uploading and blocks Send, and uploads once it fits, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.mounted(MountPromptEditor, edited("Ship it"));
+      yield* play.drop(surface, {
+        files: [new File(["twenty bytes of text"], "notes.txt", { type: "text/plain" })],
+      });
+      yield* TestClock.adjust("1 second");
+      assert.lengthOf(server.attachments.uploads, 1);
+
+      yield* advertiseFileLimit(10);
+      yield* TestClock.adjust("1 second");
+      yield* play
+        .expect(
+          HtmlLocator.role("button", {
+            name: "'notes.txt' exceeds the 10 bytes attachment limit.",
+          }),
+        )
+        .toExist();
+      yield* play.keydown(HtmlLocator.label("Message"), "Enter", { code: "Enter" });
+      yield* play.mounted(MountPromptEditor, submitRequested(1, yield* editorValue));
+      yield* TestClock.adjust("1 second");
+      assert.isFalse(play.root.emitted.some((event) => event._tag === "SubmittedPrompt"));
+      assert.lengthOf(server.attachments.uploads, 1);
+
+      yield* advertiseFileLimit(50 * 1024 * 1024);
+      yield* TestClock.adjust("1 second");
+      yield* play
+        .expect(
+          HtmlLocator.role("button", {
+            name: "'notes.txt' exceeds the 10 bytes attachment limit.",
+          }),
+        )
+        .toBeAbsent();
+      assert.lengthOf(server.attachments.uploads, 2);
+    }).pipe(Effect.provide(playComposer({ attachments: { upload: () => Effect.never } }))),
 );
 
 it.effect(

@@ -527,6 +527,8 @@ export const QuestionAttachment = Schema.Struct({
   dedupKey: Schema.optional(Schema.String),
   /** An uploaded image's bytes as a data URL, kept as the draft keeps its own images'. */
   dataUrl: Schema.optional(Schema.String),
+  /** The saved marker of a file whose upload never finished, to attach again (apps/web's). */
+  reattach: Schema.optional(StoredDraftFile),
 });
 export type QuestionAttachment = typeof QuestionAttachment.Type;
 
@@ -865,6 +867,11 @@ export const ComposerModel = Schema.Struct({
   questionAttachments: Schema.Array(QuestionAttachment),
   /** Pasted files still downloading for a question's answer. */
   questionImports: Schema.Array(QuestionImport),
+  /**
+   * Files, in the draft or a question's answer, whose upload stopped because the server's file
+   * limit no longer takes them; each starts again once it fits.
+   */
+  limitHeld: Schema.Array(Schema.String),
   /** The model fallback windows dismissed in this composer (apps/web's dismissedFallbackWindow). */
   dismissedFallback: Schema.NullOr(Schema.String),
   /** apps/web's draft replyTo: the response the next message replies to. */
@@ -1190,6 +1197,12 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   SavedDraft: { unsaved: Schema.Array(Schema.String) },
   RemovedPendingAttachment: { id: Schema.String },
   RemovedQuestionAttachment: { id: Schema.String },
+  /** Question files saved unfinished whose uploads the page's queue still holds. */
+  TookBackQuestionUploads: {
+    files: Schema.Array(Schema.Struct({ id: Schema.String, file: Schema.instanceOf(File) })),
+  },
+  /** The files not uploaded yet that the server's known file limit doesn't take. */
+  ChangedUploadLimit: { oversized: Schema.Array(Schema.String) },
   PressedRetryQuestionAttachment: { id: Schema.String },
   /** An image tile pressed: the lightbox opens on it, with the draft's other images. */
   PressedAttachmentImage: { id: Schema.String },
