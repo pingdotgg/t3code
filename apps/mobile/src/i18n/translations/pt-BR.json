@@ -455,6 +455,7 @@
   "e708e26a76b0d6d4": "Arraste para reordenar, fixar ou concluir. As alterações são salvas quando você solta.",
   "d01cbbcbbb3545c6": "Mover para cima",
   "020d18c320e5dd3f": "Mover para baixo",
+  "9ec0cdef3268afa9": ["Mover para ", ["name"]],
   "3869625fab56d674": [["count", "plural", { "one": ["Mostrar mais (", ["count"], " concluída oculta)"], "other": ["Mostrar mais (", ["count"], " concluídas ocultas)"] }]],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
   "d5b0e09ba936e07b": "Trabalhando",

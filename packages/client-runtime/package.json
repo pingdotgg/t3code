@@ -215,6 +215,7 @@
     "./state/thread-order-hold": "./src/state/threadOrderHold.ts",
     "./state/thread-provider-instance": "./src/state/threadProviderInstance.ts",
     "./state/thread-order": "./src/state/threadOrder.ts",
+    "./state/thread-drop": "./src/state/threadDrop.ts",
     "./state/thread-relationships": "./src/state/threadRelationships.ts",
     "./state/thread-checkpoints": "./src/state/threadCheckpoints.ts",
     "./state/thread-repositories": "./src/state/threadRepositories.ts",

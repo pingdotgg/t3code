@@ -455,6 +455,7 @@
   "e708e26a76b0d6d4": "Dra för att ändra ordning, fästa eller markera som klar. Ändringarna sparas när du släpper.",
   "d01cbbcbbb3545c6": "Flytta upp",
   "020d18c320e5dd3f": "Flytta ned",
+  "9ec0cdef3268afa9": ["Flytta till ", ["name"]],
   "3869625fab56d674": [["count", "plural", { "one": ["Visa fler (", ["count"], " klar dold)"], "other": ["Visa fler (", ["count"], " klara dolda)"] }]],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
   "d5b0e09ba936e07b": "Arbetar",

@@ -3,6 +3,12 @@ import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
+import {
+  threadDropHeldOrder,
+  threadDropSteps,
+  type PlannedThreadListDrop,
+} from "@t3tools/client-runtime/state/thread-drop";
+import { holdThreadOrder } from "@t3tools/client-runtime/state/thread-order";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { showThreadUndoNotice } from "./thread-undo-notice";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
@@ -289,6 +295,14 @@ export function useThreadListActions(): {
     thread: EnvironmentThreadShell,
     direction: ThreadMoveDestination,
     options?: { readonly skipActiveReorder?: boolean },
+  ) => Promise<boolean>;
+  /** Sends a drop planned in the Arrange sheet: its moves, pins and group change. */
+  readonly dropThread: (
+    planned: PlannedThreadListDrop<EnvironmentThreadShell>,
+    ordered: {
+      readonly pinned: readonly EnvironmentThreadShell[];
+      readonly active: readonly EnvironmentThreadShell[];
+    },
   ) => Promise<boolean>;
   readonly renameThread: (thread: EnvironmentThreadShell) => void;
   readonly regenerateThreadTitle: (thread: EnvironmentThreadShell) => Promise<boolean>;
@@ -980,6 +994,99 @@ export function useThreadListActions(): {
       return true;
     })();
     if (!moved) pending?.cancel();
+    appAtomRegistry.set(threadDropBusyAtom, false);
+    return moved;
+  };
+
+  const setGroupMutation = useAtomCommand(threadEnvironment.setGroup, { reportFailure: false });
+  const dropThread = async (
+    planned: PlannedThreadListDrop<EnvironmentThreadShell>,
+    ordered: {
+      readonly pinned: readonly EnvironmentThreadShell[];
+      readonly active: readonly EnvironmentThreadShell[];
+    },
+  ) => {
+    const title = m(msg("Could not move thread"));
+    if (getPendingThreadOrder() !== null || appAtomRegistry.get(threadDropBusyAtom)) return false;
+    if (appAtomRegistry.get(steadyShellsHoldingAtom)) return false;
+    const shells = appAtomRegistry.get(steadyNavigationThreadShellsAtom);
+    const steps = threadDropSteps(
+      planned,
+      new Map(shells.map((shell) => [scopedThreadKey(shell.environmentId, shell.id), shell])),
+    );
+    if (steps === null) return false;
+    for (const step of steps) {
+      if (!checkThreadOperationPermission(m, step.thread, title)) return false;
+    }
+    selectionHaptic();
+    appAtomRegistry.set(threadDropBusyAtom, true);
+    const held = threadDropHeldOrder(planned);
+    const pending =
+      held && beginPendingThreadOrder(holdThreadOrder({ ...held, ordered: ordered[held.section] }));
+    const moved = await (async () => {
+      for (const step of steps) {
+        if (pending && !pending.isPending()) return false;
+        const { thread } = step;
+        const key = scopedThreadKey(thread.environmentId, thread.id);
+        switch (step.kind) {
+          case "settle":
+            if (!(await settleThread(thread))) return false;
+            continue;
+          case "unpin":
+            if (!(await unpinThread(thread))) return false;
+            continue;
+          case "unsettle":
+            if (!(await unsettleThread(thread))) return false;
+            continue;
+          case "unsnooze":
+            if (!(await unsnoozeThread(thread))) return false;
+            continue;
+          case "pin": {
+            // Same as pinThread: older Unpinned, Settled, or Snoozed undos would fight this pin.
+            for (const kind of ["pin", "settle", "snooze"] as const)
+              ThreadUndo.invalidate(kind, key);
+            const result = await pinMutation({
+              environmentId: thread.environmentId,
+              input: {
+                threadId: thread.id,
+                ...(step.orderKey === undefined ? {} : { orderKey: step.orderKey }),
+              },
+            });
+            if (result._tag === "Success") continue;
+            Dialog.alert(m(msg("Could not pin thread")), atomCommandFailureMessage(result, m));
+            return false;
+          }
+          case "reorder": {
+            ThreadUndo.invalidate("pin", key);
+            const reorder =
+              step.section === "pinned" ? reorderPinnedMutation : reorderActiveMutation;
+            const result = await reorder({
+              environmentId: thread.environmentId,
+              input: { threadId: thread.id, orderKey: step.orderKey },
+            });
+            if (result._tag === "Success") continue;
+            Dialog.alert(title, atomCommandFailureMessage(result, m));
+            return false;
+          }
+          case "group": {
+            const result = await setGroupMutation({
+              environmentId: thread.environmentId,
+              input: {
+                threadId: thread.id,
+                group: step.group,
+                expectedGroup: thread.group ?? null,
+              },
+            });
+            if (result._tag === "Success") continue;
+            Dialog.alert(m(msg("Could not update group")), atomCommandFailureMessage(result, m));
+            return false;
+          }
+        }
+      }
+      return true;
+    })();
+    if (moved) pending?.complete();
+    else pending?.cancel();
     appAtomRegistry.set(threadDropBusyAtom, false);
     return moved;
   };
@@ -1770,6 +1877,7 @@ export function useThreadListActions(): {
       setThreadAutoSettle(liveThread(thread), enabled),
     ),
     moveThread: useStableCallback(moveThread),
+    dropThread: useStableCallback(dropThread),
     renameThread: useStableCallback((thread: EnvironmentThreadShell) =>
       renameThread(liveThread(thread)),
     ),

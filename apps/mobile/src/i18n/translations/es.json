@@ -455,6 +455,7 @@
   "e708e26a76b0d6d4": "Arrastra para reordenar, fijar o resolver. Los cambios se guardan al soltar.",
   "d01cbbcbbb3545c6": "Subir",
   "020d18c320e5dd3f": "Bajar",
+  "9ec0cdef3268afa9": ["Mover a ", ["name"]],
   "3869625fab56d674": [["count", "plural", { "one": ["Mostrar más (", ["count"], " resuelto oculto)"], "other": ["Mostrar más (", ["count"], " resueltos ocultos)"] }]],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
   "d5b0e09ba936e07b": "En curso",
