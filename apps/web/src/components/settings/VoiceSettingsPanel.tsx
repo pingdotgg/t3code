@@ -1484,6 +1484,10 @@ export function VoiceSettingsPanel() {
           model || destination.cloudProvider || destination.device
             ? undefined
             : "voice-transcription-destination",
+        "speech-translate-to-english":
+          prepared && (catalog.loading || model?.supportsTranslation)
+            ? undefined
+            : "voice-transcription-destination",
         "speech-models": prepared ? undefined : "voice-transcription-destination",
         "speech-hardware": prepared && model ? undefined : "voice-transcription-destination",
         "speech-streaming": prepared && model ? undefined : "voice-transcription-destination",
@@ -1796,6 +1800,7 @@ export function VoiceSettingsPanel() {
         )}
         {model?.supportsTranslation ? (
           <SettingsRow
+            {...setting("speech-translate-to-english")}
             title={gt("Translate to English")}
             devicePreference
             description={gt("Speak any language and get English text.")}
