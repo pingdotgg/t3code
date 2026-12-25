@@ -68,6 +68,7 @@ const TEXT_GENERATION_FALLBACK_DRIVERS = [
   "muse",
   "pi",
   "opencode",
+  "githubCopilot",
   "antigravity",
 ].map((driver) => ProviderDriverKind.make(driver));
 

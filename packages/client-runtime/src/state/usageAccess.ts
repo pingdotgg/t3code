@@ -138,6 +138,7 @@ export function usageAccessReadsSentence(driver: string, resolve: M = mSource): 
     case "codex":
     case "pi":
     case "muse":
+    case "githubCopilot":
       return resolve(msg("Reads its session history."));
     default:
       return null;
