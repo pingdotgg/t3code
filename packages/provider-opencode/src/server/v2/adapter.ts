@@ -4545,7 +4545,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
     });
 
-    const reconcile = Effect.fn("OpenCode2Adapter.reconcile")(function* () {
+    const reconcile = Effect.fn("OpenCode2Adapter.reconcile")(function* (serverExited: boolean) {
       // Read deepest sessions first; subagent turns end before their waiting parents.
       const running = [...threads]
         .filter(([, state]) => state.active !== undefined)
@@ -4620,9 +4620,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* lock.withPermit(
         Effect.gen(function* () {
           for (const state of background) {
+            const roster = state.providerThread.pendingBackgroundTasks ?? [];
+            const lost = new Set<string>();
             for (const call of runningCalls(state)) {
               const child = call.child?.sessionId;
               if (child === undefined || !(child in active)) {
+                lost.add(call.nativeId);
                 yield* settleCall(call, "interrupted", LOST_BACKGROUND);
               }
             }
@@ -4632,6 +4635,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               session.reports.clear();
             }
             for (const session of sessions.toReversed()) yield* syncRoster(session);
+            // A server that only dropped its stream still reports a finished subagent to the agent.
+            const tasks = serverExited ? roster.filter((task) => lost.has(task.taskId)) : [];
+            if (tasks.length > 0) {
+              yield* emit({
+                type: "background_work.lost",
+                driver,
+                threadId: state.providerThread.appThreadId ?? input.threadId,
+                providerThreadId: state.providerThread.id,
+                tasks,
+              });
+            }
           }
           // Stopped off the lock this reconcile holds; one still running waits for a Stop.
           for (const thread of new Set([...strays.values()].map(rootOf))) {
@@ -4687,6 +4701,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         return { next, stream: yield* whileAlive(next.processExit, events) };
       }).pipe(Effect.onError(() => Scope.close(scope, Exit.void)));
       const previous = currentScope;
+      // The owner lends a new process only after the old one's exit resolved, so this never waits.
+      const serverExited =
+        connection.processExit !== undefined &&
+        (yield* connection.processExit.pipe(
+          Effect.as(true),
+          Effect.raceFirst(Effect.succeed(false)),
+        ));
       connection = next;
       client = next.client;
       nativeGoalSupport = supportsNativeGoals();
@@ -4722,8 +4743,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // An owned process's exit, rather than a read deadline, bounds recovery; the bounded retry
       // below then borrows a restarted server. HTTP waits stay outside the event lock so Stop can still settle.
       yield* next.processExit === undefined
-        ? reconcile().pipe(Effect.timeout(RECONCILE_TIMEOUT))
-        : whileAlive(next.processExit, reconcile());
+        ? reconcile(serverExited).pipe(Effect.timeout(RECONCILE_TIMEOUT))
+        : whileAlive(next.processExit, reconcile(serverExited));
       return stream;
     }).pipe(
       // Borrows and process exits stay bounded; only a live owned process is waited on above.
