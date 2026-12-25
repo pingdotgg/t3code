@@ -61,6 +61,8 @@ interface TurnAndSpendRow {
   readonly usageStatus: string | null;
   readonly model: string | null;
   readonly driver: string | null;
+  /** The provider of this turn. A thread can switch, and keeps only its first as the default. */
+  readonly ranBy: string | null;
   readonly localCommand: number | null;
   readonly inputTokens: number | null;
   readonly cachedInputTokens: number | null;
@@ -122,6 +124,7 @@ const make = Effect.gen(function* () {
         json_extract(thread.payload_json, '$.modelSelection.model')
       ) AS "model",
       thread.default_provider AS "driver",
+      COALESCE(ran.driver, ran.provider, thread.default_provider) AS "ranBy",
       json_extract(turn.payload_json, '$.turnTokenUsage.localCommand') AS "localCommand",
       json_extract(turn.payload_json, '$.turnTokenUsage.inputTokens') AS "inputTokens",
       json_extract(turn.payload_json, '$.turnTokenUsage.cachedInputTokens') AS "cachedInputTokens",
@@ -129,6 +132,8 @@ const make = Effect.gen(function* () {
       json_extract(turn.payload_json, '$.turnTokenUsage.outputTokens') AS "outputTokens"
     FROM orchestration_v2_projection_provider_turns AS turn
     JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = turn.thread_id
+    LEFT JOIN orchestration_v2_projection_provider_threads AS ran
+      ON ran.provider_thread_id = turn.provider_thread_id
     WHERE thread.deleted_at IS NULL
       AND turn.completed_at >= ${WRAPPED_FROM}
       AND turn.completed_at < ${WRAPPED_UNTIL}
@@ -248,7 +253,7 @@ const make = Effect.gen(function* () {
       const key = `${t}:${m ?? ""}`;
       const existing = spendTotals.get(key);
       if (existing) existing.usd += usd;
-      else spendTotals.set(key, { t, m, d: row.driver ?? "", usd });
+      else spendTotals.set(key, { t, m, d: row.ranBy ?? "", usd });
       if (Number.isFinite(endedAt)) {
         const dayMs = Math.floor(endedAt / 86_400_000) * 86_400_000;
         const dayKey = `${t}:${dayMs}`;
