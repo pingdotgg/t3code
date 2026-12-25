@@ -1866,13 +1866,21 @@ function AgentMessageFoldHeader(props: {
       />
       <Text
         numberOfLines={1}
-        className="max-w-[50%] shrink-0 font-t3-medium text-sm text-user-bubble-foreground-muted"
+        className={cn(
+          "font-t3-medium text-sm text-user-bubble-foreground-muted",
+          props.expanded ? "min-w-0 shrink" : "max-w-[50%] shrink-0",
+        )}
       >
         {label}
       </Text>
-      <Text numberOfLines={1} className="min-w-0 shrink text-sm text-user-bubble-foreground">
-        {props.summary}
-      </Text>
+      {/* The expanded body opens with the same line. */}
+      {props.expanded ? (
+        <View className="flex-1" />
+      ) : (
+        <Text numberOfLines={1} className="min-w-0 shrink text-sm text-user-bubble-foreground">
+          {props.summary}
+        </Text>
+      )}
       <ThreadDisclosureChevron
         expanded={props.expanded}
         collapsedDirection="down"
@@ -1988,9 +1996,14 @@ function ThreadAutomationMessageRow(props: {
           <Text className="font-t3-medium text-sm text-user-bubble-foreground-muted">
             <T>Automation</T>
           </Text>
-          <Text numberOfLines={1} className="min-w-0 shrink text-sm text-user-bubble-foreground">
-            {summary}
-          </Text>
+          {/* Without a task title the summary is the prompt's first line, which the body repeats. */}
+          {props.expanded && taskTitle === undefined ? (
+            <View className="flex-1" />
+          ) : (
+            <Text numberOfLines={1} className="min-w-0 shrink text-sm text-user-bubble-foreground">
+              {summary}
+            </Text>
+          )}
           <ThreadDisclosureChevron
             expanded={props.expanded}
             collapsedDirection="down"

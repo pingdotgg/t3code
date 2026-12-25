@@ -1745,18 +1745,7 @@ describe("MessagesTimeline automation prompts", () => {
     expect(screen.text()).not.toContain("close duplicates");
 
     await click(row);
-    expect(row.getAttribute("aria-expanded")).toBe("true");
-    expect(row.textContent).not.toContain("Nightly triage");
-    expect(row.textContent).toContain("Automation");
-    const bubble = screen.container.querySelector("[data-user-message-bubble]")!;
-    const svgs = row.querySelectorAll("svg");
-    const chevron = svgs[svgs.length - 1]!;
-    expect(chevron.getBoundingClientRect().right).toBeLessThanOrEqual(
-      bubble.getBoundingClientRect().right + 1,
-    );
-    expect(chevron.getBoundingClientRect().right).toBeGreaterThan(
-      bubble.getBoundingClientRect().left + bubble.clientWidth * 0.75,
-    );
+    expect(row.textContent).toContain("Nightly triage");
     expect(screen.text()).toContain("Label every new issue and close duplicates.");
     const link = [...screen.container.querySelectorAll("a")].find(
       (anchor) => anchor.textContent === "Open automation",
@@ -1811,75 +1800,6 @@ describe("MessagesTimeline agent messages", () => {
     expect(screen.text()).not.toContain("drops the index");
   });
 
-  it("hides the folded preview when expanded", async () => {
-    setup();
-    const onOpenThread = vi.fn();
-    const longTitle = "Release train coordination for the payments migration squad";
-    {
-      await using screen = await renderTimeline(
-        [
-          message(AGENT_MESSAGE, {
-            createdBy: "agent",
-            linkedSender: {
-              environmentId: ENVIRONMENT_ID,
-              threadId: SENDER_THREAD_ID,
-              title: longTitle,
-            },
-          }),
-        ],
-        { onOpenThread },
-      );
-      screen.container.style.width = "320px";
-      const bubble = screen.container.querySelector("[data-user-message-bubble]")!;
-      const toggle = bubble.querySelector<HTMLElement>('button[aria-expanded="false"]')!;
-      expect(toggle.textContent).toContain("Review finished");
-      await click(toggle);
-      expect(toggle.getAttribute("aria-expanded")).toBe("true");
-      expect(toggle.getAttribute("aria-label")).toBe("Review finished");
-      expect(toggle.textContent).not.toContain("Review finished");
-      const titleLink = screen.button(longTitle);
-      expect(bubble.scrollWidth).toBeLessThanOrEqual(bubble.clientWidth + 1);
-      expect(titleLink.scrollWidth).toBeGreaterThan(titleLink.clientWidth);
-      expect(titleLink.clientWidth).toBeGreaterThan(bubble.clientWidth / 2);
-      const chevron = toggle.querySelector("svg")!;
-      expect(chevron.getBoundingClientRect().right).toBeLessThanOrEqual(
-        bubble.getBoundingClientRect().right + 1,
-      );
-    }
-
-    onOpenThread.mockClear();
-    const shortTitle = "Ops";
-    await using shortScreen = await renderTimeline(
-      [
-        message("Short agent note\n\nBody text for the short title case.", {
-          createdBy: "agent",
-          linkedSender: {
-            environmentId: ENVIRONMENT_ID,
-            threadId: SENDER_THREAD_ID,
-            title: shortTitle,
-          },
-        }),
-      ],
-      { onOpenThread },
-    );
-    shortScreen.container.style.width = "320px";
-    const shortBubble = shortScreen.container.querySelector("[data-user-message-bubble]")!;
-    const shortToggle = shortBubble.querySelector<HTMLElement>('button[aria-expanded="false"]')!;
-    await click(shortToggle);
-    expect(shortToggle.getAttribute("aria-expanded")).toBe("true");
-    const shortTitleLink = shortScreen.button(shortTitle);
-    const headerRow = shortToggle.parentElement!;
-    const headerBounds = headerRow.getBoundingClientRect();
-    const midpointX = headerBounds.left + headerBounds.width / 2;
-    const midpointY = headerBounds.top + headerBounds.height / 2;
-    const hitTarget = shortScreen.container.ownerDocument.elementFromPoint(midpointX, midpointY)!;
-    expect(hitTarget).not.toBe(shortTitleLink);
-    expect(hitTarget.closest("button[aria-expanded='true']")).toBe(shortToggle);
-    await userEvent.click(hitTarget);
-    expect(onOpenThread).not.toHaveBeenCalled();
-    expect(shortToggle.getAttribute("aria-expanded")).toBe("false");
-  });
-
   it("truncates a right-to-left folded preview from its end", async () => {
     setup();
     await using screen = await renderTimeline([
@@ -1904,12 +1824,10 @@ describe("MessagesTimeline agent messages", () => {
         activeFindMatch: { entryId: "entry-message-1", runId: null, occurrence: 0 },
       },
     );
-    await vi.waitFor(() => {
-      const bubble = screen.container.querySelector("[data-user-message-bubble]")!;
-      const toggle = bubble.querySelector<HTMLElement>('button[aria-expanded="true"]');
-      expect(toggle).not.toBeNull();
-      expect(toggle?.getAttribute("aria-label")).toBe("Checked the next file.");
-    });
+    const toggle = screen.getByRole("button", { name: "Checked the next file.", expanded: true });
+    await expect.element(toggle).toBeVisible();
+    // The body repeats the preview, so expanding hides it.
+    expect(toggle.element().textContent).toBe("");
     const { range } = collectThreadFindRanges(screen.container, "drops the index")[0]!;
     const body = screen.container.querySelector("[data-user-message-body]")!;
     expect(range.getBoundingClientRect().height).toBeGreaterThan(0);

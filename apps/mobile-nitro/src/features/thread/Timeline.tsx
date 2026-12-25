@@ -714,7 +714,8 @@ const AutomationMessage = memo(function AutomationMessage(props: {
             >
               {m(msg("Automation"))}
             </Text>
-            {summary.length > 0 ? (
+            {/* Without a task title the summary is the prompt's first line, which the body repeats. */}
+            {summary.length > 0 && !(props.expanded && taskTitle === undefined) ? (
               <Text
                 fontSize={14}
                 color={theme.userBubbleForeground}
