@@ -729,6 +729,46 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
   });
 
   describe("pull request guide tools", () => {
+    it.effect("reads a guide outside a thread without picking a checkout for writes", () =>
+      Effect.gen(function* () {
+        const projects = ["a", "b"].map((name) => ({
+          ...makeProject(null),
+          id: ProjectId.make(name),
+          workspaceRoot: `/${name}`,
+          trackedFolders: [{ name: "t3code", path: `/${name}/t3code` }],
+        }));
+        const harness = yield* makeHarness({
+          projects,
+          pullRequests: {
+            projectCheckouts: () =>
+              Effect.succeed(
+                projects.map(({ id, trackedFolders }) => ({
+                  ...makeProject(),
+                  id,
+                  workspaceRoot: trackedFolders[0]!.path,
+                })),
+              ),
+          },
+        });
+        const target = { url: "https://github.com/t3tools/t3code/pull/7" };
+        const read = yield* harness.call(
+          "read_pull_request_guide",
+          target,
+          ["pull-requests"],
+          false,
+        );
+        expect(read.currentHeadSha).toBe(NO_GUIDE.currentHeadSha);
+        const write = yield* harness.call(
+          "write_pull_request_guides",
+          { pullRequests: [target] },
+          ["pull-requests"],
+          false,
+        );
+        expect(write.guides[0]?.detail).toContain(PullRequestReviewGuideService.AMBIGUOUS_CHECKOUT);
+        expect(yield* Ref.get(harness.guideRequests)).toEqual([]);
+      }),
+    );
+
     it.effect(
       "writes guides through the project whose checkout is each pull request's repository",
       () =>

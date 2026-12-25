@@ -214,6 +214,9 @@ const makeService = (input: {
       ],
       providers: [
         fakePullRequestProvider(identity.provider ?? "github", {
+          ...(identity.provider === "azure-devops" && {
+            repositoryKey: ({ canonicalKey }) => canonicalKey,
+          }),
           getChangeRequest: () =>
             Effect.succeed({ ...changeRequestDetail(input.headSha), ...input.detail }),
           getChangeRequestActivity: () => Effect.succeed(input.activity ?? activity),
@@ -535,7 +538,7 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
   );
 
   it.effect(
-    "stores a tracked Azure repository's guide under its full path for a bare list reference",
+    "stores separate guides for a tracked Azure repository's bare list reference and its origin fork",
     () =>
       Effect.gen(function* () {
         const repositories = yield* makeRepositories;
@@ -548,9 +551,25 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
           provider: SourceControlProviderKind.make("azure-devops"),
           name,
         });
+        const upstream = `${repositories.root}/upstream`;
+        yield* git(repositories.root, [
+          "clone",
+          "--quiet",
+          "--bare",
+          repositories.remote,
+          upstream,
+        ]);
+        yield* git(repositories.workspace, ["remote", "add", "upstream", upstream]);
         const service = yield* makeService({
           ...repositories,
-          identity: identity("app"),
+          identity: {
+            ...identity("app"),
+            origin: {
+              canonicalKey: identity("app-fork").canonicalKey,
+              remoteUrl: repositories.remote,
+            },
+          },
+          locator: { source: "git-remote", remoteName: "upstream", remoteUrl: upstream },
           projects: [
             {
               id: projectId,
@@ -574,6 +593,14 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
         assert.strictEqual(saved.guide?.headSha, repositories.headSha);
         const full = yield* service.get({ ...ref, repository: "acme/demo/_git/app" });
         assert.deepStrictEqual(full.guide, saved.guide);
+
+        const fork = { ...ref, repository: "acme/demo/_git/app-fork" };
+        assert.isNull((yield* service.get(fork)).guide);
+        yield* runs.generate(service, fork);
+        assert.strictEqual(
+          (yield* runs.settled(service, fork)).guide?.headSha,
+          repositories.headSha,
+        );
       }),
   );
 

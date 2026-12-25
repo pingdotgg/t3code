@@ -614,6 +614,7 @@ const make = Effect.gen(function* () {
 
   const locateAll = Effect.fn("PullRequestsToolkit.locateAll")(function* (
     targets: ReadonlyArray<Omit<PullRequestTargetInput, "threadId">>,
+    operation: "read" | "write",
   ) {
     const scope = yield* McpInvocationContext.requireMcpCapability("pull-requests");
     const callerThread =
@@ -636,23 +637,36 @@ const make = Effect.gen(function* () {
     const guideProject = Effect.fnUntraced(function* (
       target: Pick<ResolvedTarget, "host" | "repository">,
     ) {
-      const matches = (project: OrchestrationProjectShell) =>
-        PullRequestReviewGuideService.checkoutFor(project, target) !== undefined;
-      if (callerProject && matches(callerProject)) return callerProject;
-      const root = known.find(matches);
+      const checkout = (project: OrchestrationProjectShell) =>
+        PullRequestReviewGuideService.checkoutFor(project, target);
+      if (callerProject && checkout(callerProject)) return callerProject;
+      const root = known.find(checkout);
       if (root) return root;
-      const candidates = (yield* checkouts).filter(matches);
-      const local = candidates.find((project) => project.id === callerProject?.id);
-      if (local) return local;
+      const candidates = (yield* checkouts).map(checkout).filter((match) => match !== undefined);
+      const local = candidates.find(({ project }) => project.id === callerProject?.id);
+      if (local) return local.project;
       const [first] = candidates;
-      if (PullRequestReviewGuideService.hasMultipleCheckouts(candidates)) {
-        // A stored guide can still be read through the caller. Generation checks the checkout again.
-        if (callerProject) return callerProject;
-        return yield* new PullRequestGuideFailedError({
-          detail: PullRequestReviewGuideService.AMBIGUOUS_CHECKOUT,
-        });
+      if (!first) return undefined;
+      if (
+        !PullRequestReviewGuideService.hasMultipleCheckouts(
+          candidates.map(({ project }) => project),
+        )
+      ) {
+        return first.project;
       }
-      return first;
+      if (callerProject) return callerProject;
+      // A bare Azure name can match distinct repositories, even on the same host.
+      if (
+        operation === "read" &&
+        candidates.every(
+          ({ key }) => key.host === first.key.host && key.repository === first.key.repository,
+        )
+      ) {
+        return first.project;
+      }
+      return yield* new PullRequestGuideFailedError({
+        detail: PullRequestReviewGuideService.AMBIGUOUS_CHECKOUT,
+      });
     });
     return yield* Effect.forEach(targets, (input) =>
       Effect.gen(function* () {
@@ -1296,7 +1310,7 @@ const make = Effect.gen(function* () {
     unwatch_pull_request: writesThread((input) => setWatching(input, false)),
     write_pull_request_guides: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
-        const located = yield* locateAll(input.pullRequests);
+        const located = yield* locateAll(input.pullRequests, "write");
         const guides = yield* Effect.forEach(
           located,
           (entry) =>
@@ -1354,7 +1368,7 @@ const make = Effect.gen(function* () {
           const thread = yield* requireThread(PullRequestForgeError, undefined, false);
           named = yield* branchTarget(thread, yield* projectOf(thread, PullRequestForgeError));
         }
-        const [entry] = yield* locateAll([named]);
+        const [entry] = yield* locateAll([named], "read");
         if (entry !== undefined && entry.target === null) {
           return yield* new PullRequestGuideFailedError({ detail: entry.failure ?? "" });
         }
