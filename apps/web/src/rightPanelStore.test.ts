@@ -94,6 +94,22 @@ describe("rightPanelStore", () => {
     expect(shown).toBe(3);
   });
 
+  it("closing the active tab returns to the last viewed tab still open", () => {
+    const store = useRightPanelStore.getState();
+    const activeId = () =>
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)?.id;
+    for (const id of ["a", "b", "c", "d", "e"]) store.openTerminal(refA, id);
+    store.activateSurface(refA, "terminal:c");
+    store.activateSurface(refA, "terminal:b");
+    store.activateSurface(refA, "terminal:e");
+    store.closeSurface(refA, "terminal:e");
+    expect(activeId()).toBe("terminal:b");
+    // A tab closed in the background is skipped, by either close path.
+    store.closeSurface(refA, "terminal:c");
+    store.closeTerminal(refA, "terminal:b", "b");
+    expect(activeId()).toBe("terminal:d");
+  });
+
   it("records single and bulk tab closes, newest first", () => {
     const store = useRightPanelStore.getState();
     const pr = pullRequestSurface({
@@ -627,6 +643,7 @@ describe("rightPanelStore", () => {
     expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
       isOpen: true,
       activeSurfaceId: "file:README.md",
+      recentSurfaceIds: ["file:src/index.ts"],
       surfaces: [
         {
           id: "file:src/index.ts",
