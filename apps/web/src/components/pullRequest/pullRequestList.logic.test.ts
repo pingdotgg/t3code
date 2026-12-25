@@ -1,4 +1,6 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestAction, PullRequestListEntry } from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import {
   comparePullRequestsByRecency,
   mergePullRequestLists,
@@ -6,12 +8,7 @@ import {
 } from "@t3tools/client-runtime/pull-request-list-merge";
 import { toSortableTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import { pullRequestMergeReadinessTier } from "@t3tools/client-runtime/thread-pull-requests";
-import type {
-  EnvironmentId,
-  ProjectId,
-  PullRequestAction,
-  PullRequestListEntry,
-} from "@t3tools/contracts";
+import { matchesPullRequestQuery } from "@t3tools/shared/pullRequestComposerTrigger";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -20,7 +17,6 @@ import {
   filterPullRequestsByInvolvement,
   findProjectForRepository,
   matchesPullRequestFilters,
-  matchesPullRequestQuery,
   samePullRequestListCursors,
   pullRequestEntryKey,
   groupPullRequestsByInvolvement,

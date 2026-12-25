@@ -1,4 +1,12 @@
-import { Children, createContext, memo, type ReactNode, useContext } from "react";
+import {
+  Children,
+  createContext,
+  Fragment,
+  isValidElement,
+  memo,
+  type ReactNode,
+  useContext,
+} from "react";
 import { Platform } from "nitro-ui-core";
 import { type ColorValue, Text, View } from "nitro-ui-renderer";
 
@@ -35,7 +43,12 @@ export function SidebarList(props: { readonly children: ReactNode }) {
 /** An inset grouped card, like the RN app's ListSection: a footnote title over plain rows. */
 export function GroupedSection(props: {
   readonly title?: string;
+  /** Explains the section, or why its rows are locked. */
   readonly footer?: string;
+  /** What is wrong with the section's values, above the footer. */
+  readonly problem?: string | undefined;
+  /** Draws a hairline between rows, for forms. */
+  readonly separated?: boolean;
   readonly children: ReactNode;
 }) {
   const theme = useTheme();
@@ -88,8 +101,31 @@ export function GroupedSection(props: {
           cornerRadius: Platform.OS === "android" ? 28 : 24,
         }}
       >
-        {rows}
+        {props.separated === true
+          ? rows.map((row, index) => (
+              <Fragment key={isValidElement(row) ? row.key : index}>
+                {index > 0 ? (
+                  // iOS layout snaps to whole points, so a thinner line can round to nothing.
+                  <View
+                    layout={{ height: 1, marginLeft: 18 }}
+                    style={{ background: theme.separator }}
+                  />
+                ) : null}
+                {row}
+              </Fragment>
+            ))
+          : rows}
       </View>
+      {props.problem === undefined ? null : (
+        <Text
+          fontSize={size("footnote")}
+          color={theme.danger}
+          numberOfLines={0}
+          layout={{ paddingLeft: rem(1), paddingRight: rem(1) }}
+        >
+          {props.problem}
+        </Text>
+      )}
       {props.footer === undefined ? null : (
         <Text
           fontSize={size("footnote")}
@@ -109,6 +145,8 @@ export const GroupedRow = memo(function GroupedRow(props: {
   readonly iconColor?: ColorValue;
   readonly title: string;
   readonly subtitle?: string;
+  /** Lines the subtitle may take, 2 by default; 0 shows all of it. */
+  readonly subtitleLines?: number;
   readonly detail?: string;
   readonly chevron?: boolean;
   readonly tint?: ColorValue;
@@ -155,7 +193,11 @@ export const GroupedRow = memo(function GroupedRow(props: {
           >
             {props.title}
           </Text>
-          <Text fontSize={size("footnote")} color={theme.muted} numberOfLines={2}>
+          <Text
+            fontSize={size("footnote")}
+            color={theme.muted}
+            numberOfLines={props.subtitleLines ?? 2}
+          >
             {props.subtitle}
           </Text>
         </View>

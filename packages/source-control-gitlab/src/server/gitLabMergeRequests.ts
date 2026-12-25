@@ -5,7 +5,7 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { GitRefName, PositiveInt, TrimmedNonEmptyString } from "@t3tools/contracts";
+import { GitRefName, PositiveInt, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 
 export interface NormalizedGitLabMergeRequestRecord {
@@ -149,10 +149,12 @@ const decodeGitLabMergeRequestList = decodeJsonResult(Schema.Array(Schema.Unknow
 const decodeGitLabMergeRequest = decodeJsonResult(GitLabMergeRequestSchema);
 const decodeGitLabMergeRequestEntry = Schema.decodeUnknownExit(GitLabMergeRequestSchema);
 
-export function decodeGitLabMergeRequestListJson(
-  raw: string,
-): Result.Result<
-  ReadonlyArray<NormalizedGitLabMergeRequestRecord>,
+export function decodeGitLabMergeRequestListJson(raw: string): Result.Result<
+  {
+    readonly records: ReadonlyArray<NormalizedGitLabMergeRequestRecord>;
+    /** Count before decoding to avoid ending pagination on skipped rows. */
+    readonly rawCount: number;
+  },
   Cause.Cause<Schema.SchemaError>
 > {
   const result = decodeGitLabMergeRequestList(raw);
@@ -165,7 +167,7 @@ export function decodeGitLabMergeRequestListJson(
       }
       mergeRequests.push(normalizeGitLabMergeRequestRecord(decodedEntry.value));
     }
-    return Result.succeed(mergeRequests);
+    return Result.succeed({ records: mergeRequests, rawCount: result.success.length });
   }
   return Result.fail(result.failure);
 }

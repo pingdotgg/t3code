@@ -4,17 +4,15 @@ import {
   EventId,
   MessageId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
   ScheduledTaskId,
   ThreadId,
-  type OrchestrationV2DomainEvent,
-  type ServerProvider,
-  IssueTrackerKind,
-  type ThreadIssueLink,
-  type ThreadLinkedPullRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { IssueTrackerKind, type ThreadIssueLink } from "@t3tools/contracts/issue";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ThreadLinkedPullRequest } from "@t3tools/contracts/threadPullRequest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -248,6 +246,13 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         assert.isTrue(
           details.some((detail) =>
             detail.includes("orchestration_v2_projection_threads_project_settled_idx"),
+          ),
+          details.join("\n"),
+        );
+        // The few-hit branch must seek by thread ID even with a project filter.
+        assert.isTrue(
+          details.some(
+            (detail) => detail.startsWith("SEARCH threads ") && detail.includes("thread_id=?"),
           ),
           details.join("\n"),
         );
@@ -619,6 +624,12 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
             String.raw`Inspect [\_\_nested\_\_.py](https://example.test/Foo_(bar_(baz))) and [quoted-plan](https://example.test/double-hidden "say \"v2\"") now`,
           ),
           message(escaped, "heron-multiline-tail", "user", "Keep [c](https://x.dev/multi-kept\n)"),
+          message(
+            escaped,
+            "heron-prose",
+            "assistant",
+            "Edit \\_\\_prose\\_\\_.py and foo\\_bar\\_baz from C:\\Users\\me\\.t3\\shot.png per \\d+\\.\\d+ or `raw\\_span`\n\n```\nfenced\\_kept\n```",
+          ),
         ],
         projections.apply,
         { discard: true },
@@ -646,7 +657,7 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
       for (const [query, expectedSnippetPart] of [
         ["posts.$postId.tsx", "posts.$postId.tsx"],
         ["[[...slug]].tsx", "[[...slug]].tsx"],
-        ["esc.dev", String.raw`\[kept](https://esc.dev/x)`],
+        ["esc.dev", "[kept](https://esc.dev/x)"],
         ["retention", "[fix](retention)"],
         ["v1.2 #3", "v1.2 #3"],
         ["_badge_", "Open _badge_ now"],
@@ -655,6 +666,12 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
         ["_secondparagraph_", "_secondparagraph_"],
         ["__nested__.py", "Inspect __nested__.py and quoted-plan now"],
         ["multi-kept", "[c](https://x.dev/multi-kept )"],
+        [
+          "__prose__.py",
+          String.raw`Edit __prose__.py and foo_bar_baz from C:\Users\me\.t3\shot.png per \d+.\d+`,
+        ],
+        [String.raw`raw\_span`, String.raw`raw\_span fenced\_kept`],
+        [String.raw`fenced\_kept`, String.raw`fenced\_kept`],
       ] as const) {
         const hits = (yield* search.search({ query })).matches;
         assert.deepEqual(
@@ -679,6 +696,7 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
         "secondhidden",
         "bar_(baz)",
         "double-hidden",
+        "fenced_kept",
       ]) {
         assert.deepEqual((yield* search.search({ query: hidden })).matches, [], hidden);
       }
@@ -930,6 +948,96 @@ it.layer(layerTest)("ThreadSearch.searchOlderSettled", (it) => {
         yield* search.searchOlderSettled({ query: "#41", before, messageThreadIds: [] }),
         [id("linked-issue"), id("mentions-issue")],
       );
+    }),
+  );
+
+  it.effect("reads older settled candidates once while typing and follows every change", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const sql = yield* SqlClient.SqlClient;
+      const project = ProjectId.make("project:falcon");
+      yield* createProject(project);
+      const id = (name: string) => ThreadId.make(`thread:falcon-${name}`);
+      yield* Effect.forEach(
+        [
+          ...Array.from({ length: 12 }, (_, index) =>
+            thread(id(`fix-${index}`), project, {
+              title: `Fix auth falcon ${index % 3}`,
+              settledAt: at(10),
+              ...(index % 4 === 0 ? { createdBy: "agent" as const } : {}),
+            }),
+          ),
+          message(id("fix-1"), "falcon-1", "user", "fix it", { minute: 4 }),
+          message(id("fix-4"), "falcon-4", "user", "fix it", { minute: 2 }),
+          thread(id("other"), project, { title: "Falcon feathers", settledAt: at(10) }),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      const before = DateTime.formatIso(at(30));
+      const traced = traceSqlRouting();
+      const run = (
+        query: string,
+        options: {
+          readonly projectIds?: ReadonlyArray<ProjectId>;
+          readonly environmentLabel?: string;
+          readonly before?: string;
+        } = {},
+      ) =>
+        Effect.gen(function* () {
+          const input = { query, before, messageThreadIds: [id("other")], ...options };
+          const warm = yield* traced.trace(search.searchOlderSettled(input));
+          const fresh = yield* (yield* ThreadSearch.make).searchOlderSettled(input);
+          assert.deepEqual(warm, fresh, `warm and fresh results differ for "${query}"`);
+          return warm;
+        });
+      // Typing in one project, then across every project: each scope reads its candidates once.
+      for (const scope of [{ projectIds: [project] }, {}]) {
+        for (const query of ["f", "fi", "fix", "fix ", "fix a", "fix auth", "falcon 1"]) {
+          yield* run(query, scope);
+        }
+      }
+      const extracts = traced.queries.filter(({ query }) =>
+        /json_extract\(\s*threads\.payload_json,\s*'\$\.title'/.test(query),
+      ).length;
+      assert.equal(extracts, 2, "re-extracted older settled candidates for an unchanged database");
+      assert.include(yield* run("fix auth", { projectIds: [project] }), id("fix-1"));
+      // Scope (an empty one too), label and cut each read their own candidates.
+      assert.deepEqual(yield* run("falcon", { projectIds: [] }), []);
+      assert.include(yield* run("laptop falcon", { environmentLabel: "Laptop" }), id("fix-0"));
+      assert.deepEqual(yield* run("falcon", { before: DateTime.formatIso(at(5)) }), []);
+      // A rename, a direct project update and an archive show on the next search.
+      yield* projections.apply(
+        thread(id("other"), project, { title: "Osprey", settledAt: at(10) }),
+      );
+      assert.include(yield* run("osprey", { projectIds: [project] }), id("other"));
+      yield* sql`UPDATE projection_projects SET title = 'Kestrel' WHERE project_id = ${project}`;
+      assert.lengthOf(yield* run("kestrel", { projectIds: [project] }), 13);
+      yield* projections.apply(
+        thread(id("other"), project, { title: "Osprey", settledAt: at(10), archivedAt: at(11) }),
+      );
+      assert.notInclude(yield* run("osprey", { projectIds: [project] }), id("other"));
+      // A search inside a transaction that rolls back leaves nothing of it for the next one.
+      let inside: ReadonlyArray<ThreadId> = [];
+      const rolledBack = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* sql`UPDATE projection_projects SET title = 'Heron' WHERE project_id = ${project}`;
+            inside = yield* search.searchOlderSettled({
+              query: "heron",
+              before,
+              projectIds: [project],
+              messageThreadIds: [],
+            });
+            return yield* Effect.fail("rollback" as const);
+          }),
+        )
+        .pipe(Effect.flip);
+      assert.equal(rolledBack, "rollback");
+      assert.lengthOf(inside, 12);
+      assert.deepEqual(yield* run("heron", { projectIds: [project] }), []);
+      assert.lengthOf(yield* run("kestrel", { projectIds: [project] }), 12);
     }),
   );
 });
