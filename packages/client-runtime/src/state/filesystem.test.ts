@@ -215,6 +215,11 @@ describe("browse entry filtering", () => {
     expect(names("xyz")).toEqual([]);
   });
 
+  it("shows hidden folders without requiring a dot-prefixed query", () => {
+    expect(names("")).toContain(".t3");
+    expect(names("t3")).toContain(".t3");
+  });
+
   it("matches across NFD and NFC spellings of a name", () => {
     const decomposed = [{ name: "Cafe\u0301", fullPath: "~/Cafe\u0301" }];
     const composed = [{ name: "Caf\u00e9", fullPath: "~/Caf\u00e9" }];

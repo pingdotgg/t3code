@@ -106,8 +106,7 @@ export function filterFilesystemBrowseEntries(
   const normalizedQuery = query.normalize("NFC");
   const lowerQuery = query.toLowerCase();
   const foldedQuery = foldSearchText(query);
-  const showHidden = query.startsWith(".");
-  const candidates = entries.filter((entry) => showHidden || !entry.name.startsWith("."));
+  const candidates = entries;
   // A literal object per call: spreading shared options here dominated filtering large folders.
   const score = (value: string, scoreQuery: string) =>
     scoreQueryMatch({
