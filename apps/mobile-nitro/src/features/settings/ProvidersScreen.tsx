@@ -17,6 +17,7 @@ import {
   providerAccountHasContent,
   providerAccountStatus,
   providerNames,
+  providerSignOutBlocked,
   providerSignOutNote,
   providerUsesCredentials,
   signsInOutsideApp,
@@ -284,6 +285,7 @@ export function ProviderAccount(props: {
     !active &&
     (signOutOfAgent ||
       (signedIn && (provider.auth.canLogout ?? provider.setup?.canAuthenticate) === true));
+  const signOutBlocked = active ? null : providerSignOutBlocked(provider);
   const agentAction = active ? undefined : provider.auth.action;
   const documentationUrl = needsExternalSetup ? provider.setup?.documentationUrl : undefined;
   const disabled = pending || authError !== null || discovering || state === null;
@@ -483,7 +485,18 @@ export function ProviderAccount(props: {
             disabled: signOutOfAgent ? pending : disabled,
           },
         ]
-      : []),
+      : signOutBlocked !== null
+        ? [
+            {
+              id: "signOut",
+              title: m(msg("Sign out")),
+              subtitle: m(signOutBlocked),
+              systemImage: "rectangle.portrait.and.arrow.right",
+              destructive: true,
+              disabled: true,
+            },
+          ]
+        : []),
   ];
   const selectItem = (id: string) => {
     if (id === "signOut") void signOut();

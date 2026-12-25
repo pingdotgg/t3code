@@ -9086,6 +9086,7 @@
   "945b72d3ecaa2705": "The project's ID, not its name.",
   "179f379d4573d10f": "e.g. dsh",
   "41379495b4ddb3c5": ["This also signs out Copilot in the terminal and every other GitHub Copilot provider that uses this login on ", ["environment"], "."],
+  "78331b9f7518abcd": "Copilot is using your GitHub CLI login, so you can't sign out here. Use Switch account to give Copilot its own login.",
   "e5b98b9e13862f12": [["provider"], " found no system keychain on ", ["environment"], ". It can save your sign-in in a file there without encryption. Anyone who can read your files could use it."],
   "f01602eaa3509e7f": "Arguments",
   "65b8ffd0eb87c542": "One per row, in order. Each is passed exactly as written, so leave out quotes.",

@@ -16,6 +16,7 @@ import {
   providerAccountHasContent,
   providerAccountStatus,
   providerNames,
+  providerSignOutBlocked,
   providerSignOutNote,
   providerUsesCredentials,
   signsInOutsideApp,
@@ -190,6 +191,7 @@ export function ProviderAccount({
   const canSignOut =
     !active &&
     (signOutOfAgent || (signedIn && (provider.auth.canLogout ?? provider.setup?.canAuthenticate)));
+  const signOutBlocked = active ? null : providerSignOutBlocked(provider);
   const agentAction = active ? undefined : provider.auth.action;
   const documentationUrl = needsExternalSetup ? provider.setup?.documentationUrl : undefined;
   const showCallback =
@@ -336,7 +338,17 @@ export function ProviderAccount({
             },
           },
         ]
-      : []),
+      : signOutBlocked !== null
+        ? [
+            {
+              id: "signOut",
+              title: gt`Sign out`,
+              subtitle: m(signOutBlocked),
+              image: "rectangle.portrait.and.arrow.right",
+              attributes: { destructive: true, disabled: true },
+            },
+          ]
+        : []),
   ];
   const trailing = pending ? (
     <View className="h-11 w-11 items-center justify-center">
