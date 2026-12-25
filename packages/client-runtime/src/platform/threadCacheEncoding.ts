@@ -212,16 +212,42 @@ interface EncodedRow {
 }
 
 /**
- * Whether a stored thread record is absent or older than `sequence`, without decoding it. A
- * record leads with its ids, then its snapshot's sequence; quotes inside an id are escaped, so
- * the first match is that field. A record with no readable sequence is not older: a reader
- * discards it.
+ * Whether a stored thread record is absent, from another event log, or older than `sequence`. A
+ * record leads with its ids, then its snapshot's sequence and event log id; quotes inside an id
+ * are escaped, so the first match is that field. An unreadable record is not older.
  */
-export function storedThreadIsOlderThan(raw: unknown, sequence: number): boolean {
+export function storedThreadIsOlderThan(
+  raw: unknown,
+  sequence: number,
+  eventLogId?: string,
+): boolean {
   if (raw === undefined) return true;
   if (typeof raw !== "string") return false;
-  const stored = /"snapshot":\{"snapshotSequence":(\d+)[,}]/.exec(raw);
-  return stored !== null && Number(stored[1]) < sequence;
+  const stored = /"snapshot":\{"snapshotSequence":(\d+)(?=[,}])/.exec(raw);
+  if (stored === null) return false;
+  let storedEventLogId: string | undefined;
+  const snapshotFieldsStart = stored.index + stored[0].length;
+  if (raw.startsWith(',"eventLogId":', snapshotFieldsStart)) {
+    const field = /,"eventLogId":("(?:[^"\\]|\\.)*")(?=[,}])/y;
+    field.lastIndex = snapshotFieldsStart;
+    const matched = field.exec(raw);
+    if (matched === null) return false;
+    try {
+      const decoded: unknown = JSON.parse(matched[1]!);
+      if (typeof decoded !== "string") return false;
+      storedEventLogId = decoded;
+    } catch {
+      return false;
+    }
+  }
+  if (
+    eventLogId !== undefined &&
+    storedEventLogId !== undefined &&
+    storedEventLogId !== eventLogId
+  ) {
+    return true;
+  }
+  return Number(stored[1]) < sequence;
 }
 
 /**

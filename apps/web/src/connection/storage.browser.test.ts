@@ -28,18 +28,32 @@ describe("IndexedDB thread cache", () => {
       const cache = yield* Persistence.EnvironmentCacheStore;
       const environmentId = EnvironmentId.make("thread-background-save");
       const projection = makeThreadProjectionFixture();
-      const sequenceAfter = (snapshotSequence: number, wanted = true) =>
+      const snapshot = (snapshotSequence: number, eventLogId?: string) => ({
+        snapshotSequence,
+        ...(eventLogId === undefined ? {} : { eventLogId }),
+        projection,
+      });
+      const sequenceAfter = (
+        snapshotSequence: number,
+        { eventLogId, wanted = true }: { eventLogId?: string; wanted?: boolean } = {},
+      ) =>
         cache
-          .saveThreadIfNewer(environmentId, { snapshotSequence, projection }, () => wanted)
+          .saveThreadIfNewer(environmentId, snapshot(snapshotSequence, eventLogId), () => wanted)
           .pipe(
             Effect.andThen(cache.loadThread(environmentId, projection.thread.id)),
-            Effect.map(Option.map((snapshot) => snapshot.snapshotSequence)),
+            Effect.map(Option.map((stored) => stored.snapshotSequence)),
           );
-      expect(yield* sequenceAfter(11, false)).toEqual(Option.none());
+      expect(yield* sequenceAfter(11, { wanted: false })).toEqual(Option.none());
       expect(yield* sequenceAfter(11)).toEqual(Option.some(11));
-      yield* cache.saveThread(environmentId, { snapshotSequence: 12, projection });
+      yield* cache.saveThread(environmentId, snapshot(12));
       expect(yield* sequenceAfter(11)).toEqual(Option.some(12));
       expect(yield* sequenceAfter(13)).toEqual(Option.some(13));
+      yield* cache.saveThread(environmentId, snapshot(500, "log-before-restore"));
+      expect(yield* sequenceAfter(100, { eventLogId: "log-restored" })).toEqual(Option.some(100));
+      yield* cache.saveThread(environmentId, snapshot(500, "log-before-restore"));
+      expect(yield* sequenceAfter(499, { eventLogId: "log-before-restore" })).toEqual(
+        Option.some(500),
+      );
       yield* cache.clear(environmentId);
     }).pipe(Effect.provide(ConnectionStorage.layer)),
   );

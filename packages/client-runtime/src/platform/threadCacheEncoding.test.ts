@@ -190,6 +190,47 @@ describe("cooperative thread cache encoding", () => {
     }),
   );
 
+  it.effect("replaces a cached record from another event log even at a lower sequence", () =>
+    Effect.gen(function* () {
+      const projection = projectionWith(2);
+      for (const format of ["full", "compact"] as const) {
+        for (const eventLogId of ["log-before-restore", 'log-"before"\\restore']) {
+          const record = stored(projection);
+          const raw = Option.getOrThrow(
+            yield* makeStoredThreadSnapshotEncoder({ format })({
+              ...record,
+              snapshot: { ...record.snapshot, snapshotSequence: 500, eventLogId },
+            }),
+          );
+          // Another event log supersedes the cached copy, even at the same or lower sequence.
+          expect(storedThreadIsOlderThan(raw, 100, "log-restored")).toBe(true);
+          expect(storedThreadIsOlderThan(raw, 500, "log-restored")).toBe(true);
+          expect(storedThreadIsOlderThan(raw, 499, eventLogId)).toBe(false);
+          expect(storedThreadIsOlderThan(raw, 500, eventLogId)).toBe(false);
+          expect(storedThreadIsOlderThan(raw, 501, eventLogId)).toBe(true);
+          // Without both ids to compare, the sequence alone decides.
+          expect(storedThreadIsOlderThan(raw, 100)).toBe(false);
+          expect(storedThreadIsOlderThan(raw, 501)).toBe(true);
+          expect(storedThreadIsOlderThan(raw, 100, undefined)).toBe(false);
+          // Legacy records without an event log id also fall back to the sequence.
+          const legacy = JSON.parse(raw);
+          delete legacy.snapshot.eventLogId;
+          const legacyRaw = JSON.stringify(legacy);
+          expect(storedThreadIsOlderThan(legacyRaw, 100, "log-restored")).toBe(false);
+          expect(storedThreadIsOlderThan(legacyRaw, 501, "log-restored")).toBe(true);
+        }
+      }
+      // A record whose event log id cannot be read is left for a reader to discard.
+      expect(
+        storedThreadIsOlderThan(
+          '{"snapshot":{"snapshotSequence":7,"eventLogId":"unterminated}',
+          8,
+          "log-restored",
+        ),
+      ).toBe(false);
+    }),
+  );
+
   it.effect("a cleared save no longer writes and does not drop the save that replaced it", () =>
     Effect.gen(function* () {
       const order = makeThreadCacheWriteOrder();

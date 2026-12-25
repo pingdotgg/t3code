@@ -266,7 +266,11 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
         // This app is the store's only writer, and `wanted` rules out its own readers.
         if (
           !wanted() ||
-          !storedThreadIsOlderThan(Option.getOrUndefined(stored), snapshot.snapshotSequence)
+          !storedThreadIsOlderThan(
+            Option.getOrUndefined(stored),
+            snapshot.snapshotSequence,
+            snapshot.eventLogId,
+          )
         )
           return false;
         yield* database

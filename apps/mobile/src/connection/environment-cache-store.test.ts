@@ -465,6 +465,34 @@ describe("mobile SQLite environment cache store", () => {
     }),
   );
 
+  it.effect("replaces a cached thread from another event log even at a lower sequence", () =>
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      const store = yield* make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+      );
+      const before = {
+        ...THREAD_SNAPSHOT,
+        snapshotSequence: 500,
+        eventLogId: "log-before-restore",
+      };
+      yield* store.saveThread(ENVIRONMENT_ID, before);
+      const restored = {
+        ...THREAD_SNAPSHOT,
+        snapshotSequence: 100,
+        eventLogId: "log-restored",
+      };
+      expect(yield* store.saveThreadIfNewer(ENVIRONMENT_ID, restored, () => true)).toBe(true);
+      expect(Option.getOrThrow(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID))).toEqual(
+        restored,
+      );
+      const newer = { ...restored, snapshotSequence: 101 };
+      expect(yield* store.saveThreadIfNewer(ENVIRONMENT_ID, newer, () => true)).toBe(true);
+      expect(yield* store.saveThreadIfNewer(ENVIRONMENT_ID, restored, () => true)).toBe(false);
+      expect(Option.getOrThrow(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID))).toEqual(newer);
+    }),
+  );
+
   it.effect("round-trips compact exactly and restores shared items before returning", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();

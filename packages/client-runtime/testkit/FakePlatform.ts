@@ -431,8 +431,18 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
             Effect.sync(() => {
               const key = threadKey(environmentId, snapshot.projection.thread.id);
               const stored = threadCache.get(key);
-              if (!wanted() || (stored?.snapshotSequence ?? -1) >= snapshot.snapshotSequence)
+              const sameEventLog =
+                stored?.eventLogId === undefined ||
+                snapshot.eventLogId === undefined ||
+                stored.eventLogId === snapshot.eventLogId;
+              if (
+                !wanted() ||
+                (stored !== undefined &&
+                  sameEventLog &&
+                  stored.snapshotSequence >= snapshot.snapshotSequence)
+              ) {
                 return false;
+              }
               counters.threadSaves += 1;
               threadCache.set(key, snapshot);
               return true;

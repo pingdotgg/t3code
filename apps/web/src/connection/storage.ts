@@ -1151,6 +1151,7 @@ export const layer = Layer.effectContext(
                 storedThreadIsOlderThan(
                   isPackedThread(stored) ? stored.head : stored,
                   snapshot.snapshotSequence,
+                  snapshot.eventLogId,
                 ),
             ),
           );
