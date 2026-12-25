@@ -359,19 +359,30 @@ describe("applyAntigravityAcpModelSelection", () => {
   );
 
   it.effect.each([
-    { name: "missing model option", configOptions: [] },
+    { name: "missing model option with explicit model", configOptions: [], model: "gemini-saved" },
     {
-      name: "empty model options list",
+      name: "empty model options list with explicit model",
       configOptions: [{ ...modelConfig, currentValue: "", options: [] }],
+      model: "gemini-saved",
+    },
+    {
+      name: "missing model option with default model",
+      configOptions: [],
+      model: ANTIGRAVITY_DEFAULT_MODEL,
+    },
+    {
+      name: "empty model options list with unset model",
+      configOptions: [{ ...modelConfig, currentValue: "", options: [] }],
+      model: undefined,
     },
   ])(
     "fails with an internal error instead of invalidParams when the runtime has $name",
-    ({ configOptions }) =>
+    ({ configOptions, model }) =>
       Effect.gen(function* () {
         const { runtime, selections } = makeModelRuntime(configOptions);
         const error = yield* applyAntigravityAcpModelSelection({
           runtime,
-          model: "gemini-saved",
+          model,
           mapError: (cause) => cause,
         }).pipe(Effect.flip);
 

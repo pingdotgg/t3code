@@ -350,12 +350,6 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
     const configOptions = yield* input.runtime.getConfigOptions;
     const modelConfig = configOptions.find((option) => option.id === "model");
     const current = modelConfig?.type === "select" ? modelConfig.currentValue : undefined;
-    const resolved = resolveAntigravityModel({
-      configOptions,
-      model: input.model,
-      defaultModel: input.defaultModel,
-    });
-    if (resolved === undefined) return current;
     const listed = antigravityModelOptions(configOptions).map((option) => option.value);
     if (listed.length === 0) {
       // Offline startup leaves agy's model catalog empty; invalidParams would keep that worker alive.
@@ -365,6 +359,12 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
         ),
       );
     }
+    const resolved = resolveAntigravityModel({
+      configOptions,
+      model: input.model,
+      defaultModel: input.defaultModel,
+    });
+    if (resolved === undefined) return current;
     const unlisted = !listed.includes(resolved);
     yield* input.runtime
       .setConfigOption("model", resolved, {

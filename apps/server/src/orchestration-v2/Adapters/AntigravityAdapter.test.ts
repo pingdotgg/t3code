@@ -14,6 +14,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -3346,9 +3347,9 @@ describe("AntigravityAdapter workspace change", () => {
 describe("AntigravityAdapter empty model catalog recovery", () => {
   // regression: #48385 an offline-booted Antigravity worker returns empty model configOptions;
   // retrying after reconnect must restart that worker instead of failing locally forever.
-  it.effect(
-    "restarts an offline-booted worker with empty model configOptions on the next turn",
-    () =>
+  it.effect.each(["gemini-test-low", ANTIGRAVITY_DEFAULT_MODEL] as const)(
+    "restarts an offline-booted worker with empty model configOptions on the next turn (%s)",
+    (model) =>
       Effect.gen(function* () {
         const emptyResult = (id: string) => ({
           ...agyStartResult(id, { omitConfig: true }),
@@ -3359,7 +3360,10 @@ describe("AntigravityAdapter empty model catalog recovery", () => {
             configOptions: [],
           },
         });
+        const instanceId = ProviderInstanceId.make("antigravity-test");
         const agy = yield* openAgyHarness({
+          instanceId,
+          modelSelection: { instanceId, model },
           runtime: (index) =>
             index === 1 || index === 2
               ? {
