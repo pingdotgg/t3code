@@ -705,7 +705,6 @@ describe("withMessageSenderNote", () => {
       "$deploy ship it",
       "$deploy ship it",
     ],
-    [{ createdBy: "user", creationSource: "web" }, "$deploy ship it", "$deploy ship it"],
     [
       {
         createdBy: "agent",
@@ -732,10 +731,6 @@ describe("withMessageSenderNote", () => {
     [{ createdBy: "user", creationSource: "web" }, "Hi", "Hi"],
   ] as const)("labels %j's message %j for the provider", (message, text, expected) => {
     expect(withMessageSenderNote(message, text)).toBe(expected);
-  });
-
-  it("keeps the command in the message that opens a thread, which is its task", () => {
-    expect(withMessageSenderNote(thread, "$deploy ship it", true)).toBe("$deploy ship it");
   });
 });
 

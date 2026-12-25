@@ -47,7 +47,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
               item.providerThreadId === attempt.providerThreadId &&
               item.messageId !== providerMessage.id &&
               !item.textOmitted &&
-              !isSlashCommandMessage({ ...item, role: "user" }) &&
+              !isSlashCommandMessage({ ...item, role: "user" }, false) &&
               (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
                 ? [withMessageReferences(item, input.session, false)]
                 : [],

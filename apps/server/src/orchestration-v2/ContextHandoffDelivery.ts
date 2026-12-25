@@ -1,10 +1,13 @@
-import type { RunId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import type { MessageId, RunId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 import {
   isAgentRelayedPrompt,
   isCompactionCommandMessage,
   type OrchestrationV2Actor,
   type OrchestrationV2ContextHandoff,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2Run,
+  type OrchestrationV2RunAttempt,
 } from "@t3tools/contracts/orchestrationV2";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { ContextHandoffBudgetError } from "@t3tools/provider-core/server/failure";
@@ -22,6 +25,14 @@ const SLASH_COMMAND = /^\s*\/[^\s/]+(?:\s|$)/u;
 const QUOTED_SLASH_COMMAND = /(?<=^|\s)\/(?=[^\s/]+(?:\s|$))/gu;
 const quoteSlashCommands = (text: string) => text.replace(QUOTED_SLASH_COMMAND, "/\u2060");
 
+/** Whether a run's message is the thread's opening task. A restarting steer replaces that message. */
+export const runOpensThread = (
+  run: Pick<OrchestrationV2Run, "id" | "ordinal">,
+  attempts: ReadonlyArray<Pick<OrchestrationV2RunAttempt, "runId" | "reason">>,
+): boolean =>
+  run.ordinal === 1 &&
+  !attempts.some((attempt) => attempt.runId === run.id && attempt.reason === "steering_restart");
+
 /**
  * Providers only run a native command that opens the prompt, so its turn defers inline context to
  * the next one. A message an agent relayed reaches the provider behind its sender line, so it runs
@@ -35,7 +46,7 @@ export const isSlashCommandMessage = (
     readonly scheduledTaskId?: ScheduledTaskId | undefined;
     readonly attachments?: ReadonlyArray<unknown> | undefined;
   },
-  opensThread = false,
+  opensThread: boolean,
 ): boolean =>
   message.role === "user" &&
   SLASH_COMMAND.test(message.text) &&
@@ -43,6 +54,22 @@ export const isSlashCommandMessage = (
     message.createdBy !== undefined &&
     isAgentRelayedPrompt({ ...message, createdBy: message.createdBy }, opensThread)
   );
+
+/** The messages whose turns deferred inline context, the thread's opening command included. */
+export const slashCommandMessageIdsOf = (projection: {
+  readonly messages: ReadonlyArray<OrchestrationV2ConversationMessage>;
+  readonly runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "ordinal" | "userMessageId">>;
+  readonly attempts: ReadonlyArray<Pick<OrchestrationV2RunAttempt, "runId" | "reason">>;
+}): ReadonlySet<MessageId> => {
+  const openingMessageId = projection.runs.find((run) =>
+    runOpensThread(run, projection.attempts),
+  )?.userMessageId;
+  return new Set(
+    projection.messages
+      .filter((message) => isSlashCommandMessage(message, message.id === openingMessageId))
+      .map((message) => message.id),
+  );
+};
 
 /** The provider prompt for a turn that carries inline context ahead of the user's text. */
 export const withInlineContext = (context: string, userText: string): string =>

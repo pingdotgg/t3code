@@ -33,8 +33,8 @@ function threadMessageReference(message: PromptMessage): string {
 }
 
 /**
- * Another thread's message, unless it opens this thread: that one is the thread's task. Commands
- * and skill mentions get no sender note and must reach the provider as sent.
+ * Another thread's message, unless it opens this thread: that one is the thread's task.
+ * `/compact` and `/goal` get no sender note and must reach the provider as sent.
  */
 function isThreadMessage(message: PromptMessage, opensThread: boolean) {
   return (

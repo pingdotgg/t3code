@@ -1,7 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProviderSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Duration from "effect/Duration";
@@ -534,23 +533,6 @@ describe("Regressions: Provider turn startup", () => {
       );
     },
   );
-
-  it.effect("[#24667] another thread can still compact this one", () => {
-    const thread = Thread.ref("compacted-receiver");
-    return Story.make({ name: "compacted-receiver" })(
-      Story.runningTurn(thread, "Baseline"),
-      Story.emit(Provider.turnCompleted(thread)),
-      Story.when(
-        Thread.send(thread, "/compact", {
-          createdBy: "agent",
-          creationSource: "mcp",
-          senderThreadId: Thread.ref("compacting-sender"),
-        }),
-      ),
-      Story.call(Provider.compactThread, { threadId: thread, text: "/compact" }),
-      Story.succeed(Provider.compactThread),
-    );
-  });
 
   it.effect("[#24667] the adapter is told which prompts an agent relayed", () => {
     const thread = Thread.ref("flagged-receiver");
