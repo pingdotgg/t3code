@@ -3,7 +3,7 @@ import { resourceCache } from "@clerk/expo/resource-cache";
 import { tokenCache } from "@clerk/expo/token-cache";
 import type { ReactNode } from "react";
 
-import { cloudAccountService, deactivateCloudRelayAccount } from "./cloudAccountService";
+import { attachCloudAccount, deactivateCloudRelayAccount } from "./cloudAccountService";
 import { resolveCloudPublicConfig } from "./publicConfig";
 
 const cloudConfig = resolveCloudPublicConfig();
@@ -15,7 +15,7 @@ if (publishableKey) {
   // observes it for the app's lifetime without a React subscription. Clerk
   // reads the resource cache only when this creates the singleton; without
   // it, a launch load that fails offline is never retried.
-  cloudAccountService.attach(
+  attachCloudAccount(
     getClerkInstance({ publishableKey, __experimental_resourceCache: resourceCache }),
   );
 } else {

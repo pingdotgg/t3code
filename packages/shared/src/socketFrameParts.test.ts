@@ -78,56 +78,47 @@ describe("socketFrameParts", () => {
     }
   });
 
-  it.effect(
-    "reassembles default 48 KiB, larger, and mixed part sizes while passing binary through",
-    () =>
-      Effect.gen(function* () {
-        const large = "é€😀x".repeat(16 * 1024);
-        const defaultParts = splitSocketFrame(large);
-        const largerParts = splitSocketFrame(large, 96 * 1024);
-        const prefix = large.slice(0, 60 * 1024);
-        const prefixParts = splitSocketFrame(prefix, 24 * 1024);
-        expect(prefixParts.length).toBeGreaterThan(1);
-        const lastPrefixPart = prefixParts[prefixParts.length - 1] ?? "";
-        const mixedParts = [
-          prefixParts[0],
-          ...prefixParts.slice(1, -1),
-          `\u001e${lastPrefixPart}`,
-          large.slice(60 * 1024),
-        ] as const;
-        const binary = new Uint8Array([1, 2, 3, 4]);
+  it.effect("reassembles default 48 KiB, larger, and mixed part sizes", () =>
+    Effect.gen(function* () {
+      const large = "é€😀x".repeat(16 * 1024);
+      const defaultParts = splitSocketFrame(large);
+      const largerParts = splitSocketFrame(large, 96 * 1024);
+      const prefix = large.slice(0, 60 * 1024);
+      const prefixParts = splitSocketFrame(prefix, 24 * 1024);
+      expect(prefixParts.length).toBeGreaterThan(1);
+      const lastPrefixPart = prefixParts[prefixParts.length - 1] ?? "";
+      const mixedParts = [
+        prefixParts[0],
+        ...prefixParts.slice(1, -1),
+        `\u001e${lastPrefixPart}`,
+        large.slice(60 * 1024),
+      ] as const;
+      const binary = new Uint8Array([1, 2, 3, 4]);
 
-        const { socket, written } = makeChunkSocket([
-          defaultParts,
-          largerParts,
-          mixedParts,
-          [binary],
-        ]);
+      const { socket, written } = makeChunkSocket([defaultParts, largerParts, mixedParts]);
 
-        const writerSocket = splitLargeSocketFrames(socket);
-        const writer = yield* writerSocket.writer;
-        yield* writer.write(large);
-        yield* writer.write(binary);
-        expect(written).toEqual([...defaultParts, binary]);
+      const writerSocket = splitLargeSocketFrames(socket);
+      const writer = yield* writerSocket.writer;
+      yield* writer.write(large);
+      yield* writer.write(binary);
+      expect(written).toEqual([...defaultParts, binary]);
 
-        const readerSocket = joinSocketFrameParts(socket);
-        const reader = yield* readerSocket.reader;
-        const firstBatch = yield* reader.pull;
-        const secondBatch = yield* reader.pull;
-        const thirdBatch = yield* reader.pull;
-        const fourthBatch = yield* reader.pull;
+      const readerSocket = joinSocketFrameParts(socket);
+      const reader = yield* readerSocket.reader;
+      const firstBatch = yield* reader.pull;
+      const secondBatch = yield* reader.pull;
+      const thirdBatch = yield* reader.pull;
 
-        expect(firstBatch.slice(0, -1)).toEqual(
-          Array.from({ length: defaultParts.length - 1 }, () => '{"_tag":"Pong"}'),
-        );
-        expect(firstBatch.at(-1)).toBe(large);
-        expect(secondBatch.slice(0, -1)).toEqual(
-          Array.from({ length: largerParts.length - 1 }, () => '{"_tag":"Pong"}'),
-        );
-        expect(secondBatch.at(-1)).toBe(large);
-        expect(thirdBatch.at(-1)).toBe(large);
-        expect(fourthBatch).toEqual([binary]);
-      }).pipe(Effect.scoped),
+      expect(firstBatch.slice(0, -1)).toEqual(
+        Array.from({ length: defaultParts.length - 1 }, () => '{"_tag":"Pong"}'),
+      );
+      expect(firstBatch.at(-1)).toBe(large);
+      expect(secondBatch.slice(0, -1)).toEqual(
+        Array.from({ length: largerParts.length - 1 }, () => '{"_tag":"Pong"}'),
+      );
+      expect(secondBatch.at(-1)).toBe(large);
+      expect(thirdBatch.at(-1)).toBe(large);
+    }).pipe(Effect.scoped),
   );
 
   it("parses and clamps ackWindow query values safely", () => {

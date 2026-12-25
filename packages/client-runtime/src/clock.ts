@@ -103,6 +103,41 @@ export const minuteTick: ClockStore<string> = makeTickStore(
 // How far each environment's clock runs ahead of this one. Timers read it on
 // every tick, so a reconnect's new reading lands without a re-render.
 const serverClockOffsets = new Map<EnvironmentId, number>();
+interface Link {
+  readonly environmentId: EnvironmentId;
+  readonly millis: number;
+  open: boolean;
+}
+const links = new Set<Link>();
+
+/** Measured once per connection. The returned function says that the connection has ended. */
+export const recordRoundTrip = (environmentId: EnvironmentId, millis: number) => {
+  const link: Link = { environmentId, millis, open: true };
+  links.add(link);
+  // The last connection to an environment stays until the next one opens.
+  const forgetEnded = () => {
+    const known = [...links].filter((other) => other.environmentId === environmentId);
+    if (!known.some((other) => other.open)) return;
+    for (const other of known) if (!other.open) links.delete(other);
+  };
+  forgetEnded();
+  return () => {
+    link.open = false;
+    forgetEnded();
+  };
+};
+
+/**
+ * Whether the best open connection is slow, to one environment or to any. While none is open, the
+ * last ones decide: a client that is reconnecting over a slow link still has a slow link.
+ */
+export const linkLooksSlow = (environmentId?: EnvironmentId) => {
+  const known = [...links].filter(
+    (link) => environmentId === undefined || link.environmentId === environmentId,
+  );
+  const open = known.filter((link) => link.open);
+  return known.length > 0 && (open.length > 0 ? open : known).every(({ millis }) => millis >= 400);
+};
 
 /**
  * The host stamped `serverTimeMs` between the request and its reply, so the

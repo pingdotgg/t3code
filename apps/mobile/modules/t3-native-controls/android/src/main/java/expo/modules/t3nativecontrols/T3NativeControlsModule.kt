@@ -11,6 +11,7 @@ import android.text.format.DateFormat
 import androidx.annotation.RequiresApi
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
+import com.facebook.react.modules.network.OkHttpClientProvider
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.functions.Queues
@@ -18,11 +19,18 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.net.URI
+import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
 
 class T3NativeControlsModule : Module() {
   private var filePreviewPromise: Promise? = null
@@ -40,12 +48,11 @@ class T3NativeControlsModule : Module() {
       controller.isAppearanceLightNavigationBars = light
     }.runOnQueue(Queues.MAIN)
 
-    Function("is24HourFormat") {
-      val context = appContext.reactContext ?: error("The app is not active.")
-      DateFormat.is24HourFormat(context)
-    }
+    Function("is24HourFormat", ::is24HourFormat)
 
     AsyncFunction("consumeLaunchIntent", ::consumeLaunchIntent).runOnQueue(Queues.MAIN)
+
+    Function("warmWebSocketHost", ::warmWebSocketHost)
 
     AsyncFunction("generateDpopKey") { T3DpopKeys.generate() }
 
@@ -138,6 +145,27 @@ class T3NativeControlsModule : Module() {
 
   private fun decompressText(data: ByteArray): String =
     GZIPInputStream(data.inputStream()).bufferedReader().use { it.readText() }
+
+  private fun is24HourFormat(): Boolean =
+    DateFormat.is24HourFormat(appContext.reactContext ?: error("The app is not active."))
+
+  // React Native's WebSocket builds on this client and takes an idle HTTP/1.1 connection from its
+  // pool.
+  private fun warmWebSocketHost(httpBaseUrl: String) {
+    OkHttpClientProvider.getOkHttpClient()
+      .newBuilder()
+      .protocols(listOf(Protocol.HTTP_1_1))
+      .callTimeout(30, TimeUnit.SECONDS)
+      .build()
+      .newCall(Request.Builder().url(httpBaseUrl).head().build())
+      .enqueue(
+        object : Callback {
+          override fun onFailure(call: Call, e: IOException) = Unit
+
+          override fun onResponse(call: Call, response: Response) = response.close()
+        }
+      )
+  }
 
   // Clears a consumed cold-start navigation intent so an in-process JS reload
   // (such as an expo-updates background restart) or activity recreation cannot reopen the same thread.

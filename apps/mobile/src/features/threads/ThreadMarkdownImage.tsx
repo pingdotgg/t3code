@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { assetImageCacheKey } from "@t3tools/client-runtime/state/asset-image-cache-key";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
@@ -20,6 +19,7 @@ import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { MediaActionsMenu } from "../../components/MediaActionsMenu";
 import { PresentationSource } from "../../components/ui/NativePresentation";
 import { useMediaActions } from "../../state/mediaActions";
+import { assetImageSource } from "../../lib/assetImageSource";
 import type { MediaActionsSource } from "../../lib/mediaActionsSource";
 import { useImageAssetUrlState } from "../../state/assets";
 import { WorkspaceMutationIdContext } from "./workspaceMutationIdContext";
@@ -345,15 +345,15 @@ export function ThreadMarkdownImage(props: {
     assetUrl._tag === "Success" && assetUrl.fileRevision !== undefined
       ? `${resourceKey}@${assetUrl.fileRevision}`
       : resourceKey;
+  const image =
+    assetUrl._tag === "Success"
+      ? assetImageSource(props.environmentId, props.resource, assetUrl.url, assetUrl.fileRevision)
+      : null;
 
   return (
     <ThreadMarkdownImageView
-      uri={assetUrl._tag === "Success" ? assetUrl.url + (props.srcFragment ?? "") : null}
-      cacheKey={
-        assetUrl._tag === "Success"
-          ? assetImageCacheKey(props.environmentId, props.resource, assetUrl.fileRevision)
-          : undefined
-      }
+      uri={image === null ? null : image.uri + (props.srcFragment ?? "")}
+      cacheKey={image?.cacheKey}
       sourceKey={sourceKey}
       galleryIdentifier={filePreviewSourceIdentifier({
         kind: "image",

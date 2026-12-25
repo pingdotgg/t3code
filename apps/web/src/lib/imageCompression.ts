@@ -1,3 +1,4 @@
+import { linkLooksSlow } from "@t3tools/client-runtime/clock";
 import {
   downscalableImageMimeType,
   fitImageAttachmentSize,
@@ -31,6 +32,8 @@ const MAX_DIMENSION = IMAGE_ATTACHMENT_MAX_EDGE;
 /** Attachment contracts cap names at 255 characters. */
 const MAX_ATTACHMENT_NAME_LENGTH = 255;
 export const MAX_STASH_IMAGE_DATA_URL_CHARS = 1_300_000;
+/** About 20 s of upload at 100 kbit/s. */
+const SLOW_LINK_IMAGE_BYTES = 250_000;
 /** Bound source decoding: enormous ImageBitmaps can OOM the tab before resizing. */
 export const MAX_COMPRESSIBLE_SOURCE_BYTES = 50 * 1024 * 1024;
 const MAX_HEIC_DECODE_PIXELS = 64_000_000;
@@ -679,6 +682,10 @@ export async function prepareImageForAttachment(
   options?: { resize?: boolean },
 ): Promise<CompressImageFileResult> {
   const resize = options?.resize ?? true;
+  if (resize && maxBytes > SLOW_LINK_IMAGE_BYTES && linkLooksSlow() && file.type !== "image/gif") {
+    const small = await prepareImageForAttachment(file, SLOW_LINK_IMAGE_BYTES, options);
+    if (small.ok) return small;
+  }
   if (!isHeicImageFile(file)) return compressImageToByteLimit(file, maxBytes, { resize });
   const prepared = await prepareHeicImage(file, resize).image;
   if (!prepared.ok || prepared.file.size <= maxBytes) return prepared;

@@ -208,8 +208,10 @@ internal object AttachmentImporter {
 
     val sourceBytes = source.length()
     val longest = max(bounds.outWidth, bounds.outHeight)
+    // Encoded again, an animated GIF would stand still. iOS keeps them too.
+    val fitsEdge = longest <= maxEdge || mime.equals("image/gif", ignoreCase = true)
     val canKeepOriginal = !needsRotation &&
-      longest <= maxEdge &&
+      fitsEdge &&
       sourceBytes <= maxBytes &&
       (allowedImageMimes.isEmpty() || mime.lowercase(Locale.ROOT) in allowedImageMimes)
 
