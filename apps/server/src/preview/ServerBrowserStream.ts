@@ -177,7 +177,7 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
       // frame waits for the viewer's `ack` message instead. Only one frame
       // is on the wire and only the newest waits behind it, so replies never
       // queue behind stale images on a slow link.
-      let inFlight: Effect.Effect<void> | null = null;
+      let inFlight: Frame | null = null;
       let streamPaused = paused;
       let pending: Frame | null = null;
       const disconnectSlowViewer = Effect.sync(() => transport.destroy()).pipe(
@@ -194,7 +194,7 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
       // Clients older servers never told this keep reconnecting to change the cap.
       yield* write(FRAME_CAP_SUPPORTED);
       const sendFrame = (frame: Frame) => {
-        inFlight = frame.ack;
+        inFlight = frame;
         return write(frame.data);
       };
       const sendOutput = Queue.take(viewer.output).pipe(
@@ -260,13 +260,14 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
           return yield* canOperate
             ? viewer.input(message).pipe(Effect.forkScoped, Effect.asVoid)
             : Effect.void;
-        const ack = inFlight;
+        const received = inFlight;
+        received?.onReceived?.();
         const next = !streamPaused ? pending : null;
         inFlight = null;
         if (next !== null) pending = null;
         // Forked: Chromium acks are paced and must not hold up input.
         return yield* Effect.andThen(
-          ack ? Effect.forkScoped(ack) : Effect.void,
+          received ? Effect.forkScoped(received.ack) : Effect.void,
           next ? sendFrame(next) : Effect.void,
         );
       });
