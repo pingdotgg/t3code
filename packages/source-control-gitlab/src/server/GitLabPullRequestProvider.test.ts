@@ -603,7 +603,7 @@ describe("merge request reads", () => {
                     command: "glab",
                     cwd: "/w",
                     exitCode: 1,
-                    detail: "glab: 404 Not Found (HTTP 404) private-marker",
+                    detail: "glab: 404 Not Found (HTTP 404)",
                     failureKind: "not-found",
                   }),
                 }),
