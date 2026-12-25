@@ -79,6 +79,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
@@ -10763,9 +10764,22 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       yield* h.claude.emitAndWait(wakeAssistant);
       assert.equal(h.claude.interrupts(), 0);
 
-      yield* h.runtime.handOffThread!;
+      const early = h.continuationRequests[0]!;
+      yield* h.runtime.handOffThread!(h.threadId);
       yield* Deferred.await(interrupted);
       yield* h.claude.emitAndWait(wakeResult);
+      assert.isTrue(Option.isNone(yield* early.dispatchIfCurrent!(Effect.succeed("run"))));
+      for (const id of ["lint", "tests"]) {
+        const task = { taskId: `${id}-task`, toolUseId: `toolu_${id}` };
+        yield* h.claude.emitAll([
+          F.taskStarted({ ...task, taskType: "local_bash" }),
+          F.taskNotification(task),
+          F.init(),
+        ]);
+        yield* h.claude.emitAndWait(wakeResult);
+      }
+      assert.equal(h.claude.interrupts(), 3);
+      assert.lengthOf(h.continuationRequests, 1);
       assert.equal(h.claude.closeCount(), 0);
       assert.isFalse(yield* h.hasPendingBackgroundWork);
 
@@ -10776,7 +10790,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       yield* h.claude.emitAll([F.taskNotification(again), F.init()]);
       yield* h.claude.emitAndWait(F.assistantText("The second build passed."));
       yield* h.awaitContinuation(2);
-      assert.equal(h.claude.interrupts(), 1);
+      assert.equal(h.claude.interrupts(), 3);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 

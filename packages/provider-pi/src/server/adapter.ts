@@ -667,6 +667,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       // Open while registration's lifecycle request may terminate Pi, so the pump awaits its replacement.
       let registrationLifecycle: Deferred.Deferred<void> | null = null;
       let pendingWake: PiWake | null = null;
+      // Another provider has the thread, so a turn Pi starts by itself is stopped.
+      let handedOff = false;
       let extensionStatusReset: {
         previous: NonNullable<OrchestrationV2ProviderSession["extensionStatuses"]>;
         readonly touched: Set<string>;
@@ -2551,7 +2553,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             ) {
               const wake: PiWake = { state, events: [event] };
               pendingWake = wake;
-              if (rollbackBarrier !== null) {
+              if (handedOff || rollbackBarrier !== null) {
                 yield* stopPendingWake(wake);
                 return;
               }
@@ -4260,6 +4262,17 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 ) ||
                   [...asyncCompletionWakeHolds.values()].includes(providerThread.id))),
           ),
+        handOffThread: () =>
+          Effect.suspend(() => {
+            handedOff = true;
+            return sessionEventPermit
+              .withPermits(1)(
+                Effect.suspend(() =>
+                  handedOff && pendingWake !== null ? stopPendingWake(pendingWake) : Effect.void,
+                ),
+              )
+              .pipe(Effect.forkIn(scope), Effect.asVoid);
+          }),
         getModelContextWindow: (selection) => {
           if (selection.instanceId !== options.instanceId) return undefined;
           const slug =
@@ -4445,6 +4458,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                   return yield* protocolError("Pi turn ownership changed before it could start");
                 }
                 if (pendingPromptResponsesDrained !== null) return pendingPromptResponsesDrained;
+                handedOff = false;
                 const wake = pendingWake?.state === state ? pendingWake : null;
                 if (wake !== null && wake.state.providerThread.appThreadId !== turnInput.threadId) {
                   return yield* protocolError("Pi native wake belongs to a different app thread");

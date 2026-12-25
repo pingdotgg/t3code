@@ -1632,6 +1632,21 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         }),
     );
 
+    it.effect.each(["before", "after"] as const)(
+      "[#65509] aborts a wake that began %s another provider took over",
+      (began) =>
+        Effect.gen(function* () {
+          const fx = yield* openWakeFixture({ busy: began === "before" });
+          yield* fx.session.handOffThread!(fx.thread.currentProviderThread().appThreadId!);
+          if (began === "after") yield* fx.push(ev.status("busy"));
+          yield* TestClock.adjust(0);
+          assert.deepEqual(fx.aborted, ["root", "ses_descendant"]);
+          assert.lengthOf(fx.offers, began === "before" ? 1 : 0);
+          yield* fx.push(ev.status("idle"));
+          assert.isFalse(yield* fx.session.hasPendingBackgroundWork!);
+        }),
+    );
+
     it.effect.each([
       ["foreground", "busy"],
       ["foreground", "timeout"],

@@ -12818,7 +12818,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             return;
           }
           yield* offerWakeContinuation(wakeInput.nativeThreadId);
-          if (handedOff && isWakeTurnStart) yield* retireHandedOffWake(wakeInput.nativeThreadId);
           // Before the subagent's outcome, so a delegated task waits for the continuation's run.
           if (isPendingSubagentNotification && (yield* Ref.get(activeTurn)) === null) {
             yield* emitRosterUpdate(wakeInput.nativeThreadId, null);
@@ -12848,24 +12847,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           );
         });
 
-        // Nobody drains this wake, and its buffer would hold the session open.
-        const retireHandedOffWake = Effect.fnUntraced(function* (nativeThreadId: string) {
-          const latch = (yield* Ref.get(requestedContinuations)).get(nativeThreadId);
-          if (latch?.end === undefined && latch?.retired === null)
-            yield* retireOfferedWake(nativeThreadId, latch.token);
-        });
-
         // Claude can have started a turn before the handoff reached it.
-        const interruptOpenHandedOffWake = Effect.gen(function* () {
+        const endOpenHandedOffWake = Effect.gen(function* () {
           const live = yield* Ref.get(queryContext);
           if (!handedOff || live === null || (yield* Ref.get(activeTurn)) !== null) return;
           const { nativeThreadId } = live;
           const latch = (yield* Ref.get(requestedContinuations)).get(nativeThreadId);
-          if (latch === undefined || latch.end !== undefined) return;
+          if (latch === undefined) return;
           const buffered = (yield* Ref.get(wakeBuffers)).get(nativeThreadId)?.messages;
-          if (latch.retired !== "opened" && buffered?.some(isClaudeRootTurnFrame) !== true) return;
-          yield* interruptHandedOffTurn(nativeThreadId);
-          yield* retireHandedOffWake(nativeThreadId);
+          const running =
+            latch.end === undefined &&
+            (latch.retired === "opened" || buffered?.some(isClaudeRootTurnFrame) === true);
+          if (running) yield* interruptHandedOffTurn(nativeThreadId);
+          if (latch.retired === null) yield* retireOfferedWake(nativeThreadId, latch.token);
         }).pipe(sdkMessageLock.withPermits(1));
 
         const offerWakeContinuation = Effect.fnUntraced(function* (nativeThreadId: string) {
@@ -12902,6 +12896,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             return;
           }
           const reports = yield* takeWakeReports(nativeThreadId);
+          // A continuation would run on the provider that has the thread now.
+          if (handedOff) return yield* retireOfferedWake(nativeThreadId, token);
           const notification = backgroundWorkNotification(
             monitorEvent
               ? [{ kind: "monitor", outcome: "updated" }]
@@ -12923,6 +12919,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             driver: CLAUDE_PROVIDER,
             detail: buffered?.detail ?? null,
             ...(notification === null ? {} : { notification }),
+            dispatchIfCurrent: (dispatch) =>
+              Ref.get(requestedContinuations).pipe(
+                Effect.flatMap((current) => {
+                  const latch = current.get(resolveAdoptedNativeThreadId(nativeThreadId));
+                  return latch?.token === token && latch.retired === null
+                    ? Effect.asSome(dispatch)
+                    : Effect.succeedNone;
+                }),
+              ),
             clearIfCurrent: retire,
             onRunEndedWithoutStarting: retire,
           });
@@ -12933,7 +12938,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const retireOfferedWake = Effect.fnUntraced(function* (
           requestedNativeThreadId: string,
           token: symbol,
-        ) {
+        ): Effect.fn.Return<void> {
           const nativeThreadId = resolveAdoptedNativeThreadId(requestedNativeThreadId);
           const latch = (yield* Ref.get(requestedContinuations)).get(nativeThreadId);
           if (latch?.token !== token) return;
@@ -18804,11 +18809,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           getModelContextWindow: (selection) => claudeContextWindow(selection) ?? undefined,
           events: Stream.fromEffectRepeat(Queue.take(events)),
           backgroundTasksEndWithProcess: true,
-          handOffThread: Effect.suspend(() => {
-            handedOff = true;
-            // The new provider's turn does not wait for this session's messages.
-            return Effect.forkIn(interruptOpenHandedOffWake, sessionScope);
-          }).pipe(Effect.asVoid),
+          handOffThread: () =>
+            Effect.suspend(() => {
+              handedOff = true;
+              // The new provider's turn does not wait for this session's messages.
+              return Effect.forkIn(endOpenHandedOffWake, sessionScope);
+            }).pipe(Effect.asVoid),
           // Finished background work owes Claude a wake. From waking up to its first answer, only the
           // turn it asked for shows that Claude works.
           releaseOnNetworkChange: Effect.gen(function* () {

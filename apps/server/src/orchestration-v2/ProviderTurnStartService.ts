@@ -1581,7 +1581,7 @@ export const layer: Layer.Layer<
         )
           continue;
         const live = yield* providerSessions.get(replaced.id, { touchActivity: false });
-        if (Option.isSome(live)) yield* live.value.handOffThread ?? Effect.void;
+        if (Option.isSome(live)) yield* live.value.handOffThread?.(threadId) ?? Effect.void;
       }
       const existingSessionProjection = projection.providerSessions.find(
         (candidate) => candidate.id === providerSessionId,

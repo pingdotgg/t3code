@@ -286,6 +286,8 @@ interface ThreadState {
   policy: ProviderAdapter.ProviderAdapterRuntimePolicy;
   turn: ActiveTurn | null;
   wake: CopilotWake | null;
+  /** Another provider has the thread, so work Copilot begins by itself is aborted. */
+  handedOff?: boolean;
   /** Work T3 gave up on is still winding down; its output belongs to no run. */
   discarding: "reply" | "reply-and-idle" | null;
   readonly droppedSteers: Set<string>;
@@ -1625,6 +1627,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         }
         wake.held.push(held);
         if (!works || wake.offered) return;
+        if (state.handedOff) return yield* dropWake(state);
         wake.offered = true;
         yield* offerWake(state, wake);
       });
@@ -2579,6 +2582,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             { reason: "previous_turn_active" },
           );
         }
+        state.handedOff = false;
         const session = yield* load(state, turnInput.modelSelection, turnInput.runtimePolicy);
         const { message } = turnInput;
         const adopts =
@@ -2813,6 +2817,22 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                 (probe?.includeSubagents === true && hasRunningAgents(state)))
             );
           }),
+        handOffThread: (threadId) =>
+          Effect.forEach(
+            threads.values(),
+            (state) => {
+              if (state.appThreadId !== threadId) return Effect.void;
+              state.handedOff = true;
+              return permit
+                .withPermit(
+                  Effect.suspend(() =>
+                    state.handedOff && state.turn === null ? dropWake(state) : Effect.void,
+                  ),
+                )
+                .pipe(Effect.forkIn(scope));
+            },
+            { discard: true },
+          ),
         owesBackgroundWake: (providerThread) =>
           Effect.sync(() => (stateFor(providerThread)?.wake ?? null) !== null),
         ensureThread: Effect.fn("CopilotAdapter.ensureThread")(

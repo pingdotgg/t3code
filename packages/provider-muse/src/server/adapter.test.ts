@@ -28,6 +28,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -714,6 +715,28 @@ describe("MuseAdapter", () => {
       yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "completed" });
       assert.strictEqual((yield* turn.awaitTerminal()).status, "completed");
       assert.isTrue(Option.isNone(yield* offers[0]!.dispatchIfCurrent!(Effect.succeed("run"))));
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect("[#65509] interrupts turns Muse starts by itself once another provider took over", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const offers = yield* Queue.unbounded<void>();
+      const { harness, thread } = yield* openMuse(fake, {
+        adapterOverrides: {
+          continuationRequests: {
+            offer: () => Queue.offer(offers, undefined).pipe(Effect.asVoid),
+          },
+        },
+      });
+      yield* fake.emit("turn/started", { turnId: "report-1" });
+      yield* Queue.take(offers);
+      yield* harness.session.handOffThread!(thread.currentProviderThread().appThreadId!);
+      assert.equal((yield* fake.takeCall("turn/interrupt")).params.turnId, "report-1");
+      yield* fake.emit("turn/started", { turnId: "report-2" });
+      assert.equal((yield* fake.takeCall("turn/interrupt")).params.turnId, "report-2");
+      assert.equal(yield* Queue.size(offers), 0);
+      assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
