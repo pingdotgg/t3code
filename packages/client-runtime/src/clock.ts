@@ -104,29 +104,39 @@ export const minuteTick: ClockStore<string> = makeTickStore(
 // every tick, so a reconnect's new reading lands without a re-render.
 const serverClockOffsets = new Map<EnvironmentId, number>();
 interface Link {
+  readonly environmentId: EnvironmentId;
   readonly millis: number;
   open: boolean;
 }
-const links = new Map<EnvironmentId, Link>();
+const links = new Set<Link>();
 
 /** Measured once per connection. The returned function says that the connection has ended. */
 export const recordRoundTrip = (environmentId: EnvironmentId, millis: number) => {
-  const link: Link = { millis, open: true };
-  links.set(environmentId, link);
+  const link: Link = { environmentId, millis, open: true };
+  links.add(link);
+  // The last connection to an environment stays until the next one opens.
+  const forgetEnded = () => {
+    const known = [...links].filter((other) => other.environmentId === environmentId);
+    if (!known.some((other) => other.open)) return;
+    for (const other of known) if (!other.open) links.delete(other);
+  };
+  forgetEnded();
   return () => {
     link.open = false;
+    forgetEnded();
   };
 };
 
 /**
- * Without an environment: whether the best open connection of this client is slow, or the best of
- * the last ones while none is open.
+ * Whether the best open connection is slow, to one environment or to any. While none is open, the
+ * last ones decide: a client that is reconnecting over a slow link still has a slow link.
  */
 export const linkLooksSlow = (environmentId?: EnvironmentId) => {
-  if (environmentId !== undefined) return (links.get(environmentId)?.millis ?? 0) >= 400;
-  const all = [...links.values()];
-  const open = all.filter((link) => link.open);
-  return all.length > 0 && (open.length > 0 ? open : all).every(({ millis }) => millis >= 400);
+  const known = [...links].filter(
+    (link) => environmentId === undefined || link.environmentId === environmentId,
+  );
+  const open = known.filter((link) => link.open);
+  return known.length > 0 && (open.length > 0 ? open : known).every(({ millis }) => millis >= 400);
 };
 
 /**

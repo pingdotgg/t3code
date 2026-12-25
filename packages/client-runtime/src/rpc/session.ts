@@ -565,14 +565,15 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     let effectiveAckWindow = resolveAckWindow(connection.descriptor?.capabilities.wsAckWindow);
     const byteWindowedRequests = new Set<string>();
     const ackedChunksByRequest = new Map<string, number>();
-    let configRequestedAtMs = yield* Clock.currentTimeMillis;
+    const socketStartedAtMs = yield* Clock.currentTimeMillis;
+    let configRequestedAtMs = socketStartedAtMs;
     let openedInMs = 0;
     let linkEnded = () => {};
     yield* Effect.addFinalizer(() => Effect.sync(() => linkEnded()));
     const hooks = RpcClient.ConnectionHooks.of({
       onConnect: Effect.gen(function* () {
         const openedAtMs = yield* Clock.currentTimeMillis;
-        openedInMs = openedAtMs - configRequestedAtMs;
+        openedInMs = openedAtMs - socketStartedAtMs;
         configRequestedAtMs = openedAtMs;
         yield* Deferred.succeed(connected, undefined);
       }),
