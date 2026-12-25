@@ -3713,7 +3713,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         : position === "end"
           ? prompt.length
           : position;
-    const boundary = options?.ensureLeadingBoundary ? leadingBoundary(prompt, cursor) : "";
+    const separator = leadingBoundary(prompt, cursor);
+    // Text added as is still starts a new line after a divider or a code block's closing fence.
+    const needsNewLine =
+      settings.composerRichTextEnabled && !isLiteralPendingAnswer && !text.startsWith("\n");
+    const boundary =
+      options?.ensureLeadingBoundary || (needsNewLine && separator === "\n") ? separator : "";
     const rangeEnd = extendReplacementRangeForTrailingSpace(prompt, cursor, text);
     return applyPromptReplacement(
       cursor,
