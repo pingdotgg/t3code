@@ -3868,6 +3868,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         );
       const rmMcp = (s: string, res: unknown = null) =>
         req("mcp.remove", { server: uMcp(s), "location[directory]": WORK }, res);
+      const skill = (id: string) => ({
+        id,
+        name: id,
+        path: `${WORK}/.opencode/skills/${id}/SKILL.md`,
+        content: "Say hello.",
+      });
+      const prompts: Array<unknown> = [];
       yield* setTools(["docs", "docs_wiki"], ["grill-me"]);
       const harness = yield* openHarness(
         [
@@ -3890,6 +3897,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             key: "t3-code",
             value: "<any>",
           }),
+          ...req(
+            "skill.list",
+            { "location[directory]": WORK },
+            dirResp([skill("greet"), skill("grill-me")]),
+          ),
           ...promptSeq(),
           execOk(),
           ...rulesOut(["docs"], ["grill-me"], ["docs_wiki"]),
@@ -3912,17 +3924,22 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...rmMcp("docs", { status: 500, body: { message: "busy" } }),
           ...rmMcp("docs"),
         ],
-        { external: true },
+        { external: true, onPrompt: (input) => prompts.push(input) },
       );
       const thread = yield* harness.ensureThread({
         existingProviderThread: baseProviderThread(yield* DateTime.now),
       });
-      for (const servers of [["docs", "docs_wiki"], ["docs"], ["docs"]]) {
+      for (const [servers, text] of [
+        [["docs", "docs_wiki"], "$greet $grill-me"],
+        [["docs"], "hi"],
+        [["docs"], "hi"],
+      ] as const) {
         yield* setTools(servers, ["grill-me"]);
-        const started = yield* thread.startTurn("hi").pipe(Effect.forkScoped);
+        const started = yield* thread.startTurn(text).pipe(Effect.forkScoped);
         yield* TestClock.adjust("250 millis");
         assert.equal((yield* (yield* Fiber.join(started)).awaitTerminal()).status, "completed");
       }
+      assert.deepInclude(prompts[0], { skills: [{ id: "greet" }] });
       yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
     }),
   );
