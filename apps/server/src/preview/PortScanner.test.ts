@@ -19,7 +19,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as FfiRs from "ffi-rs";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
-import * as MacProcessEnvironment from "../process/macProcessEnvironment.ts";
+import * as MacProcess from "../process/macProcess.ts";
 import * as WindowsProcessEnvironment from "../process/windowsProcessEnvironment.ts";
 import * as WindowsProcessNames from "../process/windowsProcessNames.ts";
 import * as WindowsTcpListeners from "../process/windowsTcpListeners.ts";
@@ -607,6 +607,7 @@ effectIt.effect.each([
 });
 
 effectIt.effect("discovers macOS listeners without inspecting agents' inherited stdio", () => {
+  const inspected: number[] = [];
   const layer = layerScanner.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -622,7 +623,9 @@ effectIt.effect("discovers macOS listeners without inspecting agents' inherited 
                   "0/0/128   *.43124      0   0  131072  131072   1235  0 00000 00000002\n" +
                   "0/0/128   192.0.2.1.43125  0 0 131072 131072 node:1234 00000 00000002\n" +
                   "0/0/128   127.0.0.1.43126  0 0 131072 131072 node:1234 00000 00000002\n" +
-                  "0/0/128   ::1.43126        0 0 131072 131072 -\n",
+                  "0/0/128   ::1.43126        0 0 131072 131072 -\n" +
+                  "0/0/128   127.0.0.1.43127  0 0 131072 131072 :9182 00000 00000002\n" +
+                  "0/0/128   127.0.0.1.43128  0 0 131072 131072 :1234 00000 00000002\n",
               ),
             );
           },
@@ -637,8 +640,35 @@ effectIt.effect("discovers macOS listeners without inspecting agents' inherited 
     expect(yield* scanner.scan()).toMatchObject([
       { port: 43123, pid: 1234, processName: "Code Helper" },
       { port: 43124, pid: 1235, processName: null },
+      { port: 43127, pid: 1235, processName: null },
     ]);
-  }).pipe(Effect.provide(layer));
+    expect(inspected).toEqual([4]);
+  }).pipe(
+    Effect.provide(layer),
+    Effect.provideService(MacProcess.NativeBinding, {
+      DataType: FfiRs.DataType,
+      load: ((call: { funcName: string; paramsValue: [number, number, unknown, Buffer] }) => {
+        const [pid, fd, , output] = call.paramsValue;
+        if (pid !== 1235) return 0;
+        if (call.funcName === "proc_pidinfo") {
+          // Socket-backed stdio, one file, then the inherited TCP listener.
+          for (let i = 0; i < 5; i++) {
+            output.writeInt32LE(i, i * 8);
+            output.writeUInt32LE(i === 3 ? 1 : 2, i * 8 + 4);
+          }
+          return 40;
+        }
+        inspected.push(fd);
+        output.fill(0);
+        output.writeInt32LE(2, 184);
+        output.writeInt32LE(2, 256);
+        output.writeUInt16BE(43127, 268);
+        output.writeUInt32BE(0x7f000001, 324);
+        output.writeInt32LE(1, 344);
+        return output.length;
+      }) as unknown as typeof FfiRs.load,
+    }),
+  );
 });
 
 effectIt.effect("ignores a partial Windows netstat snapshot when one query exits nonzero", () => {
@@ -1506,7 +1536,7 @@ effectIt.effect("finds an agent's macOS server whose process.title hides its env
     const scanner = yield* PortScanner.PortDiscovery;
     // Without this the idle release closes the session and kills the server with it.
     expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
-  }).pipe(Effect.provide(layer), Effect.provideService(MacProcessEnvironment.NativeBinding, null));
+  }).pipe(Effect.provide(layer), Effect.provideService(MacProcess.NativeBinding, null));
 });
 
 effectIt.effect("finds a renamed macOS server that was reparented to launchd", () => {
@@ -1541,7 +1571,7 @@ effectIt.effect("finds a renamed macOS server that was reparented to launchd", (
     expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
   }).pipe(
     Effect.provide(layer),
-    Effect.provideService(MacProcessEnvironment.NativeBinding, {
+    Effect.provideService(MacProcess.NativeBinding, {
       DataType: FfiRs.DataType,
       load: ((call: { paramsValue: [Buffer, number, Buffer, Buffer] }) => {
         const [mib, , output, size] = call.paramsValue;

@@ -32,7 +32,8 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
-import * as MacProcessEnvironment from "../process/macProcessEnvironment.ts";
+import * as MacProcess from "../process/macProcess.ts";
+import * as MacTcpListeners from "../process/macTcpListeners.ts";
 import * as ProcessLauncher from "../process/ProcessLauncher.ts";
 import * as WindowsProcessEnvironment from "../process/windowsProcessEnvironment.ts";
 import * as WindowsProcessNames from "../process/windowsProcessNames.ts";
@@ -335,8 +336,13 @@ const parseLsofOutput = (raw: string): ReadonlyArray<TcpListener> => {
   return listeners;
 };
 
-const parseMacListeners = (raw: string): ReadonlyArray<TcpListener> => {
+const macListeners = Effect.fnUntraced(function* (
+  raw: string,
+  pids: Iterable<number>,
+  includeAgents: boolean,
+) {
   const listeners: Array<TcpListener> = [];
+  const inherited = new Map<number, string>();
   for (const line of raw.split("\n")) {
     const [, host, portText, details] =
       /^\s*\d+\/\d+\/\d+\s+(\S+)\.(\d+)(?:\s+(.*))?$/.exec(line) ?? [];
@@ -345,12 +351,28 @@ const parseMacListeners = (raw: string): ReadonlyArray<TcpListener> => {
     if (port <= 0 || port >= 65536) continue;
     // After byte counts and buffer sizes comes name:pid (just pid on older macOS).
     // Keep unknown owners so a shared port can't be attributed to just one app.
-    const [, name, pidText] = /^(?:\d+\s+){4}(?:(.+):)?(-?\d+)(?:\s|$)/.exec(details ?? "") ?? [];
+    const [, name, pidText] = /^(?:\d+\s+){4}(?:(.*):)?(-?\d+)(?:\s|$)/.exec(details ?? "") ?? [];
     const pid = Number(pidText);
+    // An empty name before ':' leaves the exited creator's PID on an inherited socket.
+    if (pid > 0 && name !== undefined && !name.trim()) {
+      if (inherited.has(port)) listeners.push({ port, pid: null });
+      inherited.set(port, host);
+      continue;
+    }
     listeners.push({ port, pid: pid > 0 ? pid : null, processName: name?.trim() || null });
   }
+  if (inherited.size > 0) {
+    // A second listener on the same port could be the one whose descriptor we find.
+    const seen = new Set(listeners.map(({ port }) => port));
+    for (const port of seen) {
+      if (inherited.delete(port)) listeners.push({ port, pid: null });
+    }
+    if (inherited.size === 0) return listeners;
+    const owners = yield* MacTcpListeners.inheritedListenerOwners(inherited, pids, includeAgents);
+    for (const port of inherited.keys()) listeners.push({ port, pid: owners.get(port) ?? null });
+  }
   return listeners;
-};
+});
 
 const parsePortFromLsofName = (name: string): number | null => {
   const trimmed = name.split(" ", 1)[0]?.trim() ?? "";
@@ -780,7 +802,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         );
       const rows = new Map(yield* readRows(unread));
       const unmarked = [...rows].filter(([, row]) => row.threadId === null && !row.isDevTools);
-      const processArguments = yield* MacProcessEnvironment.readMacProcessArguments(
+      const processArguments = yield* MacProcess.readMacProcessArguments(
         unmarked.map(([pid]) => pid),
       );
       for (const [pid, row] of unmarked) {
@@ -1323,6 +1345,8 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
 
   const scanUnixListeners = Effect.fnUntraced(function* (
     resolveOwners: (pids: ReadonlyArray<number>) => Effect.Effect<ReadonlyMap<number, ServerOwner>>,
+    terminalPids: Iterable<number>,
+    includeAgents: boolean,
   ) {
     const fromProc = yield* scanProcListeners(resolveOwners);
     if (fromProc !== null) return fromProc;
@@ -1352,7 +1376,9 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     if (result !== null) {
       if (mac && result.code !== 0) return emptyUnixScanResult();
       if (result.code !== SHELL_COMMAND_NOT_FOUND) {
-        const rows = mac ? parseMacListeners(result.stdout) : parseLsofOutput(result.stdout);
+        const rows = mac
+          ? yield* macListeners(result.stdout, terminalPids, includeAgents)
+          : parseLsofOutput(result.stdout);
         const owners = yield* resolveOwners([
           ...new Set(rows.flatMap(({ pid }) => (pid === null ? [] : [pid]))),
         ]);
@@ -1408,7 +1434,11 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         yield* probeWebServers(listeners ?? [], configuredUrls),
       );
     }
-    const { listeners } = yield* scanUnixListeners(resolveOwners);
+    const { listeners } = yield* scanUnixListeners(
+      resolveOwners,
+      terminalOwners.keys(),
+      agentsPossible,
+    );
     return yield* probeWebServers(listeners, configuredUrls);
   });
 
@@ -1449,7 +1479,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
                       ]),
                 ),
               )
-            : (yield* scanUnixListeners(resolveOwners)).owners;
+            : (yield* scanUnixListeners(resolveOwners, terminalOwners.keys(), true)).owners;
         return [...owners.values()].some(
           (owner) =>
             owner.terminal === null && owner.agent != null && threadIds.has(owner.agent.threadId),
