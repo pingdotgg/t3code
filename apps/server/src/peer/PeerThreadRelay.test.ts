@@ -170,7 +170,6 @@ const makeLaptop = Effect.gen(function* () {
   const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
   const relay = yield* PeerThreadRelay.layer.pipe(
     Layer.provide(Layer.succeedContext(linking)),
-    Layer.provide(FetchHttpClient.layer),
     Layer.build,
   );
   return {

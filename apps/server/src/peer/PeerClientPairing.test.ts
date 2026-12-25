@@ -63,7 +63,6 @@ const makeLaptop = Effect.gen(function* () {
   const pairing = yield* PeerClientPairing.layer.pipe(
     Layer.provide(Layer.succeedContext(linking)),
     Layer.provide(Layer.succeed(EnvironmentAuth.EnvironmentAuth, auth)),
-    Layer.provide(FetchHttpClient.layer),
     Layer.build,
   );
   return {

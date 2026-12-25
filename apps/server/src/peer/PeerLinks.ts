@@ -104,8 +104,8 @@ export class PeerLinks extends Context.Service<
   {
     /** Why links are off here, when a managed policy switches them off; links stay unlinkable. */
     readonly disabled?: string | undefined;
-    /** HTTP transport for peer calls, with name lookups isolated from the server pool. */
-    readonly executePeerRequest: HttpClient.HttpClient["execute"];
+    /** For every request to a peer: a probe that answers proves only this client's lookups work. */
+    readonly httpClient: HttpClient.HttpClient;
     readonly link: (input: PeerLinkCreateInput) => Effect.Effect<PeerLink, PeerLinkError>;
     /**
      * Links like `link`, except that a machine whose link has not expired is
@@ -264,8 +264,8 @@ const make = Effect.gen(function* () {
     Effect.orDie,
   );
 
-  // Discovery and MCP must use the same isolated resolver. Otherwise a peer can
-  // pass its probe while MCP waits for a lookup on the server’s shared pool.
+  // Connections to peers look names up through the peer gate, so names the resolver does not
+  // answer cannot hold up other outbound requests.
   const clock = yield* Clock.clockWith(Effect.succeed);
   const peerNameResolver =
     (yield* PeerNameLookup.Resolver) ??
@@ -286,7 +286,8 @@ const make = Effect.gen(function* () {
   const peerHttpClient = HttpClient.transform(httpClient, (response) =>
     response.pipe(Effect.provideService(FetchHttpClient.Fetch, peerFetch.fetch)),
   );
-  // Pairing and discovery only trust the origin checked by peerOrigin.
+  // Only the origin `peerOrigin` checked may receive a pairing code or token:
+  // a redirect could forward them anywhere, including plain http.
   const peerApiHttpClient = HttpClient.transform(peerHttpClient, (response) =>
     response.pipe(Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" })),
   );
@@ -873,9 +874,7 @@ const make = Effect.gen(function* () {
 
   return PeerLinks.of({
     disabled,
-    executePeerRequest: Effect.fn("PeerLinks.executePeerRequest")((request) =>
-      peerHttpClient.execute(request),
-    ),
+    httpClient: peerHttpClient,
     link,
     linkUnlessLinked,
     list,

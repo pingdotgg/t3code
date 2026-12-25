@@ -157,7 +157,7 @@ const make = Effect.gen(function* () {
   const sessions = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
 
   const post = (url: string, token: string, body: unknown, headers: Record<string, string>) =>
-    links.executePeerRequest(
+    links.httpClient.execute(
       HttpClientRequest.post(`${url}/mcp`).pipe(
         HttpClientRequest.setHeaders({
           accept: "application/json, text/event-stream",
