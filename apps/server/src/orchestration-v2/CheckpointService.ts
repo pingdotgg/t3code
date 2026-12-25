@@ -1256,7 +1256,7 @@ export const layer: Layer.Layer<
                     Effect.provideService(Digest.Digest, crypto),
                   ),
                 })
-                .pipe(Effect.orElseSucceed(() => false));
+                .pipe(Effect.orElseSucceed(() => true));
               if (!unknownStart) return unchanged;
             }
           }
