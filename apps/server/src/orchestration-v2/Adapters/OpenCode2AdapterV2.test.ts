@@ -59,13 +59,16 @@ import {
   type ProviderReplayGate,
 } from "@t3tools/provider-testing/replayGate";
 import {
+  activeSeq,
   asstTexts,
   delivered,
   emptyShells,
   ev,
+  execInt,
   execOk,
   execStart,
   goalEv,
+  interruptSeq,
   openResumed,
   promptSeq,
   reasoningEv,
@@ -2311,6 +2314,41 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       });
       yield* watch.until(() => watch.calls.get("Again")?.status === "completed");
       assert.deepEqual(watch.calls.get("Again"), { status: "completed", result: "SECOND_OK" });
+    }),
+  );
+
+  it.effect("ends a turn on Stop when OpenCode dropped it without an event", () =>
+    Effect.gen(function* () {
+      const { thread } = yield* openResumed([
+        ...promptSeq(),
+        execStart(),
+        ...interruptSeq(SESSION, false),
+        ...activeSeq(),
+        ...activeSeq(),
+        ...promptSeq(),
+        execStart(),
+        execOk(),
+      ]);
+      const turn = yield* thread.startTurn("hi");
+      yield* turn.interrupt();
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+    }),
+  );
+
+  it.effect("keeps a turn open on Stop while its prompt has not started", () =>
+    Effect.gen(function* () {
+      const { thread } = yield* openResumed([
+        ...promptSeq(),
+        ...interruptSeq(SESSION, false),
+        ...interruptSeq(),
+        execStart(),
+        execInt(),
+      ]);
+      const turn = yield* thread.startTurn("hi");
+      assert.isTrue(Exit.isFailure(yield* turn.interrupt().pipe(Effect.exit)));
+      yield* turn.interrupt();
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
     }),
   );
 
