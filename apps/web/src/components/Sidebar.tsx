@@ -168,6 +168,7 @@ import {
   useQuietThreadShells,
   readEnvironmentThreadGroupsEnabled,
 } from "../state/entities";
+import { usePagePanelRef } from "../state/pagePanel";
 import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { environmentProjects, projectIconFallbacksByKeyAtom } from "../state/projects";
@@ -1210,6 +1211,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     routeDraftRedirect,
   );
   const routeThreadKey = routeThreadRef ? scopedThreadKey(routeThreadRef) : null;
+  const pagePanelRef = usePagePanelRef();
+  const shortcutPanelRef = routeThreadRef ?? pagePanelRef;
 
   // A selection made under one scope can hold threads the next scope hides.
   // The viewport outlives the scope and does not anchor, so a new list starts at the top.
@@ -3672,7 +3675,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           capture
             ? threadTraversalDirectionFromCommand(candidate) !== null
             : threadJumpIndexFromCommand(candidate) !== null,
-        readContext: () => threadShortcutContext(routeThreadRef),
+        readContext: () => threadShortcutContext(shortcutPanelRef),
       });
       const navigateToRowKey = (targetRowKey: string | null) => {
         if (!targetRowKey) return false;
@@ -3720,11 +3723,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     navigateToThread,
     orderedRowKeys,
     routeRowKey,
-    routeThreadRef,
+    shortcutPanelRef,
     threadByKey,
   ]);
 
-  const showJumpHints = useThreadJumpHintsVisible(keybindings, routeThreadRef);
+  const showJumpHints = useThreadJumpHintsVisible(keybindings, shortcutPanelRef);
   const draftJumpLabelById = showJumpHints
     ? new Map(
         listedDraftIds.flatMap((id) => {
