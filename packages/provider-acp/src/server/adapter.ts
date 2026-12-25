@@ -108,7 +108,7 @@ import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresen
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import {
-  applyAcpAgentTerminalUpdate,
+  makeAcpAgentTerminals,
   MAX_AGENT_TERMINAL_OUTPUT_CHARS,
   acpContentBlockDisplayText,
   boundedContentText,
@@ -127,7 +127,6 @@ import {
   withTrackedPermissionToolCall,
   type AcpPermissionRequest,
   type AcpPlanUpdate,
-  type AcpAgentTerminalState,
   type AcpSessionModeState,
   type AcpToolCallState,
 } from "./runtimeModel.ts";
@@ -2955,7 +2954,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
         >();
         const toolCallIdsByAgentTerminalId = new Map<string, Set<string>>();
-        const agentTerminalsById = new Map<string, AcpAgentTerminalState>();
+        const agentTerminalsById = makeAcpAgentTerminals();
+        // Replacing rawOutput also drops the previous terminal's ownership.
+        const projectedOutputTerminal = new WeakMap<object, string>();
         const rememberEmbeddedTerminals = (input: {
           readonly sessionId: string;
           readonly toolCallId: string;
@@ -3038,6 +3039,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         > | null = null;
         // The root's last `state_update` background snapshot; null while the agent reports none.
         let agentBackgroundWork: ReadonlyArray<EffectAcpSchema.BackgroundWork> | null = null;
+        const clearAgentTerminals = () => {
+          agentBackgroundWork = null;
+          agentTerminalsById.clear();
+          embeddedTerminalsByToolCallId.clear();
+          toolCallIdsByAgentTerminalId.clear();
+        };
         // The root's last reportForegroundWork state; undefined until the agent reports one.
         let rootForegroundWork: "running" | "idle" | undefined;
         const agentRequests = new Set<object>();
@@ -3358,6 +3365,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         );
         const advanceRuntimeCallbackGeneration = allocateRuntimeCallbackGeneration.pipe(
           Effect.tap((generation) => Ref.set(runtimeCallbackGeneration, generation)),
+          Effect.tap(() => Effect.sync(clearAgentTerminals)),
         );
         const runtimeCallbackPermit = yield* Semaphore.make(1);
         const runtimeTransitionPermit = yield* Semaphore.make(1);
@@ -4007,7 +4015,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const previousCarryover = yield* continuationPermit.withPermit(
             Effect.gen(function* () {
               yield* Ref.update(continuationGeneration, (value) => value + 1);
-              agentBackgroundWork = null;
+              clearAgentTerminals();
               yield* Ref.set(wakeBuffer, []);
               yield* Ref.set(wakeReports, noWakeReports);
               yield* Ref.set(continuationRequested, false);
@@ -7622,8 +7630,36 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             return false;
           }
           const terminalKey = sessionScopedId(notification.sessionId, update.terminalId);
-          const next = applyAcpAgentTerminalUpdate(agentTerminalsById.get(terminalKey), update);
-          agentTerminalsById.set(terminalKey, next);
+          const { state: next, outputKnown } = agentTerminalsById.update(
+            terminalKey,
+            update,
+            () => {
+              if (context?.nativeThreadId !== notification.sessionId) return undefined;
+              const links = toolCallIdsByAgentTerminalId.get(terminalKey);
+              for (const id of links ?? [`acp-agent-terminal:${update.terminalId}`]) {
+                const tool = context.tools.get(id);
+                if (tool === undefined) continue;
+                if (links) {
+                  const raw = unknownRecord(tool.data.rawOutput);
+                  const owner = raw && projectedOutputTerminal.get(raw);
+                  const key = sessionScopedId(notification.sessionId, id);
+                  const linked = embeddedTerminalsByToolCallId.get(key);
+                  if (owner ? owner !== terminalKey : linked?.terminalIds.length !== 1) continue;
+                }
+                const text = toolOutputText(tool) || (textFromUnknown(tool.data.content) ?? "");
+                if (text !== `[terminal ${update.terminalId}]`) return text;
+              }
+              return undefined;
+            },
+            (key, terminalId) =>
+              toolCallIdsByAgentTerminalId.has(key) ||
+              (context !== null &&
+                key === sessionScopedId(context.nativeThreadId, terminalId) &&
+                context.tools.has(`acp-agent-terminal:${terminalId}`)) ||
+              agentBackgroundWork?.some(
+                (work) => work.type === "terminal" && work.terminalId === terminalId,
+              ) === true,
+          );
           if (next.exitStatus !== undefined && agentBackgroundWork !== null) {
             yield* refreshSettledBackgroundRoster(notification.sessionId);
           }
@@ -7640,8 +7676,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ? [...embeddedToolCallIds]
             : [`acp-agent-terminal:${update.terminalId}`];
           const output = next.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS);
+          const projectOutput = (tool: AcpToolCallState) => {
+            if (!outputKnown) return tool;
+            const projected = setToolOutputText(tool, output);
+            const raw = unknownRecord(projected.data.rawOutput);
+            if (raw) projectedOutputTerminal.set(raw, terminalKey);
+            return projected;
+          };
           for (const toolCallId of projectedToolCallIds) {
             const existing = context.tools.get(toolCallId);
+            if (!outputKnown && existing === undefined) continue;
             const seeded: AcpToolCallState =
               existing ??
               ({
@@ -7654,15 +7698,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               } satisfies AcpToolCallState);
             yield* emitTool(
               context,
-              setToolOutputText(
-                {
-                  ...seeded,
-                  // An agent-reported tool owns its status; terminal state only drives the synthetic one.
-                  status: (linked ? existing?.status : undefined) ?? status,
-                  ...(next.command === undefined ? {} : { command: next.command }),
-                },
-                output,
-              ),
+              projectOutput({
+                ...seeded,
+                // An agent-reported tool owns its status; terminal state only drives the synthetic one.
+                status: (linked ? existing?.status : undefined) ?? status,
+                ...(next.command === undefined ? {} : { command: next.command }),
+              }),
             );
           }
           return true;
@@ -9674,6 +9715,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         ) {
           if (runtimeScope !== undefined) {
             yield* Scope.close(runtimeScope, Exit.void);
+            clearAgentTerminals();
           }
           runtimeScope = yield* Scope.make();
           runtimeStartedAt = yield* Clock.currentTimeMillis;
@@ -9821,6 +9863,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   runtimeMcpBridge = replacementMcpBridge;
                   openAgentRequests = replacementAgentRequests;
                   yield* Ref.set(runtimeCallbackGeneration, replacementGeneration);
+                  clearAgentTerminals();
                   prepareTerminalEnvironment(
                     yield* readSessionTerminalEnvironment(threadId),
                     replacementExit.value.started.sessionId,
@@ -13439,6 +13482,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                             yield* Ref.set(stoppedRunQuarantine, true);
                             yield* requireRuntimeRestart;
                             agentWork = null;
+                            clearAgentTerminals();
                             agentRequests.clear();
                             nativeChildren.clear();
                             yield* quarantineStoppedRun();

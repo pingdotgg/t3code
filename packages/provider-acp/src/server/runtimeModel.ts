@@ -207,6 +207,93 @@ export function applyAcpAgentTerminalUpdate(
   return next;
 }
 
+// Late patches can follow exit. Eight retained tails share a 10 MiB UTF-8 budget.
+const MAX_RECENT_TERMINALS = 8;
+const MAX_TERMINAL_HISTORY = 256;
+
+const replacesOutput = (update: AcpAgentTerminalUpdate) =>
+  update.sessionUpdate === "terminal_update" &&
+  update.output !== undefined &&
+  (update.output === null || decodeBase64TerminalFrame(update.output.data) !== undefined);
+
+export function makeAcpAgentTerminals() {
+  type Entry = { state: AcpAgentTerminalState; source: "retained" | "projected" | "lost" };
+  const terminals = new Map<string, Entry>();
+  const recent = new Map<string, string>();
+  const history = new Map<string, string>();
+  let trimAt = MAX_TERMINAL_HISTORY;
+
+  function releaseOutput(key: string) {
+    const entry = terminals.get(key)!;
+    // A tool's displayed text no longer covers a suffix we couldn't project.
+    if (entry.source === "retained") entry.source = "projected";
+    else if (entry.state.output) entry.source = "lost";
+    entry.state = { ...entry.state, output: "", outputBytes: 0 };
+  }
+
+  return {
+    get: (key: string) => terminals.get(key)?.state,
+    update(
+      key: string,
+      update: AcpAgentTerminalUpdate,
+      readProjectedOutput: () => string | undefined = () => undefined,
+      isReferenced: (key: string, terminalId: string) => boolean = () => false,
+    ): { readonly state: AcpAgentTerminalState; readonly outputKnown: boolean } {
+      const entry = terminals.get(key);
+      let previous = entry?.state;
+      let source = entry?.source ?? "retained";
+      if (source !== "retained" && replacesOutput(update)) source = "retained";
+      if (previous && source === "projected") {
+        const output = readProjectedOutput();
+        if (output !== undefined) {
+          source = "retained";
+          previous = {
+            ...previous,
+            ...appendTerminalOutput(output, Buffer.byteLength(output), previous.output),
+          };
+        }
+      }
+      const state = applyAcpAgentTerminalUpdate(previous, update);
+      terminals.set(key, { state, source });
+      if (state.exitStatus === undefined) {
+        recent.delete(key);
+        history.delete(key);
+      } else if (history.has(key)) {
+        releaseOutput(key);
+      } else {
+        // Map.set preserves exit order when a late patch updates a recent terminal.
+        recent.set(key, update.terminalId);
+        if (recent.size > MAX_RECENT_TERMINALS) {
+          const [oldest, id] = recent.entries().next().value!;
+          recent.delete(oldest);
+          history.set(oldest, id);
+          releaseOutput(oldest);
+        }
+      }
+      if (history.size > trimAt) {
+        for (const [id, terminalId] of history) {
+          if (history.size <= MAX_TERMINAL_HISTORY) break;
+          if (isReferenced(id, terminalId)) continue;
+          history.delete(id);
+          terminals.delete(id);
+        }
+        // Avoid rescanning a long turn's pinned tools on every exit.
+        trimAt =
+          history.size > MAX_TERMINAL_HISTORY
+            ? history.size + MAX_TERMINAL_HISTORY
+            : MAX_TERMINAL_HISTORY;
+      }
+      return { state, outputKnown: source === "retained" };
+    },
+    clear() {
+      terminals.clear();
+      recent.clear();
+      history.clear();
+      trimAt = MAX_TERMINAL_HISTORY;
+    },
+  };
+}
+
 export type AcpPlanUpdate =
   | {
       readonly nativePlanId: string;

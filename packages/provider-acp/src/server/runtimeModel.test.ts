@@ -6,6 +6,7 @@ import {
   applyAcpAgentTerminalUpdate,
   acpContentBlockDisplayText,
   extractMcpToolCallIdentity,
+  makeAcpAgentTerminals,
   mergeToolCallState,
   parsePermissionRequest,
   parseSessionModeState,
@@ -961,6 +962,97 @@ describe("AcpRuntimeModel", () => {
       outputBytes: 23,
       exitStatus: { exitCode: 0 },
     });
+  });
+
+  it("releases exited terminal output but keeps metadata and live output", () => {
+    const terminals = makeAcpAgentTerminals();
+    const finish = (terminalId: string) =>
+      terminals.update(
+        terminalId,
+        {
+          sessionUpdate: "terminal_update",
+          terminalId,
+          command: "pnpm test",
+          output: { data: Buffer.from("done").toString("base64") },
+          exitStatus: { exitCode: 0 },
+        },
+        undefined,
+        (key) => key === "old",
+      );
+    const append = (terminalId: string, seed?: () => string) =>
+      terminals.update(
+        terminalId,
+        {
+          sessionUpdate: "terminal_output_chunk",
+          terminalId,
+          data: Buffer.from("!").toString("base64"),
+        },
+        seed,
+      );
+
+    finish("forgotten");
+    finish("old");
+    terminals.update("running", {
+      sessionUpdate: "terminal_update",
+      terminalId: "running",
+      output: { data: Buffer.from("live").toString("base64") },
+    });
+    for (let index = 0; index < 300; index += 1) finish(String(index));
+
+    expect(terminals.get("forgotten")).toBeUndefined();
+    expect(terminals.get("old")).toEqual({
+      command: "pnpm test",
+      exitStatus: { exitCode: 0 },
+      output: "",
+      outputBytes: 0,
+    });
+    expect(terminals.get("running")?.output).toBe("live");
+    expect(terminals.get("299")?.output).toBe("done");
+    append("292");
+    finish("300");
+    expect(terminals.get("292")?.output).toBe("");
+    expect(terminals.get("293")?.output).toBe("done");
+    terminals.update("291", { sessionUpdate: "terminal_update", terminalId: "291", cwd: "/tmp" });
+    expect(terminals.get("291")?.output).toBe("");
+    expect(terminals.get("293")?.output).toBe("done");
+
+    const unrecoverable = terminals.update("old", {
+      sessionUpdate: "terminal_update",
+      terminalId: "old",
+      cwd: "/tmp",
+    });
+    expect(unrecoverable.outputKnown).toBe(false);
+    expect(terminals.get("old")?.exitStatus).toEqual({ exitCode: 0 });
+
+    expect(append("old").outputKnown).toBe(false);
+    // The projected text predates the missing chunk. Only a replacement closes the gap.
+    expect(append("old", () => "done").outputKnown).toBe(false);
+    expect(terminals.get("old")?.output).toBe("");
+    expect(finish("old").outputKnown).toBe(true);
+    terminals.update("old", {
+      sessionUpdate: "terminal_update",
+      terminalId: "old",
+      exitStatus: null,
+    });
+    expect(append("old").outputKnown).toBe(false);
+    const rejected = terminals.update(
+      "old",
+      {
+        sessionUpdate: "terminal_update",
+        terminalId: "old",
+        output: { data: "b2s-" },
+        exitStatus: { exitCode: 0 },
+      },
+      () => "done",
+    );
+    expect(rejected).toMatchObject({ outputKnown: true, state: { output: "done!" } });
+    expect(append("old")).toMatchObject({
+      outputKnown: true,
+      state: { output: "done!!", exitStatus: { exitCode: 0 } },
+    });
+    terminals.clear();
+    expect(terminals.get("running")).toBeUndefined();
+    expect(terminals.get("old")).toBeUndefined();
   });
 
   it("ignores terminal output frames outside the Base64 alphabet", () => {
