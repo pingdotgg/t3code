@@ -1,13 +1,12 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   isManagedDriverAllowed,
-  isProviderDriverKind,
-  resolveReportedProviderEnabled,
   type ManagedPolicySummary,
-  type ModelSelection,
-  type ProjectId,
-  type ServerProvider,
-  type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/managedPolicy";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { resolveReportedProviderEnabled, type ServerSettings } from "@t3tools/contracts/settings";
 import { normalizeSelectionOptions } from "@t3tools/shared/model";
 import {
   resolveProjectSettings,
@@ -30,7 +29,8 @@ function findModel(provider: ServerProvider, model: string) {
 
 /**
  * The model a new scheduled task starts on: the project's default, then the environment's, then
- * the first model the picker lists (its default first). Each must be one the task can run.
+ * the first model the picker lists (its default first). Each must be one the task can run and
+ * the picker lists; a hidden default falls back within its own provider first.
  */
 export function scheduledTaskDefaultModel(
   source: ScheduledTaskModelSource | null,
@@ -46,27 +46,36 @@ export function scheduledTaskDefaultModel(
     provider.installed &&
     provider.auth.status !== "unauthenticated" &&
     provider.availability !== "unavailable";
+  const hiddenModels = (provider: ServerProvider) =>
+    new Set(settings.providerModelPreferences?.[provider.instanceId]?.hiddenModels ?? []);
 
   const configured = resolveProjectSettings(settings, projectId, project).settings
     .defaultModelSelection;
+  let hiddenDefaultInstanceId: ModelSelection["instanceId"] | null = null;
   for (const selection of [configured, settings.defaultModelSelection]) {
     if (!selection) continue;
     const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
     if (!provider || !runnable(provider)) continue;
     const model = findModel(provider, selection.model);
     if (model?.isLegacy || (!model && provider.driver === "antigravity")) continue;
+    if (!model?.isCustom && hiddenModels(provider).has(model?.slug ?? selection.model)) {
+      hiddenDefaultInstanceId ??= provider.instanceId;
+      continue;
+    }
     return normalizeSelectionOptions(selection, provider.driver, model?.capabilities);
   }
 
   const listed = providers.filter(runnable).flatMap((provider) => {
     const preferences = settings.providerModelPreferences?.[provider.instanceId];
-    const hidden = new Set(preferences?.hiddenModels ?? []);
+    const hidden = hiddenModels(provider);
     const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));
     return provider.models
       .filter((model) => !model.isLegacy && (model.isCustom || !hidden.has(model.slug)))
       .sort((a, b) => (order.get(a.slug) ?? Infinity) - (order.get(b.slug) ?? Infinity))
       .map((model) => ({ instanceId: provider.instanceId, model }));
   });
-  const fallback = listed.find(({ model }) => model.isDefault) ?? listed[0];
+  const sameProvider = listed.filter(({ instanceId }) => instanceId === hiddenDefaultInstanceId);
+  const candidates = sameProvider.length > 0 ? sameProvider : listed;
+  const fallback = candidates.find(({ model }) => model.isDefault) ?? candidates[0];
   return fallback ? { instanceId: fallback.instanceId, model: fallback.model.slug } : null;
 }
