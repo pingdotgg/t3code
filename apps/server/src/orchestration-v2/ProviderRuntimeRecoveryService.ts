@@ -7,6 +7,7 @@ import {
   type RunId,
 } from "@t3tools/contracts/baseSchemas";
 import {
+  isDelegatedAppThread,
   isProviderNativeSubagentThread,
   isOrchestrationV2WorkActive,
   type OrchestrationV2DomainEvent,
@@ -106,6 +107,15 @@ function nonterminalRuns(projection: ProjectionStore.ProjectionRuntimeRecoverySt
       run.status === "waiting"
     );
   });
+}
+
+/** A new worktree is left out: its message must wait for the worktree, so its setup is retried. */
+function preparesExistingWorkspace(run: OrchestrationV2ThreadProjection["runs"][number]): boolean {
+  return (
+    run.status === "preparing" &&
+    (run.workspacePreparation?.type === "root" ||
+      run.workspacePreparation?.type === "existing_worktree")
+  );
 }
 
 function isBackgroundCapableTurnItemType(type: string): boolean {
@@ -405,7 +415,7 @@ export const make = Effect.gen(function* () {
       };
       const unstartedRuns = runs.filter(
         (run) =>
-          run.status === "starting" &&
+          (run.status === "starting" || preparesExistingWorkspace(run)) &&
           neverStarted(run) &&
           !projection.providerTurns.some((turn) => turn.runAttemptId === run.activeAttemptId) &&
           !projection.runtimeRequests.some(
@@ -439,11 +449,21 @@ export const make = Effect.gen(function* () {
       const bufferedMessageIds = new Set(
         queuedMessages.filter(isBufferedProviderNotification).map((message) => message.id),
       );
+      // The CLI and agents launch threads for the user too. A delegated task or a workflow step
+      // reports its cancelled run to whoever waits for it instead.
+      const launchedForUser =
+        !isDelegatedAppThread(projection.thread) && projection.thread.workflowRun == null;
+      const preparingMessageIds = new Set(
+        unstartedRuns.flatMap((run) => (run.status === "preparing" ? [run.userMessageId] : [])),
+      );
       const retryableMessageIds = new Set(
         queuedMessages
           .filter(
             (message) =>
-              message.createdBy === "user" &&
+              (message.createdBy === "user" ||
+                (launchedForUser &&
+                  message.createdBy === "agent" &&
+                  preparingMessageIds.has(message.id))) &&
               message.scheduledTaskId === undefined &&
               message.notification === undefined &&
               message.delegatedCompletion === undefined,
@@ -462,6 +482,7 @@ export const make = Effect.gen(function* () {
       );
       const resendCandidates = continueAfterRestart
         ? unstartedRuns.filter((run) => {
+            if (run.status === "preparing") return false;
             if (retryableMessageIds.has(run.userMessageId)) {
               // Only the first send, before even a speculative start that recovery rewound.
               return (
@@ -606,6 +627,25 @@ export const make = Effect.gen(function* () {
             payload: { ...node, status: "pending", startedAt: null },
           });
         }
+      }
+      for (const run of retryableRuns) {
+        const workspace = run.workspacePreparation;
+        if (run.status !== "preparing" || workspace === undefined) continue;
+        const worktreePath = workspace.type === "existing_worktree" ? workspace.worktreePath : null;
+        if (projection.thread.worktreePath === worktreePath) continue;
+        // A launch into an existing empty thread binds its workspace only while preparing.
+        events.push({
+          id: yield* allocateEventId(),
+          type: "thread.metadata-updated",
+          threadId: projection.thread.id,
+          occurredAt: now,
+          payload: {
+            ...projection.thread,
+            worktreePath,
+            branch: workspace.branch ?? null,
+            updatedAt: now,
+          },
+        });
       }
       const retryableItems =
         retryableRuns.length === 0
@@ -994,7 +1034,11 @@ export const make = Effect.gen(function* () {
           continue;
         }
         const providerInstanceId = resolveStaleBackgroundItemProviderInstanceId(item, projection);
-        recordCancelledBackgroundItem(item);
+        // The step of a held message's preparation: not agent work, and its node starts later.
+        const heldPreparation = retryableRuns.some(
+          (run) => run.id === item.runId && run.status === "preparing",
+        );
+        if (!heldPreparation) recordCancelledBackgroundItem(item);
         events.push({
           id: yield* allocateEventId(),
           type: "turn-item.updated",
@@ -1005,7 +1049,7 @@ export const make = Effect.gen(function* () {
           occurredAt: now,
           payload: cancelledItem(item, now),
         });
-        if (item.nodeId !== null && item.nodeId !== undefined) {
+        if (!heldPreparation && item.nodeId !== null && item.nodeId !== undefined) {
           const staleItemNode = projection.nodes.find(
             (candidate) =>
               candidate.id === item.nodeId && isNonterminalTurnItemStatus(candidate.status),

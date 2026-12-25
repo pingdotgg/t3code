@@ -20,6 +20,7 @@ const makeContext = () => {
   return {
     on: vi.fn((event: string, listener: () => void) => events.on(event, listener)),
     pages: vi.fn(() => []),
+    addInitScript: vi.fn(async () => {}),
     newPage: vi.fn(async () => ({ once: vi.fn() })),
     isClosed: () => closed,
     close: vi.fn(async () => {

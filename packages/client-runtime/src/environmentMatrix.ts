@@ -50,6 +50,13 @@ export interface MatrixRow {
   readonly added: ReadonlySet<EnvironmentId>;
 }
 
+/** Small text right after a plain row's name, such as a version. */
+export interface MatrixAside {
+  readonly text: string;
+  /** Marks a version that can or should be replaced. */
+  readonly notice: { readonly tone: "warning" | "muted"; readonly text: string } | null;
+}
+
 /** The environments the filter counts, offline ones included and ones switched off left out. */
 export const matrixEnvironmentIds = (
   presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentation>,
@@ -80,6 +87,46 @@ export function sortMatrixRows<Row extends MatrixRow>(rows: ReadonlyArray<Row>):
       left.name.localeCompare(right.name) ||
       (left.detail ?? "").localeCompare(right.detail ?? ""),
   );
+}
+
+/** What a row's own page remembers of it. */
+export interface MatrixPage {
+  readonly key: string;
+  /** Its first environment and ID, once it was found. */
+  readonly place: string;
+  /** Kept for the title while the page slides away after Remove. */
+  readonly name: string;
+}
+
+export const matrixPage = (key: string): MatrixPage => ({ key, place: "", name: "" });
+
+/**
+ * The row a page shows, and what to remember of it, which is `page` itself while nothing changed.
+ * An edit changes the row's key, so the page then follows it by its place.
+ */
+export function followMatrixRow<
+  Row extends MatrixRow & {
+    readonly cells: ReadonlyArray<{
+      readonly environment: MatrixEnvironment;
+      readonly id: string;
+    }>;
+  },
+>(
+  rows: ReadonlyArray<Row>,
+  page: MatrixPage,
+): { readonly row: Row | undefined; readonly page: MatrixPage } {
+  const placeOf = ({ environment, id }: Row["cells"][number]) =>
+    `${environment.environmentId}:${id}`;
+  const row =
+    rows.find(({ key }) => key === page.key) ??
+    rows.find(({ cells }) => cells.some((cell) => placeOf(cell) === page.place));
+  if (row === undefined) return { row, page };
+  const next = { key: row.key, place: placeOf(row.cells[0]!), name: row.name };
+  return {
+    row,
+    page:
+      next.key === page.key && next.place === page.place && next.name === page.name ? page : next,
+  };
 }
 
 /** A row's environments for its page: what needs you first, offline ones last. */

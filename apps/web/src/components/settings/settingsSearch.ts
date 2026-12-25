@@ -1291,11 +1291,11 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "usage-providers",
-    title: msg("Usage providers"),
+    title: msg("Usage sources"),
     to: "/settings/providers",
     searchTerms: [
       msg(
-        "usage sources CLIProxyAPI CLI proxy hub quota subscription limits management key add remove",
+        "usage providers CLIProxyAPI CLI proxy hub HTTP quota subscription limits management key bearer token add edit remove",
       ),
     ],
     providerSettingsOnly: true,

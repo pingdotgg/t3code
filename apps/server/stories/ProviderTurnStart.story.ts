@@ -1,7 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -296,6 +296,63 @@ const assertStartupFailure = (thread: ThreadId, title: string) =>
   });
 
 describe("Regressions: Provider turn startup", () => {
+  it.effect.each([
+    { carriesOver: "nothing", recovers: false },
+    { carriesOver: "a turn run here", recovers: true },
+  ] as const)(
+    "[#64835] an import with $carriesOver to carry over, whose load fails, moves to a fresh session: $recovers",
+    ({ recovers }) => {
+      const thread = Thread.ref("imported-session");
+      const ref = {
+        driver: ProviderDriverKind.make("codex"),
+        nativeId: "original",
+        strength: "strong",
+      } as const;
+      const resume = [
+        Story.call(Provider.resumeThread, { threadId: thread, nativeThreadId: ref.nativeId }),
+        Story.fail(
+          Provider.resumeThread,
+          ({ driver, providerThreadId }) =>
+            new ProviderAdapter.ProviderAdapterResumeThreadError({
+              driver,
+              providerThreadId,
+              providerSessionId: ProviderSessionId.make("import"),
+            }),
+        ),
+      ];
+      return Story.make({
+        name: "imported-session",
+        providers: { codex: { scriptResumeThread: true } },
+      })(
+        Story.when(Thread.create(thread, { importedNativeThread: { ref } })),
+        ...(recovers
+          ? [
+              Story.when(Thread.send(thread, "Earlier constraints")),
+              Story.call(Provider.resumeThread, { threadId: thread }),
+              Story.succeed(Provider.resumeThread),
+              Story.turnStarts(thread, "Earlier constraints"),
+              Story.emit(Provider.turnCompleted(thread)),
+              Story.emit(Provider.streamEnded(thread)),
+            ]
+          : []),
+        Story.when(Thread.send(thread, "Continue here")),
+        resume,
+        recovers
+          ? Story.turnStarts(thread, /Earlier constraints[\s\S]*Continue here/)
+          : [
+              ...retryDelays.flatMap((delay) => [Story.advance(delay), ...resume]),
+              Story.runs(thread, ["failed"]),
+              Story.projection(thread, ({ providerThreads }) => {
+                assert.deepEqual(
+                  providerThreads.map((item) => [item.status, item.nativeThreadRef]),
+                  [["not_loaded", ref]],
+                );
+              }),
+            ],
+      );
+    },
+  );
+
   it.effect(
     "[#59997] a failed native resume restores prompts before the latest completed run",
     () => {

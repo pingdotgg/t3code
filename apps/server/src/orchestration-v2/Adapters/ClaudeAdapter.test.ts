@@ -10613,13 +10613,28 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       yield* h.awaitTerminal(1);
       yield* h.claude.emitAndWait(wakeTurnInit);
       yield* h.claude.emitAndWait(wakeAssistant);
+      yield* h.claude.emitAndWait(
+        F.assistantToolUse({ id: "toolu-wake-deploy", name: "Bash", input: { command: "deploy" } }),
+      );
       yield* h.awaitContinuation(1);
 
       yield* h.startTurn("Any update on the pull request?", { providerTurnOrdinal: 2 });
+      yield* h.claude.emitAndWait(
+        F.toolResult({ toolUseId: "toolu-wake-deploy", content: "deployed" }),
+      );
       yield* h.finishTurn("Checks passed and the pull request is up to date.");
 
-      yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 3 });
+      const wakeRun = yield* h.startWakeTurn("Background task completed.", {
+        providerTurnOrdinal: 3,
+      });
       assert.equal((yield* h.awaitTerminal(3)).status, "completed");
+      const command = h.harness
+        .eventsOf("turn_item.updated")
+        .map((e) => e.turnItem)
+        .findLast((item) => item.type === "command_execution");
+      assert.equal(command?.runId, wakeRun.runId);
+      assert.equal(command?.status, "completed");
+      assert.include(encodeJsonString(command), "deployed");
       assert.isTrue(
         h.harness.eventsOf("message.updated").some((e) => e.message.text === WAKE_ASSISTANT_TEXT),
       );
@@ -12674,6 +12689,45 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
           ),
         );
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps a workflow member's command when Claude moves it to the background", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const h = yield* makeWorkflowHarness();
+      const command = "cd /repo\nvp run build";
+      yield* fileSystem.writeFileString(
+        NodePath.join(h.transcriptDir, "agent-a1.jsonl"),
+        memberAssistantLine("line-build", "msg_a1", [
+          { type: "tool_use", id: "toolu_a1_build", name: "Bash", input: { command } },
+        ]),
+      );
+      yield* h.startTurn("Run the alpha workflow.");
+      yield* launchWorkflow(h);
+      const threadId = wfMemberEvents(h, 1)[0]?.subagent.childThreadId;
+      const item = wfMemberItems(h, threadId).find((i) => i.type === "command_execution");
+      assert.isDefined(item);
+
+      yield* h.claude.emitAll([
+        F.taskStarted({
+          taskId: "member-build",
+          toolUseId: "toolu_a1_build",
+          description: command,
+          isBackgrounded: false,
+          taskType: "local_bash",
+        }),
+        F.bgTasksChanged([
+          { task_id: "member-build", task_type: "local_bash", description: command },
+        ]),
+      ]);
+      yield* h.harness.awaitMatchingEvent(() =>
+        h.publishedRoster().some((t) => t.taskId === "member-build"),
+      );
+      assert.deepInclude(
+        h.publishedRoster().find((t) => t.taskId === "member-build"),
+        { command, itemId: item!.id, sourceThreadId: threadId! },
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect("gives a resumed run's reused answer its own message, without the earlier work", () =>

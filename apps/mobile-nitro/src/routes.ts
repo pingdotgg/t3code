@@ -379,7 +379,7 @@ export type SettingsRoutes = {
   };
   /** One place quotas are read from, by its row's key. */
   UsageSource: { readonly sourceKey: string };
-  AddUsageSource: undefined;
+  UsageSourceForm: undefined;
   TextGenerator: { readonly generatorKey: string };
   TextGeneratorForm: undefined;
   TextGeneratorModels: { readonly generatorKey: string };
