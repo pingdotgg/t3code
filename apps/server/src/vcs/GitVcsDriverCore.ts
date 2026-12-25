@@ -7683,14 +7683,28 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return { env, omitted, refresh };
   });
 
+  const emptyTreeHashCache = yield* Cache.makeWith(
+    (cwd: string) =>
+      Effect.gen(function* () {
+        const stdout = yield* runGitStdout("GitVcsDriver.review.emptyTree", cwd, [
+          "hash-object",
+          "-t",
+          "tree",
+          (yield* HostProcess.Platform) === "win32" ? "NUL" : "/dev/null",
+        ]);
+        return stdout.trim();
+      }),
+    {
+      capacity: REPOSITORY_PATHS_CACHE_CAPACITY,
+      timeToLive: Exit.match({
+        onSuccess: () => REPOSITORY_PATHS_CACHE_TTL,
+        onFailure: () => Duration.zero,
+      }),
+    },
+  );
+
   const readEmptyTreeHash = Effect.fn("readEmptyTreeHash")(function* (cwd: string) {
-    const stdout = yield* runGitStdout("GitVcsDriver.review.emptyTree", cwd, [
-      "hash-object",
-      "-t",
-      "tree",
-      (yield* HostProcess.Platform) === "win32" ? "NUL" : "/dev/null",
-    ]);
-    return stdout.trim();
+    return yield* Cache.get(emptyTreeHashCache, normalizeRepositoryPathsCacheKey(cwd));
   });
 
   const listUntrackedReviewPaths = (
