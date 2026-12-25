@@ -2316,6 +2316,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* syncRosterAncestors(shell.state);
     });
 
+    const refreshDirectory = Effect.fnUntraced(function* (state: ThreadState) {
+      if (!state.directoryStale) return;
+      const native = yield* client.session.get({ sessionID: Session.ID.make(state.sessionId) });
+      // A move seen while this read was pending is newer than its answer.
+      if (!state.directoryStale) return;
+      state.directory = native.location.directory;
+      state.directoryStale = false;
+    });
+
     const recoverShells = Effect.fn("OpenCode2Adapter.recoverShells")(
       function* (state: ThreadState) {
         if (compareSemverVersions(connection.version, "2.2.1") < 0) return;
@@ -2351,9 +2360,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               (task) => task.taskId === info.id,
             );
             const held = wakeLaunchingShell(state, info.id);
+            const startedIn = shellInfo.get(info.id)?.directory;
+            // Its start was missed, so a move just before it may have been too.
+            if (startedIn === undefined)
+              yield* refreshDirectory(owner).pipe(Effect.ignore({ log: true }));
             shells.set(info.id, {
               state: owner,
-              directory: shellInfo.get(info.id)?.directory ?? owner.directory,
+              directory: startedIn ?? owner.directory,
               ...(target === undefined
                 ? {
                     recoveredRunId:
@@ -5476,15 +5489,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (fresh && compareSemverVersions(connection.version, "2.2.6") < 0) {
         yield* Effect.sleep(MCP_TOOL_RELOAD_SETTLE);
       }
-    });
-
-    const refreshDirectory = Effect.fnUntraced(function* (state: ThreadState) {
-      if (!state.directoryStale) return;
-      const native = yield* client.session.get({ sessionID: Session.ID.make(state.sessionId) });
-      // A move seen while this read was pending is newer than its answer.
-      if (!state.directoryStale) return;
-      state.directory = native.location.directory;
-      state.directoryStale = false;
     });
 
     const prepareTurn = Effect.fnUntraced(function* (
