@@ -177,6 +177,7 @@ export function useComposerAttachmentIntake(input: {
       readonly selection?: { start: number; end: number };
       readonly skipImageInlineChip?: boolean;
       readonly focus?: boolean;
+      readonly allOrNone?: boolean;
     },
   ): Promise<{ readonly inserted: boolean; readonly staged: number }> => {
     const notStaged = { inserted: false, staged: 0 };
@@ -337,6 +338,7 @@ export function useComposerAttachmentIntake(input: {
       }
     }
     setThreadError(threadId, error);
+    if (options?.allOrNone && acceptedFiles.length < files.length) return notStaged;
     let insertedAny = false;
     let stagedCount = 0;
     const addFilesToDraft = (

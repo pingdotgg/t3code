@@ -1,22 +1,20 @@
-import {
-  clampFileAttachmentUploadBytes,
-  fileAttachmentTooLargeMessage,
-} from "@t3tools/client-runtime/state/attachments";
+import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import {
-  encodeSpeechWav,
+  encodeSpeechWavParts,
   m4aRecordingName,
   type SelectableAudioModel,
 } from "@t3tools/shared/speech";
 import { translatableMessage } from "@t3tools/client-runtime/errors";
-import { getMessages, msg } from "gt-react-native";
+import { File } from "expo-file-system";
+import { msg } from "gt-react-native";
 
 import {
   isComposerFileValidationError,
   createComposerFileAttachment,
   createGeneratedComposerAttachment,
   removePersistedComposerAttachmentFile,
+  type DraftComposerFileAttachment,
 } from "../../lib/composerImages";
 import { startComposerDraftOperation } from "../../state/composerDraftOperations";
 import { appendComposerDraftAttachments } from "../../state/use-composer-drafts";
@@ -31,10 +29,13 @@ export async function attachVoiceRecording(input: {
   readonly durationMillis: number | undefined;
   readonly signal: AbortSignal;
   readonly maxBytes: number;
-  readonly readExistingCount: () => number | null;
+  readonly isDraftCurrent: () => boolean;
 }) {
   const operation = startComposerDraftOperation(input.draftKey);
   const cancelled = () => input.signal.aborted || operation.signal.aborted;
+  const attachments: DraftComposerFileAttachment[] = [];
+  const discard = () =>
+    Promise.all(attachments.map(({ fileUri }) => removePersistedComposerAttachmentFile(fileUri)));
   try {
     const maxBytes = clampFileAttachmentUploadBytes(input.maxBytes);
     const name = m4aRecordingName(
@@ -45,33 +46,46 @@ export async function attachVoiceRecording(input: {
       input.capabilities,
       input.selectableModels,
     );
-    const attachment = name
-      ? await createComposerFileAttachment({
+    if (name && new File(input.uri).size <= maxBytes) {
+      attachments.push(
+        await createComposerFileAttachment({
           uri: input.uri,
           name,
           mimeType: "audio/mp4",
           sizeBytes: null,
           maxBytes,
-        })
-      : await createWavAttachment(input.uri, maxBytes, cancelled);
-    if (!attachment) return "cancelled" as const;
-    const existingCount = input.readExistingCount();
-    if (cancelled() || existingCount === null) {
-      await removePersistedComposerAttachmentFile(attachment.fileUri);
+        }),
+      );
+    } else {
+      const pcm = await decodeRecording(input.uri);
+      if (cancelled()) return "cancelled" as const;
+      if (!pcm.length || pcm.length % 2) {
+        throw new VoiceTranscriptionError({
+          code: "transcription-failed",
+          ...translatableMessage(msg("This recording couldn’t be read. Try recording again.")),
+        });
+      }
+      const recordedAt = Date.now();
+      for (const contents of encodeSpeechWavParts(pcm, maxBytes)) {
+        attachments.push(
+          await createGeneratedComposerAttachment({
+            contents,
+            name: `recording-${recordedAt + attachments.length}.wav`,
+            mimeType: "audio/wav",
+            maxBytes,
+          }),
+        );
+        if (cancelled()) break;
+      }
+    }
+    if (cancelled() || !input.isDraftCurrent()) {
+      await discard();
       return "cancelled" as const;
     }
-    const rejected = appendComposerDraftAttachments(input.draftKey, [attachment], {
-      maxAttachments: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - existingCount,
-    });
-    if (rejected) {
-      throw new VoiceTranscriptionError({
-        code: "transcription-failed",
-        ...translatableMessage(
-          msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} attachments per message.`,
-        ),
-      });
-    }
+    // Sending checks the attachment count, so a full draft never costs the recording.
+    appendComposerDraftAttachments(input.draftKey, attachments, { restore: true });
   } catch (error) {
+    await discard();
     if (isComposerFileValidationError(error)) {
       throw new VoiceTranscriptionError({ code: "transcription-failed", message: error.message });
     }
@@ -79,30 +93,4 @@ export async function attachVoiceRecording(input: {
   } finally {
     operation.finish();
   }
-}
-
-async function createWavAttachment(uri: string, maxBytes: number, cancelled: () => boolean) {
-  const pcm = await decodeRecording(uri);
-  if (cancelled()) return null;
-  if (!pcm.length || pcm.length % 2) {
-    throw new VoiceTranscriptionError({
-      code: "transcription-failed",
-      ...translatableMessage(msg("This recording couldn’t be read. Try recording again.")),
-    });
-  }
-  const contents = encodeSpeechWav({ s16le: pcm });
-  const name = `recording-${Date.now()}.wav`;
-  if (contents.byteLength > maxBytes) {
-    const m = await getMessages();
-    throw new VoiceTranscriptionError({
-      code: "unavailable",
-      message: fileAttachmentTooLargeMessage(m(msg("Audio")), maxBytes, m),
-    });
-  }
-  return createGeneratedComposerAttachment({
-    contents,
-    name,
-    mimeType: "audio/wav",
-    maxBytes,
-  });
 }

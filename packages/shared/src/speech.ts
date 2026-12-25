@@ -254,6 +254,14 @@ export function encodeSpeechWav(samples: Float32Array | { readonly s16le: Uint8A
   return new Uint8Array(buffer);
 }
 
+/** Cuts 16 kHz mono PCM16 into WAVs of at most `maxBytes`, so a long recording still attaches. */
+export function* encodeSpeechWavParts(pcm: Uint8Array, maxBytes: number) {
+  const size = Math.max(2, Math.floor((maxBytes - 44) / 2) * 2);
+  for (let start = 0; start < pcm.byteLength; start += size) {
+    yield encodeSpeechWav({ s16le: pcm.subarray(start, start + size) });
+  }
+}
+
 export function voiceM4aMode(capabilities: object | undefined) {
   const mode = capabilities && "voiceM4a" in capabilities ? capabilities.voiceM4a : undefined;
   return mode === "decode" || mode === "passthrough" ? mode : undefined;

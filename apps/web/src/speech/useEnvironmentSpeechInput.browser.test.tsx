@@ -719,11 +719,14 @@ it("keeps a raw recording when the transcription connection changes", async () =
       throw new Error("Recording unavailable");
     });
     await act(() => mocks.voice.stop());
-    expect(mocks.voice.state.errorCode).toBe("finish-failed");
+    expect(mocks.voice.state.errorCode).toBe("attach-failed");
     expect(mocks.transcribeCalls).toEqual([]);
     setDestination("env-b");
     await screen.rerender(<Probe />);
-    expect(mocks.voice.state.phase).toBe("error");
+    await act(() => mocks.voice.start());
+    expect(mocks.microphoneRequests).toHaveLength(1);
+    expect(mocks.voice.state.errorCode).toBe("attach-failed");
+    await act(() => mocks.voice.cancel());
     await act(() => mocks.voice.start());
     await act(() => mocks.voice.stop());
     expect(mocks.transcribeCalls).toEqual(["env-b"]);

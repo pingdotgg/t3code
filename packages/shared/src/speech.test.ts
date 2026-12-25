@@ -13,6 +13,7 @@ import {
   decodeSpeechPcmRequest,
   encodeSpeechPcm16,
   encodeSpeechPcmRequest,
+  encodeSpeechWavParts,
   resolveSpeechVocabulary,
 } from "./speech.ts";
 
@@ -246,6 +247,13 @@ it("keeps a voice draft playable when switching from Codex to a WAV-only agent",
   expect(voiceMessageDuration({ name: recording!, mimeType: "audio/mp4", sizeBytes: 436537 })).toBe(
     51.408,
   );
+});
+
+it("cuts a recording over the upload limit into WAVs without losing a sample", () => {
+  const pcm = Uint8Array.from({ length: 24 }, (_, i) => i);
+  const parts = [...encodeSpeechWavParts(pcm, 55)];
+  expect(parts.map((part) => part.byteLength)).toEqual([54, 54, 48]);
+  expect(parts.flatMap((part) => [...part.subarray(44)])).toEqual([...pcm]);
 });
 
 it("marks compressed dictation separately from both PCM encodings", () => {

@@ -323,7 +323,7 @@ describe("global voice input", () => {
       await session.retry();
       expect(recorder.record).toHaveBeenCalledOnce();
       if (rawAudio) {
-        // A failed raw recording is never kept: the next start records again.
+        // A recording that fails while raw audio is off is not kept: the next start records again.
         await session.start(target);
         expect(recorder.record).toHaveBeenCalledTimes(2);
       } else {

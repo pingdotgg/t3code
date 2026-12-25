@@ -371,6 +371,10 @@ export class VoiceInputSession {
       voiceInputBlocksSubmission(this.controller.currentState) &&
       this.target?.ownerKey !== target.ownerKey;
     if (busyElsewhere) return Promise.resolve();
+    if (target.attachRecording && readRawAudioChoice() !== true) {
+      this.cancel();
+      return Promise.resolve();
+    }
     this.pendingSubmission = null;
     this.target = target;
     this.onSpeechStatus = onSpeechStatus;
@@ -534,6 +538,10 @@ export function useRetainedVoiceInputSession(input: {
   const recording = useSyncExternalStore(subscribeRegistry, activeRecording);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retain raw capture independently of changes to the transcription destination
   useEffect(() => (recording ? retainVoiceInputSession(recording.key) : undefined), [recording]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- raw audio can be turned off in Settings or another tab while the shared session keeps a failed recording
+  useEffect(() => {
+    if (rawAudio !== true && recording?.state.phase === "error") recording.cancel();
+  }, [rawAudio, recording]);
   const { cloudProvider, cloudModel } = input;
   const prepared = input.onDevice ? null : input.prepared;
   const grantId = input.onDevice || prepared ? input.grantId : null;

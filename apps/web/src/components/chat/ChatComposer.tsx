@@ -1,6 +1,6 @@
 import { copySnapshot } from "./copySnapshot";
 import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
-import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { encodeSpeechWavParts, voiceMessageDuration } from "@t3tools/shared/speech";
 import { recordingFile } from "../files/voiceWaveform";
 import { readVoiceRecording, saveVoiceRecording } from "../../lib/voiceRecordingStore";
 import { VoiceInputSetup } from "./VoiceInputSetup";
@@ -2421,10 +2421,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const speechInput = useEnvironmentSpeechInput({
     acceptsAudio,
     attachAudio: async (wav) => {
-      const file = recordingFile(wav);
-      const { staged } = await stageComposerAttachments([file]);
-      if (!staged) throw new Error(gt`Could not finish voice recording.`);
-      saveVoiceRecording(file);
+      const recordedAt = Date.now();
+      const files = Array.from(
+        encodeSpeechWavParts(wav.subarray(44), fileStagingLimit ?? Infinity),
+        (part, index) => recordingFile(part, recordedAt + index),
+      );
+      const { staged } = await stageComposerAttachments(files, { allOrNone: true });
+      if (staged < files.length) throw new Error(gt`Could not finish voice recording.`);
+      files.forEach(saveVoiceRecording);
     },
     environmentId,
     projectId: activeProjectId,

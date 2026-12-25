@@ -90,6 +90,7 @@ describe("environment voice input", () => {
     const getTranscriber = vi.fn(() => null);
     const postProcess = vi.fn(() => null);
     const harness = createHarness({
+      retryFailedRecording: true,
       getRecordingHandler: () => attach,
       recordingDurationMillis: () => 1234,
       getTranscriber,
@@ -121,6 +122,15 @@ describe("environment voice input", () => {
       error: "Attachment limit reached.",
       errorAction: "retry",
     });
+    expect(harness.deleted).toHaveLength(1);
+    await harness.controller.start();
+    expect(harness.recorder.record).toHaveBeenCalledTimes(2);
+    expect(attach).toHaveBeenCalledTimes(3);
+    expect(attach).toHaveBeenLastCalledWith("file:///voice.m4a", {
+      durationMillis: 1234,
+      signal: expect.any(AbortSignal),
+    });
+    expect(harness.deleted).toHaveLength(2);
   });
 
   it("commits raw audio in the background while the microphone is still releasing", async () => {

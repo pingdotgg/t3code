@@ -1027,7 +1027,6 @@ export const Composer = memo(function Composer(props: {
               decode: () => getNativeVoice().decodeRecording(path),
               signal,
               maxBytes: maxAudioBytes,
-              existingCount: keptAttachments.length,
             })
         : null,
     label: props.run !== undefined ? m(msg("Thread")) : m(msg("New thread")),

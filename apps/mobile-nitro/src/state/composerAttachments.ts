@@ -22,7 +22,7 @@ import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
 import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import {
-  encodeSpeechWav,
+  encodeSpeechWavParts,
   m4aRecordingName,
   type SelectableAudioModel,
   voiceMessageDuration,
@@ -648,7 +648,6 @@ export async function addVoiceRecording(input: {
   readonly decode: () => Promise<ArrayBuffer>;
   readonly signal: AbortSignal;
   readonly maxBytes: number;
-  readonly existingCount: number;
 }): Promise<void> {
   if (input.signal.aborted) return;
   const limit = clampFileAttachmentUploadBytes(input.maxBytes);
@@ -660,29 +659,22 @@ export async function addVoiceRecording(input: {
     input.capabilities,
     input.selectableModels,
   );
-  const attachment = name
-    ? await copyM4aRecording(input.path, name, limit)
-    : await saveWavRecording(await input.decode(), limit);
-  const existing = readDraftAttachments(input.key);
-  if (
-    input.signal.aborted ||
-    existing.length + input.existingCount >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS
-  ) {
-    await t3Platform().removeCacheFiles(attachment.path);
-    if (input.signal.aborted) return;
-    throw new VoiceTranscriptionError({
-      code: "transcription-failed",
-      message: mNow(ATTACHMENT_LIMIT_MESSAGE),
-    });
+  const m4a = name ? await copyM4aRecording(input.path, name, limit) : null;
+  const recordings = m4a ? [m4a] : await saveWavRecordings(await input.decode(), limit);
+  if (input.signal.aborted) {
+    await Promise.all(recordings.map(({ path }) => t3Platform().removeCacheFiles(path)));
+    return;
   }
-  setDraft(input.key, input.environmentId, [...existing, attachment]);
+  // Sending checks the attachment count, so a full draft never costs the recording.
+  setDraft(input.key, input.environmentId, [...readDraftAttachments(input.key), ...recordings]);
 }
 
+/** Null when the file is over the limit; its audio then attaches as several WAVs. */
 async function copyM4aRecording(
   path: string,
   name: string,
   limit: number,
-): Promise<DraftAttachment> {
+): Promise<DraftAttachment | null> {
   picker ??= new T3UIKit();
   const [file] = (
     await picker.importAttachmentFiles([`file://${encodeURI(path)}`], pickerOptions(1))
@@ -695,15 +687,12 @@ async function copyM4aRecording(
   }
   if (file.sizeBytes > limit) {
     await t3Platform().removeCacheFiles(file.path);
-    throw new VoiceTranscriptionError({
-      code: "transcription-failed",
-      message: fileAttachmentTooLargeMessage(mNow(msg("Audio")), limit, mNow),
-    });
+    return null;
   }
   return { ...file, id: randomUUID(), kind: "file", name, mimeType: "audio/mp4" };
 }
 
-async function saveWavRecording(buffer: ArrayBuffer, limit: number): Promise<DraftAttachment> {
+async function saveWavRecordings(buffer: ArrayBuffer, limit: number): Promise<DraftAttachment[]> {
   const pcm = new Uint8Array(buffer);
   if (!pcm.length || pcm.length % 2) {
     throw new VoiceTranscriptionError({
@@ -711,28 +700,31 @@ async function saveWavRecording(buffer: ArrayBuffer, limit: number): Promise<Dra
       message: mNow(msg("This recording couldn’t be read. Try recording again.")),
     });
   }
-  const wav = encodeSpeechWav({ s16le: pcm });
-  const name = `recording-${Date.now()}.wav`;
-  if (wav.byteLength > limit) {
-    throw new VoiceTranscriptionError({
-      code: "transcription-failed",
-      message: fileAttachmentTooLargeMessage(mNow(msg("Audio")), limit, mNow),
-    });
+  const recordedAt = Date.now();
+  const recordings: DraftAttachment[] = [];
+  try {
+    for (const wav of encodeSpeechWavParts(pcm, limit)) {
+      const id = randomUUID();
+      const name = `recording-${recordedAt + recordings.length}.wav`;
+      const path = `composer-attachments/${id}-${name}`;
+      await t3Platform().writeCacheFileBytes(path, wav.buffer);
+      recordings.push({
+        id,
+        kind: "file",
+        path,
+        name,
+        mimeType: "audio/wav",
+        sizeBytes: wav.byteLength,
+        width: 0,
+        height: 0,
+        thumbnailPath: "",
+      });
+    }
+  } catch (error) {
+    await Promise.all(recordings.map(({ path }) => t3Platform().removeCacheFiles(path)));
+    throw error;
   }
-  const id = randomUUID();
-  const path = `composer-attachments/${id}-${name}`;
-  await t3Platform().writeCacheFileBytes(path, wav.buffer);
-  return {
-    id,
-    kind: "file",
-    path,
-    name,
-    mimeType: "audio/wav",
-    sizeBytes: wav.byteLength,
-    width: 0,
-    height: 0,
-    thumbnailPath: "",
-  };
+  return recordings;
 }
 
 const STAGED_PASTED_FILE_NAME = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}-(.+)$/is;
