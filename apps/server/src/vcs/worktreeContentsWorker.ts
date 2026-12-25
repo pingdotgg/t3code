@@ -56,12 +56,15 @@ export function removeWorktreeContents(worktreePath: string) {
       }
     }
     const { dev } = fs.lstatSync(worktreePath);
+    // Setting the mode a path already has fails for an immutable or append-only one and for another
+    // user's, such as a sticky folder. Folder access does not show that these cannot be deleted.
+    const refuseProtected = (path: string) => {
+      const stat = fs.lstatSync(path);
+      if (stat.dev !== dev) throw new Error(`'${path}' is on another filesystem`);
+      fs.chmodSync(path, stat.mode);
+    };
     const inspect = (directory: string) => {
-      const stat = fs.lstatSync(directory);
-      if (stat.dev !== dev) throw new Error(`'${directory}' is on another filesystem`);
-      // In someone else's sticky folder, write access does not allow deleting their files.
-      if ((stat.mode & 0o1000) !== 0 && stat.uid !== process.getuid?.())
-        throw new Error(`'${directory}' is a sticky folder of another user`);
+      refuseProtected(directory);
       const entries = fs.readdirSync(directory, { withFileTypes: true });
       if (entries.length > 0) fs.accessSync(directory, fs.constants.W_OK | fs.constants.X_OK);
       for (const entry of entries) {
@@ -69,6 +72,7 @@ export function removeWorktreeContents(worktreePath: string) {
         if (entry.isDirectory()) inspect(source);
         else if (entry.isSymbolicLink())
           movedLinks.push(NodePath.join(to, NodePath.relative(worktreePath, source)));
+        else refuseProtected(source);
       }
     };
     inspect(worktreePath);
