@@ -381,6 +381,14 @@ describe("ACP tool call content output", () => {
 });
 
 describe("MCP app tool output", () => {
+  it.each([
+    ['{"path":"/repo"}', '{\n  "path": "/repo"\n}'],
+    ["", null],
+  ])("keeps non-file MCP text on the existing formatter: %j", (text, expected) => {
+    const item = { ...toolItem({ content: [{ type: "text", text }] }), input: { path: "/repo" } };
+    expect(turnItemOutputText(item)).toBe(expected);
+  });
+
   it("shows the tool result, not the app wrapper", () => {
     const text = "Notice\nview\tcount\n/home\t42";
     const item = toolItem({
@@ -426,6 +434,46 @@ describe("file search output text", () => {
     expect(turnItemOutputText(searchItem([{ fileName: "a.ts" }, { fileName: "b.ts" }]))).toBe(
       "a.ts\nb.ts",
     );
+  });
+});
+
+describe("structured file read output text", () => {
+  const path = "/repo/src/main.ts";
+  it("shows Claude's file content instead of the structured envelope", () => {
+    const item = {
+      ...toolItem({
+        type: "text",
+        file: { filePath: path, content: "const answer = 42;\n", startLine: 1, numLines: 1 },
+      }),
+      toolName: "Read",
+      input: { file_path: path },
+    };
+    expect(turnItemOutputText(item)).toBe("const answer = 42;");
+  });
+
+  it("shows a Claude read whose content exceeds the excerpt line cap", () => {
+    const content = `${Array.from({ length: 2_001 }, (_, index) => `line ${index + 1}`).join("\n")}\n`;
+    const item = {
+      ...toolItem({
+        type: "text",
+        file: { filePath: path, content, startLine: 1, numLines: 2_001 },
+      }),
+      toolName: "Read",
+      input: { file_path: path },
+    };
+    expect(turnItemOutputText(item)).toBe(content.slice(0, -1));
+  });
+
+  it("shows an empty file as no output", () => {
+    const item = {
+      ...toolItem({
+        type: "text",
+        file: { filePath: path, content: "", startLine: 1, numLines: 0 },
+      }),
+      toolName: "Read",
+      input: { file_path: path },
+    };
+    expect(turnItemOutputText(item)).toBeNull();
   });
 });
 
