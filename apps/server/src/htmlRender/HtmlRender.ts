@@ -299,8 +299,7 @@ const FOREIGN_ELEMENT = /^(?:svg|math)$/;
 const opensHtmlIntegrationPoint = (root: string, name: string, tag: string) => {
   if (root === "svg") return name === "foreignobject" || name === "desc";
   if (/^(?:mi|mo|mn|ms|mtext)$/.test(name)) return true;
-  // Only ASCII whitespace separates attributes. A non-breaking space can be part of the tag name or encoding.
-  if (!/^<annotation-xml[\t\n\f\r /]/i.test(tag)) return false;
+  if (name !== "annotation-xml") return false;
   for (const [, attr, doubleQuoted, singleQuoted, unquoted] of tag.matchAll(HTML_ATTRIBUTE_RE)) {
     if (attr?.toLowerCase() !== "encoding") continue;
     const raw = doubleQuoted ?? singleQuoted ?? unquoted ?? "";

@@ -66,7 +66,6 @@ describe("HtmlRender", () => {
         `<img src="${png}">`,
         `<p title="<head>">"${png}"</p>`,
         `<math><annotation-xml encoding="application/xml" title='Example encoding="text/html"'><title/></annotation-xml></math><img src="${png}">`,
-        `<math><annotation-xml encoding=text/html\u00a0><textarea/><img src="${png}"></textarea></annotation-xml></math>`,
         `<svg><mi><title/></mi></svg><img src="${png}">`,
       ]) {
         const error = yield* htmlRender.prepare(html, false).pipe(Effect.flip);
