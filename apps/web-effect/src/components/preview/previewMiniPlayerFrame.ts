@@ -100,6 +100,8 @@ export const FloatPreviewMiniPlayer = Mount.makeStream(
       /** The page size the player keeps the shape of. */
       sourceWidth: Schema.Number,
       sourceHeight: Schema.Number,
+      /** The control bar the frame holds below the page; none when omitted. */
+      sourceBarHeight: Schema.optional(Schema.Number),
       /** A floating device's platform, whose frame clips at the device's corners. */
       devicePlatform: Schema.optional(Schema.Literals(["ios", "android"])),
     },
@@ -112,7 +114,11 @@ export const FloatPreviewMiniPlayer = Mount.makeStream(
         let frame: PreviewMiniPlayerFrame | null = null;
         const player = () => overlay.firstElementChild as HTMLElement | null;
         const source = () =>
-          gesture?.source ?? { width: args.sourceWidth, height: args.sourceHeight };
+          gesture?.source ?? {
+            width: args.sourceWidth,
+            height: args.sourceHeight,
+            barHeight: args.sourceBarHeight ?? 0,
+          };
         const container = () => ({ width: overlay.clientWidth, height: overlay.clientHeight });
 
         const draw = (next: PreviewMiniPlayerFrame) => {

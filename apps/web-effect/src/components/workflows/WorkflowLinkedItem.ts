@@ -90,11 +90,14 @@ export type WorkflowLinkedItemProps = typeof WorkflowLinkedItemProps.Type;
 
 const WorkflowLinkedItemMessage = UiSchema.TaggedEnum({
   RequestedOpenThreadFromPanel: { thread: ScopedThreadRef },
+  RequestedSideChatOf: { thread: ScopedThreadRef, parentThreadId: ThreadId },
   PressedPoppedOutThread: { thread: ScopedThreadRef, action: PoppedOutThreadAction },
 });
 
 export const WorkflowLinkedItemEvents = UiSchema.TaggedEnum({
   RequestedOpenThread: { thread: ScopedThreadRef },
+  /** A subagent or side chat of the shown thread, in that thread's panel on its own page. */
+  RequestedSideChatOf: { thread: ScopedThreadRef, parentThreadId: ThreadId },
   /** The agent's thread is in its own window: bring it back here, or raise that window. */
   RequestedPoppedOutThread: { thread: ScopedThreadRef, action: PoppedOutThreadAction },
 });
@@ -116,6 +119,7 @@ export const WorkflowLinkedItem = Html.component({
   update: {
     RequestedOpenThreadFromPanel: ($, { thread }) =>
       $.emit(WorkflowLinkedItemEvents.RequestedOpenThread({ thread })),
+    RequestedSideChatOf: ($, event) => $.emit(WorkflowLinkedItemEvents.RequestedSideChatOf(event)),
     PressedPoppedOutThread: ($, event) =>
       $.emit(WorkflowLinkedItemEvents.RequestedPoppedOutThread(event)),
   },
@@ -148,13 +152,27 @@ export const WorkflowLinkedItem = Html.component({
           embedded: true,
           poppedOut: props.poppedOutThreads?.includes(threadId) === true,
         },
-        onEmit: (event) =>
-          event._tag === "RequestedPoppedOutThread"
-            ? WorkflowLinkedItemMessage.PressedPoppedOutThread({
+        onEmit: (event) => {
+          switch (event._tag) {
+            case "RequestedPoppedOutThread":
+              return WorkflowLinkedItemMessage.PressedPoppedOutThread({
                 thread: { environmentId: props.environmentId, threadId },
                 action: event.action,
-              })
-            : undefined,
+              });
+            // The run shows the thread without its panel, so a subagent opens on its page.
+            case "RequestedRelatedThread": {
+              const related = { environmentId: props.environmentId, threadId: event.threadId };
+              return event.inPanel
+                ? WorkflowLinkedItemMessage.RequestedSideChatOf({
+                    thread: related,
+                    parentThreadId: threadId,
+                  })
+                : WorkflowLinkedItemMessage.RequestedOpenThreadFromPanel({ thread: related });
+            }
+            default:
+              return undefined;
+          }
+        },
       });
     }
     const reference = props.reference;

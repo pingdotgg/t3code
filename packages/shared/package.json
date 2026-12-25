@@ -6,6 +6,7 @@
     "./directoryEntries": "./src/directoryEntries.ts",
     "./read-aloud": "./src/readAloud.ts",
     "./formatBytes": "./src/formatBytes.ts",
+    "./tabRecordMerge": "./src/tabRecordMerge.ts",
     "./messageTimestamp": "./src/messageTimestamp.ts",
     "./markdownFenceTitle": "./src/markdownFenceTitle.ts",
     "./markdownFileIcon": "./src/markdownFileIcon.ts",

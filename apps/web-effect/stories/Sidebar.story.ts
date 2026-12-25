@@ -1,3 +1,4 @@
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
@@ -195,6 +196,49 @@ it.effect(
                 threads: [
                   ...threeThreads,
                   thread({ id: "thread-4", projectId: "proj-2", title: "Write the docs" }),
+                ],
+              },
+            },
+          }),
+          ImageLightbox.layer,
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
+it.effect(
+  "opening a thread outside the project filter adds its project, keeping others filtered out, as apps/web (#64816)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const router = yield* Router.Router;
+      yield* play.click(HtmlLocator.role("button", { name: "Projects" }));
+      yield* play.click(HtmlLocator.role("option", { name: "docs-site" }));
+      yield* play.expect(row("Try Effect UI")).toBeAbsent();
+      yield* play.expect(row("Ship the API")).toBeAbsent();
+
+      yield* router.push(AppRoute.Thread({ params: { threadId: ThreadId.make("thread-1") } }));
+      yield* play.expect(row("Try Effect UI")).toExist();
+      yield* play.expect(row("Write the docs")).toExist();
+      yield* play.expect(row("Ship the API")).toBeAbsent();
+      yield* play.expect(HtmlLocator.role("button", { name: /^Show all projects/ })).toExist();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/threads/thread-4",
+            primary: {
+              shell: {
+                projects: [
+                  project({ id: "proj-1" }),
+                  project({ id: "proj-2", title: "docs-site", workspaceRoot: "/workspace/docs" }),
+                  project({ id: "proj-3", title: "api", workspaceRoot: "/workspace/api" }),
+                ],
+                threads: [
+                  ...threeThreads,
+                  thread({ id: "thread-4", projectId: "proj-2", title: "Write the docs" }),
+                  thread({ id: "thread-5", projectId: "proj-3", title: "Ship the API" }),
                 ],
               },
             },

@@ -2320,6 +2320,14 @@ export const PullRequestsView = Html.component({
       const topbarSearchExpanded = model.topbarSearchOpen || (search.q ?? "").length > 0;
       const canLoadMore = data.truncated && more !== null && more._tag !== "End";
       const loadingMore = more?._tag === "Loading";
+      const loadMoreButton = canLoadMore
+        ? Button(h, {
+            size: "sm",
+            variant: "outline",
+            disabled: loadingMore,
+            onPress: PullRequestsMessage.PressedLoadMore(),
+          }).children(loadingMore ? m(msg("Loading...")) : m(msg("Load more pull requests")))
+        : null;
       const checkAgain = Button(h, {
         size: "sm",
         variant: "outline",
@@ -2348,11 +2356,17 @@ export const PullRequestsView = Html.component({
                     : m(msg`Could not finish searching for “${{ query: shownQuery }}”`),
                 description:
                   searchError === undefined
-                    ? m(
-                        msg(
-                          "The hosts were searched for it. Try fewer words, or search by number, author or branch.",
-                        ),
-                      )
+                    ? canLoadMore
+                      ? m(
+                          msg(
+                            "Nothing loaded so far matches it. Load more pull requests to search older ones, or try fewer words.",
+                          ),
+                        )
+                      : m(
+                          msg(
+                            "The hosts were searched for it. Try fewer words, or search by number, author or branch.",
+                          ),
+                        )
                     : otherErrorCount === 0
                       ? searchError
                       : m(
@@ -2371,6 +2385,7 @@ export const PullRequestsView = Html.component({
                       variant: "outline",
                       onPress: PullRequestsMessage.UpdatedQuery({ query: "" }),
                     }).children(LucideIcon(h, Search, { size: 14 }), m(msg("Clear search"))),
+                    loadMoreButton,
                     checkAgain,
                   ),
                 ],
@@ -2383,19 +2398,9 @@ export const PullRequestsView = Html.component({
                   ? m(msg("Widen the state, involvement or project filter to see more."))
                   : m(msg("Pull requests from every project in this workspace appear here.")),
                 children: [
-                  h.div.class("flex flex-wrap justify-center gap-2").children(
-                    canLoadMore
-                      ? Button(h, {
-                          size: "sm",
-                          variant: "outline",
-                          disabled: loadingMore,
-                          onPress: PullRequestsMessage.PressedLoadMore(),
-                        }).children(
-                          loadingMore ? m(msg("Loading...")) : m(msg("Load more pull requests")),
-                        )
-                      : null,
-                    checkAgain,
-                  ),
+                  h.div
+                    .class("flex flex-wrap justify-center gap-2")
+                    .children(loadMoreButton, checkAgain),
                 ],
               });
 

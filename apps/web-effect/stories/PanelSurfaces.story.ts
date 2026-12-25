@@ -13,7 +13,9 @@ import * as Schema from "effect/Schema";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
+import { storedLocally, writeFromAnotherTab } from "../testkit/FakeBrowser.ts";
 import { thread } from "../testkit/FakeServer.ts";
+import { RIGHT_PANEL_STORE_KEY } from "../testkit/fixtures/RightPanel.ts";
 import { makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
 
 const at = (iso: string) => DateTime.makeUnsafe(iso);
@@ -177,4 +179,59 @@ it.effect(
         ),
       ),
     ),
+);
+
+const StoredPanels = Schema.fromJsonString(
+  Schema.Struct({
+    state: Schema.StructWithRest(
+      Schema.Struct({ byThreadKey: Schema.Record(Schema.String, Schema.Unknown) }),
+      [Schema.Record(Schema.String, Schema.Unknown)],
+    ),
+    version: Schema.Number,
+  }),
+);
+const decodePanels = Schema.decodeUnknownSync(StoredPanels);
+const encodePanels = Schema.encodeSync(StoredPanels);
+const SurfaceIds = Schema.Struct({ surfaces: Schema.Array(Schema.Struct({ id: Schema.String })) });
+const decodeSurfaceIds = Schema.decodeUnknownSync(SurfaceIds);
+const storedPanels = Effect.map(storedLocally, ({ local }) =>
+  decodePanels(local?.[RIGHT_PANEL_STORE_KEY]),
+);
+const savedTabs = Effect.map(storedPanels, (stored) =>
+  Object.fromEntries(
+    Object.entries(stored.state.byThreadKey).map(([key, panel]) => [
+      key,
+      decodeSurfaceIds(panel).surfaces.map((surface) => surface.id),
+    ]),
+  ),
+);
+
+it.effect("a tab change here keeps the panels another browser tab saved since", () =>
+  Effect.gen(function* () {
+    const play = yield* openPanel;
+    yield* add(play, /^Files/);
+    const here = yield* savedTabs;
+    const stored = yield* storedPanels;
+    yield* writeFromAnotherTab(
+      RIGHT_PANEL_STORE_KEY,
+      encodePanels({
+        ...stored,
+        state: {
+          ...stored.state,
+          byThreadKey: {
+            ...stored.state.byThreadKey,
+            "local:thread-2": {
+              isOpen: true,
+              activeSurfaceId: "diff",
+              surfaces: [{ id: "diff", kind: "diff" }],
+            },
+          },
+        },
+      }),
+    );
+    yield* add(play, /^Diff/);
+    const after = yield* savedTabs;
+    assert.deepStrictEqual(after["local:thread-2"], ["diff"]);
+    assert.isAbove(after["local:thread-1"]?.length ?? 0, here["local:thread-1"]?.length ?? 0);
+  }).pipe(Effect.provide(surfacesApp)),
 );

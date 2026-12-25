@@ -237,14 +237,14 @@ class RemoveProjects extends Command.Service<RemoveProjects>()("settingsData/Rem
     projects: Schema.Array(SettingsDataApi.DataProjectRemoval),
     /** A checkout the project keeps, which the removed ones' drafts move to. */
     kept: Schema.NullOr(ScopedProjectRef),
-    leftGroup: Schema.Boolean,
+    leftScope: Schema.NullOr(Schema.String),
   },
   success: ProjectsSettingsMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsDataApi.SettingsDataApi;
-      return ({ projects, kept, leftGroup }) =>
+      return ({ projects, kept, leftScope }) =>
         Effect.forEach(
           projects,
           (project) =>
@@ -258,7 +258,7 @@ class RemoveProjects extends Command.Service<RemoveProjects>()("settingsData/Rem
           { discard: true },
         ).pipe(
           Effect.match({
-            onSuccess: () => ProjectsSettingsMessage.SucceededRemoveMembers({ leftGroup }),
+            onSuccess: () => ProjectsSettingsMessage.SucceededRemoveMembers({ leftScope }),
             onFailure: (error) =>
               ProjectsSettingsMessage.FailedProjectChange({
                 message: SettingsDataApi.dataErrorText(error),
@@ -595,7 +595,7 @@ export const ProjectsSettings = Html.component({
             keptMember === undefined
               ? null
               : { environmentId: keptMember.environmentId, projectId: keptMember.id },
-          leftGroup: isWholeGroup,
+          leftScope: isWholeGroup ? ($.props.projectScope ?? null) : null,
         };
         return $.evolve({ confirming: ConfirmDialog.opened(question, removal) });
       },
@@ -610,11 +610,13 @@ export const ProjectsSettings = Html.component({
         $.model.confirming?.open === true
           ? $.evolve({ confirming: ConfirmDialog.closed, busy: false })
           : $.model,
-      SucceededRemoveMembers: ($, { leftGroup }) => {
+      SucceededRemoveMembers: ($, { leftScope }) => {
         const step = $.evolve({ busy: false }).run(
           FetchProjects.make(archiveSnapshotArgs($.props, true)),
         );
-        return leftGroup ? step.run(navigateToProject(null)) : step;
+        // Leave only the removed project's page: the user may have moved on while it ran.
+        const stillOpen = leftScope !== null && $.props.projectScope === leftScope;
+        return stillOpen ? step.run(navigateToProject(null)) : step;
       },
       SucceededProjectChange: ($) =>
         $.set({ ...followGroup($.model, $.props), busy: false }).run(

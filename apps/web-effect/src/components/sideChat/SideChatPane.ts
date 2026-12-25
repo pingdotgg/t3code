@@ -10,6 +10,7 @@ import { readableReplies } from "../thread/ReadAloud.ts";
 import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { replyDirectories } from "../../lib/markdown/fileLinkLookup.ts";
 import { citingReply, FindChatFileLink } from "../thread/FindChatFileLink.ts";
+import { SideThreadIntent } from "../thread/sideThreadOpen.ts";
 import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
 import * as Subscription from "effect/ui/Subscription";
@@ -19,6 +20,7 @@ import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { resolveSideThreadOpenTarget } from "@t3tools/client-runtime/side-thread";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg, type M } from "gt-i18n";
@@ -258,6 +260,7 @@ export const SideChatPaneMessage = UiSchema.TaggedEnum({
   DroppedFiles: { files: Schema.Array(Schema.instanceOf(File)) },
   ComposerHandledRequest: { seq: Schema.Number },
   PressedAttachment: { attachment: AttachmentTarget },
+  PressedRelatedThread: { threadId: ThreadId, intent: Schema.optional(SideThreadIntent) },
   PressedFileLink: {
     path: Schema.String,
     line: Schema.Number,
@@ -322,6 +325,11 @@ export const SideChatPaneEvents = UiSchema.TaggedEnum({
   RequestedFileLink: { path: Schema.String, line: Schema.Number },
   /** The side chat forked into a regular thread, which the main screen opens. */
   CreatedFork: { threadId: ThreadId },
+  /**
+   * A workflow run's embedded thread opened a subagent or side chat: in this thread's panel, which
+   * only its own page shows, or on the main screen.
+   */
+  RequestedRelatedThread: { threadId: ThreadId, inPanel: Schema.Boolean },
 });
 export type SideChatPaneEvents = typeof SideChatPaneEvents.Type;
 
@@ -982,6 +990,21 @@ const SideChatPaneBase = Html.component({
     },
     PressedAttachment: ($, { attachment }) =>
       $.emit(SideChatPaneEvents.RequestedOpenAttachment({ attachment })),
+    PressedRelatedThread: ($, { threadId, intent }) =>
+      $.emit(
+        SideChatPaneEvents.RequestedRelatedThread({
+          threadId,
+          inPanel:
+            resolveSideThreadOpenTarget({
+              preference: Option.match(AsyncResult.value($.queries.client), {
+                onNone: () => "panel" as const,
+                onSome: (settings) => settings.sideThreadOpenTarget,
+              }),
+              intent: intent ?? "primary",
+              panelAvailable: threadId !== $.props.threadId,
+            }) === "panel",
+        }),
+      ),
     // A workflow run's embedded side chat has no parent panel to open into.
     PressedChangeRequestLink: ($, { url }) =>
       $.props.embedded === true
@@ -1503,6 +1526,15 @@ const SideChatPaneBase = Html.component({
                                 return SideChatPaneMessage.PressedAttachment({
                                   attachment: event.attachment,
                                 });
+                              case "RequestedOpenThread":
+                                return props.embedded === true
+                                  ? SideChatPaneMessage.PressedRelatedThread({
+                                      threadId: event.threadId,
+                                      ...(event.intent === undefined
+                                        ? {}
+                                        : { intent: event.intent }),
+                                    })
+                                  : undefined;
                               case "RequestedOpenFile":
                                 return SideChatPaneMessage.PressedFileLink({
                                   path: event.path,

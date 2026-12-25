@@ -125,7 +125,8 @@ import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 import { useShallow } from "zustand/react/shallow";
 import { draftModelSelectionApplies } from "./lib/chatThreadActions";
-import { createDeferredStorage, createMemoryStorage, mergeTabRecord } from "./lib/storage";
+import { createDeferredStorage, createMemoryStorage } from "./lib/storage";
+import { mergeTabRecord } from "@t3tools/shared/tabRecordMerge";
 import { getDefaultServerModel } from "./providerModels";
 import {
   replaceComposerContextReferences,

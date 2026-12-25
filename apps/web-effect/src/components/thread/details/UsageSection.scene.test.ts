@@ -62,3 +62,30 @@ it.effect("a limit's name carries its reset time, which NVDA browse mode reads (
       .toExist();
   }),
 );
+
+it.effect("the context row's name carries its token details, which NVDA browse mode reads", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(UsageSection, {
+      ...props,
+      showUsage: false,
+      showContext: true,
+      context: {
+        usedTokens: 91_325,
+        maxTokens: 1_000_000,
+        usedPercentage: 9.1325,
+        autoCompactThreshold: 967_000,
+        inputTokens: 91_273,
+        cachedInputTokens: 90_810,
+        outputTokens: 52,
+      },
+    });
+    s.shared(I18n, { locale: "en" })
+      .shared(CollapsedLimits, [])
+      .expect(
+        HtmlLocator.role("button", {
+          name: /^Context: 9% used\. .*Cached: .*Output: .*Compacts at /,
+        }),
+      )
+      .toExist();
+  }),
+);

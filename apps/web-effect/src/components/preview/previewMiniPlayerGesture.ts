@@ -5,6 +5,7 @@ import {
   type PreviewMiniPlayerPosition,
   type PreviewMiniPlayerResizeDirection,
   type PreviewMiniPlayerSize,
+  type PreviewMiniPlayerSourceSize,
   resizePreviewMiniPlayer,
 } from "./previewMiniPlayerLayout.ts";
 import { isPressMove } from "../../lib/pressPointer.ts";
@@ -20,7 +21,7 @@ export interface PreviewMiniPlayerGesture {
   /** Null drags the player; a direction resizes it from that handle. */
   readonly direction: PreviewMiniPlayerResizeDirection | null;
   /** The source size a resize keeps the frame's shape to until it ends. */
-  readonly source: PreviewMiniPlayerSize;
+  readonly source: PreviewMiniPlayerSourceSize;
   readonly moved: boolean;
 }
 

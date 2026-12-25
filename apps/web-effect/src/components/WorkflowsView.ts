@@ -372,6 +372,7 @@ export const WorkflowsMessage = UiSchema.TaggedEnum({
     opener: Schema.String,
   },
   RequestedOpenThreadPane: { thread: ScopedThreadRef },
+  RequestedSideChatOf: { thread: ScopedThreadRef, parentThreadId: ThreadId },
   PressedOpenLinkedPage: {},
   /** A key pressed while the run or the linked item has focus, which it closes or moves on from. */
   PressedLayerKey: { layer: Schema.Literals(["run", "viewer"]), key: Schema.String },
@@ -384,6 +385,8 @@ export type WorkflowsMessage = typeof WorkflowsMessage.Type;
 export const WorkflowsEvents = UiSchema.TaggedEnum({
   /** `via` reads the thread through the run's environment, which links to the thread's. */
   RequestedOpenThread: { thread: ScopedThreadRef, via: Schema.NullOr(EnvironmentId) },
+  /** A subagent or side chat of a run's thread, in that thread's panel on its own page. */
+  RequestedSideChatOf: { thread: ScopedThreadRef, parentThreadId: ThreadId },
   /** An issue or pull request on its own page. */
   RequestedOpenRoute: { route: AppRoute },
   RequestedEnvironment: { environmentId: EnvironmentId },
@@ -1599,6 +1602,7 @@ const WorkflowsViewBase = Html.component({
     },
     RequestedOpenThreadPane: ($, { thread }) =>
       $.emit(WorkflowsEvents.RequestedOpenThread({ thread, via: null })),
+    RequestedSideChatOf: ($, event) => $.emit(WorkflowsEvents.RequestedSideChatOf(event)),
     PressedOpenLinkedPage: ($) => {
       const r = resolve($.model, $.props, $.queries);
       const reference =
@@ -2156,10 +2160,18 @@ const WorkflowsViewBase = Html.component({
                             ? {}
                             : { poppedOutThreads: h.props.poppedOutThreads }),
                         },
-                        onEmit: (event) =>
-                          event._tag === "RequestedPoppedOutThread"
-                            ? WorkflowsMessage.PressedPoppedOutThread(event)
-                            : WorkflowsMessage.RequestedOpenThreadPane({ thread: event.thread }),
+                        onEmit: (event) => {
+                          switch (event._tag) {
+                            case "RequestedPoppedOutThread":
+                              return WorkflowsMessage.PressedPoppedOutThread(event);
+                            case "RequestedSideChatOf":
+                              return WorkflowsMessage.RequestedSideChatOf(event);
+                            default:
+                              return WorkflowsMessage.RequestedOpenThreadPane({
+                                thread: event.thread,
+                              });
+                          }
+                        },
                       }),
                     ),
                 ),
