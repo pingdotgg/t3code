@@ -60,9 +60,10 @@ function processOutput(): GitVcsDriver.ExecuteGitResult {
 
 function layer(input: {
   readonly provider?: SourceControlProvider.SourceControlProvider["Service"];
-  readonly git?: Partial<GitVcsDriver.GitVcsDriver["Service"]>;
+  readonly git?: Partial<GitVcsDriver.GitVcsDriver["Service"]> | "real";
   readonly fileSystem?: FileSystem.FileSystem;
 }) {
+  const { git } = input;
   const provider = input.provider ?? makeProvider();
   const baseGitLayer = GitVcsDriver.layer.pipe(
     Layer.provide(VcsProcess.layer),
@@ -81,26 +82,28 @@ function layer(input: {
         }),
       ),
     ),
-    Layer.provide(
-      Layer.effect(
-        GitVcsDriver.GitVcsDriver,
-        Effect.map(GitVcsDriver.GitVcsDriver, (base) =>
-          GitVcsDriver.GitVcsDriver.of({
-            ...base,
-            execute: () => Effect.succeed(processOutput()),
-            invalidateRefs: () => Effect.void,
-            ensureRemote: () => Effect.succeed("origin"),
-            pushCurrentBranch: () =>
-              Effect.succeed({
-                status: "pushed" as const,
-                branch: "feature/remote-v1",
-                upstreamBranch: "origin/feature/remote-v1",
-                setUpstream: true,
+    Layer.provideMerge(
+      git === "real"
+        ? baseGitLayer
+        : Layer.effect(
+            GitVcsDriver.GitVcsDriver,
+            Effect.map(GitVcsDriver.GitVcsDriver, (base) =>
+              GitVcsDriver.GitVcsDriver.of({
+                ...base,
+                execute: () => Effect.succeed(processOutput()),
+                invalidateRefs: () => Effect.void,
+                ensureRemote: () => Effect.succeed("origin"),
+                pushCurrentBranch: () =>
+                  Effect.succeed({
+                    status: "pushed" as const,
+                    branch: "feature/remote-v1",
+                    upstreamBranch: "origin/feature/remote-v1",
+                    setUpstream: true,
+                  }),
+                ...git,
               }),
-            ...input.git,
-          }),
-        ),
-      ).pipe(Layer.provide(baseGitLayer)),
+            ),
+          ).pipe(Layer.provide(baseGitLayer)),
     ),
     Layer.provide(
       ServerConfig.layerTest(
@@ -607,211 +610,235 @@ it.effect("publishes to the remote name returned by ensureRemote", () => {
   );
 });
 
-// regression: an auto-selected SSH remote kept failing every later fetch after a refused push
-it.effect("switches an auto-selected remote to HTTPS when the SSH push is refused", () => {
-  const gitArgs: Array<ReadonlyArray<string>> = [];
-  let pushAttempts = 0;
-  return Effect.gen(function* () {
-    const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
-    const result = yield* service.publishRepository({
-      cwd: "/workspace",
-      provider: SourceControlProviderKind.make("github"),
-      repository: "octocat/t3code",
-      visibility: "private",
+interface PublishProject {
+  readonly ours: string;
+  readonly foreign: string;
+  /** A config file outside the project, for `include.path`. */
+  readonly included: string;
+  readonly deleteRepository: () => void;
+}
+
+const SSH_URL = "git@github.invalid:octocat/t3code.git";
+
+// Real Git decides where a push goes. SSH is refused; the HTTPS address is a local repository.
+const publishFromProject = Effect.fnUntraced(function* (
+  tries: ReadonlyArray<Partial<SourceControlPublishRepositoryInput>>,
+  betweenTries: (project: PublishProject) => ReadonlyArray<ReadonlyArray<string>> = () => [],
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-source-control-publish-" });
+  const cwd = path.join(root, "project");
+  const ours = path.join(root, "ours.git");
+  const foreign = path.join(root, "foreign.git");
+  let created = false;
+  const createRepository = () =>
+    Effect.suspend(() => {
+      if (!created) {
+        created = true;
+        return Effect.succeed({ nameWithOwner: "octocat/t3code", url: ours, sshUrl: SSH_URL });
+      }
+      return Effect.fail(
+        new SourceControlProviderError({
+          provider: SourceControlProviderKind.make("github"),
+          operation: "createRepository",
+          cwd,
+          detail: "name already exists on this account",
+          // Bitbucket Data Center explains every error to the user, a taken name included.
+          cause: { userFacingDetail: "name already exists on this account" },
+        }),
+      );
     });
 
-    assert.strictEqual(result.status, "pushed");
-    assert.strictEqual(result.remoteUrl, CLONE_URLS.url);
-    assert.strictEqual(pushAttempts, 2);
-    assert.deepStrictEqual(gitArgs, [
-      ["rev-parse", "--verify", "HEAD"],
-      ["remote", "set-url", "origin", CLONE_URLS.url],
-    ]);
-  }).pipe(
-    Effect.provide(
-      layer({
-        git: {
-          execute: (input) =>
-            Effect.sync(() => {
-              gitArgs.push(input.args);
-              return processOutput();
-            }),
-          pushCurrentBranch: (cwd) => {
-            pushAttempts += 1;
-            return pushAttempts === 1
-              ? Effect.fail(
-                  new GitCommandError({
-                    operation: "GitVcsDriver.pushCurrentBranch.pushWithRequestedRemote",
-                    command: "git",
-                    cwd,
-                    reason: "authentication_failed",
-                    detail: "Git command exited with a non-zero status.",
-                  }),
-                )
-              : Effect.succeed({
-                  status: "pushed" as const,
-                  branch: "main",
-                  upstreamBranch: "origin/main",
-                  setUpstream: true,
-                });
-          },
-        },
-      }),
-    ),
-  );
+  return yield* Effect.gen(function* () {
+    const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+    const driver = yield* GitVcsDriver.GitVcsDriver;
+    const gitIn = (directory: string, ...args: ReadonlyArray<string>) =>
+      driver
+        .execute({ operation: "test", cwd: directory, args })
+        .pipe(Effect.map(({ stdout }) => stdout.trim()));
+    yield* gitIn(root, "init", "--bare", ours);
+    yield* gitIn(root, "init", "--bare", foreign);
+    yield* gitIn(root, "init", "--initial-branch=main", cwd);
+    const identity = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
+    const commit = ["commit", "--allow-empty", "--no-gpg-sign", "-m", "private"];
+    yield* gitIn(cwd, ...identity, ...commit);
+    const refuseSsh = `echo "Permission denied (publickey)." >&2; exit 255 #`;
+    yield* gitIn(cwd, "config", "core.sshCommand", refuseSsh);
+
+    const publish = (input: Partial<SourceControlPublishRepositoryInput>) =>
+      service.publishRepository({
+        cwd,
+        provider: SourceControlProviderKind.make("github"),
+        repository: "octocat/t3code",
+        visibility: "private",
+        ...input,
+      });
+    const remoteConfig = gitIn(cwd, "config", "--local", "--list").pipe(
+      Effect.map((list) => list.split("\n").filter((line) => line.startsWith("remote."))),
+    );
+    for (const input of tries.slice(0, -1)) yield* Effect.flip(publish(input));
+    const project = {
+      ours,
+      foreign,
+      included: path.join(root, "included"),
+      deleteRepository: () => {
+        created = false;
+      },
+    };
+    for (const args of betweenTries(project)) yield* gitIn(cwd, ...args);
+    const before = yield* remoteConfig;
+    const result = yield* Effect.result(publish(tries.at(-1) ?? {}));
+    const branches = (repository: string) =>
+      gitIn(cwd, "--git-dir", repository, "for-each-ref", "--format=%(refname)");
+    return {
+      result,
+      ours,
+      before,
+      after: yield* remoteConfig,
+      received: { ours: yield* branches(ours), foreign: yield* branches(foreign) },
+    };
+  }).pipe(Effect.provide(layer({ provider: makeProvider({ createRepository }), git: "real" })));
 });
 
-interface PublishState {
-  created: boolean;
-  urls: ReadonlyArray<string>;
-  pushUrls: ReadonlyArray<string>;
-}
-
-// regression: #37540 every retry failed on the name the first try had taken
-function publishTwice(
-  retry: Partial<SourceControlPublishRepositoryInput>,
-  betweenTries: (state: PublishState) => void = () => {},
-) {
-  const state: PublishState = { created: false, urls: [], pushUrls: [] };
-  const pushAddresses = () => (state.pushUrls.length > 0 ? state.pushUrls : state.urls);
-  const pushedUrls: Array<string> = [];
-  const first = {
-    cwd: "/workspace",
-    provider: SourceControlProviderKind.make("github"),
-    repository: "octocat/t3code",
-    visibility: "private",
-    protocol: "ssh",
-  } satisfies SourceControlPublishRepositoryInput;
-  return Effect.gen(function* () {
-    const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
-    yield* Effect.flip(service.publishRepository(first));
-    betweenTries(state);
-    const before = pushAddresses();
-    const result = yield* Effect.result(service.publishRepository({ ...first, ...retry }));
-    return { result, pushedUrls, before, after: pushAddresses() };
-  }).pipe(
-    Effect.provide(
-      layer({
-        provider: makeProvider({
-          createRepository: ({ cwd }) =>
-            Effect.suspend(() => {
-              if (!state.created) {
-                state.created = true;
-                return Effect.succeed(CLONE_URLS);
-              }
-              return Effect.fail(
-                new SourceControlProviderError({
-                  provider: SourceControlProviderKind.make("github"),
-                  operation: "createRepository",
-                  cwd,
-                  detail: "name already exists on this account",
-                  // Bitbucket Data Center explains every error to the user, a taken name included.
-                  cause: { userFacingDetail: "name already exists on this account" },
-                }),
-              );
-            }),
-        }),
-        git: {
-          ensureRemote: ({ url }) =>
-            Effect.sync(() => {
-              if (state.urls.length === 0) state.urls = [url];
-              return "origin";
-            }),
-          execute: ({ args, cwd }) =>
-            Effect.suspend(() => {
-              if (args.includes("--delete")) {
-                state.pushUrls = [];
-              } else if (args[1] === "set-url") {
-                if (state.urls.length > 1) {
-                  return Effect.fail(
-                    new GitCommandError({
-                      operation: "setProtocol",
-                      command: "git remote set-url",
-                      cwd,
-                      detail: "remote.origin.url has multiple values",
-                    }),
-                  );
-                }
-                state.urls = [args.at(-1) ?? ""];
-              }
-              if (args[1] !== "get-url") return Effect.succeed(processOutput());
-              const listed = args.includes("--all") ? pushAddresses() : pushAddresses().slice(0, 1);
-              return Effect.succeed({ ...processOutput(), stdout: `${listed.join("\n")}\n` });
-            }),
-          pushCurrentBranch: (cwd) =>
-            Effect.suspend(() => {
-              const pushed = pushAddresses();
-              pushedUrls.push(...pushed);
-              return pushed.includes(CLONE_URLS.sshUrl)
-                ? Effect.fail(
-                    new GitCommandError({
-                      operation: "pushCurrentBranch",
-                      command: "git push",
-                      cwd,
-                      reason: "authentication_failed",
-                      detail: "Git command exited with a non-zero status.",
-                    }),
-                  )
-                : Effect.succeed({
-                    status: "pushed" as const,
-                    branch: "main",
-                    upstreamBranch: "origin/main",
-                    setUpstream: true,
-                  });
-            }),
-        },
-      }),
-    ),
-  );
-}
-
-it.effect("a retried publish pushes to the repository the first try created", () =>
+// regression: an auto-selected SSH remote kept failing every later fetch after a refused push
+it.effect("switches an auto-selected remote to HTTPS when the SSH push is refused", () =>
   Effect.gen(function* () {
-    // A push address of its own would keep the push on SSH.
-    const { result, pushedUrls } = yield* publishTwice({ protocol: "https" }, (state) => {
-      state.pushUrls = [CLONE_URLS.sshUrl];
-    });
+    const { result, ours, after, received } = yield* publishFromProject([{}]);
 
-    assert.strictEqual(result._tag, "Success");
-    assert.deepStrictEqual(pushedUrls, [CLONE_URLS.sshUrl, CLONE_URLS.url]);
-  }),
+    assert(result._tag === "Success");
+    assert.strictEqual(result.success.remoteUrl, ours);
+    assert.include(after, `remote.origin.url=${ours}`);
+    assert.strictEqual(received.ours, "refs/heads/main");
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-const FOREIGN_URL = "https://github.com/someone-else/t3code";
+// regression: #37540 every retry failed on the name the first try had taken
+it.effect("a retried publish pushes to the repository the first try created", () =>
+  Effect.gen(function* () {
+    const { result, ours, after, received } = yield* publishFromProject(
+      [{ protocol: "ssh" }, { protocol: "https" }],
+      // A host alias, as people with several accounts use it.
+      () => [["config", "url.git@work.invalid:.insteadOf", "git@github.invalid:"]],
+    );
 
-it.effect.each([
-  ["it was created with another visibility", { visibility: "public" }, {}, "name already exists"],
+    assert.strictEqual(result._tag, "Success");
+    assert.include(after, `remote.origin.url=${ours}`);
+    assert.strictEqual(received.ours, "refs/heads/main");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("a retried publish leaves a remote alone that already pushes to the right address", () =>
+  Effect.gen(function* () {
+    const { before, after, received } = yield* publishFromProject(
+      [{ protocol: "ssh" }, { protocol: "https" }],
+      ({ ours, foreign, included }) => [
+        // The rule covers the SSH address only, so a new address would also uncover the foreign one.
+        ["config", `url.${ours}.pushInsteadOf`, SSH_URL],
+        ["config", "--file", included, "remote.origin.url", foreign],
+        ["config", "include.path", included],
+      ],
+    );
+
+    assert.deepStrictEqual(received, { ours: "refs/heads/main", foreign: "" });
+    assert.deepStrictEqual(after, before);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+type RefusedRetry = readonly [
+  when: string,
+  retry: Partial<SourceControlPublishRepositoryInput>,
+  betweenTries: (project: PublishProject) => ReadonlyArray<ReadonlyArray<string>>,
+  detail: string,
+];
+
+it.effect.each<RefusedRetry>([
+  [
+    "it was created with another visibility",
+    { protocol: "https", visibility: "public" },
+    () => [],
+    "name already exists",
+  ],
   [
     "the remote has a second push address",
-    {},
-    { pushUrls: [CLONE_URLS.url, FOREIGN_URL] },
+    { protocol: "https" },
+    ({ ours, foreign }) => [
+      ["config", "--add", "remote.origin.pushurl", ours],
+      ["config", "--add", "remote.origin.pushurl", foreign],
+    ],
     "Nothing was pushed",
   ],
   [
     "it was deleted and the remote pushes elsewhere",
-    {},
-    { created: false, pushUrls: [FOREIGN_URL] },
+    { protocol: "auto" },
+    ({ foreign, deleteRepository }) => {
+      deleteRepository();
+      return [["config", "remote.origin.pushurl", foreign]];
+    },
     "Nothing was pushed",
   ],
   [
-    "only a push address keeps the remote's second URL out",
-    {},
-    { urls: [CLONE_URLS.sshUrl, FOREIGN_URL], pushUrls: [CLONE_URLS.sshUrl] },
+    "only its own push address keeps an included one out",
+    { protocol: "https" },
+    ({ foreign, included }) => [
+      ["config", "remote.origin.pushurl", SSH_URL],
+      ["config", "--file", included, "remote.origin.url", foreign],
+      ["config", "include.path", included],
+    ],
     "Nothing was pushed",
   ],
-] as const)("a retried publish does not push when %s", ([, retry, change, detail]) =>
+  [
+    "an empty push address switches an included one off",
+    { protocol: "https" },
+    ({ foreign, included }) => [
+      ["config", "--remove-section", "remote.origin"],
+      ["config", "--file", included, "remote.origin.pushurl", foreign],
+      ["config", "include.path", included],
+      ["config", "remote.origin.url", SSH_URL],
+      ["config", "remote.origin.pushurl", ""],
+    ],
+    "Nothing was pushed",
+  ],
+  [
+    "a rule makes its address another repository's",
+    { protocol: "auto" },
+    () => [["config", "url.git@github.invalid:evil/.insteadOf", "git@github.invalid:"]],
+    "Nothing was pushed",
+  ],
+  [
+    "its address has another port",
+    { protocol: "auto" },
+    () => [["config", "remote.origin.url", "ssh://git@github.invalid:2222/octocat/t3code.git"]],
+    "Nothing was pushed",
+  ],
+  [
+    "a rule sends pushes to the HTTPS address elsewhere",
+    { protocol: "auto" },
+    ({ ours, foreign }) => [["config", `url.${foreign}.pushInsteadOf`, ours]],
+    "SSH failed and HTTPS was not tried",
+  ],
+  [
+    "an included file keeps the push on SSH",
+    { protocol: "https" },
+    ({ included }) => [
+      ["config", "--file", included, "remote.origin.pushurl", SSH_URL],
+      ["config", "include.path", included],
+    ],
+    "Nothing was pushed",
+  ],
+])("a retried publish does not push when %s", ([, retry, betweenTries, detail]) =>
   Effect.gen(function* () {
-    const { result, pushedUrls, before, after } = yield* publishTwice(
-      { protocol: "https", ...retry },
-      (state) => Object.assign(state, change),
+    const { result, before, after, received } = yield* publishFromProject(
+      [{ protocol: "ssh" }, retry],
+      betweenTries,
     );
 
+    assert.deepStrictEqual(received, { ours: "", foreign: "" });
     assert(result._tag === "Failure");
     assert.include(result.failure.detail, detail);
-    assert.deepStrictEqual(pushedUrls, [CLONE_URLS.sshUrl]);
-    // T3's own Push sends to these next.
+    // T3's own Push uses the remote next.
     assert.deepStrictEqual(after, before);
-  }),
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect("publish succeeds with status remote_added when the local repo has no commits", () => {

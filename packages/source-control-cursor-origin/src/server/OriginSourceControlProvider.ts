@@ -321,6 +321,7 @@ export const make = Effect.gen(function* () {
                   ...(cause.retryAt === undefined ? {} : { retryAt: cause.retryAt }),
                   detail: notPrivate,
                   userFacingDetail: notPrivate,
+                  repositoryCreated: true,
                   cause,
                 }),
             ),
