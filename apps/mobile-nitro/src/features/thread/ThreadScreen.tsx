@@ -1588,6 +1588,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     error: historyError,
   } = useAtomValue(environmentThreadDetails.historyAtom(threadRef));
   const threadError = useAtomValue(environmentThreadDetails.errorAtom(threadRef));
+  const loadError =
+    projection === null && threadError !== null ? threadErrorText(threadError, m) : null;
   const toolCallVisibility = useAtomValue(preferencesAtom, (p) => p.toolCallVisibility);
   const openAtLastUserMessage = useAtomValue(
     preferencesAtom,
@@ -1846,6 +1848,17 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           compactionActive: false,
         },
       });
+      if (loadError !== null) {
+        listed.splice(1, 0, {
+          type: "history",
+          key: "load-error",
+          data: {
+            loading: false,
+            error: `${m(msg("Could not load conversation"))}\n${loadError}`,
+            hasMore: false,
+          },
+        });
+      }
     }
     if (hasMoreHistory || historyError !== null) {
       listed.unshift({
@@ -2050,6 +2063,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     openAnchorKey,
     openAtLastUserMessage,
     latestRun,
+    loadError,
     locale,
     m,
     mergeBackPending,
@@ -2165,15 +2179,13 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     !historyLoading &&
     !hasMoreHistory;
 
-  const showLoadError = projection === null && threadError !== null && pendingEntry === null;
-
   return (
     <TimelineContext.Provider value={actions}>
       {timeline}
-      {showLoadError ? (
+      {loadError !== null && pendingEntry === null ? (
         <ThreadPlaceholder
           title={m(msg("Could not load conversation"))}
-          detail={threadErrorText(threadError, m)}
+          detail={loadError}
           left={contentSidesLeft}
           right={contentSidesRight}
         />
