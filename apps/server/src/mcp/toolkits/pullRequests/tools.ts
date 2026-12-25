@@ -789,6 +789,7 @@ export const MergePullRequestResult = Schema.Struct({
       "open while auto-merge or a merge queue waits for checks. null: done, but not read back.",
   }),
   note: Schema.optional(Schema.String),
+  next: Schema.optional(Schema.String),
 });
 export type MergePullRequestResult = typeof MergePullRequestResult.Type;
 
