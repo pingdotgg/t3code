@@ -795,7 +795,7 @@ describe("useQueuedRunEdit", () => {
       savedRecords.find(
         (record) => record.kind === "preview-annotation" && record.annotationId === "ann-1",
       ),
-    ).toMatchObject({ screenshotContextId });
+    ).toMatchObject({ screenshotContextId, targetSummary: "1 selected element" });
     expect(
       savedRecords.find(
         (record) => record.kind === "preview-annotation" && record.annotationId === "legacy-1",

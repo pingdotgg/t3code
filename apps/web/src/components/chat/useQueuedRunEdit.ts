@@ -20,6 +20,7 @@ import type {
   ComposerContextId,
   ComposerContextRecord,
   EnvironmentContextRecord,
+  PreviewAnnotationContextRecord,
   ResponseContextRecord,
   OrchestrationMessageContext,
   ThreadContextRecord,
@@ -105,7 +106,10 @@ interface EditingQueuedRun {
   readonly context?: OrchestrationMessageContext | undefined;
   readonly originalReplyContextId?: ResponseContextRecord["contextId"] | undefined;
   readonly originalContextRecords: ReadonlyArray<ComposerContextRecord>;
-  readonly previewAnnotationScreenshots: ReadonlyMap<ComposerContextId, ComposerContextId>;
+  readonly originalPreviewAnnotations: ReadonlyMap<
+    ComposerContextId,
+    PreviewAnnotationContextRecord
+  >;
 }
 
 // Keyed by the route thread, so an edit survives navigating away and back.
@@ -223,13 +227,33 @@ async function submitQueuedRunEdit(input: {
       })?.records ?? [];
     const newRecords = builtRecords.map((record) => {
       const known = asKnownContextRecord(record);
-      if (known?.kind !== "preview-annotation" || known.screenshotContextId !== undefined) {
+      if (known?.kind !== "preview-annotation") {
         return record;
       }
-      const screenshotContextId = editing.previewAnnotationScreenshots.get(known.contextId);
-      return screenshotContextId !== undefined && keptImageContextIds.has(screenshotContextId)
-        ? { ...known, screenshotContextId }
-        : record;
+      const original = editing.originalPreviewAnnotations.get(known.contextId);
+      if (!original) return record;
+      const screenshotContextId =
+        known.screenshotContextId === undefined &&
+        original.screenshotContextId !== undefined &&
+        keptImageContextIds.has(original.screenshotContextId)
+          ? original.screenshotContextId
+          : known.screenshotContextId;
+      // Older records may carry a targetSummary without serialized elements; keep it if empty.
+      const targetSummary =
+        known.targetSummary.length === 0 && original.targetSummary.length > 0
+          ? original.targetSummary
+          : known.targetSummary;
+      if (
+        screenshotContextId === known.screenshotContextId &&
+        targetSummary === known.targetSummary
+      ) {
+        return record;
+      }
+      return {
+        ...known,
+        targetSummary,
+        ...(screenshotContextId !== undefined ? { screenshotContextId } : {}),
+      };
     });
     const result = await input.editQueuedRun({
       environmentId,
@@ -436,7 +460,7 @@ export function useQueuedRunEdit(input: {
         context,
         originalReplyContextId: hydrated.reply?.contextId,
         originalContextRecords,
-        previewAnnotationScreenshots: hydrated.previewAnnotationScreenshots,
+        originalPreviewAnnotations: hydrated.originalPreviewAnnotations,
       },
       {
         runs: makeQueuedRunsAtom({

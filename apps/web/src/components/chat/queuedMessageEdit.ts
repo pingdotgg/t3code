@@ -10,6 +10,7 @@ import type {
   ComposerContextRecord,
   EnvironmentContextRecord,
   OrchestrationMessageContext,
+  PreviewAnnotationContextRecord,
   ResponseContextRecord,
   ThreadContextRecord,
 } from "@t3tools/contracts/composerContext";
@@ -129,7 +130,10 @@ export interface HydratedQueuedEditContext {
   readonly terminalContexts: TerminalContextDraft[];
   readonly reviewComments: ReviewCommentContext[];
   readonly previewAnnotations: PreviewAnnotationPayload[];
-  readonly previewAnnotationScreenshots: ReadonlyMap<ComposerContextId, ComposerContextId>;
+  readonly originalPreviewAnnotations: ReadonlyMap<
+    ComposerContextId,
+    PreviewAnnotationContextRecord
+  >;
   readonly rewrittenChips: ReadonlyMap<string, string>;
 }
 
@@ -168,7 +172,7 @@ export function hydrateQueuedEditContext(input: {
   const terminalContexts: TerminalContextDraft[] = [];
   const reviewComments: ReviewCommentContext[] = [];
   const previewAnnotations: PreviewAnnotationPayload[] = [];
-  const previewAnnotationScreenshots = new Map<ComposerContextId, ComposerContextId>();
+  const originalPreviewAnnotations = new Map<ComposerContextId, PreviewAnnotationContextRecord>();
   const rewrittenChips = new Map<string, string>();
   const nowIso = new Date().toISOString();
 
@@ -226,12 +230,7 @@ export function hydrateQueuedEditContext(input: {
         if (reference.contextId !== record.contextId) {
           rewrittenChips.set(record.contextId, formatInlineContextReference(reference));
         }
-        if (record.screenshotContextId !== undefined) {
-          previewAnnotationScreenshots.set(
-            previewAnnotationContextId(annotation.id),
-            record.screenshotContextId,
-          );
-        }
+        originalPreviewAnnotations.set(previewAnnotationContextId(annotation.id), record);
         break;
       }
       case "element": {
@@ -272,7 +271,7 @@ export function hydrateQueuedEditContext(input: {
     terminalContexts,
     reviewComments,
     previewAnnotations,
-    previewAnnotationScreenshots,
+    originalPreviewAnnotations,
     rewrittenChips,
   };
 }
