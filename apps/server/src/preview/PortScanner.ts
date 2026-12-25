@@ -372,13 +372,17 @@ const parseTasklistProcessName = (raw: string, pid: number): string | null => {
 
 const discoveredTcpListeners = (
   listeners: ReadonlyArray<
-    WindowsTcpListeners.WindowsTcpListener & { readonly processName?: string | null }
+    WindowsTcpListeners.WindowsTcpListener & {
+      readonly processName?: string | null;
+      /** An owner known without the pid, which `owners` is keyed by. */
+      readonly owner?: ServerOwner;
+    }
   >,
   owners: ReadonlyMap<number, ServerOwner>,
 ): ReadonlyArray<DiscoveredLocalServer> => {
   const seen = new Map<number, DiscoveredLocalServer>();
-  for (const { port, pid, processName = null } of listeners) {
-    const owner = pid === null ? undefined : owners.get(pid);
+  for (const { port, pid, processName = null, owner: known } of listeners) {
+    const owner = known ?? (pid === null ? undefined : owners.get(pid));
     const existing = seen.get(port);
     if (existing) {
       if (owner === undefined) seen.set(port, { ...existing, ...UNOWNED });
@@ -729,6 +733,8 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   // The listener pids the last macOS scan found exited. netstat names a listener's creator, also
   // after it exits and a process it forked serves the port.
   const macExitedCreatorsRef = yield* Ref.make<ReadonlySet<number>>(new Set());
+  // Each exited creator's agent thread while its listener stays, or null when none is certain.
+  const macInheritedThreadsRef = yield* Ref.make<ReadonlyMap<number, ThreadId | null>>(new Map());
   const windowsProcessNamesRef = yield* Ref.make<
     ReadonlyMap<number, { readonly name: string | null; readonly expiresAtMillis: number }>
   >(new Map());
@@ -1405,17 +1411,35 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       if (listeners === null) return emptyUnixScanResult();
       const pids = [...new Set(listeners.flatMap(({ pid }) => (pid === null ? [] : [pid])))];
       yield* Ref.set(macExitedCreatorsRef, new Set());
-      const owners = yield* resolveOwners(pids);
-      const inherited =
-        agentOrphansHoldInherited && (yield* Ref.get(macExitedCreatorsRef)).size > 0
-          ? yield* readMacAgentOrphans
-          : [];
-      return {
-        listeners: discoveredTcpListeners(listeners, owners),
-        // Finding who holds an inherited listener means reading descriptors, so every orphan an
-        // agent started counts as holding one: ending its session would kill a live server.
-        owners: inherited.length === 0 ? owners : yield* resolveOwners([...pids, ...inherited]),
-      };
+      let owners = yield* resolveOwners(pids);
+      const inherited = new Map(
+        [...(yield* Ref.get(macInheritedThreadsRef))].filter(([creator]) => pids.includes(creator)),
+      );
+      const unresolved = [...(yield* Ref.get(macExitedCreatorsRef))].filter(
+        (creator) => pids.includes(creator) && !inherited.has(creator),
+      );
+      if (unresolved.length > 0) {
+        // Finding who holds an inherited listener means reading descriptors. Instead it is listed
+        // without a pid when the orphans agents started all belong to one thread, and every such
+        // orphan counts as a server for its session: ending the session would kill it.
+        const orphans = yield* readMacAgentOrphans;
+        const withOrphans =
+          orphans.length === 0 ? owners : yield* resolveOwners([...pids, ...orphans]);
+        const threads = new Set(
+          orphans.flatMap((pid) => withOrphans.get(pid)?.agent?.threadId ?? []),
+        );
+        const [thread = null] = threads.size === 1 ? threads : [];
+        for (const creator of unresolved) inherited.set(creator, thread);
+        if (agentOrphansHoldInherited) owners = withOrphans;
+      }
+      yield* Ref.set(macInheritedThreadsRef, inherited);
+      const listed = listeners.map((listener) => {
+        const threadId = listener.pid === null ? null : (inherited.get(listener.pid) ?? null);
+        return threadId === null
+          ? listener
+          : { ...listener, pid: null, owner: { terminal: null, agent: { threadId } } };
+      });
+      return { listeners: discoveredTcpListeners(listed, owners), owners };
     }
     const fromProc = yield* scanProcListeners(resolveOwners);
     if (fromProc !== null) return fromProc;
@@ -1470,7 +1494,10 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       hostPlatform !== "win32" &&
       (runningAgents > 0 ||
         requestedAgentScan !== completedAgentScan ||
-        [...(yield* Ref.get(agentThreadsRef)).values()].some((threadId) => threadId !== null));
+        [...(yield* Ref.get(agentThreadsRef)).values()].some((threadId) => threadId !== null) ||
+        [...(yield* Ref.get(macInheritedThreadsRef)).values()].some(
+          (threadId) => threadId !== null,
+        ));
     if (terminalOwners.size === 0 && configuredUrls.length === 0 && !agentsPossible) {
       return { discovered: [], configured: new Map() } satisfies WebProbeSnapshot;
     }
@@ -1508,6 +1535,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   const clearOwnerCaches = Effect.gen(function* () {
     yield* Ref.set(socketOwnersRef, new Map());
     yield* Ref.set(socketOwnerMissesRef, new Map());
+    yield* Ref.set(macInheritedThreadsRef, new Map());
     const threads = yield* Ref.getAndSet(agentThreadsRef, new Map());
     if ([...threads.values()].some((listener) => listener !== null)) requestedAgentScan += 1;
   });

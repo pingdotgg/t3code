@@ -709,12 +709,14 @@ effectIt.effect.each([
 
 // https://github.com/pingdotgg/t3code/issues/50037
 effectIt.effect(
-  "keeps a macOS session whose server's listening socket outlived its creator",
+  "lists a macOS server whose listening socket outlived its creator, and keeps its session",
   () => {
     const thread = ThreadId.make("thread-agent");
     // A daemon listens, forks and lets the parent exit: netstat still names the parent, 4600, and
     // the process serving the port is an orphan that kept the agent's environment.
     const orphan = `4601 1 4601 lighttpd -f site.conf ${PortScanner.AGENT_THREAD_ENV}=${thread}`;
+    const otherOrphan = `4701 1 4701 node watch.js ${PortScanner.AGENT_THREAD_ENV}=other`;
+    let orphans = [orphan];
     let creator = 4600;
     let orphanReads = 0;
     const layer = layerScanner.pipe(
@@ -737,7 +739,7 @@ effectIt.effect(
               const columns = input.args[input.args.indexOf("-o") + 1]!.split(",").length;
               return Effect.succeed(
                 processOutput(
-                  [orphan, postgres]
+                  [...orphans, postgres]
                     .filter((row) => pids === null || pids.includes(row.split(" ")[0]!))
                     .map((row) =>
                       columns === 4 ? row : row.split(" ").slice(0, columns).join(" "),
@@ -756,20 +758,26 @@ effectIt.effect(
 
     return Effect.gen(function* () {
       const scanner = yield* PortScanner.PortDiscovery;
-      // Which orphan serves the port is not known, so the server is not listed.
-      expect(yield* scanner.scan()).toEqual([]);
-      expect(orphanReads).toBe(0);
+      // Which orphan serves the port is not known, so the server has no pid and cannot be stopped.
+      const listed = [{ port: 47101, pid: null, terminal: null, agent: { threadId: thread } }];
+      expect(yield* scanner.scan()).toMatchObject(listed);
+      expect(yield* scanner.scan()).toMatchObject(listed);
+      expect(orphanReads).toBe(1);
       // Without this the idle release closes the session and kills the server with it.
       expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
-      expect(yield* scanner.hasAgentServerForThreads(new Set([ThreadId.make("other")]))).toBe(
-        false,
-      );
-      expect(orphanReads).toBe(2);
+      expect(yield* scanner.hasAgentServerForThreads(new Set([ThreadId.make("none")]))).toBe(false);
+      expect(orphanReads).toBe(3);
+
+      // With orphans of two threads the port belongs to neither for certain; both sessions stay.
+      orphans = [orphan, otherOrphan];
+      expect(yield* scanner.hasAgentServerForThreads(new Set([ThreadId.make("other")]))).toBe(true);
+      expect(yield* scanner.scan()).toEqual([]);
 
       // An orphan holds no session while every listener's creator is alive.
       creator = 5000;
+      const readsBefore = orphanReads;
       expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(false);
-      expect(orphanReads).toBe(2);
+      expect(orphanReads).toBe(readsBefore);
     }).pipe(
       Effect.provide(layer),
       Effect.provideService(MacProcessEnvironment.NativeBinding, null),
