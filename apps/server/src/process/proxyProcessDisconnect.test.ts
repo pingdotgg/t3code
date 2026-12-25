@@ -160,7 +160,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         const { server, launcherExited } = yield* launch([
           "sh",
           "-c",
-          `exec 3>${report.path}; (trap "" TERM; sh -c 'echo $PPID' >&3; exec sleep 1000) & exec 3>&-; wait`,
+          `exec 3>"$1"; (trap "" TERM; sh -c 'echo $PPID' >&3; exec sleep 1000) & exec 3>&-; wait`,
+          "sh",
+          report.path,
         ]);
         yield* killOnExit(Number(yield* report.firstLine));
 
