@@ -23,6 +23,7 @@ export const PROVIDER_PRESENTATION: Record<
   opencode: { label: "OpenCode", color: "#5b9bbd", driver: "opencode" },
   antigravity: { label: "Antigravity", color: "#8c7bd1", driver: "antigravity" },
   pi: { label: "Pi", color: "#4d9f8a", driver: "pi" },
+  githubCopilot: { label: "GitHub Copilot", color: "#be62bb", driver: "githubCopilot" },
   muse: { label: "Muse Code", color: "#0866ff", driver: "muse" },
 };
 
