@@ -286,7 +286,8 @@ export const makeClaudeResetCreditsReader = Effect.gen(function* () {
         ? `${login.organizationUuid}:${login.accountUuid}`
         : undefined;
       // Tokens rotate within an account, so they only stand in while its file is unreadable.
-      const sameLogin = account ? account === previous.account : token === previous.token;
+      const sameLogin =
+        account && previous.account ? account === previous.account : token === previous.token;
       const base = sameLogin ? previous : nothingKnown;
       let current = { ...base, token, account: account ?? base.account };
       if ((yield* Clock.currentTimeMillis) >= current.retryAtMs) {
