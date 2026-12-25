@@ -753,13 +753,14 @@ export const make = Effect.gen(function* () {
     replacesFile: boolean,
   ) {
     const realTargetPath = target.realTargetPath;
+    const base64 = input.encoding === "base64";
     // readFile decodes the BOM away, so an editor save would otherwise drop it from the file.
     const keepsBom =
+      !base64 &&
       replacesFile &&
       !input.contents.startsWith(UTF8_BOM) &&
       (yield* Effect.promise(() => startsWithUtf8Bom(realTargetPath)));
     const contents = keepsBom ? UTF8_BOM + input.contents : input.contents;
-    const base64 = input.encoding === "base64";
 
     let compared: ProjectReadFileResult | null = null;
     if (input.ifRevisions !== undefined) {
