@@ -309,10 +309,7 @@ const sameHistoryRow = (
 const sameWorktreeSetupRow = (
   left: { readonly data: Rows["worktreeSetup"] },
   right: { readonly data: Rows["worktreeSetup"] },
-) =>
-  left.data.setup?.snapshot === right.data.setup?.snapshot &&
-  left.data.setup?.turnStarted === right.data.setup?.turnStarted &&
-  left.data.chipCarried === right.data.chipCarried;
+) => left.data.setup === right.data.setup && left.data.chipCarried === right.data.chipCarried;
 
 const samePendingGuestRow = (
   left: { readonly data: Rows["pendingGuest"] },
