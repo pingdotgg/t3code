@@ -1592,7 +1592,13 @@ const make = Effect.gen(function* () {
               })).messages
             : (messagesByRun.get(run.id) ?? []);
         // A message steered into the wake asks something of it.
-        return own.length > 0 && own.every((message) => message.notification !== undefined);
+        return (
+          own.length > 0 &&
+          own.every(
+            (message) =>
+              message.notification !== undefined || message.delegatedCompletion !== undefined,
+          )
+        );
       });
       const hasReport = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
         if (run.output !== undefined) return true;
