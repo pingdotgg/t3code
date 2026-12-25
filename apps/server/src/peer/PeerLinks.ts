@@ -62,8 +62,11 @@ export const probeTimeout = (origin: string) =>
   isLocalLoopbackHost(new URL(origin).hostname) ? Duration.seconds(3) : Duration.seconds(10);
 /** How long a listing waits on a link's addresses; a real call still gives a waking peer `probeTimeout`. */
 const LIST_PROBE_TIMEOUT = Duration.seconds(3);
-/** Short, because one failing peer holds up the whole listing; a peer that needs longer shows as reachable next time. */
-const LIST_PROBE_RETRY_DELAY = Duration.millis(50);
+/**
+ * One failing peer holds up the whole listing, so this is shorter than a real call's retry delay.
+ * It must still outlast a network drop of up to 0.4 s, or a live peer lists as unreachable.
+ */
+const LIST_PROBE_RETRY_DELAY = Duration.millis(500);
 
 /** Node's TLS verification code in a failed request's cause chain, if any. */
 const certificateErrorCode = (error: unknown) => {
