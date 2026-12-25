@@ -1715,6 +1715,61 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("continues a stored child's turns when a fresh session resumes it", () =>
+    Effect.gen(function* () {
+      const ids = yield* IdAllocator.IdAllocatorV2;
+      const child = {
+        driver: OPENCODE_PROVIDER,
+        nativeThreadId: CHILD,
+        providerInstanceId: instanceId,
+      };
+      const childThreadId = ids.derive.subagentThread(child);
+      const childPtId = ids.derive.providerThread(child);
+      const { harness, thread, session } = yield* openResumed([
+        ...promptSeq(),
+        execStart(),
+        ...callAgain(),
+        execStart(CHILD),
+        execOk(CHILD),
+        execOk(),
+      ]);
+      yield* session.startTurn({
+        appThread: thread.appThread,
+        threadId,
+        runId: RunId.make("run:after-restart"),
+        runOrdinal: 2,
+        providerTurnOrdinal: 2,
+        attemptId: RunAttemptId.make("attempt:after-restart"),
+        rootNodeId: NodeId.make("node:after-restart"),
+        providerThread: thread.currentProviderThread(),
+        message: AdapterHarness.turnMessage("hi"),
+        modelSelection: bigPickle,
+        runtimePolicy: policy(),
+        readLatestProviderTurnOrdinal: (query) =>
+          Effect.succeed(
+            query.threadId === childThreadId && query.providerThreadId === childPtId ? 1 : 0,
+          ),
+      });
+      yield* harness.awaitEventOf(
+        "provider_turn.updated",
+        (e) => e.threadId === childThreadId && e.providerTurn.status === "completed",
+      );
+      assert.deepEqual(
+        {
+          createOnly: harness
+            .eventsOf("app_thread.created")
+            .filter((e) => e.appThread.id === childThreadId)
+            .map((e) => e.createOnly),
+          ordinals: harness
+            .providerTurns()
+            .filter((t) => t.providerThreadId === childPtId)
+            .map((t) => t.ordinal),
+        },
+        { createOnly: [true], ordinals: [2] },
+      );
+    }),
+  );
+
   it.effect("stops a foreground subagent's background subagent after the turn ended", () =>
     Effect.gen(function* () {
       const offered = yield* Deferred.make<void>();
