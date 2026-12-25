@@ -50,6 +50,18 @@ const parse = (file: string) => {
   return sources.get(file);
 };
 
+// Answers each question once. A name that leads back to itself is not settled by
+// syntax, so it reads as false and goes to the type checker.
+const answers = new Map<string, boolean>();
+const once = (key: string, answer: () => boolean) => {
+  const known = answers.get(key);
+  if (known !== undefined) return known;
+  answers.set(key, false);
+  const result = answer();
+  answers.set(key, result);
+  return result;
+};
+
 const resolveModule = (specifier: ts.Expression, source: ts.SourceFile) =>
   ts.isStringLiteral(specifier)
     ? ts.resolveModuleName(
@@ -92,7 +104,8 @@ const isSchemaExpression = (source: ts.SourceFile, node: ts.Expression): boolean
   if (ts.isIdentifier(node)) return isSchemaBinding(source, node.text);
   const value = schemaMember(source, node);
   if (value !== undefined) return SCHEMA_VALUES.has(value);
-  if (!ts.isCallExpression(node)) return false;
+  // An explicit type argument can replace the inferred schema type.
+  if (!ts.isCallExpression(node) || node.typeArguments) return false;
   const constructor = schemaMember(source, node.expression);
   if (constructor !== undefined) return SCHEMA_CONSTRUCTORS.has(constructor);
   if (!ts.isPropertyAccessExpression(node.expression)) return false;
@@ -123,52 +136,61 @@ const isCodecType = (source: ts.SourceFile, type: ts.TypeNode) =>
   type.typeName.right.text === "Codec" &&
   namespaceModule(source, type.typeName.left.text) === "effect/Schema";
 
-// Whether a name declared in or imported by this module is a schema.
-const isSchemaBinding = (source: ts.SourceFile, name: string): boolean => {
-  for (const statement of source.statements) {
-    if (ts.isVariableStatement(statement)) {
-      const found = statement.declarationList.declarations.find(
-        (declaration) => ts.isIdentifier(declaration.name) && declaration.name.text === name,
-      );
-      if (found) {
+// Whether a name declared in or imported by this module is a schema. With
+// `exported`, only a declaration that is itself exported counts: `export *` can
+// supply another module's value under the name of a private one.
+const isSchemaBinding = (source: ts.SourceFile, name: string, exported = false): boolean =>
+  once(`${source.fileName}\0${name}\0${exported}`, () => {
+    for (const statement of source.statements) {
+      if (ts.isVariableStatement(statement)) {
+        const found = statement.declarationList.declarations.find(
+          (declaration) => ts.isIdentifier(declaration.name) && declaration.name.text === name,
+        );
+        if (!found) continue;
+        if (exported && !isExported(statement)) return false;
         return found.type
           ? isCodecType(source, found.type)
           : !!found.initializer && isSchemaExpression(source, found.initializer);
       }
-    } else if (ts.isClassDeclaration(statement) && statement.name?.text === name) {
-      return isSchemaClass(source, statement);
-    } else if (ts.isImportDeclaration(statement)) {
-      const bindings = statement.importClause?.namedBindings;
-      const found =
-        bindings && ts.isNamedImports(bindings)
-          ? bindings.elements.find((element) => element.name.text === name)
-          : undefined;
-      if (found) {
+      if (ts.isClassDeclaration(statement) && statement.name?.text === name) {
+        return (!exported || isExported(statement)) && isSchemaClass(source, statement);
+      }
+      if (ts.isImportDeclaration(statement) && !exported) {
+        const bindings = statement.importClause?.namedBindings;
+        const found =
+          bindings && ts.isNamedImports(bindings)
+            ? bindings.elements.find((element) => element.name.text === name)
+            : undefined;
+        if (!found) continue;
         return isSchemaExport(
           resolveModule(statement.moduleSpecifier, source),
           (found.propertyName ?? found.name).text,
         );
       }
     }
-  }
-  return false;
-};
+    return false;
+  });
 
-// Whether a module's export is a schema, following re-exports.
+const isExported = (statement: ts.VariableStatement | ts.ClassDeclaration) =>
+  !!statement.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword);
+
+// Whether a module's export is a schema, following named re-exports.
 const isSchemaExport = (file: string | undefined, name: string): boolean => {
   const source = file === undefined ? undefined : parse(file);
   if (!source) return false;
-  for (const statement of source.statements) {
-    if (!ts.isExportDeclaration(statement)) continue;
-    if (!statement.exportClause || !ts.isNamedExports(statement.exportClause)) continue;
-    const found = statement.exportClause.elements.find((element) => element.name.text === name);
-    if (!found) continue;
-    const original = (found.propertyName ?? found.name).text;
-    return statement.moduleSpecifier
-      ? isSchemaExport(resolveModule(statement.moduleSpecifier, source), original)
-      : isSchemaBinding(source, original);
-  }
-  return isSchemaBinding(source, name);
+  return once(`${source.fileName}\0${name}`, () => {
+    for (const statement of source.statements) {
+      if (!ts.isExportDeclaration(statement)) continue;
+      if (!statement.exportClause || !ts.isNamedExports(statement.exportClause)) continue;
+      const found = statement.exportClause.elements.find((element) => element.name.text === name);
+      if (!found) continue;
+      const original = (found.propertyName ?? found.name).text;
+      return statement.moduleSpecifier
+        ? isSchemaExport(resolveModule(statement.moduleSpecifier, source), original)
+        : isSchemaBinding(source, original);
+    }
+    return isSchemaBinding(source, name, true);
+  });
 };
 
 // One tsconfig's files, each with the export names its issues mention. Only
