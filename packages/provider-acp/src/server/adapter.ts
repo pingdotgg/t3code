@@ -3530,6 +3530,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const continuationClosed = yield* Ref.make(false);
         // Quarantine stopped-run events so they cannot wake or attach to later runs.
         const stoppedRunQuarantine = yield* Ref.make(false);
+        // Tools of a turn a steering restart ended; their late or repeated end is not new work to wake for.
+        const interruptedToolCallIds = yield* Ref.make<{
+          readonly sessionId: string;
+          readonly ids: ReadonlySet<string>;
+        } | null>(null);
         // Native subagents can outlive interrupts; carry lineage forward to finish their original turn items.
         const carryoverSubagents = yield* Ref.make<AcpCarryoverSubagents | null>(null);
         // Released outliving tool calls → the completed turn that owns their row. Ended calls stay,
@@ -3985,6 +3990,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* Ref.set(wakeBuffer, []);
               yield* Ref.set(wakeReports, noWakeReports);
               yield* Ref.set(continuationRequested, false);
+              yield* Ref.set(interruptedToolCallIds, null);
               yield* Ref.set(detachedUnawaitedTools, new Map());
               yield* Ref.set(detachedAwaitedToolIds, new Map());
               yield* Ref.set(unassignedEndedDetachedAwaitedIds, new Set());
@@ -7501,6 +7507,34 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           return { projected: true, detachedAwaitedEnded } as const;
         });
 
+        const suppressInterruptedToolWake = Effect.fnUntraced(function* (
+          notification: EffectAcpSchema.SessionNotification,
+        ) {
+          const update = notification.update;
+          if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") {
+            return false;
+          }
+          const tracked = yield* Ref.get(interruptedToolCallIds);
+          if (
+            tracked === null ||
+            tracked.sessionId !== notification.sessionId ||
+            !tracked.ids.has(update.toolCallId)
+          ) {
+            return false;
+          }
+          // An unfinished tool_call reuses the id for a new tool, whose completion may wake.
+          if (
+            update.sessionUpdate === "tool_call" &&
+            !acpPostSettleContinuationOfferEvidence(notification, flavor)
+          ) {
+            const ids = new Set(tracked.ids);
+            ids.delete(update.toolCallId);
+            yield* Ref.set(interruptedToolCallIds, { ...tracked, ids });
+            return false;
+          }
+          return true;
+        });
+
         const bufferPostSettleWake = Effect.fnUntraced(function* (
           notification: EffectAcpSchema.SessionNotification,
         ) {
@@ -7942,6 +7976,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
           if (context === null) {
             if (yield* Ref.get(stoppedRunQuarantine)) {
+              return;
+            }
+            if (yield* suppressInterruptedToolWake(notification)) {
               return;
             }
             const generationBefore = yield* Ref.get(continuationGeneration);
@@ -9838,6 +9875,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               Effect.gen(function* () {
                 yield* Ref.update(continuationGeneration, (value) => value + 1);
                 yield* Ref.set(stoppedRunQuarantine, false);
+                yield* Ref.set(interruptedToolCallIds, null);
                 yield* Ref.set(wakeBuffer, []);
                 yield* Ref.set(wakeReports, noWakeReports);
                 yield* Ref.set(continuationRequested, false);
@@ -10507,6 +10545,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* Ref.set(wakeBuffer, []);
               yield* Ref.set(wakeReports, noWakeReports);
               yield* Ref.set(continuationRequested, false);
+              yield* Ref.set(interruptedToolCallIds, null);
               yield* Ref.set(detachedUnawaitedTools, new Map());
               yield* Ref.set(detachedAwaitedToolIds, new Map());
               yield* Ref.set(unassignedEndedDetachedAwaitedIds, new Set());
@@ -10639,6 +10678,20 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               terminalizeSubagents: directStopQuarantine,
               keepUnawaitedTools: keepsHeldWork,
             });
+            if (
+              context.interrupted &&
+              !directStopQuarantine &&
+              options?.keepsBackgroundWork !== true &&
+              postSettleContinuationEnabled &&
+              !followsAgentWorkState
+            ) {
+              // Ended tools count too: an agent can report the same end before and after the prompt returns.
+              const ids = new Set<string>();
+              for (const tool of context.tools.values()) {
+                if (extractSubagentUpdate(tool) === undefined) ids.add(tool.toolCallId);
+              }
+              yield* Ref.set(interruptedToolCallIds, { sessionId: context.nativeThreadId, ids });
+            }
           }
           if (directStopQuarantine) {
             yield* Effect.forEach(context.subagents.values(), stopSubagentTranscriptFollower, {
@@ -12282,6 +12335,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* Ref.set(activeTurn, context);
             yield* Ref.set(lastPromptedTurn, context);
             yield* Ref.set(stoppedRunQuarantine, false);
+            yield* Ref.set(interruptedToolCallIds, null);
             const runningTurn = providerTurnPayload(context, "running", null);
             yield* emitProviderEvent({
               type: "provider_turn.updated",
