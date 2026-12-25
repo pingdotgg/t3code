@@ -433,6 +433,7 @@ function settingsSections(input: {
             "claude",
             "cursor",
             "opencode",
+            "copilot",
             msg({ context: "settings search keyword" })`sign in`,
             msg({ context: "settings search keyword" })`auth`,
             msg({ context: "settings search keyword" })`environment variables`,
@@ -521,6 +522,7 @@ function settingsSections(input: {
           title: m(msg("Source control & issues")),
           disabled: noServer,
           terms: [
+            msg("Source control providers"),
             "git",
             msg({ context: "settings search keyword" })`pull requests`,
             msg({ context: "settings search keyword" })`agent credits`,
