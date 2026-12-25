@@ -838,6 +838,7 @@ export const make = Effect.gen(function* () {
         "runtimeRequests",
         "subagents",
         "providerSessions",
+        "providerThreads",
       ],
       // The plan cancels only active runs' work, so finished runs' history stays unread.
       { recentCommandRuns: { keepRunIds: [] }, runtimeRequestStatuses: ["pending"] },

@@ -130,6 +130,7 @@ export function ThreadSideChatsRow(props: {
       {props.onClose ? (
         <Pressable
           onPress={props.onClose}
+          accessibilityTitle={m(msg("Close"))}
           layout={{ width: 32, height: 32, justifyContent: "center", alignItems: "center" }}
         >
           <Icon name="xmark" size={11} color={theme.secondary} />
