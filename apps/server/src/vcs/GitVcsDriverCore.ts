@@ -3364,7 +3364,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const currentBranch = needsCurrentBranch
       ? yield* readLiveCurrentBranch("GitVcsDriver.review.currentBranch", cwd, repository)
       : null;
-    return { worktreeRoot: repository.worktreeRoot, currentBranch };
+    return { worktreeRoot: repository.worktreeRoot, gitDir: repository.gitDir, currentBranch };
   });
 
   const defaultBranchCache = yield* Cache.makeWith(
@@ -8239,7 +8239,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     {
       readonly key: string;
       readonly expiresAt: number;
-      readonly repository: { readonly worktreeRoot: string; readonly currentBranch: string | null };
+      readonly repository: {
+        readonly worktreeRoot: string;
+        readonly gitDir: string | null;
+        readonly currentBranch: string | null;
+      };
       readonly review: { readonly baseRef: string | null; readonly mergeBase: string | null };
       readonly dirty: ReviewTrackedDiff;
       readonly base: ReviewTrackedDiff;
@@ -9337,11 +9341,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       group.length === 1 ? group[0]?.path : undefined,
       untracked,
     );
-    // A whole preview can scan the worktree while Git finds the merge base. A file preview
-    // first checks the real index below, which can avoid the scan entirely.
+    // Staging during merge-base resolution can invalidate both the untracked list and the
+    // temporary index. If we can't verify the checkout's index, prepare it after resolution.
+    const prepareEarlyIndex = Effect.fnUntraced(function* (gitDir: string) {
+      const readStamp = readIndexStamp(cwd, path.join(gitDir, "index")).pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      const stamp = yield* readStamp;
+      if (stamp === null) return undefined;
+      return { stamp, readStamp, index: yield* prepareIndex };
+    });
     const pendingIndex =
-      !input.file && !input.trackedOnly && !tracked && needsCurrentBranch
-        ? yield* Effect.forkScoped(prepareIndex)
+      !input.file && !input.trackedOnly && !tracked && needsCurrentBranch && repository.gitDir
+        ? yield* Effect.forkScoped(prepareEarlyIndex(repository.gitDir))
         : undefined;
     const review =
       tracked?.review ??
@@ -9475,11 +9487,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return { ...patch, files };
     });
     const readDiffs = Effect.fnUntraced(function* () {
+      const early = pendingIndex ? yield* Fiber.join(pendingIndex) : undefined;
       const index =
         input.trackedOnly || indexed
           ? { env: undefined, omitted: false }
-          : pendingIndex
-            ? yield* Fiber.join(pendingIndex)
+          : early && (yield* early.readStamp) === early.stamp
+            ? early.index
             : yield* prepareIndex;
       // Untracked files left out make the file list partial, so the bounded patch is sent instead.
       const complete = index !== null && !index.omitted;

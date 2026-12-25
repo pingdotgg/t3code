@@ -3671,6 +3671,46 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect("keeps deletions staged while the preview resolves its merge base", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        yield* writeTextFile(cwd, "new.txt", "untracked\n");
+        const copied = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            if (ChildProcess.isStandardCommand(command)) {
+              if (command.args.includes("merge-base")) yield* Deferred.await(release);
+              if (command.args.includes("--intent-to-add"))
+                yield* Deferred.succeed(copied, undefined);
+            }
+            return yield* delegate.spawn(command);
+          }),
+        );
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provide(layerServerConfig),
+        );
+        const pending = yield* driver
+          .getReviewDiffPreview({ cwd, sourceKind: "branch-range", baseRef: initialBranch })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(copied);
+        yield* git(cwd, ["rm", "--cached", "README.md"]).pipe(
+          Effect.ensuring(Deferred.succeed(release, undefined)),
+        );
+        const preview = yield* Fiber.join(pending);
+        assert.deepStrictEqual(
+          preview.sources[0]!.files?.map((file) => [file.path, file.changeType]),
+          [
+            ["README.md", "deleted"],
+            ["new.txt", "new"],
+          ],
+        );
+      }),
+    );
+
     it.effect(
       "returns completionDelta unchanged or append-files on completionToken pass 2 and falls back on renames",
       () =>
