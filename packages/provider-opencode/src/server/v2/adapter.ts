@@ -75,6 +75,7 @@ import * as OpenCode2Client from "./OpenCode2Client.ts";
 import * as OpenCode2Server from "./OpenCode2Server.ts";
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
 import { readableProviderErrorMessage } from "../providerErrorMessage.ts";
+import { retryDeadline } from "../retryDeadline.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
@@ -106,7 +107,6 @@ import {
   makeProviderFailure,
   makeProviderFailureTurnItem,
   makeProviderRetryTurnItem,
-  PROVIDER_RETRY_BUDGET_MS,
 } from "@t3tools/provider-core/server/failure";
 import {
   makeSubagentChildThread,
@@ -197,9 +197,12 @@ interface ActiveTurn {
         readonly retry: OrchestrationV2ProviderRetry;
         readonly failure: OrchestrationV2ProviderFailure;
         readonly startedAt: DateTime.Utc;
-        readonly nextAttemptAt: number;
+        readonly deadline: number;
+        readonly watch: Fiber.Fiber<void> | undefined;
       }
     | undefined;
+  /** Set once the retries ran out of time, so the stop that follows ends the turn as this failure. */
+  expiredRetry: OrchestrationV2ProviderFailure | undefined;
   interrupted: boolean;
   interruptAttempts: number;
   interruptConfirmed: boolean;
@@ -1894,17 +1897,36 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       { attempt, error }: Pick<EventOf<"session.retry.scheduled">["data"], "attempt" | "error">,
       delayMs: number,
     ) {
-      const windowStart = turn.retry?.startedAt;
+      const previous = turn.retry;
       const now = yield* DateTime.now;
-      const startedAt = windowStart ?? now;
-      const retryDelayMs = Math.max(0, Math.trunc(delayMs));
-      turn.retry = {
-        retry: {
-          // OpenCode counts the first request as attempt 1, so its first retry is attempt 2.
-          attempt: Math.max(1, attempt - 1),
-          maxAttempts: null,
-          retryDelayMs,
+      const nowMs = DateTime.toEpochMillis(now);
+      const startedAt = previous?.startedAt ?? now;
+      const retry: OrchestrationV2ProviderRetry = {
+        // OpenCode counts the first request as attempt 1, so its first retry is attempt 2.
+        attempt: Math.max(1, attempt - 1),
+        maxAttempts: null,
+        retryDelayMs: Math.max(0, Math.trunc(delayMs)),
+      };
+      const deadline = retryDeadline(
+        previous && { attempt: previous.retry.attempt, deadline: previous.deadline },
+        {
+          attempt: retry.attempt,
+          windowStart: DateTime.toEpochMillis(startedAt),
+          now: nowMs,
+          retryDelayMs: retry.retryDelayMs ?? 0,
         },
+      );
+      let watch = previous?.watch;
+      // An expired window's watch is already stopping the run.
+      if (deadline !== previous?.deadline && turn.expiredRetry === undefined) {
+        if (watch !== undefined) yield* Fiber.interrupt(watch);
+        watch = yield* Effect.sleep(deadline - nowMs).pipe(
+          Effect.andThen(failExpiredRetry(state, turn, startedAt)),
+          Effect.forkIn(sessionScope),
+        );
+      }
+      turn.retry = {
+        retry,
         failure: makeProviderFailure({
           message: readableProviderErrorMessage(error.message, error.status, error.response?.body),
           code: error.type,
@@ -1912,55 +1934,41 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           retryable: true,
         }),
         startedAt,
-        nextAttemptAt: DateTime.toEpochMillis(now) + retryDelayMs,
+        deadline,
+        watch,
       };
       yield* emitRetry(state, turn, "running");
-      if (windowStart === undefined) yield* watchRetryBudget(state, turn, startedAt);
     });
 
-    const watchRetryBudget = Effect.fnUntraced(function* (
+    const failExpiredRetry = Effect.fnUntraced(function* (
       state: ThreadState,
       turn: ActiveTurn,
       startedAt: DateTime.Utc,
-    ) {
-      let lastAttempt: { readonly attempt: number; readonly deadline: number } | undefined;
-      const expire = lock.withPermit(
-        Effect.gen(function* () {
+    ): Effect.fn.Return<void> {
+      const wait = yield* lock.withPermit(
+        Effect.sync(() => {
           const retry = turn.retry;
-          if (state.active !== turn || retry?.startedAt !== startedAt) return "settled" as const;
-          // Honor a wait the provider announced before the budget ended, but no retry after it:
-          // failing hosts announce the next wait at once, so waiting on each would never end.
-          const now = DateTime.toEpochMillis(yield* DateTime.now);
-          lastAttempt ??= {
-            attempt: retry.retry.attempt,
-            deadline:
-              retry.nextAttemptAt > now ? retry.nextAttemptAt + PROVIDER_RETRY_BUDGET_MS : now,
-          };
+          if (state.active !== turn || retry?.startedAt !== startedAt) return undefined;
           // A reconnect may still reveal output, and a pending Stop keeps its interrupted outcome.
-          if (streamFailure !== undefined || turn.interrupted) return "undecided" as const;
-          if (retry.retry.attempt === lastAttempt.attempt && now < lastAttempt.deadline)
-            return "undecided" as const;
-          // Stop the run before settling, or a queued message would find the session still busy.
-          yield* client.session
-            .interrupt({ sessionID: Session.ID.make(state.sessionId) })
-            .pipe(Effect.timeout("2 seconds"), Effect.ignore({ log: true }));
-          if (state.active !== turn) return "settled" as const;
-          markUnsettled(state);
-          yield* finishTurn(state, {
-            status: "failed",
-            failure: { ...retry.failure, retryable: false },
-          });
-          return "settled" as const;
+          if (streamFailure !== undefined) return Deferred.await(reconnected);
+          if (turn.interrupted) return Effect.sleep(INTERRUPT_TIMEOUT);
+          turn.expiredRetry = { ...retry.failure, retryable: false };
+          return Effect.void;
         }),
       );
-      yield* Effect.sleep(PROVIDER_RETRY_BUDGET_MS).pipe(
-        Effect.andThen(
-          Effect.repeat(expire, {
-            schedule: RECOVERY_BACKOFF,
-            while: (outcome) => outcome === "undecided",
-          }),
-        ),
-        Effect.forkIn(sessionScope),
+      if (wait === undefined) return;
+      yield* wait;
+      if (turn.expiredRetry === undefined) return yield* failExpiredRetry(state, turn, startedAt);
+      // Stop the run before settling, or a queued message would find the session still busy.
+      yield* client.session
+        .interrupt({ sessionID: Session.ID.make(state.sessionId) })
+        .pipe(Effect.timeout(INTERRUPT_TIMEOUT), Effect.ignore({ log: true }));
+      yield* lock.withPermit(
+        Effect.gen(function* () {
+          if (state.active !== turn) return;
+          markUnsettled(state);
+          yield* finishTurn(state, { status: "interrupted" });
+        }),
       );
     });
 
@@ -2006,6 +2014,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       compactions: 0,
       todoPlanId: undefined,
       retry: undefined,
+      expiredRetry: undefined,
       interrupted: false,
       interruptAttempts: 0,
       interruptConfirmed: false,
@@ -2841,6 +2850,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ) {
       const turn = state.active;
       if (turn === undefined) return;
+      if (terminal.status === "interrupted" && turn.expiredRetry !== undefined) {
+        terminal = { status: "failed", failure: turn.expiredRetry };
+      }
       const directory = directoryOf(turn.input.runtimePolicy.cwd);
       const lastStep = turn.lastStep;
       let window = windowOf(turn.input.runtimePolicy.cwd, turn.input.modelSelection.model);

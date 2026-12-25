@@ -22,6 +22,7 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { PROVIDER_RETRY_BUDGET_MS } from "@t3tools/provider-core/server/failure";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
   EMPTY_MCP_PROVIDER_SESSION_TOOLS,
@@ -1102,6 +1103,53 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
           assert.isUndefined(goTerminal.failure.resetAt);
           assert.equal(goTerminal.retry?.retryDelayMs, 60_000);
         }
+      }),
+  );
+
+  // regression: #65650
+  it.effect.each(["aborted", "idle", "silent"] as const)(
+    "fails a turn whose provider retries outlast the retry budget (%s after the abort)",
+    (ending) =>
+      Effect.gen(function* () {
+        const abortCalled = gate<void>();
+        const aborted: Array<string> = [];
+        const { harness, thread, push, promptIds } = yield* openHarness({
+          suffix: `retry-budget-${ending}`,
+          session: {
+            abort: async ({ sessionID }: { sessionID: string }) => {
+              aborted.push(sessionID);
+              abortCalled.resolve();
+              return ok(true);
+            },
+          },
+        });
+        const turn = yield* thread.startTurn("hello");
+        yield* push(ev.user(promptIds[0]!), ev.status("busy"));
+        const retryDelayMs = 30_000;
+        for (let attempt = 1; attempt <= PROVIDER_RETRY_BUDGET_MS / retryDelayMs; attempt += 1) {
+          assert.lengthOf(aborted, 0);
+          const next = DateTime.toEpochMillis(yield* DateTime.now) + retryDelayMs;
+          yield* push({
+            type: "session.status",
+            properties: {
+              sessionID: "root",
+              status: { type: "retry", attempt, message: "Overloaded", next },
+            },
+          });
+          yield* harness.awaitEventOf(
+            "turn_item.updated",
+            ({ turnItem }) => turnItem.type === "error" && turnItem.retry?.attempt === attempt,
+          );
+          yield* TestClock.adjust(retryDelayMs);
+        }
+        yield* wait(abortCalled);
+        if (ending === "aborted") yield* push(ev.error("MessageAbortedError", { message: "x" }));
+        if (ending === "idle") yield* push(ev.status("idle"));
+        else yield* TestClock.adjust("10 seconds");
+        const terminal = yield* turn.awaitTerminal();
+        assert.deepInclude(terminal, { status: "failed" });
+        assert.equal(terminal.failure?.message, "Overloaded");
+        assert.deepEqual(aborted, ["root"]);
       }),
   );
 

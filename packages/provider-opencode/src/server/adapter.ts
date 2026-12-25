@@ -79,6 +79,7 @@ import { t3OrchestrationSystemPrompt } from "@t3tools/provider-core/server/orche
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import { readableProviderErrorMessage } from "./providerErrorMessage.ts";
+import { retryDeadline } from "./retryDeadline.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import {
@@ -140,6 +141,8 @@ interface ActiveOpenCodeRetry {
   readonly retry: OrchestrationV2ProviderRetry;
   readonly failure: OrchestrationV2ProviderFailure;
   readonly startedAt: DateTime.Utc;
+  readonly deadline: number;
+  readonly watch: Fiber.Fiber<void> | undefined;
 }
 
 const isUsageLimitMessage = (message: string) =>
@@ -479,6 +482,8 @@ interface ActiveOpenCodeTurn {
   admissionSettled: Deferred.Deferred<void>;
   admissionAbortController: AbortController | null;
   retry: ActiveOpenCodeRetry | null;
+  /** Set once the retries ran out of time, so the abort that follows ends the turn as this failure. */
+  expiredRetry: OrchestrationV2ProviderFailure | null;
 }
 
 type OpenCodeAdmissionSignal =
@@ -1697,18 +1702,62 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           const now = yield* DateTime.now;
           const nowMs = DateTime.toEpochMillis(now);
           const { failure, retryDelayMs } = openCodeRetryFailure(status, nowMs);
+          const previous = turn.retry;
+          const startedAt = previous?.startedAt ?? now;
+          const attempt = Number.isFinite(status.attempt)
+            ? Math.max(1, Math.trunc(status.attempt))
+            : 1;
+          const deadline = retryDeadline(
+            previous === null
+              ? undefined
+              : { attempt: previous.retry.attempt, deadline: previous.deadline },
+            { attempt, windowStart: DateTime.toEpochMillis(startedAt), now: nowMs, retryDelayMs },
+          );
+          let watch = previous?.watch;
+          // An expired window's watch is already stopping the run.
+          if (deadline !== previous?.deadline && turn.expiredRetry === null) {
+            if (watch !== undefined) yield* Fiber.interrupt(watch);
+            watch = yield* Effect.sleep(deadline - nowMs).pipe(
+              Effect.andThen(failExpiredRetry(state, turn, startedAt)),
+              Effect.forkIn(scope),
+            );
+          }
           turn.retry = {
-            retry: {
-              attempt: Number.isFinite(status.attempt)
-                ? Math.max(1, Math.trunc(status.attempt))
-                : 1,
-              maxAttempts: null,
-              retryDelayMs,
-            },
-            failure: withRetryResetAt(failure, turn.retry?.failure),
-            startedAt: turn.retry?.startedAt ?? now,
+            retry: { attempt, maxAttempts: null, retryDelayMs },
+            failure: withRetryResetAt(failure, previous?.failure),
+            startedAt,
+            deadline,
+            watch,
           };
           yield* emitRetry(state, turn, "running");
+        });
+
+        const failExpiredRetry = Effect.fnUntraced(function* (
+          state: OpenCodeThreadState,
+          turn: ActiveOpenCodeTurn,
+          startedAt: DateTime.Utc,
+        ) {
+          // Stop holds this permit, so a pending one first keeps its interrupted outcome or fails.
+          const aborted = yield* state.lifecyclePermit.withPermit(
+            Effect.gen(function* () {
+              const retry = turn.retry;
+              if (!turnIsLive(state, turn) || retry?.startedAt !== startedAt) return false;
+              turn.expiredRetry = { ...retry.failure, retryable: false };
+              yield* cleanupSessionWork(state, abortRootSession(state)).pipe(
+                Effect.ignore({ log: true }),
+              );
+              return true;
+            }),
+          );
+          if (!aborted) return;
+          // The abort's own events normally settle the turn. Settling before they arrive would let
+          // them end the next turn.
+          yield* Effect.sleep("10 seconds");
+          yield* eventPermit.withPermit(
+            Effect.suspend(() =>
+              state.activeTurn === turn ? finalizeTurn(state, turn, "failed") : Effect.void,
+            ),
+          );
         });
 
         const settleRetry = Effect.fnUntraced(function* (
@@ -2760,6 +2809,11 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 terminal = { failure: turn.contextOverflow };
                 lastError = turn.contextOverflow.message;
               }
+              if (turn.expiredRetry !== null && nativeStreamFailure === null) {
+                status = "failed";
+                terminal = { failure: turn.expiredRetry };
+                lastError = turn.expiredRetry.message;
+              }
               if (status === "failed" && terminal?.failure !== undefined) {
                 terminal = {
                   ...terminal,
@@ -3045,6 +3099,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             admissionSettled: Deferred.makeUnsafe<void>(),
             admissionAbortController: null,
             retry: null,
+            expiredRetry: null,
           };
           state.activeTurn = turn;
           state.providerTurns.set(String(providerTurnId), providerTurn);
@@ -5033,6 +5088,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                   : // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- Turn interruption owns prompt admission cancellation.
                     new AbortController(),
                 retry: null,
+                expiredRetry: null,
               };
               if (turn.admissionMessageId !== null)
                 turn.usage.promptMessageIds.add(turn.admissionMessageId);
