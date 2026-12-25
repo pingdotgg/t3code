@@ -471,9 +471,9 @@ const artifactsExtension = defineT4Extension({
     }),
   ],
   metadata: {
-    services: ["ArtifactStore"],
-    httpRoutes: ["/api/artifacts/frame"],
-    migrations: [3],
+    services: ["ArtifactStore", "ArtifactShares"],
+    httpRoutes: ["/api/artifacts/frame", "/api/shared/artifact", "/api/shared/artifact/file"],
+    migrations: [3, 4],
   },
 });
 

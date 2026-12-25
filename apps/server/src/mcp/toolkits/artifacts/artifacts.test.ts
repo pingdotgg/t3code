@@ -18,6 +18,7 @@ import { threadHtmlRenderAttachmentIds } from "../../../attachmentStore.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import ArtifactsMigration from "../../../persistence/T4Migrations/003_Artifacts.ts";
+import ArtifactSharesMigration from "../../../persistence/T4Migrations/004_ArtifactShares.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ArtifactStore from "../../../t4/artifacts/ArtifactStore.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
@@ -86,7 +87,9 @@ const layerFor = (runtimeMode: OrchestrationV2ThreadShell["runtimeMode"], worktr
     ),
     Layer.provideMerge(ArtifactStore.layer),
     Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t4-artifact-tools-" })),
-    Layer.provideMerge(Layer.effectDiscard(ArtifactsMigration)),
+    Layer.provideMerge(
+      Layer.effectDiscard(ArtifactsMigration.pipe(Effect.andThen(ArtifactSharesMigration))),
+    ),
     Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );

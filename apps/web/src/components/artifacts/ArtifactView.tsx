@@ -59,9 +59,14 @@ import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { artifactEnvironment } from "~/state/artifacts";
 import { useAtomCommand } from "~/state/use-atom-command";
 
-import { ArtifactEditSession, artifactEditorKind } from "./ArtifactEditSession";
+import {
+  ArtifactEditSession,
+  artifactEditorKind,
+  type SaveArtifactEdits,
+} from "./ArtifactEditSession";
 import { ArtifactSelectionToolbar } from "./ArtifactSelectionToolbar";
 import { ARTIFACT_KIND_ICONS } from "./artifactPresentation";
+import { ArtifactShareButton } from "./ArtifactShareButton";
 import { useArtifactAccess } from "./artifactSupport";
 import { quoteArtifact } from "./askForChange";
 import { useSaveArtifact } from "./useSaveArtifact";
@@ -120,12 +125,13 @@ function MissingArtifact(props: { readonly onBack: () => void }) {
 function LoadedArtifact(props: ArtifactViewProps & { readonly artifact: Artifact }) {
   const { artifact, environmentId, threadRef } = props;
   const gt = useGT();
-  const { canEdit } = useArtifactAccess(environmentId);
+  const { canEdit, canShare } = useArtifactAccess(environmentId);
   // Null follows the newest version, so a revision replaces what is on screen.
   const [chosen, setChosen] = useState<number | null>(null);
   const [editing, setEditing] = useState(false);
   const [actionsTarget, setActionsTarget] = useState<HTMLElement | null>(null);
   const [body, setBody] = useState<HTMLElement | null>(null);
+  const saveRef = useRef<SaveArtifactEdits>(null);
   const older = artifact.versions.find((version) => version.version === chosen) ?? null;
   const shown =
     older === null || older.version === artifact.latest.version ? artifact.latest : older;
@@ -143,7 +149,9 @@ function LoadedArtifact(props: ArtifactViewProps & { readonly artifact: Artifact
         {...props}
         shown={shown}
         canEdit={canEdit}
+        canShare={canShare}
         editing={editing}
+        saveEdits={async () => saveRef.current === null || (await saveRef.current()) !== null}
         // The file viewer puts its own actions here: source, copy and download.
         actions={
           <div ref={setActionsTarget} hidden={editing} className="flex shrink-0 items-center" />
@@ -162,6 +170,7 @@ function LoadedArtifact(props: ArtifactViewProps & { readonly artifact: Artifact
         <ArtifactEditSession
           environmentId={environmentId}
           artifact={artifact}
+          saveRef={saveRef}
           onAsk={ask}
           onClose={() => setEditing(false)}
         />
@@ -261,7 +270,10 @@ function ArtifactHeader(
     readonly artifact: Artifact;
     readonly shown: ArtifactVersion;
     readonly canEdit: boolean;
+    readonly canShare: boolean;
     readonly editing: boolean;
+    /** False when something typed could not be saved. */
+    readonly saveEdits: () => Promise<boolean>;
     readonly actions: ReactNode;
     readonly onEdit: () => void;
     readonly onChoose: (version: number) => void;
@@ -386,6 +398,13 @@ function ArtifactHeader(
         </MenuPopup>
       </Menu>
       {props.actions}
+      {props.canShare ? (
+        <ArtifactShareButton
+          environmentId={environmentId}
+          artifact={artifact}
+          saveEdits={props.saveEdits}
+        />
+      ) : null}
       {props.canEdit && !props.editing && artifactEditorKind(artifact.latest) !== null ? (
         <Button size="sm" variant="ghost" onClick={props.onEdit}>
           <PencilIcon aria-hidden />

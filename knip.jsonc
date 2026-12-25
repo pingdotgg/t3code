@@ -114,6 +114,9 @@
       // fixtures run under node.
       "entry": [
         "src/epubPreviewMain.tsx!",
+        // T4: the page a share link opens, and the config that builds it apart from the app.
+        "src/sharedArtifactMain.tsx!",
+        "vite/sharedPage.config.ts",
         "scripts/warm-dep-cache.ts",
         "test/fixtures/**/*.mjs",
         // Vercel serves apps/web/api by file path. The Google broker pages live there.

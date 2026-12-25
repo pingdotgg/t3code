@@ -2,6 +2,7 @@ import {
   AuthEnvironmentMaintainScope,
   AuthDiagnosticsReadScope,
   AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   AuthAccessWriteScope,
@@ -12,6 +13,7 @@ import {
   AuthTerminalOperateScope,
   mcpClientScopes,
 } from "@t3tools/contracts/auth";
+import { ArtifactId } from "@t3tools/contracts/artifacts";
 import {
   EnvironmentId,
   ProjectId,
@@ -364,74 +366,100 @@ it.effect("pairs a client with a linked environment only for one that may hand o
   }).pipe(Effect.scoped),
 );
 
-it.effect("hands out a link code or a guest link only within what the session itself holds", () =>
-  Effect.gen(function* () {
-    const group = WsRpcGroup.omit(
-      ...[...WsRpcGroup.requests.keys()].filter(
-        (
-          tag,
-        ): tag is Exclude<
-          keyof typeof RPC_REQUIRED_SCOPES,
-          typeof WS_METHODS.peerLinksPairLink | typeof WS_METHODS.guestShareCreate
-        > => tag !== WS_METHODS.peerLinksPairLink && tag !== WS_METHODS.guestShareCreate,
-      ),
-    );
-    let handled = 0;
-    const environmentId = EnvironmentId.make("environment-box");
-    const threadId = ThreadId.make("thread-1");
-    const handlers = Layer.mergeAll(
-      group.toLayerHandler(WS_METHODS.peerLinksPairLink, () =>
-        Effect.sync(() => {
-          handled++;
-          return {
-            type: "unsupported" as const,
-            reason: "link_access" as const,
-            environmentId,
-            label: "Box",
-            urls: [],
-          };
-        }),
-      ),
-      group.toLayerHandler(WS_METHODS.guestShareCreate, () =>
-        Effect.sync(() => handled++).pipe(Effect.andThen(Effect.die("no share in this test"))),
-      ),
-    );
-    const clientWith = (scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
-      RpcTest.makeClient(group).pipe(
-        Effect.provide(Layer.merge(handlers, RpcAuthorization.layer(scopes))),
+it.effect(
+  "hands out a link code, a guest link or a share link only within what the session itself holds",
+  () =>
+    Effect.gen(function* () {
+      const group = WsRpcGroup.omit(
+        ...[...WsRpcGroup.requests.keys()].filter(
+          (
+            tag,
+          ): tag is Exclude<
+            keyof typeof RPC_REQUIRED_SCOPES,
+            | typeof WS_METHODS.peerLinksPairLink
+            | typeof WS_METHODS.guestShareCreate
+            | typeof WS_METHODS.artifactsShare
+            | typeof WS_METHODS.artifactsShareLink
+          > =>
+            tag !== WS_METHODS.peerLinksPairLink &&
+            tag !== WS_METHODS.guestShareCreate &&
+            tag !== WS_METHODS.artifactsShare &&
+            tag !== WS_METHODS.artifactsShareLink,
+        ),
       );
+      let handled = 0;
+      const environmentId = EnvironmentId.make("environment-box");
+      const threadId = ThreadId.make("thread-1");
+      const handlers = Layer.mergeAll(
+        group.toLayerHandler(WS_METHODS.peerLinksPairLink, () =>
+          Effect.sync(() => {
+            handled++;
+            return {
+              type: "unsupported" as const,
+              reason: "link_access" as const,
+              environmentId,
+              label: "Box",
+              urls: [],
+            };
+          }),
+        ),
+        group.toLayerHandler(WS_METHODS.guestShareCreate, () =>
+          Effect.sync(() => handled++).pipe(Effect.andThen(Effect.die("no share in this test"))),
+        ),
+        group.toLayerHandler(WS_METHODS.artifactsShare, () =>
+          Effect.sync(() => handled++).pipe(Effect.as({ url: "https://box.test/shared#link" })),
+        ),
+        group.toLayerHandler(WS_METHODS.artifactsShareLink, () =>
+          Effect.sync(() => handled++).pipe(Effect.as({ url: null })),
+        ),
+      );
+      const clientWith = (scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
+        RpcTest.makeClient(group).pipe(
+          Effect.provide(Layer.merge(handlers, RpcAuthorization.layer(scopes))),
+        );
 
-    // Managing access alone is not running agents or reading threads.
-    const manager = yield* clientWith([AuthAccessWriteScope]);
-    expect(
-      yield* manager[WS_METHODS.peerLinksPairLink]({ environmentId, access: "read-only" }).pipe(
-        Effect.flip,
-      ),
-    ).toMatchObject({ requiredPermission: AuthOrchestrationReadScope });
-    expect(
-      yield* manager[WS_METHODS.guestShareCreate]({ threadId }).pipe(Effect.flip),
-    ).toMatchObject({ requiredPermission: AuthOrchestrationReadScope });
+      const artifactId = ArtifactId.make("artifact-1");
+      // Managing access alone is not running agents, or reading threads or files.
+      const manager = yield* clientWith([AuthAccessWriteScope]);
+      expect(
+        yield* manager[WS_METHODS.peerLinksPairLink]({ environmentId, access: "read-only" }).pipe(
+          Effect.flip,
+        ),
+      ).toMatchObject({ requiredPermission: AuthOrchestrationReadScope });
+      expect(
+        yield* manager[WS_METHODS.guestShareCreate]({ threadId }).pipe(Effect.flip),
+      ).toMatchObject({ requiredPermission: AuthOrchestrationReadScope });
+      for (const method of [WS_METHODS.artifactsShare, WS_METHODS.artifactsShareLink] as const) {
+        expect(yield* manager[method]({ artifactId }).pipe(Effect.flip)).toMatchObject({
+          requiredPermission: AuthFilesystemReadScope,
+        });
+        // Neither is changing files: the link lets someone outside in.
+        const editor = yield* clientWith([AuthFilesystemReadScope, AuthFilesystemWriteScope]);
+        expect(yield* editor[method]({ artifactId }).pipe(Effect.flip)).toMatchObject({
+          requiredPermission: AuthAccessWriteScope,
+        });
+      }
 
-    const supervisor = yield* clientWith([
-      AuthAccessWriteScope,
-      AuthOrchestrationReadScope,
-      AuthOrchestrationOperateScope,
-    ]);
-    expect(
-      yield* supervisor[WS_METHODS.peerLinksPairLink]({
-        environmentId,
-        access: "full-access",
-      }).pipe(Effect.flip),
-    ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
-    expect(handled).toBe(0);
+      const supervisor = yield* clientWith([
+        AuthAccessWriteScope,
+        AuthOrchestrationReadScope,
+        AuthOrchestrationOperateScope,
+      ]);
+      expect(
+        yield* supervisor[WS_METHODS.peerLinksPairLink]({
+          environmentId,
+          access: "full-access",
+        }).pipe(Effect.flip),
+      ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
+      expect(handled).toBe(0);
 
-    expect(
-      (yield* supervisor[WS_METHODS.peerLinksPairLink]({ environmentId, access: "auto" })).type,
-    ).toBe("unsupported");
-    expect(handled).toBe(1);
-    yield* supervisor[WS_METHODS.guestShareCreate]({ threadId }).pipe(Effect.exit);
-    expect(handled).toBe(2);
-  }).pipe(Effect.scoped),
+      expect(
+        (yield* supervisor[WS_METHODS.peerLinksPairLink]({ environmentId, access: "auto" })).type,
+      ).toBe("unsupported");
+      expect(handled).toBe(1);
+      yield* supervisor[WS_METHODS.guestShareCreate]({ threadId }).pipe(Effect.exit);
+      expect(handled).toBe(2);
+    }).pipe(Effect.scoped),
 );
 
 describe("settings mutation authorization", () => {

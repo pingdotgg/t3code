@@ -20,6 +20,7 @@ import * as MuseBridge from "../muse/MuseBridge.ts";
 import * as RpcInstrumentation from "../observability/RpcInstrumentation.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { threadWorkspaceRoot } from "../project/threadWorkspaceRoot.ts";
+import * as ArtifactShares from "./artifacts/ArtifactShares.ts";
 import * as ArtifactStore from "./artifacts/ArtifactStore.ts";
 import { makeCompanyMemberFence } from "./companyMemberFence.ts";
 import * as PolicyKernelService from "./policy/PolicyKernelService.ts";
@@ -79,6 +80,9 @@ export const T4_WS_RPC_TAGS = [
   WS_METHODS.artifactsRename,
   WS_METHODS.artifactsKeep,
   WS_METHODS.artifactsRemove,
+  WS_METHODS.artifactsShare,
+  WS_METHODS.artifactsShareLink,
+  WS_METHODS.artifactsUnshare,
   WS_METHODS.decisionQueueList,
   WS_METHODS.decisionQueueResolve,
   WS_METHODS.decisionQueueListPolicies,
@@ -143,6 +147,7 @@ export const layer = (options: {
       const threads = yield* ThreadManagementService.ThreadManagementService;
       const member = makeCompanyMemberFence(options.session, threads.getThreadShell);
       const artifacts = yield* ArtifactStore.ArtifactStore;
+      const artifactShares = yield* ArtifactShares.ArtifactShares;
       /** An artifact belongs to whoever started the thread that made it. */
       const changeArtifact = <A, E, R>(id: ArtifactId, change: Effect.Effect<A, E, R>) =>
         artifacts.get(id).pipe(
@@ -269,6 +274,12 @@ export const layer = (options: {
             Effect.map((removed) => ({ removed })),
           ),
         [WS_METHODS.artifactsKeep]: keepArtifact,
+        [WS_METHODS.artifactsShare]: ({ artifactId }) =>
+          changeArtifact(artifactId, artifactShares.share(artifactId)),
+        [WS_METHODS.artifactsShareLink]: ({ artifactId }) =>
+          changeArtifact(artifactId, artifactShares.link(artifactId)),
+        [WS_METHODS.artifactsUnshare]: ({ artifactId }) =>
+          changeArtifact(artifactId, artifactShares.unshare(artifactId)),
         [WS_METHODS.decisionQueueList]: (input) =>
           policyKernel.listDecisions({ ...input, viewerRole: "owner" }).pipe(
             Effect.map((decisions) => ({ decisions })),
@@ -323,6 +334,7 @@ export const shared = Effect.gen(function* () {
     | Connectors.Connectors
     | PolicyKernelService.PolicyKernelService
     | WebsiteAccessService.WebsiteAccessService
+    | ArtifactShares.ArtifactShares
     | ArtifactStore.ArtifactStore
     | MuseBridge.MuseBridge
     | CompanyBrain.CompanyBrain
@@ -338,6 +350,7 @@ export const shared = Effect.gen(function* () {
         Connectors.Connectors,
         PolicyKernelService.PolicyKernelService,
         WebsiteAccessService.WebsiteAccessService,
+        ArtifactShares.ArtifactShares,
         ArtifactStore.ArtifactStore,
         MuseBridge.MuseBridge,
         CompanyBrain.CompanyBrain,

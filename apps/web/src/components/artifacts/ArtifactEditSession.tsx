@@ -12,9 +12,11 @@ import { T, useGT, useMessages, Var } from "gt-react";
 import {
   createRef,
   lazy,
+  type Ref,
   Suspense,
   useEffect,
   useEffectEvent,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
@@ -58,9 +60,13 @@ export function artifactEditorKind(version: Pick<ArtifactVersion, "fileName" | "
   return kind === "markdown" || kind === "html" ? kind : "text";
 }
 
+/** Saves everything typed so far. Null when it could not. */
+export type SaveArtifactEdits = () => Promise<ArtifactVersion | null>;
+
 interface ArtifactEditSessionProps {
   readonly environmentId: EnvironmentId;
   readonly artifact: Artifact;
+  readonly saveRef: Ref<SaveArtifactEdits>;
   /** Sends a part to the chat, with the version that holds it. */
   readonly onAsk: (quote: string, version: ArtifactVersion) => void;
   readonly onClose: () => void;
@@ -139,6 +145,8 @@ function OpenEdit(
       onStatus: props.onStatus,
     }),
   );
+
+  useImperativeHandle(props.saveRef, () => autosave.flush, [autosave]);
 
   const refreshUrl = useAssetUrlRefresh(environmentId, {
     _tag: "attachment",

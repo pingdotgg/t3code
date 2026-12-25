@@ -1,7 +1,8 @@
 /* oxlint-disable react/no-unstable-nested-components -- These callbacks return overlays, and are invoked as render functions. */
 import { useMessages, msg, T, useGT, plural, part } from "gt-react";
-import { useEffectEvent, useEffect, useRef, useState } from "react";
+import { useContext, useEffectEvent, useEffect, useRef, useState } from "react";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
+import { AudienceView } from "~/components/artifacts/shared/audienceView";
 import {
   FileSurfaceAction,
   FileSurfaceLoading,
@@ -23,6 +24,7 @@ export default function Presentation(props: {
   const readMessages = useEffectEvent(() => m);
   const { onError, bytes: source, onDetails } = props;
   const gt = useGT();
+  const audience = useContext(AudienceView);
   const [opened, setOpened] = useState<Opened>();
   const [page, setPage] = useState(0);
   const [failed, setFailed] = useState<Record<number, boolean>>({});
@@ -79,7 +81,7 @@ export default function Presentation(props: {
     };
     const bytes = source.slice(0);
     void engine
-      .call("open", { bytes }, { transfer: [bytes], signal: controller.signal })
+      .call("open", { bytes, audience }, { transfer: [bytes], signal: controller.signal })
       .then((slides) => {
         if (slides.length === 0 || slides.length > 500)
           throw new Error(
@@ -103,7 +105,7 @@ export default function Presentation(props: {
       controller.abort();
       engine.close();
     };
-  }, [source, onDetails, onError]);
+  }, [source, audience, onDetails, onError]);
   if (!opened) return <FileSurfaceLoading />;
   const select = (index: number) => {
     setPage(index);

@@ -86,17 +86,21 @@ serveWorker<SlideMethods>({
 
     await fonts.load(text);
 
-    state.deck = createDeck(handle, fonts.layout);
+    const shown = snapshot.slides.flatMap((slide, index) =>
+      input.audience && text.hidden[index] ? [] : [{ index, notes: slide.notes }],
+    );
+
+    state.deck = createDeck(handle, (page) => fonts.layout(shown[page]?.index ?? page));
 
     const size = {
       width: snapshot.widthEmu / emuPerPixel,
       height: snapshot.heightEmu / emuPerPixel,
     };
 
-    return snapshot.slides.map((slide, index): SlideSummary => ({
+    return shown.map((slide): SlideSummary => ({
       ...size,
-      hidden: text.hidden[index] ?? false,
-      notes: slide.notes?.trim() || undefined,
+      hidden: text.hidden[slide.index] ?? false,
+      notes: input.audience ? undefined : slide.notes?.trim() || undefined,
     }));
   },
   paint: async (input, signal) => {

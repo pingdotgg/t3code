@@ -12,6 +12,8 @@ import * as MuseBridge from "../muse/MuseBridge.ts";
 import * as MuseRoutes from "../muse/museRoutes.ts";
 import * as ServerBrowser from "../preview/ServerBrowser.ts";
 import * as ArtifactFrameRoute from "./artifacts/artifactFrameRoute.ts";
+import * as ArtifactShareRoutes from "./artifacts/artifactShareRoutes.ts";
+import * as ArtifactShares from "./artifacts/ArtifactShares.ts";
 import * as ArtifactStore from "./artifacts/ArtifactStore.ts";
 import * as DecisionQueueStore from "./policy/DecisionQueueStore.ts";
 import * as PolicyKernelService from "./policy/PolicyKernelService.ts";
@@ -19,11 +21,12 @@ import * as WebsiteAccessService from "./websiteAccess/WebsiteAccessService.ts";
 import * as WebsiteActionExecutor from "./websiteAccess/WebsiteActionExecutor.ts";
 import * as WebsiteGrantStore from "./websiteAccess/WebsiteGrantStore.ts";
 
-/** T4's HTTP routes: connector sign-in callbacks, Muse's worker API and the page editor's frame. */
+/** T4's HTTP routes: connector sign-ins, Muse's worker API, the page editor's frame, share links. */
 export const layerRoutes = Layer.mergeAll(
   SignInCallbackRoute.layer,
   MuseRoutes.layer,
   ArtifactFrameRoute.layer,
+  ArtifactShareRoutes.layer,
 );
 
 /** Lets hosted agents read approved sites through the server's browser. */
@@ -40,7 +43,7 @@ export const layerServices = CompanyChannels.layer.pipe(
   Layer.provide(MailTransport.layer),
   Layer.provideMerge(
     Layer.mergeAll(
-      ArtifactStore.layer,
+      ArtifactShares.layer.pipe(Layer.provideMerge(ArtifactStore.layer)),
       Connectors.layer,
       WebsiteAccessService.layer.pipe(
         Layer.provide(WebsiteGrantStore.layer),

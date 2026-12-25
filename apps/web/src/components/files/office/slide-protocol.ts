@@ -26,8 +26,14 @@ export type SlidePainted =
 
 /** The PowerPoint worker's methods. */
 export type SlideMethods = {
-  /** Opens the deck once per worker, its fonts included. Rejects when the engine cannot read it. */
-  readonly open: Method<{ readonly bytes: ArrayBuffer }, readonly SlideSummary[]>;
+  /**
+   * Opens the deck once per worker, its fonts included. Rejects when the engine cannot read it. An
+   * audience gets the deck as a show: without its hidden slides and speaker notes.
+   */
+  readonly open: Method<
+    { readonly bytes: ArrayBuffer; readonly audience: boolean },
+    readonly SlideSummary[]
+  >;
   /** Paints one slide at `density` device pixels per CSS pixel. */
   readonly paint: Method<{ readonly index: number; readonly density: number }, SlidePainted>;
   /** Hands over SVG pictures rasterized for `VectorRequest`s. */

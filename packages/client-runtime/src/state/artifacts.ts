@@ -68,6 +68,22 @@ export function createArtifactEnvironmentAtoms<R, E>(
       label: "environment-data:artifacts:keep",
       tag: WS_METHODS.artifactsKeep,
     }),
+    share: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:artifacts:share",
+      tag: WS_METHODS.artifactsShare,
+      concurrency: perArtifact,
+    }),
+    // A command, not a query: the link is a credential, so it is asked for and never cached.
+    shareLink: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:artifacts:share-link",
+      tag: WS_METHODS.artifactsShareLink,
+      concurrency: perArtifact,
+    }),
+    unshare: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:artifacts:unshare",
+      tag: WS_METHODS.artifactsUnshare,
+      concurrency: perArtifact,
+    }),
     remove: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:artifacts:remove",
       tag: WS_METHODS.artifactsRemove,

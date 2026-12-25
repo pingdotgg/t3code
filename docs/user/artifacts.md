@@ -18,13 +18,25 @@ In a web page you can edit the text that is written in the page itself. Ask an a
 
 Press the version number to see who made each version and to open an older one. **Restore** brings an old version back as the newest, so nothing after it is lost.
 
+## Share a link
+
+Press **Share** on an artifact, then **Create link**. Anyone with the link can view and download that version in a browser, on a phone or computer, without an account. They can't see your chats, your other artifacts, or other versions.
+
+- A link works for 7 days. **Renew** gives it 7 more.
+- What you or an agent change later stays private until you press **Share version**. The link stays the same.
+- **Turn off** ends the link at once. If you share the artifact again, it gets a new one.
+
+Sharing needs [T3 Connect](./remote-access.md) on the machine that holds the artifact, and the link opens only while that machine is on and awake.
+
+People see a slide deck without its speaker notes and hidden slides. The download is the original file, though, so check Office files for notes, comments, and hidden sheets before you share them.
+
 ## Find an artifact
 
 **Artifacts** in the sidebar lists the artifacts of every machine you are connected to, newest first. You can also open it from the command palette.
 
 In a chat, the right panel's **Artifacts** tab lists that chat's artifacts. Below them are the other files the agent wrote. Those are not copied, so press **Keep** on one you want to hold on to.
 
-Artifacts open and can be edited on web and desktop, including in a phone's browser. The mobile app shows each one as a file in its chat.
+Artifacts can be opened, edited, and shared on web and desktop, including in a phone's browser. The mobile app shows each one as a file in its chat.
 
 ## Stay on brand
 

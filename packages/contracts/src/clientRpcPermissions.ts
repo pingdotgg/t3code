@@ -3,6 +3,7 @@ import { GitPreparePullRequestThreadInput, GitRunStackedActionInput } from "./gi
 import {
   AuthAccessWriteScope,
   AuthEnvironmentMaintainScope,
+  AuthFilesystemReadScope,
   AuthFilesystemWriteScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -141,6 +142,11 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.artifactsRename]: AuthFilesystemWriteScope,
   [WS_METHODS.artifactsKeep]: AuthFilesystemWriteScope,
   [WS_METHODS.artifactsRemove]: AuthFilesystemWriteScope,
+  // A share link hands a file to someone outside, as a guest link does a thread. Ending one does
+  // not: whoever may change artifacts may.
+  [WS_METHODS.artifactsShare]: AuthAccessWriteScope,
+  [WS_METHODS.artifactsShareLink]: AuthAccessWriteScope,
+  [WS_METHODS.artifactsUnshare]: AuthFilesystemWriteScope,
   // Decision resolutions and boundary policies govern cross-company & external-action trust.
   [WS_METHODS.decisionQueueResolve]: AuthSettingsWriteScope,
   [WS_METHODS.decisionQueueSetPolicy]: AuthSettingsWriteScope,
@@ -202,6 +208,9 @@ export function clientRpcRequiredScopes(
   }
   if (method === WS_METHODS.guestShareCreate) {
     return [AuthAccessWriteScope, AuthOrchestrationReadScope];
+  }
+  if (method === WS_METHODS.artifactsShare || method === WS_METHODS.artifactsShareLink) {
+    return [AuthAccessWriteScope, AuthFilesystemReadScope];
   }
   // Checking a secret source resolves a caller-named reference and applies it to providers.
   if (method === WS_METHODS.serverCheckSecretSource) {

@@ -75,6 +75,16 @@ export interface ArtifactPublished {
   readonly missing: ReadonlyArray<string>;
 }
 
+/** What a public link shows, as the owner chose it, and the address it was made for. */
+export interface StoredArtifactShare {
+  readonly shareId: string;
+  readonly host: string;
+  readonly title: string;
+  readonly version: number;
+  readonly createdAt: string;
+  readonly expiresAt: string;
+}
+
 type PublishedFrom<Content> = Omit<ArtifactPublishInput, "fileName" | "bytes" | "sourcePath"> &
   Content;
 
@@ -97,7 +107,18 @@ export class ArtifactStore extends Context.Service<
     /** Brings an old version back as the next one, so nothing after it is lost. */
     readonly restore: (input: ArtifactRestoreInput) => Effect.Effect<Artifact, ArtifactError>;
     readonly rename: (input: ArtifactRenameInput) => Effect.Effect<Artifact, ArtifactError>;
-    /** Deletes the artifact and the files of all its versions. */
+    readonly findShare: (
+      match: { readonly artifactId: ArtifactId } | { readonly shareId: string },
+    ) => Effect.Effect<
+      (StoredArtifactShare & { readonly artifactId: ArtifactId }) | null,
+      ArtifactError
+    >;
+    /** Sets the artifact's one public link, or ends it. */
+    readonly setShare: (
+      id: ArtifactId,
+      share: StoredArtifactShare | null,
+    ) => Effect.Effect<Artifact, ArtifactError>;
+    /** Deletes the artifact, its public link and the files of all its versions. */
     readonly remove: (id: ArtifactId) => Effect.Effect<boolean, ArtifactError>;
     /** Live changes only: a new subscriber gets nothing that happened before it. */
     readonly changes: Stream.Stream<ArtifactChange>;
@@ -125,6 +146,9 @@ const SummaryRow = Schema.Struct({
   projectId: Schema.NullOr(Schema.String),
   createdAt: Schema.String,
   updatedAt: Schema.String,
+  shareVersion: Schema.NullOr(Schema.Int),
+  shareCreatedAt: Schema.NullOr(Schema.String),
+  shareExpiresAt: Schema.NullOr(Schema.String),
 });
 const decodeVersions = Schema.decodeUnknownEffect(Schema.Array(VersionRow));
 const decodeSummaries = Schema.decodeUnknownEffect(Schema.Array(SummaryRow));
@@ -148,6 +172,14 @@ const toSummary = (row: typeof SummaryRow.Type): ArtifactSummary => ({
   createdAt: row.createdAt,
   updatedAt: row.updatedAt,
   latest: toVersion(row),
+  share:
+    row.shareVersion === null || row.shareCreatedAt === null || row.shareExpiresAt === null
+      ? null
+      : {
+          version: row.shareVersion,
+          createdAt: row.shareCreatedAt,
+          expiresAt: row.shareExpiresAt,
+        },
 });
 
 // A cursor names the last row sent. Ids break ties between changes in the same millisecond.
@@ -217,9 +249,11 @@ const make = Effect.gen(function* () {
     v.author, v.note, v.created_at AS "versionCreatedAt"`;
   const summaryColumns = sql`a.id, a.title, a.thread_id AS "threadId",
     a.project_id AS "projectId", a.created_at AS "createdAt", a.updated_at AS "updatedAt",
-    ${versionColumns}`;
+    s.version AS "shareVersion", s.created_at AS "shareCreatedAt",
+    s.expires_at AS "shareExpiresAt", ${versionColumns}`;
   const summarySource = sql`t4_artifacts a
-    JOIN t4_artifact_versions v ON v.artifact_id = a.id AND v.version = a.latest_version`;
+    JOIN t4_artifact_versions v ON v.artifact_id = a.id AND v.version = a.latest_version
+    LEFT JOIN t4_artifact_shares s ON s.artifact_id = a.id`;
 
   const list = Effect.fn("ArtifactStore.list")(function* (input: ArtifactListInput) {
     const limit = Math.min(input.limit ?? DEFAULT_PAGE, ARTIFACT_LIST_MAX);
@@ -636,6 +670,40 @@ const make = Effect.gen(function* () {
 
   const rename = (input: ArtifactRenameInput) => writes.withPermits(1)(setTitle(input));
 
+  const findShare: ArtifactStore["Service"]["findShare"] = Effect.fn("ArtifactStore.findShare")(
+    function* (match) {
+      const [row] = yield* sql<StoredArtifactShare & { readonly artifactId: ArtifactId }>`
+        SELECT artifact_id AS "artifactId", share_id AS "shareId", host, title, version,
+          created_at AS "createdAt", expires_at AS "expiresAt"
+        FROM t4_artifact_shares
+        WHERE ${"shareId" in match ? sql`share_id = ${match.shareId}` : sql`artifact_id = ${match.artifactId}`}
+      `.pipe(readFailed);
+      return row ?? null;
+    },
+  );
+
+  const setShare: ArtifactStore["Service"]["setShare"] = Effect.fn("ArtifactStore.setShare")(
+    function* (id, share) {
+      return yield* writes.withPermits(1)(
+        Effect.gen(function* () {
+          const { threadId } = yield* get(id);
+          yield* (
+            share === null
+              ? sql`DELETE FROM t4_artifact_shares WHERE artifact_id = ${id}`
+              : sql`
+                  INSERT OR REPLACE INTO t4_artifact_shares
+                    (artifact_id, share_id, host, title, version, created_at, expires_at)
+                  VALUES (${id}, ${share.shareId}, ${share.host}, ${share.title},
+                    ${share.version}, ${share.createdAt}, ${share.expiresAt})
+                `
+          ).pipe(stored("Could not change the share link."));
+          yield* announce({ artifactId: id, threadId, kind: "edited" });
+          return yield* get(id);
+        }),
+      );
+    },
+  );
+
   const remove = Effect.fn("ArtifactStore.remove")(function* (id: ArtifactId) {
     return yield* writes.withPermits(1)(
       Effect.gen(function* () {
@@ -643,7 +711,8 @@ const make = Effect.gen(function* () {
         if (artifact === null) return false;
         yield* sql
           .withTransaction(
-            sql`DELETE FROM t4_artifact_versions WHERE artifact_id = ${id}`.pipe(
+            sql`DELETE FROM t4_artifact_shares WHERE artifact_id = ${id}`.pipe(
+              Effect.andThen(sql`DELETE FROM t4_artifact_versions WHERE artifact_id = ${id}`),
               Effect.andThen(sql`DELETE FROM t4_artifacts WHERE id = ${id}`),
             ),
           )
@@ -672,6 +741,8 @@ const make = Effect.gen(function* () {
     endEdit,
     restore,
     rename,
+    findShare,
+    setShare,
     remove,
     changes: Stream.fromPubSub(changes),
     filePath,

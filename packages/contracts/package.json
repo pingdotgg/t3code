@@ -84,6 +84,8 @@
     "./server": "./src/server.ts",
     "./settings": "./src/settings.ts",
     "./settingsSecretValue": "./src/settingsSecretValue.ts",
+    "./sharedArtifact": "./src/sharedArtifact.ts",
+    "./sharedArtifactPaths": "./src/sharedArtifactPaths.ts",
     "./sourceControl": "./src/sourceControl.ts",
     "./speech": "./src/speech.ts",
     "./t3ProjectFile": "./src/t3ProjectFile.ts",

@@ -573,6 +573,8 @@ import {
   ArtifactRenameInput,
   ArtifactRestoreInput,
   ArtifactSaveInput,
+  ArtifactShareLink,
+  ArtifactShareResult,
 } from "./artifacts.ts";
 import {
   BoundaryPolicyListResult,
@@ -831,6 +833,9 @@ export const WS_METHODS = {
   artifactsRename: "artifacts.rename",
   artifactsKeep: "artifacts.keep",
   artifactsRemove: "artifacts.remove",
+  artifactsShare: "artifacts.share",
+  artifactsShareLink: "artifacts.shareLink",
+  artifactsUnshare: "artifacts.unshare",
   decisionQueueList: "decisionQueue.list",
   decisionQueueResolve: "decisionQueue.resolve",
   decisionQueueListPolicies: "decisionQueue.listPolicies",
@@ -1540,6 +1545,24 @@ const WsArtifactsKeepRpc = Rpc.make(WS_METHODS.artifactsKeep, {
 const WsArtifactsRemoveRpc = Rpc.make(WS_METHODS.artifactsRemove, {
   payload: ArtifactInput,
   success: ArtifactRemoveResult,
+  error: artifactErrors,
+});
+
+const WsArtifactsShareRpc = Rpc.make(WS_METHODS.artifactsShare, {
+  payload: ArtifactInput,
+  success: ArtifactShareResult,
+  error: artifactErrors,
+});
+
+const WsArtifactsShareLinkRpc = Rpc.make(WS_METHODS.artifactsShareLink, {
+  payload: ArtifactInput,
+  success: ArtifactShareLink,
+  error: artifactErrors,
+});
+
+const WsArtifactsUnshareRpc = Rpc.make(WS_METHODS.artifactsUnshare, {
+  payload: ArtifactInput,
+  success: Artifact,
   error: artifactErrors,
 });
 
@@ -3507,6 +3530,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsArtifactsRenameRpc,
   WsArtifactsKeepRpc,
   WsArtifactsRemoveRpc,
+  WsArtifactsShareRpc,
+  WsArtifactsShareLinkRpc,
+  WsArtifactsUnshareRpc,
   WsDecisionQueueListRpc,
   WsDecisionQueueResolveRpc,
   WsDecisionQueueListPoliciesRpc,

@@ -8,6 +8,7 @@ import { RelativeTime } from "~/components/RelativeTime";
 import { cn } from "~/lib/utils";
 
 import { ARTIFACT_KIND_ICONS, ARTIFACT_KIND_LABELS } from "./artifactPresentation";
+import { useOpenArtifactShare } from "./ArtifactShareButton";
 
 /** One artifact in a list. */
 export function ArtifactRow(props: {
@@ -21,6 +22,7 @@ export function ArtifactRow(props: {
   const { artifact } = props;
   const messages = useMessages();
   const kind = artifactKind(artifact.latest);
+  const isShared = useOpenArtifactShare(artifact) !== null;
   return (
     <button
       type="button"
@@ -44,6 +46,12 @@ export function ArtifactRow(props: {
               <T context="an artifact's version number, kept short">
                 v<Var>{artifact.latest.version}</Var>
               </T>
+            </>
+          ) : null}
+          {isShared ? (
+            <>
+              {" · "}
+              <T context="an artifact that has a working public link">Shared</T>
             </>
           ) : null}
           {props.place ? ` · ${props.place}` : null}

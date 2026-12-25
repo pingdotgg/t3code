@@ -43,6 +43,7 @@ it.layer(NodeServices.layer)("T4 migrations at startup", (it) => {
             "muse_threads",
             "muse_meta",
             "muse_bridge_token",
+            "t4_artifact_shares",
             "t4_artifact_versions",
             "t4_artifacts",
           ]) {
@@ -62,9 +63,10 @@ it.layer(NodeServices.layer)("T4 migrations at startup", (it) => {
       yield* open(
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
-          assert.lengthOf(yield* sql`SELECT 1 FROM t4_sql_migrations`, 3);
+          assert.lengthOf(yield* sql`SELECT 1 FROM t4_sql_migrations`, 4);
           assert.lengthOf(yield* sql`SELECT id FROM muse_threads`, 0);
           assert.lengthOf(yield* sql`SELECT id FROM t4_artifacts`, 0);
+          assert.lengthOf(yield* sql`SELECT share_id FROM t4_artifact_shares`, 0);
         }),
       );
     }),

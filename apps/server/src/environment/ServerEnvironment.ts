@@ -227,6 +227,7 @@ export const make = Effect.gen(function* () {
     ...(databaseMigration === undefined ? {} : { databaseMigration }),
     capabilities: {
       artifacts: true,
+      artifactSharing: true,
       repositoryIdentity: true,
       connectionProbe: true,
       attachmentUploads: true,

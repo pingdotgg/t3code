@@ -14,6 +14,7 @@ import * as Stream from "effect/Stream";
 import { resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
 import ArtifactsMigration from "../../persistence/T4Migrations/003_Artifacts.ts";
+import ArtifactSharesMigration from "../../persistence/T4Migrations/004_ArtifactShares.ts";
 import * as ArtifactStore from "./ArtifactStore.ts";
 
 const threadId = ThreadId.make("thread-a");
@@ -25,7 +26,9 @@ const from = {
 
 const layerTest = ArtifactStore.layer.pipe(
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t4-artifacts-" })),
-  Layer.provideMerge(Layer.effectDiscard(ArtifactsMigration)),
+  Layer.provideMerge(
+    Layer.effectDiscard(ArtifactsMigration.pipe(Effect.andThen(ArtifactSharesMigration))),
+  ),
   Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );

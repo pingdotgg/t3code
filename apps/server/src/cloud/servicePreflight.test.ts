@@ -273,10 +273,11 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       db.exec("INSERT INTO t4_sql_migrations VALUES (2, 'ProjectionProjectsCompany')");
       expect(preflight().status).toBe("ready");
       db.exec("INSERT INTO t4_sql_migrations VALUES (3, 'Artifacts')");
+      db.exec("INSERT INTO t4_sql_migrations VALUES (4, 'ArtifactShares')");
       expect(preflight().status).toBe("ready");
-      db.exec("INSERT INTO t4_sql_migrations VALUES (4, 'FutureT4')");
+      db.exec("INSERT INTO t4_sql_migrations VALUES (5, 'FutureT4')");
       expect(preflight().status).toBe("blocked");
-      db.exec("DELETE FROM t4_sql_migrations WHERE migration_id = 4");
+      db.exec("DELETE FROM t4_sql_migrations WHERE migration_id = 5");
       expect(databaseMigrationHead(databasePath)).toBe(BUILD_MIGRATION_HEAD);
       // Nothing to migrate, so the launcher's deadline is no risk.
       expect(

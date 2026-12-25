@@ -43,6 +43,21 @@ export const ArtifactVersion = Schema.Struct({
 });
 export type ArtifactVersion = typeof ArtifactVersion.Type;
 
+/** How long a share link works. Renewing it starts this over. */
+export const ARTIFACT_SHARE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * The artifact's one public link. It opens the version it was made for, never a newer one by
+ * itself. The link is a credential, so it is not in here: only `artifacts.share` and
+ * `artifacts.shareLink` return it.
+ */
+export const ArtifactShare = Schema.Struct({
+  version: PositiveInt,
+  createdAt: IsoDateTime,
+  expiresAt: IsoDateTime,
+});
+export type ArtifactShare = typeof ArtifactShare.Type;
+
 export const ArtifactSummary = Schema.Struct({
   id: ArtifactId,
   title: ArtifactTitle,
@@ -52,6 +67,8 @@ export const ArtifactSummary = Schema.Struct({
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
   latest: ArtifactVersion,
+  /** An expired link is still here. Null without one, absent where a machine cannot share yet. */
+  share: Schema.optionalKey(Schema.NullOr(ArtifactShare)),
 });
 export type ArtifactSummary = typeof ArtifactSummary.Type;
 
@@ -118,6 +135,15 @@ export type ArtifactKeepInput = typeof ArtifactKeepInput.Type;
 export const ArtifactRemoveResult = Schema.Struct({ removed: Schema.Boolean });
 export type ArtifactRemoveResult = typeof ArtifactRemoveResult.Type;
 
+export const ArtifactShareResult = Schema.Struct({ url: TrimmedNonEmptyString });
+export type ArtifactShareResult = typeof ArtifactShareResult.Type;
+
+export const ArtifactShareLink = Schema.Struct({
+  /** Null when there is no link that works right now. */
+  url: Schema.NullOr(TrimmedNonEmptyString),
+});
+export type ArtifactShareLink = typeof ArtifactShareLink.Type;
+
 /** Sent once per change, never replayed: a client that connects later reads the list instead. */
 export const ArtifactChange = Schema.Struct({
   artifactId: ArtifactId,
@@ -126,7 +152,14 @@ export const ArtifactChange = Schema.Struct({
 });
 export type ArtifactChange = typeof ArtifactChange.Type;
 
-export const ArtifactFailure = Schema.Literals(["not_found", "conflict", "invalid", "storage"]);
+export const ArtifactFailure = Schema.Literals([
+  "not_found",
+  "conflict",
+  "invalid",
+  "storage",
+  /** Sharing needs the public address T3 Connect gives this machine. */
+  "sharing_unavailable",
+]);
 export type ArtifactFailure = typeof ArtifactFailure.Type;
 
 export class ArtifactError extends Schema.TaggedError<ArtifactError>()("ArtifactError", {
