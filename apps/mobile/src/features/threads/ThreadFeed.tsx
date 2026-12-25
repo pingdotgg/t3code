@@ -121,6 +121,7 @@ import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRunt
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import {
+  escapeThreadLinkLabel,
   hasThreadLinks,
   hostedThreadLink,
   parseThreadLinkHref,
@@ -399,7 +400,6 @@ import { useThreadSelection } from "../../state/use-thread-selection";
 import { useEnvironmentQuery } from "../../state/query";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { threadMentionTitles } from "../../state/threadMentionTitles";
-import { relabelMentions } from "@t3tools/client-runtime/state/peerLinks";
 import { serverEnvironment } from "../../state/server";
 import { useModelMentions } from "../../state/model-mentions";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
@@ -3331,17 +3331,16 @@ function UserMessageContent(props: UserMessageContentProps) {
       ? reviewCommentChipLabel(label, record.rangeLabel, messages)
       : label;
   };
-  const body = splitUserMessageFileQuotes(
-    relabelMentions(liveText, titles),
-    props.context?.records,
-  );
+  const body = splitUserMessageFileQuotes(liveText, props.context?.records);
   const { text, secrets } = linkPastedSecretReferences(
     replaceComposerContextReferences(body.text, (ref) => {
       const available = props.context?.records.some((record) => record.contextId === ref.contextId);
       const label = available
         ? displayLabel(ref.label, ref.contextId)
         : gt`${{ label: ref.label }} (unavailable)`;
-      return `[${label}](t3-context://v1/${ref.kind}/${ref.contextId})`;
+      const linkText =
+        ref.kind === "thread" ? escapeThreadLinkLabel(titles.get(ref.contextId) ?? label) : label;
+      return `[${linkText}](t3-context://v1/${ref.kind}/${ref.contextId})`;
     }),
   );
   const onLinkPress = (href: string) => {
