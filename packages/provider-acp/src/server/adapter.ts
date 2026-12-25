@@ -1884,9 +1884,10 @@ function isAcpPlanModeId(id: string): boolean {
   return name === "plan" || name === "architect";
 }
 
-const BYPASS_PERMISSIONS = /bypass[\s_-]*(?:all[\s_-]*)?(?:permission|approval)|[_-]bypass\b/i;
+const BYPASS_PERMISSIONS = /bypass[\s_-]*(?:all[\s_-]*)?(?:permission|approval)/i;
+const BYPASS_ID = /[_-]bypass\b/i;
 const ACCEPT_EDITS = /accept[\s_-]*(?:all[\s_-]*)?edits/i;
-const AUTO_MODE = /\bauto\b/i;
+const AUTO_MODE_ID = /(?:\b|_)auto(?:\b|_)/i;
 
 /**
  * How much later work an allow option also approves. `kind` does not say: a plan exit can offer
@@ -1894,9 +1895,12 @@ const AUTO_MODE = /\bauto\b/i;
  * answers later requests, so the narrowest option is always enough.
  */
 function laterWorkApproved(option: EffectAcpSchema.PermissionOption): number {
-  const text = `${option.optionId.trim()} ${option.name}`;
-  if (BYPASS_PERMISSIONS.test(text)) return Infinity;
-  return ACCEPT_EDITS.test(text) ? 1 : AUTO_MODE.test(text) ? 2 : 0;
+  const id = option.optionId.trim();
+  if (BYPASS_ID.test(id) || BYPASS_PERMISSIONS.test(id) || BYPASS_PERMISSIONS.test(option.name)) {
+    return Infinity;
+  }
+  if (ACCEPT_EDITS.test(id) || ACCEPT_EDITS.test(option.name)) return 1;
+  return AUTO_MODE_ID.test(id) || /\bauto\b/i.test(option.name) ? 2 : 0;
 }
 
 /** The narrowest option of `kind`, never one that turns the agent's permission checks off. */
