@@ -923,6 +923,8 @@ export function visitMarkdownLines(
       containers.length = matched;
       paragraph = false;
       indentedCode = false;
+      // No container opens inside a comment, so one closing here owned the comment.
+      htmlComment = false;
     }
     if (htmlComment) {
       const closes = content.includes("-->");

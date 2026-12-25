@@ -46,6 +46,17 @@ describe("visitMarkdownLines HTML comments", () => {
       ["before <!-- note --> after", "start"],
     ]);
   });
+
+  it.each(["> <!-- note", "- <!-- note"])(
+    "ends an unterminated comment with its container: %s",
+    (opener) => {
+      const code: Array<string> = [];
+      visitMarkdownLines(`${opener}\n\n~~~\nold\\_name\n~~~`, (line, _start, isCode) => {
+        if (isCode) code.push(line);
+      });
+      expect(code).toEqual(["~~~", "old\\_name", "~~~"]);
+    },
+  );
 });
 
 describe("inlineCodeFilePathCandidate", () => {

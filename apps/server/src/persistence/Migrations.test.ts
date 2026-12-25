@@ -13,7 +13,7 @@ import * as NodeUtil from "node:util";
 import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import type { DatabaseMigrationProgress as Progress } from "@t3tools/contracts/server";
-import RefreshMultilineInlineCodeSearchText from "./Migrations/185_RefreshMultilineInlineCodeSearchText.ts";
+import RefreshMultilineInlineCodeSearchText from "./Migrations/186_RefreshMultilineInlineCodeSearchText.ts";
 import {
   databaseMigrationProgress,
   DATABASE_MIGRATION_PROGRESS_MESSAGE,

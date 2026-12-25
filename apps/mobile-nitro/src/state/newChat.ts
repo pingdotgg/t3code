@@ -1,5 +1,6 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
+import { rememberModelOptions } from "@t3tools/client-runtime/model-option-memory";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import {
   CommandId,
@@ -18,7 +19,11 @@ import {
 } from "@t3tools/contracts/providerPolicy";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
-import { trimMessageText } from "@t3tools/shared/model";
+import {
+  modelSelectionsEqual,
+  normalizeSelectionOptions,
+  trimMessageText,
+} from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import * as Atom from "effect/reactivity/Atom";
@@ -299,12 +304,14 @@ export function projectSettingsOf(config: ServerConfig | null, project: Environm
 
 /**
  * The model a new thread starts on when the composer has no pick, as apps/mobile resolves it:
- * the project's default, else the provider default, swapped for the fallback while its limit is
- * spent. The t3.json project file's overrides are not read.
+ * the project's default, else the model last used for a new chat (`lastUsed`), else the provider
+ * default. A default is swapped for the fallback while its limit is spent. The t3.json project
+ * file's overrides are not read.
  */
 export function defaultNewThreadModel(
   config: ServerConfig | null,
   project: EnvironmentProject | null,
+  lastUsed: ModelSelection | null,
 ): ModelSelection | null {
   const settings = projectSettingsOf(config, project);
   const options = buildModelOptions(config, null, project?.id ?? null);
@@ -313,6 +320,13 @@ export function defaultNewThreadModel(
     projectDefault !== null && findModelOption(config, options, projectDefault) !== null
       ? projectDefault
       : null;
+  const lastOption = findModelOption(config, options, lastUsed);
+  const usableLast =
+    lastUsed !== null &&
+    lastOption !== null &&
+    (!lastOption.isLegacy || lastOption.driver === "antigravity")
+      ? normalizeSelectionOptions(lastUsed, lastOption.driver, lastOption.capabilities)
+      : null;
   const defaultSelection =
     usableDefault ??
     options.find((option) => option.isDefault)?.selection ??
@@ -320,12 +334,23 @@ export function defaultNewThreadModel(
     null;
   return resolveNewThreadModelSelection({
     defaultSelection,
+    explicitSelection: usableDefault === null ? usableLast : null,
     fallbackSelection: config?.settings.fallbackModelSelection ?? null,
     providers: config?.providers ?? [],
     now: Date.now(),
     ...(config ? { settings: config.settings } : {}),
     projectId: project?.id ?? null,
   }).selection;
+}
+
+/** Keeps a pick's options for its model and, in a new chat, the pick for the next new chat. */
+export function rememberModelPick(threadId: ThreadId, pick: ModelSelection): void {
+  void savePreferences({
+    modelOptionMemory: rememberModelOptions(readPreferences().modelOptionMemory, pick),
+    ...(appAtomRegistry.get(newChatDraftAtom)?.threadId === threadId
+      ? { lastModelSelection: pick }
+      : {}),
+  });
 }
 
 export function defaultNewThreadRuntimeMode(
@@ -377,7 +402,9 @@ export async function startNewChat(input: {
   const settings = appAtomRegistry.get(
     composerSettingsAtom({ environmentId, threadId: draft.threadId }),
   );
-  const modelSelection = settings.modelSelection ?? defaultNewThreadModel(config, project);
+  const lastModel = readPreferences().lastModelSelection;
+  const modelSelection =
+    settings.modelSelection ?? defaultNewThreadModel(config, project, lastModel);
   if (modelSelection === null) {
     return { failure: mNow(msg("No model is available on this environment.")) };
   }
@@ -448,6 +475,11 @@ export async function startNewChat(input: {
     threadTitle: title,
     projectTitle: project.title,
   });
+  // The last pick can belong to another draft than the one sent.
+  const picked = settings.modelSelection;
+  if (picked && !(lastModel && modelSelectionsEqual(lastModel, picked))) {
+    void savePreferences({ lastModelSelection: picked });
+  }
   if (!isScratchProject(project, config?.scratchWorkspaceRoot)) {
     const last = readPreferences().lastThreadProject;
     if (last?.environmentId !== environmentId || last?.projectId !== project.id) {
