@@ -226,6 +226,37 @@ it.effect("a provider thread with background tasks still running keeps the machi
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("a native subagent still running after its turn ended keeps the machine awake", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const at = "2026-09-01T00:00:00.000Z";
+    // Claude's running subagents are tracked here, never in pendingBackgroundTasks.
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_provider_threads (
+        provider_thread_id, thread_id, provider, status, updated_at, payload_json
+      ) VALUES (
+        'provider-thread-1', 'thread-1', 'claudeAgent', 'idle', ${at},
+        ${JSON.stringify({ status: "idle", pendingBackgroundTasks: [] })}
+      )
+    `;
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_subagents (
+        subagent_id, thread_id, run_id, parent_node_id, provider, provider_thread_id,
+        origin, status, started_at, updated_at, payload_json
+      ) VALUES (
+        'subagent-1', 'thread-1', 'run-1', 'node-1', 'claudeAgent', 'provider-thread-1',
+        'provider_native', 'running', ${at}, ${at},
+        ${JSON.stringify({ origin: "provider_native", status: "running" })}
+      )
+    `;
+    expect(yield* KeepAwake.hasActiveWork).toBe(true);
+
+    yield* sql`UPDATE orchestration_v2_projection_subagents SET status = 'completed',
+      completed_at = ${at}, payload_json = '{"origin":"provider_native","status":"completed"}'`;
+    expect(yield* KeepAwake.hasActiveWork).toBe(false);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("only preparing, starting, and running runs keep the machine awake", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
