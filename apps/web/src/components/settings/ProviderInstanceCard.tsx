@@ -555,6 +555,7 @@ interface ProviderInstanceCardProps {
   readonly instance: ProviderInstanceConfig;
   readonly driverOption: ProviderClientDefinition | undefined;
   readonly liveProvider: ServerProvider | undefined;
+  readonly badgeText?: string | undefined;
   readonly mode: "list" | "editor";
   readonly selected?: boolean | undefined;
   readonly onSelect?: (() => void) | undefined;
@@ -629,6 +630,7 @@ export function ProviderInstanceCard({
   instance,
   driverOption,
   liveProvider,
+  badgeText,
   mode,
   selected = false,
   onSelect,
@@ -784,6 +786,7 @@ export function ProviderInstanceCard({
           : (readProviderConfigText(instance.config, "registryIconUrl") ?? undefined)
       }
       showBadge={Boolean(accentColor)}
+      badgeText={badgeText}
       className="h-5 min-w-5"
       size="compact"
       iconClassName="size-4 text-foreground/80"

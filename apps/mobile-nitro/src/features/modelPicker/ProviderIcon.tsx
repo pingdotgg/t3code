@@ -106,6 +106,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   readonly iconUrl?: string | null | undefined;
   readonly displayName: string;
   readonly accentColor?: string | undefined;
+  readonly badgeText?: string | undefined;
   readonly showBadge: boolean;
   readonly opacity?: number;
 }) {
@@ -164,7 +165,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
           numberOfLines={1}
           iosRenderer="label"
         >
-          {providerInstanceInitials(props.displayName)}
+          {props.badgeText ?? providerInstanceInitials(props.displayName)}
         </Text>
       </View>
     </View>

@@ -51,7 +51,8 @@ function providerInstanceWords(label: string): string[] {
       .split(/\s+/u)
       .map((word) => word.replace(/^['’]+|['’]+$/gu, ""))
       .filter(hasVisibleGlyph);
-  let words = toWords(label.normalize("NFC").replace(/[^\P{P}'’]+/gu, " "));
+  // Hermes never matches [^\P{P}'’], so a lookahead keeps the apostrophes.
+  let words = toWords(label.normalize("NFC").replace(/(?:(?!['’])\p{P})+/gu, " "));
   if (words.length === 1) words = toWords(words[0]!.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2"));
   return words;
 }
@@ -97,13 +98,17 @@ function distinguishingInitials(
  * Siblings sharing a logo can share initials too ("Job Harness · Owen" and "Job Harness · Angel"
  * are both JH), so their badges drop the words they all start with and read OW and AN. Every
  * sibling is assigned at once, reserving each pick, so no two badges end up on the same pair.
+ * The default account picks first, so every client gives an account the same letters.
  */
 export function resolveProviderInstanceInitials(
   entry: ProviderInstanceInitialsEntry,
   entries: Iterable<ProviderInstanceInitialsEntry>,
 ): string {
   const initials = providerInstanceInitials(entry.displayName);
-  const siblings = Array.from(entries).filter((candidate) => isBadgeSibling(entry, candidate));
+  const defaultId = defaultInstanceIdForDriver(entry.driverKind);
+  const siblings = Array.from(entries)
+    .filter((candidate) => isBadgeSibling(entry, candidate))
+    .sort((a, b) => Number(b.instanceId === defaultId) - Number(a.instanceId === defaultId));
   const siblingInitials = siblings.map((sibling) => providerInstanceInitials(sibling.displayName));
   const taken = new Set(siblingInitials);
   for (const [index, sibling] of siblings.entries()) {

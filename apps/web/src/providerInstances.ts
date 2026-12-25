@@ -34,6 +34,8 @@ export interface ProviderInstanceEntry {
   readonly instanceId: ProviderInstanceId;
   readonly driverKind: ProviderDriverKind;
   readonly displayName: string;
+  /** Badge letters, set where settings are applied and only for an entry that shows a badge. */
+  readonly initials?: string | undefined;
   readonly accentColor?: string | undefined;
   readonly acpRegistryAgentId?: string | undefined;
   readonly acpRegistryIconUrl?: string | undefined;
@@ -115,13 +117,25 @@ export function deriveProviderEntriesByEnvironment(
   const byEnvironment = new Map<string, ReadonlyMap<string, ProviderInstanceEntry>>();
   for (const [environmentId, providers, settings] of providersByEnvironment) {
     const derived = deriveProviderInstanceEntries(providers);
-    const entries = settings ? brandProviderInstanceEntries(derived, settings) : derived;
+    const entries = withInitials(
+      settings ? brandProviderInstanceEntries(derived, settings) : derived,
+    );
     byEnvironment.set(
       environmentId,
       new Map(entries.map((entry) => [entry.instanceId as string, entry] as const)),
     );
   }
   return byEnvironment;
+}
+
+function withInitials(
+  entries: ReadonlyArray<ProviderInstanceEntry>,
+): ReadonlyArray<ProviderInstanceEntry> {
+  return entries.map((entry) =>
+    shouldShowInstanceBadge(entry, entries)
+      ? { ...entry, initials: resolveProviderInstanceInitials(entry, entries) }
+      : entry,
+  );
 }
 
 // The snapshot includes instances enabled by any project; machine settings alone do not.
@@ -138,13 +152,15 @@ export function applyProviderInstanceSettings(
   settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">,
   projectId: ProjectId | null,
 ): ReadonlyArray<ProviderInstanceEntry> {
-  return entries.map((entry) => {
-    const enabled = resolveReportedProviderEnabled(settings, projectId, entry.snapshot);
-    return applyProviderInstanceBranding(
-      enabled === entry.enabled ? entry : { ...entry, enabled },
-      settings,
-    );
-  });
+  return withInitials(
+    entries.map((entry) => {
+      const enabled = resolveReportedProviderEnabled(settings, projectId, entry.snapshot);
+      return applyProviderInstanceBranding(
+        enabled === entry.enabled ? entry : { ...entry, enabled },
+        settings,
+      );
+    }),
+  );
 }
 
 function applyProviderInstanceBranding(

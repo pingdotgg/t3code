@@ -99,6 +99,7 @@ import {
   connectionPhasePingClassName,
 } from "../ConnectionStatusDot";
 import { ProviderUpdatesAction } from "../ProviderUpdatesAction";
+import { providerInstanceEntriesFor } from "../../providerInstances";
 import { Button } from "../ui/button";
 import {
   Empty,
@@ -814,6 +815,7 @@ export function EnvironmentProviderSettings({
   // resolveModelPreferences falls back to a fresh `[]`; keep it stable for the rows.
   const favorites = settings.favorites.length > 0 ? settings.favorites : NO_FAVORITES;
 
+  const providerEntries = providerInstanceEntriesFor(serverProviders, settings, null);
   const renderProviderInstance = (row: ProviderInstanceRowModel, mode: "list" | "editor") => {
     const enablement = resolveProviderInstanceEnablement(
       settings,
@@ -835,6 +837,7 @@ export function EnvironmentProviderSettings({
         readOnly={readOnly}
         canWriteSettings={canWriteSettings}
         liveProvider={serverProviders.find((candidate) => candidate.instanceId === row.instanceId)}
+        badgeText={providerEntries.find((entry) => entry.instanceId === row.instanceId)?.initials}
         isUpdateDispatching={updatingProviderInstanceIds.has(row.instanceId)}
         showProjectOverride={enablement.projectScoped}
         projectOverridden={enablement.overridden}
@@ -1137,6 +1140,7 @@ function ProviderInstanceRow({
   readOnly,
   canWriteSettings,
   liveProvider,
+  badgeText,
   isUpdateDispatching,
   showProjectOverride,
   projectOverridden,
@@ -1159,6 +1163,7 @@ function ProviderInstanceRow({
   readonly readOnly: boolean;
   readonly canWriteSettings: boolean;
   readonly liveProvider: ServerProvider | undefined;
+  readonly badgeText: string | undefined;
   readonly isUpdateDispatching: boolean;
   readonly showProjectOverride: boolean;
   readonly projectOverridden: boolean;
@@ -1215,6 +1220,7 @@ function ProviderInstanceRow({
       instance={instance}
       driverOption={driverOption}
       liveProvider={liveProvider}
+      badgeText={badgeText}
       mode={mode}
       selected={selected}
       onSelect={mode === "list" ? () => actions.selectInstance(instanceId) : undefined}
