@@ -52,6 +52,54 @@ describe("Codex replay fixtures", () => {
     }),
   );
 
+  it.effect("keeps the streamed answer interrupted by a steer before the new reply", () =>
+    Effect.gen(function* () {
+      const fixture = findReplayFixture("message_steering")!;
+      const driver = fixture.providers.find((provider) => provider.driver === "codex")!;
+      const result = yield* runReplayFixture({
+        fixtureName: fixture.name,
+        buildInput: fixture.buildInput,
+        driver,
+        harness: CodexOrchestratorReplayHarness,
+        materializeWorkspace: (transcript, workspace) =>
+          Effect.succeed(materializeReplayTranscriptWorkspace(transcript, workspace)),
+        // When the steer lands during the first answer, Codex omits its item/completed.
+        transformTranscript: (transcript) => ({
+          ...transcript,
+          entries: transcript.entries.filter(
+            (entry) =>
+              entry.type !== "emit_inbound" ||
+              entry.label !== "item/completed" ||
+              !Predicate.isObject(entry.frame) ||
+              !Predicate.isObject(entry.frame.params) ||
+              !Predicate.isObject(entry.frame.params.item) ||
+              entry.frame.params.item.text !== "steering fixture initial response",
+          ),
+        }),
+      });
+      const projection = [...result.projections.values()][0]!;
+      assert.deepEqual(
+        projection.visibleTurnItems.flatMap(({ item }) =>
+          item.type === "assistant_message"
+            ? [[item.text, item.phase, item.status, item.streaming]]
+            : item.type === "user_message"
+              ? [[item.type]]
+              : [],
+        ),
+        [
+          ["user_message"],
+          ["steering fixture initial response", "final_answer", "interrupted", false],
+          ["user_message"],
+          ["steering fixture observed", "final_answer", "completed", false],
+        ],
+      );
+      assert.deepEqual(
+        projection.messages.filter((message) => message.role === "assistant").map((m) => m.text),
+        ["steering fixture initial response", "steering fixture observed"],
+      );
+    }),
+  );
+
   it.effect.each([true, false])("records prompt delivery after Stop (received: %s)", (received) =>
     Effect.gen(function* () {
       const fixture = findReplayFixture("turn_interrupt")!;
