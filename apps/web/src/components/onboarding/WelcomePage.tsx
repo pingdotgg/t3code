@@ -1113,7 +1113,27 @@ function ProjectsSection({
           {m(SCAN_LIMIT_MESSAGE)}
         </p>
       </WelcomeSection>
-    ) : null;
+    ) : (
+      <WelcomeSection title={gt`Projects`}>
+        <div className="flex min-h-10 items-center gap-3 py-1">
+          <RowIcon>
+            <FolderSearchIcon className="size-4" />
+          </RowIcon>
+          <span className="min-w-0 flex-1" role="status">
+            <span className="block text-sm font-medium text-foreground">
+              <T>No projects found</T>
+            </span>
+            <span className="block text-xs text-muted-foreground">
+              <T>
+                Your home folder itself and folders in Downloads are listed only after you add them
+                as projects.
+              </T>
+            </span>
+          </span>
+          {retry}
+        </div>
+      </WelcomeSection>
+    );
   }
 
   const allKeys = candidates.map((candidate) => candidate.key);
