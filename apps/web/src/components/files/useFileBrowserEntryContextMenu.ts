@@ -10,7 +10,7 @@ import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import { msg, useGT } from "gt-react";
-import { type MouseEvent as ReactMouseEvent, useRef } from "react";
+import { type MouseEvent as ReactMouseEvent, type RefObject, useRef } from "react";
 
 import { toastManager } from "~/components/ui/toast";
 import { useComposerHandleContext, type ComposerHandleRef } from "~/composerHandleContext";
@@ -40,7 +40,8 @@ async function handleEntryContextMenuSelection(input: {
   readonly panelPath: string;
   readonly mention: string;
   readonly composer: NonNullable<ComposerHandleRef>["current"] | undefined;
-  readonly downloadFile: ((cwd: string, relativePath: string) => void) | null;
+  readonly downloadPaths: readonly string[];
+  readonly downloadFile: ReturnType<typeof useFileDownload>;
   readonly onOpenFilePreview?: ((relativePath: string) => void) | undefined;
   readonly onUploadFiles: (targetDirectory: string) => void;
   readonly onUploadFolder: (targetDirectory: string) => void;
@@ -49,7 +50,7 @@ async function handleEntryContextMenuSelection(input: {
   if (clicked === "open-preview") return input.onOpenFilePreview?.(panelPath);
   if (clicked === "upload-files") return input.onUploadFiles(relativePath);
   if (clicked === "upload-folder") return input.onUploadFolder(relativePath);
-  if (clicked === "download") return input.downloadFile?.(cwd, panelPath);
+  if (clicked === "download") return void input.downloadFile?.(cwd, input.downloadPaths);
   if (clicked === "copy-path" || clicked === "copy-mention") {
     const copyingPath = clicked === "copy-path";
     try {
@@ -92,6 +93,7 @@ export function useFileBrowserEntryContextMenu(input: {
   readonly onOpenFilePreview?: ((relativePath: string) => void) | undefined;
   readonly onUploadFiles: (targetDirectory: string) => void;
   readonly onUploadFolder: (targetDirectory: string) => void;
+  readonly selectedFilesRef: RefObject<readonly string[]>;
 }) {
   const gt = useGT();
   const composerRef = useComposerHandleContext();
@@ -113,8 +115,9 @@ export function useFileBrowserEntryContextMenu(input: {
       const api = readLocalApi();
       if (!api) return context.close();
       const relativePath = item.path.replace(/\/$/, "");
-      const hostPath = input.hostFolder ? joinHostPath(input.cwd, relativePath) : null;
-      const panelPath = hostPath ?? projectPanelPath(relativePath);
+      const panelPathOf = (path: string) =>
+        input.hostFolder ? joinHostPath(input.cwd, path) : projectPanelPath(path);
+      const panelPath = panelPathOf(relativePath);
       const mention = serializeComposerFileLink(panelPath);
       const pointer = pointerRef.current;
       const pointerIsFresh = pointer !== null && performance.now() - pointer.at < 1000;
@@ -129,6 +132,9 @@ export function useFileBrowserEntryContextMenu(input: {
         isDirectory: item.kind === "directory",
       };
       const fileMenuItems = fileContextMenu.buildItems(fileTarget);
+      const selectedFiles = input.selectedFilesRef.current;
+      const downloadPaths = selectedFiles.includes(item.path) ? selectedFiles : [item.path];
+      const count = downloadPaths.length;
       const canOpenPreview =
         input.onOpenFilePreview !== undefined &&
         input.entryKinds.get(relativePath) === "file" &&
@@ -154,7 +160,18 @@ export function useFileBrowserEntryContextMenu(input: {
               : []),
             ...fileMenuItems,
             ...(downloadFile && item.kind !== "directory"
-              ? [{ id: "download", label: gt("Download", { $context: "verb, saves a file" }) }]
+              ? [
+                  {
+                    id: "download",
+                    label:
+                      count > 1
+                        ? gt(
+                            "{count, plural, one {Download {count} file} other {Download {count} files}}",
+                            { count },
+                          )
+                        : gt("Download", { $context: "verb, saves a file" }),
+                  },
+                ]
               : []),
             { id: "copy-path", label: gt("Copy path") },
             { id: "copy-mention", label: gt("Copy mention") },
@@ -175,6 +192,7 @@ export function useFileBrowserEntryContextMenu(input: {
           panelPath,
           mention,
           composer: composerRef?.current,
+          downloadPaths: downloadPaths.map(panelPathOf),
           downloadFile,
           onOpenFilePreview: input.onOpenFilePreview,
           onUploadFiles: input.onUploadFiles,

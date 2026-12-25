@@ -131,6 +131,7 @@ export function AttachmentFilePreview(props: {
   origin?: string;
   onRemove?: () => void;
   onClose?: () => void;
+  hideSave?: boolean | undefined;
 }) {
   const kind = filePreviewKind(props);
   const officeKind = officePreviewKind(props);
@@ -604,7 +605,7 @@ export function AttachmentFilePreview(props: {
             {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
           </FileSurfaceAction>
         ) : null}
-        {url ? (
+        {url && !props.hideSave ? (
           <FileSurfaceAction
             label={saving ? gt("Preparing file…") : gt("Save file")}
             disabled={saving}
