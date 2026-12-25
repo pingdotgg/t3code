@@ -91,12 +91,37 @@ const readableText = (row: string) =>
 const ESCAPE = /\\([!-/:-@[-`{-~])|&#9([13]);/y;
 const DRIVE_PATH = /(?<!\w)[A-Za-z]:[\\/]\S*/y;
 
-const indexLineBackticks = (text: string, start: number, limit: number) => {
+const indexBackticks = (
+  text: string,
+  start: number,
+  limit: number,
+  literals: ReadonlyMap<number, { readonly end: number }>,
+) => {
   const runs = new Map<number, number[]>();
+  const excluded = [...literals]
+    .map(([start, literal]) => ({ start, end: literal.end }))
+    .sort((left, right) => left.start - right.start);
+  let excludedIndex = 0;
   let j = start;
   while (j < limit) {
+    while (excludedIndex < excluded.length && excluded[excludedIndex]!.end <= j) {
+      excludedIndex += 1;
+    }
+    const literal = excluded[excludedIndex];
+    if (literal !== undefined && literal.start <= j) {
+      j = literal.end;
+      continue;
+    }
     j = text.indexOf("`", j);
     if (j === -1 || j >= limit) break;
+    while (excludedIndex < excluded.length && excluded[excludedIndex]!.end <= j) {
+      excludedIndex += 1;
+    }
+    const containingLiteral = excluded[excludedIndex];
+    if (containingLiteral !== undefined && containingLiteral.start <= j) {
+      j = containingLiteral.end;
+      continue;
+    }
     let end = j + 1;
     while (end < limit && text[end] === "`") end += 1;
     const len = end - j;
@@ -135,7 +160,7 @@ const decodeSearchText = (base: string) => {
   const stack: Array<{ open: "[" | "!["; tokenIndex: number; active: boolean }> = [];
   const activeLinks: Array<{ active: boolean }> = [];
   const backtickCursors = new Map<number, number>();
-  let lineBackticks: Map<number, number[]> | null = null;
+  let backtickRuns: Map<number, number[]> | null = null;
   let scanDestination: ReturnType<typeof markdownLinkDestinationScanner> | undefined;
   let nextLf = -2;
   let nextCr = -2;
@@ -156,6 +181,16 @@ const decodeSearchText = (base: string) => {
     }
     if (nextLf === -1) return nextCr === -1 ? base.length : nextCr;
     return nextCr === -1 || nextLf < nextCr ? nextLf : nextCr;
+  };
+
+  const blankLineBreak = /(?:\r\n|\r|\n)[ \t]*(?:\r\n|\r|\n)/g;
+  let nextBlankLine = -2;
+  const currentParagraphEnd = (from: number) => {
+    if (nextBlankLine === -2 || nextBlankLine < from) {
+      blankLineBreak.lastIndex = from;
+      nextBlankLine = blankLineBreak.exec(base)?.index ?? base.length;
+    }
+    return nextBlankLine;
   };
 
   for (let i = 0; i < base.length;) {
@@ -191,8 +226,7 @@ const decodeSearchText = (base: string) => {
     if (ch === "\n" || ch === "\r") {
       stack.length = 0;
       activeLinks.length = 0;
-      lineBackticks = null;
-      backtickCursors.clear();
+      if (currentParagraphEnd(i) === i) backtickCursors.clear();
       i += 1;
       continue;
     }
@@ -200,15 +234,15 @@ const decodeSearchText = (base: string) => {
       let openEnd = i + 1;
       while (openEnd < base.length && base[openEnd] === "`") openEnd += 1;
       const ticks = openEnd - i;
-      if (lineBackticks === null) {
-        lineBackticks = indexLineBackticks(base, openEnd, currentLineEnd(openEnd));
+      if (backtickRuns === null) {
+        backtickRuns = indexBackticks(base, openEnd, base.length, literals);
       }
-      const positions = lineBackticks.get(ticks);
+      const positions = backtickRuns.get(ticks);
       let closeStart = -1;
       if (positions !== undefined) {
         let cursor = backtickCursors.get(ticks) ?? 0;
         while (cursor < positions.length && positions[cursor]! < openEnd) cursor += 1;
-        if (cursor < positions.length) {
+        if (cursor < positions.length && positions[cursor]! < currentParagraphEnd(i)) {
           closeStart = positions[cursor]!;
           cursor += 1;
         }
