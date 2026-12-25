@@ -9884,6 +9884,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             "method" in initialStart.failure ? initialStart.failure.method : undefined;
           if (
             input.initialNativeThreadId === undefined ||
+            input.requireExistingSession === true ||
             (failedMethod !== "session/load" && failedMethod !== "session/resume")
           ) {
             return yield* initialStart.failure;
