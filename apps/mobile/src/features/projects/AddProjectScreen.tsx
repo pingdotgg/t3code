@@ -994,6 +994,8 @@ export function AddProjectRepositoryScreen(props: {
   const originRoute = useRoute();
   const environment = useEnvironmentFromParam(props.environmentId);
   const source = sourceFromParam(props.source);
+  const projects = useProjects();
+  const serverConfigs = useServerConfigs();
   const discoveryState = useEnvironmentQuery(
     environment === null || source !== "url"
       ? null
@@ -1037,7 +1039,11 @@ export function AddProjectRepositoryScreen(props: {
     setIsSubmitting(true);
     const provider = addProjectRemoteSourceProvider(source);
     if (!provider) {
-      const remoteUrl = normalizePastedCloneUrl(repositoryInput, discoveryState.data);
+      const remoteUrl = normalizePastedCloneUrl(repositoryInput, {
+        discovery: discoveryState.data,
+        settings: serverConfigs.get(environment.environmentId)?.settings,
+        projects,
+      });
       navigation.dispatch(
         StackActions.push("AddProjectDestination", {
           environmentId: environment.environmentId,

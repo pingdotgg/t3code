@@ -22,6 +22,7 @@ import {
   newProjectFolderName,
 } from "@t3tools/shared/path";
 import { parseUrl } from "@t3tools/shared/url";
+import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
@@ -38,7 +39,7 @@ import {
   resolveProjectPathForDispatch,
 } from "../state/projects.ts";
 import type { EnvironmentProject } from "../state/models.ts";
-import { sourceControlClients } from "../sourceControlClients.ts";
+import { readHostCredentialSettings, sourceControlClients } from "../sourceControlClients.ts";
 import type { SourceControlDefinition } from "../sourceControlClients.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -183,28 +184,46 @@ export function githubIncompleteOwnerRepositoryMessage(
   return resolve(msg("Enter the full owner/repository name."));
 }
 
-/** The host a login on this server is for, which can be a server whose name does not say. */
-function signedInProviderKind(
+/** What an environment knows about servers whose name does not say which host they run. */
+export interface KnownSourceControlHosts {
+  readonly discovery: SourceControlDiscoveryResult | null;
+  readonly settings: Pick<ServerSettings, "sourceControlHosts"> | null | undefined;
+  readonly projects: ReadonlyArray<Pick<EnvironmentProject, "repositoryIdentity">>;
+}
+
+function knownProviderKind(
   url: string,
-  discovery: SourceControlDiscoveryResult | null,
+  { discovery, settings, projects }: KnownSourceControlHosts,
 ): SourceControlProviderKind | undefined {
   const host = parseUrl(url)?.host;
   if (!host) return undefined;
-  return discovery?.sourceControlProviders.find(
-    ({ auth }) =>
-      Option.getOrNull(auth.host) === host || auth.accounts?.some((entry) => entry.host === host),
-  )?.kind;
+  return (
+    discovery?.sourceControlProviders.find(
+      ({ auth }) =>
+        Option.getOrNull(auth.host) === host || auth.accounts?.some((entry) => entry.host === host),
+    )?.kind ??
+    // Discovery does not report a token saved for a self-hosted server.
+    sourceControlClients.definitions.find(
+      ({ kind, credentials }) =>
+        credentials && settings && readHostCredentialSettings(settings, kind).tokens[host],
+    )?.kind ??
+    projects.find(
+      ({ repositoryIdentity: identity }) =>
+        identity?.provider !== undefined &&
+        identity.provider !== "unknown" &&
+        parseGitRemoteHost(identity.locator.remoteUrl)?.host === host,
+    )?.repositoryIdentity?.provider
+  );
 }
 
-export function normalizePastedCloneUrl(
-  input: string,
-  discovery: SourceControlDiscoveryResult | null = null,
-): string {
+export function normalizePastedCloneUrl(input: string, known?: KnownSourceControlHosts): string {
   const trimmed = input.trim();
   if (REPOSITORY_SHORTHAND.test(trimmed)) return defaultHostCloneUrl(trimmed) ?? trimmed;
   return (
-    sourceControlClients.repositoryUrlFromPage(trimmed, signedInProviderKind(trimmed, discovery)) ??
-    trimmed
+    sourceControlClients.repositoryUrlFromPage(
+      trimmed,
+      known && knownProviderKind(trimmed, known),
+    ) ?? trimmed
   );
 }
 
