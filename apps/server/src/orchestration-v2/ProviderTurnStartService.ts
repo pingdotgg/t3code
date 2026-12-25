@@ -2553,7 +2553,17 @@ export const layer: Layer.Layer<
         Effect.succeed(false);
       const loadProviderThread = Effect.gen(function* () {
         if (nativeForkTransfer !== undefined) {
-          const sourceRunId = nativeForkTransfer.sourcePoint.runId;
+          // A side chat opened during the parent's first turn forks the parent's live head.
+          const headFork = nativeForkTransfer.sourcePoint.runId === undefined;
+          const sourceRunId = headFork
+            ? (yield* projectionStore.getThreadRecords(nativeForkTransfer.sourceThreadId, [
+                "runs",
+              ])).runs.findLast(
+                (candidate) =>
+                  candidate.startedAt !== null &&
+                  candidate.providerThreadId === providerThread.forkedFrom?.providerThreadId,
+              )?.id
+            : nativeForkTransfer.sourcePoint.runId;
           const sourceProjection = yield* projectionStore.getThreadRecords(
             nativeForkTransfer.sourceThreadId,
             ["runs", "providerThreads", "attempts", "providerTurns"],
@@ -2585,12 +2595,14 @@ export const layer: Layer.Layer<
           );
           let nativeForkFailure: string | undefined;
           if (
-            (sourceRun.status === "completed" || sourceRun.status === "waiting") &&
-            (!sourceBusy ||
-              canForkBusySourceNatively(
-                session.providerSession.capabilities,
-                sourceProviderTurn?.nativeTurnRef != null,
-              ))
+            headFork
+              ? session.providerSession.capabilities.threads.canForkRunningTurn === true
+              : (sourceRun.status === "completed" || sourceRun.status === "waiting") &&
+                (!sourceBusy ||
+                  canForkBusySourceNatively(
+                    session.providerSession.capabilities,
+                    sourceProviderTurn?.nativeTurnRef != null,
+                  ))
           ) {
             const sourceMessage = (yield* projectionStore.getThreadRecords(
               nativeForkTransfer.sourceThreadId,
@@ -2614,7 +2626,8 @@ export const layer: Layer.Layer<
                 targetThreadId: projection.thread.id,
                 modelSelection: run.modelSelection,
                 runtimePolicy: resolvedRuntimePolicy,
-                ...(sourceProviderTurn === undefined
+                // A running turn cannot bound a fork.
+                ...(headFork || sourceProviderTurn === undefined
                   ? {}
                   : { providerTurnId: sourceProviderTurn.id }),
                 ...(sourceMessage === undefined ? {} : { message: sourceMessage }),
@@ -2641,11 +2654,14 @@ export const layer: Layer.Layer<
           const history = yield* ContextHandoffService.readForkHistoryItems(
             projectionStore,
             sourceRun,
-            projection.thread,
+            // A head fork records no source runs; its fallback reads every started parent run.
+            headFork ? null : projection.thread,
           );
           const createdAt = yield* DateTime.now;
           const handoff = yield* contextHandoffService.prepareProviderHandoff({
             threadId: projection.thread.id,
+            // A head fork inherits no parent rows, so omitted items are read from the parent.
+            ...(headFork ? { sourceThreadId: nativeForkTransfer.sourceThreadId } : {}),
             targetRunId: run.id,
             transferId: nativeForkTransfer.id,
             fromProviderThreadIds: [sourceProviderThread.id],
@@ -2740,7 +2756,9 @@ export const layer: Layer.Layer<
                         completedAt: createdAt,
                         updatedAt: createdAt,
                         type: "system_notice" as const,
-                        message: `Could not fork the source conversation natively (${nativeForkFailure}). Started a fresh session with its history.`,
+                        message: headFork
+                          ? `Could not fork the source conversation natively (${nativeForkFailure}). Started a fresh session with a summary of its history, which may be missing earlier tool results.`
+                          : `Could not fork the source conversation natively (${nativeForkFailure}). Started a fresh session with its history.`,
                       },
                     },
                   ]),
