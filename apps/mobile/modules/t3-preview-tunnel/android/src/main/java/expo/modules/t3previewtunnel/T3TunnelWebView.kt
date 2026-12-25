@@ -13,6 +13,7 @@ import android.webkit.WebViewClient
 import androidx.webkit.ProfileStore
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
+import androidx.webkit.WebStorageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import expo.modules.kotlin.AppContext
@@ -207,6 +208,11 @@ class T3TunnelWebView(context: Context, appContext: AppContext) : ExpoView(conte
       if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return
       // Emptied, not deleted: deleting a profile throws while a WebView still uses it.
       val profile = ProfileStore.getInstance().getProfile(profileName(environmentId)) ?: return
+      if (WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)) {
+        WebStorageCompat.deleteBrowsingData(profile.webStorage) {}
+        return
+      }
+      // Older WebViews: this leaves service workers and Cache Storage behind.
       profile.webStorage.deleteAllData()
       profile.cookieManager.removeAllCookies(null)
       profile.cookieManager.flush()

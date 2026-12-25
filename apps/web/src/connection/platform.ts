@@ -908,12 +908,16 @@ class PreviewDataClearError extends Schema.TaggedError<PreviewDataClearError>()(
 
 /** Every profile has its own partition per environment, and only a saved environment's can be cleared in Settings. */
 const clearPreviewData = Effect.fn("clearPreviewData")(function* (environmentId: EnvironmentId) {
-  const bridge = window.desktopBridge;
-  const preview = bridge?.preview;
-  if (!bridge || !preview) return;
-  // Not from hooks/useSettings, which imports the connection runtime this module builds.
+  const preview = window.desktopBridge?.preview;
+  if (!preview) return;
+  // The app's loaded settings, so a settings file that has since become unreadable hides no profile.
+  // Imported here because useSettings imports the connection runtime this module builds.
   const settings = yield* Effect.tryPromise({
-    try: async () => bridge.getClientSettings(),
+    try: async () => {
+      const clientSettings = await import("../hooks/useSettings");
+      await clientSettings.ensureClientSettingsHydrated();
+      return clientSettings.getClientSettings();
+    },
     catch: (cause) => new PreviewDataClearError({ cause }),
   }).pipe(
     Effect.tapError((error) =>

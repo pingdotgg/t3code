@@ -434,14 +434,20 @@ describe("environment removal", () => {
             getClientPlatform: () => "linux",
             getLocalEnvironmentEnabled: () => true,
             getLocalEnvironmentBootstraps: () => [],
-            getClientSettings: async () => ({
-              browserProfiles: [{ id: "profile-work", name: "Work", kind: "persistent" }],
-            }),
+            getRelayTelemetryEnabled: () => false,
+            getClientSettings: vi
+              .fn()
+              .mockResolvedValueOnce({
+                browserProfiles: [{ id: "profile-work", name: "Work", kind: "persistent" }],
+              })
+              .mockRejectedValue(new Error("settings file is unreadable")),
             preview: { clearCookies, clearCache },
           },
         });
         vi.resetModules();
         const platform = yield* Effect.promise(() => import("./platform.ts"));
+        const clientSettings = yield* Effect.promise(() => import("../hooks/useSettings.ts"));
+        yield* Effect.promise(() => clientSettings.ensureClientSettingsHydrated());
         const environmentId = EnvironmentId.make("removed-environment");
 
         yield* Effect.gen(function* () {

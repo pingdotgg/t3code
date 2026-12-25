@@ -15,6 +15,7 @@ import android.widget.FrameLayout
 import androidx.webkit.ProfileStore
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
+import androidx.webkit.WebStorageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.margelo.nitro.core.Callback
@@ -106,6 +107,11 @@ internal fun clearTunnelProfile(environmentId: String) {
   if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return
   // Emptied, not deleted: deleting a profile throws while a WebView still uses it.
   val profile = ProfileStore.getInstance().getProfile(tunnelProfileName(environmentId)) ?: return
+  if (WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)) {
+    WebStorageCompat.deleteBrowsingData(profile.webStorage) {}
+    return
+  }
+  // Older WebViews: this leaves service workers and Cache Storage behind.
   profile.webStorage.deleteAllData()
   profile.cookieManager.removeAllCookies(null)
   profile.cookieManager.flush()
@@ -141,14 +147,12 @@ private class TunnelWebViewHost(context: Context) : FrameLayout(context) {
     if (envId == this.environmentId) return
     destroyWebView()
     this.environmentId = envId
+    // Without profiles, environments would share one store; onAttachedToWindow reports it.
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return
+    val profile = tunnelProfileName(envId)
+    ProfileStore.getInstance().getOrCreateProfile(profile)
     val wv = WebView(context)
-    if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-      val profile = tunnelProfileName(envId)
-      runCatching {
-        ProfileStore.getInstance().getOrCreateProfile(profile)
-        WebViewCompat.setProfile(wv, profile)
-      }
-    }
+    WebViewCompat.setProfile(wv, profile)
     wv.settings.javaScriptEnabled = true
     wv.settings.domStorageEnabled = true
     wv.webViewClient = object : WebViewClient() {
@@ -229,6 +233,16 @@ private class TunnelWebViewHost(context: Context) : FrameLayout(context) {
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+      fail(
+        -1,
+        "This WebView cannot keep environments apart. Update Android System WebView.",
+        "",
+        null,
+        "MULTI_PROFILE unsupported",
+      )
+      return
+    }
     if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
       fail(-1, "This WebView cannot route localhost.", "", null, "PROXY_OVERRIDE unsupported")
       return
