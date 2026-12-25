@@ -1053,8 +1053,8 @@ export const layer: Layer.Layer<
                   ...(excludePaths === undefined ? {} : { excludePaths }),
                 };
                 // Named for the folder: the scope can move on while an earlier folder's is kept.
-                const preRewindRef = yield* refKey(yield* realPath(target.scope.cwd)).pipe(
-                  Effect.flatMap((folder) => scopeRef(target.scope.id, `pre-rewind-${folder}`)),
+                const preRewindRef = yield* refKey(targetRealPath).pipe(
+                  Effect.flatMap((key) => scopeRef(target.scope.id, `ordinal/pre-rewind-${key}`)),
                   Effect.provideService(Digest.Digest, crypto),
                 );
                 // One an earlier failed rewind left is still the only copy of how the folder was.
