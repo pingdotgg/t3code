@@ -78,6 +78,16 @@ it("resolves references, footnotes and repeated headings across the pieces of a 
     id: "user-content-fnref-1-2",
   });
   expect(findMarkdownFragment(pieces, "#missing")).toBeNull();
+
+  // A link is followed before the piece it leads to is built; the item is code until then.
+  const wide = markdownPieces(
+    `# Top\n\n${filler}-         first\n\n          ## Setup\n\n## Next\n`,
+    false,
+  );
+  expect(findMarkdownFragment(wide, "#next")?.id).toBe("next");
+  expect(find(wide, (node) => node.tagName === "h2").map(({ node }) => node.properties.id)).toEqual(
+    ["user-content-setup", "user-content-next"],
+  );
 });
 
 it("prefers the id a link names over an earlier one that only an older link form matches", () => {

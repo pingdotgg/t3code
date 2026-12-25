@@ -2131,7 +2131,7 @@ export function wordsBlocks(markdown: string, math: boolean): WordsBlocks {
       }
     }
     for (; idsUpTo < block; idsUpTo++) {
-      if (!HEADING_TAG.test(part(idsUpTo, idsUpTo + 1))) continue;
+      if (!MAY_HOLD_HEADING.test(part(idsUpTo, idsUpTo + 1))) continue;
       idsByBlock.set(idsUpTo, headingIds.assign(contentOf(idsUpTo, idsUpTo + 1, false)));
     }
   };
@@ -2170,7 +2170,8 @@ export function wordsBlocks(markdown: string, math: boolean): WordsBlocks {
 
 // An attribute can follow a quoted value or a `/` with no space.
 const HAS_ID = /[\s"'/]id\s*=/i;
-const HEADING_TAG = /<h[1-6][\s>]/i;
+// A wide list item is still code in Words' HTML, but `recoverIndentedCode` may find headings in it.
+const MAY_HOLD_HEADING = /<h[1-6][\s>]|<li[^<>]*>\s*<pre[^<>]*><code[^<>]*>[\t ]/i;
 
 export interface CodexDirectiveSource {
   readonly name: string;
