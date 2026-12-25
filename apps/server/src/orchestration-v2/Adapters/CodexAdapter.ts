@@ -9955,6 +9955,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 current === null ? "No goal is set." : describeCodexGoal(current),
               );
             }
+            // A refused model must not cost the thread its current goal or that goal's resumption.
+            if (command.type === "set") yield* requireKnownModel(turnInput);
             goalsPausedForWake.delete(threadId);
             restartLoads.delete(threadId);
             if (command.type === "clear") {
@@ -9974,8 +9976,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               return yield* completeGoalCommandTurn(turnInput, null);
             }
             if (command.type === "set") {
-              // A refused model must not cost the thread its current goal.
-              yield* requireKnownModel(turnInput);
               goalUpdatesHeld.add(threadId);
               if (current !== null) yield* client.request("thread/goal/clear", { threadId });
               // Keep paused until our turn starts so Codex cannot start one first.
