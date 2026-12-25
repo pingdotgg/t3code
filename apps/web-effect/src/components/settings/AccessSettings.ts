@@ -1557,7 +1557,7 @@ const AuthorizedClients = (
                       onPress: revoke?.others() ?? undefined,
                     })
                       .class("max-w-full")
-                      .children(m(msg("Revoke others"))),
+                      .children(m(msg("Sign out all other clients"))),
                     Button(h, {
                       size: "xs-multiline",
                       variant: "default",
@@ -1690,7 +1690,7 @@ const revokeStepsFor = (
     others: () =>
       press({
         ...otherClientsRevocationCopy([target], m),
-        confirm: m(msg("Revoke others")),
+        confirm: m(msg("Sign out all other clients")),
         failed: false,
         requireApproval: offer(revokesConnectDevices(lists)),
         run: { _tag: "Others", environmentId, label },

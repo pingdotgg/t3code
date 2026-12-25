@@ -74,7 +74,7 @@ it.effect(
         .toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Done" }));
       yield* play.expect(Locator.text("Phone")).toExist();
-      yield* play.click(HtmlLocator.role("button", { name: "Revoke others" }));
+      yield* play.click(HtmlLocator.role("button", { name: "Sign out all other clients" }));
       // apps/web asks first, saying what is signed out.
       const confirm = HtmlLocator.role("alertdialog");
       yield* play
@@ -87,7 +87,7 @@ it.effect(
         .toExist();
       assert.lengthOf((yield* PlayServers).primary.access.othersRevokes, 0);
       yield* play.click(
-        Locator.inside(confirm, HtmlLocator.role("button", { name: "Revoke others" })),
+        Locator.inside(confirm, HtmlLocator.role("button", { name: "Sign out all other clients" })),
       );
       yield* play.expect(Locator.text("Living room iPad")).toHaveCount(0);
       // Only the server's answer, how many it revoked, brings the toast.
@@ -267,16 +267,16 @@ it.effect("a session without a device key is revoked on its own environment", ()
 );
 
 it.effect(
-  "another T3 Connect device's approval is something left for Revoke others to revoke",
+  "another T3 Connect device's approval is something left for Sign out all other clients to revoke",
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       yield* play.click(Locator.text("Authorized clients"));
-      yield* play.click(HtmlLocator.role("button", { name: "Revoke others" }));
+      yield* play.click(HtmlLocator.role("button", { name: "Sign out all other clients" }));
       yield* play.click(
         Locator.inside(
           HtmlLocator.role("alertdialog"),
-          HtmlLocator.role("button", { name: "Revoke others" }),
+          HtmlLocator.role("button", { name: "Sign out all other clients" }),
         ),
       );
       yield* play.expect(Locator.text("Revoked 1 other client")).toExist();
