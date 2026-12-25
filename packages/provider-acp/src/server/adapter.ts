@@ -2654,9 +2654,9 @@ const unwrapLoadedUserText = (text: string, uncut: UncutUserText | undefined): s
   // The cut can clip a quoted block or split a real one, so only the uncut text can be judged.
   const [start, end] = t3UserTextRange(uncut.text);
   const shown = text.slice(shownOffset(uncut.parts, start), shownOffset(uncut.parts, end));
-  // Text ahead of the request uses up part of the first chunk's display limit.
+  // Text ahead of the request uses up display limit, and a cut chunk leaves a hole before the next.
   const recovered = boundedContentText(uncut.text.slice(start, end));
-  return recovered.length > shown.length ? recovered : shown;
+  return shown.length > recovered.length && uncut.text.startsWith(shown, start) ? shown : recovered;
 };
 
 const emptySnapshotState = (): SnapshotMessageState => ({
