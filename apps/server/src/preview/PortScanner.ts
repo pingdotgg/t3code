@@ -336,13 +336,15 @@ const parseLsofOutput = (raw: string): ReadonlyArray<TcpListener> => {
   return listeners;
 };
 
+type ListenerScan = "terminals" | "discovery" | "lifecycle";
+
 const macListeners = Effect.fnUntraced(function* (
   raw: string,
   pids: Iterable<number>,
-  includeAgents: boolean,
+  scan: ListenerScan,
 ) {
   const listeners: Array<TcpListener> = [];
-  const inherited = new Map<number, string>();
+  const inherited = new Map<number, Set<string>>();
   for (const line of raw.split("\n")) {
     const [, host, portText, details] =
       /^\s*\d+\/\d+\/\d+\s+(\S+)\.(\d+)(?:\s+(.*))?$/.exec(line) ?? [];
@@ -355,21 +357,36 @@ const macListeners = Effect.fnUntraced(function* (
     const pid = Number(pidText);
     // An empty name before ':' leaves the exited creator's PID on an inherited socket.
     if (pid > 0 && name !== undefined && !name.trim()) {
-      if (inherited.has(port)) listeners.push({ port, pid: null });
-      inherited.set(port, host);
+      const hosts = inherited.get(port);
+      if (hosts) {
+        hosts.add(host);
+        listeners.push({ port, pid: null });
+      } else inherited.set(port, new Set([host]));
       continue;
     }
     listeners.push({ port, pid: pid > 0 ? pid : null, processName: name?.trim() || null });
   }
-  if (inherited.size > 0) {
-    // A second listener on the same port could be the one whose descriptor we find.
+  const lifecycle = scan === "lifecycle";
+  if (inherited.size > 0 && !lifecycle) {
+    // A preview needs an unambiguous owner. Idle release needs every live agent on the port.
     const seen = new Set(listeners.map(({ port }) => port));
     for (const port of seen) {
       if (inherited.delete(port)) listeners.push({ port, pid: null });
     }
-    if (inherited.size === 0) return listeners;
-    const owners = yield* MacTcpListeners.inheritedListenerOwners(inherited, pids, includeAgents);
-    for (const port of inherited.keys()) listeners.push({ port, pid: owners.get(port) ?? null });
+  }
+  if (inherited.size === 0) return listeners;
+  const owners = yield* MacTcpListeners.inheritedListenerOwners(
+    inherited,
+    lifecycle ? [] : pids,
+    scan !== "terminals",
+  );
+  for (const port of inherited.keys()) {
+    const holders = owners.get(port);
+    if (!holders || (!lifecycle && holders.size > 1)) {
+      listeners.push({ port, pid: null });
+      continue;
+    }
+    for (const pid of holders) listeners.push({ port, pid });
   }
   return listeners;
 });
@@ -1346,7 +1363,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   const scanUnixListeners = Effect.fnUntraced(function* (
     resolveOwners: (pids: ReadonlyArray<number>) => Effect.Effect<ReadonlyMap<number, ServerOwner>>,
     terminalPids: Iterable<number>,
-    includeAgents: boolean,
+    scan: ListenerScan,
   ) {
     const fromProc = yield* scanProcListeners(resolveOwners);
     if (fromProc !== null) return fromProc;
@@ -1377,7 +1394,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       if (mac && result.code !== 0) return emptyUnixScanResult();
       if (result.code !== SHELL_COMMAND_NOT_FOUND) {
         const rows = mac
-          ? yield* macListeners(result.stdout, terminalPids, includeAgents)
+          ? yield* macListeners(result.stdout, terminalPids, scan)
           : parseLsofOutput(result.stdout);
         const owners = yield* resolveOwners([
           ...new Set(rows.flatMap(({ pid }) => (pid === null ? [] : [pid]))),
@@ -1437,7 +1454,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     const { listeners } = yield* scanUnixListeners(
       resolveOwners,
       terminalOwners.keys(),
-      agentsPossible,
+      agentsPossible ? "discovery" : "terminals",
     );
     return yield* probeWebServers(listeners, configuredUrls);
   });
@@ -1479,7 +1496,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
                       ]),
                 ),
               )
-            : (yield* scanUnixListeners(resolveOwners, terminalOwners.keys(), true)).owners;
+            : (yield* scanUnixListeners(resolveOwners, terminalOwners.keys(), "lifecycle")).owners;
         return [...owners.values()].some(
           (owner) =>
             owner.terminal === null && owner.agent != null && threadIds.has(owner.agent.threadId),

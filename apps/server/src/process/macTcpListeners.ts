@@ -24,11 +24,11 @@ function localBinding(socket: Buffer) {
 
 export const inheritedListenerOwners = Effect.fn("process.inheritedListenerOwners")(
   function* (
-    endpoints: ReadonlyMap<number, string>,
+    endpoints: ReadonlyMap<number, ReadonlySet<string>>,
     terminalPids: Iterable<number>,
     includeAgents: boolean,
   ) {
-    const owners = new Map<number, number | null>();
+    const owners = new Map<number, Set<number>>();
     const binding = yield* MacProcess.NativeBinding;
     if (!binding) return owners;
     const { DataType, load } = binding;
@@ -66,10 +66,13 @@ export const inheritedListenerOwners = Effect.fn("process.inheritedListenerOwner
             )
               continue;
             const port = socket.readUInt16BE(268);
-            const host = endpoints.get(port);
-            if (host === undefined || host !== localBinding(socket)) continue;
-            const previous = owners.get(port);
-            owners.set(port, previous === undefined || previous === pid ? pid : null);
+            const hosts = endpoints.get(port);
+            if (!hosts) continue;
+            const host = localBinding(socket);
+            if (host === null || !hosts.has(host)) continue;
+            const holders = owners.get(port);
+            if (holders) holders.add(pid);
+            else owners.set(port, new Set([pid]));
           }
           return true;
         },
@@ -77,7 +80,7 @@ export const inheritedListenerOwners = Effect.fn("process.inheritedListenerOwner
       });
     // A truncated walk cannot rule out another holder of the same socket.
     for (const pid of terminalPids) {
-      if (!(yield* inspect(pid))) return new Map<number, number | null>();
+      if (!(yield* inspect(pid))) return new Map<number, Set<number>>();
     }
     if (includeAgents && owners.size < endpoints.size) {
       // An agent's worker can be reparented to launchd when the listener's creator exits.
@@ -93,13 +96,13 @@ export const inheritedListenerOwners = Effect.fn("process.inheritedListenerOwner
           }),
         catch: () => "MacListenerProbeFailed" as const,
       });
-      if (count * 4 >= adopted.length) return new Map<number, number | null>();
+      if (count * 4 >= adopted.length) return new Map<number, Set<number>>();
       for (let i = 0; i < count; i++) {
         if (i % 32 === 31) yield* Effect.yieldNow;
-        if (!(yield* inspect(adopted.readInt32LE(i * 4)))) return new Map<number, number | null>();
+        if (!(yield* inspect(adopted.readInt32LE(i * 4)))) return new Map<number, Set<number>>();
       }
     }
     return owners;
   },
-  Effect.orElseSucceed(() => new Map<number, number | null>()),
+  Effect.orElseSucceed(() => new Map<number, Set<number>>()),
 );
