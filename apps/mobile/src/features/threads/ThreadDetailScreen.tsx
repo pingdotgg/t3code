@@ -62,7 +62,6 @@ import {
   type NativeLayoutMetrics,
 } from "../../lib/reserved-regions";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
-import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type {
   EnvironmentId,
@@ -263,7 +262,7 @@ import {
   type ThreadComposerProps,
 } from "./ThreadComposer";
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
-import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
+import { ThreadFeed, type CiteAssistantText, type ThreadFeedHistoryControls } from "./ThreadFeed";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadHasSubagents, useThreadTurnSubagents } from "./ThreadAgentsSheet";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
@@ -1722,20 +1721,25 @@ function ThreadDetailBody(
     !props.draftMode?.interactionLocked;
   const canCiteAssistantText =
     canCiteInThread && !props.isSavingQueuedEdit && pendingSendOwnerKey !== props.composerDraftKey;
-  const handleCiteAssistantText = useStableCallback((citation: AssistantCitation) => {
-    if (!canCiteAssistantText || props.composerDraftKey === null) return false;
-    const inserted = insertComposerCitation(props.composerDraftKey, citation);
-    if (!inserted) {
-      Dialog.alert(
-        gt`Could not add quote`,
-        gt`This quote would make the message too long to send. Shorten the draft or select less text.`,
-      );
-      return false;
-    }
-    // Like desktop, Cite goes straight to the quote's comment.
-    setFreshCitation({ draftKey: props.composerDraftKey, citation, ...inserted });
-    return true;
-  });
+  const handleCiteAssistantText = useStableCallback<Parameters<CiteAssistantText>, boolean>(
+    (citation, options) => {
+      if (!canCiteAssistantText || props.composerDraftKey === null) return false;
+      const inserted = insertComposerCitation(props.composerDraftKey, citation);
+      if (!inserted) {
+        Dialog.alert(
+          gt`Could not add quote`,
+          gt`This quote would make the message too long to send. Shorten the draft or select less text.`,
+        );
+        return false;
+      }
+      if (options?.openComment) {
+        setFreshCitation({ draftKey: props.composerDraftKey, citation, ...inserted });
+      } else {
+        composerEditorRef.current?.focus();
+      }
+      return true;
+    },
+  );
 
   // Rewrites the just-cited chip in place, unless the draft changed under it.
   const replaceFreshCitation = (fresh: FreshCitation, next: string) => {
