@@ -170,6 +170,7 @@ interface WorkflowRunFields {
 
 /** Check runs use status/conclusion; commit statuses use a single state. */
 interface CheckFields {
+  readonly id?: string | undefined;
   readonly name?: string | null | undefined;
   readonly context?: string | null | undefined;
   readonly status?: string | null | undefined;
@@ -782,6 +783,10 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
           status,
           description: trimmed(check.description),
           url: trimmed(check.detailsUrl) ?? trimmed(check.targetUrl),
+          ...(check.id !== undefined &&
+            (status === "failure" || status === "cancelled") && {
+              attemptId: check.id,
+            }),
           ...(typeof check.isRequired === "boolean" ? { required: check.isRequired } : {}),
         },
         workflowName: trimmed(check.workflowName),
@@ -1162,6 +1167,7 @@ export function toPullRequestSummary(
 export interface GitHubPullRequestWatchFingerprint {
   readonly status: string;
   readonly remarks: string;
+  readonly checksTruncated: boolean;
 }
 
 type EditedConnection = WatchedPullRequest["comments"] | WatchedPullRequest["reviews"];
@@ -1186,12 +1192,17 @@ export function toPullRequestWatchFingerprint(
 ): GitHubPullRequestWatchFingerprint {
   const contexts = pr.commits.nodes?.[0]?.commit.statusCheckRollup?.contexts;
   return {
+    checksTruncated: contexts?.pageInfo?.hasNextPage === true,
     status: [
       pr.state,
       pr.mergeable,
       pr.headRefOid,
       stateCounts(contexts?.checkRunCountsByState ?? null),
       stateCounts(contexts?.statusContextCountsByState ?? null),
+      nodesOf(contexts)
+        .flatMap((node) => (node.__typename === "CheckRun" ? [node.id] : []))
+        .toSorted()
+        .join(","),
       pr.mergeQueueRemovals?.filteredCount ?? 0,
     ].join(" "),
     remarks: [

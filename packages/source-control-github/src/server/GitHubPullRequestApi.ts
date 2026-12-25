@@ -423,7 +423,7 @@ const isRefusedCheckContext = ({ path, type, message }: GraphQLClientError.Graph
   (message === "Resource not accessible by personal access token" ||
     message === "Resource not accessible by integration") &&
   (path?.length === 8 || (path?.length === 10 && path[8] === "nodes" && isIndex(path[9]))) &&
-  path[0] === "repository" &&
+  /^(?:_\d+_)?repository$/.test(String(path[0])) &&
   path[1] === "pullRequest" &&
   path[2] === "commits" &&
   path[3] === "nodes" &&
@@ -2535,15 +2535,36 @@ export const make = Effect.gen(function* () {
     (input) => {
       const lookup = pullRequestLookup(input);
       if (lookup === null) return Effect.succeed(null);
-      return isLegacy(input.host).pipe(
-        Effect.flatMap((legacy) =>
+      return Effect.gen(function* () {
+        const legacy = yield* isLegacy(input.host);
+        const key = yield* refusalKey(input);
+        const read = (checkIds: boolean) =>
           legacy
-            ? GraphQLResolver.request(lookup, legacyWatchFingerprintResolver)
+            ? GraphQLResolver.request({ ...lookup, checkIds }, legacyWatchFingerprintResolver)
             : GraphQLResolver.request(
-                { ...lookup, mergeQueue: isCloud(input.host) },
+                { ...lookup, checkIds, mergeQueue: isCloud(input.host) },
                 watchFingerprintResolver,
-              ),
-        ),
+              );
+        if (yield* Cache.has(refusedChecks, key)) return yield* read(false);
+        return yield* read(true).pipe(
+          Effect.catch((error) => {
+            // Without data the resolver gives every lookup the same aliased error. A 403
+            // also fails siblings without a GraphQL error. Neither identifies a refused repo.
+            if (isRefusedCheckContexts(error)) {
+              if (error.reason.errors.some((entry) => entry.path?.[0] !== "repository"))
+                return read(false);
+              return Cache.set(refusedChecks, key, undefined).pipe(Effect.andThen(read(false)));
+            }
+            if (
+              isGraphQlClientError(error) &&
+              error.reason._tag === "TransportError" &&
+              error.reason.status === 403
+            )
+              return read(false);
+            return Effect.fail(error);
+          }),
+        );
+      }).pipe(
         Effect.map((result) => {
           const pullRequest = result.repository?.pullRequest;
           return pullRequest == null ? null : toPullRequestWatchFingerprint(pullRequest);
