@@ -1737,6 +1737,34 @@ const claudeConfigDirOf = (
   homeDirectory: string,
 ) => path.resolve(environment.CLAUDE_CONFIG_DIR ?? path.join(homeDirectory, ".claude"));
 
+const locateClaudeTranscriptIn = Effect.fnUntraced(function* (
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  projectsDir: string,
+  nativeThreadId: string,
+  options?: { readonly skipEmpty?: boolean },
+) {
+  let newest: { readonly path: string; readonly mtime: number } | undefined;
+  const candidates = yield* Effect.forEach(
+    directoryCandidateNames(yield* fileSystem.readDirectoryEntries(projectsDir)),
+    (project) => {
+      const candidate = path.join(projectsDir, project, `${nativeThreadId}.jsonl`);
+      return fileSystem.stat(candidate).pipe(
+        Effect.option,
+        Effect.map((info) => ({ candidate, info })),
+      );
+    },
+    { concurrency: CLAUDE_PROJECT_SCAN_CONCURRENCY },
+  );
+  for (const { candidate, info } of candidates) {
+    if (Option.isNone(info) || info.value.type !== "File") continue;
+    if (options?.skipEmpty && info.value.size === 0n) continue;
+    const mtime = Option.getOrUndefined(info.value.mtime)?.getTime() ?? 0;
+    if (newest === undefined || mtime > newest.mtime) newest = { path: candidate, mtime };
+  }
+  return newest?.path;
+});
+
 // The SDK reads CLAUDE_CONFIG_DIR from process.env. Read other Claude homes in the history
 // worker so concurrent providers keep the server's environment.
 const sharesServerClaudeHome = Effect.fnUntraced(function* (
@@ -2818,6 +2846,30 @@ export const makeClaudeQueryRunner = (
       );
     });
 
+    // Keeps a revert without a compaction from waiting for the history worker's process.
+    const compactedAfter = Effect.fn("ClaudeAgentSdkQueryRunner.compactedAfter")(function* (
+      sessionId: string,
+      environment: NodeJS.ProcessEnv,
+      messageId: string,
+    ) {
+      const configDir = claudeConfigDirOf(path, environment, yield* HostProcess.HomeDirectory);
+      const transcriptPath = yield* locateClaudeTranscriptIn(
+        fileSystem,
+        path,
+        path.join(configDir, "projects"),
+        sessionId,
+      );
+      if (transcriptPath === undefined) return false;
+      const boundary = yield* fileSystem.stream(transcriptPath).pipe(
+        Stream.decodeText,
+        Stream.splitLines,
+        Stream.dropWhile((line) => !line.includes(messageId)),
+        Stream.filter((line) => line.includes('"compact_boundary"')),
+        Stream.runHead,
+      );
+      return Option.isSome(boundary);
+    });
+
     // The CLI loads only the messages after the newest compaction, so it refuses to resume at a
     // rollback's head from before it. A fork that ends on that head resumes without one.
     const forkAtUnreachableHead = Effect.fn("ClaudeAgentSdkQueryRunner.forkAtUnreachableHead")(
@@ -2828,6 +2880,9 @@ export const makeClaudeQueryRunner = (
           sessionId: options.resume,
           environment: options.env ?? hostEnvironment,
         };
+        if (!(yield* compactedAfter(source.sessionId, source.environment, resumeSessionAt))) {
+          return input;
+        }
         const messages = yield* runClaudeWorker({ ...source, method: "getSessionMessages" }).pipe(
           Effect.flatMap(decodeClaudeHistoryMessages),
         );
@@ -7714,32 +7769,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     );
   });
 
-  const locateClaudeTranscriptFor = Effect.fnUntraced(function* (
+  const locateClaudeTranscriptFor = (
     cwd: string | null,
     nativeThreadId: string,
     options?: { readonly skipEmpty?: boolean },
-  ) {
-    const projectsDir = yield* claudeProjectsDirFor(cwd);
-    let newest: { readonly path: string; readonly mtime: number } | undefined;
-    const candidates = yield* Effect.forEach(
-      directoryCandidateNames(yield* fileSystem.readDirectoryEntries(projectsDir)),
-      (project) => {
-        const candidate = path.join(projectsDir, project, `${nativeThreadId}.jsonl`);
-        return fileSystem.stat(candidate).pipe(
-          Effect.option,
-          Effect.map((info) => ({ candidate, info })),
-        );
-      },
-      { concurrency: CLAUDE_PROJECT_SCAN_CONCURRENCY },
+  ) =>
+    Effect.flatMap(claudeProjectsDirFor(cwd), (projectsDir) =>
+      locateClaudeTranscriptIn(fileSystem, path, projectsDir, nativeThreadId, options),
     );
-    for (const { candidate, info } of candidates) {
-      if (Option.isNone(info) || info.value.type !== "File") continue;
-      if (options?.skipEmpty && info.value.size === 0n) continue;
-      const mtime = Option.getOrUndefined(info.value.mtime)?.getTime() ?? 0;
-      if (newest === undefined || mtime > newest.mtime) newest = { path: candidate, mtime };
-    }
-    return newest?.path;
-  });
 
   const readTail = (transcriptPath: string, maxBytes: number) =>
     Effect.scoped(
