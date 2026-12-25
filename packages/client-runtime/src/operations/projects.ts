@@ -31,9 +31,11 @@ import {
   ensureBrowseDirectoryPath,
   findProjectByPath,
   getBrowseParentPath,
+  hasTrailingPathSeparator,
   inferProjectTitleFromPath,
   isExplicitRelativeProjectPath,
   isUnsupportedWindowsProjectPath,
+  preferredPathSeparator,
   resolveProjectPathForDispatch,
 } from "../state/projects.ts";
 import type { EnvironmentProject } from "../state/models.ts";
@@ -347,7 +349,11 @@ export function getCloneDestinationPath(
 }
 
 export function getNewProjectPathPreview(newProjectsRoot: string, name: string): string {
-  return getCloneDestinationPath(newProjectsRoot, newProjectFolderName(name));
+  // Not trimmed: a picked folder's name can end in a space, and the server keeps it.
+  const separator = hasTrailingPathSeparator(newProjectsRoot)
+    ? ""
+    : preferredPathSeparator(newProjectsRoot);
+  return `${newProjectsRoot}${separator}${newProjectFolderName(name)}`;
 }
 
 /** Parent folders picked for New project, by environment. Picking the default folder forgets one. */

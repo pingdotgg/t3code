@@ -3081,7 +3081,7 @@ function OpenCommandPaletteDialog(props: {
               kind: "action",
               value: "new-project:folder",
               searchTerms: [],
-              title: gt`Parent folder`,
+              title: gt`Project location`,
               description: gt`Browse a folder on disk`,
               icon: <FolderIcon className={ITEM_ICON_CLASS} />,
               titleTrailingContent: (
@@ -3215,7 +3215,7 @@ function OpenCommandPaletteDialog(props: {
     workspaceFolder !== null
       ? gt`Choose a workspace folder`
       : newProjectFolderPick !== null
-        ? gt`Parent folder`
+        ? gt`Project location`
         : newProjectFlow !== null
           ? gt`Project name`
           : (remoteProjectInputPlaceholder(addProjectCloneFlow, messages) ??

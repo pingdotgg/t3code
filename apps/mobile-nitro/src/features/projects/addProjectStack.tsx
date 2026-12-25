@@ -51,7 +51,7 @@ export function addProjectScreens(m: MessageResolver) {
           title:
             route.params.newProjectParent === undefined
               ? m(msg("Local folder"))
-              : m(msg("Parent folder")),
+              : m(msg("Project location")),
         })}
       />
       <AddProjectStack.Screen

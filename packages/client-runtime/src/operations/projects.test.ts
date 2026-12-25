@@ -8,7 +8,9 @@ import {
   getCloneDirectoryLeafName,
   getCloneDirectoryName,
   getCloneDirectoryPath,
+  getNewProjectPathPreview,
   normalizePastedCloneUrl,
+  rememberNewProjectParent,
   resolveAddProjectEnvironment,
 } from "./projects.ts";
 import type { EnvironmentProject } from "../state/models.ts";
@@ -272,6 +274,29 @@ describe("add project shared logic", () => {
     expect(findExistingAddProject({ projects, environmentId: env, path: "/repo" })?.id).toBe(
       "project",
     );
+  });
+});
+
+describe("New project location", () => {
+  const environmentId = EnvironmentId.make("env");
+
+  it("previews the folder the server creates, keeping the picked folder's exact name", () => {
+    expect(getNewProjectPathPreview("/srv/code", "My App")).toBe("/srv/code/my-app");
+    expect(getNewProjectPathPreview("/srv/code/", "My App")).toBe("/srv/code/my-app");
+    expect(getNewProjectPathPreview("/srv/code ", "My App")).toBe("/srv/code /my-app");
+    expect(getNewProjectPathPreview("C:\\code", "My App")).toBe("C:\\code\\my-app");
+  });
+
+  it("remembers a folder per environment and forgets it when the default is picked", () => {
+    const other = { other: "/other" };
+    const picked = rememberNewProjectParent(other, environmentId, "/srv/code", "/t3/projects");
+    expect(picked).toEqual({ other: "/other", env: "/srv/code" });
+    expect(
+      rememberNewProjectParent(picked, environmentId, "/t3/projects/", "/t3/projects"),
+    ).toEqual(other);
+    expect(rememberNewProjectParent({}, environmentId, "/t3/projects ", "/t3/projects")).toEqual({
+      env: "/t3/projects ",
+    });
   });
 });
 

@@ -76,6 +76,20 @@ export function readUnloadedThreadCount(
   });
 }
 
+/** Whether a project has any thread, loaded or only counted as older settled, as in apps/mobile. */
+export const projectHasThreadsAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.family((projectId: ProjectId) =>
+    Atom.make(
+      (get) =>
+        (get(olderSettledThreads.olderSettledAtom(environmentId))?.counts.get(projectId) ?? 0) >
+          0 ||
+        (get(environmentThreadShells.environmentThreadRefsByProjectAtom(environmentId)).get(
+          projectId,
+        )?.length ?? 0) > 0,
+    ).pipe(Atom.withLabel(`nitro:project-has-threads:${environmentId}:${projectId}`)),
+  ),
+);
+
 /**
  * New threads still in the outbox, by scoped key. The server has not created them, and a thread
  * subscription retries "not found" every 250 ms, so their detail waits until delivery.

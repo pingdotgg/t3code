@@ -1452,7 +1452,7 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
           {pathPreview !== null && canPickParent ? (
             <ListSection>
               <ListRow
-                title={gt`Parent folder`}
+                title={gt`Project location`}
                 subtitle={gt`Browse a folder on disk`}
                 icon={
                   <SymbolView
@@ -1598,7 +1598,7 @@ export function AddProjectLocalFolderScreen(props: {
     reportFailure: false,
     reportDefect: false,
   });
-  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const savePreferences = useAtomCommand(saveMobilePreferences, { reportFailure: false });
   const { isBrowseNavigating, navigateToBrowsePath, pathInput, setPathInput, resolveHomePath } =
     useBrowsePathInput(
       environment && newProjectParent
@@ -1610,11 +1610,13 @@ export function AddProjectLocalFolderScreen(props: {
   const gt = useGT();
   const m = useMessages();
 
-  const pickNewProjectParent = (
+  const pickNewProjectParent = async (
     { environmentId, newProjectsRoot }: EnvironmentOption,
     parentDirectory: string,
   ) => {
-    void savePreferences({
+    setError(null);
+    setIsSubmitting(true);
+    const saved = await savePreferences({
       transform: (current) => ({
         newProjectParents: rememberNewProjectParent(
           current.newProjectParents ?? {},
@@ -1624,7 +1626,12 @@ export function AddProjectLocalFolderScreen(props: {
         ),
       }),
     });
-    navigation.goBack();
+    setIsSubmitting(false);
+    if (AsyncResult.isFailure(saved)) {
+      setError(errorMessage(Cause.squash(saved.cause), m));
+    } else if (navigation.isFocused()) {
+      navigation.goBack();
+    }
   };
 
   const submitPath = async () => {
@@ -1654,7 +1661,7 @@ export function AddProjectLocalFolderScreen(props: {
       if (AsyncResult.isFailure(folder)) {
         setError(errorMessage(Cause.squash(folder.cause), m));
       } else if (navigation.isFocused()) {
-        pickNewProjectParent(environment, folder.value.parentPath);
+        await pickNewProjectParent(environment, folder.value.parentPath);
       }
       return;
     }
@@ -1693,7 +1700,7 @@ export function AddProjectLocalFolderScreen(props: {
           : workspace?.mode === "directory"
             ? gt`Choose a workspace folder`
             : newProjectParent !== null
-              ? gt`Parent folder`
+              ? gt`Project location`
               : gt`Local folder`
       }
     >
@@ -1733,7 +1740,9 @@ export function AddProjectLocalFolderScreen(props: {
             {...(newProjectParent
               ? {
                   defaultPath: environment.newProjectsRoot,
-                  onUseDefault: (path: string) => pickNewProjectParent(environment, path),
+                  onUseDefault: (path: string) => {
+                    if (!isSubmitting) void pickNewProjectParent(environment, path);
+                  },
                 }
               : {})}
           />

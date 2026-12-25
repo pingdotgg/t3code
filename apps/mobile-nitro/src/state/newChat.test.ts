@@ -1,5 +1,9 @@
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { namedProjectId } from "@t3tools/shared/projectSettings";
 import * as Atom from "effect/reactivity/Atom";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
@@ -84,6 +88,7 @@ vi.mock("./threads.ts", () => ({
     threadId === "unsent"
       ? unsentSettings
       : Atom.make({ modelSelection: { instanceId: "codex", model: "gpt-5" } }),
+  projectHasThreadsAtom: () => () => Atom.make(false),
   environmentProjects: {
     projectAtom: () =>
       Atom.make({ id: "project", title: "Project", workspaceRoot: "/repo", scripts: [] }),
@@ -93,6 +98,7 @@ vi.mock("./threads.ts", () => ({
 import * as drafts from "./composerDrafts.ts";
 import {
   beginNewChatFromPullRequest,
+  defaultWorkspaceMode,
   newChatDraftAtom,
   newChatSent,
   pendingTasksAtom,
@@ -236,4 +242,16 @@ it("holds an incoming share until the sent draft is reset, and releases it when 
   const failing = sendNewChat(sent.threadId, () => Promise.reject(new Error("disk full")));
   await newChatSent(sent.threadId);
   await expect(failing).rejects.toThrow("disk full");
+});
+
+it("starts a New project's first thread in its checkout when the default is a new worktree", () => {
+  const config = {
+    settings: { ...DEFAULT_SERVER_SETTINGS, defaultThreadEnvMode: "worktree" },
+  } as unknown as ServerConfig;
+  const project = (id: ProjectId) =>
+    ({ id, workspaceRoot: "/code/pinball-stats" }) as EnvironmentProject;
+  const created = project(namedProjectId("1"));
+  expect(defaultWorkspaceMode(config, created, false)).toBe("local");
+  expect(defaultWorkspaceMode(config, created, true)).toBe("worktree");
+  expect(defaultWorkspaceMode(config, project(ProjectId.make("existing")), false)).toBe("worktree");
 });

@@ -17,7 +17,7 @@ import {
 } from "@t3tools/contracts/providerPolicy";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { resolveNewThreadEnvMode, resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -50,7 +50,12 @@ import {
   startThreadOutbox,
   threadPendingMessageAtom,
 } from "./threadOutbox.ts";
-import { composerSettingsAtom, environmentProjects, environmentThreadShells } from "./threads.ts";
+import {
+  composerSettingsAtom,
+  environmentProjects,
+  environmentThreadShells,
+  projectHasThreadsAtom,
+} from "./threads.ts";
 
 /**
  * The new-thread draft, like apps/mobile's new-task flow: where it runs and on which branch. The
@@ -318,10 +323,21 @@ export function defaultNewThreadRuntimeMode(
 export function defaultWorkspaceMode(
   config: ServerConfig | null,
   project: EnvironmentProject | null,
+  projectHasThreads: boolean,
 ): "local" | "worktree" {
-  return projectSettingsOf(config, project).defaultThreadEnvMode === "worktree"
-    ? "worktree"
-    : "local";
+  return resolveNewThreadEnvMode({
+    projectId: project?.id ?? null,
+    // No t3.json is read here, so an unset mode resolves to the built-in one.
+    projectSettings: resolveProjectSettings(
+      config?.settings ?? DEFAULT_SERVER_SETTINGS,
+      project?.id ?? null,
+      project,
+      null,
+    ),
+    workspaceRoot: project?.workspaceRoot ?? null,
+    newProjectsRoot: config?.newProjectsRoot,
+    projectHasThreads,
+  });
 }
 
 /**
@@ -368,7 +384,12 @@ export async function startNewChat(input: {
       : defaultNewThreadRuntimeMode(config, project);
   const canWorktree = input.isGitRepo !== false || input.tracksGitRepositories;
   const workspaceMode = canWorktree
-    ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
+    ? (draft.workspaceMode ??
+      defaultWorkspaceMode(
+        config,
+        project,
+        appAtomRegistry.get(projectHasThreadsAtom(environmentId)(project.id)),
+      ))
     : "local";
   const branch =
     workspaceMode === "worktree" ? (draft.baseBranch ?? input.currentBranch) : input.currentBranch;

@@ -1112,7 +1112,7 @@ export function AddProjectNewScreen() {
             <GroupedSection key="folder">
               <GroupedRow
                 icon="folder"
-                title={m(msg("Parent folder"))}
+                title={m(msg("Project location"))}
                 subtitle={m(msg("Browse a folder on disk"))}
                 chevron
                 disabled={submitting}
