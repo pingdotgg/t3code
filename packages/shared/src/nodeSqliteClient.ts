@@ -566,6 +566,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         readonly worker: NodeWorkerThreads.Worker;
         readonly connection: SqlConnection.Connection;
         readonly started: Promise<WorkerStartup>;
+        ready: boolean;
       }
     | undefined;
   let nextRequestId = 0;
@@ -615,6 +616,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
     };
     worker.on("message", (reply: WorkerReply | WorkerStartup) => {
       if ("type" in reply) {
+        if (reply.type === "ready" && current?.worker === worker) current.ready = true;
         announce(reply);
         if (pending.size === 0) worker.unref();
         return;
@@ -785,7 +787,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         return Stream.die(new UnsupportedNodeSqliteOperationError());
       },
     });
-    current = { worker, connection, started };
+    current = { worker, connection, started, ready: false };
     return current;
   };
 
@@ -820,6 +822,8 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
     } catch (cause) {
       return Effect.fail(failed(cause, workerFailureMessages.open, "open"));
     }
+    // Once started, a query needs no promise or startup timer.
+    if (entry.ready) return Effect.succeed(entry.connection);
     const started = Effect.promise(() => entry.started);
     return Effect.flatMap(
       Effect.withFiber((fiber) => {
