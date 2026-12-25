@@ -3951,7 +3951,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           target.relativePath,
         )
       : null;
-  // Prefer the thread workspace before looking across projects or in agent directories.
+  // Prefer the thread workspace, then the agent's directories, before looking across projects.
   const findFileLinkTarget = async (
     linkPath: string,
     path: string,
@@ -4004,35 +4004,20 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       );
     const lookup = async () => {
       const own = await searchRoot(workspaceRoot);
-      let match = pickWorkspaceLinkMatch(relativePath, workspaceRoot, own.entries);
-      const otherProject = match === null;
-      let projectSearches: ReadonlyArray<typeof own> = [];
-      if (otherProject) {
-        const threadProjectId = appAtomRegistry.get(
-          environmentThreadShells.threadShellAtom(
-            scopeThreadRef(props.environmentId, props.threadId),
-          ),
-        )?.projectId;
-        const otherRoots = appAtomRegistry
-          .get(environmentProjects.projectsAtom)
-          .flatMap((project) =>
-            project.environmentId === props.environmentId &&
-            project.id !== threadProjectId &&
-            project.workspaceRoot !== workspaceRoot
-              ? [project.workspaceRoot]
-              : [],
-          );
-        if (otherRoots.length > 0) {
-          projectSearches = await Promise.all(otherRoots.map(searchRoot));
-          match = pickProjectLinkMatch(relativePath, [own, ...projectSearches]);
-        }
+      const ownMatch = pickWorkspaceLinkMatch(relativePath, workspaceRoot, own.entries);
+      if (ownMatch === relativePath || signal.aborted) return relativePath;
+      const original = await metadataOf(originalPath);
+      if (original._tag !== "Success") return relativePath;
+      if (ownMatch !== null) {
+        const replaceable = basenameLookup
+          ? original.value?.kind !== "directory"
+          : original.value === null;
+        return replaceable ? ownMatch : relativePath;
       }
-      const caseInsensitiveMatch = () =>
-        pickCaseInsensitiveLinkMatch(relativePath, own, projectSearches);
-      if (match === null && reply !== undefined && !signal.aborted) {
-        // An unresolved project lookup falls back to the agent's working directories.
-        const original = await metadataOf(originalPath);
-        if (original._tag !== "Success" || original.value !== null) return relativePath;
+      // Another folder's file never replaces a thread-local file the search missed.
+      if (original.value !== null) return relativePath;
+      let threadMatch = pickCaseInsensitiveLinkMatch(relativePath, own, []);
+      if (reply !== undefined) {
         const items =
           appAtomRegistry.get(
             environmentThreadDetails.quietThreadAtom(
@@ -4068,34 +4053,46 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           );
           return paths[index] ?? null;
         };
-        return (
+        threadMatch =
           (await findAgentReplyFile(
             relativePath,
             [() => visited, delegates],
             literalFile,
             searchRoot,
           )) ??
-          caseInsensitiveMatch() ??
+          threadMatch ??
           // A folder Git only ran in never replaces a file the workspace has under another case.
           (await findAgentReplyFile(
             relativePath,
             [() => agentGitDirectories(items, reply, workspaceRoot, [workspaceRoot, ...visited])],
             literalFile,
             searchRoot,
-          )) ??
-          relativePath
-        );
+          ));
       }
-      if (match === null) match = caseInsensitiveMatch();
-      if (!match || match === relativePath || signal.aborted) return relativePath;
-      const metadata = await metadataOf(originalPath);
-      // Another project's file never replaces a thread-local file the search missed.
-      return metadata._tag === "Success" &&
-        (basenameLookup && !otherProject
-          ? metadata.value?.kind !== "directory"
-          : metadata.value === null)
-        ? match
-        : relativePath;
+      if (threadMatch !== null) return threadMatch;
+      if (signal.aborted) return relativePath;
+      const threadProjectId = appAtomRegistry.get(
+        environmentThreadShells.threadShellAtom(
+          scopeThreadRef(props.environmentId, props.threadId),
+        ),
+      )?.projectId;
+      const otherRoots = appAtomRegistry
+        .get(environmentProjects.projectsAtom)
+        .flatMap((project) =>
+          project.environmentId === props.environmentId &&
+          project.id !== threadProjectId &&
+          project.workspaceRoot !== workspaceRoot
+            ? [project.workspaceRoot]
+            : [],
+        );
+      if (otherRoots.length === 0) return relativePath;
+      // Another project can hold an unrelated file of the same name, so it comes last.
+      const projectSearches = await Promise.all(otherRoots.map(searchRoot));
+      return (
+        pickProjectLinkMatch(relativePath, [own, ...projectSearches]) ??
+        pickCaseInsensitiveLinkMatch(relativePath, own, projectSearches) ??
+        relativePath
+      );
     };
     return lookup().catch(() => relativePath);
   };

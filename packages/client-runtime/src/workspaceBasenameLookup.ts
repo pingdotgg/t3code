@@ -180,8 +180,8 @@ export function pickProjectLinkMatch(
 
 /**
  * The one file a path with a folder names once case is ignored, as Windows reads paths: in the
- * thread's workspace, else its absolute path across `projects`. Callers try it only after every
- * lookup that keeps case has missed, so it never replaces a file a link spells exactly.
+ * thread's workspace, else its absolute path across `projects`. Callers try each set of folders only
+ * after the lookup there that keeps case has missed.
  */
 export function pickCaseInsensitiveLinkMatch(
   relativePath: string,
