@@ -215,21 +215,27 @@ export async function addProjectToMachine(
         failed.push(`${read.relativePath}: ${read.error}`);
         continue;
       }
-      const written = await runAtomCommand(
-        appAtomRegistry,
-        projectEnvironment.writeFile,
-        {
-          environmentId: input.target.environmentId,
-          input: {
-            cwd: started.value.cwd,
-            relativePath: input.subdirectory
-              ? `${input.subdirectory}/${read.relativePath}`
-              : read.relativePath,
-            contents: read.contents,
+      const { contents } = read;
+      const write = (cwd: string, relativePath: string) =>
+        runAtomCommand(
+          appAtomRegistry,
+          projectEnvironment.writeFile,
+          {
+            environmentId: input.target.environmentId,
+            input: { cwd, relativePath, contents },
           },
-        },
-        { label: "Copy file to machine", reportFailure: false },
+          { label: "Copy file to machine", reportFailure: false },
+        );
+      const { cwd } = started.value;
+      let written = await write(
+        input.subdirectory ? `${cwd}/${input.subdirectory}` : cwd,
+        read.relativePath,
       );
+      // The project stays at the repository root when the clone lacks the subdirectory.
+      if (written._tag === "Failure" && input.subdirectory) {
+        const atRoot = await write(cwd, `${input.subdirectory}/${read.relativePath}`);
+        if (atRoot._tag === "Success") written = atRoot;
+      }
       if (written._tag === "Failure")
         failed.push(`${read.relativePath}: ${failureMessage(written, await getMessages())}`);
     }

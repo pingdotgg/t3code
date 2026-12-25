@@ -2765,7 +2765,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
     }),
   );
 
-  it.effect("filters reverted snapshot messages and preserves steer agent/variant/system", () =>
+  it.effect("filters reverted snapshot messages and preserves steer settings and app notes", () =>
     Effect.gen(function* () {
       const msg = (id: string, role: "user" | "assistant", text: string, created: number) => ({
         info: {
@@ -2800,20 +2800,38 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       );
       assert.equal(snap.providerThread.nativeConversationHeadRef?.nativeId, "user-kept");
 
-      const promptInputs: Array<{ agent?: string; variant?: string; system?: string }> = [];
+      interface PromptInput {
+        agent?: string;
+        variant?: string;
+        system?: string;
+        parts?: ReadonlyArray<{ text?: string }>;
+      }
+      const promptInputs: Array<PromptInput> = [];
       const b = yield* openHarness({
         suffix: "steer-agent",
         options: [{ id: "variant", value: "high" }],
         interactionMode: "plan",
         session: {
-          promptAsync: async (i: { agent?: string; variant?: string; system?: string }) => (
-            promptInputs.push(i),
-            ok(true)
-          ),
+          promptAsync: async (i: PromptInput) => (promptInputs.push(i), ok(true)),
         },
       });
-      yield* (yield* b.thread.startTurn("hello")).steer("also cover README");
+      const blue = { key: "mcp_app_item-1", text: "The user picked BLUE" };
+      const red = { key: "mcp_app_item-2", text: "The user picked RED" };
+      yield* (yield* b.thread.startTurn("hello", { appContext: [blue] })).steer(
+        "also cover README",
+        { appContext: [blue, red] },
+      );
       const [start, steer] = promptInputs;
+      assert.deepEqual(
+        promptInputs.map((prompt) => prompt.parts?.map((part) => part.text)),
+        [
+          ["<external_mcp_app_item-1>The user picked BLUE</external_mcp_app_item-1>", "hello"],
+          [
+            "<external_mcp_app_item-2>The user picked RED</external_mcp_app_item-2>",
+            "also cover README",
+          ],
+        ],
+      );
       assert.deepInclude(start, { agent: "plan", variant: "high" });
       assert.include(start?.system ?? "", "OpenCode");
       assert.deepEqual(
