@@ -175,6 +175,10 @@ export class LiveActivities extends Context.Service<
       readonly deviceId: string;
       readonly kind: Exclude<RelayDeliveryKind, "live_activity_start">;
       readonly aggregate: RelayAgentActivityAggregateState | null;
+      readonly expectedBaseline?: Pick<
+        LiveActivityRow,
+        "last_live_activity_delivery_at" | "last_aggregate_json"
+      >;
       readonly deliveredAt: string;
     }) => Effect.Effect<void, LiveActivityDeliveryMarkPersistenceError>;
     readonly invalidateDeliveryToken: (input: {
@@ -474,6 +478,14 @@ const make = Effect.gen(function* () {
           })
           .onConflictDoUpdate({
             target: [relayLiveActivities.userId, relayLiveActivities.deviceId],
+            // Separate FCM batches can overlap. Compare both fields because two
+            // deliveries can share a millisecond but acknowledge different alerts.
+            ...(input.expectedBaseline && {
+              setWhere: sql`
+                ${relayLiveActivities.lastLiveActivityDeliveryAt} is not distinct from ${input.expectedBaseline.last_live_activity_delivery_at}
+                and ${relayLiveActivities.lastAggregateJson} is not distinct from ${input.expectedBaseline.last_aggregate_json}::jsonb
+              `,
+            }),
             set: {
               activityPushToken:
                 input.kind === "live_activity_update"

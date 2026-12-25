@@ -322,6 +322,7 @@ const make = Effect.gen(function* () {
           deviceId: job.deviceId,
           kind: active ? "live_activity_update" : "live_activity_end",
           aggregate: baseline,
+          expectedBaseline: target,
           deliveredAt: DateTime.formatIso(now),
         });
       }
