@@ -4609,7 +4609,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 )
                   turn.tools.delete(part.id);
               } else if (part.state.status === "error") {
-                yield* emitTool(state, turn, part.id, "failed", {
+                const aborted = part.state.error.type === "aborted";
+                yield* emitTool(state, turn, part.id, aborted ? "interrupted" : "failed", {
                   output: part.state.error.message,
                   metadata: part.state.metadata,
                 });
