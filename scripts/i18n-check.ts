@@ -56,7 +56,7 @@ export const checkCatalogs = Effect.fn("i18nCheck")(function* (apps: ReadonlyArr
       yield* Console.error(`${app}: catalog check failed\n${gt.success.output}`);
     }
   });
-  yield* Effect.forEach(apps, check, { concurrency: "unbounded", discard: true });
+  yield* Effect.forEach(new Set(apps), check, { concurrency: "unbounded", discard: true });
 
   if (failed) {
     if (drifted) {
