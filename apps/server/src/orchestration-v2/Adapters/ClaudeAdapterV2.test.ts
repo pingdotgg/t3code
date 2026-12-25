@@ -8662,6 +8662,44 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  it.effect("forks from a turn that replied before a worktree handoff detached its session", () =>
+    Effect.gen(function* () {
+      const uuid = "00000000-0000-4000-8000-0000000009aa";
+      const h = yield* makeClaudeHarness();
+      const side = yield* makeClaudeHarness({
+        query: { onForkSession: () => Effect.succeed({ sessionId: "forked" }) },
+      });
+      yield* h.startTurn("Move to a worktree.");
+      yield* h.claude.emitAndWait(F.assistantText("Moving.", { uuid }));
+      // No terminal follows a detach, so RunExecutionService settles the last running snapshot.
+      const { providerTurn: live } = yield* h.harness.awaitEventOf(
+        "provider_turn.updated",
+        (e) => e.providerTurn.tokenUsage !== undefined,
+      );
+      const settled = {
+        ...live,
+        status: "interrupted" as const,
+        completedAt: live.startedAt,
+      };
+      yield* side.runtime.forkThread({
+        sourceProviderThread: h.providerThread,
+        sourceProviderTurns: [
+          settled,
+          {
+            ...settled,
+            id: ProviderTurnId.make("next"),
+            ordinal: settled.ordinal + 1,
+            status: "running",
+            completedAt: null,
+          },
+        ],
+        providerTurnId: settled.id,
+        targetThreadId: ThreadId.make("side"),
+      });
+      assert.equal(side.claude.forkCalls()[0]?.options.upToMessageId, uuid);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "asks to sign in to an MCP server once per lost sign-in, even after an idle release reopens Claude",
     () =>
