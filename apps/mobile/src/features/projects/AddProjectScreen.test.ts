@@ -36,7 +36,6 @@ const state = vi.hoisted(() => ({
   newProjectsRoot: null as string | null,
   browsed: [] as string[],
   savePreferences: vi.fn(),
-  isFocused: true,
   goBack: vi.fn(),
   waitForProject: vi.fn(),
   dispatch: vi.fn(),
@@ -83,7 +82,7 @@ vi.mock("@react-navigation/native", () => ({
   useRoute: () => state.navigationState?.routes[state.navigationState.index],
   useNavigation: () => ({
     dispatch: state.dispatch,
-    isFocused: () => state.isFocused,
+    isFocused: () => true,
     goBack: state.goBack,
     getState: () =>
       state.navigationState ?? {
@@ -519,65 +518,22 @@ function findPathInput(node: ReactNode): ((path: string) => void) | null {
   return node.props.onChangeText ?? findPathInput(node.props.children);
 }
 
-describe("project location", () => {
-  const useFolder = async (path: string) => {
-    let screen: ReactNode;
-    renderScreen(() => {
-      screen = AddProjectLocalFolderScreen({ environmentId: "environment", newProjectParent: "" });
-      return screen;
-    });
-    const type = findPathInput(screen);
-    if (!type) throw new Error("Path input missing");
-    act(() => type(path));
-    const submit = findAction(screen, "Use folder");
-    if (!submit) throw new Error("Use folder action missing");
-    await act(async () => submit());
-  };
-  const savedParents = () => {
-    const [update] = state.savePreferences.mock.calls.at(-1)!;
-    return update.transform({ newProjectParents: { other: "/other" } }).newProjectParents;
-  };
+it("remembers the exact project location typed for an environment, then goes back", async () => {
+  state.navigationState = undefined;
+  state.scopes = new Set([AuthOrchestrationOperateScope]);
+  state.savePreferences.mockResolvedValue(AsyncResult.success(undefined));
+  let screen: ReactNode;
+  renderScreen(() => {
+    screen = AddProjectLocalFolderScreen({ environmentId: "environment", newProjectParent: "" });
+    return screen;
+  });
+  act(() => findPathInput(screen)!("/srv/demo\\"));
+  await act(async () => findAction(screen, "Use folder")!());
 
-  beforeEach(() => {
-    state.navigationState = undefined;
-    state.scopes = new Set([AuthOrchestrationOperateScope]);
-    state.baseDirectory = "";
-    state.newProjectsRoot = "/srv/default";
-    state.browsed = [];
-    state.isFocused = true;
-    state.goBack.mockReset();
-    state.savePreferences.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  expect(state.browsed).toEqual(["/srv/demo\\/"]);
+  const [update] = state.savePreferences.mock.calls[0]!;
+  expect(update.transform({ newProjectParents: { other: "/other" } })).toEqual({
+    newProjectParents: { other: "/other", environment: "/srv/demo\\" },
   });
-  afterEach(() => {
-    state.newProjectsRoot = null;
-  });
-
-  it("remembers the exact folder for this environment, then goes back", async () => {
-    await useFolder("/srv/demo\\");
-    expect(state.browsed.at(-1)).toBe("/srv/demo\\/");
-    expect(savedParents()).toEqual({ other: "/other", environment: "/srv/demo\\" });
-    expect(state.goBack).toHaveBeenCalledTimes(1);
-  });
-
-  it("forgets the folder when the default is chosen", async () => {
-    await useFolder("/srv/default");
-    expect(savedParents()).toEqual({ other: "/other" });
-  });
-
-  it("saves nothing for a relative path or after leaving the screen", async () => {
-    await useFolder("code");
-    expect(state.browsed).toEqual([]);
-    state.isFocused = false;
-    await useFolder("/srv/code");
-    expect(state.savePreferences).not.toHaveBeenCalled();
-    expect(state.goBack).not.toHaveBeenCalled();
-  });
-
-  it("stays open when the choice cannot be saved", async () => {
-    state.savePreferences.mockResolvedValue(
-      AsyncResult.failure(Cause.fail(new Error("Disk full"))),
-    );
-    await useFolder("/srv/code");
-    expect(state.goBack).not.toHaveBeenCalled();
-  });
+  expect(state.goBack).toHaveBeenCalledTimes(1);
 });

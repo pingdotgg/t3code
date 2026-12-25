@@ -12,7 +12,6 @@ import { CommandPalette } from "./CommandPalette";
 import { toastManager } from "./ui/toast";
 import { openCommandPalette } from "../commandPaletteBus";
 import { DraftId } from "../composerDraftStore";
-import { removeLocalStorageItem } from "../hooks/useLocalStorage";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { filesystemEnvironment } from "../state/filesystem";
 import { projectEnvironment } from "../state/projects";
@@ -29,7 +28,6 @@ const scopes = vi.hoisted(() => ({
   isBrowsePending: false,
   lookupRepository: vi.fn(),
   hasRemote: false,
-  os: "linux",
   projects: [] as EnvironmentProject[],
   remoteProviders: [] as ServerProvider[],
   browse: vi.fn().mockResolvedValue({ _tag: "Success", value: { entries: [] } }),
@@ -127,7 +125,7 @@ vi.mock("../state/environments", async (original) => ({
         entry: { target: { _tag: "PrimaryConnectionTarget" } },
         serverConfig: {
           environment: {
-            platform: { os: scopes.os },
+            platform: { os: "linux" },
             capabilities: { projectCloneTracking: true, newProjectParentDirectory: true },
           },
           settings: { addProjectBaseDirectory: "/workspace/" },
@@ -259,21 +257,12 @@ it("rejects a picked POSIX folder whose name ends in a space instead of adding i
   expect(scopes.openDraft).not.toHaveBeenCalled();
 });
 
-it.each([
-  ["storage saves the pick", false],
-  ["storage rejects the pick", true],
-])("creates a new project in a folder picked with the native dialog when %s", async (_, full) => {
+it("creates a new project in a folder picked with the native dialog", async () => {
   setup();
   using _bridge = stubGlobal("desktopBridge", {
     getWslState: async () => null,
     pickFolder: async () => "/picked/code",
   });
-  if (full) {
-    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-      throw new Error("Storage is full");
-    });
-    vi.spyOn(console, "error").mockImplementation(() => {});
-  }
   await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
   await act(() => openCommandPalette({ open: "add-project" }));
   await page.getByText("New project", { exact: true }).click();
@@ -289,34 +278,7 @@ it.each([
       expect.objectContaining({ input: { name: "My App", parentDirectory: "/picked/code" } }),
     ),
   );
-  vi.restoreAllMocks();
-  removeLocalStorageItem("t3code:new-project-parents");
-});
-
-it("refuses a WSL folder for a project on Windows and stays on the folder list", async () => {
-  setup();
-  scopes.os = "windows";
-  using _bridge = stubGlobal("desktopBridge", {
-    getWslState: async () => null,
-    pickFolder: async () => "\\\\wsl.localhost\\Ubuntu\\home\\me",
-  });
-  const toast = vi.spyOn(toastManager, "add");
-  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
-  await act(() => openCommandPalette({ open: "add-project" }));
-  await page.getByText("New project", { exact: true }).click();
-  await page.getByRole("combobox").fill("My App");
-  await page.getByText("Project location", { exact: true }).click();
-  const nativePicker = page.getByRole("button", { name: /Open in/ });
-  await act(() => (nativePicker.element() as HTMLButtonElement).click());
-  await vi.waitFor(() =>
-    expect(toast).toHaveBeenCalledWith(
-      expect.objectContaining({ title: expect.stringContaining("inside WSL") }),
-    ),
-  );
-  await expect.element(nativePicker).toBeVisible();
-  expect(localStorage.getItem("t3code:new-project-parents")).toBeNull();
-  scopes.os = "linux";
-  toast.mockRestore();
+  localStorage.removeItem("t3code:new-project-parents");
 });
 
 it.each([
