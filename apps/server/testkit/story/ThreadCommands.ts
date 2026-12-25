@@ -15,6 +15,7 @@ import type {
   OrchestrationV2LinkedSender,
   OrchestrationV2Notification,
   OrchestrationV2RemoteTaskChild,
+  OrchestrationV2Run,
   OrchestrationV2ServerCommand,
   OrchestrationV2StoredEvent,
   OrchestrationV2ThreadProjection,
@@ -120,10 +121,7 @@ interface SendOptions {
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly notification?: OrchestrationV2Notification;
   readonly explicitQueue?: true;
-  readonly outputSchema?: Extract<
-    OrchestrationV2Command,
-    { readonly type: "message.dispatch" }
-  >["outputSchema"];
+  readonly outputSchema?: OrchestrationV2Run["outputSchema"];
 }
 
 const dispatchMessage = (
