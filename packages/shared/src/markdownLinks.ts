@@ -1151,6 +1151,7 @@ function visitLinkTails(
 ) {
   const scanDestination = markdownLinkDestinationScanner(markdown);
   const paragraphEnd = markdownRunEndFinder(markdown, /\n[ \t\r]*\n/g);
+  const commentEnd = markdownRunEndFinder(markdown, /-->|\n[ \t\r]*\n/g);
   // A code span closes at the next run of as many backticks in its paragraph.
   const closersByLength = new Map<number, { ends: number[]; next: number }>();
   for (const run of markdown.matchAll(/`+/g)) {
@@ -1159,7 +1160,7 @@ function visitLinkTails(
     closersByLength.set(run[0].length, closers);
   }
   // Only punctuation forms an escape pair. A newline still starts a paragraph break.
-  const bracket = /\\[!-/:-@[-`{-~]|!\[|[[\]]|`+|\n[ \t\r]*\n/g;
+  const bracket = /\\[!-/:-@[-`{-~]|<!--|!\[|[[\]]|`+|\n[ \t\r]*\n/g;
   const openers: Array<{ start: number; generation?: number }> = [];
   let generation = 0;
   let boundaryIndex = 0;
@@ -1170,7 +1171,11 @@ function visitLinkTails(
     }
     const nextBoundary = boundaries[boundaryIndex] ?? markdown.length;
     if (match[0].startsWith("\\")) continue;
-    if (match[0].startsWith("`")) {
+    if (match[0] === "<!--") {
+      // `<!-->` closes itself, so the closer is searched from just after `<!`.
+      const end = commentEnd(match.index + 2);
+      if (end < nextBoundary && markdown.startsWith("-->", end)) bracket.lastIndex = end + 3;
+    } else if (match[0].startsWith("`")) {
       const length = match[0].length;
       const closers = closersByLength.get(length) ?? { ends: [], next: 0 };
       while ((closers.ends[closers.next] ?? Infinity) - length < bracket.lastIndex) closers.next++;
