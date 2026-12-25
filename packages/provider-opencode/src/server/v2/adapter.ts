@@ -718,6 +718,10 @@ const openCodeLimitResetAt = (event: OpenCode2Client.OpenCode2ExecutionFailed) =
       )
     : null;
 
+// The free limit covers only OpenCode's free models, which share a launch queue with its paid ones.
+const freeLimitCooldown = ({ code, resetAt }: OrchestrationV2ProviderFailure) =>
+  code === "provider.free-limit" ? { modelCooldown: { resetAt: resetAt ?? null } } : {};
+
 const INTERRUPT_TIMEOUT = 10_000;
 const INSTRUCTIONS_KEY = "t3-code";
 const RECONNECT_ATTEMPTS = 5;
@@ -1886,6 +1890,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             state.providerThread.nativeMetadata?.modelSelection?.model ??
             turn.input.modelSelection.model,
         }),
+        ...freeLimitCooldown(reason),
         turnItem: retry
           ? makeProviderRetryTurnItem({
               ...item,
@@ -2942,6 +2947,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               ...base,
               status: "failed",
               failure: terminal.failure,
+              ...freeLimitCooldown(terminal.failure),
               failureItemOrdinal: ordinalOf(turn, `terminal-failure:${turn.providerTurn.id}`),
               ...(!endsBackground && runningCalls(state).some((call) => call.background)
                 ? { childTurnsContinue: true as const }
