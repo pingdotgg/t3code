@@ -446,10 +446,10 @@ const withPreviewTunnel = (enabled: boolean) => ({
 });
 
 /** The local machine and a build box, each with the preview tunnel on or off. */
-const previewTunnelApp = (local: boolean, buildBox: boolean) =>
+const previewTunnelApp = (local: boolean, buildBox: boolean, url = "/settings/access") =>
   Layer.mergeAll(
     makePlayApp({
-      url: "/settings/access",
+      url,
       primary: withPreviewTunnel(local),
       saved: [{ environmentId: BUILD_BOX, label: "Build box", ...withPreviewTunnel(buildBox) }],
     }),
@@ -570,4 +570,15 @@ it.effect("a tunnel other devices can't get through gets its own row saying how 
       }),
     ),
   ),
+);
+
+it.effect("searching for a setting the switches change opens them, not one environment's", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const field = HtmlLocator.role("combobox", { name: "Search settings" });
+    yield* play.type(field, "preview tunnel");
+    yield* play.expect(Locator.text("Preview tunnel")).toExist();
+    yield* play.keydown(field, "Enter");
+    yield* play.expect(previewSwitch(true)).toExist();
+  }).pipe(Effect.provide(previewTunnelApp(true, true, "/settings/general"))),
 );

@@ -185,6 +185,12 @@ const accessViewFor = (
       ? "clients"
       : "environments";
 
+/** Where an all-environments target is when Sharing & access shows one environment. */
+const ONE_ENVIRONMENT_TARGETS: Readonly<Record<string, string>> = {
+  [ALL_CLIENTS_SECTION_ID]: "authorized-clients",
+  [ACCESS_SETTINGS_SECTION_ID]: "connections-environment",
+};
+
 const PRIMARY_SCOPE = "\u0000primary";
 type ScopeKey = "" | typeof PRIMARY_SCOPE | EnvironmentId;
 
@@ -1413,7 +1419,7 @@ const SettingsViewBase = SettingsDef.make({
     },
     RevealedScrollTarget: ($, { targetId }) =>
       $.model.scrollTarget === targetId ||
-      ($.model.scrollTarget === ALL_CLIENTS_SECTION_ID && targetId === "authorized-clients")
+      ONE_ENVIRONMENT_TARGETS[$.model.scrollTarget] === targetId
         ? $.evolve({ scrollTarget: "" })
         : $.model,
     IndicatedSection: ($, { section }) => $.run(prefetchSection($.props, section)),
@@ -1801,11 +1807,10 @@ const SettingsViewBase = SettingsDef.make({
           )
           .onMount(
             RevealSettingsTarget({
-              // With one environment the clients list is its own section.
-              targetId:
-                model.scrollTarget === ALL_CLIENTS_SECTION_ID && !severalAccess
-                  ? "authorized-clients"
-                  : model.scrollTarget,
+              // With one environment the clients list and the settings are its own sections.
+              targetId: severalAccess
+                ? model.scrollTarget
+                : (ONE_ENVIRONMENT_TARGETS[model.scrollTarget] ?? model.scrollTarget),
             }).pipe(Mount.map((targetId) => SettingsMessage.RevealedScrollTarget({ targetId }))),
           )
           .children(
