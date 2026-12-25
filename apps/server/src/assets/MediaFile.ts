@@ -122,6 +122,12 @@ const readMediaFileHeader = (filePath: string, file: OpenMediaFile, byteCount: n
     catch: (cause) => new MediaFileReadError({ path: filePath, cause }),
   });
 
+export const readMediaFile = (filePath: string, file: OpenMediaFile) =>
+  Effect.tryPromise({
+    try: () => file.handle.readFile(),
+    catch: (cause) => new MediaFileReadError({ path: filePath, cause }),
+  });
+
 export const HEADER_IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp"]);
 
 export const readImageDimensionsFromOpenFile = (filePath: string, file: OpenMediaFile) =>

@@ -48,6 +48,7 @@ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { assetFileResponse, layerAssetRoute } from "../http.ts";
 import { ASSET_ROUTE_PREFIX, issueAssetUrl, readMcpAppHtml, resolveAsset } from "./AssetAccess.ts";
 import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
+import { snapshotViewedImage } from "./ViewedImageSnapshot.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
@@ -774,6 +775,18 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
 
       const icon = path.join(config.baseDir, "icon.png");
       yield* fs.symlink(stateFile, icon);
+      const secretImage = path.join(config.secretsDir, "example.png");
+      yield* fs.writeFile(secretImage, screenshotPng);
+      for (const viewedPath of [icon, secretImage]) {
+        const copied = yield* snapshotViewedImage({
+          threadId,
+          viewedPath,
+          output: null,
+          startedAt: null,
+          workspaceRoot: root,
+        });
+        expect(copied).toBeUndefined();
+      }
       yield* fs.writeFileString(path.join(config.baseDir, "page.html"), '<img src="icon.png">');
       const page = yield* issueAssetUrl({
         resource: { _tag: "draft-workspace-file", cwd: config.baseDir, path: "page.html" },
@@ -856,6 +869,64 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
           yield* fs.remove(filePath);
           yield* fs.rename(savedPath, filePath);
         }
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "[#41918] serves the picture each read saw after its file is rewritten or deleted",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const config = yield* ServerConfig.ServerConfig;
+        yield* fs.makeDirectory(config.attachmentsDir, { recursive: true });
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-viewed-image-" });
+        const filePath = path.join(root, "shot.png");
+        const threadId = ThreadId.make("thread-1");
+        const writeAt = Effect.fnUntraced(function* (picture: string, millis: number) {
+          const time = DateTime.toDateUtc(DateTime.makeUnsafe(millis));
+          yield* fs.writeFileString(filePath, picture);
+          yield* fs.utimes(filePath, time, time);
+        });
+        const read = (startedAt: number, received?: string) =>
+          snapshotViewedImage({
+            threadId,
+            viewedPath: "shot.png",
+            output:
+              received === undefined
+                ? "Read image"
+                : [{ type: "image", mimeType: "image/jpeg", data: btoa(received) }],
+            startedAt: DateTime.makeUnsafe(startedAt),
+            workspaceRoot: root,
+          });
+
+        yield* writeAt("first", 1_000);
+        const first = yield* read(2_000, "first, shrunk for the model");
+        expect(yield* read(3_000)).toBe(first);
+        yield* writeAt("second", 4_000);
+        const second = yield* read(5_000);
+        // The next command rewrote the file before the server saw this read finish.
+        yield* writeAt("fourth", 7_000);
+        const third = yield* read(6_000, "third");
+        yield* fs.remove(filePath);
+
+        const served = yield* Effect.forEach([first, second, third], (snapshotId) =>
+          Effect.gen(function* () {
+            const issued = yield* issueAssetUrl({
+              resource: { _tag: "media-file", threadId, path: filePath, snapshotId: snapshotId! },
+            });
+            const [token, name] = issued.relativeUrl
+              .slice(ASSET_ROUTE_PREFIX.length + 1)
+              .split("/");
+            const asset = yield* resolveAsset(token!, name!);
+            return [name, asset?.kind === "file" ? yield* fs.readFileString(asset.path) : null];
+          }),
+        );
+        expect(served).toEqual([
+          ["shot.png", "first"],
+          ["shot.png", "second"],
+          ["shot.jpg", "third"],
+        ]);
       }).pipe(Effect.provide(layerTest)),
   );
 

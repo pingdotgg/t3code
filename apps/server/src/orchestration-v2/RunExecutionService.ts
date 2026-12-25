@@ -41,6 +41,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 
@@ -59,6 +60,8 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import { PROVIDER_STOP_REASON_SIGNAL } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import { readMessageMediaSizes, readViewedImageSize } from "../assets/MessageMediaSizes.ts";
+import { snapshotViewedImage } from "../assets/ViewedImageSnapshot.ts";
+import * as ServerConfig from "../config.ts";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -813,6 +816,8 @@ export const layer: Layer.Layer<
   | Path.Path
   | ChildProcessSpawner.ChildProcessSpawner
   | FileSystem.FileSystem
+  | SecureRandom.SecureRandom
+  | ServerConfig.ServerConfig
 > = Layer.effect(
   RunExecutionServiceV2,
   Effect.gen(function* () {
@@ -837,18 +842,26 @@ export const layer: Layer.Layer<
     const path = yield* Path.Path;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const fileSystem = yield* FileSystem.FileSystem;
+    const serverConfig = yield* ServerConfig.ServerConfig;
+    const random = yield* SecureRandom.SecureRandom;
     // A stalled read (an unresponsive mount) must not hold the run's event stream.
     const readWithinDeadline = <A, E>(
       read: Effect.Effect<
         A,
         E,
-        Path.Path | ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem
+        | Path.Path
+        | ChildProcessSpawner.ChildProcessSpawner
+        | FileSystem.FileSystem
+        | ServerConfig.ServerConfig
+        | SecureRandom.SecureRandom
       >,
     ) =>
       read.pipe(
         Effect.provideService(Path.Path, path),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(ServerConfig.ServerConfig, serverConfig),
+        Effect.provideService(SecureRandom.SecureRandom, random),
         // Detached: a stuck file open finishes uninterruptibly, so the deadline waits on the join.
         Effect.forkDetach,
         Effect.flatMap((read) =>
@@ -1966,14 +1979,39 @@ export const layer: Layer.Layer<
             event.turnItem.type === "dynamic_tool" &&
             event.turnItem.status === "completed" &&
             event.turnItem.viewedImagePath !== undefined &&
-            event.turnItem.viewedImageDimensions === undefined
+            event.turnItem.viewedImageSnapshotId === undefined
           ) {
-            const viewedImageDimensions = yield* readWithinDeadline(
-              readViewedImageSize(event.turnItem.viewedImagePath, input.checkpointScope.cwd),
+            const { threadId, viewedImagePath, output, startedAt } = event.turnItem;
+            const workspaceRoot = input.checkpointScope.cwd;
+            const [viewedImageDimensions, viewedImageSnapshotId] = yield* Effect.all(
+              [
+                readWithinDeadline(readViewedImageSize(viewedImagePath, workspaceRoot)),
+                readWithinDeadline(
+                  snapshotViewedImage({
+                    threadId,
+                    viewedPath: viewedImagePath,
+                    output,
+                    startedAt,
+                    workspaceRoot,
+                  }),
+                ).pipe(
+                  Effect.catch((cause) =>
+                    Effect.logWarning("Could not keep a copy of a viewed image.", { cause }).pipe(
+                      Effect.as(undefined),
+                    ),
+                  ),
+                ),
+              ],
+              { concurrency: "unbounded" },
             );
-            return viewedImageDimensions
-              ? { ...event, turnItem: { ...event.turnItem, viewedImageDimensions } }
-              : event;
+            return {
+              ...event,
+              turnItem: {
+                ...event.turnItem,
+                ...(viewedImageDimensions ? { viewedImageDimensions } : {}),
+                ...(viewedImageSnapshotId ? { viewedImageSnapshotId } : {}),
+              },
+            };
           }
           return event;
         });

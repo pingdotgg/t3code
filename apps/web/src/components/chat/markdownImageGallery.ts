@@ -53,8 +53,8 @@ export function markdownImageGallery(
  * viewed. Built from the group's entries: its thumbnail strip can be virtualized out of the DOM.
  */
 export function workGroupImageGallery(
-  viewedImages: ReadonlyArray<{ readonly path: string; readonly item: ExpandedImageItem | null }>,
-  clickedPath: string | null,
+  viewedImages: ReadonlyArray<{ readonly key: string; readonly item: ExpandedImageItem | null }>,
+  clickedKey: string,
   preview: ExpandedImagePreview,
 ): ExpandedImagePreview {
   const selected = preview.images[preview.index];
@@ -62,7 +62,7 @@ export function workGroupImageGallery(
   const images: ExpandedImageItem[] = [];
   let index = -1;
   for (const viewed of viewedImages) {
-    if (viewed.path === clickedPath) {
+    if (viewed.key === clickedKey) {
       index = images.length;
       images.push(selected);
     } else if (viewed.item) {

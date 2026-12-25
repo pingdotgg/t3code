@@ -119,6 +119,11 @@ export function chatAttachmentStableKey(
   return `${messageId}:${index}:${digest}`;
 }
 
+/** Named by content, so a rewritten file gets a new id and an unchanged one keeps its copy. */
+export function viewedImageStableKey(bytes: Uint8Array): string {
+  return `viewed-image:${NodeCrypto.createHash("sha256").update(bytes).digest("hex")}`;
+}
+
 export function parseThreadSegmentFromAttachmentId(attachmentId: string): string | null {
   const normalizedId = normalizeAttachmentRelativePath(attachmentId);
   if (!normalizedId || normalizedId.includes("/") || normalizedId.includes(".")) {
@@ -134,7 +139,11 @@ export function parseThreadSegmentFromAttachmentId(attachmentId: string): string
 /** Only this thread's ids qualify, preserving source pages when deleting a fork. */
 export function threadHtmlRenderAttachmentIds(
   threadId: string,
-  items: Iterable<{ readonly toolName: string | null | undefined; readonly output?: unknown }>,
+  items: Iterable<{
+    readonly toolName: string | null | undefined;
+    readonly output?: unknown;
+    readonly viewedImageSnapshotId?: string | undefined;
+  }>,
 ) {
   const segment = toSafeThreadAttachmentSegment(threadId);
   if (segment === null) return [];
@@ -142,7 +151,8 @@ export function threadHtmlRenderAttachmentIds(
     const attachmentId =
       htmlRenderFromToolItem(item)?.attachmentId ??
       mcpAppFromToolItem(item)?.attachmentId ??
-      previewRecordingIdFromToolItem(item);
+      previewRecordingIdFromToolItem(item) ??
+      item.viewedImageSnapshotId;
     return attachmentId !== undefined &&
       parseThreadSegmentFromAttachmentId(attachmentId) === segment
       ? [attachmentId]
