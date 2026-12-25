@@ -18,11 +18,8 @@ import {
   type RtfParagraph,
 } from "@t3tools/shared/rtf";
 import { rtfDropDownChoices } from "@t3tools/shared/rtfFormField";
-import {
-  notebookOutputGroups,
-  notebookPlainText,
-  notebookStreamText,
-} from "@t3tools/shared/notebookOutput";
+import { notebookOutputGroups } from "@t3tools/shared/notebookOutput";
+import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 import { decodeHTMLAttribute } from "entities";
 import type JSZip from "jszip";
 
@@ -813,7 +810,7 @@ function tracebackLines(value: unknown): unknown {
   if (!Array.isArray(value)) return value;
   const frames = value
     .filter((frame): frame is string => typeof frame === "string")
-    .map(notebookPlainText);
+    .map(terminalOutputPlainText);
   return frames.map((frame, index) =>
     index && !frames[index - 1]!.endsWith("\n") ? `\n${frame}` : frame,
   );
@@ -831,14 +828,14 @@ function svgFits(svg: string) {
 }
 function notebookOutputText(output: Record<string, unknown>, data: Record<string, unknown>) {
   // Jupyter writes an empty or control-only text/plain beside the Markdown it renders.
-  const plain = notebookPlainText(notebookText(data["text/plain"]));
+  const plain = terminalOutputPlainText(notebookText(data["text/plain"]));
   const trimmedPlain = plain.trim();
   const plainIsBlank = !trimmedPlain;
   if (!plainIsBlank && output.text == null && output.output_type !== "stream") {
     if (trimmedPlain === "<IPython.core.display.Markdown object>") {
       // This Markdown is optional; when oversized, keep the label instead of failing the preview.
       const raw = notebookText(data["text/markdown"], Infinity);
-      const markdown = raw.length > NOTEBOOK_TEXT_LIMIT ? "" : notebookPlainText(raw);
+      const markdown = raw.length > NOTEBOOK_TEXT_LIMIT ? "" : terminalOutputPlainText(raw);
       if (markdown.trim()) return markdown;
     }
     return plain;
@@ -849,11 +846,11 @@ function notebookOutputText(output: Record<string, unknown>, data: Record<string
       data["text/markdown"] ??
       tracebackLines(output.traceback),
   );
-  const text = output.output_type === "stream" ? notebookStreamText(raw) : notebookPlainText(raw);
+  const text = terminalOutputPlainText(raw);
   if (text.trim() || output.output_type !== "error") return text;
   const summary = [output.ename, output.evalue]
     .filter((part) => typeof part === "string")
-    .map((part) => notebookPlainText(notebookText(part)))
+    .map((part) => terminalOutputPlainText(notebookText(part)))
     .filter((part) => part.trim().length > 0)
     .join(": ");
   return summary;
@@ -890,7 +887,7 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         if (group.kind === "stream") {
           return {
             kind: "text" as const,
-            text: notebookStreamText(group.text),
+            text: terminalOutputPlainText(group.text),
           };
         }
         const output = record(group.output);
