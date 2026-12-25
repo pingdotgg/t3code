@@ -1871,17 +1871,17 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
     Effect.gen(function* () {
       const registryContext = yield* Layer.build(layerSessionRegistry);
       const registry = Context.get(registryContext, McpSessionRegistry.McpSessionRegistry);
-      const issueFor = (name: string) =>
+      const issueFor = (name: string, access: ReadonlyArray<"preview" | "device">) =>
         registry
           .issue({
             threadId: ThreadId.make(`thread-${name}`),
             providerInstanceId: ProviderInstanceId.make("copilot"),
-            capabilities: new Set(["orchestration", "device"]),
+            capabilities: new Set(["orchestration", ...access]),
           })
           .pipe(Effect.map((issued) => issued.config.authorizationHeader.slice("Bearer ".length)));
-      const deferringToken = yield* issueFor("deferringToken");
-      const proxyToken = yield* issueFor("proxyToken");
-      const otherToken = yield* issueFor("otherToken");
+      const deferringToken = yield* issueFor("deferringToken", ["preview"]);
+      const proxyToken = yield* issueFor("proxyToken", ["preview", "device"]);
+      const otherToken = yield* issueFor("otherToken", ["device"]);
       const tool = (name: string, description: string) =>
         Tool.make(name, {
           description,
@@ -2057,6 +2057,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       const other = yield* session(otherToken);
       expect(yield* deferring.listed).toEqual(["delegate_task", "tool_search"]);
       expect(yield* proxying.listed).toEqual(["delegate_task", "tool_call", "tool_search"]);
+      // No browser access, so no `preview_open`.
       expect(yield* other.listed).toEqual([
         "delegate_task",
         "device_close",
@@ -2064,10 +2065,16 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "device_open",
         "device_screenshot",
         "oversized_budget_tool",
-        "preview_open",
         "schedule_task",
         "small_budget_tool",
       ]);
+      // Without device access a search finds no device tool, and a call still says what to turn on.
+      expect(
+        (yield* deferring.call("tool_search", { query: "device_list" })).result?.structuredContent,
+      ).toEqual({ tools: [] });
+      const refused = yield* deferring.call("device_list", {});
+      expect(refused.result?.isError).toBe(true);
+      expect(refused.result?.content?.[0]?.text).toContain("Agent device access is turned off");
       // Unlisted tools stay callable.
       expect((yield* deferring.call("schedule_task", {})).result?.structuredContent).toEqual({
         ok: true,
@@ -2185,7 +2192,6 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "device_open",
         "device_screenshot",
         "oversized_budget_tool",
-        "preview_open",
         "schedule_task",
         "small_budget_tool",
       ]);
