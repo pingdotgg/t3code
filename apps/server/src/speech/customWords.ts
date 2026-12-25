@@ -1,4 +1,4 @@
-import type { SpeechCustomWords } from "@t3tools/contracts";
+import type { SpeechCustomWords } from "@t3tools/contracts/speech";
 
 // These scripts are written without spaces, so a neighbor in one of them still ends a word.
 const UNSPACED_SCRIPTS = "\\p{scx=Han}\\p{scx=Hiragana}\\p{scx=Katakana}";
@@ -274,11 +274,10 @@ export function makeSpeechTextCorrector(
   const keys = customWordKeys(words);
   const escapePattern = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const foldApostrophes = (value: string) => value.replaceAll("’", "'");
-  const escapeSpelling = (value: string) => escapePattern(value).replace(/['’]/g, "['’]");
+  const escapeSpelling = (value: string) =>
+    escapePattern(value).replace(/['’]/g, "['’]").replaceAll(" ", "[\\t\\p{Zs}]+");
 
-  const spellings = dictionary
-    .flatMap(({ term, aliases }) => [term, ...aliases].map((spelling) => ({ spelling, term })))
-    .sort((left, right) => right.spelling.length - left.spelling.length);
+  const { spellings } = normalizeSpeechCustomWords(dictionary);
   if (spellings.length === 0) return apply;
   const lookup = new Map(
     spellings.map(({ spelling, term }) => [spelling.toLocaleLowerCase(), term]),
@@ -288,6 +287,19 @@ export function makeSpeechTextCorrector(
     const key = foldApostrophes(spelling).toLocaleLowerCase();
     if (!foldedLookup.has(key)) foldedLookup.set(key, term);
   }
+  // A Turkish host lowercases I to dotless ı, so a match in capitals misses its English spelling.
+  // The host's casing still decides first, because Turkish tells I from i.
+  let anyLocaleLookup: Map<string, string> | undefined;
+  const lookupAnyLocale = (matched: string) => {
+    if (!anyLocaleLookup) {
+      anyLocaleLookup = new Map();
+      for (const { spelling, term } of spellings) {
+        const key = foldApostrophes(spelling).toLowerCase();
+        if (!anyLocaleLookup.has(key)) anyLocaleLookup.set(key, term);
+      }
+    }
+    return anyLocaleLookup.get(foldApostrophes(matched).toLowerCase());
+  };
   const branches = [...new Set(spellings.map(({ spelling }) => escapeSpelling(spelling)))];
   const pattern = new RegExp(
     `(?<!${WORD_CHARACTER})(?:${branches.join("|")})(?!${WORD_CHARACTER})`,
@@ -298,8 +310,13 @@ export function makeSpeechTextCorrector(
     let cursor = 0;
     for (const match of text.matchAll(pattern)) {
       output += apply(text.slice(cursor, match.index));
-      const matched = match[0].toLocaleLowerCase();
-      output += lookup.get(matched) ?? foldedLookup.get(foldApostrophes(matched)) ?? match[0];
+      const spoken = normalizeWord(match[0]);
+      const matched = spoken.toLocaleLowerCase();
+      output +=
+        lookup.get(matched) ??
+        foldedLookup.get(foldApostrophes(matched)) ??
+        lookupAnyLocale(spoken) ??
+        match[0];
       cursor = match.index + match[0].length;
     }
     return output + apply(text.slice(cursor));
@@ -333,22 +350,24 @@ export const speechRecognitionWords = (
 
 const normalizeWord = (word: string) => word.replace(/\s+/g, " ").trim();
 
-export function normalizeSpeechCustomWords(words: SpeechCustomWords): SpeechCustomWords {
-  const seen = new Set<string>();
-  return words
-    .flatMap(({ term, aliases }) => {
-      const preferred = normalizeWord(term);
-      const key = preferred.toLocaleLowerCase();
-      if (!preferred || preferred.length > 50 || seen.has(key)) return [];
-      seen.add(key);
-      const normalizedAliases = aliases.flatMap((alias) => {
-        const value = normalizeWord(alias);
-        const aliasKey = value.toLocaleLowerCase();
-        if (!value || value.length > 50 || seen.has(aliasKey)) return [];
-        seen.add(aliasKey);
-        return [value];
-      });
-      return [{ term: preferred, aliases: normalizedAliases.slice(0, 8) }];
-    })
-    .slice(0, 100);
+export function normalizeSpeechCustomWords(words: SpeechCustomWords) {
+  const seen = new Map<string, string>();
+  const terms: string[] = [];
+  const spellings: { readonly spelling: string; readonly term: string }[] = [];
+  for (const { term, aliases } of words.slice(0, 100)) {
+    const named = normalizeWord(term);
+    if (!named || named.length > 50) continue;
+    // The first spelling wins. A later entry named like it lends its aliases to that first term,
+    // because cleanup corrects the text again and must not change it.
+    const preferred = seen.get(named.toLocaleLowerCase()) ?? named;
+    for (const spelling of [named, ...aliases.slice(0, 8).map(normalizeWord)]) {
+      const key = spelling.toLocaleLowerCase();
+      if (!spelling || spelling.length > 50 || seen.has(key)) continue;
+      seen.set(key, preferred);
+      if (spelling === preferred) terms.push(preferred);
+      spellings.push({ spelling, term: preferred });
+    }
+  }
+  spellings.sort((left, right) => right.spelling.length - left.spelling.length);
+  return { terms, spellings };
 }

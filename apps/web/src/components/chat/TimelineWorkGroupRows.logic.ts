@@ -1,5 +1,5 @@
 import { toServerClock } from "@t3tools/client-runtime/clock";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { type M, msg } from "gt-react";
 

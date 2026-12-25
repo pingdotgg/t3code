@@ -1,10 +1,5 @@
-import {
-  EnvironmentId,
-  MessageId,
-  ThreadId,
-  type KeybindingCommand,
-  type ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { Schema } from "@tiptap/pm/model";
 import { EditorState } from "@tiptap/pm/state";
 import { EditorView } from "@tiptap/pm/view";

@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { DesktopSnapShotId } from "@t3tools/contracts";
+import { DesktopSnapShotId } from "@t3tools/contracts/ipc";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -273,6 +273,7 @@ function layerTest(input: {
   let desktopSettings = input.desktopSettings ?? DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS;
   const layerDesktopAppSettings = Layer.succeed(DesktopAppSettings.DesktopAppSettings, {
     get: Effect.sync(() => desktopSettings),
+    getPreferences: Effect.sync(() => desktopSettings),
     load: Effect.sync(() => desktopSettings),
     setMainWindowBounds: (bounds, isMaximized) =>
       Effect.gen(function* () {
@@ -304,6 +305,7 @@ function layerTest(input: {
     setLocalEnvironmentEnabled: () => Effect.die("unexpected local environment toggle"),
     applyWslWindowsFallback: Effect.die("unexpected WSL Windows fallback"),
     applyWslWindowsFallbackInMemory: Effect.die("unexpected WSL Windows fallback"),
+    useWindowsForLaunch: Effect.die("unexpected WSL Windows fallback"),
   } satisfies DesktopAppSettings.DesktopAppSettings["Service"]);
 
   const layerElectronWindow = Layer.succeed(ElectronWindow.ElectronWindow, {
@@ -657,6 +659,22 @@ describe("DesktopWindow", () => {
         assert.equal(popup.reload.mock.calls.length, 0);
         assert.equal(popup.reloadIgnoringCache.mock.calls.length, 0);
         assert.equal(popup.toggleDevTools.mock.calls.length, 0);
+
+        const openSettingsWhileLoading = Effect.gen(function* () {
+          fakeWindow.window.webContents.isLoadingMainFrame = () => true;
+          yield* desktopWindow.dispatchMenuAction("open-settings");
+          fakeWindow.webContentsOnce.mock.calls.findLast(
+            ([name]) => name === "did-finish-load",
+          )?.[1]();
+        });
+        // A reload keeps its page and gets the message; a new window opens at Settings.
+        yield* openSettingsWhileLoading;
+        assert.equal(fakeWindow.send.mock.calls.length, 2);
+        assert.equal(fakeWindow.loadURL.mock.lastCall?.[0], "t3code-dev://app/");
+        yield* Ref.set(mainWindow, Option.none());
+        yield* openSettingsWhileLoading;
+        assert.equal(fakeWindow.send.mock.calls.length, 2);
+        assert.equal(fakeWindow.loadURL.mock.lastCall?.[0], "t3code-dev://app/#/settings");
       }).pipe(Effect.provide(layer));
     }),
   );

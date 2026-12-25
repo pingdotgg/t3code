@@ -2,20 +2,24 @@
 import * as NodeCrypto from "node:crypto";
 import {
   defaultInstanceIdForDriver,
-  providerInstanceConfigEnabledFlag,
-  type ProviderInstanceConfig,
   ProviderInstanceId,
+  type ProviderInstanceConfig,
+} from "@t3tools/contracts/providerInstance";
+import {
+  providerInstanceConfigEnabledFlag,
   resolveProviderInstanceEnabled,
-  type UsageAccessRequest,
-  USAGE_CONTRACT_VERSION,
   type ServerSettings as ServerSettingsValue,
+} from "@t3tools/contracts/settings";
+import {
+  type UsageAccessRequest,
   type UsageProviderKind,
   type UsageSource,
   type UsagePricing,
-  UsageSummary,
   type UsageSummaryInput,
+  USAGE_CONTRACT_VERSION,
+  UsageSummary,
   UsageReadError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -32,7 +36,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { ATOMIC_WRITE_TEMP_PREFIX, writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { formatMalformedUsageWarning } from "@t3tools/shared/usageFormat";
@@ -1085,6 +1090,7 @@ export const make = Effect.gen(function* () {
   const SAFE_USAGE_ENV_KEYS = new Set([
     "CLAUDE_CONFIG_DIR",
     "CODEX_HOME",
+    "COPILOT_HOME",
     "HOME",
     "USERPROFILE",
     "PI_CODING_AGENT_DIR",
@@ -1109,6 +1115,12 @@ export const make = Effect.gen(function* () {
         const normalizeEnvName = (name: string) =>
           hostPlatform === "win32" ? name.toUpperCase() : name;
         const safeEnvMap = new Map<string, string | null>();
+        if (instance.driver === "githubCopilot" && hostEnvironment.COPILOT_HOME) {
+          safeEnvMap.set(
+            "COPILOT_HOME",
+            `sha256:${hashCacheDiscriminator(hostEnvironment.COPILOT_HOME)}`,
+          );
+        }
         for (const variable of instance.environment ?? []) {
           const normalizedName = normalizeEnvName(variable.name);
           if (!SAFE_USAGE_ENV_KEYS.has(normalizedName)) continue;
@@ -1677,6 +1689,37 @@ export const make = Effect.gen(function* () {
         const originalPath = file.path.slice(0, -4);
         // A successfully read archive replaces the original's saved records and diagnostics.
         if (!livePaths.has(originalPath) && deleteFileCache(originalPath)) cacheDirty = true;
+      }
+      if (sharedSessionProviders.has(provider)) {
+        // Archiving moves a rollout to another folder under the same name. Its saved legacy records
+        // have no key and other timestamps than the keyed ones read now, so they cannot deduplicate.
+        const walkedPaths = new Set(walked);
+        const rolloutName = (filePath: string) => path.basename(filePath, ".zst");
+        let liveRecords: Map<string, readonly UsageRecord[]> | undefined;
+        for (const [filePath, entry] of fileCache) {
+          if (
+            entry.provider !== provider ||
+            walkedPaths.has(filePath) ||
+            getFileMeta(entry).allHaveDedupeKey
+          )
+            continue;
+          liveRecords ??= new Map(
+            read.flatMap((file) =>
+              file.failed ? [] : [[rolloutName(file.path), file.records] as const],
+            ),
+          );
+          const moved = liveRecords.get(rolloutName(filePath));
+          const saved = entry.records[0] ?? entry.tailRecords[0];
+          if (
+            moved !== undefined &&
+            moved[0]?.sessionId === saved?.sessionId &&
+            // A cut-off copy must not discard usage only the cache still has.
+            moved.length >= entry.records.length + entry.tailRecords.length &&
+            transcriptDirs.some((root) => isWithinDirectory(filePath, root)) &&
+            deleteFileCache(filePath)
+          )
+            cacheDirty = true;
+        }
       }
       return { read, parsedFiles };
     }).pipe(Effect.ensuring(Effect.sync(releaseColdReads)));

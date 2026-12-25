@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -28,7 +28,7 @@ vi.mock("../state/server", async (original) => {
   const actual = await original<typeof import("../state/server")>();
   const { Atom } = await import("effect/reactivity");
   const { compileResolvedKeybindingsConfig } = await import("@t3tools/shared/keybindings");
-  const { THREAD_JUMP_KEYBINDING_COMMANDS } = await import("@t3tools/contracts");
+  const { THREAD_JUMP_KEYBINDING_COMMANDS } = await import("@t3tools/contracts/keybindings");
   // The default jump bindings are desktop-only; these hold in the browser too.
   const jumpBindings = compileResolvedKeybindingsConfig(
     THREAD_JUMP_KEYBINDING_COMMANDS.map((command, index) => ({
@@ -262,17 +262,20 @@ describe("CommandPalette open intents", () => {
     expect(entities.preloadThreadPullRequestsPanel).toHaveBeenCalled();
   });
 
-  it("preloads the linked items panel when ArrowDown after typing highlights its row", async () => {
+  it("highlights the first row after typing, and one ArrowDown reaches and preloads the second", async () => {
     setupThreadWithLinkedPullRequest();
     await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
 
     openCommandPalette({});
-    await userEvent.fill(page.getByRole("combobox"), "linked");
-    const option = page.getByRole("option", { name: /Show linked items/ });
-    await expect.element(option).toBeVisible();
+    await userEvent.fill(page.getByRole("combobox"), "stack");
+    const rows = page.getByRole("option");
+    await expect.element(rows.nth(1)).toMatchTextContent("Show linked items");
+    await expect.element(rows.first()).toHaveAttribute("data-active");
+    expect(entities.preloadThreadPullRequestsPanel).not.toHaveBeenCalled();
     await userEvent.keyboard("{ArrowDown}");
 
-    await expect.element(option).toHaveAttribute("data-highlighted");
+    await expect.element(rows.nth(1)).toHaveAttribute("data-active");
+    await expect.element(rows.first()).not.toHaveAttribute("data-active");
     expect(entities.preloadThreadPullRequestsPanel).toHaveBeenCalled();
   });
 

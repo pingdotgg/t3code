@@ -1,10 +1,16 @@
-import { resolvePullRequestAuthorFilter, SourceControlProviderKind } from "@t3tools/contracts";
+import {
+  resolvePullRequestAuthorFilter,
+  type PullRequestCapabilities,
+  type PullRequestInvolvement,
+  type PullRequestListFilters,
+  type PullRequestViewerPermissions,
+} from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as Cache from "effect/Cache";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import { rollupCheckStatuses } from "@t3tools/source-control-core/server/pullRequestChecks";
-import type { PullRequestCapabilities, PullRequestViewerPermissions } from "@t3tools/contracts";
 
 import * as BitbucketApi from "./BitbucketApi.ts";
 import * as BitbucketPullRequestApi from "./BitbucketPullRequestApi.ts";
@@ -106,6 +112,25 @@ function bitbucketProviderFailure(
     return { reason: "not-found" };
   }
   return { reason: "failed" };
+}
+
+/**
+ * Bitbucket can only narrow by the signed-in account. The service filters other authors from
+ * the rows, and drops the viewer's rows that an author filter excludes.
+ */
+function viewerRole(input: {
+  readonly involvement: PullRequestInvolvement;
+  readonly viewer: string;
+  readonly filters?: PullRequestListFilters | undefined;
+}): "author" | "reviewer" | undefined {
+  if (input.involvement === "reviewing") return "reviewer";
+  if (input.involvement === "authored") return "author";
+  const author = input.filters?.author;
+  return author !== undefined &&
+    resolvePullRequestAuthorFilter(author, input.viewer).toLowerCase() ===
+      input.viewer.toLowerCase()
+    ? "author"
+    : undefined;
 }
 
 function toChangeRequest(pullRequest: BitbucketPullRequest): ProviderChangeRequest {
@@ -241,10 +266,7 @@ export const make = Effect.gen(function* () {
           limit: input.limit,
           query: input.query,
           cursor: input.cursor,
-          author:
-            input.filters?.author === undefined
-              ? undefined
-              : resolvePullRequestAuthorFilter(input.filters.author, input.viewer),
+          viewerAs: viewerRole(input),
           draft: input.filters?.draft === undefined ? undefined : input.filters.draft === "only",
         })
         .pipe(
