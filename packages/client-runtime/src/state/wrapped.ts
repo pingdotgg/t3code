@@ -135,7 +135,7 @@ export interface WrappedView {
 }
 
 /** How long the start page waits for every machine before it offers to start without the rest. */
-const PATIENCE = "4 seconds";
+const PATIENCE = "2 seconds";
 
 export function createWrappedViewAtom(options: WrappedAtomOptions) {
   return Atom.family((timeZone: string) => {

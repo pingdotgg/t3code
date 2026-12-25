@@ -24,7 +24,7 @@ export const canReadWrapped = (session: Extract<SessionState, { readonly _tag: "
   sessionGrantsScope(session.value, AuthDiagnosticsReadScope) &&
   sessionGrantsScope(session.value, AuthOrchestrationReadScope);
 
-const PRELOAD_DELAY = "15 seconds";
+const PRELOAD_DELAY = "3 seconds";
 
 /**
  * Reads and saves the year of every connected machine soon after the app opens, so Wrapped starts

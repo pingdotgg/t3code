@@ -630,11 +630,13 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
   const spendByKey = new Map<string, SpendItem>();
   const spendByThreadDay = new Map<string, { readonly dayMs: number; readonly usd: number }>();
   let spendSince = Infinity;
+  const dedupe = histories.length > 1;
   // Only another machine's copy is a duplicate: one machine can have two events at one moment.
-  const seen = new Set<string>();
+  const seen = dedupe ? new Set<string>() : null;
   for (const history of histories) {
-    const own = new Set<string>();
+    const own = dedupe ? new Set<string>() : null;
     const isNew = (...parts: ReadonlyArray<string | number>) => {
+      if (!seen || !own) return true;
       const key = parts.join(" ");
       own.add(key);
       return !seen.has(key);
@@ -691,7 +693,9 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
         }
       }
     }
-    for (const key of own) seen.add(key);
+    if (seen && own) {
+      for (const key of own) seen.add(key);
+    }
   }
   return {
     prompts: prompts.sort((a, b) => a.sentAt - b.sentAt),
@@ -806,17 +810,26 @@ export function buildWrappedReport(
     hour: "numeric",
     hourCycle: "h23",
   });
-  const hourOf = (at: number) => Number(hourFormat.format(at));
-  // Late nights belong to the evening before, so a day starts at 6 AM. None is before January 1.
-  const dayOf = (at: number) => {
-    const day = addDays(formatUsageDay(dayFormat, at), hourOf(at) < 6 ? -1 : 0);
-    return day < FIRST_DAY ? FIRST_DAY : day;
+  // Every IANA timezone offset is a multiple of 15 minutes, so timestamps in the same 15-minute
+  // bucket share one local (day, hour). Memoizing avoids tens of thousands of Intl calls.
+  const QUARTER_HOUR_MS = 900_000;
+  const bucketCache = new Map<number, { readonly day: string; readonly hour: number }>();
+  const localOf = (at: number) => {
+    const bucket = Math.floor(at / QUARTER_HOUR_MS);
+    const hit = bucketCache.get(bucket);
+    if (hit !== undefined) return hit;
+    const hour = Number(hourFormat.format(at));
+    // Late nights belong to the evening before, so a day starts at 6 AM. None is before January 1.
+    const rawDay = addDays(formatUsageDay(dayFormat, at), hour < 6 ? -1 : 0);
+    const entry = { day: rawDay < FIRST_DAY ? FIRST_DAY : rawDay, hour };
+    bucketCache.set(bucket, entry);
+    return entry;
   };
-  const all = history.prompts.map((prompt) => ({
-    ...prompt,
-    day: dayOf(prompt.sentAt),
-    hour: hourOf(prompt.sentAt),
-  }));
+  const dayOf = (at: number) => localOf(at).day;
+  const all = history.prompts.map((prompt) => {
+    const { day, hour } = localOf(prompt.sentAt);
+    return { ...prompt, day, hour };
+  });
 
   // One paste can arrive as many messages, so count messages in quick succession once.
   const lastSent = new Map<string, number>();
