@@ -29,9 +29,9 @@ import * as ServerSecretStore from "../../../auth/ServerSecretStore.ts";
 import { GoogleDriveClient, type GoogleApiError, type GoogleAppCredentials } from "../types.ts";
 
 const AUTHORIZATION_URL = "https://accounts.google.com/o/oauth2/v2/auth";
-export const DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file";
+const DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file";
 /** The file types the picker offers. */
-export const PICKER_MIME_TYPES = [
+const PICKER_MIME_TYPES = [
   "application/vnd.google-apps.document",
   "application/pdf",
   "image/png",

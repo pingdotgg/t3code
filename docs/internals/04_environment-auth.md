@@ -181,6 +181,20 @@ therefore rejects later requests, including requests through an old URL after id
 uploaded again. This cannot withdraw bytes already downloaded or held in an immutable client cache;
 revoking the minting session still does not revoke its unexpired bearer URL.
 
+### Google Drive credentials stay in the environment
+
+Spaces' Google Drive sync uses the user's own Google Desktop app. Its client secret and each
+account's refresh token are kept in the server secret store, never in the Spaces database, and no
+response, log or trace carries them or an authorization code
+([GoogleAuth](../../apps/server/src/spaces/drive/google/GoogleAuth.ts),
+[GoogleClient](../../apps/server/src/spaces/drive/google/GoogleClient.ts)). Changing the app or
+disconnecting an account needs the provider management scope, and a pasted redirect address is
+accepted only from the caller that started the sign-in.
+
+The only scope requested is `drive.file`: T2 Code reaches the files the user picks in Google's
+picker and no others. Do not widen it to list or search Drive; broader scopes would put every user's
+own app under Google's restricted-scope review and put their whole Drive behind one stored token.
+
 ### Page share links are public and read-only
 
 `/api/shared-page/*` ([pageShareHttp](../../apps/server/src/spaces/pageShareHttp.ts)) is reachable by anyone who can reach the tunnel, so it only reads. The credential is an HMAC of the share id under a server key and lives in the link's URL hash, which browsers never send in the page request. Every request re-checks the share, the Labs setting and the Connect hostname. A page is served only inside the shared root's tree, and an asset only when a live block of that page references it. A form-only link is a separate credential (`f.` prefix, its own HMAC domain, scoped to one form view) that only the form GET and POST routes accept, so it can neither read a page nor be used as a page credential.

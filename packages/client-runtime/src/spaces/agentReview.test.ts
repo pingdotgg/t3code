@@ -178,6 +178,21 @@ describe("spaceAgentRun", () => {
     ).toMatchObject({ first: 5, last: 6 });
   });
 
+  it("leaves synced saves out, which also end an agent's run", () => {
+    const sync: SpaceActor = { kind: "agent", label: "Google Drive", sync: true };
+    expect(spaceAgentRun(listing(3, [[3, sync]]))).toBeNull();
+    expect(
+      spaceAgentRun(
+        listing(4, [
+          [4, sync],
+          [3, agent()],
+          [2, sync],
+          [1, agent()],
+        ]),
+      ),
+    ).toMatchObject({ first: 3, last: 3 });
+  });
+
   it("groups agents without a thread and ignores their labels", () => {
     const run = spaceAgentRun(
       listing(4, [

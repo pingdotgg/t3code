@@ -35,6 +35,7 @@ import * as RpcMessage from "effect/rpc/RpcMessage";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as RpcServer from "effect/rpc/RpcServer";
 import * as RpcAuthorization from "../../server/src/auth/RpcAuthorization.ts";
+import * as DriveService from "../../server/src/spaces/drive/DriveService.ts";
 import * as SpacesRpc from "../../server/src/spaces/Rpc.ts";
 import * as SpacesService from "../../server/src/spaces/SpacesService.ts";
 import { WS_RPC_SERVER_OPTIONS } from "../../server/src/ws.ts";
@@ -120,6 +121,7 @@ export const wireServer = Effect.fn("DatabasesIntegration.wireServer")(function*
   );
   const handlers = yield* SpacesRpc.handlers("databases-integration").pipe(
     Effect.provideService(SpacesService.SpacesService, service),
+    Effect.provide(Layer.mock(DriveService.SpacesDrive)({})),
   );
   const context = yield* SpacesRpc.group.toHandlers(handlers);
   yield* RpcServer.make(SpacesRpc.group, WS_RPC_SERVER_OPTIONS).pipe(

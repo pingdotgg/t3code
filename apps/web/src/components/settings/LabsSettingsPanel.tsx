@@ -22,6 +22,7 @@ import { Button } from "../ui/button";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
 import { Switch } from "../ui/switch";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
+import { GoogleDriveRow } from "./GoogleDriveSettings";
 import { ScopedSwitch } from "./ScopedSwitch";
 import {
   SettingResetButton,
@@ -49,6 +50,7 @@ export function LabsSettingsPanel() {
         <BoringSidebarRow />
         <ThreadGroupsRow />
         <SpacesRow />
+        <GoogleDriveRow />
         <PageLinksRow />
         <ThreadGroupsRow />
         <ThreadGroupTintRow />

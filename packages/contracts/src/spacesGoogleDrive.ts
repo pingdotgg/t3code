@@ -222,6 +222,8 @@ export const SpaceDriveConflict = Schema.Struct({
   /** Null when that side deleted the block. */
   spaces: Schema.NullOr(SpaceDriveConflictVersion),
   google: Schema.NullOr(SpaceDriveConflictVersion),
+  /** False when the Doc's side cannot be written, so keeping Spaces would only conflict again. */
+  canKeepSpaces: Schema.Boolean,
 });
 export type SpaceDriveConflict = typeof SpaceDriveConflict.Type;
 

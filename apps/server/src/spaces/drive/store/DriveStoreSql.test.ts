@@ -30,6 +30,7 @@ const conflict = (conflictId: string) => ({
   blockId: C.SpaceBlockId.make("a"),
   spaces: paragraph("mine"),
   google: null,
+  canKeepSpaces: true,
 });
 
 const withStore = <A, E>(dbPath: string, use: Effect.Effect<A, E, DriveStore>) =>

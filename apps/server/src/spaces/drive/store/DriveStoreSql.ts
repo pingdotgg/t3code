@@ -13,6 +13,7 @@ import {
   type DriveBaseEntry,
   type DriveConflict,
   type DriveElement,
+  type DrivePendingImage,
   type DriveStoredAccount,
   type DriveStoredLink,
 } from "../types.ts";
@@ -39,6 +40,7 @@ interface LinkRow {
   readonly pause_reason: C.SpaceDrivePauseReason | null;
   readonly guard: string | null;
   readonly last_synced_at: string | null;
+  readonly pending_images: string | null;
 }
 
 interface BaseRow {
@@ -53,6 +55,7 @@ interface ConflictRow {
   readonly conflict_id: C.SpaceDriveConflictId;
   readonly spaces_element: string | null;
   readonly google_element: string | null;
+  readonly can_keep_spaces: number;
 }
 
 const accountFromRow = (row: AccountRow): DriveStoredAccount => ({
@@ -85,6 +88,7 @@ const conflictFromRow = Effect.fnUntraced(function* (row: ConflictRow) {
     blockId: row.block_id,
     spaces: row.spaces_element === null ? null : yield* decodeElement(row.spaces_element),
     google: row.google_element === null ? null : yield* decodeElement(row.google_element),
+    canKeepSpaces: row.can_keep_spaces === 1,
   } satisfies DriveConflict;
 });
 
@@ -98,6 +102,13 @@ const linkFromRow = Effect.fnUntraced(function* (row: LinkRow) {
     pauseReason: row.pause_reason,
     guard: row.guard === null ? null : yield* decodeGuard(row.guard),
     lastSyncedAt: row.last_synced_at,
+    ...(row.pending_images === null
+      ? {}
+      : {
+          pendingImages: (yield* decodeJson(
+            row.pending_images,
+          )) as ReadonlyArray<DrivePendingImage>,
+        }),
   } satisfies DriveStoredLink;
 });
 
@@ -214,6 +225,15 @@ export const make = <E>(acquire: Effect.Effect<SqlClient.SqlClient, E>): DriveSt
       WHERE page_id = ${pageId}`;
   }, fail("setPause"));
 
+  const setPendingImages = Effect.fn("SpacesDriveStore.setPendingImages")(function* (
+    pageId: C.SpacePageId,
+    images: ReadonlyArray<DrivePendingImage>,
+  ) {
+    const sql = yield* acquire;
+    yield* sql`UPDATE spaces_drive_links SET pending_images = ${yield* encodeJson(images)}
+      WHERE page_id = ${pageId}`;
+  }, fail("setPendingImages"));
+
   const deleteLink = Effect.fn("SpacesDriveStore.deleteLink")(function* (pageId: C.SpacePageId) {
     const sql = yield* acquire;
     yield* sql`DELETE FROM spaces_drive_links WHERE page_id = ${pageId}`;
@@ -234,7 +254,8 @@ export const make = <E>(acquire: Effect.Effect<SqlClient.SqlClient, E>): DriveSt
     yield* sql.withTransaction(
       Effect.gen(function* () {
         const linked = yield* sql`UPDATE spaces_drive_links
-          SET revision_id = ${input.revisionId}, last_synced_at = ${input.syncedAt}
+          SET revision_id = ${input.revisionId}, last_synced_at = ${input.syncedAt},
+            pending_images = NULL
           WHERE page_id = ${input.pageId} RETURNING page_id`;
         if (linked.length === 0) return;
         yield* sql`DELETE FROM spaces_drive_base_blocks WHERE page_id = ${input.pageId}`;
@@ -242,10 +263,10 @@ export const make = <E>(acquire: Effect.Effect<SqlClient.SqlClient, E>): DriveSt
         yield* insertBase(sql, input.pageId, input.base);
         for (const conflict of input.conflicts) {
           yield* sql`INSERT INTO spaces_drive_conflicts
-              (page_id, block_id, conflict_id, spaces_element, google_element)
+              (page_id, block_id, conflict_id, spaces_element, google_element, can_keep_spaces)
             VALUES (${input.pageId}, ${conflict.blockId}, ${conflict.conflictId},
               ${yield* encodeElement(conflict.spaces)},
-              ${yield* encodeElement(conflict.google)})`;
+              ${yield* encodeElement(conflict.google)}, ${conflict.canKeepSpaces ? 1 : 0})`;
         }
       }),
     );
@@ -256,7 +277,7 @@ export const make = <E>(acquire: Effect.Effect<SqlClient.SqlClient, E>): DriveSt
   ) {
     const sql = yield* acquire;
     const rows = yield* sql<ConflictRow>`SELECT c.block_id, c.conflict_id,
-        c.spaces_element, c.google_element
+        c.spaces_element, c.google_element, c.can_keep_spaces
       FROM spaces_drive_conflicts c
       LEFT JOIN spaces_drive_base_blocks b
         ON b.page_id = c.page_id AND b.block_id = c.block_id
@@ -301,6 +322,7 @@ export const make = <E>(acquire: Effect.Effect<SqlClient.SqlClient, E>): DriveSt
     findLinkByFile,
     createLink,
     setPause,
+    setPendingImages,
     deleteLink,
     getBase,
     commitCycle,

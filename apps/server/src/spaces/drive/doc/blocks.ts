@@ -1,7 +1,13 @@
 import * as C from "@t2code/contracts/spaces";
 import * as Schema from "effect/Schema";
 
-import type { DriveBaseEntry, DriveElement, DrivePageElement, DriveRun } from "../types.ts";
+import type {
+  DriveBaseEntry,
+  DriveElement,
+  DrivePageElement,
+  DrivePendingImage,
+  DriveRun,
+} from "../types.ts";
 import { commonEnds, driveLink, normalizeRuns, sanitizeDriveText } from "./runs.ts";
 
 const isKnown = Schema.is(C.SpaceKnownBlock);
@@ -10,7 +16,7 @@ const isTable = Schema.is(C.SpaceTableBlock);
 const LIST_TYPES: ReadonlyArray<string> = ["bulleted_item", "numbered_item", "todo_item"];
 const SYNCED_MARKS: ReadonlyArray<string> = ["bold", "italic", "strike", "link"];
 
-export function driveRuns(runs: C.SpaceRichText): ReadonlyArray<DriveRun> {
+function driveRuns(runs: C.SpaceRichText): ReadonlyArray<DriveRun> {
   return normalizeRuns(
     runs.map((run) => {
       const has = (type: string) => run.marks.some((mark) => mark.type === type);
@@ -30,6 +36,7 @@ function blockElement(
   block: C.SpaceBlock,
   depth: number,
   base: DriveBaseEntry | undefined,
+  pendingObjectId: string | undefined,
 ): DriveElement | null {
   if (block.type === "table") {
     return isTable(block)
@@ -62,7 +69,8 @@ function blockElement(
       };
     // Only an image that came from the Doc is in it.
     case "image":
-      return base?.element.kind === "image" ? base.element : null;
+      if (base?.element.kind === "image") return base.element;
+      return pendingObjectId === undefined ? null : { kind: "image", objectId: pendingObjectId };
     default:
       return null;
   }
@@ -78,13 +86,16 @@ export interface DrivePageProjection {
  * Projects a page's live blocks in reading order. Only list items carry their children into the
  * Doc. `docDividers` is how many dividers the Doc has now: one beyond those in the base may be a
  * divider a crashed cycle already put on the page, so unbased ones are offered to the merge.
+ * `pendingImages` names the Doc object of each image block such a cycle added.
  */
 export function pageElements(
   blocks: ReadonlyArray<C.SpaceBlock>,
   base: ReadonlyArray<DriveBaseEntry>,
   docDividers = 0,
+  pendingImages: ReadonlyArray<DrivePendingImage> = [],
 ): DrivePageProjection {
   const based = new Map(base.map((entry) => [entry.blockId, entry]));
+  const pending = new Map(pendingImages.map((image) => [image.blockId, image.objectId]));
   const children = new Map<C.SpaceBlockId | null, Array<C.SpaceBlock>>();
   for (const block of blocks) {
     const siblings = children.get(block.parentId);
@@ -102,7 +113,7 @@ export function pageElements(
       let element: DriveElement | null = null;
       // Under a list item, only list items have a place in the Doc.
       if (!local && (depth === 0 || list)) {
-        element = blockElement(block, depth, based.get(block.id));
+        element = blockElement(block, depth, based.get(block.id), pending.get(block.id));
         if (block.type === "divider" && isKnown(block)) {
           if (based.has(block.id)) element = { kind: "divider" };
           else if (spareDividers > 0) {

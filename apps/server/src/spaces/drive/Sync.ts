@@ -29,7 +29,7 @@ import {
 } from "./types.ts";
 import { isMediaType, newBlockId, type Workspace } from "./Workspace.ts";
 
-export const DRIVE_ACTOR: C.SpaceActor = { kind: "agent", label: "Google Drive" };
+export const DRIVE_ACTOR: C.SpaceActor = { kind: "agent", label: "Google Drive", sync: true };
 
 const isGoogleError = Schema.is(GoogleApiError);
 const ROUNDS = 3;
@@ -125,6 +125,7 @@ export const makeSync = (deps: SyncDependencies) => {
   const done: CycleOutcome = { kind: "done" };
 
   const run = Effect.fnUntraced(function* (link: DriveStoredLink, account: DriveStoredAccount) {
+    let pendingImages = link.pendingImages ?? [];
     for (let round = 0; round < ROUNDS; round++) {
       if (!(yield* deps.enabled)) return done;
       const { page, blocks } = yield* workspace.readPage(link.pageId);
@@ -147,6 +148,7 @@ export const makeSync = (deps: SyncDependencies) => {
         blocks,
         base,
         doc.filter((item) => item.element.kind === "divider").length,
+        pendingImages,
       );
       const result = mergeDrive({
         base,
@@ -222,6 +224,16 @@ export const makeSync = (deps: SyncDependencies) => {
       let pageRevision = page.revision;
       if (mutations.length > 0) {
         if (!(yield* deps.enabled)) return done;
+        // Recorded first: after a crash before the commit, these blocks are matched, not added twice.
+        const adding = result.pageOps.flatMap((op) =>
+          op.kind === "insert" && op.element.kind === "image" && !byId.has(op.blockId)
+            ? [{ blockId: op.blockId, objectId: op.element.objectId }]
+            : [],
+        );
+        if (adding.length > 0) {
+          pendingImages = [...pendingImages.filter((image) => byId.has(image.blockId)), ...adding];
+          yield* store.setPendingImages(link.pageId, pendingImages);
+        }
         const saved = yield* workspace.applyBlocks({
           pageId: link.pageId,
           baseRevision: page.revision,

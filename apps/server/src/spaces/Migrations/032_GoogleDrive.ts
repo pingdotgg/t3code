@@ -22,6 +22,7 @@ export default Effect.gen(function* () {
     pause_reason TEXT,
     guard TEXT CHECK (guard IS NULL OR json_valid(guard)),
     last_synced_at TEXT,
+    pending_images TEXT CHECK (pending_images IS NULL OR json_valid(pending_images)),
     created_at TEXT NOT NULL
   )`;
   yield* sql`CREATE INDEX spaces_drive_links_by_account ON spaces_drive_links(account_id, page_id)`;
@@ -42,6 +43,7 @@ export default Effect.gen(function* () {
     conflict_id TEXT NOT NULL UNIQUE,
     spaces_element TEXT CHECK (spaces_element IS NULL OR json_valid(spaces_element)),
     google_element TEXT CHECK (google_element IS NULL OR json_valid(google_element)),
+    can_keep_spaces INTEGER NOT NULL CHECK (can_keep_spaces IN (0,1)),
     PRIMARY KEY (page_id, block_id)
   ) WITHOUT ROWID`;
 });

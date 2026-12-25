@@ -28,6 +28,8 @@ export const SpaceActor = Schema.Union([
     kind: Schema.Literal("agent"),
     threadId: Schema.optionalKey(ThreadId),
     label: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(SPACE_ACTOR_LABEL_MAX))),
+    /** Written by a server sync, not an agent: named by `label`, with nothing to review. */
+    sync: Schema.optionalKey(Schema.Literal(true)),
   }),
 ]);
 export type SpaceActor = typeof SpaceActor.Type;

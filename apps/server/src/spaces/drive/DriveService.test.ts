@@ -246,7 +246,7 @@ it.effect("carries edits both ways and keeps both versions of a paragraph edited
       const { entries } = yield* spaces.listPageRevisions({ ...env, pageId });
       assert.deepInclude(
         entries.map((entry) => entry.actor),
-        { kind: "agent", label: "Google Drive" },
+        { kind: "agent", label: "Google Drive", sync: true },
       );
 
       for (const keep of ["spaces", "google"] as const) {
@@ -325,6 +325,40 @@ it.effect("converges when the Doc moves on mid-write or the write's answer is lo
   );
 });
 
+it.effect("does not add a Doc image twice after a crash before the base was saved", () => {
+  const fake = FakeGoogle.makeFakeGoogle();
+  fake.addImage(IMAGE_URI, PNG);
+  return harness(
+    fake,
+    Effect.gen(function* () {
+      const drive = yield* DriveService.SpacesDrive;
+      const spaces = yield* SpacesService.SpacesService;
+      const { pageId, target } = yield* linkDoc(fake);
+      const sql = yield* spaces.database;
+      const images = Effect.map(readBlocks(pageId), ({ blocks }) =>
+        blocks.filter((block) => block.type === "image").map((block) => block.id),
+      );
+
+      // The page write lands and saving the base fails, as a crash between them would.
+      yield* sql`CREATE TRIGGER crash BEFORE UPDATE OF revision_id ON spaces_drive_links
+        BEGIN SELECT RAISE(ABORT, 'crash'); END`;
+      fake.addDocument("doc", "Notes", [
+        "Alpha",
+        "Beta",
+        "Gamma",
+        { image: { objectId: "image-1", contentUri: IMAGE_URI } },
+      ]);
+      yield* drive.syncNow(target);
+      const added = yield* images;
+      assert.lengthOf(added, 1);
+
+      yield* sql`DROP TRIGGER crash`;
+      assert.strictEqual((yield* drive.syncNow(target)).link?.state, "synced");
+      assert.deepStrictEqual(yield* images, added);
+    }),
+  );
+});
+
 it.effect("asks before a deletion that would take most of a side", () => {
   const fake = FakeGoogle.makeFakeGoogle();
   return harness(
@@ -394,6 +428,9 @@ it.effect("asks to reconnect when Google drops the grant, and carries on afterwa
 
       yield* drive.disconnectAccount({ ...env, accountId });
       assert.strictEqual((yield* drive.syncNow(target)).link?.pauseReason, "account_disconnected");
+
+      yield* runImport(fake, [], accountId);
+      assert.strictEqual((yield* drive.syncNow(target)).link?.state, "synced");
     }),
   );
 });

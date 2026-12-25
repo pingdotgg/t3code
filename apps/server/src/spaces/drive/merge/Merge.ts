@@ -171,6 +171,8 @@ export function mergeDrive(input: DriveMergeInput): DriveMergeResult {
         blockId: item.blockId,
         spaces: p?.value.element ?? null,
         google: d?.value.element ?? null,
+        // With the block gone from the page, only a locked element refuses the deletion.
+        canKeepSpaces: !d || (p ? !pinned(d.value) : !d.value.locked),
       });
     };
     if (p && d) {

@@ -19,6 +19,7 @@ import * as Queue from "effect/Queue";
 import * as Deferred from "effect/Deferred";
 import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
+import * as DriveService from "../../server/src/spaces/drive/DriveService.ts";
 import * as SpacesRpc from "../../server/src/spaces/Rpc.ts";
 import * as RpcAuthorization from "../../server/src/auth/RpcAuthorization.ts";
 import { WS_RPC_SERVER_OPTIONS } from "../../server/src/ws.ts";
@@ -85,6 +86,7 @@ export const encodedRootRpc = Effect.fn("SpaceEditorServiceTest.encodedRootRpc")
   );
   const handlers = yield* SpacesRpc.handlers(callerId).pipe(
     Effect.provideService(SpacesService.SpacesService, service),
+    Effect.provide(Layer.mock(DriveService.SpacesDrive)({})),
   );
   const context = yield* SpacesRpc.group.toHandlers(handlers);
   yield* RpcServer.make(SpacesRpc.group, WS_RPC_SERVER_OPTIONS).pipe(

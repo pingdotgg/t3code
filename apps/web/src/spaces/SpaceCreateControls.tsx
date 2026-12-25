@@ -24,6 +24,7 @@ import { useEnvironmentQuery } from "../state/query";
 import { spacesEnvironment, useSpacesAvailability } from "../state/spaces";
 import { spaceRootReorder } from "./sessionRuntime";
 import { duplicateSpacePage, useSpacesFeatures } from "./pageActions";
+import { openSpaceDriveImport, useSpaceDriveImportAvailable } from "./spaceDriveImport";
 
 const SpaceTemplatePicker = lazy(() => import("./SpaceTemplatePicker"));
 const SpaceDraftWithAgentDialog = lazy(() =>
@@ -112,6 +113,7 @@ export function CreatePageButton({
   fromTemplate?: boolean;
 }) {
   const features = useSpacesFeatures(environmentId);
+  const driveImport = useSpaceDriveImportAvailable(environmentId);
   return (
     <OwnerGate environmentId={environmentId}>
       {(owner) => (
@@ -124,6 +126,7 @@ export function CreatePageButton({
           owner={owner}
           templates={features.pageDuplicate === true && fromTemplate}
           draft={features.agentAsk === true && fromTemplate}
+          drive={driveImport && fromTemplate}
         />
       )}
     </OwnerGate>
@@ -168,6 +171,7 @@ function PageButton({
   owner,
   templates,
   draft,
+  drive,
 }: {
   environmentId: EnvironmentId;
   spaceId: SpaceId | undefined;
@@ -177,6 +181,7 @@ function PageButton({
   owner: SpaceRootReorder;
   templates: boolean;
   draft: boolean;
+  drive: boolean;
 }) {
   const gt = useGT();
   const navigate = useNavigate();
@@ -206,7 +211,7 @@ function PageButton({
       </Button>
     </Reason>
   );
-  if (!templates && !draft) return main;
+  if (!templates && !draft && !drive) return main;
   return (
     <>
       <Group>
@@ -237,6 +242,16 @@ function PageButton({
             {draft ? (
               <MenuItem onClick={() => setDrafting(true)}>
                 <T>Draft with agent…</T>
+              </MenuItem>
+            ) : null}
+            {drive ? (
+              <MenuItem
+                onClick={() => {
+                  onNavigate?.();
+                  openSpaceDriveImport({ environmentId, spaceId: space?.id });
+                }}
+              >
+                <T>Import from Google Drive…</T>
               </MenuItem>
             ) : null}
           </MenuPopup>

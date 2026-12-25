@@ -95,3 +95,11 @@ point that skips the MCP invoke wrapper would be recorded as the user. The menti
 `spaces_blocks`, so every payload writer updates it. A version can be rebuilt or restored only while
 every later revision preimage is retained, so code that skips `RevisionStore.capture` or evicts a
 middle revision breaks history. Reviewing an agent's edits keeps its Keep state on each device and the server knows only revisions, so rejecting is a restore limited to the chosen blocks and the run's revisions, and blocks edited after the run are skipped, never overwritten. A database row run is a user action, so only the session's later page edits carry the agent actor. Public page links that show databases follow [their own boundary rules](./spaces-public-databases.md).
+
+Google Docs sync is a [three-way merge](../../apps/server/src/spaces/drive/merge/Merge.ts) of the
+page, the Doc and the content both had at the last sync, and it edits only the ranges that changed.
+It must never replace a whole Doc: a page holds only part of what a Doc can, so a rewrite would
+destroy comments, suggestions, styling and unsupported elements. Without the base it could not tell
+an edit on one side from a deletion on the other. A
+[cycle](../../apps/server/src/spaces/drive/Sync.ts) advances the base only after both writes succeed,
+each guarded by the revision it read, so an interrupted cycle repeats and converges.

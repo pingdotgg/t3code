@@ -186,7 +186,12 @@ describe("searchSettings", () => {
       )
       .map((item) => item.id);
 
-    expect(blockedInAllScope).toEqual(["spaces", "page-links", "worktree-fast-checkout"]);
+    expect(blockedInAllScope).toEqual([
+      "spaces",
+      "google-drive",
+      "page-links",
+      "worktree-fast-checkout",
+    ]);
   });
 
   it("opens commit and pull request writing targets from project and checkout scopes", () => {

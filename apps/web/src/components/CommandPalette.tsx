@@ -64,6 +64,7 @@ import {
   ArrowLeftIcon,
   BotIcon,
   BugIcon,
+  CloudDownloadIcon,
   ChartNoAxesColumnIcon,
   CheckIcon,
   ChevronRightIcon,
@@ -317,7 +318,7 @@ import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { threadRecentUse } from "@t2code/shared/paletteSearch";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { useSpacesEnvironments } from "../state/spaces";
-import { SpacePageId } from "@t2code/contracts/spaces";
+import { SpaceId, SpacePageId } from "@t2code/contracts/spaces";
 import { requestSendLaterFromComposer } from "./chat/sendLaterEvents";
 import { useCommandPaletteSpacePageGroups } from "./CommandPaletteSpacePageItems";
 import { openSpaceCommentsPanel } from "../spaces/comments/spaceCommentsPanelState";
@@ -326,6 +327,11 @@ import { openSpaceAskAgent } from "../spaces/agent/askAgentState";
 import { openSpacePageHistory } from "../spaces/history/historyState";
 import { agentReviewSupported, openSpaceAgentReview } from "../spaces/review/reviewState";
 import { useSpacesFeatures } from "../spaces/pageActions";
+import {
+  openSpaceDriveImport,
+  SpaceDriveImportDialogHost,
+  useSpaceDriveImportEnvironments,
+} from "../spaces/spaceDriveImport";
 
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
@@ -437,6 +443,7 @@ export function CommandPalette({ children }: { children: ReactNode }) {
           submenuEscapeRef={submenuEscapeRef}
         />
       </CommandDialog>
+      <SpaceDriveImportDialogHost />
     </ComposerHandleContext>
   );
 }
@@ -628,6 +635,17 @@ function OpenCommandPaletteDialog(props: {
   const openPageFeatures = useSpacesFeatures(openSpacePage?.environmentId ?? null);
   const openPageHasHistory = openPageFeatures.pageHistory === true;
   const openPageHasAgentReview = agentReviewSupported(openPageFeatures);
+  const driveImportEnvironments = useSpaceDriveImportEnvironments();
+  const openSpace = useParams({
+    strict: false,
+    select: (params) =>
+      "environmentId" in params && "spaceId" in params
+        ? {
+            environmentId: EnvironmentId.make(params.environmentId),
+            spaceId: SpaceId.make(params.spaceId),
+          }
+        : null,
+  });
   const desktopLocalBootstraps = useDesktopLocalBootstraps();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const settingsSearchItems = useCommandPaletteSettingsItems(deferredQuery.trim().length > 0);
@@ -2218,6 +2236,24 @@ function OpenCommandPaletteDialog(props: {
       icon: <ListChecksIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         openSpaceAgentReview(openSpacePage);
+      },
+    });
+  // The open space when it can take an import, else another environment's default space.
+  const driveImportTarget =
+    openSpace !== null && driveImportEnvironments.includes(openSpace.environmentId)
+      ? openSpace
+      : driveImportEnvironments[0] === undefined
+        ? null
+        : { environmentId: driveImportEnvironments[0] };
+  if (driveImportTarget !== null)
+    actionItems.push({
+      kind: "action",
+      value: "action:import-from-google-drive",
+      title: gt`Import from Google Drive…`,
+      searchTerms: ["import", "google", "drive", "docs", "pdf", "spaces", "sync"],
+      icon: <CloudDownloadIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        openSpaceDriveImport(driveImportTarget);
       },
     });
   if (spacesSupported)

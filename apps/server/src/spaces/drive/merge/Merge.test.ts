@@ -195,7 +195,7 @@ describe("mergeDrive", () => {
     };
     const first = sync(edited);
     expect(writes(first.result)).toEqual([]);
-    expect(first.result.conflicts).toHaveLength(1);
+    expect(first.result.conflicts).toMatchObject([{ canKeepSpaces: true }]);
     const again = sync(first.next);
     expect(writes(again.result)).toEqual([]);
     expect(again.result.conflicts).toEqual(first.result.conflicts);
@@ -251,11 +251,11 @@ describe("mergeDrive", () => {
       page: [state.page[0]!, block("b1", p("chip rewritten")), state.page[3]!],
     });
     expect(edited.result.docOps).toEqual([]);
-    expect(edited.result.conflicts).toHaveLength(1);
+    expect(edited.result.conflicts).toMatchObject([{ canKeepSpaces: false }]);
     expect(texts(edited.next.doc)).toEqual(["intro", "has a chip", "image", "outro"]);
     const removed = sync({ ...state, doc, page: [state.page[0]!, state.page[2]!] });
     expect(texts(removed.next.doc)).toEqual(["intro", "has a chip", "image"]);
-    expect(removed.result.conflicts).toHaveLength(1);
+    expect(removed.result.conflicts).toMatchObject([{ canKeepSpaces: false }]);
   });
 
   it.each([

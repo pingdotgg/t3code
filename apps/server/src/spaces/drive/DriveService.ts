@@ -424,9 +424,11 @@ const make = Effect.gen(function* () {
   ) {
     yield* admit(input.environmentId);
     const { reconnectAccountId } = input;
+    // A disconnected account has no row left, but its links still name it.
     if (
       reconnectAccountId !== undefined &&
-      !(yield* store.listAccounts).some((account) => account.accountId === reconnectAccountId)
+      !(yield* store.listAccounts).some((account) => account.accountId === reconnectAccountId) &&
+      !(yield* store.listLinks).some((link) => link.accountId === reconnectAccountId)
     )
       return yield* fail("account_not_found");
     const attempt = yield* auth.begin({ caller, reconnectAccountId });
@@ -586,6 +588,7 @@ const make = Effect.gen(function* () {
         blockId: conflict.blockId,
         spaces: conflictVersion(conflict.spaces),
         google: conflictVersion(conflict.google),
+        canKeepSpaces: conflict.canKeepSpaces,
       })),
     } satisfies C.SpaceDriveConflictsResult;
   }, api);

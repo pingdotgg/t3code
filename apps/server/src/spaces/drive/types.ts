@@ -123,6 +123,8 @@ export interface DriveConflict {
   /** Null when that side deleted the block. */
   readonly spaces: DriveElement | null;
   readonly google: DriveElement | null;
+  /** False when the Doc element cannot be written, so a Spaces choice would come straight back. */
+  readonly canKeepSpaces: boolean;
 }
 
 // Page ops go through the revision-checked service path as actor { kind: "agent",
@@ -339,6 +341,13 @@ export interface DriveStoredLink {
   readonly pauseReason: SpaceDrivePauseReason | null;
   readonly guard: SpaceDriveDeletionGuard | null;
   readonly lastSyncedAt: string | null;
+  /** Image blocks a cycle set out to add; only a commit clears them. */
+  readonly pendingImages?: ReadonlyArray<DrivePendingImage>;
+}
+
+export interface DrivePendingImage {
+  readonly blockId: SpaceBlockId;
+  readonly objectId: string;
 }
 
 type Stored<A> = Effect.Effect<A, DriveStoreError>;
@@ -364,6 +373,10 @@ export class DriveStore extends Context.Service<
         readonly reason: SpaceDrivePauseReason | null;
         readonly guard: SpaceDriveDeletionGuard | null;
       },
+    ) => Stored<void>;
+    readonly setPendingImages: (
+      pageId: SpacePageId,
+      images: ReadonlyArray<DrivePendingImage>,
     ) => Stored<void>;
     /** Removes the link with its base and conflicts; the page and the Doc stay. */
     readonly deleteLink: (pageId: SpacePageId) => Stored<void>;

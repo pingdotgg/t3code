@@ -618,6 +618,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["pages documents library enable disable"],
   },
   {
+    id: "google-drive",
+    title: msg("Google Drive"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [msg("beta google drive docs spaces import sync account client id secret")],
+  },
+  {
     id: "screen-reader-announcements",
     title: msg("Screen reader announcements"),
     to: "/settings/chat",

@@ -30,6 +30,7 @@ import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelSt
 import { RowPeekContext } from "./databases/row/rowPeekContext";
 import { SpacePinButton } from "./SpacePinButton";
 import { SpacePageShareStatus } from "./SpacePageShareStatus";
+import { SpaceDriveSyncStatus } from "./SpaceDriveSyncStatus";
 import { SpaceCommentsButton } from "./comments/SpaceCommentsButton";
 import { SpacesUnavailable } from "./SpacesUnavailable";
 import { SpaceDocumentSurface } from "./SpaceDocumentSurface";
@@ -425,6 +426,11 @@ function SpacePageMetadata({
         <SpaceAgentReviewButton environmentId={target.environmentId} pageId={page.id} />
         <SpacePageSessions environmentId={target.environmentId} pageId={page.id} />
         <SpaceCommentsButton environmentId={target.environmentId} pageId={page.id} />
+        <SpaceDriveSyncStatus
+          environmentId={target.environmentId}
+          spaceId={page.spaceId}
+          pageId={page.id}
+        />
         <SpacePageShareStatus environmentId={target.environmentId} pageId={page.id} />
         <SpacePinButton environmentId={target.environmentId} page={page} />
         <SpacePageMenu
