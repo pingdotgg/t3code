@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { use, useState } from "react";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import ChatMarkdown from "~/components/ChatMarkdown";
+import { MarkdownFindContext } from "~/components/chat/markdownFindContext";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 import type { MarkdownPiece } from "./markdownPieces";
@@ -29,12 +30,11 @@ export function FileMarkdownPreview(props: {
     | undefined;
 }) {
   const { piece, onTaskListChange } = props;
-  // Every edit parses the whole file again. Keeping a tree that came out the same leaves the
+  // Every edit makes the pieces again. Keeping a tree that came out the same leaves the
   // piece's DOM alone, and with it the reader's selection.
-  const [tree, setTree] = useState(piece.tree);
-  if (tree !== piece.tree && JSON.stringify(tree) !== JSON.stringify(piece.tree)) {
-    setTree(piece.tree);
-  }
+  const next = use(MarkdownFindContext) ? piece.findTree : piece.tree;
+  const [tree, setTree] = useState(next);
+  if (tree !== next && JSON.stringify(tree) !== JSON.stringify(next)) setTree(next);
 
   return (
     <ChatMarkdown

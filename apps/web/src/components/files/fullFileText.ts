@@ -129,7 +129,7 @@ export function useFullFileText(src: string, preview: string): FullFileText {
   return { text: text.length >= preview.length ? text : preview, done: false };
 }
 
-/** The finished text's Markdown pieces, kept as long as its text; parsing 12 MB takes about 1 s. */
+/** The finished text's Markdown pieces, kept as long as its text; parsing 12 MB takes over 100 ms. */
 const makeFullFileMarkdownAtom = (math: boolean) =>
   Atom.family((src: string) =>
     Atom.make((get) => {

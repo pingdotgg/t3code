@@ -65,6 +65,15 @@ describe("splitMarkdown", () => {
     },
   );
 
+  it("keeps a list whole when a blank line in it has spaces", () => {
+    const item = "- one\n  \n  two\n";
+    const { pieces } = splitMarkdown(`Intro\n\n${item.repeat(1_000)}\nEnd\n`);
+    expect(pieces.map((piece) => piece.text)).toEqual([
+      "Intro\n\n",
+      `${item.repeat(1_000)}\nEnd\n`,
+    ]);
+  });
+
   it("goes on from an earlier split, to the same pieces", () => {
     const text = `${SECTION.repeat(40)}[a]: /one\n\n${SECTION.repeat(40)}[b]: /two`;
     let split: MarkdownSplit = splitMarkdown(text, { budgetMs: 0 });

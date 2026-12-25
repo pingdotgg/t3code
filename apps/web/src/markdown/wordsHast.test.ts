@@ -5,6 +5,7 @@ import {
   escapeAsterisksOutsideMath,
   markdownMathRanges,
   markdownReferenceDefinitions,
+  wordsBlocks,
   wordsHast,
   type WordsHastOptions,
 } from "./wordsHast";
@@ -700,5 +701,37 @@ describe("wordsHast", () => {
     );
     expect(html).not.toMatch(/onload|javascript|position|<a |<script/);
     expect(html).toContain('aria-label="y"');
+  });
+
+  it("gives a file's blocks one at a time, last first, as it gives the whole file", () => {
+    const markdown = [
+      "# Setup\n\nSee [docs][d], a note[^n] and é $x_1$.",
+      '# Setup\n\n<a id="setup-2">x</a>',
+      // An HTML parser closes `<p>` at `<h2>`, and drops table parts outside a table.
+      '<p align="center">\n<h2>Setup</h2>\ntext\n</p>',
+      "text\n<td>\n\nArray<string> and `<p>`",
+      "<ul>\n<li>a\n<li>b\n</ul>\n\n<a>bare</a> <svg><b>b</svg>",
+      "> [!NOTE]\n> one\n\n> \\[!NOTE]\n> two",
+      "- [ ] task\n\n| a |\n|--|\n| $a|b$ |",
+      "<b>\n\nunclosed\n\n# Setup",
+      "[d]: https://example.com\n[^n]: Note",
+    ].join("\n\n");
+    const options = { ...ASSISTANT, questions: false, math: true, mathSearch: true };
+    const blocksHtml = (text: string) => {
+      const { blocks, hast } = wordsBlocks(text, true);
+      const html = blocks.map(() => "");
+      for (let index = blocks.length - 1; index >= 0; index--) {
+        html[index] = toHtml(hast(index, index + 1, true)).trim();
+      }
+      return html;
+    };
+    const blocks = blocksHtml(markdown);
+    expect(blocks.length).toBeGreaterThan(10);
+    expect(blocks.join("\n").replace(/\n+/g, "\n")).toBe(
+      toHtml(wordsHast(markdown, options)).replace(/\n+/g, "\n"),
+    );
+    // A copied position is told from Words' own by the whole file.
+    const copied = `${markdown}\n\n<p data-sourcepos="0-5">x</p>`;
+    expect(blocksHtml(copied)).toEqual([toHtml(wordsHast(copied, options)).trim()]);
   });
 });
