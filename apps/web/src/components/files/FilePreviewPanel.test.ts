@@ -686,7 +686,7 @@ Third}`;
             { kind: "text", text: "string fallback" },
             { kind: "text", text: "space fallback" },
             { kind: "text", text: "42\n" },
-            { kind: "text", text: "100%|##########|\ndone\nX  ready\n" },
+            { kind: "text", text: "100%|##########|\ndone\nX ready\n" },
             { kind: "html", text: "<b>Results</b>" },
             { kind: "text", text: "| a |\n|---|" },
             { kind: "text", text: "plain wins" },
@@ -804,7 +804,7 @@ Third}`;
     ).toThrow(expect.objectContaining({ code: "notebook-unsupported" }));
   });
 
-  it("applies saved line erases only to notebook stream output", () => {
+  it("applies saved line erases to notebook streams and results", () => {
     const result = openNotebook(
       bytes(
         JSON.stringify({
@@ -826,7 +826,7 @@ Third}`;
                 },
                 {
                   output_type: "execute_result",
-                  data: { "text/plain": "\u001b[1Gready\u001b[2K" },
+                  data: { "text/plain": "loading\u001b[2K\u001b[1Gready" },
                 },
               ],
             },

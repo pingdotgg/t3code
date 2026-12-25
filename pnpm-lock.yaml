@@ -2095,9 +2095,6 @@ importers:
       ffi-rs:
         specifier: 1.3.7
         version: 1.3.7
-      get-east-asian-width:
-        specifier: ^1.6.0
-        version: 1.6.0
       gt-i18n:
         specifier: 1.0.40
         version: 1.0.40(patch_hash=5126b6d63c869104ca0c002d982627211d0c6d246eb648e1e020227020c2343c)

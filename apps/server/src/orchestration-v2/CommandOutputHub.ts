@@ -11,7 +11,6 @@ import {
   normalizeTerminalOutput,
   type TerminalOutputState,
   TERMINAL_OUTPUT_TAIL_CHARS,
-  terminalOutputResumeText,
 } from "@t3tools/shared/terminalOutput";
 import { commandItemOutput } from "@t3tools/shared/commandOutput";
 import * as Cause from "effect/Cause";
@@ -288,10 +287,10 @@ export const make = Effect.gen(function* () {
             if (tail === undefined) {
               return { kind: "replace", ...persistedCommandOutput(snapshotOutput), running: true };
             }
-            // Include terminal state so clients interpret later appends identically.
+            // The next append may finish a pending escape.
             return {
               kind: "replace",
-              text: terminalOutputResumeText(tail),
+              text: tail.text + tail.pending,
               truncated: tail.truncated,
               running: true,
             };
