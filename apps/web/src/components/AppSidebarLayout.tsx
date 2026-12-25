@@ -29,14 +29,10 @@ import { isEditableFocused } from "../lib/editableFocus";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
-import {
-  isRightPanelOpen,
-  pagePanelRef,
-  selectActiveRightPanel,
-  useRightPanelStore,
-} from "../rightPanelStore";
+import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { cn, isMacPlatform } from "../lib/utils";
+import { readPagePanelRef } from "../state/pagePanel";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { useClientSettings, useEnvironmentIdentificationMode } from "../hooks/useSettings";
 import {
@@ -144,7 +140,7 @@ function isKeybindingCaptureTarget(event: KeyboardEvent) {
 function readRoutePanelsOpen(router: AnyRouter) {
   const routeThreadRef = resolveThreadRouteRef(router.state.matches.at(-1)?.params ?? {});
   if (!routeThreadRef) {
-    const rightPanelOpen = isRightPanelOpen(pagePanelRef(router.state.location.pathname));
+    const rightPanelOpen = isRightPanelOpen(readPagePanelRef(router.state.location.pathname));
     return { terminalOpen: false, previewOpen: false, rightPanelOpen };
   }
   return {

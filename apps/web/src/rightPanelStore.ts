@@ -1928,13 +1928,6 @@ export function isRightPanelOpen(ref: ScopedThreadRef | null): boolean {
   return selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).isOpen;
 }
 
-/** The panel of a page that has its own instead of a thread's. */
-export function pagePanelRef(pathname: string): ScopedThreadRef | null {
-  if (pathname === "/pull-requests") return PULL_REQUESTS_PANEL_REF;
-  if (pathname === "/issues") return ISSUES_PANEL_REF;
-  return null;
-}
-
 function selectThreadPanelVisibility(
   byThreadKey: Record<string, ThreadPanelVisibility>,
   ref: ScopedThreadRef | null | undefined,

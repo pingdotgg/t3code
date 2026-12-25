@@ -21,7 +21,7 @@ import { createPortal } from "react-dom";
 
 import { resolveShortcutCommand } from "../../keybindings";
 import { isEditableFocused } from "../../lib/editableFocus";
-import { pagePanelRef } from "../../rightPanelStore";
+import { readPagePanelRef } from "../../state/pagePanel";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { registerCommands } from "../../shortcuts/dispatcher";
@@ -112,7 +112,7 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
 
   const routeThreadRef = () => resolveThreadRouteRef(router.state.matches.at(-1)?.params ?? {});
   const readShortcutContext = () =>
-    threadShortcutContext(routeThreadRef() ?? pagePanelRef(router.state.location.pathname));
+    threadShortcutContext(routeThreadRef() ?? readPagePanelRef(router.state.location.pathname));
 
   const navigateTo = (key: string) => {
     const ref = parseScopedThreadKey(key);
