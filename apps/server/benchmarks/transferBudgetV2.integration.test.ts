@@ -5,15 +5,21 @@ import { assert, it } from "@effect/vitest";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { AuthSessionId, EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION,
-  AuthSessionId,
-  AuthOrchestrationReadScope,
+} from "@t3tools/contracts/environment";
+import {
   EnvironmentHttpApi,
-  EnvironmentId,
   EnvironmentAuthenticatedAuth,
   EnvironmentAuthenticatedPrincipal,
+  type EnvironmentOrchestrationShellSnapshotQuery,
+  type EnvironmentOrchestrationThreadBoundedSnapshotQuery,
+  type EnvironmentOrchestrationThreadHistoryQuery,
+} from "@t3tools/contracts/environmentHttp";
+import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2RpcSchemas,
   OrchestrationV2ThreadBoundedSnapshot,
@@ -23,16 +29,12 @@ import {
   OrchestrationV2ShellResumable,
   OrchestrationV2GetThreadProjectionError,
   OrchestrationV2GetShellSnapshotError,
-  ProviderDriverKind,
-  type EnvironmentOrchestrationShellSnapshotQuery,
-  type EnvironmentOrchestrationThreadBoundedSnapshotQuery,
-  type EnvironmentOrchestrationThreadHistoryQuery,
   type OrchestrationV2SubscribeShellInput,
   type OrchestrationV2SubscribeThreadInput,
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2ShellStreamItem,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as Context from "effect/Context";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -46,21 +48,33 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
-import { HttpRouter, HttpServer } from "effect/http";
-import { Rpc, RpcGroup, RpcServer, RpcSerialization } from "effect/rpc";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
+import * as Rpc from "effect/rpc/Rpc";
+import * as RpcGroup from "effect/rpc/RpcGroup";
+import * as RpcServer from "effect/rpc/RpcServer";
+import * as RpcSerialization from "effect/rpc/RpcSerialization";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as ServerConfig from "../src/config.ts";
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
+import * as ServerSettings from "../src/serverSettings.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
+import * as OrchestrationCommandReceipts from "../src/persistence/OrchestrationCommandReceipts.ts";
 import * as OrchestrationEventStore from "../src/persistence/OrchestrationEventStore.ts";
-import * as EventStore from "../src/orchestration-v2/EventStore.ts";
+import * as CommandReceiptStore from "../src/orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../src/orchestration-v2/EventSink.ts";
+import * as LegacyV1ThreadImporter from "../src/orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagementService from "../src/orchestration-v2/ThreadManagementService.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import * as ProjectService from "../src/project/ProjectService.ts";
 import * as ProjectEnrichmentService from "../src/project/ProjectEnrichmentService.ts";
+import * as WorkspacePaths from "../src/workspace/WorkspacePaths.ts";
 import * as OrchestrationHttp from "../src/orchestration-v2/http.ts";
 import * as ServerHttp from "../src/http.ts";
 import { subscribeOrchestrationV2Thread, subscribeOrchestrationV2Shell } from "../src/ws.ts";
+import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 import {
   measureHttpGet,
   openMeasuredWsClient,
@@ -125,7 +139,9 @@ const CLIENT_SHELL_OPT_INS = {
   omitOlderSettled: "1",
   compactShell: "1",
   compactIds: "1",
-} satisfies Required<Omit<typeof EnvironmentOrchestrationShellSnapshotQuery.Type, "resumeFrom">>;
+} satisfies Required<
+  Omit<typeof EnvironmentOrchestrationShellSnapshotQuery.Type, "resumeFrom" | "eventLogId">
+>;
 const CLIENT_THREAD_SUBSCRIPTION = {
   requestCompletionMarker: true,
   acceptBoundedSnapshot: true,
@@ -138,8 +154,14 @@ const CLIENT_THREAD_SUBSCRIPTION = {
   acceptCompactItemBodies: true,
   acceptPrunedOffWindowMessages: true,
   acceptHistoryGap: true,
-} satisfies Required<Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence">>;
-type ShellResumeField = "afterSequence" | "httpSnapshotFallback" | "knownProjectIdentities";
+} satisfies Required<
+  Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence" | "eventLogId">
+>;
+type ShellResumeField =
+  | "afterSequence"
+  | "eventLogId"
+  | "httpSnapshotFallback"
+  | "knownProjectIdentities";
 const CLIENT_SHELL_SUBSCRIPTION = {
   requestCompletionMarker: true,
   omitIdleSubagents: true,
@@ -157,7 +179,7 @@ const clientShellResumeQuery = (resumeFrom: number) =>
   query({
     ...CLIENT_SHELL_OPT_INS,
     resumeFrom: String(resumeFrom),
-  } satisfies Required<typeof EnvironmentOrchestrationShellSnapshotQuery.Type>);
+  } satisfies Required<Omit<typeof EnvironmentOrchestrationShellSnapshotQuery.Type, "eventLogId">>);
 
 const decodeThreadSnapshot = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadDetailSnapshot)),
@@ -175,62 +197,72 @@ const decodeShellResumable = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ShellResumable)),
 );
 
-const layerPersistence = EventSink.layer.pipe(
-  Layer.provideMerge(EventStore.layerFromOrchestrationEventStore),
-  Layer.provideMerge(ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest))),
-  Layer.provideMerge(OrchestrationEventStore.layer),
-  Layer.provideMerge(SqlitePersistence.layerMemory),
-);
-const layerManagement = Layer.unwrap(
-  Effect.gen(function* () {
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
-    const sink = yield* EventSink.EventSinkV2;
-    return Layer.mock(ThreadManagementService.ThreadManagementService)({
-      ensureLegacyTranscript: () => Effect.void,
-      getThreadSnapshot: (id) => projections.getThreadSnapshot(id).pipe(Effect.orDie),
-      getThreadSnapshotWindow: (id, options) =>
-        projections.getThreadSnapshotWindow(id, options).pipe(Effect.orDie),
-      getThreadHistoryPage: (id, cursor, throughEntryId, conversationOnly, workMode) =>
-        projections
-          .getThreadHistoryPage(id, cursor, throughEntryId, conversationOnly, workMode)
-          .pipe(Effect.orDie),
-      getThreadShell: (id) => projections.getThreadShell(id).pipe(Effect.orDie),
-      getShellSnapshot: (options) => projections.getShellSnapshot(options).pipe(Effect.orDie),
-      listActiveShellIndex: () => projections.listActiveShellIndex().pipe(Effect.orDie),
-      listActiveSubagentThreadIds: () =>
-        projections.listActiveSubagentThreadIds().pipe(Effect.orDie),
-      readShellSnapshot: (options) =>
-        projections.readShellSnapshot(options).pipe(Effect.map(Effect.orDie), Effect.orDie),
-      streamStoredEventsFrom: (input) =>
-        sink.stream({ ...input, bounded: true }).pipe(Stream.orDie),
-    });
-  }),
-);
-const layerEnrichment = Layer.unwrap(
-  Effect.gen(function* () {
-    const changes = yield* PubSub.unbounded<never>();
-    return Layer.mock(ProjectEnrichmentService.ProjectEnrichmentService)({
-      getAvailable: () =>
-        Effect.succeed({
-          repositoryIdentity: FLEET_PROJECT_IDENTITY,
-          faviconPath: null,
-          repositoryIdentityResolved: true,
-        }),
-      subscribeChanges: PubSub.subscribe(changes),
-    });
-  }),
-);
-const layerServices = layerManagement.pipe(
-  Layer.provideMerge(
+const makeLayerServices = (provider: ProviderDriverKind) => {
+  const layerDb = SqlitePersistence.layerMemory;
+  const layerConfig = ServerConfig.layerTest(process.cwd(), {
+    prefix: `transfer-budget-v2-${provider}-`,
+  });
+  const layerSettings = ServerSettings.layerTest({});
+  const layerEnrichment = Layer.effect(
+    ProjectEnrichmentService.ProjectEnrichmentService,
+    Effect.gen(function* () {
+      const changes = yield* PubSub.unbounded<ProjectEnrichmentService.ProjectEnrichmentChange>();
+      const available: ProjectEnrichmentService.ProjectEnrichment = {
+        repositoryIdentity: FLEET_PROJECT_IDENTITY,
+        faviconPath: null,
+        repositoryIdentityResolved: true,
+      };
+      return ProjectEnrichmentService.ProjectEnrichmentService.of({
+        peek: () => Effect.succeed(available),
+        request: () => Effect.void,
+        getAvailable: () => Effect.succeed(available),
+        readRepositoryIdentity: () => Effect.succeed(FLEET_PROJECT_IDENTITY),
+        invalidate: () => Effect.void,
+        refreshRepositoryIdentity: () => Effect.void,
+        subscribeChanges: PubSub.subscribe(changes),
+      });
+    }),
+  );
+  const layerRuntime = ProviderReplayHarness.layerWithRegistry(
+    { name: `transfer-budget-v2-${provider}` },
+    ProviderAdapterRegistry.layerFromAdapters([]),
+    { runEffectWorker: false, databaseLayer: layerDb },
+  );
+  const layerReceipts = CommandReceiptStore.layerFromApplicationReceipts.pipe(
+    Layer.provide(OrchestrationCommandReceipts.layer),
+  );
+  const layerManagement = ThreadManagementService.layer.pipe(
+    Layer.provide(Layer.mergeAll(layerRuntime, layerReceipts, layerSettings)),
+  );
+  const layerProjectService = ProjectService.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        ProjectStore.layer,
+        layerEnrichment,
+        WorkspacePaths.layer,
+        IdAllocator.layer,
+        LegacyV1ThreadImporter.layer.pipe(Layer.provide(layerRuntime)),
+        layerRuntime,
+        layerSettings,
+        layerConfig,
+      ),
+    ),
+  );
+  return Layer.mergeAll(
+    layerManagement,
+    layerProjectService,
+    layerEnrichment,
+    layerRuntime,
+    ProjectStore.layer,
+    OrchestrationEventStore.layer,
     Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
       getEnvironmentId: Effect.succeed(EnvironmentId.make("transfer-test")),
     }),
-  ),
-  Layer.provideMerge(ProjectStore.layer),
-  Layer.provideMerge(Layer.mock(ProjectService.ProjectService)({})),
-  Layer.provideMerge(layerEnrichment),
-  Layer.provideMerge(layerPersistence),
-);
+  ).pipe(
+    Layer.provideMerge(layerDb),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+};
 class TransferApi extends HttpApi.make("environment").add(
   EnvironmentHttpApi.groups.orchestration,
 ) {}
@@ -352,7 +384,8 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
           yield* sink.write({ events: [threadCreated(provider)] });
           for (let index = 0; index < TRANSFER_HISTORY_TURN_COUNT; index++)
             yield* sink.write({ events: turnEvents(provider, index, false) });
-          const context = yield* Effect.context<Layer.Success<typeof layerServices>>();
+          const context =
+            yield* Effect.context<Layer.Success<ReturnType<typeof makeLayerServices>>>();
           const server = yield* Layer.build(
             HttpRouter.serve(layerRoutes, { disableListenLog: true }).pipe(
               Layer.provide(Layer.succeedContext(context)),
@@ -712,10 +745,7 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
             longGapShellReplay,
             staleTodoColdOpen,
           } satisfies TransferBudgetRun;
-        }).pipe(
-          Effect.provide(Layer.fresh(layerServices).pipe(Layer.provideMerge(NodeServices.layer))),
-          Effect.withTracer(counter.tracer),
-        ),
+        }).pipe(Effect.provide(makeLayerServices(provider)), Effect.withTracer(counter.tracer)),
       );
       runs.push(run);
     }
@@ -736,5 +766,5 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
       if (path && contents) yield* fs.writeFileString(path, contents);
     yield* Effect.log(report);
     assert.deepEqual(transferBudgetViolations(runs), []);
-  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerDigest))),
+  }).pipe(Effect.provide(NodeServices.layer)),
 );

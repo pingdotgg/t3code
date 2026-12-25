@@ -20,10 +20,15 @@ export async function runCliCommand() {
   if (command === "__remove-worktree-contents") {
     const { removeWorktreeContents } = await import("./vcs/worktreeContentsWorker.ts");
     removeWorktreeContents(process.argv[3]!);
+  } else if (command === "__remove-rebuildable-folders") {
+    const { removeRebuildableFolders } = await import("./vcs/worktreeContentsWorker.ts");
+    const { text } = await import("node:stream/consumers");
+    // A worktree can hold more folders than fit in a Windows command line.
+    removeRebuildableFolders(JSON.parse(await text(process.stdin)) as string[]);
   } else if (command === "__document-text") {
-    const { extractDocumentText } = await import("./provider/documentTextWorker.ts");
+    const { extractOfficeText } = await import("./provider/officeText.ts");
     try {
-      process.stdout.write(await extractDocumentText(process.argv[3]!, process.argv[4]!));
+      process.stdout.write(await extractOfficeText(process.argv[3]!, process.argv[4]!));
     } catch (error) {
       if (error instanceof Error && "code" in error && /^E[A-Z0-9]+$/.test(String(error.code))) {
         throw error;
@@ -31,10 +36,17 @@ export async function runCliCommand() {
       // Exit 2 identifies document rejections; OS and process failures remain retryable.
       process.exitCode = 2;
     }
+  } else if (command === "__service-preflight") {
+    // The launcher checks the staged runtime again on the user's restart path.
+    enableCliCompileCache();
+    const { runServicePreflightCli } = await import("./cli/servicePreflight.ts");
+    runServicePreflightCli(process.argv.slice(3));
   } else if (command === "__managed-chatgpt-token") {
     const { runManagedChatGptTokenCli } = await import("./cli/managedChatGptToken.ts");
     await runManagedChatGptTokenCli(process.argv.slice(3));
   } else if (command === "acp-mcp-bridge" || command === "acp-mcp-call") {
+    // Spawned per ACP session and per fallback tool call, so reuse the compiled Effect chunks.
+    enableCliCompileCache();
     const { runAcpMcpCliFastPath } = await import("./mcp/AcpMcpStdioBridge.ts");
     await runAcpMcpCliFastPath(command, process.argv.slice(3));
   } else if (command === "__shell-open") {

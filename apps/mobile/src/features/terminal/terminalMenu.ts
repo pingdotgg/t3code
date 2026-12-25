@@ -1,15 +1,16 @@
 import { type KnownTerminalSession } from "@t3tools/client-runtime/state/terminal";
-import { DEFAULT_TERMINAL_ID, type ProjectScript } from "@t3tools/contracts";
+import type { ProjectScript } from "@t3tools/contracts/project";
+import { DEFAULT_TERMINAL_ID } from "@t3tools/contracts/terminal";
 import { fileBasename, isWindowsAbsolutePath } from "@t3tools/shared/path";
 import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
 import { nextTerminalId } from "@t3tools/shared/terminalLabels";
 import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
 import type { AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 
@@ -47,7 +48,7 @@ export function getTerminalStatusLabel(
     readonly status: TerminalMenuSession["status"];
     readonly hasRunningSubprocess?: boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (input.status === "running") {
     return input.hasRunningSubprocess
@@ -89,7 +90,7 @@ export function buildTerminalMenuSessions(
     readonly workspaceRoot: string | null;
     readonly currentSession?: TerminalMenuSession | null;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<TerminalMenuSession> {
   const sessionsById = new Map<string, TerminalMenuSession>();
 
@@ -180,7 +181,7 @@ export interface ThreadTerminalMenuInput {
 
 export function buildThreadTerminalMenu(
   props: ThreadTerminalMenuInput,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): AppBarMenu | null {
   if (!props.canOpenTerminal) return null;
   const terminalItems: AppBarMenuItem[] = [

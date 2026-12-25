@@ -8,6 +8,7 @@ import * as Stream from "effect/Stream";
 import { describe, expect } from "vite-plus/test";
 
 import {
+  estimateSerializedBytes,
   makeLiveStreamBudget,
   replayAndBufferProjectedLiveEvents,
   type RetainedLiveItem,
@@ -46,9 +47,44 @@ describe("LiveStreamBudget", () => {
       expect(yield* budget.usage).toEqual({ retainedItems: 0, retainedSerializedBytes: 0 });
     }),
   );
+
+  it.effect("reports the overflow when closing the source interrupts a waiting pull", () =>
+    Effect.gen(function* () {
+      const budget = yield* makeLiveStreamBudget({ maxItems: 1 });
+      const first = yield* budget.retain({ text: "first" });
+      const pull = yield* Stream.toPull(
+        budget.deliver(
+          Stream.concat(Stream.succeed(first), Stream.never).pipe(
+            Stream.bufferArray({ capacity: 1 }),
+          ),
+        ),
+      );
+      yield* pull;
+      const waiting = yield* pull.pipe(Effect.flip, Effect.forkScoped({ startImmediately: true }));
+      yield* budget.retain({ text: "second" });
+      yield* budget.retain({ text: "third" }).pipe(Effect.flip);
+      expect(yield* Fiber.join(waiting)).toMatchObject({ _tag: "LiveStreamBufferError" });
+    }),
+  );
 });
 
 type Event = { readonly sequence: number; readonly text: string; readonly threadId?: string };
+
+describe("estimateSerializedBytes", () => {
+  it("matches JSON for escaped, ill-formed, toJSON, and deeply nested values", () => {
+    let nested: object = { leaf: "\u001b[31m" };
+    for (let depth = 0; depth < 40; depth++) nested = { child: nested };
+    const values = [
+      { output: "line\n".repeat(1_000) + '\u001b[0m"quoted"\\', "key\n": "é漢😀" },
+      { at: { toJSON: () => ({ text: "\t".repeat(100) }) }, list: [1, -2.5, null, undefined] },
+      nested,
+      { text: "a".repeat(10) + "\ud83d", tail: "\ude00" },
+    ];
+    for (const value of values) {
+      expect(estimateSerializedBytes(value)).toBe(Buffer.byteLength(JSON.stringify(value)));
+    }
+  });
+});
 
 describe("replayAndBufferProjectedLiveEvents", () => {
   it.effect.each(["items", "bytes"] as const)(

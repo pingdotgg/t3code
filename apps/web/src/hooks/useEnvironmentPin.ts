@@ -3,14 +3,15 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ResolvedKeybindingsConfig } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import { useMessages, msg } from "gt-react";
 import type { KeyboardEvent } from "react";
 
 import { isProjectPinShortcut } from "../components/ProjectPinButton";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { environmentCatalog } from "../connection/catalog";
-import { m } from "../i18n/messages";
+
 import { useAtomCommand } from "../state/use-atom-command";
 
 export function isPinnedSectionBoundary<T>(
@@ -45,6 +46,7 @@ export function handleHighlightedPinKeyDown<T>(
 }
 
 export function useSetEnvironmentPinned() {
+  const m = useMessages();
   const setPinned = useAtomCommand(environmentCatalog.setPinned, { reportFailure: false });
   return (environmentId: EnvironmentId, pinned: boolean) => {
     void setPinned({ environmentId, pinned }).then((result) => {

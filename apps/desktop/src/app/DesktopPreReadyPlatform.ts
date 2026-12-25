@@ -2,6 +2,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as NodeWorkerThreads from "node:worker_threads";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -12,10 +13,13 @@ import * as Electron from "electron";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as DesktopEarlyElectronStartup from "./DesktopEarlyElectronStartup.ts";
+import type { DesktopWaylandOutputWorkerData } from "./DesktopWaylandOutputWorker.ts";
 import { trimmedString } from "./DesktopConfig.ts";
 import { resolveDesktopAppBranding } from "./DesktopEnvironment.ts";
 import {
   appImageUrlHandlerPath,
+  executableLinkPath,
+  needsExecQuoting,
   renderAppImageUrlHandler,
   renderUrlHandlerDesktopEntry,
   replacedVersionedAppImagePath,
@@ -39,6 +43,40 @@ function readCommandLineSwitchValue(
   return value.length > 0 ? value : null;
 }
 
+// Chromium aborts this process, and the server with it, once the GPU process keeps crashing in the last
+// fallback mode. The switch also stops the fallback to software rendering, so it must wait for that mode.
+function keepAliveAfterLastGpuFallback(_event: Electron.Event, details: Electron.Details): void {
+  if (details.type !== "GPU") return;
+  // Rejects only in the last mode, where Chromium blocks GPU access. Feature statuses can't tell: they
+  // read as disabled in software GL too until its GPU process has started.
+  Electron.app.getGPUInfo("basic").catch(() => {
+    Electron.app.off("child-process-gone", keepAliveAfterLastGpuFallback);
+    Electron.app.commandLine.appendSwitch("disable-gpu-process-crash-limit");
+  });
+}
+
+// Until the compositor advertises an output, Chromium's Wayland setup spins on this thread before
+// ready, and its platform is already fixed. Only another thread can notice and replace the process.
+function watchForWaylandWithoutOutputs(isDevelopment: boolean): void {
+  // Chromium uses an inherited WAYLAND_SOCKET instead of the named one, and it can't be shared.
+  if (process.env.WAYLAND_SOCKET) return;
+  try {
+    const worker = new NodeWorkerThreads.Worker(
+      NodePath.join(__dirname, "app", "DesktopWaylandOutputWorker.cjs"),
+      {
+        workerData: {
+          args: process.argv.slice(1),
+          // The dev runner owns restarts of the dev app.
+          canRestart: Boolean(process.env.DISPLAY) && !isDevelopment,
+        } satisfies DesktopWaylandOutputWorkerData,
+      },
+    );
+    worker.unref();
+    worker.on("error", () => undefined);
+    Electron.app.once("ready", () => void worker.terminate());
+  } catch {}
+}
+
 export const resolveEarlyLinuxElectronOptionsFromProcess = (
   homeDirectory: string,
 ): DesktopEarlyElectronStartup.EarlyLinuxElectronOptions =>
@@ -59,6 +97,7 @@ export class DesktopPreReadyElectronOptions extends Context.Service<
 
 const LinuxDesktopEntryConfig = Config.all({
   xdgDataHome: trimmedString("XDG_DATA_HOME"),
+  t3Home: trimmedString("T3CODE_HOME"),
   launcherPath: trimmedString("T3CODE_DESKTOP_LAUNCHER_PATH"),
   appImagePath: trimmedString("APPIMAGE"),
   // electron-updater sets this on the AppImage it relaunches after installing an update.
@@ -71,6 +110,7 @@ export const make = Effect.gen(function* () {
   const homeDirectory = yield* HostProcess.HomeDirectory;
   const linuxDesktopEntryConfig = yield* LinuxDesktopEntryConfig;
   return yield* Effect.sync((): DesktopPreReadyElectronOptions["Service"] => {
+    Electron.app.on("child-process-gone", keepAliveAfterLastGpuFallback);
     const linuxPasswordStoreCommandLine =
       platform === "linux"
         ? readCommandLineSwitchValue(Electron.app.commandLine, "password-store")
@@ -79,6 +119,9 @@ export const make = Effect.gen(function* () {
       platform === "linux" ? resolveEarlyLinuxElectronOptionsFromProcess(homeDirectory) : null;
 
     if (linux !== null) {
+      if (readCommandLineSwitchValue(Electron.app.commandLine, "ozone-platform") === "wayland") {
+        watchForWaylandWithoutOutputs(linux.isDevelopment);
+      }
       DesktopEarlyElectronStartup.restoreEarlyLinuxDeviceScaleFactor({
         env: process.env,
         homeDirectory,
@@ -158,11 +201,25 @@ export const make = Effect.gen(function* () {
                 appImagePath: appImagePath.value,
                 executablePath: process.execPath,
                 pid: process.pid,
+                t3Home: Option.map(linuxDesktopEntryConfig.t3Home, NodePath.posix.resolve),
               }),
               { encoding: "utf8", mode: 0o755 },
             );
           }
           execTarget = handlerPath;
+        } else if (
+          Option.isNone(linuxDesktopEntryConfig.launcherPath) &&
+          needsExecQuoting(process.execPath)
+        ) {
+          // Registration creates the link after startup; a second instance must not undo its entry.
+          const linkPath = executableLinkPath(
+            applicationsDir,
+            linux.linuxDesktopEntryName,
+            NodePath.posix.join,
+          );
+          try {
+            if (NodeFS.readlinkSync(linkPath) === process.execPath) execTarget = linkPath;
+          } catch {}
         }
         NodeFS.writeFileSync(
           desktopEntryPath,

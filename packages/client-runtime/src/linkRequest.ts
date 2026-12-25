@@ -1,15 +1,14 @@
 import { errorDisplayMessage } from "./errors/translatable.ts";
-import {
-  type AuthMcpClientAccess,
-  type EnvironmentId,
-  type EnvironmentMachineKind,
-  type OrchestrationV2TurnItem,
-  type PeerLinkRequestAnswerInput,
-  type PeerLinkName,
-  type PeerLinkSummary,
-  resolveEnvironmentMachineKind,
-  type ServerConfig,
-} from "@t3tools/contracts";
+import type { AuthMcpClientAccess } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import type {
+  PeerLinkRequestAnswerInput,
+  PeerLinkName,
+  PeerLinkSummary,
+} from "@t3tools/contracts/peerLink";
+import { resolveEnvironmentMachineKind, type ServerConfig } from "@t3tools/contracts/server";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Option from "effect/Option";
 
@@ -20,7 +19,7 @@ import {
 } from "./connection/presentation.ts";
 import { connectionRoutes, routeHttpBaseUrl } from "./connection/routes.ts";
 import type { RelayDiscoveredEnvironment } from "./relay/discovery.ts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export type LinkRequestItem = Extract<OrchestrationV2TurnItem, { readonly type: "link_request" }>;
@@ -48,10 +47,23 @@ export function linkedEnvironmentNames(input: {
   );
   return new Map(
     input.links.map(
-      (link) => [link.environmentId, names.get(link.environmentId) ?? link.label] as const,
+      (link) => [link.environmentId, linkName(link, names.get(link.environmentId))] as const,
     ),
   );
 }
+
+/** `linkedEnvironmentNames` for one machine, for callers that watch only that machine's local label. */
+export function linkedEnvironmentName(input: {
+  readonly links: ReadonlyArray<PeerLinkName>;
+  readonly environmentId: EnvironmentId;
+  readonly localLabel: string | null;
+}): string | undefined {
+  const link = input.links.findLast((entry) => entry.environmentId === input.environmentId);
+  return link === undefined ? undefined : linkName(link, input.localLabel);
+}
+
+const linkName = (link: PeerLinkName, localLabel: string | null | undefined): string =>
+  localLabel ?? link.label;
 
 /** The access a request opens with: the agent's suggestion, else supervised. */
 export const linkRequestDefaultAccess = (
@@ -78,7 +90,7 @@ export const linkDestination = (address: string): string => originOf(address) ??
 /** What the card calls the other environment: where the address asked for leads, never a name it answers with. */
 export const linkRequestTargetName = (
   item: Pick<LinkRequestItem, "url">,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string => (item.url === undefined ? resolve(msg("a machine")) : linkDestination(item.url));
 
 /** A machine the user could link a thread's environment to. */
@@ -261,7 +273,7 @@ export function linkRequestTarget(
   item: Pick<LinkRequestItem, "environmentId" | "url">,
   machines: ReadonlyArray<LinkableMachine>,
   choice: string | null,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): LinkRequestTarget {
   const asked = item.url === undefined ? undefined : originOf(item.url);
   // Two machines on separate networks can share a private address.
@@ -362,7 +374,9 @@ const automaticPairing = (input: LinkPairingInput): LinkPairing => {
         ? "approval"
         : connection.phase === "connecting"
           ? "connecting"
-          : connection.phase === "error" || connection.phase === "unsupported"
+          : connection.phase === "error" ||
+              connection.phase === "unsupported" ||
+              connection.signInMissing
             ? "failed"
             : "offline",
     };
@@ -376,7 +390,7 @@ const automaticPairing = (input: LinkPairingInput): LinkPairing => {
 export function linkPairingNotice(
   pairing: Extract<LinkPairing, { kind: "checking" | "unavailable" }>,
   machine: Pick<LinkableMachine, "label" | "saved">,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): { readonly title: string; readonly detail: string | null; readonly reconnect: boolean } {
   const target = machine.label;
   const error =
@@ -437,7 +451,7 @@ export function linkRequestDisplay(
   item: Pick<LinkRequestItem, "linkStatus" | "url" | "linkedLabel" | "linkedAccess" | "failure">,
   visibility: "local" | "inherited" | "synthetic",
   accessLabel: (access: AuthMcpClientAccess) => string,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): LinkRequestDisplay {
   switch (item.linkStatus) {
     case "pending":
@@ -536,7 +550,7 @@ const USER_FACING_FAILURE_TAGS = new Set([
  * through: anything else (transport or encoding failures) gets the generic
  * copy, so the pairing code can never surface in the UI.
  */
-export function linkRequestFailureMessage(failure: unknown, resolve: M = mFallback): string {
+export function linkRequestFailureMessage(failure: unknown, resolve: M = mSource): string {
   if (
     typeof failure === "object" &&
     failure !== null &&

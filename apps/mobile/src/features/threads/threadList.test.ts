@@ -7,7 +7,6 @@ import {
   finishThreadSelectionDelete,
   IDLE_THREAD_SELECTION,
   pruneThreadSelection,
-  removeSelectedThreadKeys,
   resolveBulkThreadActions,
   threadSelectionKey,
   toggleSelectAllThreads,
@@ -30,14 +29,16 @@ import {
   CommandId,
   EnvironmentId,
   MessageId,
-  OrchestrationV2ThreadShell,
   ProjectId,
-  ProviderInstanceId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { MenuAction } from "@react-native-menu/menu";
+import { mSource } from "gt-react-native";
 import { describe, expect, it, vi } from "vite-plus/test";
+import type { MessageResolver } from "../../i18n/messages";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { makeRawThreadShell, makeThreadShellFixture } from "../../test-fixtures";
 import { threadJumpTarget } from "../keyboard/threadKeyboardShortcuts";
@@ -51,7 +52,7 @@ import {
   resolveThreadListWokeAt,
   threadListRowsAreEqual,
   threadHasUnseenCompletion,
-} from "./threadList";
+} from "@t3tools/client-runtime/state/thread-list";
 
 const environmentId = EnvironmentId.make("environment-1");
 const decodeThreadShell = Schema.decodeUnknownSync(OrchestrationV2ThreadShell);
@@ -308,7 +309,10 @@ describe("search lists ranked matches", () => {
       ],
       environmentId: null,
       searchQuery: "deploy",
-      matchedThreadKeys: new Set([matchKey("mentioned"), matchKey("notes")]),
+      messageMatches: new Map([
+        [matchKey("mentioned"), {}],
+        [matchKey("notes"), {}],
+      ]),
       settledShelfExpanded: false,
       now: NOW,
     });
@@ -742,7 +746,7 @@ describe("buildThreadListRowItems", () => {
   });
 
   it("leads the list with unsent drafts and queued tasks, preserving section dividers", () => {
-    const items = buildThreadListRowItems({
+    const items = buildThreadListRowItems<PendingNewTask>({
       items: layout.items,
       pendingTasks: [
         {
@@ -792,6 +796,49 @@ describe("buildThreadListRowItems", () => {
           : null,
       ),
     ).toEqual([true, true, true, false, null, false]);
+  });
+
+  it("translates each elapsed time once per build and parses unchanged rows once", () => {
+    vi.useFakeTimers({ now: Date.parse(NOW) });
+    try {
+      const items = Array.from({ length: 30 }, (_, index) => ({
+        thread: makeThread({
+          id: ThreadId.make(`settled-${index}`),
+          title: `settled ${index}`,
+          settledOverride: "settled",
+          settledAt: "2026-06-01T21:00:00.000Z",
+          updatedAt: "2026-06-01T21:00:00.000Z",
+        }),
+        variant: "slim" as const,
+        snoozed: false,
+        pinned: false,
+        wokeAt: null,
+        isLast: false,
+      }));
+      let resolutions = 0;
+      const resolve: MessageResolver = (message) => {
+        resolutions += 1;
+        return mSource(message);
+      };
+      const build = () =>
+        buildThreadListRowItems({ items, pendingTasks: [], resolve }).flatMap((row) =>
+          row.type === "list-thread" ? [row.timeLabel] : [],
+        );
+
+      expect(build()).toEqual(Array(30).fill("3h"));
+      const anHourLater = Date.parse(NOW) + 3_600_000;
+      const parse = vi.spyOn(Date, "parse");
+      vi.setSystemTime(anHourLater);
+      expect(build()).toEqual(Array(30).fill("4h"));
+      expect(
+        resolutions,
+        "redundant elapsed time translations: one per distinct label per build",
+      ).toBe(2);
+      expect(parse, "unchanged rows reparsed their timestamps").not.toHaveBeenCalled();
+    } finally {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -1251,7 +1298,7 @@ describe("Working section beta", () => {
   const ids = (layout: ReturnType<typeof buildThreadListItems>) =>
     layout.items.map((item) => item.thread.id);
 
-  it("moves only a group's working members and restores their order when they return", () => {
+  it("keeps a group and its rows in place while a member works and new members join", () => {
     const group = { id: "g", name: "Group" };
     const modelSelection = makeRawThreadShell({}).modelSelection;
     const member = (id: string, createdAt: string, input: Partial<EnvironmentThreadShell> = {}) =>
@@ -1280,28 +1327,17 @@ describe("Working section beta", () => {
       completedAt: status === "completed" ? NOW : null,
       assistantMessageId: null,
     });
-    const runningChild = { ...child, runtime: running, latestRun: run("running") };
-    const split = build({
-      threads: [older, runningChild, newer, remote, origin],
-      workingShelfExpanded: true,
-    });
-    expect(split.workingCount).toBe(1);
-    expect(split.workingShelfHeaderIndex).toBe(4);
-    expect(ids(split)).toEqual(["origin", "remote", "newer", "older", "child"]);
-    expect(split.groupHeadings?.map(({ heading }) => [heading.section, heading.count])).toEqual([
-      ["active", 2],
-      ["working", 1],
-    ]);
-    const needsInput = build({
-      threads: [older, { ...runningChild, hasPendingApprovals: true }, newer, remote, origin],
-    });
-    expect(needsInput.workingCount).toBe(0);
-    expect(ids(needsInput)).toEqual(["origin", "child", "remote", "newer", "older"]);
-    const finished = build({
-      threads: [older, { ...child, latestRun: run("completed") }, newer, remote, origin],
-    });
-    expect(finished.workingCount).toBe(0);
-    expect(ids(finished)).toEqual(["origin", "child", "remote", "newer", "older"]);
+    const phases = [
+      { runtime: running, latestRun: run("running") },
+      { runtime: running, latestRun: run("running"), hasPendingApprovals: true },
+      { runtime: running, latestRun: run("running") },
+      { runtime: null, latestRun: run("completed") },
+    ];
+    for (const phase of phases) {
+      const layout = build({ threads: [older, { ...child, ...phase }, newer, remote, origin] });
+      expect(layout.workingCount).toBe(0);
+      expect(ids(layout)).toEqual(["origin", "child", "remote", "newer", "older"]);
+    }
     const listed = build({
       threads: [older, child, newer, remote, origin, member("latest", NOW)],
     });
@@ -1313,10 +1349,7 @@ describe("Working section beta", () => {
     });
     expect(ids(settled).slice(0, 4)).toEqual(["child", "remote", "newer", "older"]);
     // A pin keeps the whole group in Pinned.
-    const pinnedGroup = build({
-      threads: [older, runningChild, newer, { ...origin, pinnedAt: NOW }],
-    });
-    expect(pinnedGroup.workingCount).toBe(0);
+    const pinnedGroup = build({ threads: [older, child, newer, { ...origin, pinnedAt: NOW }] });
     expect(pinnedGroup.items.map((item) => [item.thread.id, item.pinned])).toEqual([
       ["origin", true],
       ["child", false],
@@ -1417,14 +1450,6 @@ describe("thread multi-select state and bulk action planning", () => {
     const pruned = pruneThreadSelection(selectedAll, new Set(["env:a", "env:c"]));
     expect(pruned.active ? [...pruned.selectedKeys].toSorted() : []).toEqual(["env:a", "env:c"]);
 
-    // Pruning + deleting the last visible selected thread exits selection instead of leaving 0 visible selected rows.
-    const removedWithHiddenLeftover = removeSelectedThreadKeys(
-      selectedAll,
-      new Set(["env:a", "env:c"]),
-      new Set(["env:a", "env:c"]),
-    );
-    expect(removedWithHiddenLeftover).toEqual({ active: false });
-
     const deleting = beginThreadSelectionDelete(pruned);
     expect(deleting).toMatchObject({ active: true, phase: "deleting" });
     expect(toggleThreadSelection(deleting, "env:a")).toBe(deleting);
@@ -1449,8 +1474,6 @@ describe("thread multi-select state and bulk action planning", () => {
     );
     expect(finished).toEqual({ active: false });
 
-    const removed = removeSelectedThreadKeys(pruned, new Set(["env:a", "env:c"]));
-    expect(removed).toEqual({ active: false });
     expect(exitThreadSelection()).toEqual({ active: false });
   });
 

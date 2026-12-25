@@ -38,6 +38,8 @@ export const ProviderAuthInteraction = Schema.Union([
     url: SignInUrl,
     requiresConsent: Schema.Boolean,
     acceptsCallback: Schema.optionalKey(Schema.Boolean),
+    // What the user pastes back: the final redirect URL (the default) or a one-time code.
+    callbackKind: Schema.optionalKey(Schema.Literals(["url", "code"])),
   }),
   Schema.Struct({
     type: Schema.Literal("deviceCode"),
@@ -61,6 +63,11 @@ export const ProviderAuthInteraction = Schema.Union([
         secret: Schema.Boolean,
       }),
     ).check(Schema.isMaxLength(16)),
+  }),
+  // The computer has no system keychain, so the provider asks before it saves the login in a file.
+  Schema.Struct({
+    type: Schema.Literal("plaintextStorage"),
+    id: SetupOperationId,
   }),
 ]);
 export type ProviderAuthInteraction = typeof ProviderAuthInteraction.Type;
@@ -87,6 +94,10 @@ export const ProviderAuthResponse = Schema.Union([
     values: Schema.Record(SetupOperationId, Schema.String.check(Schema.isMaxLength(16_384))).check(
       Schema.isMaxProperties(16),
     ),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("plaintextStorage"),
+    allow: Schema.Boolean,
   }),
 ]);
 export type ProviderAuthResponse = typeof ProviderAuthResponse.Type;

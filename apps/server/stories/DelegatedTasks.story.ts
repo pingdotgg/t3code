@@ -1,8 +1,24 @@
 import { assert, describe, it } from "@effect/vitest";
+import { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
+import * as Effect from "effect/Effect";
+import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+
+const remoteChild = {
+  environmentId: EnvironmentId.make("box"),
+  threadId: Thread.ref("remote"),
+  label: "Box",
+};
 
 describe("Spec: Delegated Completion Delivery", () => {
   const story = Story.make({ name: "delegated-completion" });
+
+  const referenceStory = Story.make({
+    name: "delegated-references",
+    providers: { codex: { prefersMessageReferences: true } },
+  });
+
+  const taskReference = /^.*task_status .*"taskId":"node:delegated-task:[^"]+"}$/;
 
   it.effect("waits for an unread child steer before waking the parent", () => {
     const parent = Thread.ref("steer-parent");
@@ -40,7 +56,7 @@ describe("Spec: Delegated Completion Delivery", () => {
     () => {
       const parent = Thread.ref("wake-parent");
       const child = Thread.ref("wake-child");
-      return story(
+      return referenceStory(
         Story.runningTurn(parent, "delegate a review"),
         Story.when(Thread.delegate(parent, "review diff", { as: child, completionWake: "always" })),
         Story.turnStarts(child, /review diff/),
@@ -52,7 +68,7 @@ describe("Spec: Delegated Completion Delivery", () => {
         Story.emit(Provider.assistantMessage(child, "FOUND_BUG_42")),
         Story.emit(Provider.turnCompleted(child)),
 
-        Story.turnStarts(parent, /FOUND_BUG_42/),
+        Story.turnStarts(parent, taskReference),
         Story.emit(Provider.turnCompleted(parent)),
 
         Story.runs(parent, ["completed", "completed"]),
@@ -60,6 +76,7 @@ describe("Spec: Delegated Completion Delivery", () => {
           const task = p.subagents[0];
           assert.isDefined(task);
           assert.equal(task.status, "completed");
+          assert.equal(task.result, "FOUND_BUG_42");
           assert.equal(task.completionDelivery?.state, "delivered");
         }),
       );
@@ -72,7 +89,7 @@ describe("Spec: Delegated Completion Delivery", () => {
       const parent = Thread.ref("batch-parent");
       const first = Thread.ref("batch-first");
       const second = Thread.ref("batch-second");
-      return story(
+      return referenceStory(
         Story.runningTurn(parent, "spawn two workers"),
         Story.when(Thread.delegate(parent, "worker one", { as: first, completionWake: "always" })),
         Story.turnStarts(first, /worker one/),
@@ -83,7 +100,11 @@ describe("Spec: Delegated Completion Delivery", () => {
         // First child finishes while parent is running; provider declines live steer -> queues wake.
         Story.emit(Provider.assistantMessage(first, "RESULT_ONE")),
         Story.emit(Provider.turnCompleted(first)),
-        Story.call(Provider.steerTurn, { threadId: parent }),
+        Story.call(Provider.steerTurn, {
+          threadId: parent,
+          text: taskReference,
+          delegatedCompletion: true,
+        }),
         Story.fail(Provider.steerTurn, Provider.steerDeclined()),
 
         // Second child finishes while wake is queued -> batched into the same queued wake.
@@ -145,6 +166,69 @@ describe("Spec: Delegated Completion Delivery", () => {
         Story.projection(parent, (p) => {
           assert.equal(p.subagents[0]?.completionDelivery?.state, "disposed");
         }),
+      );
+    },
+  );
+
+  it.effect.each(["interrupt", "stop"] as const)(
+    "[#64596] a shared remote reply survives a turn interrupt but not Stop (%s)",
+    (action) => {
+      const parent = Thread.ref("shared-reply");
+      const answer = RunId.make("run:answer");
+      const stop = action === "stop";
+      return story(
+        Story.runningTurn(parent, "ask about docs"),
+        Story.when(Thread.delegate(parent, "docs", { remoteChild })),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.when(Thread.send(parent, "ask about tests")),
+        Story.turnStarts(parent),
+        Story.when(Thread.delegate(parent, "tests", { remoteChild })),
+
+        // Both follow-ups landed in one remote turn. The second caller claims its reply first.
+        Story.when(Thread.completeRemoteDelegated(parent, 1, answer, "BOTH_DONE")),
+        Story.call(Provider.steerTurn, { threadId: parent, delegatedCompletion: true }),
+        Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+        Story.when(Thread.completeRemoteDelegated(parent, 0, answer, "BOTH_DONE")),
+        Story.when(Thread.interrupt(parent, { holdQueue: stop })),
+        Story.turnInterrupts(parent),
+        ...(stop
+          ? []
+          : [Story.turnStarts(parent, /BOTH_DONE/), Story.emit(Provider.turnCompleted(parent))]),
+        Story.projection(parent, ({ subagents }) => {
+          assert.deepEqual(
+            subagents.map((task) => task.completionDelivery?.state),
+            [stop ? "disposed" : "delivered", "disposed"],
+          );
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "[#64596] an interrupted wake hands its shared remote reply back to its parent run",
+    () => {
+      const parent = Thread.ref("shared-wake-reply");
+      const answer = RunId.make("run:answer");
+      return story(
+        Story.runningTurn(parent, "ask about docs and build"),
+        Story.when(Thread.delegate(parent, "docs", { remoteChild })),
+        Story.when(Thread.delegate(parent, "build", { remoteChild })),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.when(
+          Thread.completeRemoteDelegated(parent, 1, RunId.make("run:build"), "BUILD_DONE"),
+        ),
+        Story.turnStarts(parent, /BUILD_DONE/),
+        Story.when(Thread.delegate(parent, "tests", { remoteChild })),
+
+        // The wake's own follow-up claims the reply that the first run also waits for.
+        Story.when(Thread.completeRemoteDelegated(parent, 2, answer, "BOTH_DONE")),
+        Story.call(Provider.steerTurn, { threadId: parent, delegatedCompletion: true }),
+        Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+        Story.when(Thread.completeRemoteDelegated(parent, 0, answer, "BOTH_DONE")),
+        Story.when(Thread.interrupt(parent, { holdQueue: false })),
+        Story.turnInterrupts(parent),
+        Story.turnStarts(parent, /BOTH_DONE/),
+        Story.emit(Provider.turnCompleted(parent)),
       );
     },
   );
@@ -263,6 +347,52 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     },
   );
 
+  it.effect(
+    "[#63204] holds a follow-up whose awaited command a restart cut after a later follow-up",
+    () => {
+      const parent = Thread.ref("cut-wait-parent");
+      const child = Thread.ref("cut-wait-child");
+      return autoContinueStory(
+        Story.runningTurn(parent, "delegate the build"),
+        Story.when(Thread.delegate(parent, "get ready", { as: child, completionWake: "always" })),
+        Story.turnStarts(child, /get ready/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.emit(Provider.assistantMessage(child, "READY")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /READY/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.when(Thread.send(child, "build and wait")),
+        Story.turnStarts(child, "build and wait"),
+        Story.emit(
+          Provider.backgroundTasks(child, [{ taskId: "build", kind: "command", awaited: true }]),
+        ),
+        Story.emit(Provider.assistantMessage(child, "INTERIM")),
+        Story.emit(Provider.turnCompleted(child)),
+
+        Story.when(Thread.send(child, "one more note")),
+        Story.turnStarts(child, "one more note"),
+        Story.emit(Provider.assistantMessage(child, "NOTED")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /NOTED/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.reconcile("startup"),
+        Story.turnStarts(child, /build/),
+        Story.projection(parent, (p) => {
+          assert.deepEqual(
+            p.subagents.map((task) => task.result),
+            ["READY", null, "NOTED"],
+          );
+        }),
+        Story.emit(Provider.assistantMessage(child, "FINAL")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /FINAL/),
+        Story.emit(Provider.turnCompleted(parent)),
+      );
+    },
+  );
+
   it.effect("[PR #15323] settles a restart-cancelled child when continuation is disabled", () => {
     const parent = Thread.ref("no-cont-child-parent");
     const child = Thread.ref("no-cont-child-worker");
@@ -278,6 +408,315 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       Story.emit(Provider.turnCompleted(parent)),
       Story.projection(parent, (p) => {
         assert.notEqual(p.subagents[0]?.status, "running");
+      }),
+    );
+  });
+
+  it.effect(
+    "stopping a delegated child with a queued message does not report the task ended until discarded",
+    () => {
+      const parent = Thread.ref("stop-race-parent");
+      const child = Thread.ref("stop-race-child");
+      return noContinueStory(
+        Story.runningTurn(parent, "Delegate the work"),
+        Story.when(Thread.delegate(parent, "Do the work", { as: child, completionWake: "always" })),
+        Story.turnStarts(child),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        // User queues a follow-up in the child pane, then presses Stop there.
+        Story.when(
+          Thread.queue(child, "Actually, do it this way"),
+          Thread.interrupt(child, { holdQueue: true }),
+        ),
+        Story.turnInterrupts(child),
+        Story.runs(child, ["interrupted", "queued:held"]),
+        Story.projection(parent, (p) => {
+          const task = p.subagents[0];
+          assert.isDefined(task);
+          assert.notInclude(["completed", "failed", "cancelled", "interrupted"], task.status);
+          assert.isFalse(
+            p.messages.some((message) => message.delegatedCompletion?.taskIds.includes(task.id)),
+          );
+        }),
+
+        // Discarding the held message leaves the stopped run as the task's result.
+        Story.when(Thread.cancelQueued(child)),
+        Story.turnStarts(parent),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[0]?.status, "interrupted");
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "stopping a usage-limited delegated child with a queued agent follow-up settles the parent task",
+    () => {
+      const parent = Thread.ref("stop-limit-agent-parent");
+      const child = Thread.ref("stop-limit-agent-child");
+      return noContinueStory(
+        Story.runningTurn(parent, "Delegate the work"),
+        Story.when(Thread.delegate(parent, "Do the work", { as: child, completionWake: "always" })),
+        Story.turnStarts(child),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        // An agent follow-up (no delegatedTaskId) is queued while the child hits its usage limit.
+        Story.when(
+          Thread.queue(child, "Check one more case", {
+            createdBy: "agent",
+            creationSource: "mcp",
+          }),
+        ),
+        Story.emit(
+          Provider.turnFailed(child, {
+            message: "Usage limit reached",
+            class: "usage_limit",
+            code: "usage_limit",
+            resetInMs: 60 * 60_000,
+          }),
+        ),
+        Story.runs(child, ["failed", "queued"]),
+
+        // Stopping the child holds the queued agent run, so the parent must receive the failure.
+        Story.when(Thread.stop(child)),
+        Story.runs(child, ["failed", "queued:held"]),
+        Story.turnStarts(parent),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.projection(parent, (p) => {
+          const task = p.subagents[0];
+          assert.isDefined(task);
+          assert.equal(task.status, "failed");
+          assert.isTrue(
+            p.messages.some((message) => message.delegatedCompletion?.taskIds.includes(task.id)),
+          );
+        }),
+      );
+    },
+  );
+
+  it.effect("a delegated child that fails to start reaches its parent after a failed read", () => {
+    const parent = Thread.ref("terminal-retry-parent");
+    const child = Thread.ref("terminal-retry-child");
+    const childError = "Failed to initialize session: No space left on device";
+    let failNextRead = false;
+    const retryStory = Story.make({
+      name: "delegated-terminal-retry",
+      providers: { codex: { driver: "codex", scriptEnsureThread: true } },
+      wrapProjectionStore: (store) => ({
+        ...store,
+        getThreadRecords: Effect.fn("test.getThreadRecords")(function* (threadId, fields, filter) {
+          if (failNextRead && filter?.subagentChildThreadIds !== undefined) {
+            failNextRead = false;
+            return yield* new ProjectionStore.ProjectionStoreReadError({ threadId });
+          }
+          return yield* store.getThreadRecords(threadId, fields, filter);
+        }),
+      }),
+    });
+    return retryStory(
+      Story.when(Thread.create(parent), Thread.send(parent, "Delegate a review")),
+      Story.call(Provider.ensureThread, { threadId: parent }),
+      Story.succeed(Provider.ensureThread),
+      Story.turnStarts(parent, "Delegate a review"),
+
+      Story.when(
+        Thread.delegate(parent, "Review the change", { as: child, completionWake: "always" }),
+      ),
+      Story.call(Provider.ensureThread, { threadId: child }),
+      Story.projection(parent, () => {
+        failNextRead = true;
+      }),
+      // Child startup attempts fail until retries exhaust, and the first parent lookup fails once.
+      Story.fail(Provider.ensureThread, Provider.ensureThreadError(new Error(childError))),
+      ...[1, 2, 4, 8].flatMap((seconds) => [
+        Story.advance(`${seconds} seconds`),
+        Story.call(Provider.ensureThread, { threadId: child }),
+        Story.fail(Provider.ensureThread, Provider.ensureThreadError(new Error(childError))),
+      ]),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.advance("30 seconds"),
+
+      Story.turnStarts(parent),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.projection(parent, (p) => {
+        assert.isFalse(failNextRead, "the injected read failed once");
+        const task = p.subagents[0];
+        assert.isDefined(task);
+        assert.equal(task.status, "failed");
+        assert.equal(task.result, childError);
+        assert.isTrue(
+          p.messages.some((message) => message.delegatedCompletion?.taskIds.includes(task.id)),
+        );
+      }),
+    );
+  });
+
+  it.effect(
+    "retries a delegated completion wake after backoff when the delivery run fails before its prompt lands",
+    () => {
+      const parent = Thread.ref("wake-retry-parent");
+      const child = Thread.ref("wake-retry-child");
+      const startStory = Story.make({ name: "delegated-wake-start-retry" });
+      return startStory(
+        Story.runningTurn(parent, "Delegate work"),
+        Story.when(Thread.delegate(parent, "Run checks", { as: child, completionWake: "always" })),
+        Story.turnStarts(child, /Run checks/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.emit(Provider.assistantMessage(child, "CHECKS_PASSED")),
+        Story.emit(Provider.turnCompleted(child)),
+
+        // First wake run fails before the provider accepts the prompt.
+        Story.call(Provider.startTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
+        Story.fail(Provider.startTurn, Provider.startError("transient session busy")),
+
+        // Still claimed (not falsely marked delivered) while waiting for backoff.
+        Story.runs(parent, ["completed", "failed"]),
+        Story.projection(parent, (p) => {
+          const task = p.subagents[0];
+          assert.isDefined(task);
+          assert.equal(task.completionDelivery?.state, "claimed");
+        }),
+
+        // After 5s backoff, the retry wake starts and delivers the child result.
+        Story.advance("5 seconds"),
+        Story.turnStarts(parent, /CHECKS_PASSED/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.runs(parent, ["completed", "failed", "completed"]),
+        Story.projection(parent, (p) => {
+          const task = p.subagents[0];
+          assert.isDefined(task);
+          assert.equal(task.completionDelivery?.state, "delivered");
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "stops retrying a delegated completion wake after the retry budget is exhausted",
+    () => {
+      const parent = Thread.ref("wake-retry-cap-parent");
+      const child = Thread.ref("wake-retry-cap-child");
+      const capStory = Story.make({ name: "delegated-wake-start-retry-cap" });
+      return capStory(
+        Story.runningTurn(parent, "Delegate work"),
+        Story.when(Thread.delegate(parent, "Run checks", { as: child, completionWake: "always" })),
+        Story.turnStarts(child, /Run checks/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.emit(Provider.assistantMessage(child, "CHECKS_PASSED")),
+        Story.emit(Provider.turnCompleted(child)),
+
+        // Attempt 1 fails -> 5s backoff.
+        Story.call(Provider.startTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
+        Story.fail(
+          Provider.startTurn,
+          Provider.startError("transient failure 1", { refusedBeforePrompt: true }),
+        ),
+        Story.advance("5 seconds"),
+
+        // Attempt 2 fails -> 30s backoff.
+        Story.call(Provider.startTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
+        Story.fail(
+          Provider.startTurn,
+          Provider.startError("transient failure 2", { refusedBeforePrompt: true }),
+        ),
+        Story.advance("30 seconds"),
+
+        // Attempt 3 fails -> budget exhausted, no further retry.
+        Story.call(Provider.startTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
+        Story.fail(
+          Provider.startTurn,
+          Provider.startError("transient failure 3", { refusedBeforePrompt: true }),
+        ),
+        Story.advance("10 minutes"),
+
+        Story.runs(parent, ["completed", "failed", "failed", "failed"]),
+        Story.projection(parent, (p) => {
+          const task = p.subagents[0];
+          assert.isDefined(task);
+          assert.equal(task.completionDelivery?.state, "delivered");
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "does not retry a delegated completion wake that failed after the provider accepted its prompt",
+    () => {
+      const parent = Thread.ref("wake-delivered-fail-parent");
+      const child = Thread.ref("wake-delivered-fail-child");
+      const deliveredFailStory = Story.make({ name: "delegated-wake-delivered-fail" });
+      return deliveredFailStory(
+        Story.runningTurn(parent, "Delegate work"),
+        Story.when(Thread.delegate(parent, "Run checks", { as: child, completionWake: "always" })),
+        Story.turnStarts(child, /Run checks/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.emit(Provider.assistantMessage(child, "CHECKS_PASSED")),
+        Story.emit(Provider.turnCompleted(child)),
+
+        Story.turnStarts(parent, /CHECKS_PASSED/),
+        Story.emit(Provider.turnFailed(parent, { message: "mid-turn provider failure" })),
+        Story.advance("1 minute"),
+
+        Story.runs(parent, ["completed", "failed"]),
+        Story.projection(parent, (p) => {
+          const task = p.subagents[0];
+          assert.isDefined(task);
+          assert.equal(task.completionDelivery?.state, "delivered");
+        }),
+      );
+    },
+  );
+
+  it.effect("keeps a finished delegate's session until its detached command ends", () => {
+    let commandRunning = true;
+    const detachedCommandStory = Story.make({
+      name: "delegate-detached-command",
+      providers: {
+        codex: {
+          capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: false } },
+          backgroundTasksEndWithProcess: true,
+          idleTimeoutMs: 30 * 60_000,
+          hasPendingBackgroundWork: Effect.succeed(false),
+          hasRunningDetachedCommand: Effect.sync(() => commandRunning),
+        },
+      },
+    });
+    const parent = Thread.ref("detached-command-parent");
+    const child = Thread.ref("detached-command-child");
+    return detachedCommandStory(
+      Story.runningTurn(parent, "delegate a build"),
+      Story.when(Thread.delegate(parent, "start build", { as: child, completionWake: "always" })),
+      Story.turnStarts(child, /start build/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(
+        Provider.turnItem(child, {
+          id: "build",
+          type: "command_execution",
+          status: "running",
+          input: "make",
+        }),
+      ),
+      Story.emit(Provider.assistantMessage(child, "BUILD_STARTED")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(parent, /BUILD_STARTED/),
+      Story.emit(Provider.turnCompleted(parent)),
+
+      Story.when(Thread.autoSettle(child)),
+      Story.rejected("OrchestratorDispatchError", /still has a running background command/),
+      Story.projection(child, (p) => {
+        assert.isNull(p.thread.settledAt);
+        assert.lengthOf(p.providerSessions, 1);
+        commandRunning = false;
+      }),
+      Story.when(Thread.autoSettle(child)),
+      Story.projection(child, (p) => {
+        assert.isNotNull(p.thread.settledAt);
+        assert.isEmpty(p.providerSessions);
       }),
     );
   });

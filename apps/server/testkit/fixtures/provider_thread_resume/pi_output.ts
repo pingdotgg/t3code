@@ -1,11 +1,12 @@
 import { assert } from "@effect/vitest";
-import type { ProviderReplayTranscript } from "@t3tools/contracts";
+import type { ProviderReplayTranscript } from "@t3tools/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
 import {
   assertBaseProjection,
   assertSemanticProjectionIntegrity,
   assertUserMessagesInclude,
+  assistantTexts,
   projectionFor,
   PROVIDER_THREAD_RESUME_FIRST_PROMPT,
   PROVIDER_THREAD_RESUME_SECOND_PROMPT,
@@ -58,9 +59,7 @@ export function assertPiProviderThreadResumeOutput(
     projection.providerThreads[0]?.nativeThreadRef?.nativeId,
     "/pi-sessions/session-1.jsonl",
   );
-  const answers = projection.turnItems.flatMap((item) =>
-    item.type === "assistant_message" ? [item.text] : [],
-  );
+  const answers = assistantTexts(projection.turnItems);
   assert.lengthOf(answers, 2);
   assert.include(answers[1], FIRST_FINAL, "the resumed session must remember the first answer");
   assert.include(answers[1], SECOND_FINAL);

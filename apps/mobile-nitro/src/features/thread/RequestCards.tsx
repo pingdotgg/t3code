@@ -4,19 +4,23 @@ import {
   approvalTextParts,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
+  PROJECT_APPROVAL_LABEL,
   PUSH_HOOKS_APPROVAL_QUESTION,
   pushHooksApprovalRows,
   type ThreadPendingApproval,
   type ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { buildPendingUserInputAnswers } from "@t3tools/client-runtime/state/pending-user-input";
-import type { ProviderApprovalOption, ScopedThreadRef } from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ProviderApprovalOption } from "@t3tools/contracts/providerPolicy";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import { isLiquidGlassSupported } from "nitro-ui-glass";
 import { useState } from "react";
 import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
+import { useEnvironmentScope } from "../../state/server.ts";
 import {
   dismissUserInput,
   respondingRequestsAtom,
@@ -33,6 +37,7 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { useScreenSize } from "./embedWidth.ts";
@@ -172,7 +177,12 @@ export function PendingApprovalCard(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const { approval } = props;
+  const canRememberApproval = useEnvironmentScope(
+    props.threadRef.environmentId,
+    AuthSettingsWriteScope,
+  );
   const responding = useAtomValue(respondingRequestsAtom)[approval.requestId] === true;
   const [explanationOpen, setExplanationOpen] = useState(false);
   const options: ReadonlyArray<ProviderApprovalOption> = approval.options ?? [
@@ -215,7 +225,7 @@ export function PendingApprovalCard(props: {
             <>
               <Text fontSize={12} lineHeight={18} color={theme.warningForeground}>
                 {m(
-                  msg`${plural({ count: detail.hiddenLength }, { one: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString() }} character in the middle is not shown.`, other: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString() }} characters in the middle are not shown.` })} The text ends with:`,
+                  msg`${plural({ count: detail.hiddenLength }, { one: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString(locale) }} character in the middle is not shown.`, other: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString(locale) }} characters in the middle are not shown.` })} The text ends with:`,
                 )}
               </Text>
               <ApprovalTextScroll text={detailText(detail.tail)} />
@@ -251,24 +261,26 @@ export function PendingApprovalCard(props: {
         </Text>
       ) : null}
       <View layout={{ gap: 8 }}>
-        {options.map((option) => (
-          <Button
-            key={option.decision}
-            label={option.label}
-            tone={
-              option.decision === "accept"
-                ? "primary"
-                : option.decision === "decline"
-                  ? "danger"
-                  : "secondary"
-            }
-            disabled={!canRespond || responding || !props.canOperate}
-            onPress={() =>
-              void respondToApproval(props.threadRef, approval.requestId, option.decision)
-            }
-            fullWidth
-          />
-        ))}
+        {options
+          .filter((option) => option.scope !== "project" || canRememberApproval)
+          .map((option) => (
+            <Button
+              key={option.decision}
+              label={option.scope === "project" ? m(PROJECT_APPROVAL_LABEL) : option.label}
+              tone={
+                option.decision === "accept"
+                  ? "primary"
+                  : option.decision === "decline"
+                    ? "danger"
+                    : "secondary"
+              }
+              disabled={!canRespond || responding || !props.canOperate}
+              onPress={() =>
+                void respondToApproval(props.threadRef, approval.requestId, option.decision)
+              }
+              fullWidth
+            />
+          ))}
       </View>
       {props.canOperate ? null : (
         <Text fontSize={12} color={theme.muted}>
@@ -486,7 +498,11 @@ export function PendingUserInputCard(props: {
                   <TextInput
                     multiline
                     defaultValue={draft?.customAnswer ?? ""}
-                    placeholder={m(msg("Or type a custom answer"))}
+                    placeholder={
+                      question.options.length === 0
+                        ? m(msg("Type your answer"))
+                        : m(msg("Or type a custom answer"))
+                    }
                     onTextChanged={(change) =>
                       setUserInputCustomAnswer(props.threadRef, request, question, change.text)
                     }
@@ -527,7 +543,9 @@ export function PendingUserInputCard(props: {
         </View>
         <View layout={{ flex: 1 }}>
           <Button
-            label={m(msg("Submit answers"))}
+            label={
+              request.questions.length === 1 ? m(msg("Submit answer")) : m(msg("Submit answers"))
+            }
             fullWidth
             tone={answers ? "primary" : "secondary"}
             disabled={!props.canOperate || disabled || answers === null}
@@ -565,11 +583,9 @@ const MIN_CARD_HEIGHT = 200;
 function ScreenBoundCard(props: { readonly children: React.ReactNode }) {
   const theme = useTheme();
   const { height } = useScreenSize();
-  const insets = useSafeArea("top", "bottom");
-  const maxHeight = Math.max(
-    MIN_CARD_HEIGHT,
-    height - insets.top - insets.bottom - COMPOSER_RESERVE,
-  );
+  const insets = useSafeArea("top");
+  const bottomInset = useBottomInset();
+  const maxHeight = Math.max(MIN_CARD_HEIGHT, height - insets.top - bottomInset - COMPOSER_RESERVE);
   return (
     <View
       layout={{ gap: 10, padding: 16, borderWidth: 1, maxHeight }}

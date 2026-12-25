@@ -2,7 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { AUDIO_CPP_ESPEAK_DATA, AUDIO_CPP_VERSION, audioCppRuntime } from "@t3tools/audio-cpp";
-import { WORD_TIMING_MODEL_ID } from "@t3tools/contracts";
+import { WORD_TIMING_MODEL_ID } from "@t3tools/contracts/readAloud";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -10,6 +10,8 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
+import * as Stream from "effect/Stream";
 import { expect, vi } from "vite-plus/test";
 import * as ServerConfig from "../config.ts";
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
@@ -43,11 +45,18 @@ const withService = <A, E>(
     Effect.provide(
       LocalSpeechSynthesis.layer.pipe(
         Layer.provide(
-          Layer.mock(SpeechModelStore.SpeechModelStore)({
-            isReady: () => Effect.succeed(false),
-            linkedFrom: () => Effect.undefined,
-            ...store,
-          }),
+          Layer.succeed(
+            SpeechModelStore.SpeechModelStore,
+            SpeechModelStore.SpeechModelStore.of({
+              isReady: () => Effect.succeed(false),
+              installedPath: () => Effect.undefined,
+              download: () => Effect.succeed("/unused"),
+              link: () => Effect.succeed([]),
+              linkedFrom: () => Effect.undefined,
+              remove: () => Effect.void,
+              ...store,
+            }),
+          ),
         ),
         Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-local-speech-" })),
         Layer.provide(NodeCrypto.layerSecureRandom),
@@ -58,28 +67,79 @@ const withService = <A, E>(
     Effect.provideService(HostProcess.Architecture, "arm64"),
   );
 
-it.effect("counts only the files an install still needs in its download size", () =>
-  withService(
-    {
-      isReady: (file) =>
-        Effect.succeed(
-          file.id !== "pingdotgg/audio.cpp" && !file.filename.endsWith("-alba.safetensors"),
-        ),
-    },
-    (service) =>
-      Effect.gen(function* () {
-        const runtime = audioCppRuntime("darwin", "arm64")!.size;
-        const { models } = yield* service.catalog;
-        expect(Object.fromEntries(models.map((model) => [model.id, model.install]))).toMatchObject({
-          "kokoro-82m": { state: "downloadable", size: runtime + AUDIO_CPP_ESPEAK_DATA.size },
-          "supertonic-3": { state: "downloadable", size: runtime },
-          "pocket-tts-english": { state: "downloadable", size: runtime + 6_194_424 },
-          // Each language has its own voice files.
-          "pocket-tts-french": { state: "downloadable", size: runtime + 6_244_152 },
-        });
-      }),
-    { runtime: false },
-  ),
+it.effect(
+  "keeps installed weights selectable across runtime updates and counts missing files",
+  () =>
+    withService(
+      {
+        isReady: (file) =>
+          Effect.succeed(
+            file.id !== "pingdotgg/audio.cpp" &&
+              !file.filename.startsWith("Piper") &&
+              !file.filename.endsWith("-alba.safetensors"),
+          ),
+      },
+      (service) =>
+        Effect.gen(function* () {
+          const runtime = audioCppRuntime("darwin", "arm64")!.size;
+          const { models } = yield* service.catalog;
+          expect(
+            Object.fromEntries(models.map((model) => [model.id, model.install])),
+          ).toMatchObject({
+            "kokoro-82m": { state: "installed" },
+            "supertonic-3": { state: "installed" },
+            "piper-lessac": {
+              state: "downloadable",
+              size: runtime + 62_662_016 + AUDIO_CPP_ESPEAK_DATA.size,
+            },
+            "pocket-tts-english": { state: "downloadable", size: runtime + 6_194_424 },
+            // Each language has its own voice files.
+            "pocket-tts-french": { state: "downloadable", size: runtime + 6_244_152 },
+          });
+        }),
+      { runtime: false },
+    ),
+);
+
+it.effect(
+  "upgrades only on playback of verified weights and retries a failed runtime download",
+  () =>
+    Effect.gen(function* () {
+      const downloads: string[] = [];
+      yield* withService(
+        {
+          installedPath: (file) =>
+            Effect.succeed(file.filename.startsWith("Kokoro") ? "/models/kokoro.gguf" : undefined),
+          download: (file) =>
+            Effect.sync(() => downloads.push(file.filename)).pipe(
+              Effect.andThen(
+                Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "PermissionDenied",
+                    module: "FileSystem",
+                    method: "writeFile",
+                  }),
+                ),
+              ),
+            ),
+        },
+        (service) =>
+          Effect.gen(function* () {
+            const play = (model: string) =>
+              service
+                .stream({ model, text: "Hello", voice: "", speed: 1, language: "en" })
+                .pipe(Stream.runDrain, Effect.flip);
+            yield* service.prepare("kokoro-82m");
+            expect((yield* play("supertonic-3")).reason).toBe("missing-model");
+            expect(downloads).toEqual([]);
+            expect((yield* play("kokoro-82m")).reason).toBe("unavailable");
+            expect((yield* play("kokoro-82m")).reason).toBe("unavailable");
+            const runtime = audioCppRuntime("darwin", "arm64")!.filename;
+            expect(downloads).toEqual([runtime, runtime]);
+          }),
+        { runtime: false },
+      );
+    }),
 );
 
 it.effect("links a model file already on this machine instead of downloading it", () =>
