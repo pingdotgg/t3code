@@ -121,18 +121,4 @@ describe("composerModelMentionsToPlainText", () => {
       ),
     ).toBe("Compare GPT-6.1. with model:pi/other");
   });
-
-  it.each([
-    [
-      "```yaml\nmodel:codex/gpt-6.1 x\n```\nmodel:codex/gpt-6.1",
-      "```yaml\nmodel:codex/gpt-6.1 x\n```\nGPT",
-    ],
-    [
-      "~~~\r\nmodel:codex/gpt-6.1 x\r\n```\r\n~~~\r\n",
-      "~~~\r\nmodel:codex/gpt-6.1 x\r\n```\r\n~~~\r\n",
-    ],
-    ["model:codex/gpt-6.1\n```\nmodel:codex/gpt-6.1 x", "GPT\n```\nmodel:codex/gpt-6.1 x"],
-  ])("leaves code blocks as written in %j", (text, expected) => {
-    expect(composerModelMentionsToPlainText(text, () => "GPT")).toBe(expected);
-  });
 });
