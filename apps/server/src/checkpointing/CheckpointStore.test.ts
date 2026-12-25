@@ -663,24 +663,51 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
       }),
     );
 
-    it.effect("writes and deletes checkpoint refs without running the repository's hooks", () =>
+    it.effect("writes, copies and deletes checkpoint refs without running repository hooks", () =>
       Effect.gen(function* () {
         const tmp = yield* makeTmpDir();
         const checkpointStore = yield* CheckpointStore.CheckpointStore;
         yield* initRepoWithCommit(tmp);
+        const head = yield* git(tmp, ["rev-parse", "HEAD"]);
         const fileSystem = yield* FileSystem.FileSystem;
-        const marker = NodePath.join(tmp, ".git", "hook-ran");
-        const hook = NodePath.join(tmp, ".git", "hooks", "reference-transaction");
-        yield* fileSystem.makeDirectory(NodePath.dirname(hook), { recursive: true });
-        yield* writeTextFile(hook, `#!/bin/sh\ntouch '${marker}'\n`);
+        const hookLog = NodePath.join(tmp, ".git", "hook.log");
+        const hooks = NodePath.join(tmp, ".git", "hooks");
+        const hook = NodePath.join(hooks, "reference-transaction");
+        yield* fileSystem.makeDirectory(hooks, { recursive: true });
+        yield* writeTextFile(hookLog, "");
+        yield* writeTextFile(hook, `#!/bin/sh\ncat >> '${hookLog}'\n`);
         yield* fileSystem.chmod(hook, 0o755);
-        const checkpointRef = CheckpointRef.make("refs/t3/test/hooks");
+        yield* git(tmp, ["config", "core.hooksPath", hooks]);
+        const ref = (name: string) => CheckpointRef.make(`refs/t3/test/hooks/${name}`);
+        const captured = ref("1");
+        const copy = { cwd: tmp, fromCheckpointRef: captured };
 
-        yield* checkpointStore.captureCheckpoint({ cwd: tmp, checkpointRef });
-        expect(yield* checkpointStore.hasCheckpointRef({ cwd: tmp, checkpointRef })).toBe(true);
-        yield* checkpointStore.deleteCheckpointRefs({ cwd: tmp, checkpointRefs: [checkpointRef] });
+        yield* checkpointStore.captureCheckpoint({ cwd: tmp, checkpointRef: captured });
+        yield* checkpointStore.captureHeadCheckpoint({ cwd: tmp, checkpointRef: ref("2"), head });
+        expect(
+          yield* checkpointStore.copyCheckpointRef({ ...copy, toCheckpointRef: ref("3") }),
+        ).toBe(true);
+        expect(
+          yield* checkpointStore.copyCheckpointRefIfUnchanged({
+            ...copy,
+            toCheckpointRef: ref("4"),
+          }),
+        ).toBe(true);
+        yield* checkpointStore.deleteCheckpointRefs({
+          cwd: tmp,
+          checkpointRefs: [captured, ref("2")],
+        });
+        // An invalid name aborts the batch, so the others are deleted one by one.
+        yield* checkpointStore.deleteCheckpointRefs({
+          cwd: tmp,
+          checkpointRefs: [ref("3"), ref("4"), ref("in..valid")],
+        });
 
-        expect(yield* fileSystem.exists(marker)).toBe(false);
+        expect(yield* git(tmp, ["for-each-ref", "refs/t3/"])).toBe("");
+        expect(yield* fileSystem.readFileString(hookLog)).toBe("");
+        // The hook does run for the user's own Git commands.
+        yield* git(tmp, ["update-ref", "refs/heads/user", "HEAD"]);
+        expect(yield* fileSystem.readFileString(hookLog)).toContain("refs/heads/user");
       }),
     );
   });
