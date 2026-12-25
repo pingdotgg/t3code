@@ -115,7 +115,7 @@ it.effect("closeIdle stops an idle server at once but leaves a borrowed one runn
   }),
 );
 
-it.effect("a retired server is replaced for the next borrower while still borrowed", () =>
+it.effect("a retired server is not lent again and closes on its last release", () =>
   Effect.gen(function* () {
     const testRuntime = yield* makeRuntime;
     yield* Effect.scoped(
@@ -124,7 +124,7 @@ it.effect("a retired server is replaced for the next borrower while still borrow
           binaryPath: "opencode",
           directory: "/project",
         });
-        const stuck = yield* owner
+        const borrowed = yield* owner
           .withServer((server) => owner.retire(server).pipe(Effect.andThen(Effect.never)))
           .pipe(Effect.forkChild({ startImmediately: true }));
         yield* Deferred.await(testRuntime.started);
@@ -132,9 +132,9 @@ it.effect("a retired server is replaced for the next borrower while still borrow
         expect(yield* owner.withServer((server) => Effect.succeed(server.url))).toBe(
           "http://127.0.0.1:2",
         );
-        expect(yield* Ref.get(testRuntime.closes)).toBe(1);
+        expect(yield* Ref.get(testRuntime.closes)).toBe(0);
 
-        yield* Fiber.interrupt(stuck);
+        yield* Fiber.interrupt(borrowed);
         expect(yield* owner.isRunning).toBe(true);
         expect(yield* Ref.get(testRuntime.closes)).toBe(1);
       }),

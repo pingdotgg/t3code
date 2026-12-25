@@ -15,6 +15,11 @@ interface OpenCodeServerOwnerState {
   serverScope: Scope.Closeable | null;
   /** Never lent again; its last borrower closes it. */
   retired: OpenCodeRuntime.OpenCodeServerProcess | null;
+  /** Retired servers a new one took over from while they were still borrowed. */
+  readonly replaced: Map<
+    OpenCodeRuntime.OpenCodeServerProcess,
+    { readonly scope: Scope.Closeable; borrowers: number }
+  >;
   borrowers: number;
   idleCloseFiber: Fiber.Fiber<void, never> | null;
   closed: boolean;
@@ -51,6 +56,7 @@ export const make = Effect.fn("OpenCodeServerOwner.make")(function* (input: {
     server: null,
     serverScope: null,
     retired: null,
+    replaced: new Map(),
     borrowers: 0,
     idleCloseFiber: null,
     closed: false,
@@ -104,11 +110,22 @@ export const make = Effect.fn("OpenCodeServerOwner.make")(function* (input: {
       }
       yield* cancelIdleClose();
       if (state.server !== null) {
-        if (state.server !== state.retired && (yield* state.server.isRunning)) {
+        // Read before `retired`, which Force stop can set during this wait.
+        const running = yield* state.server.isRunning;
+        if (running && state.server !== state.retired) {
           state.borrowers += 1;
           return state.server;
         }
-        yield* closeServer(state.server);
+        if (running && state.serverScope !== null && state.borrowers > 0) {
+          state.replaced.set(state.server, {
+            scope: state.serverScope,
+            borrowers: state.borrowers,
+          });
+          state.server = null;
+          state.serverScope = null;
+        } else {
+          yield* closeServer(state.server);
+        }
       }
 
       const environment = Effect.isEffect(input.environment)
@@ -116,7 +133,8 @@ export const make = Effect.fn("OpenCodeServerOwner.make")(function* (input: {
         : input.environment;
       return yield* Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
-          const serverScope = yield* Scope.make();
+          // A child of the owner's scope, so a replaced server cannot outlive the owner.
+          const serverScope = yield* Scope.fork(ownerScope);
           const started = yield* Effect.exit(
             restore(
               runtime
@@ -151,6 +169,15 @@ export const make = Effect.fn("OpenCodeServerOwner.make")(function* (input: {
   const releaseServer = (server: OpenCodeRuntime.OpenCodeServerProcess) =>
     mutex.withPermit(
       Effect.gen(function* () {
+        const replaced = state.replaced.get(server);
+        if (replaced !== undefined) {
+          replaced.borrowers -= 1;
+          if (replaced.borrowers === 0) {
+            state.replaced.delete(server);
+            yield* Scope.close(replaced.scope, Exit.void).pipe(Effect.ignore);
+          }
+          return;
+        }
         if (state.server !== server) {
           return;
         }
