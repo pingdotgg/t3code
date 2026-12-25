@@ -2628,6 +2628,7 @@ it.effect("prepared targeted restore updates only changed paths and cleans empty
     yield* git(["config", "user.name", "Test"]);
     yield* fileSystem.writeFileString(path.join(cwd, "keep.txt"), "original\n");
     yield* fileSystem.writeFileString(path.join(cwd, "deleted.txt"), "bring back\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "endings.txt"), "one\ntwo\n");
     yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "ignored.txt\n");
     yield* fileSystem.makeDirectory(path.join(cwd, "excluded"), { recursive: true });
     yield* fileSystem.writeFileString(path.join(cwd, "excluded", "stay.txt"), "initial\n");
@@ -2635,6 +2636,11 @@ it.effect("prepared targeted restore updates only changed paths and cleans empty
     yield* git(["commit", "-m", "initial"]);
     yield* fileSystem.writeFileString(path.join(cwd, "draft.txt"), "untracked draft\n");
     yield* fileSystem.writeFileString(path.join(cwd, "note.txt"), "untracked note\n");
+    yield* fileSystem.writeFileString(
+      path.join(cwd, ".git", "info", "attributes"),
+      "* text=auto\n",
+    );
+    yield* fileSystem.writeFileString(path.join(cwd, "loose.txt"), "loose\n");
 
     const targetRef = CheckpointRef.make("refs/t3/orchestration-v2/checkpoints/test/ordinal/0");
     const preRewindRef = CheckpointRef.make("refs/t3/orchestration-v2/checkpoints/test/pre-rewind");
@@ -2650,6 +2656,9 @@ it.effect("prepared targeted restore updates only changed paths and cleans empty
     yield* fileSystem.remove(path.join(cwd, "deleted.txt"));
     yield* fileSystem.writeFileString(path.join(cwd, "draft.txt"), "edited draft\n");
     yield* fileSystem.remove(path.join(cwd, "note.txt"));
+    // Line-ending edits keep their blob, so only the files on disk show them.
+    yield* fileSystem.writeFileString(path.join(cwd, "endings.txt"), "one\r\ntwo\r\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "loose.txt"), "loose\r\n");
     yield* fileSystem.makeDirectory(path.join(cwd, "added", "sub"), { recursive: true });
     yield* fileSystem.writeFileString(path.join(cwd, "added", "sub", "new.txt"), "remove me\n");
     yield* fileSystem.makeDirectory(path.join(cwd, "empty-dir", "inner"), { recursive: true });
@@ -2700,6 +2709,11 @@ it.effect("prepared targeted restore updates only changed paths and cleans empty
       yield* fileSystem.readFileString(path.join(cwd, "note.txt")),
       "untracked note\n",
     );
+    assert.strictEqual(
+      yield* fileSystem.readFileString(path.join(cwd, "endings.txt")),
+      "one\ntwo\n",
+    );
+    assert.strictEqual(yield* fileSystem.readFileString(path.join(cwd, "loose.txt")), "loose\n");
     assert.isFalse(yield* fileSystem.exists(path.join(cwd, "added")));
     assert.isFalse(yield* fileSystem.exists(path.join(cwd, "empty-dir")));
     assert.strictEqual(
@@ -2710,10 +2724,31 @@ it.effect("prepared targeted restore updates only changed paths and cleans empty
       yield* fileSystem.readFileString(path.join(cwd, "excluded", "stay.txt")),
       "keep excluded\n",
     );
-    // Proves the targeted path ran without full-tree `--staged` restore, `clean -fd`, or `reset`.
-    assert.isFalse(commands.some((args) => args.includes("--staged")));
+    // Proves the targeted path ran: a full restore passes `.` as its pathspec and cleans.
     assert.isFalse(commands.some((args) => args.includes("clean")));
-    assert.isFalse(commands.some((args) => args.includes("reset")));
+    assert.isFalse(
+      commands.some((args) => args.includes("restore") && !args.includes("--pathspec-from-file=-")),
+    );
+
+    // Staging goes back too, including a name that starts with a multi-byte character.
+    yield* fileSystem.writeFileString(path.join(cwd, "日本語.md"), "staged\n");
+    yield* git(["add", "日本語.md"]);
+    const folder = { cwd, excludePaths: ["excluded"] };
+    yield* driver.checkpoints.captureCheckpoint({ ...folder, checkpointRef: preRewindRef });
+    const stagedPrepared = yield* driver.checkpoints.prepareRestore!({
+      ...folder,
+      checkpointRef: targetRef,
+    });
+    assert.isDefined(stagedPrepared);
+    yield* driver.checkpoints.restoreCheckpoint({
+      ...folder,
+      checkpointRef: targetRef,
+      currentCheckpointRef: preRewindRef,
+      prepared: stagedPrepared,
+    });
+    const stagedAfter = yield* git(["diff", "--cached", "--name-only"]);
+    assert.strictEqual(stagedAfter.stdout, "");
+    assert.isFalse(yield* fileSystem.exists(path.join(cwd, "日本語.md")));
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 

@@ -61,6 +61,8 @@ const hasCaseCollision = (paths: ReadonlyArray<string>) => {
  */
 export const planTargetedRestore = (input: {
   readonly diff: string;
+  /** Paths to write even where both trees agree: their bytes on disk may not match the blob. */
+  readonly rewritePaths: ReadonlyArray<string>;
   readonly prefix: string;
   readonly ignoreCase: boolean;
   readonly cleanDirs: ReadonlyArray<string>;
@@ -68,7 +70,6 @@ export const planTargetedRestore = (input: {
   const toDelete: Array<string> = [];
   const toRestore: Array<string> = [];
   const fields = input.diff.split("\0");
-  if (fields.length > MAX_PATHS * 2 + 1) return undefined;
   for (let index = 0; index + 1 < fields.length; index += 2) {
     const entryPath = fields[index + 1]!;
     const header = /^:(\d{6}) (\d{6}) [0-9a-f]+ [0-9a-f]+ ([ADMT])$/.exec(fields[index]!);
@@ -84,6 +85,13 @@ export const planTargetedRestore = (input: {
     }
     (header[3] === "D" ? toDelete : toRestore).push(entryPath);
   }
+  const planned = new Set([...toDelete, ...toRestore]);
+  for (const entryPath of new Set(input.rewritePaths)) {
+    if (planned.has(entryPath)) continue;
+    if (entryPath.includes("\uFFFD")) return undefined;
+    toRestore.push(entryPath);
+  }
+  if (toDelete.length + toRestore.length > MAX_PATHS) return undefined;
   if (input.ignoreCase && hasCaseCollision([...toDelete, ...toRestore])) return undefined;
   const restoreAncestors = ancestorsOf(toRestore);
   if (toDelete.some((entryPath) => restoreAncestors.has(entryPath))) return undefined;

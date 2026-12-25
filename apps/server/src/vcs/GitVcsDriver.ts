@@ -2892,10 +2892,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     readonly targetTreeOid: string;
     readonly sparseCheckout: boolean;
     readonly ignoreCase: boolean;
-    readonly hasStagedChanges: boolean;
     readonly indexLockPath: string;
     readonly ignoreRulesInWorkspace: boolean;
     readonly cleanDryRunDirs: ReadonlyArray<string> | undefined;
+    readonly rewritePaths: ReadonlyArray<string>;
   }
 
   const preparedRestores = new WeakMap<VcsDriver.VcsPreparedRestore, GitPreparedRestore>();
@@ -2923,6 +2923,23 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           excludesFile: CheckpointCaptureIndex.lastConfigValue(stdout, "core.excludesfile"),
         };
       }),
+    );
+
+  const listRewritePaths = (operation: string, cwd: string, args: ReadonlyArray<string>) =>
+    execute({
+      operation,
+      cwd,
+      args: [...longPaths, "-c", "diff.relative=false", ...args],
+      env: { GIT_OPTIONAL_LOCKS: "0" },
+      allowNonZeroExit: true,
+      maxOutputBytes: TARGETED_RESTORE_MAX_OUTPUT_BYTES,
+      outputMode: "truncate",
+    }).pipe(
+      Effect.map((listed) =>
+        listed.exitCode === 0 && !listed.stdoutTruncated
+          ? listed.stdout.split("\0").filter((entry) => entry !== "")
+          : undefined,
+      ),
     );
 
   // A restore can change or remove a global ignore file kept inside the workspace, which exposes
@@ -3201,7 +3218,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       function* (input) {
         const operation = "GitVcsDriver.checkpoints.prepareRestore";
         const scope = [".", ...excludedPathspecs(input.excludePaths)];
-        const { resolved, config, staged, cleanDryRun } = yield* Effect.all(
+        const { resolved, config, cleanDryRun, touched, untracked, flagged } = yield* Effect.all(
           {
             resolved: execute({
               operation,
@@ -3219,27 +3236,30 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               allowNonZeroExit: true,
             }),
             config: readRestoreConfig(operation, input.cwd),
-            staged: execute({
-              operation,
-              cwd: input.cwd,
-              args: [
-                ...longPaths,
-                "-c",
-                "diff.relative=false",
-                "diff-index",
-                "--cached",
-                "-z",
-                "--name-only",
-                "--ita-visible-in-index",
-                "HEAD",
-                "--",
-                ...scope,
-              ],
-              env: { GIT_OPTIONAL_LOCKS: "0" },
-              allowNonZeroExit: true,
-              maxOutputBytes: 1,
-              outputMode: "truncate",
-            }),
+            // Trees hold content after clean filters and line-ending conversion, so a file can
+            // change on disk and keep its blob. Like a full restore, rewrite every tracked file
+            // whose stat left the index and every checkpoint file the index does not track.
+            touched: listRewritePaths(operation, input.cwd, [
+              "diff-files",
+              "--ignore-submodules=all",
+              "--diff-filter=AMT",
+              "-z",
+              "--name-only",
+              "--",
+              ...scope,
+            ]),
+            untracked: listRewritePaths(operation, input.cwd, [
+              "diff-index",
+              "--cached",
+              "--diff-filter=D",
+              "-z",
+              "--name-only",
+              input.checkpointRef,
+              "--",
+              ...scope,
+            ]),
+            // diff-files passes over assume-unchanged and skip-worktree files.
+            flagged: hasFlaggedIndexEntries(input.cwd),
             cleanDryRun: execute({
               operation,
               cwd: input.cwd,
@@ -3281,6 +3301,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           config.sparseCheckout ||
           ignoreRulesInWorkspace ||
           workspaceIgnored ||
+          flagged ||
+          touched === undefined ||
+          untracked === undefined ||
           cleanDryRun.exitCode !== 0 ||
           cleanDryRun.stdoutTruncated
             ? undefined
@@ -3297,9 +3320,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           sparseCheckout: config.sparseCheckout,
           ignoreCase: config.ignoreCase,
           ignoreRulesInWorkspace,
-          hasStagedChanges: staged.exitCode !== 0 || staged.stdout.length > 0,
           indexLockPath: `${indexPath}.lock`,
           cleanDryRunDirs,
+          rewritePaths: [...(touched ?? []), ...(untracked ?? [])],
         });
         return token;
       },
@@ -3393,8 +3416,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         );
       });
 
-      // Right after an exact capture, the two trees name every path to change, so the restore need
-      // not rewrite the index and scan the whole repository.
+      // Right after an exact capture, the two trees and the prepared rewrites name every path to
+      // change, so the restore need not scan the whole repository.
       const currentTree =
         input.currentCheckpointRef === undefined
           ? undefined
@@ -3432,16 +3455,17 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           ? undefined
           : CheckpointTargetedRestore.planTargetedRestore({
               diff: diff?.stdout ?? "",
+              rewritePaths: prepared.rewritePaths,
               prefix: prepared.prefix,
               ignoreCase: prepared.ignoreCase,
               cleanDirs,
             });
         if (plan !== undefined) {
           mutationStarted = true;
-          if (prepared.hasStagedChanges) yield* resetIndex;
           if (yield* removeTargeted(input.cwd, prepared.topLevel, plan.toDelete, cleanDirs)) {
-            if (plan.toRestore.length > 0) {
-              yield* execute({
+            const written =
+              plan.toRestore.length === 0 ||
+              (yield* execute({
                 operation,
                 cwd: input.cwd,
                 args: [
@@ -3450,16 +3474,21 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                   "--source",
                   commitOid,
                   "--worktree",
+                  // Records the written size; status reports a file whose size left the index.
+                  "--staged",
                   "--ignore-skip-worktree-bits",
                   "--pathspec-from-file=-",
                   "--pathspec-file-nul",
                 ],
                 stdin: plan.toRestore.map((entry) => `:(top,literal)${entry}\0`).join(""),
+                allowNonZeroExit: true,
                 onSpawn,
-              });
+              })).exitCode === 0;
+            if (written) {
+              yield* resetIndex;
+              yield* restoreSubmodules;
+              return true;
             }
-            yield* restoreSubmodules;
-            return true;
           }
         }
       }
