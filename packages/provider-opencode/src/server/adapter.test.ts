@@ -2248,6 +2248,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         ev.doneTool("ambig", "ambiguous_server_edit_document", {}, "", "Ambiguous tool"),
         // OpenCode asks before it sends the call's input.
         ask,
+        ev.perm("same-call-id", "root", { messageID: "asst-msg", callID: "call-proxy" }),
         ev.doneTool("proxy", "t3-code_tool_call", proxied, "shown"),
         ev.doneTool("code", "code_search", { query: "needle" }, "done", "Native code_search"),
         ev.doneTool("patch", "apply_patch", { filePath: "local.ts" }, "done", "Native apply_patch"),
@@ -2278,8 +2279,8 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       assert.isUndefined(dyn[3]?.toolSource);
       assert.equal(dyn[4]?.toolName, "t3-code_html_render");
       assert.deepEqual(dyn[4]?.input, { title: "Diagram" });
-      const approval = all.findLast((i) => i.type === "approval_request");
-      assert.equal(approval?.prompt, "t3-code_html_render");
+      const prompts = all.flatMap((i) => (i.type === "approval_request" ? [i.prompt] : []));
+      assert.deepEqual(prompts, ["/outside/*", "/outside/*", "t3-code_html_render"]);
       assert.equal(statusReads, 1);
     }),
   );

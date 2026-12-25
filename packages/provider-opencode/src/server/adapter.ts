@@ -3292,8 +3292,14 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           if (part.type === "tool") {
             turn.toolNamesByCallId.set(part.callID, part.tool);
             for (const pending of part === received ? [] : pendingRequests.values()) {
-              if (pending.permission?.tool?.callID !== part.callID) continue;
-              if (pending.proxiedToolName === part.tool) continue;
+              // Two sessions can use the same call ID, and other tools ask under their own name.
+              if (
+                pending.nativeSessionId !== part.sessionID ||
+                pending.permission?.permission !== T3_TOOL_CALL ||
+                pending.permission.tool?.callID !== part.callID ||
+                pending.proxiedToolName === part.tool
+              )
+                continue;
               pending.proxiedToolName = part.tool;
               yield* emitProviderEvent({
                 type: "turn_item.updated",
