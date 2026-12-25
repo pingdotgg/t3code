@@ -346,6 +346,40 @@ describe("ScheduledTasksSettings", () => {
     await saveTask("auto");
   });
 
+  it("keeps permissions changed elsewhere until you pick a mode", async () => {
+    setupEffortTask();
+    const [opened] = state.tasks as [ScheduledTask];
+    await using screen = await render(<ScheduledTasksSettings taskId={task.id} />);
+    const permissionsPicker = page.getByRole("combobox", { name: "Permissions" });
+    const saveTask = async (runtimeMode: RuntimeMode) => {
+      state.upsert.mockClear();
+      await page.getByRole("button", { name: "Save task" }).click();
+      await vi.waitFor(() => expect(state.upsert).toHaveBeenCalled());
+      expect(state.upsert).toHaveBeenLastCalledWith(expect.anything(), {
+        environmentId,
+        input: expect.objectContaining({ title: "Renamed", runtimeMode }),
+      });
+    };
+    const renameAfterRemoteChange = async () => {
+      await expect.element(permissionsPicker).toHaveTextContent("Full access");
+      state.tasks = [{ ...opened, runtimeMode: "auto" }];
+      await screen.rerender(<ScheduledTasksSettings taskId={task.id} />);
+      await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "Renamed");
+    };
+    await renameAfterRemoteChange();
+    await saveTask("auto");
+
+    state.tasks = [opened];
+    await screen.rerender(<ScheduledTasksSettings />);
+    await screen.rerender(<ScheduledTasksSettings taskId={task.id} />);
+    await renameAfterRemoteChange();
+    await expect.element(permissionsPicker).toHaveTextContent("Auto");
+    // Picking the mode the form opened with is still a choice.
+    await permissionsPicker.click();
+    await page.getByRole("option", { name: /^Full access/ }).click();
+    await saveTask("full-access");
+  });
+
   it("saves a changed effort and drops options when switching models", async () => {
     const selection = setupEffortTask();
     await using screen = await render(<ScheduledTasksSettings taskId={task.id} />);

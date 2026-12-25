@@ -1823,9 +1823,9 @@ function ScheduledTaskEditorForm({
     shownModel,
     { keepHiddenSelection: true },
   );
+  const taskRuntimeMode = draft.runtimeMode ?? (liveTask ?? task)?.runtimeMode ?? "full-access";
   // A mode above the administrator's ceiling would fail every run.
-  const runtimeMode =
-    clampManagedRuntimeMode(managedPolicy, draft.runtimeMode) ?? draft.runtimeMode;
+  const runtimeMode = clampManagedRuntimeMode(managedPolicy, taskRuntimeMode) ?? taskRuntimeMode;
   const { modes: runtimeModes } = resolveCompatibleRuntimeMode(
     runtimeMode,
     activeEntry?.snapshot.supportedRuntimeModes,

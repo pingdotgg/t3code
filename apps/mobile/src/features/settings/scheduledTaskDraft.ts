@@ -162,6 +162,15 @@ export function scheduleFromDraft(
   };
 }
 
+/** The mode the form shows and saves: the user's pick, or the task's latest. */
+export function draftRuntimeMode(
+  draft: ScheduledTaskDraft,
+  tasks: ReadonlyArray<ScheduledTask> | undefined,
+): RuntimeMode {
+  const task = tasks?.find((entry) => entry.id === draft.task?.id) ?? draft.task;
+  return draft.runtimeMode ?? task?.runtimeMode ?? "full-access";
+}
+
 type Workspace = "worktree" | "root" | "existing_worktree";
 export type ScheduledTaskDraft = {
   readonly task: ScheduledTask | null;
@@ -178,7 +187,8 @@ export type ScheduledTaskDraft = {
   readonly checkoutPath: string;
   readonly enabled: boolean;
   readonly startFromOrigin: boolean;
-  readonly runtimeMode: RuntimeMode;
+  /** Null until the user picks one, so the task's latest mode shows and saves. */
+  readonly runtimeMode: RuntimeMode | null;
   readonly sendMode: ScheduledTaskSendMode;
   readonly gateScript: string;
 };
@@ -301,7 +311,7 @@ export function editDraft(task: ScheduledTask): ScheduledTaskDraft {
     threadMode: scheduledTaskThreadMode(task),
     ...workspaceDraft(task.workspaceStrategy),
     enabled: task.enabled,
-    runtimeMode: task.runtimeMode,
+    runtimeMode: null,
     sendMode: task.sendMode,
     gateScript: task.gateScript ?? "",
   };
