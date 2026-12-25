@@ -13,6 +13,7 @@ import * as Access from "./server/Access.ts";
 import * as AcpRegistry from "./server/AcpRegistry.ts";
 import * as Attachments from "./server/Attachments.ts";
 import * as Commands from "./server/Commands.ts";
+import * as Connect from "./server/Connect.ts";
 import * as Connections from "./server/Connections.ts";
 import * as Feedback from "./server/Feedback.ts";
 import * as Guests from "./server/Guests.ts";
@@ -80,6 +81,7 @@ export interface FakeServerOptions {
   readonly providerInstall?: ProviderInstall.ProviderInstallOptions;
   readonly diagnostics?: Diagnostics.DiagnosticsOptions;
   readonly connections?: Connections.ConnectionsOptions;
+  readonly connect?: Connect.ConnectOptions;
   readonly previews?: Previews.PreviewsOptions;
   readonly usage?: Usage.UsageOptions;
   readonly scheduledTasks?: ScheduledTasks.ScheduledTasksOptions;
@@ -198,6 +200,7 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
     providerAuth: ProviderAuth.install(ctx, options.providerAuth),
     providerInstall: ProviderInstall.install(ctx, options.providerInstall),
     connections: Connections.install(ctx, options.connections),
+    connect: Connect.install(ctx, options.connect),
     previews: Previews.install(ctx, options.previews),
     usage: Usage.install(ctx, options.usage),
     scheduledTasks: ScheduledTasks.install(ctx, options.scheduledTasks),

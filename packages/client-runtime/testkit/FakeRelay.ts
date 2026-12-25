@@ -128,6 +128,8 @@ export interface FakeRelay {
    */
   readonly hostRequests: Map<string, RelayHostRequest>;
   readonly hostRequestDecisions: Array<HostRequestDecision>;
+  /** The environments a client asked the relay to unlink, in order. */
+  readonly unlinkCalls: Array<EnvironmentId>;
   /** Link a `FakeHost` into this relay (defaulting to its primary or specified endpoint). */
   linkHost: (
     host: FakeHost,
@@ -200,6 +202,7 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
   const statusCalls: Array<{ readonly environmentId: EnvironmentId }> = [];
   const hostRequests = new Map<string, RelayHostRequest>();
   const hostRequestDecisions: Array<HostRequestDecision> = [];
+  const unlinkCalls: Array<EnvironmentId> = [];
   let tokenSeq = 0;
   const bootstrapCredentials: Array<string> = [];
   let listGate: Deferred.Deferred<void> | null = null;
@@ -354,6 +357,14 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
         return Response.json(response);
       }
 
+      const unlinkMatch = /^\/v1\/client\/environment-links\/([^/]+)$/u.exec(url.pathname);
+      if (unlinkMatch?.[1] !== undefined && init.method === "DELETE") {
+        const environmentId = EnvironmentId.make(decodeURIComponent(unlinkMatch[1]));
+        unlinkCalls.push(environmentId);
+        environments.delete(environmentId);
+        return Response.json({ ok: true });
+      }
+
       if (url.pathname === "/v1/client/host-requests") {
         const requests = Array.from(hostRequests.values()).filter(
           (request) => request.status === "pending" || request.status === "approved",
@@ -440,6 +451,7 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
     statusCalls,
     hostRequests,
     hostRequestDecisions,
+    unlinkCalls,
     linkHost,
     unlinkHost: (environmentId) => {
       environments.delete(environmentId);

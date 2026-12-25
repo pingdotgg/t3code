@@ -61,7 +61,7 @@ export const RevokeStep = Schema.Struct({
 export type RevokeStep = typeof RevokeStep.Type;
 
 const RevokeOutcome = Schema.Union([
-  /** `revoked` counts what Revoke others ended; null for the other revokes. */
+  /** `revoked` counts what Sign out all other clients ended; null for the other revokes. */
   Schema.TaggedStruct("Done", { revoked: Schema.NullOr(Schema.Number) }),
   Schema.TaggedStruct("Failed", {
     title: Schema.String,

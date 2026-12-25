@@ -13,6 +13,7 @@ import {
   type MarkedText,
 } from "@t3tools/client-runtime/errors";
 import { Discovery, ManagedRelay } from "@t3tools/client-runtime/relay";
+import { type TunnelUse, tunnelUse } from "@t3tools/client-runtime/access-settings";
 import { RemoteEnvironmentAuthorization } from "@t3tools/client-runtime/authorization";
 import { linkableMachines, type LinkableMachine } from "@t3tools/client-runtime/link-request";
 import { executeAuthenticatedEnvironmentHttpRequest } from "@t3tools/client-runtime/state/environmentHttpAuth";
@@ -71,6 +72,8 @@ export interface CloudLinkDesiredState {
   readonly managedTunnel: boolean;
   readonly publish: boolean;
   readonly holdWebhooksWhileOffline?: boolean;
+  /** This client reaches the environment through the tunnel that goes away. */
+  readonly throughTunnel?: boolean;
 }
 
 /** What a reconcile left behind, as apps/web's controller reports it. */
@@ -145,6 +148,8 @@ export class T3Connect extends Context.Service<
       environmentId: EnvironmentId,
       desired: CloudLinkDesiredState,
     ) => Effect.Effect<CloudLinkOutcome>;
+    /** Whether this client's connection to the environment depends on its tunnel. */
+    readonly tunnelUse: (environmentId: EnvironmentId) => Effect.Effect<TunnelUse>;
     readonly discovery: Stream.Stream<Discovery.RelayEnvironmentDiscoveryState>;
     readonly refreshDiscovery: Effect.Effect<void>;
     readonly environments: Effect.Effect<
@@ -220,6 +225,8 @@ function failure(cause: unknown, reason?: MarkedText): CloudLinkOutcome {
 }
 
 const refusal = (text: string | Msg) => failure(CloudLinkError.of([text]));
+
+const NO_TUNNEL_USE: TunnelUse = { throughTunnel: false, needsTunnel: false };
 
 const NOT_CONFIGURED = msg`${{ name: "T3 Connect" }} is not configured.`;
 
@@ -369,7 +376,11 @@ const make = Effect.gen(function* () {
     if (!wantsLink) {
       // Unlink needs no relay token; failed token reads must still allow it.
       const unlinked = yield* provide(
-        unlinkEnvironmentFromCloud(environmentId, token._tag === "Success" ? token.success : null),
+        unlinkEnvironmentFromCloud(
+          environmentId,
+          token._tag === "Success" ? token.success : null,
+          desired.throughTunnel === true,
+        ),
       ).pipe(Effect.result);
       if (unlinked._tag === "Failure") {
         const cause = unlinked.failure;
@@ -469,6 +480,11 @@ const make = Effect.gen(function* () {
     }),
     access,
     reconcile,
+    tunnelUse: Effect.fn("T3Connect.tunnelUse")(function* (environmentId) {
+      const entry = (yield* SubscriptionRef.get(registry.entries)).get(environmentId);
+      if (entry === undefined) return NO_TUNNEL_USE;
+      return tunnelUse(entry, Option.getOrNull(yield* environments.prepared(environmentId)));
+    }),
     discovery: SubscriptionRef.changes(discovery.state),
     refreshDiscovery: discovery.refresh,
     environments: withToken("environments", (clerkToken) => relay.listEnvironments({ clerkToken })),
@@ -697,6 +713,9 @@ export const layerUnavailable = Layer.succeed(
     }),
     reconcile: Effect.fn("T3Connect.reconcile")(function* () {
       return yield* Effect.succeed(refusal(NOT_CONFIGURED));
+    }),
+    tunnelUse: Effect.fn("T3Connect.tunnelUse")(function* () {
+      return yield* Effect.succeed(NO_TUNNEL_USE);
     }),
     discovery: Stream.make(Discovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE),
     refreshDiscovery: Effect.void,

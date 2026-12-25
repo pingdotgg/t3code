@@ -49,7 +49,7 @@ import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
-import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
+import { CloudConfigured } from "../../cloud/publicConfig.ts";
 import { GetCloudLinkState } from "../cloud/t3ConnectCommands.ts";
 import { accessMcpUrl, togglePairingScope } from "./connections/accessLogic.ts";
 import {
@@ -578,6 +578,7 @@ const EnvironmentSection = (
   linkState: EnvironmentCloudLinkStateResult | null,
   update: ServerUpdateView | null,
   desktop: boolean,
+  cloud: boolean,
   m: Messages,
 ) => {
   const address = environment.address ?? pageOrigin();
@@ -659,7 +660,7 @@ const EnvironmentSection = (
                   : undefined,
             }),
       desktop && environment.primary ? DesktopWslRows(h, {}) : null,
-      hasCloudPublicConfig()
+      cloud
         ? T3ConnectAccessRows(h, {
             props: {
               environmentId: environment.environmentId,
@@ -1557,7 +1558,7 @@ const AuthorizedClients = (
                       onPress: revoke?.others() ?? undefined,
                     })
                       .class("max-w-full")
-                      .children(m(msg("Revoke others"))),
+                      .children(m(msg("Sign out all other clients"))),
                     Button(h, {
                       size: "xs-multiline",
                       variant: "default",
@@ -1690,7 +1691,7 @@ const revokeStepsFor = (
     others: () =>
       press({
         ...otherClientsRevocationCopy([target], m),
-        confirm: m(msg("Revoke others")),
+        confirm: m(msg("Sign out all other clients")),
         failed: false,
         requireApproval: offer(revokesConnectDevices(lists)),
         run: { _tag: "Others", environmentId, label },
@@ -1777,7 +1778,7 @@ export const AccessSettings = Html.component({
   props: SettingsSectionProps,
   model: AccessSettingsModel,
   message: AccessSettingsMessage,
-  reads: { now: AppClock, i18n: I18n, desktop: DesktopWindow },
+  reads: { now: AppClock, i18n: I18n, desktop: DesktopWindow, cloud: CloudConfigured },
   queries: {
     access: {
       query: GetAgentsAccess,
@@ -1805,8 +1806,8 @@ export const AccessSettings = Html.component({
     // The MCP URL row prefers the T3 Connect tunnel's address for the backend this app runs.
     linkState: {
       query: GetCloudLinkState,
-      args: ({ model }) =>
-        hasCloudPublicConfig() && model.environment?.primary === true
+      args: ({ model, reads }) =>
+        reads.cloud && model.environment?.primary === true
           ? { environmentId: model.environment.environmentId }
           : undefined,
     },
@@ -2182,6 +2183,7 @@ export const AccessSettings = Html.component({
               Option.getOrNull(AsyncResult.value(h.queries.linkState)),
               Option.getOrNull(AsyncResult.value(h.queries.serverUpdate)),
               h.reads.desktop,
+              h.reads.cloud,
               m,
             )
           : null,

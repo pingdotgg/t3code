@@ -165,6 +165,8 @@ export class ReconcileCloudLink extends Command.Service<ReconcileCloudLink>()(
       managedTunnel: Schema.Boolean,
       publish: Schema.Boolean,
       holdWebhooksWhileOffline: Schema.optional(Schema.Boolean),
+      /** This client reaches the environment through the tunnel that goes away. */
+      throughTunnel: Schema.optional(Schema.Boolean),
     },
     success: T3Connect.CloudLinkOutcome,
     mode: "queue",
@@ -174,11 +176,12 @@ export class ReconcileCloudLink extends Command.Service<ReconcileCloudLink>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const connect = yield* T3Connect.T3Connect;
-      return ({ environmentId, managedTunnel, publish, holdWebhooksWhileOffline }) =>
+      return ({ environmentId, managedTunnel, publish, holdWebhooksWhileOffline, throughTunnel }) =>
         connect.reconcile(environmentId, {
           managedTunnel,
           publish,
           ...(holdWebhooksWhileOffline === undefined ? {} : { holdWebhooksWhileOffline }),
+          ...(throughTunnel === undefined ? {} : { throughTunnel }),
         });
     }),
   );
