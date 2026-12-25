@@ -15,7 +15,6 @@ import {
   type PreviewStreamViewport,
   previewStreamHostSetupMessage,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
-import { previewFrameMatchesViewport } from "@t3tools/shared/previewFrame";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PreviewStreamHostSetup, PreviewViewportSetting } from "@t3tools/contracts/preview";
 import {
@@ -410,8 +409,6 @@ export function ServerBrowserSurface(props: {
     const viewport = viewportRef.current;
     if (!canvas || !viewport || !hasFrameRef.current || controlRef.current?.controller !== "you")
       return null;
-    // New input must aim at what is painted. A held button still maps, so its drag can end.
-    if (!clamp && !previewFrameMatchesViewport(canvas, viewport)) return null;
     const rect = canvas.getBoundingClientRect();
     const fit = Math.min(rect.width / canvas.width, rect.height / canvas.height);
     const width = canvas.width * fit;

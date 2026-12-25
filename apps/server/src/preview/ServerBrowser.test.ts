@@ -1162,44 +1162,48 @@ it.effect("sends a settle still when a duplicate frame overlaps an in-flight fra
   ).pipe(Effect.provide(layer)),
 );
 
-it.effect("sends a still when Chromium draws no frame after a resize", () =>
+it.effect("refuses a press aimed at a picture of another page size until a new one arrives", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { browser, broker, tabId } = yield* ready;
+      const { browser, tabId } = yield* ready;
       const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
       const session = contexts[0]!.sessions.at(-1)!;
-      yield* Stream.fromQueue(viewer.output).pipe(
+      yield* viewer.input({ type: "takeControl" });
+      const receiveFrame = Stream.fromQueue(viewer.output).pipe(
         Stream.filter((item) => item._tag === "frame"),
         Stream.runHead,
+        Effect.map((frame) => Option.getOrThrow(frame).onReceived?.()),
       );
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
       const resize = (width: number, height: number) =>
-        broker.invoke({
-          scope,
-          tabId,
-          operation: "resize",
-          input: { mode: "freeform", width, height },
-        });
-      const captures = () =>
-        session.send.mock.calls.filter(([method]) => method === "Page.captureScreenshot").length;
-      const frame = (width: number, height: number, sessionId: number) =>
-        session.emit("Page.screencastFrame", {
-          data: makeJpeg(width, height),
-          sessionId,
-          metadata: {},
-        });
+        viewer.input({ type: "viewport", setting: { _tag: "freeform", width, height } });
+      const mouse = (action: "down" | "up" | "move") =>
+        viewer.input({ type: "mouse", action, button: "left", x: 5, y: 5, buttons: 1 });
+      const sentMouse = () =>
+        session.send.mock.calls.flatMap(([method, input]) =>
+          method === "Input.dispatchMouseEvent" ? [(input as { type: string }).type] : [],
+        );
+      yield* receiveFrame;
+      yield* resize(768, 1024);
+      session.emit("Page.screencastFrame", {
+        data: makeJpeg(512, 683),
+        sessionId: 1,
+        metadata: { deviceWidth: 768, deviceHeight: 1024 },
+      });
+      yield* receiveFrame;
+      yield* mouse("down");
+      expect(sentMouse()).toEqual(["mousePressed"]);
 
-      yield* resize(820, 1180);
-      frame(556, 800, 1);
-      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));
-      session.send.mockClear();
-      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(1_000));
-      expect(captures()).toBe(0);
-
+      // The same shape, and Chromium draws nothing: only the refused press asks for a picture.
       yield* resize(540, 720);
-      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));
-      expect(captures()).toBe(1);
+      yield* mouse("up");
+      yield* mouse("down");
+      yield* mouse("move");
+      yield* mouse("up");
+      expect(sentMouse()).toEqual(["mousePressed", "mouseReleased", "mouseMoved"]);
+
+      yield* receiveFrame;
+      yield* mouse("down");
+      expect(sentMouse().at(-1)).toBe("mousePressed");
     }),
   ).pipe(Effect.provide(layer)),
 );
