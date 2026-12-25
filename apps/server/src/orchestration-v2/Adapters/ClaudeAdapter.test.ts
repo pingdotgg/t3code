@@ -26,9 +26,11 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
   CheckpointId,
+  CommandId,
   EnvironmentId,
   MessageId,
   NodeId,
+  ProjectId,
   ProviderSessionId,
   ProviderTurnId,
   RunAttemptId,
@@ -48,7 +50,7 @@ import {
   type OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderThread,
 } from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ClaudeSettings } from "@t3tools/contracts/settings";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -110,7 +112,10 @@ import {
 import { ClaudeSettingsLaunchArgError } from "../../provider/Drivers/ClaudeSkills.ts";
 import { resolveProviderCatalog } from "../../provider/ModelManifest.ts";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
+import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import { withInlineContext } from "../ContextHandoffDelivery.ts";
+import * as Orchestrator from "../Orchestrator.ts";
+import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import { WorkflowAgentTranscriptReadObserver } from "../workflowAgentTranscript.ts";
 import * as ClaudeAdapter from "./ClaudeAdapter.ts";
 import {
@@ -10603,6 +10608,146 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           [[userTurn.runId, "Open the release notes"]],
         );
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.live.each(["start_immediately", "queue_after_active"] as const)(
+    "[#65509] a handed-off Claude session takes no turn when its background command ends (%s)",
+    (dispatchMode) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const random = yield* SecureRandom.SecureRandom;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const attachmentsDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-" });
+        const oldAgentEnded = yield* Deferred.make<void>();
+        const oldPrompted = yield* Deferred.make<void>();
+        const newPrompted = yield* Deferred.make<void>();
+        const endOldAgent = () => Deferred.succeed(oldAgentEnded, undefined).pipe(Effect.asVoid);
+        const oldClaude = yield* makeFakeClaudeQueryRunner({
+          sessionId: NATIVE_SESSION,
+          manual: true,
+          onOffer: () => Deferred.succeed(oldPrompted, undefined).pipe(Effect.asVoid),
+          onInterrupt: endOldAgent,
+          onClose: endOldAgent,
+        });
+        const newClaude = yield* makeFakeClaudeQueryRunner({
+          sessionId: "22222222-2222-4222-8222-222222222222",
+          manual: true,
+          onOffer: () => Deferred.succeed(newPrompted, undefined).pipe(Effect.asVoid),
+        });
+        const oldInstanceId = ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID;
+        const newInstanceId = ProviderInstanceId.make("claude_other_account");
+        const makeAdapter = (
+          instanceId: ProviderInstanceId,
+          queryRunner: typeof oldClaude.runner,
+        ) =>
+          ClaudeAdapter.makeClaudeAdapter({
+            instanceId,
+            settings: DEFAULT_CLAUDE_SETTINGS,
+            environment: {},
+            attachmentsDir,
+            fileSystem,
+            path,
+            random,
+            idAllocator,
+            queryRunner,
+            resolveSettings: NOOP_RESOLVE_SETTINGS,
+            continuationRequests: { offer: () => Effect.void },
+          });
+        const adapters = [
+          yield* makeAdapter(oldInstanceId, oldClaude.runner),
+          yield* makeAdapter(newInstanceId, newClaude.runner),
+        ];
+        const threadId = ThreadId.make(`thread-handoff-wake-${dispatchMode}`);
+        const model = CLAUDE_TEST_MODEL_SELECTION.model;
+
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const send = (
+            text: string,
+            instanceId: ProviderInstanceId,
+            type: "start_immediately" | "queue_after_active",
+          ) =>
+            orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`${threadId}:${text}`),
+              threadId,
+              messageId: MessageId.make(`${threadId}:${text}`),
+              text,
+              attachments: [],
+              modelSelection: { instanceId, model },
+              dispatchMode: { type },
+              createdBy: "user",
+              creationSource: "web",
+            });
+          const firstRunCompleted = yield* orchestrator.streamDomainEvents.pipe(
+            Stream.filter(
+              (event) =>
+                event.type === "run.updated" &&
+                event.payload.ordinal === 1 &&
+                event.payload.status === "completed",
+            ),
+            Stream.runHead,
+            Effect.forkScoped({ startImmediately: true }),
+          );
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`${threadId}:create`),
+            threadId,
+            projectId: ProjectId.make("project-handoff-wake"),
+            title: "Handoff wake",
+            modelSelection: { instanceId: oldInstanceId, model },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* send("build in the background", oldInstanceId, "start_immediately");
+          yield* Deferred.await(oldPrompted);
+          yield* oldClaude.controller.emitAndWait(wakeTaskStarted);
+          if (dispatchMode === "queue_after_active") {
+            yield* send("take over", newInstanceId, dispatchMode);
+          }
+          yield* oldClaude.controller.emit(turnOneResult);
+          yield* Fiber.join(firstRunCompleted);
+          if (dispatchMode === "start_immediately") {
+            yield* send("take over", newInstanceId, dispatchMode);
+          }
+          yield* Deferred.await(newPrompted);
+
+          // Claude Code answers the notification with a turn of its own unless T3 ends it.
+          yield* oldClaude.controller.emitAll([wakeNotification, wakeTurnInit]);
+          yield* Effect.raceFirst(
+            Deferred.await(oldAgentEnded),
+            oldClaude.controller.emitAndWait(wakeAssistant),
+          );
+          assert.isTrue(
+            yield* Deferred.isDone(oldAgentEnded),
+            "the replaced Claude session took a turn while the new provider was working",
+          );
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry(
+              { name: threadId },
+              ProviderAdapterRegistry.layerFromAdapters(adapters, {
+                continuationKeys: { [oldInstanceId]: "claude:old", [newInstanceId]: "claude:new" },
+              }),
+              {
+                settings: {
+                  providerInstances: Object.fromEntries(
+                    adapters.map(({ instanceId, driver }) => [
+                      instanceId,
+                      { driver, enabled: true },
+                    ]),
+                  ),
+                },
+              },
+            ),
+          ),
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("settles a continuation whose wake turn a user turn absorbed", () =>
