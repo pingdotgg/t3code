@@ -9,6 +9,10 @@ import {
 } from "@t3tools/client-runtime/chatgpt-accounts";
 import { canSignOutOfAcpAgent } from "@t3tools/client-runtime/acp-sessions";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  plaintextStorageQuestion,
+  providerSignOutNote,
+} from "@t3tools/client-runtime/provider-sign-in";
 import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import { newProviderEnvironments, newProviderOptions } from "@t3tools/client-runtime/new-provider";
 import {
@@ -63,6 +67,7 @@ import { EllipsisMenu, type EllipsisMenuItem } from "./EllipsisMenu.tsx";
 import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { SettingsFilterBar, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
 import { ProblemRow } from "./ProblemRow.tsx";
+import { ProvidersAdvancedSection } from "./ProvidersAdvancedSection.tsx";
 import { useProviderAccounts } from "./providers.ts";
 import { TextGeneratorsSection } from "./TextGeneratorScreens.tsx";
 import { UpdateAllProviders } from "./UpdateAllProviders.tsx";
@@ -161,6 +166,7 @@ export function ProvidersScreen() {
         {online.length === 0 || projectSelected ? null : (
           <TextGeneratorsSection key="generators" environments={environments} online={online} />
         )}
+        {projectSelected ? null : <ProvidersAdvancedSection key="advanced" online={online} />}
       </SettingsPage>
     </>
   );
@@ -415,11 +421,13 @@ export function ProviderAccount(props: {
     );
   };
   const signOut = async () => {
+    const warning = m(
+      msg`Running threads sharing this sign-in on ${{ environment: props.environmentLabel }} will stop. Thread history is kept.`,
+    );
+    const note = providerSignOutNote(provider, props.environmentLabel);
     const choice = await showAlert(
       m(msg("Sign out?")),
-      m(
-        msg`Running threads sharing this sign-in on ${{ environment: props.environmentLabel }} will stop. Thread history is kept.`,
-      ),
+      note === null ? warning : `${warning}\n\n${m(note)}`,
       [
         { title: m(msg("Cancel")), style: "cancel" },
         { title: m(msg("Sign out")), style: "destructive" },
@@ -713,6 +721,28 @@ export function ProviderAccount(props: {
               title={m(msg("Connect"))}
               disabled={disabled}
               onPress={() => void send({ type: "credentials", values: fields }).then(clearFields)}
+            />,
+          ]
+        : null}
+      {interaction?.type === "plaintextStorage"
+        ? [
+            <TextBlock
+              key="question"
+              lines={[m(plaintextStorageQuestion(name, props.environmentLabel))]}
+            />,
+            <ActionRow
+              key="allow"
+              icon="doc.text"
+              title={m(msg("Save without encryption"))}
+              disabled={disabled}
+              onPress={() => void send({ type: "plaintextStorage", allow: true })}
+            />,
+            <ActionRow
+              key="decline"
+              icon="xmark"
+              title={m(msg("Don't save"))}
+              disabled={disabled}
+              onPress={() => void send({ type: "plaintextStorage", allow: false })}
             />,
           ]
         : null}
