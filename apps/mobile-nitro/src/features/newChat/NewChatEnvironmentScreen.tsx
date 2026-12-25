@@ -10,7 +10,12 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
-import { type NewChatDraft, newChatDraftAtom, updateNewChat } from "../../state/newChat.ts";
+import {
+  moveNewChatContent,
+  type NewChatDraft,
+  newChatDraftAtom,
+  updateNewChat,
+} from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { Button } from "../../ui/Button.tsx";
@@ -172,6 +177,7 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
         match !== undefined && match.workspaceRoot !== "" && workspaceMode === "worktree"
           ? props.draft.baseBranch
           : null;
+      moveNewChatContent(props.draft.threadId, environmentId, chosen, match?.id ?? null);
       updateNewChat({
         environmentId: chosen,
         projectId: match?.id ?? null,

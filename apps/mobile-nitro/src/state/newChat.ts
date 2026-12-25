@@ -36,6 +36,7 @@ import { randomUUID } from "../platform/native.ts";
 import {
   type DraftAttachment,
   draftAttachmentsAtom,
+  moveDraftAttachments,
   readDraftAttachments,
   restoreDraftAttachments,
 } from "./composerAttachments.ts";
@@ -45,6 +46,9 @@ import {
   composerDraftsAtom,
   flushComposerDrafts,
   forgetNewChatTarget,
+  isEmptyComposerDraft,
+  moveComposerDraft,
+  readComposerDraft,
   waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
@@ -94,9 +98,42 @@ const freshDraft = (previous?: NewChatDraft): NewChatDraft => ({
   repositories: null,
 });
 
+/**
+ * Takes what is in the composer along to another environment, before the draft moves there: text,
+ * files and picks are kept by environment. A model that environment lacks stays behind.
+ */
+export function moveNewChatContent(
+  threadId: ThreadId,
+  from: EnvironmentId | null,
+  to: EnvironmentId,
+  projectId: ProjectId | null,
+): void {
+  if (from === null || from === to) return;
+  const fromKey = `${from}:${threadId}`;
+  const toKey = `${to}:${threadId}`;
+  if (!isEmptyComposerDraft(readComposerDraft(fromKey))) moveComposerDraft(fromKey, toKey);
+  moveDraftAttachments(fromKey, toKey, to);
+  // The text took the old target along; the new-chat screen saves the new one once it has a project.
+  forgetNewChatTarget(fromKey);
+  forgetNewChatTarget(toKey);
+  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(to));
+  const { modelSelection, ...picks } = appAtomRegistry.get(
+    composerSettingsAtom({ environmentId: from, threadId }),
+  );
+  const modelMoves =
+    modelSelection !== undefined &&
+    findModelOption(config, buildModelOptions(config, null, projectId), modelSelection) !== null;
+  const target = composerSettingsAtom({ environmentId: to, threadId });
+  // A model picked there before stays, so moving on and back doesn't lose it.
+  const kept = modelMoves ? modelSelection : appAtomRegistry.get(target).modelSelection;
+  appAtomRegistry.set(target, kept === undefined ? picks : { ...picks, modelSelection: kept });
+}
+
 /** Points the draft at another project; its branch and repository picks belonged to the old one. */
 export function selectNewChatProject(environmentId: EnvironmentId, projectId: ProjectId): void {
-  if (appAtomRegistry.get(newChatDraftAtom) === null) beginNewChat();
+  const current = appAtomRegistry.get(newChatDraftAtom);
+  if (current === null) beginNewChat();
+  else moveNewChatContent(current.threadId, current.environmentId, environmentId, projectId);
   updateNewChat({ environmentId, projectId, baseBranch: null, repositories: null });
 }
 
