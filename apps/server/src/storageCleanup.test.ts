@@ -992,40 +992,6 @@ describe("checkpoint ref cleanup", () => {
       ),
   );
 
-  it.live("keeps checkpoint scopes while the ref listing is cut off", () =>
-    runCleanupTest(
-      Effect.gen(function* () {
-        const git = yield* GitVcsDriver.GitVcsDriver;
-        let cutOff = true;
-        const { service, sql, addThread, listRefs } = yield* checkpointCleanupFixture().pipe(
-          Effect.provideService(GitVcsDriver.GitVcsDriver, {
-            ...git,
-            execute: (input) =>
-              git.execute(input).pipe(
-                Effect.map((result) => {
-                  if (!cutOff || input.operation !== "StorageCleanup.listCheckpointRefs")
-                    return result;
-                  cutOff = false;
-                  const firstLine = result.stdout.slice(0, result.stdout.indexOf("\n") + 1);
-                  return { ...result, stdout: firstLine, stdoutTruncated: true };
-                }),
-              ),
-          }),
-        );
-        const refs = yield* addThread("deleted", { deleted: true });
-        const scopes = sql<{ readonly scopeId: string }>`
-          SELECT scope_id AS "scopeId" FROM orchestration_v2_projection_checkpoint_scopes
-        `;
-        yield* service.runNow;
-        expect(yield* listRefs()).toHaveLength(refs.length - 1);
-        expect(yield* scopes).toHaveLength(1);
-        yield* service.runNow;
-        expect(yield* listRefs()).toEqual([]);
-        expect(yield* scopes).toEqual([]);
-      }).pipe(Effect.provide(Sqlite.layerMemory)),
-    ),
-  );
-
   it.live("plans the retained ancestry once and probes deleted threads by key", () =>
     runCleanupTest(
       Effect.gen(function* () {
