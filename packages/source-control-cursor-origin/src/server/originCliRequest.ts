@@ -10,30 +10,8 @@ import type {
   SourceControlProcessInput,
   SourceControlProcessOutput,
 } from "@t3tools/source-control-core/server/SourceControlHost";
-import {
-  classifyOriginFailure,
-  CUT_OFF_DETAIL,
-  type OriginCliError,
-  unansweredOriginError,
-  UNREACHABLE_DETAIL,
-} from "./originCliError.ts";
-
-export interface OriginRequest {
-  readonly cwd: string;
-  readonly operation: string;
-  /** A full `/v1/origin/...` path, query included. */
-  readonly path: string;
-  readonly method: "GET" | "POST" | "PATCH";
-  readonly body?: unknown;
-}
-
-export interface OriginResponse {
-  readonly status: number;
-  readonly headers: Readonly<Record<string, string | undefined>>;
-  readonly body: string;
-}
-
-export const isSuccessStatus = (status: number) => status >= 200 && status < 300;
+import { isSuccessStatus, type OriginRequest, type OriginResponse } from "./originApi.ts";
+import { CUT_OFF_DETAIL, OriginCliError, UNREACHABLE_DETAIL } from "./originCliError.ts";
 
 const encodeBody = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -66,10 +44,10 @@ function readAnswer(
 ): Effect.Effect<OriginResponse, OriginCliError> {
   const { operation, cwd } = request;
   const trace = parseTrace(output.stderr);
-  if (trace === null) return Effect.fail(classifyOriginFailure({ operation, cwd, ...output }));
+  if (trace === null) return Effect.fail(OriginCliError.fromExit({ operation, cwd, ...output }));
   const { head, rest } = trace;
   if (head === null)
-    return Effect.fail(unansweredOriginError(request, UNREACHABLE_DETAIL, rest.trim()));
+    return Effect.fail(OriginCliError.unanswered(request, UNREACHABLE_DETAIL, rest.trim()));
   // A refused request's body is on stderr, ahead of the CLI's own summary.
   if (!isSuccessStatus(head.status))
     return Effect.succeed({ ...head, body: rest.replace(/^Error: origin api:.*$/mu, "") });
@@ -77,9 +55,10 @@ function readAnswer(
   // success. Its missing body must not pass for an empty answer.
   return output.exitCode === 0
     ? Effect.succeed({ ...head, body: output.stdout })
-    : Effect.fail(unansweredOriginError(request, CUT_OFF_DETAIL, rest.trim()));
+    : Effect.fail(OriginCliError.unanswered(request, CUT_OFF_DETAIL, rest.trim()));
 }
 
+/** Runs within the `OriginCli.api` span. */
 export const requestThroughCli = Effect.fnUntraced(function* (
   run: (
     command: Pick<SourceControlProcessInput, "args" | "stdin" | "onStderrChunk">,
@@ -106,7 +85,7 @@ export const requestThroughCli = Effect.fnUntraced(function* (
       if (received === null) return;
       received += decoder.decode(chunk, { stream: true });
       const head = parseTrace(received)?.head;
-      // Only a 401 can be followed by another answer.
+      // A 401 may be answered again once the CLI has corrected its clock, so it settles nothing.
       if (!head || head.status === 401) return;
       received = null;
       if (head.status !== 429) return;

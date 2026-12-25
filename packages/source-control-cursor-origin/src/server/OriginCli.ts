@@ -8,7 +8,6 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as PlatformError from "effect/PlatformError";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -20,21 +19,14 @@ import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStr
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
 import { CURSOR_ORIGIN_GIT_HOST, repositoryPathFromPage } from "../shared/definition.ts";
+import { isSuccessStatus, type OriginRequest, type OriginResponse } from "./originApi.ts";
 import {
-  classifyOriginFailure,
-  classifyOriginResponse,
   OriginCliError,
   TOO_LARGE_DETAIL,
   UNAUTHENTICATED_DETAIL,
-  unansweredOriginError,
   UNREACHABLE_DETAIL,
 } from "./originCliError.ts";
-import {
-  isSuccessStatus,
-  requestThroughCli,
-  type OriginRequest,
-  type OriginResponse,
-} from "./originCliRequest.ts";
+import { requestThroughCli } from "./originCliRequest.ts";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import type { SourceControlProviderContext } from "@t3tools/source-control-core/server/SourceControlProvider";
 import { repositoryPathFromRemoteUrl } from "@t3tools/source-control-core/server/SourceControlProvider";
@@ -187,37 +179,12 @@ const make = Effect.gen(function* () {
         maxOutputBytes: MAX_OUTPUT_BYTES,
         outputMode: "error",
       })
-      .pipe(
-        Effect.mapError((cause) => {
-          if (cause._tag !== "VcsProcessSpawnError")
-            return unansweredOriginError(
-              input,
-              cause._tag === "VcsProcessTimeoutError"
-                ? "Cursor Origin CLI did not answer in time."
-                : cause._tag === "VcsProcessOutputLimitError"
-                  ? TOO_LARGE_DETAIL
-                  : "Cursor Origin CLI stopped before it answered.",
-              cause,
-            );
-          const missing =
-            cause.cause instanceof PlatformError.PlatformError &&
-            cause.cause.reason._tag === "NotFound";
-          return new OriginCliError({
-            operation: input.operation,
-            cwd: input.cwd,
-            reason: missing ? "missing-tool" : "failed",
-            detail: missing
-              ? "Cursor Origin CLI (`origin`) is required but not available on PATH."
-              : "Cursor Origin CLI could not be run.",
-            cause,
-          });
-        }),
-      );
+      .pipe(Effect.mapError((cause) => OriginCliError.fromVcsError(input, cause)));
 
   const execute: OriginCli["Service"]["execute"] = Effect.fn("OriginCli.execute")(
     function* (input) {
       const result = yield* run(input);
-      if (result.exitCode !== 0) return yield* classifyOriginFailure({ ...input, ...result });
+      if (result.exitCode !== 0) return yield* OriginCliError.fromExit({ ...input, ...result });
       return result.stdout;
     },
   );
@@ -245,7 +212,7 @@ const make = Effect.gen(function* () {
     const binding = decodeJsonResult(OriginSessionBindingSchema)(status.stdout);
     if (Result.isSuccess(binding) && binding.success.sessionBinding === "dpop")
       return { kind: "cli" } satisfies OriginSession;
-    return yield* classifyOriginFailure({ ...read, ...result });
+    return yield* OriginCliError.fromExit({ ...read, ...result });
   });
 
   // The CLI's session, kept a few minutes or until Origin refuses it. One read at a time, so a
@@ -254,16 +221,19 @@ const make = Effect.gen(function* () {
   const sessionLock = yield* Semaphore.make(1);
   let session: Result.Result<OriginSession, OriginCliError> | null = null;
   let sessionExpiresAt = 0;
+  const keepSession = (read: Result.Result<OriginSession, OriginCliError>) =>
+    Effect.map(Clock.currentTimeMillis, (now) => {
+      session = read;
+      sessionExpiresAt = now + (Result.isSuccess(read) ? SESSION_TTL_MS : MISSING_SESSION_TTL_MS);
+    });
   const currentSession = (cwd: string) =>
     sessionLock.withPermits(1)(
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
         if (session !== null && sessionExpiresAt > now) return yield* Effect.fromResult(session);
-        session = yield* Effect.result(readSession(cwd));
-        sessionExpiresAt =
-          (yield* Clock.currentTimeMillis) +
-          (Result.isSuccess(session) ? SESSION_TTL_MS : MISSING_SESSION_TTL_MS);
-        return yield* Effect.fromResult(session);
+        const read = yield* Effect.result(readSession(cwd));
+        yield* keepSession(read);
+        return yield* Effect.fromResult(read);
       }),
     );
   const forgetSession = (
@@ -273,6 +243,12 @@ const make = Effect.gen(function* () {
       Effect.sync(() => {
         if (session !== null && isStale(session)) session = null;
       }),
+    );
+  // A login refused again after a fresh read is kept as a failed one, unless another request has
+  // read a session since.
+  const keepRefusal = (refusal: OriginCliError) =>
+    sessionLock.withPermits(1)(
+      Effect.suspend(() => (session === null ? keepSession(Result.fail(refusal)) : Effect.void)),
     );
   // Asking who is signed in starts afresh, as `origin auth login` may have ended a kept failure.
   const forgetFailedSession = forgetSession(Result.isFailure);
@@ -293,10 +269,10 @@ const make = Effect.gen(function* () {
           ),
         ),
         Effect.timeout(DEFAULT_TIMEOUT_MS),
-        Effect.mapError((cause) => unansweredOriginError(input, UNREACHABLE_DETAIL, cause)),
+        Effect.mapError((cause) => OriginCliError.unanswered(input, UNREACHABLE_DETAIL, cause)),
         Effect.flatMap(({ response, collected }) =>
           collected.truncated
-            ? Effect.fail(unansweredOriginError(input, TOO_LARGE_DETAIL))
+            ? Effect.fail(OriginCliError.unanswered(input, TOO_LARGE_DETAIL))
             : Effect.succeed<OriginResponse>({
                 status: response.status,
                 headers: response.headers,
@@ -306,14 +282,17 @@ const make = Effect.gen(function* () {
       );
   };
 
-  /** Sends once with the current session and returns the body of a successful answer. */
+  /**
+   * Sends once with the current session and returns the body of a successful answer, within the
+   * `OriginCli.api` span.
+   */
   const attempt = Effect.fnUntraced(
     function* (input: OriginRequest, current: OriginSession) {
       const { status, headers, body } = yield* current.kind === "bearer"
         ? sendWithToken(input, current.token)
         : requestThroughCli((command) => run({ ...input, ...command }), input);
       if (isSuccessStatus(status)) return body;
-      return yield* classifyOriginResponse({
+      return yield* OriginCliError.fromResponse({
         operation: input.operation,
         cwd: input.cwd,
         status,
@@ -339,6 +318,9 @@ const make = Effect.gen(function* () {
       Effect.flatMap((current) => attempt(request, current)),
       // `origin auth login` may have replaced a refused session; read it again once.
       Effect.retry({ times: 1, while: (error) => error.reason === "unauthenticated" }),
+      Effect.tapError((error) =>
+        error.reason === "unauthenticated" ? keepRefusal(error) : Effect.void,
+      ),
     );
     const body = answer.trim().length === 0 ? "{}" : answer;
     return yield* Schema.decodeEffect(Schema.fromJsonString(schema))(body).pipe(
@@ -362,7 +344,7 @@ const make = Effect.gen(function* () {
         if (status !== null) return Effect.succeed(status);
         return Effect.fail(
           result.exitCode !== 0
-            ? classifyOriginFailure({ cwd, operation: "authStatus", ...result })
+            ? OriginCliError.fromExit({ cwd, operation: "authStatus", ...result })
             : new OriginCliError({
                 cwd,
                 operation: "authStatus",
@@ -381,6 +363,12 @@ const make = Effect.gen(function* () {
     Effect.ignore,
   );
 
+  const listNamespaces = (cwd: string) =>
+    api(
+      { cwd, operation: "listNamespaces", path: "/v1/origin/namespaces" },
+      OriginNamespaceListSchema,
+    );
+
   const viewer: OriginCli["Service"]["viewer"] = Effect.fn("OriginCli.viewer")(function* (cwd) {
     yield* forgetFailedSession;
     const [, early] = yield* Effect.all(
@@ -394,9 +382,12 @@ const make = Effect.gen(function* () {
       ],
       { concurrency: "unbounded" },
     );
-    // `origin auth status` names no account once the login's token has lapsed, and does not renew
-    // it. Reading the session has done that by now, so the status is worth asking for again.
-    const status = early.authenticated && !early.account ? yield* authStatus(cwd) : early;
+    // `origin auth status` names no account when the login's token has lapsed, which reading the
+    // session has renewed by now, or when Origin refuses the login, which only a request reveals.
+    const status =
+      early.authenticated && !early.account
+        ? yield* listNamespaces(cwd).pipe(Effect.andThen(authStatus(cwd)))
+        : early;
     const account = status.account?.email?.trim();
     if (account) return account;
     return yield* new OriginCliError({
@@ -433,12 +424,7 @@ const make = Effect.gen(function* () {
 
   const personalNamespace: OriginCli["Service"]["personalNamespace"] = (cwd) =>
     forgetFailedSession.pipe(
-      Effect.andThen(
-        api(
-          { cwd, operation: "personalNamespace", path: "/v1/origin/namespaces" },
-          OriginNamespaceListSchema,
-        ),
-      ),
+      Effect.andThen(listNamespaces(cwd)),
       Effect.flatMap((list) => {
         const slug = list.namespaces?.find((entry) => entry.namespace.type === "user")?.namespace
           .slug;

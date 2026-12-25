@@ -212,17 +212,21 @@ describe("a login bound to a key on this machine", () => {
     ),
   );
 
-  it.effect("is discovered as signed out once Origin refuses it", () =>
+  it.effect("is signed out once Origin refuses it", () =>
     Effect.gen(function* () {
       const discovery = yield* OriginSourceControlProvider.makeDiscovery;
       const { auth } = yield* discovery.probe("/repo");
       assert.strictEqual(auth.status, "unauthenticated");
+      const cli = yield* OriginCli.OriginCli;
+      assert.strictEqual((yield* Effect.flip(cli.viewer("/repo"))).reason, "unauthenticated");
     }).pipe(
       Effect.provide(
-        keyBoundOrigin(() =>
-          Effect.succeed(
-            failed(1, `${verbose("401 Unauthorized")}Error: origin api: HTTP 401 Unauthorized\n`),
-          ),
+        keyBoundOrigin(
+          () =>
+            Effect.succeed(
+              failed(1, `${verbose("401 Unauthorized")}Error: origin api: HTTP 401 Unauthorized\n`),
+            ),
+          () => ({ ...SIGNED_IN, account: null }),
         ),
       ),
     ),
