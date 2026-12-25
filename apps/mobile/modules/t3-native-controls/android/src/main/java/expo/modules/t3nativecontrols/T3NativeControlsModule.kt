@@ -55,23 +55,7 @@ class T3NativeControlsModule : Module() {
 
     AsyncFunction("consumeLaunchIntent", ::consumeLaunchIntent).runOnQueue(Queues.MAIN)
 
-    // React Native's WebSocket builds on this client and takes an idle HTTP/1.1 connection from
-    // its pool.
-    Function("warmWebSocketHost") { httpBaseUrl: String ->
-      OkHttpClientProvider.getOkHttpClient()
-        .newBuilder()
-        .protocols(listOf(Protocol.HTTP_1_1))
-        .callTimeout(30, TimeUnit.SECONDS)
-        .build()
-        .newCall(Request.Builder().url(httpBaseUrl).head().build())
-        .enqueue(
-          object : Callback {
-            override fun onFailure(call: Call, e: IOException) = Unit
-
-            override fun onResponse(call: Call, response: Response) = response.close()
-          }
-        )
-    }
+    Function("warmWebSocketHost", ::warmWebSocketHost)
 
     AsyncFunction("generateDpopKey") { T3DpopKeys.generate() }
 
@@ -164,6 +148,24 @@ class T3NativeControlsModule : Module() {
 
   private fun decompressText(data: ByteArray): String =
     GZIPInputStream(data.inputStream()).bufferedReader().use { it.readText() }
+
+  // React Native's WebSocket builds on this client and takes an idle HTTP/1.1 connection from its
+  // pool.
+  private fun warmWebSocketHost(httpBaseUrl: String) {
+    OkHttpClientProvider.getOkHttpClient()
+      .newBuilder()
+      .protocols(listOf(Protocol.HTTP_1_1))
+      .callTimeout(30, TimeUnit.SECONDS)
+      .build()
+      .newCall(Request.Builder().url(httpBaseUrl).head().build())
+      .enqueue(
+        object : Callback {
+          override fun onFailure(call: Call, e: IOException) = Unit
+
+          override fun onResponse(call: Call, response: Response) = response.close()
+        }
+      )
+  }
 
   // Clears a consumed cold-start navigation intent so an in-process JS reload
   // (such as an expo-updates background restart) or activity recreation cannot reopen the same thread.

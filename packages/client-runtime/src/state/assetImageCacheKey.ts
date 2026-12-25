@@ -40,11 +40,9 @@ export function assetImageCacheKey(
   }
 }
 
-const drawnInFull = new Set<string>();
-
 /**
- * An image to draw in a chat. The server makes a small copy of a PNG for a slow link. It is cached
- * apart from the original, and not asked for once the original was drawn.
+ * An image to draw in a chat. The server makes a small copy of a PNG for a slow link, which is
+ * cached apart from the original.
  */
 export function inlineAssetImage(
   environmentId: EnvironmentId,
@@ -53,13 +51,9 @@ export function inlineAssetImage(
   fileRevision?: string,
 ): { readonly uri: string; readonly cacheKey?: string } {
   const cacheKey = assetImageCacheKey(environmentId, resource, fileRevision);
-  const key = cacheKey ?? uri;
-  if (linkLooksSlow(environmentId) && /\.png$/i.test(uri) && !drawnInFull.has(key)) {
-    return {
-      uri: `${uri}?preview`,
-      ...(cacheKey === undefined ? {} : { cacheKey: `${cacheKey}?preview` }),
-    };
-  }
-  drawnInFull.add(key);
-  return { uri, ...(cacheKey === undefined ? {} : { cacheKey }) };
+  const suffix = linkLooksSlow(environmentId) && /\.png$/i.test(uri) ? "?preview" : "";
+  return {
+    uri: uri + suffix,
+    ...(cacheKey === undefined ? {} : { cacheKey: cacheKey + suffix }),
+  };
 }

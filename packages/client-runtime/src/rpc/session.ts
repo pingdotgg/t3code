@@ -567,6 +567,8 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     const ackedChunksByRequest = new Map<string, number>();
     let configRequestedAtMs = yield* Clock.currentTimeMillis;
     let openedInMs = 0;
+    let linkEnded = () => {};
+    yield* Effect.addFinalizer(() => Effect.sync(() => linkEnded()));
     const hooks = RpcClient.ConnectionHooks.of({
       onConnect: Effect.gen(function* () {
         const openedAtMs = yield* Clock.currentTimeMillis;
@@ -960,7 +962,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
                 receivedAtMs,
               });
               // A busy host can be slow to answer one of the two; a slow link slows both.
-              recordRoundTrip(
+              linkEnded = recordRoundTrip(
                 connection.environmentId,
                 Math.min(openedInMs, receivedAtMs - configRequestedAtMs),
               );

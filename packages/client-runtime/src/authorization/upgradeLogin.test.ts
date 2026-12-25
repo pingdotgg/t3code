@@ -14,12 +14,6 @@ const box = Story.Host.define("env-upgrade-login", {
 const logins = (state: ClientStoryState) =>
   state.host(box).sockets.map(({ headers }) => (headers?.dpop ? "upgrade" : "ticket"));
 
-const reconnect = Connection.stepUntil(box, {
-  step: "250 millis",
-  maxSteps: 160,
-  connected: true,
-});
-
 const client = (name: string, warmWebSocketHost = (_httpBaseUrl: string) => {}) =>
   Story.make({
     name,
@@ -36,8 +30,7 @@ it.effect("a T3 Connect socket logs in on its upgrade, and by ticket after one t
 
     Connection.seedServerConfigCache(box),
     Auth.rememberCounts(box),
-    Story.Host.dropSockets(box),
-    reconnect,
+    Story.Client.reconnect(box),
     Auth.expectCounts(box, {
       descriptorFetchesDelta: 0,
       wsTicketFetchesDelta: 0,
@@ -52,9 +45,9 @@ it.effect("a T3 Connect socket logs in on its upgrade, and by ticket after one t
     }),
 
     Connection.setEndpoint(box, { failSocketOpen: false }),
-    reconnect,
-    Story.Host.dropSockets(box),
-    reconnect,
+    Story.Client.retryNow(box),
+    Story.Client.awaitConnected(box, { minGeneration: 3 }),
+    Story.Client.reconnect(box),
     Story.do("a working connection is trusted again", (state) => {
       expect(logins(state).at(-1)).toBe("upgrade");
     }),
@@ -74,8 +67,7 @@ it.effect("what the host said before this app was updated is read again", () =>
       });
     }),
     Auth.rememberCounts(box),
-    Story.Host.dropSockets(box),
-    reconnect,
+    Story.Client.reconnect(box),
     Auth.expectCounts(box, { descriptorFetchesDelta: 1, relayConnectsDelta: 0 }),
   ),
 );

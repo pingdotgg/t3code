@@ -103,20 +103,30 @@ export const minuteTick: ClockStore<string> = makeTickStore(
 // How far each environment's clock runs ahead of this one. Timers read it on
 // every tick, so a reconnect's new reading lands without a re-render.
 const serverClockOffsets = new Map<EnvironmentId, number>();
-const roundTripsMs = new Map<EnvironmentId, number>();
+interface Link {
+  readonly millis: number;
+  open: boolean;
+}
+const links = new Map<EnvironmentId, Link>();
 
-/** Measured once per connection, so a picture keeps the size it was first drawn in. */
+/** Measured once per connection. The returned function says that the connection has ended. */
 export const recordRoundTrip = (environmentId: EnvironmentId, millis: number) => {
-  roundTripsMs.set(environmentId, millis);
+  const link: Link = { millis, open: true };
+  links.set(environmentId, link);
+  return () => {
+    link.open = false;
+  };
 };
 
-/** Without an environment: whether the best connection of this client is slow. */
+/**
+ * Without an environment: whether the best open connection of this client is slow, or the best of
+ * the last ones while none is open.
+ */
 export const linkLooksSlow = (environmentId?: EnvironmentId) => {
-  const millis =
-    environmentId === undefined
-      ? Math.min(...roundTripsMs.values())
-      : (roundTripsMs.get(environmentId) ?? 0);
-  return Number.isFinite(millis) && millis >= 400;
+  if (environmentId !== undefined) return (links.get(environmentId)?.millis ?? 0) >= 400;
+  const all = [...links.values()];
+  const open = all.filter((link) => link.open);
+  return all.length > 0 && (open.length > 0 ? open : all).every(({ millis }) => millis >= 400);
 };
 
 /**
