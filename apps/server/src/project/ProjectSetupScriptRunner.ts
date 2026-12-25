@@ -266,8 +266,15 @@ function wrapCommandForCompletion(
     case "fish": {
       // A parse error leaves the input in fish's line editor, trapping the marker and the next
       // retry. Parse inside eval and keep the block so local exports end before the next prompt.
-      const script = encodePosixScript(command.replace(/\r\n/g, "\n"));
-      return `begin; eval (printf '%b' '${script}' | string collect -N); end; printf '\\n${sentinel}%s\\n' $status`;
+      // Both command substitutions and fish's bracketed paste handler use fish_read_limit.
+      // Quote one argument directly, escaping control characters outside the quotes.
+      const script = command
+        .replace(/\r\n/g, "\n")
+        .replace(
+          /['\\\x00-\x1f\x7f]/g,
+          (char) => `'\\x${char.charCodeAt(0).toString(16).padStart(2, "0")}'`,
+        );
+      return `printf '\\n${sentinel}\\n'; begin; eval '${script}'; end; printf '\\n${sentinel}%s\\n' $status`;
     }
     case "nushell": {
       const escaped = command.replace(/["\\\x00-\x1f]/g, (char) =>
@@ -319,6 +326,7 @@ export const make = Effect.gen(function* () {
       let lineBuffer = "";
       let settled = false;
       let lineEditor = false;
+      let waitingForFishStart = false;
       let reading = false;
       let carry = "";
 
@@ -346,6 +354,12 @@ export const make = Effect.gen(function* () {
             return settle(Number.isFinite(parsed) ? parsed : null);
           }
           const cleaned = stripTerminalControl(rawLine).trimEnd();
+          // Fish redraws typed input a word at a time. The marker without an exit code
+          // separates those fragments from the script's actual output.
+          if (waitingForFishStart) {
+            if (cleaned === input.sentinel) waitingForFishStart = false;
+            return Effect.void;
+          }
           if (
             cleaned.length === 0 ||
             cleaned.includes(input.sentinel) ||
@@ -409,9 +423,11 @@ export const make = Effect.gen(function* () {
       const abandon = (skipped?: true) =>
         settle(null, skipped).pipe(Effect.andThen(Deferred.succeed(promptReturned, undefined)));
       // Programs the script runs can toggle bracketed paste too, so only the startup prompt decides.
-      const expectLineEditor = Effect.sync(() => {
-        lineEditor = true;
-      });
+      const expectLineEditor = (shell: CompletionShell | null) =>
+        Effect.sync(() => {
+          lineEditor = true;
+          waitingForFishStart = shell === "fish";
+        });
       return { completion, unsubscribe, flushPartialLine, abandon, expectLineEditor };
     },
   );
@@ -660,7 +676,9 @@ export const make = Effect.gen(function* () {
         ? Effect.succeed("ready" as const)
         : readiness.wait.pipe(
             Effect.tap((shell) =>
-              shell === "ready" ? (observed?.expectLineEditor ?? Effect.void) : Effect.void,
+              shell === "ready"
+                ? (observed?.expectLineEditor(completionShell) ?? Effect.void)
+                : Effect.void,
             ),
           )
     ).pipe(
@@ -675,8 +693,7 @@ export const make = Effect.gen(function* () {
             // A live line editor takes the whole line as one paste, so line-editor plugins
             // (zsh-autopair) cannot rewrite typed keys and macOS zsh cannot garble long multiline input.
             data:
-              shell === "ready" &&
-              (completionShell === "posix" || (completionShell === "fish" && observe))
+              shell === "ready" && completionShell === "posix"
                 ? `\x1b[200~ ${commandLine.replaceAll("\r", "\n")}\x1b[201~\r`
                 : projectScriptTerminalInput(commandLine),
           };

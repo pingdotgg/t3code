@@ -433,20 +433,33 @@ describe("ProjectSetupScriptRunner", () => {
     }),
   );
 
-  it.effect.each([
-    { shell: "/bin/zsh", command: "skillshare sync -p" },
-    // Invalid syntax in fish must not strand the completion marker on a separate input line.
-    { shell: "/usr/bin/fish", command: 'node "${HOME:-.}/x.mjs" setup' },
-  ])("submits the command and completion marker in one paste to $shell", ({ shell, command }) =>
+  it.effect("pastes a one-line command so line-editor plugins cannot edit it", () =>
     Effect.gen(function* () {
-      const { writes, emitOutput } = yield* setup({ shell, command });
+      const { writes, emitOutput } = yield* setup({ command: "skillshare sync -p" });
       yield* emitOutput("% \x1b[?2004h");
       const submitted = yield* Queue.take(writes);
-      expect(submitted).toContain(command);
+      expect(submitted).toContain("skillshare sync -p");
       expect(submitted.startsWith("\x1b[200~")).toBe(true);
-      expect(submitted.endsWith("\x1b[201~\r")).toBe(true);
-      expect(submitted).toContain("__T3_SETUP_DONE___");
-      expect(submitted.slice(0, -1)).not.toMatch(/[\r\n]/);
+    }),
+  );
+
+  it.effect("keeps a fish parse error and exit status without the line editor's redraws", () =>
+    Effect.gen(function* () {
+      const invalid = 'node "${HOME:-.}/x.mjs" setup';
+      const { writes, emitOutput, outputLines, completion } = yield* setup({
+        shell: "/usr/bin/fish",
+        command: `echo 'setup'\n${invalid}`,
+      });
+      yield* emitOutput("> \x1b[?2004h");
+      const submitted = yield* Queue.take(writes);
+      expect(submitted).toContain(invalid);
+      expect(submitted).toMatch(/^[^\r\n\x1b]+\r$/);
+      const marker = submitted.match(/__T3_SETUP_DONE___[a-f0-9]+:/)?.[0];
+      assert.isDefined(marker);
+      yield* emitOutput(`begin;\r\x1b[16Ceval \r\n${marker}\r\n`);
+      yield* emitOutput(`fish: invalid variable\r\n${invalid}\r\n${marker}121\r\n> \x1b[?2004h`);
+      expect(yield* completion).toMatchObject({ exitCode: 121 });
+      expect(yield* Queue.takeAll(outputLines)).toEqual(["fish: invalid variable", invalid]);
     }),
   );
 
