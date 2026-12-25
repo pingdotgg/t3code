@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 
 import { makeShellChangeLog, shellReplayFromChanges } from "./ShellChangeLog.ts";
@@ -107,6 +108,7 @@ describe("planShellResume", () => {
     after: number,
     head: number,
     rawPayloadBytes = 0,
+    subagentThreadIds: ReadonlyArray<string> = [],
   ) =>
     planShellResume(
       {
@@ -117,6 +119,7 @@ describe("planShellResume", () => {
       },
       after,
       head,
+      Effect.succeed(subagentThreadIds.map((id) => ThreadId.make(id))),
     );
 
   it.effect("replays changed rows across short and long gaps with few keys", () =>
@@ -153,7 +156,7 @@ describe("planShellResume", () => {
 
   it.effect("takes a snapshot when the log cannot vouch for the cursor", () =>
     Effect.gen(function* () {
-      const log = makeShellChangeLog(1_000);
+      const log = makeShellChangeLog(40);
       // Over the event replay's budget, so only the log can avoid a snapshot.
       const overBudget = (after: number, head: number) =>
         plan(log, after, head, Number.MAX_SAFE_INTEGER).pipe(Effect.map((resume) => resume.kind));
@@ -161,112 +164,47 @@ describe("planShellResume", () => {
 
       // One more changed key than the cap: the oldest was evicted.
       log.record(
-        Array.from({ length: 1_001 }, (_, index) =>
+        Array.from({ length: 41 }, (_, index) =>
           threadEvent(index + 1, `thread:${index}`, "run.updated"),
         ),
       );
-      expect(yield* overBudget(0, 1_001)).toBe("snapshot");
-      expect(yield* overBudget(1, 1_001)).toBe("changes");
+      expect(yield* overBudget(0, 41)).toBe("snapshot");
+      expect(yield* overBudget(1, 41)).toBe("changes");
       // A commit the database holds and the log has not recorded.
-      expect(yield* overBudget(1, 1_002)).toBe("snapshot");
+      expect(yield* overBudget(1, 42)).toBe("snapshot");
 
       // A sequence the log never saw, and one it saw twice.
-      log.record([threadEvent(1_003, "thread:0", "run.updated")]);
-      expect(yield* overBudget(1_001, 1_003)).toBe("snapshot");
-      expect(yield* overBudget(1_002, 1_003)).toBe("changes");
-      log.record([threadEvent(1_003, "thread:1", "run.updated")]);
-      expect(yield* overBudget(1_002, 1_003)).toBe("snapshot");
+      log.record([threadEvent(43, "thread:0", "run.updated")]);
+      expect(yield* overBudget(41, 43)).toBe("snapshot");
+      expect(yield* overBudget(42, 43)).toBe("changes");
+      log.record([threadEvent(43, "thread:1", "run.updated")]);
+      expect(yield* overBudget(42, 43)).toBe("snapshot");
 
       // A cursor past the log's head.
-      expect(yield* overBudget(1_004, 1_010)).toBe("snapshot");
+      expect(yield* overBudget(44, 50)).toBe("snapshot");
     }),
   );
 
-  it.effect(
-    "retains visible updates across high subagent transcript churn without forcing snapshot",
-    () =>
-      Effect.gen(function* () {
-        const seededSubagents = Array.from({ length: 100 }, (_, index) => `sub:seeded:${index}`);
-        const liveSubagents = Array.from({ length: 100 }, (_, index) => `sub:live:${index}`);
-        const allSubagents = [...seededSubagents, ...liveSubagents];
-        const log = makeShellChangeLog(undefined, { knownSubagentThreadIds: seededSubagents });
-        const events: Array<ApplicationStoredEvent> = [];
-        let seq = 1;
-        for (const subId of liveSubagents) {
-          events.push(created(seq++, subId, true));
-        }
-        const cursor = seq - 1;
-        for (let i = 0; i < 10; i++) {
-          events.push(threadEvent(seq++, `top:${i}`, "run.updated"));
-        }
-        for (const subId of allSubagents) {
-          events.push(threadEvent(seq++, subId, "message.updated"));
-          events.push(
-            threadEvent(seq++, subId, "turn-item.updated", { type: "command_execution" }),
-          );
-        }
-        log.record(events);
-        const head = seq - 1;
+  it.effect("counts only the rows a client would get toward the cap", () =>
+    Effect.gen(function* () {
+      const children = Array.from({ length: 200 }, (_, index) => `child:${index}`);
+      const log = makeShellChangeLog();
+      log.record([
+        ...Array.from({ length: 50 }, (_, index) =>
+          threadEvent(index + 1, `thread:${index}`, "run.updated"),
+        ),
+        ...children.map((threadId, index) => threadEvent(index + 51, threadId, "message.updated")),
+      ]);
+      const resume = (head: number, subagentThreadIds: ReadonlyArray<string>) =>
+        plan(log, 0, head, Number.MAX_SAFE_INTEGER, subagentThreadIds).pipe(
+          Effect.map(({ kind }) => kind),
+        );
+      expect(yield* resume(250, children)).toBe("changes");
+      // An archived child is no longer filtered, so its row is the 51st.
+      expect(yield* resume(250, children.slice(1))).toBe("snapshot");
 
-        const resume = yield* plan(log, cursor, head, Number.MAX_SAFE_INTEGER);
-        expect(resume.kind).toBe("changes");
-        if (resume.kind !== "changes") return;
-        const replayed = shellReplayFromChanges(resume.changes, cursor, new Set(allSubagents));
-        expect(replayed).toHaveLength(10);
-        expect(
-          replayed.every((item) => "event" in item && item.event.threadId.startsWith("top:")),
-        ).toBe(true);
-
-        // Hidden subagent keys past the retention cap still evict and force a snapshot from cursor 0.
-        const hiddenIds = Array.from({ length: 1_001 }, (_, index) => `hidden:${index}`);
-        const evictionLog = makeShellChangeLog(1_000, { knownSubagentThreadIds: hiddenIds });
-        evictionLog.record(
-          hiddenIds.map((subId, index) => threadEvent(index + 1, subId, "message.updated")),
-        );
-        expect(evictionLog.changesAfter(0)).toBeUndefined();
-        expect(evictionLog.changesAfter(1)?.throughSequence).toBe(1_001);
-
-        // Archiving a subagent removes it from the active set; unarchiving restores filtering;
-        // deleting removes it permanently so later updates count toward 50.
-        const archivedIds = Array.from({ length: 51 }, (_, index) => `archived:${index}`);
-        const archiveLog = makeShellChangeLog(undefined, { knownSubagentThreadIds: archivedIds });
-        let archiveSeq = 1;
-        archiveLog.record(
-          archivedIds.map((subId) => threadEvent(archiveSeq++, subId, "thread.archived")),
-        );
-        const afterArchive = archiveSeq - 1;
-        archiveLog.record(
-          archivedIds.map((subId) => threadEvent(archiveSeq++, subId, "message.updated")),
-        );
-        expect(archiveLog.changesAfter(afterArchive)).toBeUndefined();
-
-        archiveLog.record(
-          archivedIds.map((subId) => threadEvent(archiveSeq++, subId, "thread.unarchived")),
-        );
-        const afterUnarchive = archiveSeq - 1;
-        archiveLog.record(
-          archivedIds.map((subId) => threadEvent(archiveSeq++, subId, "message.updated")),
-        );
-        expect(archiveLog.changesAfter(afterUnarchive)?.throughSequence).toBe(archiveSeq - 1);
-
-        archiveLog.record(
-          archivedIds.map((subId) => threadEvent(archiveSeq++, subId, "thread.deleted")),
-        );
-        const afterDelete = archiveSeq - 1;
-        archiveLog.record(
-          archivedIds.map((subId) => threadEvent(archiveSeq++, subId, "message.updated")),
-        );
-        expect(archiveLog.changesAfter(afterDelete)).toBeUndefined();
-
-        // More than 50 distinct visible changes after a cursor still falls back to snapshot.
-        const visibleLog = makeShellChangeLog();
-        visibleLog.record(
-          Array.from({ length: 51 }, (_, index) =>
-            projectEvent(index + 1, `project:${index}`, "project.meta-updated"),
-          ),
-        );
-        expect(visibleLog.changesAfter(0)).toBeUndefined();
-        expect(visibleLog.changesAfter(1)?.changes).toHaveLength(50);
-      }),
+      log.record([threadEvent(251, "thread:50", "run.updated")]);
+      expect(yield* resume(251, children)).toBe("snapshot");
+    }),
   );
 });
