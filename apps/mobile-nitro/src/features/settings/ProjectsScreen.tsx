@@ -5,7 +5,12 @@ import {
   pickableProjectGroups,
   type ProjectGroup,
 } from "@t3tools/client-runtime/state/project-grouping";
-import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
+import {
+  isRemovingAny,
+  planProjectRemoval,
+  removingProjectsAtom,
+  runProjectRemoval,
+} from "@t3tools/client-runtime/state/projects";
 import {
   runAtomCommand,
   squashAtomCommandFailure,
@@ -30,6 +35,7 @@ import { projectEnvironment, projectGroupsAtom } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, sessionHasScope } from "../../state/server.ts";
 import { environmentThreadShells, readUnloadedThreadCount } from "../../state/threads.ts";
+import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { SwipeActions } from "../../ui/SwipeActions.tsx";
@@ -110,11 +116,11 @@ const deleteMember = (
     input: { projectId: member.id, force: true, ...removal.confirmedThreads(member) },
   });
 
-let removing = false;
+let confirming = false;
 
 async function confirmRemoveProject(group: ProjectGroup<EnvironmentProject>): Promise<boolean> {
-  if (removing) return false;
   const members = group.members.map((member) => member.project);
+  if (confirming || isRemovingAny(appAtomRegistry.get(removingProjectsAtom), members)) return false;
   const removal = planRemoval(
     group,
     members,
@@ -122,15 +128,17 @@ async function confirmRemoveProject(group: ProjectGroup<EnvironmentProject>): Pr
     appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
     mNow,
   );
-  removing = true;
-  try {
-    const confirmed = await confirmAlert({
-      title: mNow(msg("Remove project")),
-      message: removal.confirmationMessage,
-      confirmTitle: mNow(msg("Remove project")),
-      destructive: true,
-    });
-    if (!confirmed) return false;
+  confirming = true;
+  const confirmed = await confirmAlert({
+    title: mNow(msg("Remove project")),
+    message: removal.confirmationMessage,
+    confirmTitle: mNow(msg("Remove project")),
+    destructive: true,
+  }).finally(() => {
+    confirming = false;
+  });
+  if (!confirmed) return false;
+  const removed = await runProjectRemoval(appAtomRegistry, members, async () => {
     // A machine can drop while the alert is open; stopping here keeps the project whole.
     const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
     const offline = members.find((member) => !isConnected(presentations, member));
@@ -152,9 +160,8 @@ async function confirmRemoveProject(group: ProjectGroup<EnvironmentProject>): Pr
       }
     }
     return true;
-  } finally {
-    removing = false;
-  }
+  });
+  return removed ?? false;
 }
 
 export function ProjectsScreen() {
@@ -163,6 +170,7 @@ export function ProjectsScreen() {
   const theme = useTheme();
   const groups = useAtomValue(projectGroupsAtom);
   const removableEnvironmentIds = useAtomValue(removableEnvironmentIdsAtom);
+  const removing = useAtomValue(removingProjectsAtom);
   const open = pickableProjectGroups(groups);
   const archived = groups.filter((group) => group.archived);
   const row = (group: ProjectGroup<EnvironmentProject>) => {
@@ -173,6 +181,14 @@ export function ProjectsScreen() {
         title={group.label}
         subtitle={checkoutCount(group.members.length, m)}
         chevron
+        accessory={
+          isRemovingAny(
+            removing,
+            group.members.map((member) => member.project),
+          ) ? (
+            <ActivityIndicator />
+          ) : undefined
+        }
         onPress={() => navigation.push("Project", { groupKey: group.key })}
       />
     );
@@ -262,6 +278,8 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const threads = useAtomValue(environmentThreadShells.threadShellsAtom);
   const members = props.group.members.map((member) => member.project);
+  const removing = useAtomValue(removingProjectsAtom);
+  const isRemoving = isRemovingAny(removing, members);
   const displayName = deriveProjectGroupLabel({
     groupKey: props.group.key,
     representative: members[0]!,
@@ -320,7 +338,9 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
       onArm: () => armedRemovals.current.set(key, removal),
       onConfirm: () => {
         const armed = armedRemovals.current.get(key) ?? removal;
-        void runAll(targets, (member) => deleteMember(member, armed)).then((removed) => {
+        void runProjectRemoval(appAtomRegistry, targets, () =>
+          runAll(targets, (member) => deleteMember(member, armed)),
+        ).then((removed) => {
           if (!removed || targets.length !== members.length) return;
           // goBack() closes whichever page is on top, and the user may have left this one.
           const top = navigation.getState().routes.at(-1);
@@ -384,7 +404,8 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
                   icon="minus.circle"
                   title={m(msg("Remove checkout"))}
                   destructive
-                  disabled={pending || !connected(member)}
+                  busy={isRemovingAny(removing, [member])}
+                  disabled={pending || isRemoving || !connected(member)}
                   {...removalRow(`${member.environmentId}:${member.id}`, [member])}
                 />,
               ]
@@ -407,7 +428,8 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
           icon="trash"
           title={m(msg("Remove project"))}
           destructive
-          disabled={pending || !members.every(connected)}
+          busy={members.every((member) => isRemovingAny(removing, [member]))}
+          disabled={pending || isRemoving || !members.every(connected)}
           {...removalRow("project", members)}
         />
       </GroupedSection>

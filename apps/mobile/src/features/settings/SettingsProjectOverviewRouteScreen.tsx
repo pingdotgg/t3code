@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useMessages, T, useGT, plural, part } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -6,7 +7,12 @@ import { Button } from "../../components/ui/Button";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import * as Dialog from "../../components/ui/Dialog";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
+import {
+  isRemovingAny,
+  planProjectRemoval,
+  removingProjectsAtom,
+  runProjectRemoval,
+} from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -56,17 +62,6 @@ export function SettingsProjectOverviewRouteScreen() {
   const gt = useGT();
   const environmentMenu = useSettingsEnvironmentMenu();
   const insets = useSafeAreaInsets();
-  const [isRemoving, setIsRemoving] = useState(false);
-  const removalPending = useRef(false);
-  const startRemoval = () => {
-    if (removalPending.current) return false;
-    removalPending.current = true;
-    return true;
-  };
-  const finishRemoval = () => {
-    removalPending.current = false;
-    setIsRemoving(false);
-  };
   const navigation = useNavigation();
   const {
     availableTargets,
@@ -120,10 +115,6 @@ export function SettingsProjectOverviewRouteScreen() {
             connectedTargets={availableTargets}
             environments={selectedTargets}
             hasOtherMembers={members.length < (group?.members.length ?? 0)}
-            isRemoving={isRemoving}
-            setIsRemoving={setIsRemoving}
-            startRemoval={startRemoval}
-            finishRemoval={finishRemoval}
             projectKey={selectedProjectKey}
             onProjectRemoved={finishProjectRemoval}
           />
@@ -140,16 +131,13 @@ function ProjectOverviewContent(props: {
   readonly connectedTargets: readonly SettingsTarget[];
   readonly environments: readonly SettingsTarget[];
   readonly hasOtherMembers: boolean;
-  readonly isRemoving: boolean;
-  readonly setIsRemoving: (isRemoving: boolean) => void;
-  readonly startRemoval: () => boolean;
-  readonly finishRemoval: () => void;
   readonly projectKey: string | null;
   readonly onProjectRemoved: (projectKey: string | null) => void;
 }) {
   const m = useMessages();
   const gt = useGT();
-  const { isRemoving, setIsRemoving, startRemoval, finishRemoval } = props;
+  const isRemoving = isRemovingAny(useAtomValue(removingProjectsAtom), props.members);
+  const confirmingRemoval = useRef(false);
   const representative = props.members[0]!;
   const displayName = deriveProjectGroupLabel({
     groupKey: props.group.key,
@@ -237,7 +225,9 @@ function ProjectOverviewContent(props: {
   };
 
   const removeMembers = (members: readonly EnvironmentProject[]) => {
-    if (!checkRemovalAccess(members) || !startRemoval()) return;
+    if (!checkRemovalAccess(members) || confirmingRemoval.current) return;
+    if (isRemovingAny(appAtomRegistry.get(removingProjectsAtom), members)) return;
+    confirmingRemoval.current = true;
     const projectKey = props.projectKey;
     const threads = appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
     const plan = planProjectRemoval(
@@ -265,10 +255,12 @@ function ProjectOverviewContent(props: {
       message: plan.confirmationMessage,
       confirmText: plan.targetKind === "checkout" ? gt`Remove checkout` : gt`Remove project`,
       destructive: true,
-      onCancel: finishRemoval,
+      onCancel: () => {
+        confirmingRemoval.current = false;
+      },
       onConfirm: () => {
-        void (async () => {
-          setIsRemoving(true);
+        confirmingRemoval.current = false;
+        void runProjectRemoval(appAtomRegistry, members, async () => {
           if (!checkRemovalAccess(members)) return;
           for (const member of members) {
             if (!checkRemovalAccess([member])) return;
@@ -310,7 +302,7 @@ function ProjectOverviewContent(props: {
           }
           // Nothing is left to show once the whole project is gone.
           if (plan.targetKind === "project") props.onProjectRemoved(projectKey);
-        })().finally(finishRemoval);
+        });
       },
     });
   };

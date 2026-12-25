@@ -1,6 +1,8 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useComposerMenuState } from "../chat/useComposerMenuState";
 
+import { useAtomValue } from "@effect/atom-react";
+import { isRemovingAny, removingProjectsAtom } from "@t3tools/client-runtime/state/projects";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
@@ -278,6 +280,9 @@ function ProjectDetail({
       (member) => environmentById.get(member.environmentId)?.serverConfig != null,
     ) ?? group.memberProjects[0]!;
   const removeProjectMembers = useRemoveProjectMembers();
+  const removing = useAtomValue(removingProjectsAtom);
+  const isRemoving = isRemovingAny(removing, group.memberProjects);
+  const isRemovingGroup = group.memberProjects.every((member) => isRemovingAny(removing, [member]));
   const projectNameEditedRef = useRef(false);
 
   const faviconPath = group.faviconPath ?? null;
@@ -345,28 +350,13 @@ function ProjectDetail({
     group.memberProjects.every((member) => member.isScratch) &&
     group.memberProjects.some((member) => member.title !== SCRATCH_PROJECT_TITLE);
 
-  const [removingTarget, setRemovingTarget] = useState<string | null>(null);
-  const removingRef = useRef(false);
-  const isRemoving = removingTarget !== null;
-
-  const removeMembers = async (
-    members: ReadonlyArray<SidebarProjectGroupMember>,
-    target: string,
-  ) => {
-    if (removingRef.current) return;
-    removingRef.current = true;
-    setRemovingTarget(target);
-    try {
-      if ((await removeProjectMembers(members, group, allMembers)) && isViewingGroup()) {
-        void navigate({
-          to: "/settings/projects",
-          search: ({ machine }) => ({ project: undefined, machine, checkout: undefined }),
-          replace: true,
-        });
-      }
-    } finally {
-      removingRef.current = false;
-      setRemovingTarget(null);
+  const removeMembers = async (members: ReadonlyArray<SidebarProjectGroupMember>) => {
+    if ((await removeProjectMembers(members, group, allMembers)) && isViewingGroup()) {
+      void navigate({
+        to: "/settings/projects",
+        search: ({ machine }) => ({ project: undefined, machine, checkout: undefined }),
+        replace: true,
+      });
     }
   };
 
@@ -388,13 +378,11 @@ function ProjectDetail({
           size="sm"
           variant="outline"
           disabled={isRemoving || !editableIds.has(member.environmentId)}
-          aria-busy={removingTarget === `checkout:${member.physicalProjectKey}`}
-          onClick={() => void removeMembers([member], `checkout:${member.physicalProjectKey}`)}
+          aria-busy={isRemovingAny(removing, [member])}
+          onClick={() => void removeMembers([member])}
           aria-label={gt`Remove checkout ${{ path: member.workspaceRoot }}`}
         >
-          {removingTarget === `checkout:${member.physicalProjectKey}` ? (
-            <Spinner aria-hidden />
-          ) : null}
+          {isRemovingAny(removing, [member]) ? <Spinner aria-hidden /> : null}
           {gt({ context: "verb, removes a checkout" })`Remove`}
         </Button>
       ) : null}
@@ -670,10 +658,10 @@ function ProjectDetail({
                 size="sm"
                 variant="destructive-outline"
                 disabled={isRemoving || !canEditGroup}
-                aria-busy={removingTarget === "group"}
-                onClick={() => void removeMembers(group.memberProjects, "group")}
+                aria-busy={isRemovingGroup}
+                onClick={() => void removeMembers(group.memberProjects)}
               >
-                {removingTarget === "group" ? <Spinner aria-hidden /> : <Trash2Icon aria-hidden />}
+                {isRemovingGroup ? <Spinner aria-hidden /> : <Trash2Icon />}
                 {hasOtherMembers
                   ? gt`Remove checkout`
                   : group.memberProjects.length > 1

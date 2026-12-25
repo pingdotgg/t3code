@@ -1,5 +1,5 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
+import { planProjectRemoval, runProjectRemoval } from "@t3tools/client-runtime/state/projects";
 import { mapAtomCommandResult, settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { shellSnapshotSequence } from "@t3tools/client-runtime/state/shell";
 import { useGT, useMessages } from "gt-react";
@@ -22,7 +22,7 @@ import {
 
 /**
  * Confirms, then removes `members` of `group`, which may be one machine's part of `allMembers`.
- * Resolves true once nothing of the project is left.
+ * Resolves true once nothing of the project is left. Does nothing while one of them is being removed.
  */
 export function useRemoveProjectMembers() {
   const gt = useGT();
@@ -31,7 +31,7 @@ export function useRemoveProjectMembers() {
     reportFailure: false,
   });
 
-  return async (
+  const removeMembers = async (
     members: ReadonlyArray<SidebarProjectGroupMember>,
     group: Pick<SidebarProjectSnapshot, "displayName" | "memberProjects">,
     allMembers: ReadonlyArray<SidebarProjectGroupMember>,
@@ -123,4 +123,7 @@ export function useRemoveProjectMembers() {
 
     return isWholeGroup && !hasOtherMembers;
   };
+
+  return async (...args: Parameters<typeof removeMembers>): Promise<boolean> =>
+    (await runProjectRemoval(appAtomRegistry, args[0], () => removeMembers(...args))) ?? false;
 }
