@@ -824,7 +824,7 @@ function restoreMissingComposerFileReferences(
     }
     const key = `${record.kind}:${record.contextId}`;
     if (referenced.has(key)) continue;
-    text += `${text.length > 0 && !/\s$/.test(text) ? " " : ""}${formatComposerContextReference(record)} `;
+    text += `${leadingBoundary(text, text.length)}${formatComposerContextReference(record)} `;
     referenced.add(key);
     changed = true;
   }
@@ -1649,8 +1649,7 @@ export function setComposerDraftText(draftKey: string, value: string): void {
 
 export function insertComposerCitation(draftKey: string, citation: AssistantCitation) {
   const target = captureComposerDraftInsertion(draftKey);
-  const prefix = target.start > 0 && !/\s/.test(target.text[target.start - 1]!) ? " " : "";
-  const value = `${prefix}${serializeAssistantCitation(citation)} `;
+  const value = `${leadingBoundary(target.text, target.start)}${serializeAssistantCitation(citation)} `;
   const text = target.text.slice(0, target.start) + value + target.text.slice(target.end);
   if (!assistantCitationDraftWithinLimit(text)) return false;
   insertComposerDraftText(draftKey, value, target);
