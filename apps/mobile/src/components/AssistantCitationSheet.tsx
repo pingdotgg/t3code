@@ -73,6 +73,7 @@ export function AssistantCitationSheet(props: {
     >
       {/* The sheet itself rides above the keyboard, so the scroll view must not inset for it too. */}
       <ScrollView
+        nestedScrollEnabled
         keyboardShouldPersistTaps="handled"
         className="shrink grow-0"
         contentContainerStyle={{

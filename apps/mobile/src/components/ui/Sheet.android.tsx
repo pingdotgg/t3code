@@ -1,6 +1,7 @@
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { useWindowDimensions, View } from "react-native";
+import { useKeyboardState } from "react-native-keyboard-controller";
 import { FormSheet } from "react-native-screens";
 import { useResolveClassNames } from "uniwind";
 import { AppBar } from "./AppBar";
@@ -18,6 +19,10 @@ export function Sheet(props: SheetProps) {
   const [kept, setKept] = useState(true);
   const isOpen = kept && props.open !== false;
   const { height } = useWindowDimensions();
+  // The native sheet ends at the keyboard, so taller content would be cut off instead of scrolling.
+  const keyboardHeight = useKeyboardState((state) =>
+    props.fitToContents && state.isVisible ? state.height : 0,
+  );
   const { confirm, pages = [] } = props;
   const page = pages.at(-1);
   const close = props.dismissDisabled
@@ -76,7 +81,7 @@ export function Sheet(props: SheetProps) {
             <View
               collapsable={false}
               className="flex-col-reverse bg-header"
-              style={{ maxHeight: height * 0.92 }}
+              style={{ maxHeight: height * 0.92 - keyboardHeight }}
             >
               <ScreenContent fitToContents>
                 <SheetOpenContext value={isOpen}>{props.children}</SheetOpenContext>
