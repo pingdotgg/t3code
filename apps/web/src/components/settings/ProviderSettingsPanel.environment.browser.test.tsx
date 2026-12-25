@@ -402,6 +402,45 @@ describe("EnvironmentProviderSettings routing", () => {
   });
 });
 
+describe("EnvironmentProviderSettings variables", () => {
+  it("does not save a renamed variable over the key later set in its own field", async () => {
+    await setup();
+    const cursorId = ProviderInstanceId.make("cursor");
+    const cursor = { driver: ProviderDriverKind.make("cursor"), enabled: true };
+    const save = (instance: UnifiedSettings["providerInstances"][ProviderInstanceId]) => {
+      state.settings = {
+        ...DEFAULT_UNIFIED_SETTINGS,
+        providerInstances: { [cursorId]: instance },
+      };
+    };
+    save({
+      ...cursor,
+      environment: [
+        { name: "FOO", value: "old-key", sensitive: false },
+        { name: "OTHER", value: "1", sensitive: false },
+      ],
+    });
+    state.mutateProviderInstance.mockImplementation(async ({ instance }) => {
+      save(instance);
+      return AsyncResult.success({});
+    });
+    await using screen = await render(panel({ targetInstanceId: cursorId }));
+    const commit = async (label: string, value: string) => {
+      await userEvent.fill(page.getByLabelText(label, { exact: true }), value);
+      await userEvent.tab();
+      await screen.rerender(panel({ targetInstanceId: cursorId }));
+    };
+
+    await commit("Environment variable name 1", "CURSOR_API_KEY");
+    await commit("Grok Build API key", "new-key");
+    await commit("Environment variable value 1", "2");
+    expect(state.settings.providerInstances[cursorId]?.environment).toEqual([
+      expect.objectContaining({ name: "CURSOR_API_KEY", value: "new-key", sensitive: true }),
+      expect.objectContaining({ name: "OTHER", value: "2" }),
+    ]);
+  });
+});
+
 describe("EnvironmentProviderSettings dropped connection", () => {
   it("keeps a half-typed key without saving it until the connection returns", async () => {
     await setup();

@@ -262,6 +262,8 @@ function ProviderEnvironmentFieldRow(props: {
 export function ProviderEnvironmentSection(props: {
   readonly environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>;
   readonly onChange: (environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>) => void;
+  /** Variables with their own field, which `environment` leaves out. */
+  readonly fieldNames?: ReadonlySet<string>;
   /** Variables an administrator's policy pins: listed by name, never editable or removable. */
   readonly managed?: { readonly names: ReadonlySet<string>; readonly reason: string } | undefined;
   readonly secretSources?: ReadonlyArray<SecretSource>;
@@ -272,7 +274,7 @@ export function ProviderEnvironmentSection(props: {
   const gt = useGT();
   const dropped = props.dropped === true;
   const [storedDraft, setDraft] = useState(() => seedEnvironmentDraft(props.environment));
-  const draft = reconcileEnvironmentDraft(storedDraft, props.environment);
+  const draft = reconcileEnvironmentDraft(storedDraft, props.environment, props.fieldNames);
   if (draft !== storedDraft) setDraft(draft);
   const rows = draft.rows;
   const isStored = (row: EnvironmentDraftRow) => draft.seen.some(({ name }) => name === row.name);
@@ -1319,6 +1321,7 @@ export function ProviderInstanceCard({
             dropped={dropped}
             environment={genericEnvironment}
             onChange={updateGenericEnvironment}
+            fieldNames={environmentFieldNames}
             secretSources={secretSources}
             environmentId={environmentId}
             managed={

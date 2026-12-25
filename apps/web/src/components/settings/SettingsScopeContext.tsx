@@ -88,14 +88,17 @@ function useResolvedSettingsScope(
   const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
   const m = useMessages();
   // A form page keeps the environment it shows while that connection is dropped, so an open form
-  // survives. Lost access, another page or another target lets go of it until it connects again.
+  // survives, and after it returns, even if another one would now be the default. Lost access,
+  // another page or another target lets go of it until it connects again.
   const [shown, setShown] = useState<string | null>(null);
+  const [wasKept, setWasKept] = useState(false);
   const shownKey = (id: EnvironmentId) => JSON.stringify([formPage, requested, id]);
-  const dropped = availableEnvironments.find(
+  const kept = availableEnvironments.find(
     ({ environmentId, connection }) =>
-      shown === shownKey(environmentId) && isConnectionDropped(connection),
+      shown === shownKey(environmentId) &&
+      (isConnectionDropped(connection) || (wasKept && connection.phase === "connected")),
   );
-  const rawSearch = dropped ? { ...requested, machine: dropped.environmentId } : requested;
+  const rawSearch = kept ? { ...requested, machine: kept.environmentId } : requested;
   const search = singleEnvironment
     ? selectSingleEnvironmentScope(
         rawSearch,
@@ -113,9 +116,10 @@ function useResolvedSettingsScope(
     localEnvironmentId,
   );
   const environment =
-    selected.environment ?? selected.environments.find((entry) => entry === dropped) ?? null;
+    selected.environment ?? selected.environments.find((entry) => entry === kept) ?? null;
   const nextShown = formPage && environment ? shownKey(environment.environmentId) : null;
   if (nextShown !== shown) setShown(nextShown);
+  if ((kept !== undefined) !== wasKept) setWasKept(kept !== undefined);
   const targets = resolveScopedSettingsTargets(
     scope,
     applyPendingScopedWrites(selected.connectedEnvironments, pendingWrites),

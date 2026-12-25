@@ -551,8 +551,9 @@ describe("project settings scope", () => {
       </RegistryContext.Provider>
     );
     await using screen = await render(formPage());
-    const shownWhile = async (phase: string) => {
+    const shownWhile = async (phase: string, remotePhase = "connected") => {
       environments[0]!.connection = { phase };
+      environments[1]!.connection = { phase: remotePhase };
       await screen.rerender(formPage());
       return screen.container.textContent;
     };
@@ -563,6 +564,10 @@ describe("project settings scope", () => {
     // A refused connection also reads as reconnecting on each retry.
     expect(await shownWhile("reconnecting")).toBe(remoteId);
     expect(await shownWhile("connected")).toBe(primaryId);
+
+    expect(await shownWhile("error")).toBe(remoteId);
+    expect(await shownWhile("connected", "reconnecting")).toBe(remoteId);
+    expect(await shownWhile("connected")).toBe(remoteId);
   });
 
   it("lists only the selected environment's projects and keeps it when one is opened", async () => {

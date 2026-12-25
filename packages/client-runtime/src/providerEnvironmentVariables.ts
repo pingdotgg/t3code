@@ -10,7 +10,6 @@ type Environment = ReadonlyArray<ProviderInstanceEnvironmentVariable>;
 
 const ENVIRONMENT_VARIABLE_NAME_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 export const ENVIRONMENT_VARIABLE_NAME_PLACEHOLDER = "VARIABLE_NAME";
-const DRAFT_ROW_ID_PREFIX = "provider-env-";
 
 let draftRowId = 0;
 let savedRowId = 0;
@@ -26,7 +25,7 @@ export type EnvironmentDraftRow = {
 export type EnvironmentDraft = RowsDraft<Environment, EnvironmentDraftRow>;
 
 export const makeEnvironmentDraftRow = (): EnvironmentDraftRow => ({
-  id: `${DRAFT_ROW_ID_PREFIX}${draftRowId++}`,
+  id: `provider-env-${draftRowId++}`,
   name: "",
   value: "",
   sensitive: true,
@@ -88,10 +87,14 @@ function providerEnvironmentsEqual(left: Environment, right: Environment): boole
 export const seedEnvironmentDraft = (environment: Environment): EnvironmentDraft =>
   seedRowsDraft(environment, toEnvironmentDraftRows);
 
-/** Follows the saved environment, keeping rows the server never acknowledged. */
+/**
+ * Follows the saved environment, keeping rows the server never acknowledged. A row named like a
+ * provider's own field goes: that field holds the value now, and a kept row would overwrite it.
+ */
 export function reconcileEnvironmentDraft(
   stored: EnvironmentDraft,
   environment: Environment,
+  fieldNames?: ReadonlySet<string>,
 ): EnvironmentDraft {
   const draft = reconcileRowsDraft(stored, environment, providerEnvironmentsEqual, (incoming) =>
     toEnvironmentDraftRows(incoming, stored.rows),
@@ -100,8 +103,8 @@ export function reconcileEnvironmentDraft(
   const acknowledged = new Set(stored.seen.map((variable) => variable.name));
   const unpublished = stored.rows.filter(
     (row) =>
-      row.id.startsWith(DRAFT_ROW_ID_PREFIX) &&
       !acknowledged.has(row.name) &&
+      !fieldNames?.has(row.name) &&
       !draft.rows.some((incoming) => incoming.name === row.name),
   );
   return unpublished.length > 0 ? { ...draft, rows: [...draft.rows, ...unpublished] } : draft;
