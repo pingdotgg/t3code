@@ -54,6 +54,7 @@ const runCursorTextGenerationWithStore = <E>(input: {
   readonly apiKey: string;
   readonly model: NonNullable<AgentOptions["model"]>;
   readonly cwd: string;
+  readonly onBeforeSdkCall?: () => void;
   readonly mapError: (step: "create" | "dispose" | "send" | "cancel" | "wait", cause: unknown) => E;
   readonly logDisposeErrors?: boolean;
 }): Effect.Effect<RunResult, E> => {
@@ -74,8 +75,9 @@ const runCursorTextGenerationWithStore = <E>(input: {
 
   const createCursorAgent = (sandboxEnabled: boolean) =>
     Effect.tryPromise({
-      try: (signal) =>
-        input.Agent.create(
+      try: (signal) => {
+        input.onBeforeSdkCall?.();
+        return input.Agent.create(
           sandboxEnabled
             ? agentOptions
             : {
@@ -88,7 +90,8 @@ const runCursorTextGenerationWithStore = <E>(input: {
         ).then((agent) => {
           if (signal.aborted) agent.close();
           return agent;
-        }),
+        });
+      },
       catch: (cause) => input.mapError("create", cause),
     });
 
@@ -108,7 +111,10 @@ const runCursorTextGenerationWithStore = <E>(input: {
       { interruptible: true },
     );
     const run = yield* Effect.tryPromise({
-      try: (signal) => agent.send(input.prompt, { signal }),
+      try: (signal) => {
+        input.onBeforeSdkCall?.();
+        return agent.send(input.prompt, { signal });
+      },
       catch: (cause) => input.mapError("send", cause),
     });
     yield* Effect.addFinalizer(() =>
@@ -136,7 +142,7 @@ const runCursorTextGenerationWithStore = <E>(input: {
 };
 
 export const runCursorTextGenerationInProcess = Effect.fn("CursorTextGeneration.runInProcess")(
-  function* (input: CursorAgentSdk.CursorAgentSdkTextGenerateInput) {
+  function* (input: CursorAgentSdk.CursorAgentSdkTextGenerateInput, onBeforeSdkCall?: () => void) {
     const sdk = yield* CursorSdk.CursorSdk;
     const { Agent } = yield* Effect.try({
       try: sdk.load,
@@ -166,6 +172,7 @@ export const runCursorTextGenerationInProcess = Effect.fn("CursorTextGeneration.
       apiKey: input.apiKey,
       model: input.model,
       cwd: input.cwd,
+      ...(onBeforeSdkCall === undefined ? {} : { onBeforeSdkCall }),
       mapError: (step, cause) =>
         new CursorAgentSdk.CursorAgentSdkRunnerError({ method: `textGenerate.${step}`, cause }),
     });

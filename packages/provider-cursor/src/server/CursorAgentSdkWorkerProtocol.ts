@@ -2,6 +2,7 @@ import type {
   AgentMessage,
   InteractionUpdate,
   RunResult,
+  SDKModel,
   SDKUserMessage,
   SteerAckOutcome,
 } from "@cursor/sdk";
@@ -10,6 +11,7 @@ import type { OrchestrationV2ProviderSession } from "@t3tools/contracts/orchestr
 
 import type {
   CursorAgentSdkOpenInput,
+  CursorAgentSdkPrewarmInput,
   CursorAgentSdkSendInput,
   CursorAgentSdkProtocolLogEvent,
   CursorAgentSdkTextGenerateInput,
@@ -73,6 +75,7 @@ export type CursorWorkerRequest =
       readonly agentId?: string;
       readonly storeCwd?: string;
       readonly options: CursorAgentSdkOpenInput["options"];
+      readonly localModelCatalog?: ReadonlyArray<SDKModel>;
       readonly threadId: ThreadId;
       readonly providerSessionId: OrchestrationV2ProviderSession["id"];
     }
@@ -82,6 +85,7 @@ export type CursorWorkerRequest =
       readonly sessionId: number;
       readonly message: string | SDKUserMessage;
       readonly options?: CursorAgentSdkSendInput<never>["options"];
+      readonly localModelCatalog?: ReadonlyArray<SDKModel>;
       readonly summarize?: boolean;
       readonly resume?: boolean;
       readonly listenBackgroundShells?: boolean;
@@ -131,6 +135,16 @@ export type CursorWorkerRequest =
       readonly type: "rewindAfterRun";
       readonly sessionId: number;
       readonly runId: string;
+    }
+  | {
+      readonly id: number;
+      readonly type: "prewarmWorkspace";
+      readonly options: CursorAgentSdkPrewarmInput["options"];
+    }
+  | {
+      readonly id: number;
+      readonly type: "releasePrewarmWorkspace";
+      readonly prewarmId: number;
     }
   | {
       readonly id: number;
