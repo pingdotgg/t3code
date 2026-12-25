@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 import {
   autoSettleDaysField,
@@ -13,26 +13,40 @@ describe("mixed workflow setting status", () => {
   it("preserves each resolved target's value, including same-environment targets", () => {
     const laptopId = EnvironmentId.make("laptop");
     const serverId = EnvironmentId.make("server");
+    const checkoutAId = ProjectId.make("laptop-checkout-a");
+    const checkoutBId = ProjectId.make("laptop-checkout-b");
     expect(
       workflowSettingStatusValues([
-        { environmentId: laptopId, label: "Laptop", settings: { workflowsEnabled: true } },
-        { environmentId: serverId, label: "Server", settings: { workflowsEnabled: false } },
         {
           environmentId: laptopId,
-          label: "Laptop checkout A",
+          projectId: null,
+          label: "Laptop",
+          settings: { workflowsEnabled: true },
+        },
+        {
+          environmentId: serverId,
+          projectId: null,
+          label: "Server",
+          settings: { workflowsEnabled: false },
+        },
+        {
+          environmentId: laptopId,
+          projectId: checkoutAId,
+          label: "Laptop",
           settings: { workflowsEnabled: true },
         },
         {
           environmentId: laptopId,
-          label: "Laptop checkout B",
+          projectId: checkoutBId,
+          label: "Laptop",
           settings: { workflowsEnabled: false },
         },
       ]),
     ).toEqual([
-      { environmentId: laptopId, label: "Laptop", enabled: true },
-      { environmentId: serverId, label: "Server", enabled: false },
-      { environmentId: laptopId, label: "Laptop checkout A", enabled: true },
-      { environmentId: laptopId, label: "Laptop checkout B", enabled: false },
+      { environmentId: laptopId, projectId: null, label: "Laptop", enabled: true },
+      { environmentId: serverId, projectId: null, label: "Server", enabled: false },
+      { environmentId: laptopId, projectId: checkoutAId, label: "Laptop", enabled: true },
+      { environmentId: laptopId, projectId: checkoutBId, label: "Laptop", enabled: false },
     ]);
   });
 });
