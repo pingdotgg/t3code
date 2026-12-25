@@ -1,3 +1,4 @@
+import { threadWorkingDirectory } from "@t3tools/client-runtime/thread-working-directory";
 import { useAtomValue } from "@effect/atom-react";
 import { AuthTerminalOperateScope, AuthTerminalReadScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -58,6 +59,9 @@ export function useThreadTerminalMenu(input: {
   const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
   const thread = useAtomValue(environmentThreadDetails.threadOutlineAtom(threadRef));
   const detailWorktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
+  const detailWorkingDirectory = useAtomValue(
+    environmentThreadDetails.workingDirectoryAtom(threadRef),
+  );
   const project = useAtomValue(
     projectAtomOrNone(environmentId, shell?.projectId ?? thread?.projection.thread.projectId),
   );
@@ -104,7 +108,12 @@ export function useThreadTerminalMenu(input: {
     stagePendingTerminalLaunch({
       target: { environmentId, threadId, terminalId },
       launch: {
-        cwd: projectScriptCwd({ project: { cwd: workspaceRoot }, worktreePath }),
+        cwd: projectScriptCwd({
+          project: { cwd: workspaceRoot },
+          worktreePath,
+          workingDirectory: detailWorkingDirectory ?? threadWorkingDirectory(shell, null),
+          script,
+        }),
         worktreePath,
         env: projectScriptRuntimeEnv({ project: { cwd: workspaceRoot }, worktreePath }),
         initialInput: projectScriptTerminalInput(script.command),

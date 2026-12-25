@@ -127,7 +127,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
     environmentId,
     threadId,
   }));
-  const { thread, cwd, projectName } = useThreadWorkspace(threadRef);
+  const { thread, checkoutCwd: cwd, projectName } = useThreadWorkspace(threadRef);
   const access = useFilesystemReadAccess(environmentId);
   const gitCwd = access.canReadFiles ? cwd : null;
   const statusResult = useOptionalAtomValue(

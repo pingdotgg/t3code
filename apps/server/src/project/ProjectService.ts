@@ -53,6 +53,7 @@ import {
   sameProjectFolders,
 } from "../workspace/WorkspaceFolders.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+import { threadWorktreeDirectory } from "../workspace/worktreeWorkingDirectory.ts";
 
 export interface ProjectCreateInput extends ProjectCreatePayload {
   readonly commandId: CommandId;
@@ -178,7 +179,9 @@ export class ProjectService extends Context.Service<
     ) => Effect.Effect<Option.Option<Project>, ProjectOperationError>;
     /**
      * Where to scan `cwd`'s workspace inventory. A thread's removed managed worktree scans its
-     * project, which turn start recreates the worktree from; anything else, or a failure, is `cwd`.
+     * project, which turn start recreates the worktree from. A thread's folder that is gone from
+     * its worktree, or a link out of it, scans the worktree, where its turns then run. Anything
+     * else, or a failure, is `cwd`.
      */
     readonly workspaceScanDirectory: (cwd: string) => Effect.Effect<string>;
     readonly snapshot: Effect.Effect<ProjectSnapshot, ProjectOperationError>;
@@ -552,18 +555,36 @@ export const make = Effect.gen(function* () {
 
   const workspaceScanDirectory = Effect.fn("ProjectService.workspaceScanDirectory")(
     function* (cwd: string) {
-      if (yield* fileSystem.exists(cwd).pipe(Effect.orElseSucceed(() => true))) return cwd;
-      if (!(yield* isManagedWorktreePath(cwd))) return cwd;
-      const snapshot = yield* Effect.flatten(
-        threadProjections.readShellSnapshot({ worktreePath: cwd }),
-      );
-      const thread = [...snapshot.threads, ...snapshot.archivedThreads].find(
-        (candidate) => candidate.branch !== null,
-      );
-      if (thread === undefined) return cwd;
-      return Option.getOrUndefined(yield* readRow(thread.projectId))?.workspaceRoot ?? cwd;
+      const exists = yield* fileSystem.exists(cwd).pipe(Effect.orElseSucceed(() => true));
+      // Only through a link can a folder that is there leave its worktree.
+      if (exists && (yield* fileSystem.realPath(cwd)) === cwd) return cwd;
+      // A thread can work in a subfolder of its worktree.
+      for (let folder = cwd; ; folder = path.dirname(folder)) {
+        const snapshot = yield* Effect.flatten(
+          threadProjections.readShellSnapshot({ worktreePath: folder }),
+        );
+        const threads = [...snapshot.threads, ...snapshot.archivedThreads].filter(
+          ({ workingDirectory }) => folder === cwd || workingDirectory === cwd,
+        );
+        if (threads.length === 0) {
+          if (folder === path.dirname(folder)) return cwd;
+          continue;
+        }
+        if (yield* fileSystem.exists(folder)) {
+          const place = { worktreePath: folder, workingDirectory: cwd };
+          return (yield* threadWorktreeDirectory(place)) ?? cwd;
+        }
+        const thread = threads.find(({ branch }) => branch !== null);
+        if (thread === undefined || !(yield* isManagedWorktreePath(folder))) return cwd;
+        return Option.getOrUndefined(yield* readRow(thread.projectId))?.workspaceRoot ?? cwd;
+      }
     },
-    (effect, cwd) => Effect.orElseSucceed(effect, () => cwd),
+    (effect, cwd) =>
+      effect.pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+        Effect.orElseSucceed(() => cwd),
+      ),
   );
 
   const getByWorkspaceRoot: ProjectService["Service"]["getByWorkspaceRoot"] = Effect.fn(

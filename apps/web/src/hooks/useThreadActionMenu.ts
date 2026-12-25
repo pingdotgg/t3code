@@ -1,3 +1,4 @@
+import { threadWorkingDirectory } from "@t3tools/client-runtime/thread-working-directory";
 import {
   joinableGroups,
   openThreadGroupDialog,
@@ -358,7 +359,7 @@ export function useThreadActionMenu(input: {
           return;
         }
         case "copy-path": {
-          const workspacePath = thread.worktreePath ?? projectCwd;
+          const workspacePath = threadWorkingDirectory(thread, projectCwd);
           if (!workspacePath) {
             toastManager.add(
               stackedThreadToast({

@@ -1995,7 +1995,7 @@ const make = Effect.gen(function* () {
   /** The folder the composer's model picker scans for this thread. */
   const parentWorkspaceCwd = (parent: Pick<OrchestrationV2ThreadProjection, "thread">) =>
     parent.thread.worktreePath
-      ? Effect.succeed(parent.thread.worktreePath)
+      ? Effect.succeed(parent.thread.workingDirectory ?? parent.thread.worktreePath)
       : projects.getById(parent.thread.projectId).pipe(
           Effect.map((project) =>
             Option.getOrUndefined(Option.map(project, ({ workspaceRoot }) => workspaceRoot)),

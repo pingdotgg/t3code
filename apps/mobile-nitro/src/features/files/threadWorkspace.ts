@@ -20,6 +20,7 @@ export function useThreadWorkspace(threadRef: ScopedThreadRef) {
   const thread = useAtomValue(environmentThreadDetails.threadOutlineAtom(threadRef));
   const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
   const worktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
+  const workingDirectory = useAtomValue(environmentThreadDetails.workingDirectoryAtom(threadRef));
   const draftProjectId = useAtomValue(newChatDraftAtom, (draft) =>
     draft?.threadId === threadRef.threadId ? draft.projectId : null,
   );
@@ -29,7 +30,9 @@ export function useThreadWorkspace(threadRef: ScopedThreadRef) {
   const m = useMessages();
   return {
     thread,
-    cwd: worktreePath ?? project?.workspaceRoot ?? null,
+    cwd: workingDirectory ?? project?.workspaceRoot ?? null,
+    /** The root of the checkout that folder is in, which Git reads. */
+    checkoutCwd: worktreePath ?? project?.workspaceRoot ?? null,
     projectName: project?.title ?? m(msg("Files")),
   };
 }

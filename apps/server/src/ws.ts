@@ -280,6 +280,10 @@ import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts";
+import {
+  threadWorktreeDirectory,
+  worktreeWorkingDirectory,
+} from "./workspace/worktreeWorkingDirectory.ts";
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
@@ -2239,6 +2243,7 @@ export const resolveSearchThreadInput = Effect.fn("ws.orchestrationV2.resolveSea
     if (Option.isNone(records)) return input;
     const thread = records.value.thread;
     const cwd =
+      thread.workingDirectory ??
       thread.worktreePath ??
       Option.match(
         yield* projectService
@@ -4425,8 +4430,9 @@ const layerWsRpc = (
                     ),
                   )).thread;
             const projectId = thread?.projectId ?? input.projectId ?? null;
-            // Some providers (Claude) scan skills per folder: the thread's worktree or project root.
+            // Some providers (Claude) scan skills per folder: where the thread works or project root.
             const cwd =
+              thread?.workingDirectory ??
               thread?.worktreePath ??
               (projectId === null
                 ? undefined
@@ -4819,8 +4825,21 @@ const layerWsRpc = (
             ),
           [WS_METHODS.workspaceListFolders]: (input) => workspaceFolders.list(input),
           [WS_METHODS.workspaceScanFolders]: (input) => workspaceFolders.scan(input),
-          [WS_METHODS.workspaceTaskFolder]: (input) =>
-            taskFolders.find(input.worktreePath).pipe(Effect.map((taskFolder) => ({ taskFolder }))),
+          [WS_METHODS.workspaceTaskFolder]: Effect.fnUntraced(function* (input) {
+            const taskFolder = yield* taskFolders.find(input.worktreePath);
+            const project =
+              input.projectId === undefined
+                ? Option.none()
+                : yield* projectService
+                    .getById(input.projectId)
+                    .pipe(Effect.orElseSucceed(() => Option.none()));
+            if (Option.isNone(project)) return { taskFolder };
+            const { path: workingDirectory } = yield* worktreeWorkingDirectory({
+              projectRoot: project.value.workspaceRoot,
+              worktreePath: input.worktreePath,
+            });
+            return { taskFolder, ...(workingDirectory === undefined ? {} : { workingDirectory }) };
+          }),
           [WS_METHODS.workspaceAddTaskFolderRepository]: (input) =>
             taskFolders.addRepository(input),
           [WS_METHODS.workspaceLayoutCommands]: (input) =>
@@ -4915,9 +4934,13 @@ const layerWsRpc = (
                   resource: input.resource,
                 });
               }
+              // A full path may name any file of the checkout, not only one in the thread's folder.
+              const folder = path.isAbsolute(input.resource.path)
+                ? thread.thread.worktreePath
+                : yield* threadWorktreeDirectory(thread.thread);
               return yield* issueAssetUrl({
                 resource: input.resource,
-                workspaceRoot: thread.thread.worktreePath ?? project.value.workspaceRoot,
+                workspaceRoot: folder ?? project.value.workspaceRoot,
               });
             }),
           [WS_METHODS.assetsPersistChatAttachments]: (input) =>

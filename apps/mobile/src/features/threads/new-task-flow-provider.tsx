@@ -42,6 +42,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { projectEnvironment } from "../../state/projects";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useEnvironmentQuery } from "../../state/query";
+import { useDraftWorkingDirectory } from "../../state/use-draft-working-directory";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   appendComposerDraftAttachments,
@@ -160,8 +161,10 @@ type NewTaskFlowContextValue = {
   readonly canChooseWorkspace: boolean;
   readonly selectedBranchName: string | null;
   readonly selectedWorktreePath: string | null;
-  /** Where the draft's agent will run: the selected worktree, else the project root. */
+  /** The checkout the draft starts in: the selected worktree, else the project root. */
   readonly workspaceCwd: string | null;
+  /** Where the draft's agent will run in that checkout. */
+  readonly workingDirectory: string | null;
   readonly resolveWorkspaceSelection: (
     selection: ComposerDraftWorkspaceSelection | undefined,
   ) => ComposerDraftWorkspaceSelection;
@@ -429,6 +432,7 @@ export function NewTaskFlowProvider(
       projectCwd: selectedProject?.workspaceRoot ?? null,
     });
   const workspaceSelection = resolveWorkspaceSelection(selectedProjectDraft.workspaceSelection);
+  const draftWorkingDirectory = useDraftWorkingDirectory(selectedProject, workspaceSelection);
   const workspaceMode = workspaceSelection.mode;
   const selectedBranchName = workspaceSelection.branch;
   const selectedWorktreePath = workspaceSelection.worktreePath;
@@ -437,9 +441,10 @@ export function NewTaskFlowProvider(
     (workspaceMode === "worktree"
       ? selectedProject?.workspaceRoot
       : (selectedWorktreePath ?? selectedProject?.workspaceRoot)) || null;
+  const workingDirectory = draftWorkingDirectory ?? workspaceCwd;
   const selectedEnvironmentServerConfig = serverConfigForCwd(
     projectDefaults.serverConfig,
-    workspaceCwd,
+    workingDirectory,
   );
   // Keep the user's explicit choice separate from the resolved display value:
   // only the explicit flag is ever written back to the draft, so the resolved
@@ -992,6 +997,7 @@ export function NewTaskFlowProvider(
     selectedBranchName,
     selectedWorktreePath,
     workspaceCwd,
+    workingDirectory,
     resolveWorkspaceSelection,
     startFromOrigin,
     draftKey: selectedProjectDraftKey,

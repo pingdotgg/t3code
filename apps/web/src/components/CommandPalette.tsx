@@ -1,3 +1,4 @@
+import { threadWorkingDirectory } from "@t3tools/client-runtime/thread-working-directory";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type MessageResolver } from "../i18n/messages";
@@ -624,8 +625,10 @@ function OpenCommandPaletteDialog(props: {
   const activeThreadReferenceCopyTarget = useActiveCopyReferenceTarget({
     panelRef: referencePanelRef,
     fallbackEnvironmentId: pathname === "/issues" ? issuesPanelEnvironmentId : null,
-    workspaceRoot:
-      activeCopyThreadOrDraft?.worktreePath ?? activeCopyProject?.workspaceRoot ?? null,
+    workspaceRoot: threadWorkingDirectory(
+      activeThread ?? activeCopyThreadOrDraft,
+      activeCopyProject?.workspaceRoot ?? null,
+    ),
     thread:
       pathname === "/pull-requests" || pathname === "/issues" || !activeThread
         ? null
@@ -1923,7 +1926,7 @@ function OpenCommandPaletteDialog(props: {
           environmentId,
           input: {
             instanceId: thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId,
-            cwd: thread.worktreePath ?? project.workspaceRoot,
+            cwd: threadWorkingDirectory(thread, project.workspaceRoot),
             fresh: true,
           },
         });

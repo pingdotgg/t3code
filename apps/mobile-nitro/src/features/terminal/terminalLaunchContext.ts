@@ -64,6 +64,8 @@ export function resolveTerminalOpenLocation(input: {
   readonly workspaceRoot: string;
   readonly threadShellWorktreePath: string | null;
   readonly threadDetailWorktreePath: string | null;
+  /** Where the thread works, when it has a worktree. */
+  readonly workingDirectory?: string | null | undefined;
 }): {
   readonly cwd: string;
   readonly worktreePath: string | null;
@@ -79,7 +81,7 @@ export function resolveTerminalOpenLocation(input: {
     threadDetailWorktreePath: input.threadDetailWorktreePath,
   });
   return {
-    cwd: preferredThreadWorktreePath ?? input.workspaceRoot,
+    cwd: input.workingDirectory ?? preferredThreadWorktreePath ?? input.workspaceRoot,
     worktreePath: preferredThreadWorktreePath,
   };
 }

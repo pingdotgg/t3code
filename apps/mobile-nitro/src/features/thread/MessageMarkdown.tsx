@@ -259,7 +259,7 @@ function threadWorkspaceRoot(threadRef: ScopedThreadRef): string | null {
   const projectId = appAtomRegistry.get(environmentThreadDetails.threadAtom(threadRef))?.projection
     .thread.projectId;
   return (
-    appAtomRegistry.get(environmentThreadDetails.worktreePathAtom(threadRef)) ??
+    appAtomRegistry.get(environmentThreadDetails.workingDirectoryAtom(threadRef)) ??
     appAtomRegistry.get(projectAtomOrNone(threadRef.environmentId, projectId))?.workspaceRoot ??
     null
   );
@@ -745,11 +745,11 @@ function runLinkMenuAction(
 
 function useThreadWorkspaceRoot(threadRef: ScopedThreadRef): string | null {
   const thread = useAtomValue(environmentThreadDetails.threadAtom(threadRef));
-  const worktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
+  const workingDirectory = useAtomValue(environmentThreadDetails.workingDirectoryAtom(threadRef));
   const project = useAtomValue(
     projectAtomOrNone(threadRef.environmentId, thread?.projection.thread.projectId),
   );
-  return worktreePath ?? project?.workspaceRoot ?? null;
+  return workingDirectory ?? project?.workspaceRoot ?? null;
 }
 
 function openImageInPreview(

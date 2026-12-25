@@ -22,6 +22,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
 import { withWorkspaceLease } from "./workspaceLease.ts";
+import { threadWorktreeDirectory } from "./worktreeWorkingDirectory.ts";
 import * as TaskFolders from "./TaskFolders.ts";
 import { TerminalCwdRecovery } from "../terminal/Manager.ts";
 
@@ -63,6 +64,7 @@ interface WorktreeThread {
   readonly id: ThreadId;
   readonly projectId: ProjectId;
   readonly worktreePath: string | null;
+  readonly workingDirectory?: string | undefined;
   readonly branch: string | null;
   readonly linkOrigin?: OrchestrationV2LinkOrigin | undefined;
 }
@@ -607,6 +609,7 @@ export const makePrepareTerminalLaunch = Effect.fn(
 )(function* <LookupError>(
   getThreadShell: (threadId: ThreadId) => Effect.Effect<WorktreeThread | null, LookupError>,
 ) {
+  const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const worktreeRestore = yield* ThreadWorktreeRestore;
   return Effect.fn("restoreMissingWorktree.prepareTerminalLaunch")(function* <
@@ -637,7 +640,17 @@ export const makePrepareTerminalLaunch = Effect.fn(
           }).pipe(Effect.andThen(Effect.fail(error))),
         ),
       );
+    // A removed worktree comes back with the thread's folder in it; only a lost folder is replaced.
+    const cwd =
+      input.cwd !== undefined &&
+      input.cwd === thread.workingDirectory &&
+      (yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => false)))
+        ? yield* threadWorktreeDirectory(thread).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          )
+        : input.cwd;
     // The lease must cover the worktree root, even when the terminal opens in a subdirectory.
-    return { input: { ...input, worktreePath }, recover };
+    return { input: { ...input, ...(cwd == null ? {} : { cwd }), worktreePath }, recover };
   });
 });

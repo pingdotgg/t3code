@@ -70,6 +70,7 @@ export type ThreadImportError =
 /** A checkout an import prepared for its thread. */
 export interface ImportedWorkspace {
   readonly worktreePath: string;
+  readonly workingDirectory?: string | undefined;
   readonly branch: string | null;
   readonly undo: Effect.Effect<void>;
   /** Spends resources (such as a pending upload) only after the thread is durably written. */
@@ -87,6 +88,8 @@ export class ThreadImportService extends Context.Service<
     readonly importThread: <E = never>(
       input: OrchestratorMcpThreadImportInput & {
         readonly projectId: ProjectId;
+        /** The project's own folder in `worktreePath`. */
+        readonly workingDirectory?: string | undefined;
         readonly runtimeMode: RuntimeMode;
         readonly interactionMode: ProviderInteractionMode;
         readonly linkOrigin: OrchestrationV2LinkOrigin | undefined;
@@ -145,6 +148,7 @@ const make = Effect.gen(function* () {
         let workspace: ImportedWorkspace | undefined;
         if (existing === null) {
           workspace = input.workspace === undefined ? undefined : yield* input.workspace(threadId);
+          const { workingDirectory } = workspace ?? input;
           const now = yield* DateTime.now;
           const thread: OrchestrationV2AppThread = {
             createdBy: "agent",
@@ -160,6 +164,7 @@ const make = Effect.gen(function* () {
             branch: workspace === undefined ? (input.branch ?? null) : workspace.branch,
             worktreePath:
               workspace === undefined ? (input.worktreePath ?? null) : workspace.worktreePath,
+            ...(workingDirectory === undefined ? {} : { workingDirectory }),
             linkedPullRequest: null,
             branchPullRequest: null,
             activeProviderThreadId: null,

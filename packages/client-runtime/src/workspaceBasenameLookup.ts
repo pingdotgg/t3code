@@ -400,7 +400,7 @@ export function agentDelegateWorktrees(
   reply: TimelineItemSource,
   exclude: ReadonlyArray<string>,
   environmentThreads: ReadonlyArray<
-    Pick<OrchestrationV2ThreadShell, "lineage" | "worktreePath" | "createdAt">
+    Pick<OrchestrationV2ThreadShell, "lineage" | "worktreePath" | "workingDirectory" | "createdAt">
   >,
 ): ReadonlyArray<string> {
   const replyItem = items.find(
@@ -421,7 +421,7 @@ export function agentDelegateWorktrees(
         thread.lineage.parentThreadId === reply.sourceThreadId &&
         thread.worktreePath !== null &&
         at <= repliedAt
-        ? [{ path: thread.worktreePath, at }]
+        ? [{ path: thread.workingDirectory ?? thread.worktreePath, at }]
         : [];
     })
     .sort((a, b) => b.at - a.at)

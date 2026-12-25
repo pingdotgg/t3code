@@ -117,7 +117,10 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useSelectedThreadGitActions } from "../../state/use-selected-thread-git-actions";
 import { useSelectedThreadGitState } from "../../state/use-selected-thread-git-state";
 import { useSelectedThreadRequests } from "../../state/use-selected-thread-requests";
-import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
+import {
+  useSelectedThreadWorkingDirectory,
+  useSelectedThreadWorktree,
+} from "../../state/use-selected-thread-worktree";
 import { useMissingWorkspace } from "./useThreadWorkspace";
 import { threadComposerErrorsAtom } from "../../state/thread-composer-error";
 import { useThreadComposerState } from "../../state/use-thread-composer-state";
@@ -774,6 +777,7 @@ function ThreadRouteContent(
   );
   const detailHistory = useSelectedThreadDetailHistory();
   const { selectedThreadCwd, selectedThreadWorktreePath } = useSelectedThreadWorktree();
+  const selectedThreadWorkingDirectory = useSelectedThreadWorkingDirectory();
   const startSideChat = useStartSideChat();
   const missingWorkspace = useMissingWorkspace(selectedThread);
   const composer = useThreadComposerState({
@@ -1054,11 +1058,11 @@ function ThreadRouteContent(
       />
     ) : null;
   const renderFilesInspector = () =>
-    selectedThread !== null && selectedThreadCwd !== null ? (
+    selectedThread !== null && selectedThreadWorkingDirectory !== null ? (
       <InspectorSheetContext.Consumer>
         {(closeInspectorSheet) => (
           <ThreadFileNavigatorPane
-            cwd={selectedThreadCwd}
+            cwd={selectedThreadWorkingDirectory}
             environmentId={selectedThread.environmentId}
             projectName={selectedThreadProject?.title ?? gt`Files`}
             selectedPath={null}
@@ -1101,7 +1105,7 @@ function ThreadRouteContent(
       ? null
       : {
           active: inspectorMode,
-          resetKeys: [routeThreadIdentity, selectedThreadCwd],
+          resetKeys: [routeThreadIdentity, selectedThreadWorkingDirectory],
           panes: [
             ...(inspectorMode === "preview"
               ? [
@@ -1247,6 +1251,8 @@ function ThreadRouteContent(
     const cwd = projectScriptCwd({
       project: { cwd: selectedThreadProject.workspaceRoot },
       worktreePath: preferredWorktreePath,
+      workingDirectory: selectedThreadWorkingDirectory,
+      script,
     });
     const env = projectScriptRuntimeEnv({
       project: { cwd: selectedThreadProject.workspaceRoot },
@@ -1670,7 +1676,11 @@ function ThreadRouteContent(
               gitControls={threadGitControlProps}
               activityMenu={activityMenu}
               hasThreadCwd={selectedThreadCwd !== null}
-              cwd={requiresWorktreePath ? selectedThreadWorktreePath : selectedThreadCwd}
+              cwd={
+                requiresWorktreePath && selectedThreadWorktreePath === null
+                  ? null
+                  : selectedThreadWorkingDirectory
+              }
               inspectorMode={inspectorMode}
               onOpenFilesInspector={handleOpenFilesInspector}
               onReturnToThread={props.onReturnToThread}
@@ -1740,7 +1750,7 @@ function ThreadRouteContent(
         onRemoveQueuedEditAttachment={composer.onRemoveQueuedEditAttachment}
         environmentId={selectedThread.environmentId}
         projectWorkspaceRoot={selectedThreadProject?.workspaceRoot ?? null}
-        threadCwd={selectedThreadCwd}
+        threadCwd={selectedThreadWorkingDirectory}
         selectedThreadQueueCount={composer.selectedThreadQueueCount}
         promptSuggestion={composer.promptSuggestion}
         queuedMessages={

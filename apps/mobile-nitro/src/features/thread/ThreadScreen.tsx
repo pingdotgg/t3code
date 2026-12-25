@@ -1,3 +1,4 @@
+import { threadWorkingDirectory } from "@t3tools/client-runtime/thread-working-directory";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import { hasPendingMergeBack } from "@t3tools/client-runtime/state/thread-workflows";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -707,7 +708,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.availableEditors.includes("devin") === true,
   );
-  const worktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
+  const workingDirectory = useAtomValue(environmentThreadDetails.workingDirectoryAtom(threadRef));
   // A thread bound for a worktree opens there or not at all, never in the project's own checkout.
   const requiresWorktreePath = useMemo(
     () =>
@@ -716,7 +717,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         ?.workspacePreparation?.type === "worktree",
     [projection],
   );
-  const editorCwd = requiresWorktreePath ? (worktreePath ?? shell?.worktreePath ?? null) : cwd;
+  const editorCwd = requiresWorktreePath
+    ? (workingDirectory ?? threadWorkingDirectory(shell, null))
+    : cwd;
   const openInDevin = async () => {
     if (editorCwd === null || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
       return;

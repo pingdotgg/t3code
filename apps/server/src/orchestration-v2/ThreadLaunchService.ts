@@ -81,6 +81,7 @@ import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
+import { worktreeWorkingDirectory } from "../workspace/worktreeWorkingDirectory.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 
@@ -376,6 +377,11 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const workingDirectoryIn = (projectRoot: string, worktreePath: string) =>
+    worktreeWorkingDirectory({ projectRoot, worktreePath }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
   // A project-folder launch that names no branch records the folder's checkout, as the composer does.
   const launchBranch = (strategy: ThreadLaunchWorkspaceStrategy, workspaceRoot: string) =>
     strategy.type === "root" && strategy.branch === undefined
@@ -1076,9 +1082,16 @@ const make = Effect.gen(function* () {
               : stage,
           ),
         }));
-        yield* leftOutDetail === undefined
+        const place = yield* workingDirectoryIn(project.workspaceRoot, worktreePath);
+        const checkoutWarning = [
+          ...(leftOutDetail === undefined ? [] : [leftOutDetail]),
+          ...(projectIsRepository && place.subfolder !== undefined && place.path === undefined
+            ? [`No ${place.subfolder} on this branch: using the main folder`]
+            : []),
+        ].join(" ");
+        yield* checkoutWarning === ""
           ? setupTracker.stageStatus(threadId, "checkout", "done")
-          : setupTracker.stageStatus(threadId, "checkout", "warning", leftOutDetail);
+          : setupTracker.stageStatus(threadId, "checkout", "warning", checkoutWarning);
       }
 
       // Do not rewrite reused worktrees; that could undo the original branch rename.
@@ -1288,7 +1301,8 @@ const make = Effect.gen(function* () {
               return;
             }
             // A composer may have scanned the worktree before the script linked its skills.
-            yield* providerRegistry.rescanWorkspace(setup.cwd);
+            const { path: folder } = yield* workingDirectoryIn(project.workspaceRoot, setup.cwd);
+            yield* providerRegistry.rescanWorkspace(folder ?? setup.cwd);
             yield* setupTracker.stageStatus(
               threadId,
               "setup-script",

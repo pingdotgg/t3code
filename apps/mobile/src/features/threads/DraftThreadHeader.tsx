@@ -21,6 +21,7 @@ export function DraftThreadHeader(props: {
   readonly thread: EnvironmentThreadShell;
   readonly project: EnvironmentProject;
   readonly cwd: string | null;
+  readonly workingDirectory: string | null;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -38,10 +39,10 @@ export function DraftThreadHeader(props: {
   });
   const pull = useAtomCommand(vcsEnvironment.pull, { reportFailure: false });
   const openFiles = () => {
-    if (!props.cwd || !canReadFiles) return;
+    if (!props.workingDirectory || !canReadFiles) return;
     navigation.navigate("NewTaskFiles", {
       environmentId,
-      cwd: props.cwd,
+      cwd: props.workingDirectory,
       projectName: props.project.title,
     });
   };
@@ -53,7 +54,7 @@ export function DraftThreadHeader(props: {
       title={gt`New thread`}
       subtitle=""
       hasThreadCwd={props.cwd !== null}
-      cwd={props.cwd}
+      cwd={props.workingDirectory}
       inspectorMode={null}
       onOpenFilesInspector={openFiles}
       gitControls={{

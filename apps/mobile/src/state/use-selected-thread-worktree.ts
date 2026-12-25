@@ -1,4 +1,6 @@
-import { useSelectedThreadWorktreePath } from "./use-thread-detail";
+import { threadWorkingDirectory } from "@t3tools/client-runtime/thread-working-directory";
+
+import { useSelectedThreadWorktreePath, useThreadWorkingDirectory } from "./use-thread-detail";
 import { useThreadSelection } from "./use-thread-selection";
 import { resolvePreferredThreadWorktreePath } from "../features/terminal/terminalLaunchContext";
 
@@ -15,4 +17,14 @@ export function useSelectedThreadWorktree() {
     selectedThreadWorktreePath,
     selectedThreadCwd: selectedThreadWorktreePath ?? selectedThreadProject?.workspaceRoot ?? null,
   };
+}
+
+/** Where the thread works in that checkout: its skills, scripts and relative paths start here. */
+export function useSelectedThreadWorkingDirectory(): string | null {
+  const { selectedThread, selectedThreadProject, selectedThreadDetailRef } = useThreadSelection();
+  const detailWorkingDirectory = useThreadWorkingDirectory(selectedThreadDetailRef);
+  return (
+    detailWorkingDirectory ??
+    threadWorkingDirectory(selectedThread, selectedThreadProject?.workspaceRoot ?? null)
+  );
 }

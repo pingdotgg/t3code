@@ -171,6 +171,7 @@ import * as Stream from "effect/Stream";
 
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
+import { worktreeWorkingDirectory } from "../workspace/worktreeWorkingDirectory.ts";
 import { remoteQuestionMessagePrefix } from "../peer/remoteQuestion.ts";
 import {
   isCheckpointRestoreIsolated,
@@ -2078,6 +2079,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     runtimePolicy
       .resolve({ thread, modelSelection, includeWorkspace: false })
       .pipe(Effect.map((policy) => policy.cwd));
+  // Decided when a thread gets its worktree and kept, so a conversation never changes folder.
+  const workingDirectoryIn = Effect.fn("orchestrationV2.workingDirectoryIn")(
+    function* (projectId: ProjectId, worktreePath: string | null) {
+      if (worktreePath === null) return undefined;
+      const project = Option.getOrUndefined(yield* projects.get(projectId));
+      if (project === undefined) return undefined;
+      const { workspaceRoot: projectRoot } = project;
+      return (yield* worktreeWorkingDirectory({ projectRoot, worktreePath })).path;
+    },
+    Effect.provideService(FileSystem.FileSystem, fileSystem),
+    Effect.provideService(Path.Path, path),
+  );
   const threadForkService = yield* ThreadForkServiceV2;
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   // Usage snapshots repeat the running turn. Once the queue is empty, only parking
@@ -5068,6 +5081,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled
         ? command.group
         : undefined;
+    const workingDirectory = yield* workingDirectoryIn(
+      command.projectId,
+      command.worktreePath,
+    ).pipe(mapDispatchError(command));
     const thread: OrchestrationV2AppThread = {
       createdBy: command.createdBy,
       creationSource: command.creationSource,
@@ -5081,6 +5098,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       interactionMode: command.interactionMode,
       branch: command.branch,
       worktreePath: command.worktreePath,
+      ...(workingDirectory === undefined ? {} : { workingDirectory }),
       ...(command.toolOverrides === undefined ? {} : { toolOverrides: command.toolOverrides }),
       ...(group === undefined ? {} : { group }),
       activeProviderThreadId: null,
@@ -5944,6 +5962,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       workspaceChanged =
         command.worktreePath !== undefined && command.worktreePath !== thread.worktreePath;
     }
+    const movedTo =
+      workspaceChanged &&
+      (command.type === "thread.workspace.move" || command.type === "thread.metadata.update")
+        ? {
+            workingDirectory: yield* workingDirectoryIn(
+              command.type === "thread.workspace.move" ? command.projectId : thread.projectId,
+              command.worktreePath ?? null,
+            ).pipe(mapDispatchError(command)),
+          }
+        : {};
     // A repaired project folder keeps the thread's path fields, but live sessions still run in the old folder.
     const workspaceSessionsDetach = workspaceChanged || command.type === "thread.workspace.move";
     const toolOverridesChanged =
@@ -6407,6 +6435,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             projectId: command.projectId,
             worktreePath: command.worktreePath,
+            ...movedTo,
             ...(workspaceChanged ? { branch: null, branchPullRequest: null, updatedAt: now } : {}),
           };
         case "thread.metadata.update": {
@@ -6448,6 +6477,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 : {}),
             ...(command.branch === undefined ? {} : { branch: command.branch }),
             ...(command.worktreePath === undefined ? {} : { worktreePath: command.worktreePath }),
+            ...movedTo,
             ...(command.linkedPullRequest === undefined
               ? {}
               : {
@@ -7346,7 +7376,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       threadId: command.threadId,
       providerInstanceId: thread.providerInstanceId,
       occurredAt: now,
-      payload: { ...thread, projectId: command.projectId, worktreePath: null, updatedAt: now },
+      payload: {
+        ...thread,
+        projectId: command.projectId,
+        worktreePath: null,
+        workingDirectory: undefined,
+        updatedAt: now,
+      },
     });
   });
 
@@ -11969,7 +12005,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
         runtimeMode: command.runtimeMode,
         interactionMode: command.interactionMode,
-        ...(command.workspaceStrategy === undefined ? {} : { branch: null, worktreePath: null }),
+        ...(command.workspaceStrategy === undefined
+          ? {}
+          : { branch: null, worktreePath: null, workingDirectory: undefined }),
       };
       const task: OrchestrationV2Subagent = {
         id: taskNodeId,

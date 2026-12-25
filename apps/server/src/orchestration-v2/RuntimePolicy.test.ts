@@ -11,6 +11,7 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Redacted from "effect/Redacted";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Layer from "effect/Layer";
@@ -173,6 +174,7 @@ const layerWithPolicy = (
       }),
     ),
     Layer.provide(seededProjectStoreLayer(options?.trackedFolders)),
+    Layer.provide(NodeServices.layer),
   );
 
 const layerTest = layerWithPolicy();
@@ -218,6 +220,28 @@ it.effect("resolves the checkpoint root without walking the workspace until turn
     assert.deepEqual(turn.workspace, trackedWorkspace);
   }).pipe(Effect.provide(layerWithPolicy(undefined, { workspaceFolders })));
 });
+
+it.effect("a turn works in the project's subfolder while a rewind covers the whole worktree", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const worktreePath = yield* fs.makeTempDirectoryScoped({ prefix: "runtime-policy-subfolder-" });
+    const workingDirectory = `${worktreePath}/ios`;
+    yield* fs.makeDirectory(workingDirectory);
+    const policy = yield* RuntimePolicy.RuntimePolicyV2;
+    const thread = {
+      ...makeThread({ now: yield* DateTime.now, worktreePath }),
+      workingDirectory,
+    };
+    const checkpoint = yield* policy.resolve({ thread, modelSelection, includeWorkspace: false });
+    assert.equal(checkpoint.cwd, worktreePath);
+    assert.equal((yield* policy.resolve({ thread, modelSelection })).cwd, workingDirectory);
+    yield* fs.remove(workingDirectory, { recursive: true });
+    assert.equal((yield* policy.resolve({ thread, modelSelection })).cwd, worktreePath);
+    // Another branch can hold a link there that leaves the worktree.
+    yield* fs.symlink(yield* fs.makeTempDirectoryScoped(), workingDirectory);
+    assert.equal((yield* policy.resolve({ thread, modelSelection })).cwd, worktreePath);
+  }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerTest, NodeServices.layer))),
+);
 
 it.effect(
   "hands a turn its checkout's forge variables, kept secret until an adapter reads them",

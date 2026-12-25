@@ -5,6 +5,7 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
+import type { KnownTerminalSession } from "@t3tools/client-runtime/state/terminal";
 import type { Dispatch } from "react";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { selectThreadTerminalUiState } from "../../terminalUiStateStore";
@@ -15,7 +16,7 @@ import { AuthTerminalReadScope, AuthTerminalOperateScope } from "@t3tools/contra
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ProjectScript } from "@t3tools/contracts/project";
-import { projectScriptTerminalInput } from "@t3tools/shared/projectScripts";
+import { projectScriptCwd, projectScriptTerminalInput } from "@t3tools/shared/projectScripts";
 import { type SetStateAction } from "react";
 import {
   isAtomCommandInterrupted,
@@ -73,11 +74,12 @@ interface ChatTerminalActionsInput {
   readonly activeProject: EnvironmentProject | null;
   readonly activeRightPanelSurface: RightPanelSurface | null;
   readonly runningTerminalIds: ReadonlyArray<string>;
+  readonly activeThreadKnownSessions: ReadonlyArray<KnownTerminalSession>;
   readonly activeServerOrderedTerminalIds: ReadonlyArray<string>;
   readonly activeTerminalLabelsById: ReadonlyMap<string, string>;
   readonly panelTerminalIds: ReadonlySet<string>;
   readonly canReuseTerminal: boolean;
-  readonly gitCwd: string | null;
+  readonly workingDirectory: string | null;
   readonly setTerminalUiLaunchContext: Dispatch<SetStateAction<TerminalLaunchContext | null>>;
   readonly setThreadError: ReturnType<typeof makeThreadErrorSetter>;
 }
@@ -99,11 +101,12 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     activeProject,
     activeRightPanelSurface,
     runningTerminalIds,
+    activeThreadKnownSessions,
     activeServerOrderedTerminalIds,
     activeTerminalLabelsById,
     panelTerminalIds,
     canReuseTerminal,
-    gitCwd,
+    workingDirectory,
     setTerminalUiLaunchContext,
     setThreadError,
   } = input;
@@ -223,7 +226,20 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
         return { ...current, [activeProject.id]: script.id };
       });
     }
-    const targetCwd = options?.cwd ?? gitCwd ?? activeProject.workspaceRoot;
+    const targetCwd =
+      options?.cwd ??
+      projectScriptCwd({
+        project: { cwd: activeProject.workspaceRoot },
+        worktreePath: activeThread.worktreePath,
+        workingDirectory,
+        script,
+      });
+    // Reopening a shell in another folder restarts it and clears its output.
+    const isInTargetFolder = (terminalId: string) =>
+      activeThreadKnownSessions.every(
+        ({ target, state }) =>
+          target.terminalId !== terminalId || (state.summary?.cwd ?? targetCwd) === targetCwd,
+      );
     const reusableTerminalId =
       script.stopOnSettle ||
       options?.preferNewTerminal ||
@@ -235,7 +251,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
             // another window started; the helper drops panel-owned and setup-script shells.
             drawerTerminalIds: [
               ...new Set([...terminalUiState.terminalIds, ...activeServerOrderedTerminalIds]),
-            ],
+            ].filter(isInTargetFolder),
             activeTerminalId: terminalUiState.activeTerminalId,
             panelTerminalIds,
             runningTerminalIds,

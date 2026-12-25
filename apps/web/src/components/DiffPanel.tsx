@@ -1,3 +1,5 @@
+import { useDraftWorkingDirectory } from "~/hooks/useDraftWorkingDirectory";
+import { threadWorkingDirectory } from "@t3tools/client-runtime/thread-working-directory";
 import { T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
@@ -60,7 +62,7 @@ import {
 } from "../diffPanelStore";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
-import { workspaceRelativeFilePath } from "@t3tools/shared/path";
+import { isAbsolutePath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { ChatMarkdownAssetImage } from "./chat/ChatMarkdownMedia";
 import { workspaceAssetResource } from "./files/filePreviewMode";
@@ -324,14 +326,16 @@ export default function DiffPanel({
       ? store.getDraftSession(composerDraftTarget)
       : null,
   );
+  const draftWorkingDirectory = useDraftWorkingDirectory(draftThread);
   const activeThread =
     threadRef !== null && serverThreadWorkspace !== null
       ? {
           environmentId: threadRef.environmentId,
           projectId: serverThreadWorkspace.projectId,
           worktreePath: serverThreadWorkspace.worktreePath,
+          workingDirectory: serverThreadWorkspace.workingDirectory,
         }
-      : draftThread;
+      : draftThread && { ...draftThread, workingDirectory: draftWorkingDirectory };
   const panelThreadRef =
     threadRef ??
     (draftThread ? scopeThreadRef(draftThread.environmentId, draftThread.threadId) : null);
@@ -347,6 +351,8 @@ export default function DiffPanel({
       : null,
   );
   const activeCwd = activeThread?.worktreePath ?? activeProject?.workspaceRoot;
+  // Git names files from the checkout above; the agent and the file viewer start in this folder.
+  const threadFolder = threadWorkingDirectory(activeThread, activeProject?.workspaceRoot);
   const availableEditors = useAtomValue(
     serverEnvironment.configValueAtom(activeThread?.environmentId ?? null),
     (config) => config?.availableEditors,
@@ -768,7 +774,7 @@ export default function DiffPanel({
 
   const toolCallPreview =
     toolCallSelection && toolCallItem?.type === "file_change"
-      ? toolCallDiff(toolCallItem, activeCwd, messages)
+      ? toolCallDiff(toolCallItem, threadFolder, messages)
       : null;
   const turnSections =
     selectedTurn && checkpointDiffData
@@ -1210,6 +1216,8 @@ export default function DiffPanel({
       </div>
     ) : null;
   };
+  const diffFileRoot = (filePath: string) =>
+    toolCallSelection && !isAbsolutePath(filePath) ? threadFolder : activeCwd;
   const openDiffFile = (filePath: string) => {
     const repositoryFile = repositoryFileTarget(filePath);
     openDiffFilePrimaryAction({
@@ -1217,7 +1225,8 @@ export default function DiffPanel({
       threadRef: repositoryFile?.threadPath === null ? null : panelThreadRef,
       filePath:
         repositoryFile === null ? filePath : (repositoryFile.threadPath ?? repositoryFile.path),
-      activeCwd: repositoryFile?.threadPath === null ? repositoryFile.cwd : activeCwd,
+      activeCwd: repositoryFile?.threadPath === null ? repositoryFile.cwd : diffFileRoot(filePath),
+      panelRoot: threadFolder,
       repositoryRoot: repositoryFile ? undefined : diffPathRepositoryRoot,
       openInEditor: (targetPath, options) => {
         void (async () => {
@@ -2068,7 +2077,7 @@ export default function DiffPanel({
                         ? {
                             environmentId: activeThread?.environmentId ?? null,
                             filePath,
-                            workspaceRoot: activeCwd,
+                            workspaceRoot: diffFileRoot(filePath),
                             repositoryRoot: repositoryFile ? undefined : diffPathRepositoryRoot,
                           }
                         : {

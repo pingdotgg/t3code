@@ -413,7 +413,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       // The newest event of the thread and its fork sources identifies the snapshot. Reading it with
       // the thread answers a cached search in one round trip.
       const active = yield* sql<{ cwd: string | null; sequence: number }>`
-      SELECT COALESCE(json_extract(t.payload_json, '$.worktreePath'), p.workspace_root) AS cwd, (
+      SELECT COALESCE(json_extract(t.payload_json, '$.workingDirectory'), json_extract(t.payload_json, '$.worktreePath'), p.workspace_root) AS cwd, (
         WITH RECURSIVE source_threads(thread_id) AS (
           SELECT ${threadId}
           UNION

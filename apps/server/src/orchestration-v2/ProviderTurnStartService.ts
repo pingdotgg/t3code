@@ -69,6 +69,7 @@ import {
   ThreadWorktreeRestore,
 } from "../workspace/restoreMissingWorktree.ts";
 import type * as TaskFolders from "../workspace/TaskFolders.ts";
+import { threadWorktreeDirectory } from "../workspace/worktreeWorkingDirectory.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
 import { withMessageReferences } from "./NotificationMailbox.ts";
@@ -1473,6 +1474,15 @@ export const layer: Layer.Layer<
         recreateResult.success ?? (yield* worktreeRestore.pendingSetup(projection.thread));
       if (recreated !== undefined) {
         const { project, worktreePath } = recreated;
+        const rescanSkills = Option.isNone(providerRegistry)
+          ? Effect.void
+          : threadWorktreeDirectory(projection.thread).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+              Effect.flatMap((folder) =>
+                providerRegistry.value.rescanWorkspace(folder ?? worktreePath),
+              ),
+            );
         // Opening the setup terminal takes its own workspace lease.
         return {
           worktreeSetup: Effect.gen(function* () {
@@ -1491,19 +1501,10 @@ export const layer: Layer.Layer<
                   if (setup.status === "started" && setup.completion) {
                     if (setup.async) {
                       // A composer may have scanned the worktree before the script linked its skills.
-                      yield* setup.completion.pipe(
-                        Effect.andThen(() =>
-                          Option.isSome(providerRegistry)
-                            ? providerRegistry.value.rescanWorkspace(worktreePath)
-                            : Effect.void,
-                        ),
-                        Effect.forkDetach,
-                      );
+                      yield* setup.completion.pipe(Effect.andThen(rescanSkills), Effect.forkDetach);
                     } else {
                       const { exitCode } = yield* setup.completion;
-                      if (Option.isSome(providerRegistry)) {
-                        yield* providerRegistry.value.rescanWorkspace(worktreePath);
-                      }
+                      yield* rescanSkills;
                       if (exitCode !== 0)
                         return yield* new WorktreeSetupScriptFailedError({
                           worktreePath,

@@ -169,6 +169,12 @@ export function useSelectedThreadWorktreePath() {
   return useThreadWorktreePath(selectedThreadDetailRef);
 }
 
+export function useThreadWorkingDirectory(ref: ScopedThreadRef | null) {
+  return useAtomValue(
+    ref === null ? EMPTY_WORKTREE_PATH_ATOM : environmentThreadDetails.workingDirectoryAtom(ref),
+  );
+}
+
 export function useSelectedThreadPendingRequests() {
   const { selectedThreadDetailRef } = useThreadSelection();
   return useAtomValue(

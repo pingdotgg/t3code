@@ -1092,7 +1092,12 @@ export function NewTaskDraftScreen(props: {
       <ThreadScreenBinding
         environmentId={selectedProject.environmentId}
         header={
-          <DraftThreadHeader thread={thread} project={selectedProject} cwd={flow.workspaceCwd} />
+          <DraftThreadHeader
+            thread={thread}
+            project={selectedProject}
+            cwd={flow.workspaceCwd}
+            workingDirectory={flow.workingDirectory}
+          />
         }
         draftMode={{
           content: heroViewport,
@@ -1139,7 +1144,7 @@ export function NewTaskDraftScreen(props: {
         onCancelQueuedRunEdit={() => {}}
         onRemoveQueuedEditAttachment={() => {}}
         projectWorkspaceRoot={selectedProject.workspaceRoot}
-        threadCwd={flow.workspaceCwd}
+        threadCwd={flow.workingDirectory}
         selectedThreadQueueCount={0}
         queuedMessages={[]}
         dispatchingMessageId={null}
