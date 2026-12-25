@@ -59,10 +59,10 @@ export const T3_MCP_SERVER_REFUSED_BELOW_FULL_ACCESS_TOOLS = [
   "t3_theme_set",
 ] as const;
 
-// Read-only plus caller-scoped thread, preview, and device T3 tools allowed without prompts below
-// Full access. Excludes external-acting, cross-thread writing, and `writesEnvironment` tools (safe
-// default when the server would still accept environment writes, e.g. bypass-disabled Full-access
-// Claude). Keep in sync with McpHttpServer toolkits; ClaudeAdapter.test.ts enforces full coverage.
+// Read-only plus caller-scoped thread/preview tools and read-only device tools allowed below
+// Full access. Excludes external-acting, cross-thread writing, device lifecycle, and
+// `writesEnvironment` tools (safe when bypass is disabled on Full-access Claude).
+// Keep in sync with McpHttpServer toolkits; ClaudeAdapter.test.ts enforces full coverage.
 export const T3_MCP_BELOW_FULL_ACCESS_ALLOWED_TOOLS = [
   ...T3_MCP_READ_ONLY_TOOLS,
   "tool_search",
@@ -74,9 +74,7 @@ export const T3_MCP_BELOW_FULL_ACCESS_ALLOWED_TOOLS = [
   "t3_attachment_prepare_upload",
   "t3_attachment_discard",
   "device_list",
-  "device_open",
   "device_screenshot",
-  "device_close",
   "list_issues",
   "read_issue",
   "list_thread_issues",

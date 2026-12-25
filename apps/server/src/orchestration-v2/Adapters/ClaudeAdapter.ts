@@ -3302,9 +3302,9 @@ export const CLAUDE_T3_MCP_TOOL_WILDCARD = `mcp__${CLAUDE_T3_MCP_SERVER}__*`;
 export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> =
   McpProviderSession.T3_MCP_READ_ONLY_TOOLS.map((tool) => `mcp__${CLAUDE_T3_MCP_SERVER}__${tool}`);
 
-// Read-only plus local thread/preview/device T3 tools allowed without prompts below Full access.
-// Leaves out `writesEnvironment` tools by default (safe when bypass is disabled on Full-access
-// threads, where the server still accepts those tools).
+// Read-only plus caller-scoped thread/preview tools and device listing/screenshots allowed
+// below Full access. Leaves out `writesEnvironment` tools by default (safe when bypass is
+// disabled on Full-access threads, where the server still accepts those tools).
 export const CLAUDE_BELOW_FULL_ACCESS_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> =
   McpProviderSession.T3_MCP_BELOW_FULL_ACCESS_ALLOWED_TOOLS.map(
     (tool) => `mcp__${CLAUDE_T3_MCP_SERVER}__${tool}`,

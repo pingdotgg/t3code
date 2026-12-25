@@ -2170,7 +2170,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             (entry) => entry.action === externalToolAction && entry.effect === "allow",
           ),
         );
-        for (const crossThreadTool of [
+        for (const gatedTool of [
           "link_issue",
           "unlink_issue",
           "link_pull_request",
@@ -2179,15 +2179,24 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           "unlink_pull_requests",
           "watch_pull_request",
           "unwatch_pull_request",
+          "device_open",
+          "device_close",
         ]) {
-          const action = `t3-code-c26f2f1fb6fbbcc2_${crossThreadTool}`;
+          const action = `t3-code-c26f2f1fb6fbbcc2_${gatedTool}`;
           assert.isFalse(
             supervisedRules.some((entry) => entry.action === action && entry.effect === "allow"),
-            crossThreadTool,
+            gatedTool,
           );
           assert.isFalse(
             autoAcceptRules.some((entry) => entry.action === action && entry.effect === "allow"),
-            crossThreadTool,
+            gatedTool,
+          );
+        }
+        for (const readOnlyDeviceTool of ["device_list", "device_screenshot"]) {
+          const action = `t3-code-c26f2f1fb6fbbcc2_${readOnlyDeviceTool}`;
+          assert.isTrue(
+            supervisedRules.some((entry) => entry.action === action && entry.effect === "allow"),
+            readOnlyDeviceTool,
           );
         }
 

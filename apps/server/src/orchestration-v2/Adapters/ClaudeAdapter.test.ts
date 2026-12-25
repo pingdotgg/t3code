@@ -971,6 +971,8 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
         "mcp__t3-code__unlink_pull_requests",
         "mcp__t3-code__watch_pull_request",
         "mcp__t3-code__unwatch_pull_request",
+        "mcp__t3-code__device_open",
+        "mcp__t3-code__device_close",
         "mcp__t3-code__tool_call",
       ]) {
         assert.isFalse(
@@ -1100,9 +1102,12 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       "mcp__t3-code__t3_widget_set",
       "mcp__t3-code__t3_widget_delete",
       "mcp__t3-code__t3_feedback",
+      "mcp__t3-code__device_open",
+      "mcp__t3-code__device_close",
     ];
-    // Verify T3_MCP_SERVER_REFUSED_BELOW_FULL_ACCESS_TOOLS matches every McpToolAccess.writesEnvironment
-    // handler, and no cross-thread or external write handler is pre-approved below Full access.
+    // Verify T3_MCP_SERVER_REFUSED_BELOW_FULL_ACCESS_TOOLS matches every writesEnvironment handler
+    // and directly wrapped cross-thread/external handlers stay out of the below-Full-access list
+    // (the exhaustive served-tool partition below covers `either`/helper-wrapped handlers too).
     const toolkitsRoot = NodePath.resolve(import.meta.dirname, "../../mcp/toolkits");
     const writesEnvironmentTools: Array<string> = [];
     const gatedWriteTools: Array<string> = [];
@@ -1126,6 +1131,19 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       [...McpProviderSession.T3_MCP_SERVER_REFUSED_BELOW_FULL_ACCESS_TOOLS].sort(),
       writesEnvironmentTools.sort(),
     );
+    const gatedWriteToolSet = new Set(gatedWriteTools);
+    for (const expectedGated of [
+      "link_issue",
+      "unlink_issue",
+      "link_pull_request",
+      "link_pull_requests",
+      "unlink_pull_request",
+      "unlink_pull_requests",
+      "watch_pull_request",
+      "unwatch_pull_request",
+    ]) {
+      assert.isTrue(gatedWriteToolSet.has(expectedGated), `handler scan missed ${expectedGated}`);
+    }
     const belowFullAccessAllowedSet = new Set<string>(
       McpProviderSession.T3_MCP_BELOW_FULL_ACCESS_ALLOWED_TOOLS,
     );
