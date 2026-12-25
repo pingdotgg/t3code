@@ -40,9 +40,6 @@ const CONTROL_TIMING = {
 const SCROLL_BUTTON_WIDTH = 44;
 const CONTROL_ROW_GAP = 16;
 const CONTROL_SEPARATION = (CONTROL_ROW_GAP + SCROLL_BUTTON_WIDTH) / 2;
-const DOCK_BUTTON_WIDTH = 44;
-// Side padding, both arrows with the pill's border, the latest button, and the two gaps.
-const DOCK_RESERVED_WIDTH = 24 + (2 * DOCK_BUTTON_WIDTH + 2) + SCROLL_BUTTON_WIDTH + 16;
 const LABEL_ENTERING = FadeIn.duration(160).delay(80).reduceMotion(ReduceMotion.System);
 const LABEL_EXITING = FadeOut.duration(100).reduceMotion(ReduceMotion.System);
 
@@ -78,7 +75,7 @@ export interface ThreadPromptNavigation {
 }
 
 export function FloatingWorkingControl(props: {
-  /** Null without messages of the user's own to jump between. */
+  /** Null without messages of the user's own to jump between. Shown only with scroll-to-end. */
   readonly dock: (ThreadPromptSummary & ThreadPromptNavigation) | null;
   readonly colorScheme: "light" | "dark";
   readonly status: FloatingWorkingStatus | null;
@@ -115,13 +112,12 @@ export function FloatingWorkingControl(props: {
   const [previewWidth, setPreviewWidth] = useState(0);
   const agents = props.agents;
   const hasAgents = agents !== null;
-  // Only reserve the scroll button's slot while it is visible; otherwise match the composer's side inset.
   const dock = props.dock;
-  const reservedWidth = dock
-    ? DOCK_RESERVED_WIDTH
-    : props.showScrollToEnd
-      ? SCROLL_BUTTON_WIDTH + CONTROL_ROW_GAP + 24
-      : 24;
+  const [dockWidth, setDockWidth] = useState(0);
+  // Only reserve the scroll button's and dock's slots while visible; otherwise match the composer's side inset.
+  const reservedWidth = props.showScrollToEnd
+    ? SCROLL_BUTTON_WIDTH + CONTROL_ROW_GAP + 24 + (dock ? dockWidth + CONTROL_ROW_GAP : 0)
+    : 24;
   const availableLabelWidth = Math.max(
     0,
     Math.min(overlayWidth, windowWidth) -
@@ -151,6 +147,15 @@ export function FloatingWorkingControl(props: {
   }));
   const arrowContentStyle = useAnimatedStyle(() => ({
     opacity: separationProgress.value,
+  }));
+  // The dock's slot grows from nothing, so a hidden dock leaves the capsule where it was.
+  const dockSlotStyle = useAnimatedStyle(() => ({
+    width: dockWidth * separationProgress.value,
+    marginRight: -CONTROL_ROW_GAP * (1 - separationProgress.value),
+  }));
+  // Mirrors the chevron: starts inside the capsule's leading end and splits out to the left.
+  const dockTransformStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: (dockWidth + CONTROL_SEPARATION) * (1 - separationProgress.value) }],
   }));
 
   // Animate an in-flow sizer for native glass layout. Measure labels at fixed width to avoid repeated animation retargeting.
@@ -183,7 +188,7 @@ export function FloatingWorkingControl(props: {
 
   // Pressing "Scroll to end" hides it, so it must act on release, not press-in: React Native's
   // responder stays on a view removed mid-touch, and the next tap (often Send) is lost.
-  if (!hasCapsule && !props.showScrollToEnd && !dock) {
+  if (!hasCapsule && !props.showScrollToEnd) {
     return null;
   }
 
@@ -335,66 +340,40 @@ export function FloatingWorkingControl(props: {
     </View>
   );
 
-  if (dock) {
-    return (
-      <Animated.View
-        pointerEvents="box-none"
-        className="absolute left-0 right-0 z-20 flex-row items-center gap-2 px-3"
-        style={[{ top: -CONTROL_OVERLAY_OFFSET }, liftStyle]}
-        onLayout={(event) => setOverlayWidth(event.nativeEvent.layout.width)}
-      >
-        <DockSurface glass={NATIVE_LIQUID_GLASS_SUPPORTED} colorScheme={props.colorScheme}>
-          <DockButton
-            accessibilityLabel={gt`Previous turn`}
-            icon="chevron.up"
-            disabled={!dock.hasPrevious}
-            onPress={() => dock.jump("previous")}
-            onLongPress={dock.openList}
-          />
-          {/* A status capsule takes the counter's room. */}
-          {hasCapsule ? null : (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt`Your messages`}
-              accessibilityValue={{ text: `${dock.current}/${dock.total}` }}
-              onPress={dock.openList}
-              className="h-11 min-w-11 items-center justify-center border-x border-border px-1.5 active:opacity-70"
-            >
-              <Text className="font-t3-medium text-xs tabular-nums text-foreground">
-                {`${dock.current}/${dock.total}`}
-              </Text>
-            </Pressable>
-          )}
-          <DockButton
-            accessibilityLabel={gt`Next turn`}
-            icon="chevron.down"
-            disabled={!dock.hasNext}
-            onPress={() => dock.jump("next")}
-            onLongPress={dock.openList}
-          />
-        </DockSurface>
-        <View pointerEvents="box-none" className="flex-1 items-center">
-          {hasCapsule ? (
-            <DockSurface
-              glass={useGlass}
-              colorScheme={props.colorScheme}
-              interactive={capsuleInteractive}
-            >
-              {capsuleContent}
-            </DockSurface>
-          ) : null}
-        </View>
-        <DockSurface glass={NATIVE_LIQUID_GLASS_SUPPORTED} colorScheme={props.colorScheme}>
-          <DockButton
-            accessibilityLabel={gt`Scroll to end`}
-            icon="arrow.down.to.line"
-            disabled={!props.showScrollToEnd}
-            onPress={props.onScrollToEnd}
-          />
-        </DockSurface>
-      </Animated.View>
-    );
-  }
+  const handleDockLayout = (event: LayoutChangeEvent) =>
+    setDockWidth(settleWidth(event.nativeEvent.layout.width));
+  const dockContent = dock ? (
+    <View className="flex-row items-center">
+      <DockButton
+        accessibilityLabel={gt`Previous turn`}
+        icon="chevron.up"
+        disabled={!dock.hasPrevious}
+        onPress={() => dock.jump("previous")}
+        onLongPress={dock.openList}
+      />
+      {/* A status capsule takes the counter's room. */}
+      {hasCapsule ? null : (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`Your messages`}
+          accessibilityValue={{ text: `${dock.current}/${dock.total}` }}
+          onPress={dock.openList}
+          className="h-11 min-w-11 items-center justify-center border-x border-border px-1.5 active:opacity-70"
+        >
+          <Text className="font-t3-medium text-xs tabular-nums text-foreground">
+            {`${dock.current}/${dock.total}`}
+          </Text>
+        </Pressable>
+      )}
+      <DockButton
+        accessibilityLabel={gt`Next turn`}
+        icon="chevron.down"
+        disabled={!dock.hasNext}
+        onPress={() => dock.jump("next")}
+        onLongPress={dock.openList}
+      />
+    </View>
+  ) : null;
 
   return (
     <Animated.View
@@ -411,6 +390,27 @@ export function FloatingWorkingControl(props: {
           pointerEvents="box-none"
           className="flex-row items-center gap-4"
         >
+          {dockContent ? (
+            <Animated.View pointerEvents="box-none" className="h-11 flex-row" style={dockSlotStyle}>
+              <AnimatedGlassView
+                colorScheme={props.colorScheme}
+                glassEffectStyle={{
+                  style: props.showScrollToEnd ? "regular" : "none",
+                  animate: true,
+                }}
+                isInteractive
+                pointerEvents={props.showScrollToEnd ? "auto" : "none"}
+                accessibilityElementsHidden={!props.showScrollToEnd}
+                importantForAccessibility={props.showScrollToEnd ? "auto" : "no-hide-descendants"}
+                className="absolute right-0 top-0 h-11 rounded-full"
+                style={dockTransformStyle}
+                onLayout={handleDockLayout}
+              >
+                <Animated.View style={arrowContentStyle}>{dockContent}</Animated.View>
+              </AnimatedGlassView>
+            </Animated.View>
+          ) : null}
+
           {/* No overflow-hidden on interactive GlassView: clipsToBounds clips UIKit's interactive glass highlight inside the expanding rim. */}
           <AnimatedGlassView
             colorScheme={props.colorScheme}
@@ -440,6 +440,21 @@ export function FloatingWorkingControl(props: {
         </UniwindGlassContainer>
       ) : hasCapsule ? (
         <View pointerEvents="box-none" className="flex-row items-center gap-4">
+          {dockContent ? (
+            <Animated.View pointerEvents="box-none" className="h-11 flex-row" style={dockSlotStyle}>
+              <Animated.View
+                pointerEvents={props.showScrollToEnd ? "auto" : "none"}
+                accessibilityElementsHidden={!props.showScrollToEnd}
+                importantForAccessibility={props.showScrollToEnd ? "auto" : "no-hide-descendants"}
+                className="absolute right-0 top-0 h-11 overflow-hidden rounded-full border border-border bg-glass-fallback shadow-md shadow-black/10"
+                style={[dockTransformStyle, arrowContentStyle]}
+                onLayout={handleDockLayout}
+              >
+                {dockContent}
+              </Animated.View>
+            </Animated.View>
+          ) : null}
+
           <Animated.View
             pointerEvents={capsuleInteractive ? "box-none" : "none"}
             className="h-11 items-center justify-center overflow-hidden rounded-full border border-border bg-glass-fallback shadow-md shadow-black/10"
@@ -463,59 +478,54 @@ export function FloatingWorkingControl(props: {
             />
           </Animated.View>
         </View>
-      ) : NATIVE_LIQUID_GLASS_SUPPORTED ? (
-        <UniwindGlassView
-          colorScheme={props.colorScheme}
-          glassEffectStyle="regular"
-          isInteractive
-          className="h-11 w-11 items-center justify-center rounded-full"
-        >
-          <ScrollToEndButton onPress={props.onScrollToEnd} />
-        </UniwindGlassView>
       ) : (
-        <ControlPill
-          accessibilityLabel={gt`Scroll to end`}
-          className="h-11 w-11 android:h-11 android:w-11 border border-border bg-glass-fallback shadow-md shadow-black/10"
-          icon={{ ios: "chevron.down", android: "keyboard_arrow_down" }}
-          onPress={props.onScrollToEnd}
-        />
+        // Equal side slots keep the chevron centered; the dock sits in the left one.
+        <View pointerEvents="box-none" className="w-full flex-row items-center gap-4">
+          <View pointerEvents="box-none" className="flex-1 items-end">
+            {dockContent ? (
+              NATIVE_LIQUID_GLASS_SUPPORTED ? (
+                <UniwindGlassView
+                  colorScheme={props.colorScheme}
+                  glassEffectStyle="regular"
+                  isInteractive
+                  className="h-11 rounded-full"
+                >
+                  {dockContent}
+                </UniwindGlassView>
+              ) : (
+                <View className="h-11 overflow-hidden rounded-full border border-border bg-glass-fallback shadow-md shadow-black/10">
+                  {dockContent}
+                </View>
+              )
+            ) : null}
+          </View>
+          {NATIVE_LIQUID_GLASS_SUPPORTED ? (
+            <UniwindGlassView
+              colorScheme={props.colorScheme}
+              glassEffectStyle="regular"
+              isInteractive
+              className="h-11 w-11 items-center justify-center rounded-full"
+            >
+              <ScrollToEndButton onPress={props.onScrollToEnd} />
+            </UniwindGlassView>
+          ) : (
+            <ControlPill
+              accessibilityLabel={gt`Scroll to end`}
+              className="h-11 w-11 android:h-11 android:w-11 border border-border bg-glass-fallback shadow-md shadow-black/10"
+              icon={{ ios: "chevron.down", android: "keyboard_arrow_down" }}
+              onPress={props.onScrollToEnd}
+            />
+          )}
+          <View pointerEvents="none" className="flex-1" />
+        </View>
       )}
     </Animated.View>
   );
 }
 
-/** One pill of the docked control row, glass where the device has it. */
-function DockSurface(props: {
-  readonly glass: boolean;
-  readonly colorScheme: "light" | "dark";
-  readonly interactive?: boolean;
-  readonly children: ReactNode;
-}) {
-  const interactive = props.interactive ?? true;
-  const pointerEvents = interactive ? "box-none" : "none";
-  return props.glass ? (
-    <UniwindGlassView
-      colorScheme={props.colorScheme}
-      glassEffectStyle="regular"
-      isInteractive={interactive}
-      pointerEvents={pointerEvents}
-      className="h-11 flex-row items-center justify-center rounded-full"
-    >
-      {props.children}
-    </UniwindGlassView>
-  ) : (
-    <View
-      pointerEvents={pointerEvents}
-      className="h-11 flex-row items-center justify-center overflow-hidden rounded-full border border-border bg-glass-fallback shadow-md shadow-black/10"
-    >
-      {props.children}
-    </View>
-  );
-}
-
 function DockButton(props: {
   readonly accessibilityLabel: string;
-  readonly icon: "chevron.up" | "chevron.down" | "arrow.down.to.line";
+  readonly icon: "chevron.up" | "chevron.down";
   readonly disabled: boolean;
   readonly onPress: () => void;
   readonly onLongPress?: () => void;

@@ -67,9 +67,10 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
   private val density = context.resources.displayMetrics.density
   private val scrollToEndSizePx = (40 * density).roundToInt()
   private val scrollToEndThresholdPx = (320 * density).roundToInt()
-  private val dockMarginPx = (12 * density).roundToInt()
+  private val dockGapPx = (16 * density).roundToInt()
   private val scrollToEndButton = makeScrollToEndButton(context)
-  // Previous message of yours, position, next: one pill above the composer's leading side.
+  // Previous message of yours, position, next: one pill that shows and fades with the
+  // scroll-to-end button, on its leading side.
   private val dockButtonPx = (44 * density).roundToInt()
   private val dockCounterPx = (52 * density).roundToInt()
   private val dockWidthPx = 2 * dockButtonPx + dockCounterPx
@@ -85,6 +86,7 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     background = surface(GradientDrawable.RECTANGLE).apply { cornerRadius = 22 * density }
     elevation = 6f * density
     visibility = View.GONE
+    alpha = 0f
     addView(previousButton, LinearLayout.LayoutParams(dockButtonPx, dockButtonPx))
     addView(positionButton, LinearLayout.LayoutParams(dockCounterPx, dockButtonPx))
     addView(nextButton, LinearLayout.LayoutParams(dockButtonPx, dockButtonPx))
@@ -169,7 +171,6 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     }
     setEnabled(previousButton, previousPrompt != null)
     setEnabled(nextButton, nextPrompt != null)
-    setEnabled(scrollToEndButton, !atEnd)
     val position = "$current/${promptRows.size}"
     if (positionButton.text.toString() != position) positionButton.text = position
   }
@@ -180,23 +181,13 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     button.alpha = if (enabled) 1f else 0.3f
   }
 
-  // With the dock, latest moves to the trailing side and stays; alone it is centered and fades.
   private fun setDocked(value: Boolean) {
     if (docked == value) return
     docked = value
-    dock.visibility = if (value) View.VISIBLE else View.GONE
-    scrollToEndButton.animate().cancel()
-    scrollToEndButton.setImageDrawable(
-      icon(if (value) "ic_t3_to_latest" else "ic_t3_arrow_down"),
-    )
-    if (value) {
-      scrollToEndButton.visibility = View.VISIBLE
-      scrollToEndButton.alpha = 1f
-    } else {
-      scrollToEndButton.isEnabled = true
-      scrollToEndButton.alpha = if (scrollToEndShown) 1f else 0f
-      scrollToEndButton.visibility = if (scrollToEndShown) View.VISIBLE else View.GONE
-    }
+    val show = value && scrollToEndShown
+    dock.animate().cancel()
+    dock.alpha = if (show) 1f else 0f
+    dock.visibility = if (show) View.VISIBLE else View.GONE
     post { applyInsetsToChildren() }
   }
 
@@ -213,10 +204,7 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
       if (field == value) return
       field = value
       boundList?.anchorsToEnd = value
-      if (!value) {
-        setDocked(false)
-        setScrollToEndVisible(false)
-      }
+      if (!value) setScrollToEndVisible(false)
       applyInsetsToChildren()
     }
 
@@ -292,14 +280,18 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
   private fun setScrollToEndVisible(show: Boolean) {
     if (scrollToEndShown == show) return
     scrollToEndShown = show
-    if (docked) return
-    scrollToEndButton.animate().cancel()
+    fade(scrollToEndButton, show)
+    if (docked) fade(dock, show)
+  }
+
+  private fun fade(view: View, show: Boolean) {
+    view.animate().cancel()
     if (show) {
-      scrollToEndButton.visibility = View.VISIBLE
-      scrollToEndButton.animate().alpha(1f).setDuration(150).start()
+      view.visibility = View.VISIBLE
+      view.animate().alpha(1f).setDuration(150).start()
     } else {
-      scrollToEndButton.animate().alpha(0f).setDuration(120).withEndAction {
-        if (!scrollToEndShown) scrollToEndButton.visibility = View.GONE
+      view.animate().alpha(0f).setDuration(120).withEndAction {
+        if (!scrollToEndShown) view.visibility = View.GONE
       }.start()
     }
   }
@@ -419,16 +411,18 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
   private fun positionScrollToEndButton(overlayHeight: Int) {
     if (width <= 0 || height <= 0) return
     val bottomClearance = overlayHeight + imeBottomPx + (12 * density).roundToInt()
-    val size = if (docked) dockButtonPx else scrollToEndSizePx
-    val top = (height - bottomClearance - size).coerceAtLeast(0)
+    val top = (height - bottomClearance - scrollToEndSizePx).coerceAtLeast(0)
     scrollToEndButton.measure(
-      MeasureSpec.makeMeasureSpec(size, MeasureSpec.EXACTLY),
-      MeasureSpec.makeMeasureSpec(size, MeasureSpec.EXACTLY),
+      MeasureSpec.makeMeasureSpec(scrollToEndSizePx, MeasureSpec.EXACTLY),
+      MeasureSpec.makeMeasureSpec(scrollToEndSizePx, MeasureSpec.EXACTLY),
     )
-    val left = if (docked) width - size - dockMarginPx else (width - size) / 2
-    scrollToEndButton.layout(left, top, left + size, top + size)
+    val left = (width - scrollToEndSizePx) / 2
+    scrollToEndButton.layout(left, top, left + scrollToEndSizePx, top + scrollToEndSizePx)
     measureDock()
-    dock.layout(dockMarginPx, top, dockMarginPx + dockWidthPx, top + dockButtonPx)
+    val dockTop = top - (dockButtonPx - scrollToEndSizePx) / 2
+    // Beside the centered button, without moving it.
+    val dockRight = left - dockGapPx
+    dock.layout(dockRight - dockWidthPx, dockTop, dockRight, dockTop + dockButtonPx)
     updateDock()
     if (indexOfChild(scrollToEndButton) != childCount - 1) {
       dock.bringToFront()

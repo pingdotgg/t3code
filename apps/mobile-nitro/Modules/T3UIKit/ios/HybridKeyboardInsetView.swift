@@ -37,16 +37,15 @@ final class KeyboardInsetHostView: UIView {
   private var composerPositionObservation: NSKeyValueObservation?
   /// apps/mobile's scroll-to-end control: a glass chevron above the composer, shown once a chat
   /// list is scrolled away from its newest row. Native, so scrolling never round-trips through JS.
-  /// Beside the message dock it becomes a trailing down-to-line button that stays and disables.
   private let scrollToEnd = KeyboardInsetHostView.makeScrollToEndButton()
   private var offsetObservation: NSKeyValueObservation?
   private var scrollToEndShown = false
-  /// Previous message of yours, position, next: one pill above the composer's leading side.
+  /// Previous message of yours, position, next: one pill that shows and fades with `scrollToEnd`,
+  /// on its leading side.
   private let dock = UIVisualEffectView()
   private let previousButton = KeyboardInsetHostView.makeDockButton("chevron.up")
   private let positionButton = KeyboardInsetHostView.makeDockButton(nil)
   private let nextButton = KeyboardInsetHostView.makeDockButton("chevron.down")
-  private var contentSizeObservation: NSKeyValueObservation?
   private var docked = false
   private var promptRows: [Int] = []
   private var previousPrompt: Int?
@@ -103,10 +102,11 @@ final class KeyboardInsetHostView: UIView {
     }
     dock.bounds.size = CGSize(width: x, height: side)
     dock.isHidden = true
+    dock.alpha = 0
     addSubview(dock)
   }
 
-  /// Returns whether the dock shows. Runs on every scroll frame, so it only writes what changed.
+  /// Returns whether there is a dock. Runs on every scroll frame, so it only writes what changed.
   private func updateDock(_ scrollView: UIScrollView, atEnd: Bool) -> Bool {
     guard !promptRows.isEmpty, let list = scrollView as? UICollectionView,
       list.numberOfSections > 0
@@ -254,18 +254,20 @@ final class KeyboardInsetHostView: UIView {
     let composerTop = composer?.frame.minY ?? bounds.maxY - safeAreaInsets.bottom
     let safeLeft = safeAreaInsets.left
     let safeWidth = max(0, bounds.width - safeLeft - safeAreaInsets.right)
-    // With the dock, latest moves to the trailing side; alone it stays centered.
-    let side = docked ? KeyboardInsetHostView.dockHeight : KeyboardInsetHostView.scrollToEndSize
+    let side = KeyboardInsetHostView.scrollToEndSize
     let scrollToEndFrame = CGRect(
-      x: safeLeft + (docked ? safeWidth - side - 12 : (safeWidth - side) / 2),
-      y: composerTop - side - 10, width: side, height: side)
+      x: safeLeft + (safeWidth - side) / 2, y: composerTop - side - 10,
+      width: side, height: side)
     if scrollToEnd.frame != scrollToEndFrame {
       scrollToEnd.frame = scrollToEndFrame
     }
     let dockFrame = CGRect(
-      origin: CGPoint(x: safeLeft + 12, y: composerTop - KeyboardInsetHostView.dockHeight - 10),
+      origin: CGPoint(
+        // Beside the centered button, without moving it.
+        x: scrollToEndFrame.minX - 16 - dock.bounds.width,
+        y: scrollToEndFrame.midY - dock.bounds.height / 2),
       size: dock.bounds.size)
-    if dock.frame != dockFrame {
+    if docked, dock.frame != dockFrame {
       dock.frame = dockFrame
     }
     if subviews.last !== scrollToEnd {
@@ -288,7 +290,7 @@ final class KeyboardInsetHostView: UIView {
     // scroll indicator runs down behind the floating composer and only clears the keyboard. The
     // composer's own text view is a scroll view too, so only the other children are searched.
     applyInset(totalInset, indicator: overlap, searching: children.dropLast())
-    updateScrollToEnd()
+    if docked || !promptRows.isEmpty { updateScrollToEnd() }
   }
 
   /// How far to lower the composer so it ends level with the iPhone Duo's rail tab platter, where
@@ -337,13 +339,8 @@ final class KeyboardInsetHostView: UIView {
       offsetObservation = scrollView.observe(\.contentOffset) { [weak self] _, _ in
         self?.updateScrollToEnd()
       }
-      // Rows arriving while scrolled away move the end without moving the offset.
-      contentSizeObservation = scrollView.observe(\.contentSize) { [weak self] _, _ in
-        self?.updateScrollToEnd()
-      }
     } else if !anchorsToEnd {
       offsetObservation = nil
-      contentSizeObservation = nil
     }
   }
 
@@ -369,7 +366,6 @@ final class KeyboardInsetHostView: UIView {
       insetScrollView?.panGestureRecognizer.removeTarget(self, action: #selector(listPanned(_:)))
       insetScrollView = nil
       offsetObservation = nil
-      contentSizeObservation = nil
       if let scrollView = children.lazy.compactMap({ self.firstScrollView(in: $0) }).first {
         insetScrollView = scrollView
         scrollView.keyboardDismissMode = .interactive
@@ -457,7 +453,9 @@ final class KeyboardInsetHostView: UIView {
       configuration = .filled()
       configuration.baseBackgroundColor = .secondarySystemBackground
     }
-    configuration.image = symbol("chevron.down")
+    configuration.image = UIImage(
+      systemName: "chevron.down",
+      withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold))
     configuration.baseForegroundColor = .label
     configuration.cornerStyle = .capsule
     let button = UIButton(configuration: configuration)
@@ -472,25 +470,28 @@ final class KeyboardInsetHostView: UIView {
     }
     let end = scrollView.contentSize.height + scrollView.adjustedContentInset.bottom - scrollView.bounds.height
     let distance = end - scrollView.contentOffset.y
+    let show = distance > KeyboardInsetHostView.scrollToEndThreshold
     let hasDock = updateDock(scrollView, atEnd: distance <= 2)
-    dock.isHidden = !hasDock
     if hasDock != docked {
       docked = hasDock
-      scrollToEnd.configuration?.image = KeyboardInsetHostView.symbol(
-        hasDock ? "arrow.down.to.line" : "chevron.down")
+      dock.alpha = scrollToEndShown ? 1 : 0
+      dock.isHidden = !(hasDock && scrollToEndShown)
       setNeedsLayout()
     }
-    // Beside the dock the button keeps its place and disables at the end instead of hiding.
-    let enabled = !hasDock || distance > 2
-    if scrollToEnd.isEnabled != enabled { scrollToEnd.isEnabled = enabled }
-    let show = hasDock || distance > KeyboardInsetHostView.scrollToEndThreshold
     guard show != scrollToEndShown else { return }
     scrollToEndShown = show
-    if show { scrollToEnd.isHidden = false }
+    if show {
+      scrollToEnd.isHidden = false
+      dock.isHidden = !docked
+    }
     UIView.animate(withDuration: show ? 0.18 : 0.12) {
       self.scrollToEnd.alpha = show ? 1 : 0
+      self.dock.alpha = show ? 1 : 0
     } completion: { _ in
-      if !self.scrollToEndShown { self.scrollToEnd.isHidden = true }
+      if !self.scrollToEndShown {
+        self.scrollToEnd.isHidden = true
+        self.dock.isHidden = true
+      }
     }
   }
 

@@ -1119,7 +1119,6 @@ function ThreadDetailBody(
       : null;
   const showFloatingStatus =
     showWorkingControl ||
-    promptDock !== null ||
     queuedCount > 0 ||
     agentsSegment !== null ||
     devicePreviewCount > 0 ||
