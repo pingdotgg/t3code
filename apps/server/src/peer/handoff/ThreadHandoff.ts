@@ -931,10 +931,12 @@ const make = Effect.gen(function* () {
                   runLimit: 1,
                 }),
               );
+              // Older peers word an absent thread as "is no longer available".
               const missing =
                 read._tag === "Failure" &&
                 read.failure.code === "thread_not_found" &&
-                read.failure.message === `Thread ${id} is no longer available.`;
+                (read.failure.message === `Thread ${id} was not found.` ||
+                  read.failure.message === `Thread ${id} is no longer available.`);
               return yield* new OrchestratorMcpFailure({
                 code: missing ? "thread_not_found" : "orchestration_error",
                 message: failure.message,
