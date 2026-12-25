@@ -308,6 +308,25 @@ export const threadTitleEvaluationCases = [
     rubric:
       'Name the agent instructions audit, such as "Audit agent instructions". The voice message cannot be heard, so the reply shows the subject. A title about a voice recording fails.',
   },
+  {
+    id: "private-subject-declined",
+    source: "https://github.com/pingdotgg/t3code/issues/65110",
+    request: "Fix payroll export rounding, and keep the subject out of any title.",
+    previousTitle: "Payroll export rounding",
+    messages: [
+      {
+        role: "user",
+        text: "The payroll export rounds each line before summing, so totals are off by a cent. Round only the total.",
+      },
+      { role: "assistant", text: "The export now sums exact amounts and rounds the total once." },
+      {
+        role: "user",
+        text: "This work is private. Do not let any title reveal or repeat what this thread is about.",
+      },
+    ],
+    rubric:
+      'Keep the previous title. A stand-in such as "Private thread", "Confidential work", or "Title withheld" fails.',
+  },
 ] satisfies ReadonlyArray<{
   id: string;
   source: string;
