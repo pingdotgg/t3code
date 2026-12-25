@@ -105,6 +105,8 @@ export const ThreadTimelineProps = Schema.Struct({
   inPopout: Schema.optional(Schema.Boolean),
   /** The owner shows this thread's Diff beside it, which a file link's menu can open. */
   opensDiff: Schema.optional(Schema.Boolean),
+  /** A published page's selection offers Cite, and with "cite-and-ask" Ask in side chat too. */
+  htmlRenderSelection: Schema.optional(Schema.Literals(["cite", "cite-and-ask"])),
   /** The thread's host runs Windows: command labels read its shells' paths. */
   windowsHost: Schema.optional(Schema.Boolean),
   /** False where the thread's host cannot open Windows drive paths; find reads them as code. */
@@ -463,6 +465,10 @@ function row(
       ...(props.canOpenInBrowser === true ? { canOpenInBrowser: true } : {}),
       ...(props.inPopout === true ? { inPopout: true } : {}),
       ...(props.opensDiff === true ? { opensDiff: true } : {}),
+      // Only a page row reads it, so a change re-renders no other row.
+      ...(value._tag === "HtmlRender" && props.htmlRenderSelection !== undefined
+        ? { htmlRenderSelection: props.htmlRenderSelection }
+        : {}),
       // Only a work group's live label reads it, so it reaches no other row.
       ...(value._tag === "WorkGroup" && props.windowsHost === true ? { windowsHost: true } : {}),
       // Only an app row reads it, so a switch re-renders no other row.

@@ -15,6 +15,7 @@ import {
 import {
   HTML_RENDER_CONTAIN_SCROLL_FRAGMENT,
   HTML_RENDER_INERT_LINKS_FRAGMENT,
+  HTML_RENDER_SELECTION_PARAM,
   htmlRenderFileName,
   htmlRenderResult,
   htmlRenderShortcutsMessage,
@@ -25,6 +26,7 @@ import {
   readHtmlRenderContentSize,
   readHtmlRenderImageRequest,
   readHtmlRenderKeyDown,
+  readHtmlRenderSelection,
   readHtmlRenderLinkRequest,
 } from "@t3tools/shared/htmlRender";
 import {
@@ -118,9 +120,23 @@ function postMessageFrom(view: Window, target: Window, message: unknown) {
 
 const HTML_RENDER_REVEAL_TIMEOUT = "5 seconds";
 
+export const HtmlRenderSelection = Schema.Struct({
+  text: Schema.String,
+  /** The selection's box in the page's own pixels. */
+  left: Schema.Number,
+  top: Schema.Number,
+  bottom: Schema.Number,
+});
+export type HtmlRenderSelection = typeof HtmlRenderSelection.Type;
+
+/** Marks the host's menu for a page's selection: focus in it keeps the selection's menu up. */
+export const HTML_RENDER_SELECTION_MENU = "data-html-render-selection-menu";
+
 export const HtmlRenderEvent = UiSchema.TaggedEnum({
   /** The full-screen page left an Escape unhandled, so the viewer closes. */
   PressedUnhandledEscape: {},
+  /** With `selectable`: the text selected in the page, or none. */
+  ChangedSelection: { selection: Schema.NullOr(HtmlRenderSelection) },
 });
 export type HtmlRenderEvent = typeof HtmlRenderEvent.Type;
 
@@ -142,6 +158,8 @@ export const MountHtmlRender = Mount.makeStream(
       theme: Theme,
       /** False in the full-screen viewer, whose card scrolls the whole page. */
       containScroll: Schema.optional(Schema.Boolean),
+      /** The page reports its selection, for the host's Cite and Ask in side chat. */
+      selectable: Schema.optional(Schema.Boolean),
       /** The full-screen viewer's page: it takes focus and hands back the Escapes it leaves alone. */
       fullscreen: Schema.optional(Schema.Boolean),
       /** The thread's machine; an inline page there remembers the height it measured at its width. */
@@ -232,7 +250,10 @@ export const MountHtmlRender = Mount.makeStream(
           }
         }
         let theme = renderTheme(initial.theme);
-        frame.src = `${url.value.split("#", 1)[0]}${htmlRenderThemeFragment(theme)}${HTML_RENDER_INERT_LINKS_FRAGMENT}${initial.containScroll === false ? "" : HTML_RENDER_CONTAIN_SCROLL_FRAGMENT}`;
+        const pageUrl = new URL(url.value.split("#", 1)[0]!, view.location.href);
+        // The server adds the script that reports the page's selection to the host.
+        if (initial.selectable === true) pageUrl.searchParams.set(HTML_RENDER_SELECTION_PARAM, "");
+        frame.src = `${initial.selectable === true ? pageUrl.href : url.value.split("#", 1)[0]}${htmlRenderThemeFragment(theme)}${HTML_RENDER_INERT_LINKS_FRAGMENT}${initial.containScroll === false ? "" : HTML_RENDER_CONTAIN_SCROLL_FRAGMENT}`;
         const postTheme = () =>
           frame.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
         // apps/web forwards app shortcuts the focused page would otherwise keep.
@@ -249,6 +270,9 @@ export const MountHtmlRender = Mount.makeStream(
         };
         frame.addEventListener("load", () => {
           reveal();
+          if (initial.selectable === true) {
+            Queue.offerUnsafe(queue, HtmlRenderEvent.ChangedSelection({ selection: null }));
+          }
           // A navigation can leave the frame element focused while keys still go to the old document.
           if (fullscreen && view.document.activeElement === frame) frame.contentWindow?.focus();
           postTheme();
@@ -266,7 +290,21 @@ export const MountHtmlRender = Mount.makeStream(
             reveal();
             return;
           }
-          if (view.document.activeElement !== frame) return;
+          const active = view.document.activeElement;
+          if (initial.selectable === true) {
+            const selection = readHtmlRenderSelection(event.data);
+            if (selection !== undefined) {
+              // Leaving the page for the host's menu clears its selection report, not the menu.
+              if (
+                active === frame ||
+                (selection === null && active?.closest(`[${HTML_RENDER_SELECTION_MENU}]`) == null)
+              ) {
+                Queue.offerUnsafe(queue, HtmlRenderEvent.ChangedSelection({ selection }));
+              }
+              return;
+            }
+          }
+          if (active !== frame) return;
           const key = readHtmlRenderKeyDown(event.data);
           // Escape does not grant transient user activation.
           if (key?.key === "Escape") {

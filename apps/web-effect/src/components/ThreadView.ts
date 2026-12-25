@@ -2159,6 +2159,10 @@ function onTimelineEvent(event: ThreadTimelineEvents): ThreadViewMessage | undef
       return undefined;
     case "RequestedOpenAutomation":
       return ThreadViewMessage.PressedOpenAutomation({ taskId: event.taskId });
+    case "SelectedHtmlRenderText":
+      return event.action === "cite"
+        ? ThreadViewMessage.CitedSelection({ citation: event.citation })
+        : ThreadViewMessage.AskedSelectionInSideChat({ citation: event.citation });
   }
 }
 
@@ -4976,6 +4980,14 @@ const ThreadViewBase = Html.component({
                                                 : {}),
                                               // apps/web: the diff panel shows the route thread.
                                               opensDiff: true,
+                                              htmlRenderSelection: selectionStartsSideChats(
+                                                meta,
+                                                model,
+                                                h.queries,
+                                                m,
+                                              )
+                                                ? "cite-and-ask"
+                                                : "cite",
                                               busy: busy || isWorking,
                                               findQuery: model.findOpen ? model.findQuery : "",
                                               readOnly: false,
