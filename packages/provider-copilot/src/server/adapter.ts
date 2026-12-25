@@ -1604,7 +1604,9 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           dispatchIfCurrent: (dispatch) =>
             permit.withPermit(
               Effect.suspend(() =>
-                state.wake === wake && !lost ? Effect.asSome(dispatch) : Effect.succeedNone,
+                state.wake === wake && !lost && !state.handedOff
+                  ? Effect.asSome(dispatch)
+                  : Effect.succeedNone,
               ),
             ),
           clearIfCurrent: clear,

@@ -3418,6 +3418,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               eventPermit.withPermit(
                 Effect.suspend(() =>
                   state.wake === wake &&
+                  !state.handedOff &&
                   !wake.cancelling &&
                   !closing &&
                   nativeStreamFailure === null

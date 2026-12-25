@@ -2568,7 +2568,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                   dispatchIfCurrent: (dispatch) =>
                     sessionEventPermit.withPermits(1)(
                       Effect.suspend(() =>
-                        pendingWake === wake && threadState === state && !closed
+                        pendingWake === wake && threadState === state && !closed && !handedOff
                           ? dispatch.pipe(
                               Effect.asSome,
                               // The wake's run now holds the task open, so the settled turn can end.

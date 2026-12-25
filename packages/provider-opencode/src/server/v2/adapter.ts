@@ -2680,7 +2680,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         messageId: wake.messageId,
         ...(notification === null ? {} : { notification }),
         dispatchIfCurrent: (dispatch) =>
-          wake.dropped ? Effect.succeedNone : Effect.asSome(dispatch),
+          wake.dropped || state.handedOff ? Effect.succeedNone : Effect.asSome(dispatch),
       });
     });
 
@@ -3574,9 +3574,26 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     const interruptOwnTurn = Effect.fnUntraced(function* (state: ThreadState) {
       markUnsettled(state);
-      yield* client.session
+      const interrupt = client.session
         .interrupt({ sessionID: Session.ID.make(state.sessionId) })
-        .pipe(Effect.timeout(INTERRUPT_TIMEOUT), Effect.ignore({ log: true }));
+        .pipe(
+          Effect.asVoid,
+          Effect.catchTags({ SessionNotFoundError: () => Effect.void }),
+          Effect.timeout(INTERRUPT_TIMEOUT),
+          Effect.tapError((cause) =>
+            Effect.logWarning("OpenCode did not confirm an interrupt.", { cause }),
+          ),
+        );
+      const interrupted = yield* Effect.exit(interrupt);
+      if (Exit.isSuccess(interrupted) || !state.handedOff) return;
+      // Nobody sees this turn to stop it, so keep trying until it ends or the thread returns.
+      yield* Effect.suspend(() =>
+        state.handedOff && state.unsettled ? interrupt : Effect.void,
+      ).pipe(
+        Effect.retry({ schedule: Schedule.spaced("5 seconds"), times: 60 }),
+        Effect.ignore,
+        Effect.forkIn(sessionScope),
+      );
     });
 
     const takeReports = Effect.fnUntraced(function* (state: ThreadState) {

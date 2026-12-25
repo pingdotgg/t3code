@@ -10765,6 +10765,11 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       assert.equal(h.claude.interrupts(), 0);
 
       const early = h.continuationRequests[0]!;
+      // This wake ended, and a second one is running behind it.
+      yield* h.claude.emitAndWait(wakeResult);
+      yield* h.claude.emitAll([F.init()]);
+      yield* h.claude.emitAndWait(wakeAssistant);
+      assert.equal(h.claude.interrupts(), 0);
       yield* h.runtime.handOffThread!(h.threadId);
       yield* Deferred.await(interrupted);
       yield* h.claude.emitAndWait(wakeResult);

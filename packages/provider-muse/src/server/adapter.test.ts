@@ -737,6 +737,13 @@ describe("MuseAdapter", () => {
       assert.equal((yield* fake.takeCall("turn/interrupt")).params.turnId, "report-2");
       assert.equal(yield* Queue.size(offers), 0);
       assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+
+      fake.queueResponse("turn/interrupt", new Error("refused"));
+      yield* fake.emit("turn/started", { turnId: "report-3" });
+      yield* harness.awaitEventOf(
+        "provider_session.updated",
+        (event) => event.providerSession.status === "error",
+      );
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 

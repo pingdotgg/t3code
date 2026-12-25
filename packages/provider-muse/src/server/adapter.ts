@@ -284,6 +284,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         | undefined;
       // Another provider has the thread, so a turn Muse starts by itself is interrupted.
       let handedOff = false;
+      let handedOffTurn: string | undefined;
       const emit = (event: ProviderAdapter.ProviderAdapterEvent) =>
         Queue.offer(events, event).pipe(Effect.asVoid);
       const decode = <A, I>(schema: Schema.Codec<A, I>, data: unknown) =>
@@ -330,8 +331,16 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         );
       // Muse's reply can wait for events the caller still has to handle.
       const interruptHandedOffTurn = (turnId: string) =>
-        request("turn/interrupt", { turnId }).pipe(
-          Effect.ignore({ log: true }),
+        Effect.suspend(() => {
+          handedOffTurn = turnId;
+          return request("turn/interrupt", { turnId });
+        }).pipe(
+          // Nobody sees this turn to stop it, so one that goes on ends with its host.
+          Effect.catch((cause) =>
+            eventPermit.withPermits(1)(
+              Effect.suspend(() => (handedOffTurn === turnId ? failHost(cause) : Effect.void)),
+            ),
+          ),
           Effect.forkIn(scope),
           Effect.asVoid,
         );
@@ -1416,6 +1425,8 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             return;
           }
         }
+        if (method === "turn/completed" && params.turnId === handedOffTurn)
+          handedOffTurn = undefined;
         const turn = active;
         if (!turn) return;
         if (typeof params.turnId === "string" && !owns(turn, params.turnId) && !turn.compact)
@@ -2119,6 +2130,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         };
         yield* Effect.gen(function* () {
           handedOff = false;
+          handedOffTurn = undefined;
           thread = turnInput.providerThread;
           active = turn;
           yield* emit({

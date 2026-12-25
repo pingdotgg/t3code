@@ -4661,6 +4661,36 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("[#65509] repeats a failed interrupt of a handed-off turn", () =>
+    Effect.gen(function* () {
+      const gate = makeProviderReplayGate(["wake"]);
+      const interrupted = yield* Queue.unbounded<void>();
+      const { thread, session } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          execOk(),
+          ev("session.execution.started", { sessionID: SESSION }, "wake"),
+          ...req("session.interrupt", { sessionID: SESSION }, { status: 500, body: {} }),
+          ...interruptSeq(),
+          execInt(),
+        ],
+        {
+          replayGate: gate,
+          beforeResponse: (path) =>
+            path.endsWith("/interrupt")
+              ? Queue.offer(interrupted, undefined).pipe(Effect.asVoid)
+              : Effect.void,
+        },
+      );
+      yield* thread.turn("hi");
+      yield* session.handOffThread!(threadId);
+      gate.release("wake");
+      yield* Queue.take(interrupted);
+      yield* Queue.take(interrupted);
+    }),
+  );
+
   it.effect("shows external prompts sent while a continuation was pending", () =>
     Effect.gen(function* () {
       const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];

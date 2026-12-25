@@ -1860,6 +1860,24 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect("[#65509] cancels a handed-off agent's tool call as it starts", () =>
+    Effect.gen(function* () {
+      const agy = yield* openRunningCommand({ IsDaemon: true, WaitMsBeforeAsync: 500 });
+      yield* agy.thread.turn("chart");
+      yield* agy.harness.session.handOffThread!(agy.threadId);
+      const cancels = agy.controller().cancels();
+      yield* agy.send({
+        sessionUpdate: "tool_call",
+        toolCallId: "call_next",
+        kind: "execute",
+        title: "ls",
+        status: "in_progress",
+      });
+      yield* TestClock.adjust(0);
+      assert.equal(agy.controller().cancels(), cancels + 1);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   const abortAfter = (reason: string) =>
     `E1218 09:20:17.230196  80 errorreport.go:271] write /private/session: ${reason}\nSIGABRT: abort\n` +
     "x".repeat(180000);

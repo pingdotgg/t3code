@@ -12855,9 +12855,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const latch = (yield* Ref.get(requestedContinuations)).get(nativeThreadId);
           if (latch === undefined) return;
           const buffered = (yield* Ref.get(wakeBuffers)).get(nativeThreadId)?.messages;
+          // A later wake can still run behind one whose result ended the latch.
           const running =
-            latch.end === undefined &&
-            (latch.retired === "opened" || buffered?.some(isClaudeRootTurnFrame) === true);
+            latch.retired === "opened" ||
+            buffered
+              ?.slice(buffered.findLastIndex((entry) => entry.type === "result") + 1)
+              .some(isClaudeRootTurnFrame) === true;
           if (running) yield* interruptHandedOffTurn(nativeThreadId);
           if (latch.retired === null) yield* retireOfferedWake(nativeThreadId, latch.token);
         }).pipe(sdkMessageLock.withPermits(1));
@@ -12923,7 +12926,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               Ref.get(requestedContinuations).pipe(
                 Effect.flatMap((current) => {
                   const latch = current.get(resolveAdoptedNativeThreadId(nativeThreadId));
-                  return latch?.token === token && latch.retired === null
+                  return !handedOff && latch?.token === token && latch.retired === null
                     ? Effect.asSome(dispatch)
                     : Effect.succeedNone;
                 }),

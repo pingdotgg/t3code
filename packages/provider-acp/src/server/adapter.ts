@@ -7571,7 +7571,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
           return {
             buffered: !projectedDetachedUnawaitedTool,
-            offerContinuation: acpPostSettleContinuationOfferEvidence(notification, flavor),
+            offerContinuation:
+              acpPostSettleContinuationOfferEvidence(notification, flavor) ||
+              // Cancel a handed-off agent's tool as it starts, not once it finished.
+              (handedOff &&
+                !projectedDetachedUnawaitedTool &&
+                notification.update.sessionUpdate === "tool_call"),
             stopProcessing: true,
             detachedAwaitedEnded,
           };
@@ -9265,6 +9270,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 return { outcome: { outcome: "cancelled" } } as const;
               }
               const trackedTurn = yield* Ref.get(activeTurn);
+              if (handedOff && trackedTurn === null) {
+                yield* cancelHandedOffWake;
+                return { outcome: { outcome: "cancelled" } } as const;
+              }
               const params =
                 trackedTurn !== null && nativeParams.sessionId === (yield* Ref.get(activeSessionId))
                   ? withTrackedPermissionToolCall(
