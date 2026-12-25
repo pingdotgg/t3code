@@ -1270,7 +1270,10 @@ describe("pull request watch fingerprints", () => {
                     { state: "FAILURE", count: input.failed },
                     { state: "SUCCESS", count: 0 },
                   ],
-                  statusContextCountsByState: null,
+                  statusContextCountsByState: [
+                    { state: "PENDING", count: 1 },
+                    { state: "SUCCESS", count: 2 },
+                  ],
                 },
               },
             },
@@ -1293,6 +1296,7 @@ describe("pull request watch fingerprints", () => {
     const summaryEdited = fingerprint({ ...base, commentEditedAt: "2026-10-05T23:47:43Z" });
     const replied = fingerprint({ ...base, reviews: 2 });
 
+    expect(before.pendingStatuses).toBe(1);
     expect(checkFinished.status).not.toBe(before.status);
     expect(checkFinished.remarks).toBe(before.remarks);
     expect(summaryEdited.remarks).not.toBe(before.remarks);

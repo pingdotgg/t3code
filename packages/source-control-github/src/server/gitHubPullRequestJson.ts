@@ -1162,6 +1162,7 @@ export function toPullRequestSummary(
 export interface GitHubPullRequestWatchFingerprint {
   readonly status: string;
   readonly remarks: string;
+  readonly pendingStatuses: number;
 }
 
 type EditedConnection = WatchedPullRequest["comments"] | WatchedPullRequest["reviews"];
@@ -1201,6 +1202,10 @@ export function toPullRequestWatchFingerprint(
       newestEdit(pr.reviews),
       pr.reviewThreads.totalCount,
     ].join(" "),
+    // Check runs stay out: they are running CI, while a commit status can wait days for a person.
+    pendingStatuses: (contexts?.statusContextCountsByState ?? [])
+      .filter(({ state }) => state === "PENDING" || state === "EXPECTED")
+      .reduce((total, { count }) => total + count, 0),
   };
 }
 
