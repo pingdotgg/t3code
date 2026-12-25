@@ -1110,7 +1110,16 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
           protocol: SERVICE_LAUNCHER_PROTOCOL,
           activeVersion: "1.2.4",
         });
-        expect(yield* fs.readFileString(plan.unitPath)).toContain("versions/1.2.4/agentvela");
+        if (platform === "darwin") {
+          expect(yield* fs.readFileString(plan.unitPath)).toContain("runtime/launcher/agentvela");
+          expect(
+            yield* fs.readFileString(
+              path.join(baseDir, "runtime", "launcher", ".install-complete"),
+            ),
+          ).toBe("1.2.4\n");
+        } else {
+          expect(yield* fs.readFileString(plan.unitPath)).toContain("versions/1.2.4/agentvela");
+        }
         expect(
           commands.filter(
             (command) =>
@@ -1132,7 +1141,16 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
           protocol: SERVICE_LAUNCHER_PROTOCOL,
           activeVersion: "1.2.5",
         });
-        expect(yield* fs.readFileString(plan.unitPath)).toContain("versions/1.2.5/agentvela");
+        if (platform === "darwin") {
+          expect(yield* fs.readFileString(plan.unitPath)).toContain("runtime/launcher/agentvela");
+          expect(
+            yield* fs.readFileString(
+              path.join(baseDir, "runtime", "launcher", ".install-complete"),
+            ),
+          ).toBe("1.2.5\n");
+        } else {
+          expect(yield* fs.readFileString(plan.unitPath)).toContain("versions/1.2.5/agentvela");
+        }
         expect((yield* latest.status).current).toBe(true);
         expect(
           yield* fs.exists(path.join(path.dirname(statePath), SERVICE_RESTART_PENDING_FILE)),
@@ -1311,7 +1329,8 @@ process.disconnect();
 
   it.effect("install with start=false refuses while a remote update is pending", () =>
     Effect.gen(function* () {
-      const { service, fs, statePath } = yield* makeHarness();
+      const { service, fs, baseDir, statePath } = yield* makeHarness();
+      const path = yield* Path.Path;
       yield* service.install();
       const pendingState = JSON.stringify({
         protocol: SERVICE_LAUNCHER_PROTOCOL,
@@ -1330,10 +1349,15 @@ process.disconnect();
       expect(error._tag).toBe("BootServiceUpdatePendingError");
       expect(yield* fs.readFileString(statePath)).toBe(pendingState);
       yield* fs.remove((yield* service.status).unitPath);
+      const marker = restoreMarkerPath(baseDir, "u");
+      yield* fs.makeDirectory(path.dirname(marker), { recursive: true });
+      yield* fs.writeFileString(marker, "");
       expect((yield* service.install({ start: false }).pipe(Effect.flip))._tag).toBe(
         "BootServiceUpdatePendingError",
       );
       expect(yield* fs.readFileString(statePath)).toBe(pendingState);
+      yield* fs.remove(marker);
+      yield* service.install({ start: false });
     }),
   );
 

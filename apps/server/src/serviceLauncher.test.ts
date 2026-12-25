@@ -536,7 +536,16 @@ setInterval(() => {}, 1_000);
         expect(runLauncher(root)).rejects.toThrow("Active child exited unexpectedly (0)."),
       );
 
-      assert.equal(yield* fs.readFileString(unitPath), render("1.1.0"));
+      assert.equal(
+        yield* fs.readFileString(unitPath),
+        renderBootServicePlist(
+          {
+            ...unitPlan(root, "1.1.0"),
+            program: [path.join(root, "runtime", "launcher", "agentvela"), "__service-launcher"],
+          },
+          { homeDir: home, environmentPath: "" },
+        ),
+      );
     }),
   );
 
