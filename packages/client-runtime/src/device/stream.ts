@@ -467,6 +467,7 @@ export function createDeviceStreamClient(
   let awaitingKeyframe = true;
   let screen: DeviceScreenSize | null = null;
   let firstFrame = false;
+  let firstFrameRetried = false;
   let configuring = false;
   let mjpeg = false;
   // Without WebCodecs an iOS feed tries WebRTC before MJPEG and drops to MJPEG once if a
@@ -554,6 +555,7 @@ export function createDeviceStreamClient(
   const frameReceived = () => {
     if (firstFrame) return;
     firstFrame = true;
+    firstFrameRetried = false;
     clearFrameTimer();
     setStatus("streaming");
   };
@@ -892,6 +894,11 @@ export function createDeviceStreamClient(
                 // minutes to produce one. A new AVCC subscription forces a fresh IDR.
                 videoController.abort();
                 closeDecoder();
+                // The wait used up time the replacement needs, so it gets one full deadline.
+                if (!firstFrame && !firstFrameRetried) {
+                  firstFrameRetried = true;
+                  clearFrameTimer();
+                }
                 break;
               }
               decode(chunk.type === "keyframe", chunk.payload);
@@ -1429,6 +1436,7 @@ export function createDeviceStreamClient(
     if (!stopped) return;
     stopped = false;
     generation++;
+    firstFrameRetried = false;
     configuring = false;
     iosInputAdmitted = false;
     iosInputUnavailable = false;
