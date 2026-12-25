@@ -725,3 +725,51 @@ it.effect("publish succeeds with status remote_added when the local repo has no 
     ),
   );
 });
+
+it.effect("empties a failed clone's folder only when git had taken it", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-source-control-failed-clone-" });
+    const entriesAfterFailure = Effect.fnUntraced(function* (name: string, stderrLine: string) {
+      const destinationPath = path.join(root, name);
+      yield* Effect.gen(function* () {
+        const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+        yield* service
+          .cloneRepository(
+            { remoteUrl: "file:///source", destinationPath },
+            { timeoutMs: null, discardOnFailure: true },
+          )
+          .pipe(Effect.flip);
+      }).pipe(
+        Effect.provide(
+          layer({
+            git: {
+              execute: (input) =>
+                Effect.gen(function* () {
+                  yield* fs.makeDirectory(path.join(destinationPath, ".git"), { recursive: true });
+                  yield* input.progress?.onStderrLine?.(stderrLine) ?? Effect.void;
+                  return yield* new GitCommandError({
+                    operation: input.operation,
+                    command: "git clone",
+                    cwd: input.cwd,
+                    detail: "exited with code 128",
+                  });
+                }).pipe(Effect.catchTags({ PlatformError: Effect.die })),
+            },
+          }),
+        ),
+      );
+      return yield* fs.readDirectory(destinationPath);
+    });
+
+    assert.deepStrictEqual(yield* entriesAfterFailure("ours", "Cloning into 'ours'..."), []);
+    assert.deepStrictEqual(
+      yield* entriesAfterFailure(
+        "theirs",
+        "fatal: destination path 'theirs' already exists and is not an empty directory.",
+      ),
+      [".git"],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);

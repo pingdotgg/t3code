@@ -79,6 +79,8 @@ export interface SourceControlCloneOptions {
   readonly onProgress?: (line: GitCloneProgressLine) => Effect.Effect<void>;
   /** Overrides the default clone budget; `null` disables the deadline. */
   readonly timeoutMs?: number | null;
+  /** Empties the destination when git fails after taking it, so a retry finds it empty. */
+  readonly discardOnFailure?: boolean;
 }
 
 export const DESTINATION_NOT_EMPTY = "Destination path already exists and is not empty.";
@@ -435,7 +437,10 @@ export const make = Effect.gen(function* () {
     // Git mixes progress and diagnostics on stderr; retain non-progress tail lines for failure details.
     const stderrTail: Array<string> = [];
     let filterPercent: number | null = null;
+    let ownsDestination = false;
     const onStderrLine = (line: string) => {
+      // Git prints this only once it has accepted the destination as empty.
+      if (line.startsWith("Cloning into")) ownsDestination = true;
       const parsed = parseGitCloneProgressLine(line);
       if (parsed && isGitFilterProgressLine(line)) filterPercent = parsed.percent;
       if (parsed) return onProgress ? onProgress(parsed) : Effect.void;
@@ -477,6 +482,11 @@ export const make = Effect.gen(function* () {
                   : "The repository could not be cloned.",
               cause,
             }),
+        ),
+        Effect.tapError(() =>
+          options?.discardOnFailure && ownsDestination
+            ? discardClone(destinationPath).pipe(Effect.ignore)
+            : Effect.void,
         ),
       );
     const watchedClone = onProgress

@@ -1,5 +1,4 @@
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
-import { GitCommandError } from "@t3tools/contracts/git";
 import { OrchestrationDispatchCommandError } from "@t3tools/contracts/orchestrationDispatch";
 import {
   type ProjectCloneSnapshot,
@@ -234,18 +233,10 @@ export const make = Effect.gen(function* () {
         onProgress: (update) =>
           Queue.offer(pulses, undefined).pipe(Effect.andThen(progress(projectId, update))),
         timeoutMs: null,
+        discardOnFailure: true,
       },
     );
   }, Effect.scoped);
-
-  // Git keeps the folder when only the checkout fails. It was empty before git ran, so its contents
-  // are git's until "failed" is published. Any other failure, such as a nonempty folder, is not git's.
-  const discardFailedCheckout = (tracked: TrackedClone, cause: Cause.Cause<unknown>) => {
-    const error = Cause.squash(cause);
-    return isSourceControlRepositoryError(error) && isGitCommandError(error.cause)
-      ? repositories.discardClone(tracked.input.destinationPath).pipe(Effect.ignore)
-      : Effect.void;
-  };
 
   /**
    * `onExit` records outcomes even on interruption; `matchCause` would be skipped.
@@ -261,9 +252,7 @@ export const make = Effect.gen(function* () {
             ? Effect.void
             : Cause.hasInterruptsOnly(exit.cause)
               ? finish(projectId, "cancelled", null)
-              : discardFailedCheckout(tracked, exit.cause).pipe(
-                  Effect.andThen(finish(projectId, "failed", describeCloneFailure(exit.cause))),
-                ),
+              : finish(projectId, "failed", describeCloneFailure(exit.cause)),
         ),
         Effect.flatMap(() =>
           tracked.hooks
@@ -519,7 +508,6 @@ export const make = Effect.gen(function* () {
 });
 
 const isSourceControlRepositoryError = Schema.is(SourceControlRepositoryError);
-const isGitCommandError = Schema.is(GitCommandError);
 
 /**
  * Every dispatch transport (WebSocket, HTTP) runs this before normalizing so no
