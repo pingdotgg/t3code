@@ -196,7 +196,7 @@ import {
 } from "../../provider/EventNdjsonLogger.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { resolveCodexLaunchArgs } from "../../provider/codexLaunchArgs.ts";
-import { codexKnowsModel } from "../../provider/codexModelCatalog.ts";
+import { codexKnowsModel, type CodexProbedModels } from "../../provider/codexModelCatalog.ts";
 import {
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
@@ -2534,6 +2534,7 @@ export const createCodexAdapter = Effect.fn("CodexAdapter.createCodexAdapter")(f
     | "usageLogin"
     | "resolveRuntime"
     | "installedProgram"
+    | "probedModels"
     | "compatibility"
     | "models"
     | "skillNamesByCwd"
@@ -2610,6 +2611,7 @@ export interface CodexAdapterOptions {
   readonly resolveRuntime?: Effect.Effect<CodexEffectiveRuntime, ProviderSetupError, Scope.Scope>;
   /** The managed Codex program; each update installs to its own path. */
   readonly installedProgram?: Effect.Effect<string | null>;
+  readonly probedModels?: Effect.Effect<CodexProbedModels | null>;
   readonly compatibility?: (
     version: string,
   ) => Effect.Effect<ServerProviderCompatibilityAdvisory | undefined>;
@@ -2721,6 +2723,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         let supportsRestartSteerReceipts = false;
         let supportsCompactionThreshold = false;
         let supportsMcpToolRefresh = false;
+        let runningVersion: string | undefined;
         // Older Codex drops client developer messages during compaction but only resends additionalContext
         // when it changes. Restore after turn/completed: items injected mid-turn make the turn sample again.
         const restoreAdditionalContext = Effect.fn("CodexAdapter.restoreAdditionalContext")(
@@ -2810,6 +2813,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }),
               );
             const version = userAgent && /\/(\S+)/u.exec(userAgent)?.[1];
+            if (version) runningVersion = version;
             const parsedVersion = version ? parseSemver(version) : null;
             if (parsedVersion) {
               compactionKeepsAdditionalContext =
@@ -9501,6 +9505,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         ) {
           const { model } = turnInput.modelSelection;
           if (resolvedRuntime === undefined || knownModels.has(model)) return;
+          // The provider check already asked this version, so most turns wait for no request here.
+          const probed = yield* adapterOptions.probedModels ?? Effect.succeed(null);
+          if (
+            probed !== null &&
+            probed.version === runningVersion &&
+            codexKnowsModel(probed.slugs, model)
+          ) {
+            knownModels.add(model);
+            return;
+          }
           const listed = yield* requestAllCodexModels(client, true).pipe(
             Effect.map((models) => models.map((entry) => entry.slug)),
             Effect.timeout("5 seconds"),
@@ -9960,6 +9974,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               return yield* completeGoalCommandTurn(turnInput, null);
             }
             if (command.type === "set") {
+              // A refused model must not cost the thread its current goal.
+              yield* requireKnownModel(turnInput);
               goalUpdatesHeld.add(threadId);
               if (current !== null) yield* client.request("thread/goal/clear", { threadId });
               // Keep paused until our turn starts so Codex cannot start one first.

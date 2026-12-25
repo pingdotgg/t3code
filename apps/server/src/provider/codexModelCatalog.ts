@@ -20,6 +20,12 @@ const decodeCodexModelAdapter = Schema.decodeUnknownOption(CodexModelAdapter);
 const codexMinVersion = (entry: ModelCatalog.ProviderCatalogModel | undefined) =>
   Option.getOrUndefined(decodeCodexModelAdapter(entry?.adapter ?? {}))?.codex?.minVersion;
 
+/** The models one Codex version listed when the provider check asked it. */
+export interface CodexProbedModels {
+  readonly version: string;
+  readonly slugs: ReadonlyArray<string>;
+}
+
 /** Like Codex: a listed slug covers every slug it starts, also behind one `namespace/`. */
 export const codexKnowsModel = (listedSlugs: ReadonlyArray<string>, slug: string) => {
   const suffix = slug.replace(/^[\w-]+\/(?=[^/]*$)/, "");

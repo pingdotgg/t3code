@@ -12,6 +12,7 @@ import type { ProviderMaintenanceManagedAction } from "@t3tools/provider-core/se
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
@@ -19,7 +20,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { makeCodexTextGeneration } from "../../textGeneration/CodexTextGeneration.ts";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { chatGptModels } from "../CodexChatGptModels.ts";
-import { withholdModelsUnknownToCodex } from "../codexModelCatalog.ts";
+import { type CodexProbedModels, withholdModelsUnknownToCodex } from "../codexModelCatalog.ts";
 import { makeCodexManagedRuntime } from "../CodexManagedRuntime.ts";
 import { CodexInstallationError, type CodexExecutable } from "../CodexInstallation.ts";
 import { ProviderDriverError } from "../Errors.ts";
@@ -144,6 +145,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
           }),
         };
       });
+  const probedModels = yield* Ref.make<CodexProbedModels | null>(null);
   const setup = { canAuthenticate: true, canInstall: true };
   const runtimePaths = {
     homePath: runtime.homeLayout.sharedHomePath,
@@ -227,6 +229,12 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
             effective.environment,
             managedAuth,
           ).pipe(Effect.provideService(Scope.Scope, providerScope));
+          yield* Ref.set(
+            probedModels,
+            draft.version
+              ? { version: draft.version, slugs: draft.models.map((model) => model.slug) }
+              : null,
+          );
           const credentials = yield* runtime.auth.access;
           // Another server can replace the saved profile while the native probe runs.
           // Never send that account's token with the launch profile's catalog labels.
@@ -373,6 +381,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
         installedProgram: installation.state.pipe(
           Effect.map((state) => state.executablePath ?? null),
         ),
+        probedModels: Ref.get(probedModels),
         skillNamesByCwd,
       }),
   });

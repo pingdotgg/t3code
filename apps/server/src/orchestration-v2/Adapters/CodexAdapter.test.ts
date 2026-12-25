@@ -706,6 +706,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     readonly models?: CodexAdapter.CodexAdapterOptions["models"];
     readonly resolveRuntime?: CodexAdapter.CodexAdapterOptions["resolveRuntime"];
     readonly installedProgram?: CodexAdapter.CodexAdapterOptions["installedProgram"];
+    readonly probedModels?: CodexAdapter.CodexAdapterOptions["probedModels"];
     readonly sampleUsage?: CodexAdapter.CodexAdapterOptions["sampleUsage"];
     readonly promptSuggestions?: Effect.Effect<boolean>;
     readonly backgroundCompaction?: Effect.Effect<boolean>;
@@ -745,6 +746,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     ...(options.installedProgram === undefined
       ? {}
       : { installedProgram: options.installedProgram }),
+    ...(options.probedModels === undefined ? {} : { probedModels: options.probedModels }),
     digest: yield* Digest.Digest,
     fileSystem: yield* FileSystem.FileSystem,
     idAllocator: yield* IdAllocator.IdAllocatorV2,
@@ -841,6 +843,7 @@ describe("CodexAdapter session lifecycle & initialize", () => {
     Effect.gen(function* () {
       const installed = yield* Ref.make("/codex/0.166.0/bin/codex");
       const known = yield* Ref.make<ReadonlyArray<string>>(["gpt-other", "gpt-5.4"]);
+      const probed = yield* Ref.make({ version: "0.166.0", slugs: ["gpt-probed"] });
       const { harness, thread, controller } = yield* openCodexHarness({
         scenario: "managed-unknown-model",
         resolveRuntime: Ref.get(installed).pipe(
@@ -851,7 +854,9 @@ describe("CodexAdapter session lifecycle & initialize", () => {
           })),
         ),
         installedProgram: Ref.get(installed),
+        probedModels: Ref.get(probed),
         client: {
+          userAgent: "T3 Code/0.166.0",
           // One model per page: a model on a later page is known too.
           onRequest: (method, params, _ctrl, fallback) =>
             method === "model/list"
@@ -874,13 +879,22 @@ describe("CodexAdapter session lifecycle & initialize", () => {
               : fallback(),
         },
       });
-      const turnStarts = () =>
-        controller.requests().filter((request) => request.method === "turn/start").length;
+      const sent = (method: string) =>
+        controller.requests().filter((request) => request.method === method).length;
+      const turnStarts = () => sent("turn/start");
       const modelSelection = { ...CODEX_TEST_MODEL_SELECTION, model: "gpt-next" };
 
+      // The provider check vouches for its own version's models, so the turn waits for no list.
+      yield* thread.turn("work", {
+        modelSelection: { ...CODEX_TEST_MODEL_SELECTION, model: "gpt-probed" },
+      });
+      assert.equal(sent("model/list"), 0);
+
+      // An updated Codex was checked while this process still runs the old one.
+      yield* Ref.set(probed, { version: "0.177.4", slugs: ["gpt-next"] });
       const refused = yield* thread.startTurn("work", { modelSelection }).pipe(Effect.flip);
       assert.include(Cause.pretty(Cause.fail(refused)), "cannot run gpt-next. Update Codex");
-      assert.equal(turnStarts(), 0);
+      assert.equal(turnStarts(), 1);
       assert.equal((yield* thread.turn("work")).terminal.status, "completed");
 
       assert.isFalse(yield* harness.session.programReplaced!);
@@ -890,7 +904,7 @@ describe("CodexAdapter session lifecycle & initialize", () => {
       // A list that did not load proves nothing about the model.
       yield* Ref.set(known, []);
       yield* thread.turn("work", { modelSelection });
-      assert.equal(turnStarts(), 2);
+      assert.equal(turnStarts(), 3);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
