@@ -1,14 +1,18 @@
-import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
-import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeWorkerThreads from "node:worker_threads";
-import { afterAll, describe, expect, it, vi } from "vite-plus/test";
-import { COMPILER_WORKER, compileLikeMetro } from "./reactCompilerCoverage.worker.mts";
+import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
-const mobileRoot = NodePath.resolve(__dirname, "..");
-const requireFromMobile = NodeModule.createRequire(NodePath.join(mobileRoot, "package.json"));
+import {
+  compileLikeMetro,
+  compilerBailouts,
+  type CompilerWorkerData,
+  type CompilerWorkerMessage,
+  mobileRoot,
+  requireFromMobile,
+} from "./reactCompilerCoverage.worker.mts";
+
 const metroConfig: Promise<{ transformer: { babelTransformerPath: string } }> =
   requireFromMobile("./metro.config.js");
 
@@ -29,37 +33,50 @@ const sourceFiles = NodeFS.readdirSync(NodePath.join(mobileRoot, "src"), { recur
   .map((file) => `src/${file.split(NodePath.sep).join("/")}`)
   .sort();
 
-// The per-file cases are nearly all of this suite's time, so they compile on up to 8 cores.
-// Workers start on demand: check:changed filters this file down to a few cases.
-const workerCount = Math.min(NodeOS.availableParallelism(), 8);
-vi.setConfig({ maxConcurrency: workerCount });
-const workers: NodeWorkerThreads.Worker[] = [];
-const idleWorkers: NodeWorkerThreads.Worker[] = [];
-afterAll(() => Promise.all(workers.map((worker) => worker.terminate())));
+const MAX_WORKERS = 8;
+// Loading Babel in a thread costs more than compiling a few files here.
+const MIN_POOL_FILES = 8;
 
-function startWorker(): NodeWorkerThreads.Worker {
-  const worker = new NodeWorkerThreads.Worker(
-    NodePath.join(__dirname, "reactCompilerCoverage.worker.mts"),
-    { workerData: COMPILER_WORKER },
+function startCompilerPool(files: readonly string[]) {
+  const results = new Map(
+    files.map((file) => [file, Promise.withResolvers<readonly string[]>()] as const),
   );
-  workers.push(worker);
-  return worker;
-}
+  // Each test awaits its own file later; until then a rejection is not unhandled.
+  for (const { promise } of results.values()) promise.catch(() => {});
+  const rejectPending = (error: unknown) => {
+    for (const { reject } of results.values()) reject(error);
+  };
 
-async function compilerBailouts(file: string): Promise<string[]> {
-  const worker = idleWorkers.pop() ?? startWorker();
-  const exited = new AbortController();
-  const onExit = () => exited.abort(new Error(`The compiler worker exited on ${file}`));
-  worker.once("exit", onExit);
-  // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
-  worker.postMessage(file);
-  // Rejects when the file throws, which also ends that worker.
-  const [bailouts] = await NodeEvents.EventEmitter.once(worker, "message", {
-    signal: exited.signal,
+  const workerData: CompilerWorkerData = {
+    kind: "react-compiler-coverage",
+    files,
+    nextIndex: new Int32Array(new SharedArrayBuffer(4)),
+  };
+  let running = Math.min(MAX_WORKERS, NodeOS.availableParallelism());
+  const workers = Array.from({ length: running }, () => {
+    const worker = new NodeWorkerThreads.Worker(
+      NodePath.join(import.meta.dirname, "reactCompilerCoverage.worker.mts"),
+      { workerData },
+    );
+    worker.on("message", (message: CompilerWorkerMessage) => {
+      const result = results.get(message.file);
+      if ("error" in message) result?.reject(message.error);
+      else result?.resolve(message.bailouts);
+    });
+    worker.once("error", rejectPending);
+    worker.once("exit", (code) => {
+      running -= 1;
+      if (code !== 0 || running === 0) {
+        rejectPending(new Error(`React Compiler worker exited with code ${code}`));
+      }
+    });
+    return worker;
   });
-  worker.off("exit", onExit);
-  idleWorkers.push(worker);
-  return bailouts;
+
+  return {
+    bailouts: (file: string) => results.get(file)?.promise,
+    terminate: () => Promise.all(workers.map((worker) => worker.terminate())),
+  };
 }
 
 interface AstNode {
@@ -133,13 +150,30 @@ describe("React Compiler coverage", () => {
     expect(transformed("false")).not.toContain("react/compiler-runtime");
   });
 
-  it.concurrent.each(sourceFiles)("compiles %s", async (file) => {
-    const bailouts = await compilerBailouts(file);
-    if (file in KNOWN_BAILOUTS) {
-      expect(bailouts, `${file} compiles now; remove it from KNOWN_BAILOUTS`).not.toEqual([]);
-    } else {
-      expect(bailouts).toEqual([]);
-    }
+  describe("source files", () => {
+    let pool: ReturnType<typeof startCompilerPool> | undefined;
+
+    // `vp run check:changed` filters to the changed files, so pool only the selected ones.
+    // oxlint-disable-next-line no-empty-pattern -- Vitest requires destructuring the first argument.
+    beforeAll(({}, suite) => {
+      const files = suite.tasks
+        .filter((task) => task.mode === "run")
+        .map((task) => task.name.slice("compiles ".length));
+      if (files.length >= MIN_POOL_FILES) pool = startCompilerPool(files);
+    });
+
+    afterAll(async () => {
+      await pool?.terminate();
+    });
+
+    it.each(sourceFiles)("compiles %s", async (file) => {
+      const bailouts = await (pool ? pool.bailouts(file) : compilerBailouts(file));
+      if (file in KNOWN_BAILOUTS) {
+        expect(bailouts, `${file} compiles now; remove it from KNOWN_BAILOUTS`).not.toEqual([]);
+      } else {
+        expect(bailouts).toEqual([]);
+      }
+    });
   });
 
   // The compiler once silently dropped this cache, so every

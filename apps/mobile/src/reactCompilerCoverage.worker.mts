@@ -1,10 +1,12 @@
-// oxlint-disable effecttsgo/node-builtin-import -- plain Node worker for reactCompilerCoverage.test.ts, with no Effect runtime
+// oxlint-disable effecttsgo/node-builtin-import -- a plain worker thread that compiles source files on disk, with no Effect runtime.
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 import * as NodeWorkerThreads from "node:worker_threads";
 
-const mobileRoot = NodePath.resolve(import.meta.dirname, "..");
-const requireFromMobile = NodeModule.createRequire(NodePath.join(mobileRoot, "package.json"));
+export const mobileRoot = NodePath.resolve(import.meta.dirname, "..");
+export const requireFromMobile = NodeModule.createRequire(
+  NodePath.join(mobileRoot, "package.json"),
+);
 const babel: {
   transformFileSync: (file: string, options: Record<string, unknown>) => unknown;
 } = requireFromMobile("@babel/core");
@@ -39,7 +41,7 @@ let events: CompilerEvent[] = [];
 
 // babel.config.js is the file Metro loads; the logger rides on the preset's
 // own react-compiler option so the plugin runs with Metro's exact settings.
-// One config for every file lets Babel reuse the loaded presets.
+// Babel caches presets by options identity, so every file shares these objects.
 const babelConfig = requireFromMobile("./babel.config.js")({ cache: () => {} });
 const presets = babelConfig.presets.map(([name, options]: [string, object]) =>
   name === "babel-preset-expo"
@@ -68,7 +70,7 @@ export function compileLikeMetro(file: string, output: Record<string, unknown> =
   });
 }
 
-function compilerBailouts(file: string): string[] {
+export function compilerBailouts(file: string): string[] {
   events = [];
   compileLikeMetro(file);
   return events
@@ -79,12 +81,32 @@ function compilerBailouts(file: string): string[] {
     );
 }
 
-// The test also imports this module, and its own process may be a worker thread.
-export const COMPILER_WORKER = "react-compiler-coverage";
-if (NodeWorkerThreads.workerData === COMPILER_WORKER) {
-  const { parentPort } = NodeWorkerThreads;
-  parentPort?.on("message", (file: string) => {
-    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
-    parentPort.postMessage(compilerBailouts(file));
-  });
+export interface CompilerWorkerData {
+  readonly kind: "react-compiler-coverage";
+  readonly files: readonly string[];
+  readonly nextIndex: Int32Array<SharedArrayBuffer>;
+}
+
+export type CompilerWorkerMessage =
+  | { readonly file: string; readonly bailouts: readonly string[] }
+  | { readonly file: string; readonly error: unknown };
+
+// The test imports this module too, and may itself run in a Vitest worker thread.
+const { parentPort } = NodeWorkerThreads;
+const workerData: CompilerWorkerData | null = NodeWorkerThreads.workerData;
+if (parentPort && workerData?.kind === "react-compiler-coverage") {
+  const { files, nextIndex } = workerData;
+  const send = (message: CompilerWorkerMessage) => {
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- worker_threads MessagePort has no targetOrigin.
+    parentPort.postMessage(message);
+  };
+  for (;;) {
+    const file = files[Atomics.add(nextIndex, 0, 1)];
+    if (file === undefined) break;
+    try {
+      send({ file, bailouts: compilerBailouts(file) });
+    } catch (error) {
+      send({ file, error });
+    }
+  }
 }
