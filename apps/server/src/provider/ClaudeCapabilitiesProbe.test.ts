@@ -228,31 +228,33 @@ const probeSettingsFile = Effect.fn("probeSettingsFile")(function* (
   return JSON.parse(settingsFile ?? "") as unknown;
 });
 
-it.effect("passes plugins enabled by launch --settings to the probe with hooks still off", () =>
+it.effect("passes launch --settings plugins and overrides to the probe with hooks off", () =>
   Effect.gen(function* () {
     const enabledPlugins = { "work@shop": true };
+    const skillOverrides = { deploy: "off" };
     const settings = yield* probeSettingsFile((workspace) =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         yield* fileSystem.writeFileString(
           `${workspace}/work-settings.json`,
-          JSON.stringify({ enabledPlugins }),
+          JSON.stringify({ enabledPlugins, skillOverrides }),
         );
         return "work-settings.json";
       }),
     );
-    assert.deepEqual(settings, { disableAllHooks: true, enabledPlugins });
+    assert.deepEqual(settings, { disableAllHooks: true, enabledPlugins, skillOverrides });
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect(
-  "drops launch --settings plugins that would make Claude Code ignore the hook switch",
+  "drops launch --settings plugins and overrides that would make Claude Code ignore the hook switch",
   () =>
     Effect.gen(function* () {
       const env = { ANTHROPIC_BASE_URL: "http://127.0.0.1:1" };
       const enabledPlugins = { "work@shop": true, "other@shop": { version: "1.0.0" } };
+      const skillOverrides = { deploy: "off", review: false };
       const settings = yield* probeSettingsFile(() =>
-        Effect.succeed(`'${JSON.stringify({ env, enabledPlugins })}'`),
+        Effect.succeed(`'${JSON.stringify({ env, enabledPlugins, skillOverrides })}'`),
       );
       assert.deepEqual(settings, { disableAllHooks: true, env });
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
