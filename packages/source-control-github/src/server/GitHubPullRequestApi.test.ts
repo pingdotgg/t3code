@@ -3483,6 +3483,35 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  // regression: #65628 GitHub can hold a reply in a pending review only its author sees
+  it.effect("fails a review thread reply that GitHub left pending", () =>
+    Effect.gen(function* () {
+      route([
+        "AddReviewThreadReply",
+        {
+          data: {
+            addPullRequestReviewThreadReply: { comment: { id: "PRRC_1", state: "PENDING" } },
+          },
+        },
+      ]);
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const reply = yield* Effect.exit(
+        cli.replyToReviewThread({
+          cwd: "/w",
+          repository: "acme/web",
+          host: "github.com",
+          number: 7,
+          threadId: "PRRT_1",
+          threadVerified: true,
+          body: "Fixed.",
+        }),
+      );
+
+      assert.strictEqual(reply._tag, "Failure");
+    }),
+  );
+
   it.effect("decodes reviewers, labels and workflow checks without another detail read", () =>
     Effect.gen(function* () {
       mockedExecute.mockReturnValue(
