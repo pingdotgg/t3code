@@ -28,6 +28,10 @@ describe("appendTerminalOutput", () => {
       "installing\r\u001b[Kadded 3 packages\nold\u001b[2K\u001b[1Gnew",
       "added 3 packages\nnew",
     ],
+    ["stray return", "file.cpp\r|\nnext", "|ile.cpp\nnext"],
+    ["trailing backspace", "[....]\b\nnext", "[....]\nnext"],
+    ["bar that moves within its line", "[   ] 1/2\u001b[8D=\u001b[4C2\u001b[2G==", "[== ] 2/2"],
+    ["right-aligned status", "test\u001b[8Gok\u001b[2Cend", "test   ok  end"],
     ["spinner cleared at the end", "⠋ working\r\u001b[K", ""],
     ["spinner that backs up", "10%\b\b\b20%\b\b\b30%", "30%"],
     ["CRLF", "one\r\ntwo\r\n", "one\ntwo\n"],
@@ -54,9 +58,11 @@ describe("appendTerminalOutput", () => {
       "\u001b[31mred\n\u001b[0mplain",
     );
     expect(feed(Array.from({ length: 50 }, (_, i) => `\r\u001b[32m${i}%`)).text).toBe(
-      "\u001b[32m\u001b[32m49%",
+      "\u001b[0;32m49%",
     );
-    expect(feed(Array.from({ length: 50 }, () => "\u001b[32m|\u001b[0m\b")).text).toBe("\u001b[0m");
+    expect(feed(Array.from({ length: 50 }, () => "\u001b[32m|\u001b[0m\b")).text).toBe(
+      "\u001b[0;32m|\u001b[0m",
+    );
   });
 
   it("does not hold a long unfinished escape", () => {

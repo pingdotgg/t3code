@@ -6,28 +6,31 @@ export const TERMINAL_OUTPUT_TAIL_CHARS = 64 * 1024;
 export interface TerminalOutputState {
   /** Text whose only escapes are colours and styles (SGR). */
   readonly text: string;
-  /** A trailing carriage return or unfinished escape, whose meaning depends on the next chunk. */
+  /** The cursor's place in the last line, if not its end, and any unfinished escape. */
   readonly pending: string;
   /** Earlier output was dropped to keep the tail bounded. */
   readonly truncated: boolean;
+  /** The style in effect where the last line starts. */
+  readonly linePen: Pen;
 }
 
 export const EMPTY_TERMINAL_OUTPUT: TerminalOutputState = {
   text: "",
   pending: "",
   truncated: false,
+  linePen: {},
 };
 
 const ESC = "\u001b";
-const SGR = `${ESC}\\[[\\d;:]*m`;
-const ERASE_LINE = `${ESC}[2K`;
-const ERASE_TO_END = `${ESC}[K`;
+const SGR = new RegExp(`${ESC}\\[[\\d;:]*m`, "gu");
 
 // A new line or escape ends a control string (OSC, DCS, SOS, PM, APC) that never terminates, and
 // any character outside its grammar ends an escape, so broken output cannot hide what follows.
 // At the end of a chunk, a control string keeps only its opener and an overlong escape is dropped.
 const CONTROLS = new RegExp(
   [
+    // A complete image may span lines.
+    `${ESC}P[^${ESC}]*${ESC}\\\\`,
     `${ESC}[\\]PX^_][^\\u0007${ESC}\\n]*(?:\\u0007|${ESC}\\\\|(?=\\n|${ESC}[^\\\\]))`,
     `(${ESC}[\\]PX^_])[^\\u0007${ESC}\\n]*(${ESC}?)$`,
     `${ESC}\\[[ -?]*(?:[@-~]|(?=[^ -~]))`,
@@ -37,78 +40,95 @@ const CONTROLS = new RegExp(
   ].join("|"),
   "gu",
 );
-const SGR_ONLY = new RegExp(SGR, "gu");
-const SGR_RESET = new RegExp(`^${ESC}\\[0*[;m]`, "u");
-const ERASED_AFTER_RETURN = new RegExp(`\\r((?:${SGR})*)${ESC}\\[K`, "gu");
-const LAST_REDRAW = new RegExp(`^.*\\r(?=(?:${SGR})*[^\\r${ESC}])`, "su");
-const STYLED_CHARACTER = new RegExp(`((?:${SGR})*)(.|$)`, "gsu");
-const PENDING = new RegExp(
-  `(?:\\r(?:\\r|${SGR})*)?(?:${ESC}(?:\\[[ -?]*|[ -/]*|[\\]PX^_]${ESC}?))?$`,
-  "u",
-);
+const KEPT_CONTROL = new RegExp(`^${ESC}\\[(?:[\\d;:]*m|\\d*[CDGK])$`, "u");
+const CURSOR_MOVE = new RegExp(`[\\r\\b]|${ESC}\\[\\d*[CDGK]`, "u");
+const LINE_TOKEN = new RegExp(`${ESC}\\[([\\d;:]*)([CDGKm])|[\\r\\b]|[^\\r\\b${ESC}]+`, "gu");
+const UNFINISHED_ESCAPE = new RegExp(`(?:${ESC}(?:\\[[ -?]*|[ -/]*|[\\]PX^_]${ESC}?))?$`, "u");
+/** How far past a line's end the cursor can move. */
+const MAX_COLUMN = 256;
 
 function simplifyControl(sequence: string, unfinishedString?: string, escape = ""): string {
   if (unfinishedString !== undefined) return unfinishedString + escape;
-  if (sequence.endsWith("m") && sequence.search(SGR_ONLY) === 0) return sequence;
-  switch (sequence) {
-    case `${ESC}[G`:
-    case `${ESC}[1G`:
-      return "\r";
-    case ERASE_LINE:
-      return ERASE_LINE;
-    case `${ESC}[K`:
-    case `${ESC}[0K`:
-    case `${ESC}[J`:
-    case `${ESC}[0J`:
-      return ERASE_TO_END;
-    default:
-      return "";
+  if (KEPT_CONTROL.test(sequence)) return sequence;
+  return sequence === `${ESC}[J` || sequence === `${ESC}[0J` ? `${ESC}[K` : "";
+}
+
+/** Runs one line's cursor moves and erases, so later characters overwrite earlier ones. */
+function foldLine(line: string, linePen: Pen) {
+  let pen = linePen;
+  if (!CURSOR_MOVE.test(line)) {
+    for (const [sequence] of line.matchAll(SGR)) pen = applySgr(pen, sequence);
+    return { text: line, cursor: "", pen };
   }
-}
-
-/** The styles that text leaves active, so dropping the text does not recolour what follows. */
-function activeSgr(text: string): string {
-  const sequences = text.match(SGR_ONLY) ?? [];
-  const reset = sequences.findLastIndex((sequence) => SGR_RESET.test(sequence));
-  const active = reset === -1 ? sequences : sequences.slice(reset);
-  // A repeated sequence only matters where it last appears.
-  return [...new Set(active.reverse())].reverse().join("");
-}
-
-function applyBackspaces(line: string): string {
-  const kept: Array<readonly [style: string, character: string]> = [];
-  let style = "";
-  for (const [, sgr = "", character = ""] of line.matchAll(STYLED_CHARACTER)) {
-    if (character === "\b") {
-      style = activeSgr((kept.pop()?.[0] ?? "") + style + sgr);
+  const plain = penSgr({});
+  const characters: Array<string> = [];
+  const styles: Array<string> = [];
+  let style = penSgr(pen);
+  let column = 0;
+  for (const [token, param = "", final] of line.matchAll(LINE_TOKEN)) {
+    const count = Math.max(1, Number(param));
+    if (final === "m") {
+      pen = applySgr(pen, token);
+      style = penSgr(pen);
+    } else if (final === "K") {
+      if (param === "1") {
+        characters.fill(" ", 0, column + 1);
+        styles.fill(plain, 0, column + 1);
+      } else {
+        characters.length = Number(param) === 0 ? Math.min(characters.length, column) : 0;
+      }
+    } else if (token === "\r") column = 0;
+    else if (token === "\b") column = Math.max(0, column - 1);
+    else if (final !== undefined) {
+      const target =
+        final === "G" ? count - 1 : final === "C" ? column + count : Math.max(0, column - count);
+      column = Math.min(target, Math.max(characters.length, MAX_COLUMN));
     } else {
-      kept.push([style + sgr, character]);
-      style = "";
+      for (let blank = characters.length; blank < column; blank += 1) {
+        characters[blank] = " ";
+        styles[blank] = plain;
+      }
+      for (const character of token) {
+        characters[column] = character;
+        styles[column] = style;
+        column += 1;
+      }
     }
   }
-  return kept.map(([sgr, character]) => sgr + character).join("") + style;
+  let text = "";
+  let written = penSgr(linePen);
+  for (const [index, character] of characters.entries()) {
+    if (styles[index] !== written) text += written = styles[index]!;
+    text += character;
+  }
+  if (style !== written) text += style;
+  const offset = column - characters.length;
+  const cursor =
+    offset === 0 ? "" : column === 0 ? "\r" : `${ESC}[${Math.abs(offset)}${offset < 0 ? "D" : "C"}`;
+  return { text, cursor, pen };
 }
 
-function foldLine(line: string): string {
-  const erase = line.lastIndexOf(ERASE_LINE);
-  if (erase !== -1) line = activeSgr(line.slice(0, erase)) + line.slice(erase + ERASE_LINE.length);
-  const redrawn = LAST_REDRAW.exec(line)?.[0];
-  if (redrawn !== undefined) line = activeSgr(redrawn) + line.slice(redrawn.length);
-  return line.includes("\b") ? applyBackspaces(line) : line;
-}
-
-function foldTerminalOutput(raw: string): Pick<TerminalOutputState, "text" | "pending"> {
-  const lines = raw
-    .replace(CONTROLS, simplifyControl)
-    .replace(ERASED_AFTER_RETURN, `$1${ERASE_LINE}`)
-    .replaceAll(ERASE_TO_END, "")
-    .split("\n")
-    .map((line, index, all) =>
-      index === all.length - 1 ? foldLine(line) : foldLine(line).replaceAll("\r", ""),
-    );
-  const text = lines.join("\n");
-  const end = text.search(PENDING);
-  return { text: text.slice(0, end), pending: text.slice(end) };
+function foldTerminalOutput(
+  raw: string,
+  linePen: Pen,
+): Pick<TerminalOutputState, "text" | "pending" | "linePen"> {
+  const controlled = raw.replace(CONTROLS, simplifyControl);
+  const end = controlled.search(UNFINISHED_ESCAPE);
+  const lines = controlled.slice(0, end).split("\n");
+  const last = lines.pop() ?? "";
+  let pen = linePen;
+  let text = "";
+  for (const line of lines) {
+    const folded = foldLine(line.replace(/\r+$/u, ""), pen);
+    text += `${folded.text}\n`;
+    pen = folded.pen;
+  }
+  const folded = foldLine(last, pen);
+  return {
+    text: text + folded.text,
+    pending: folded.cursor + controlled.slice(end),
+    linePen: pen,
+  };
 }
 
 /** Keeps the end of the text, starting on a fresh line when one is near the cut. */
@@ -130,12 +150,16 @@ export function appendTerminalOutput(
 ): TerminalOutputState {
   // Only the current line can still change.
   const settled = state.text.lastIndexOf("\n") + 1;
-  const folded = foldTerminalOutput(state.text.slice(settled) + state.pending + chunk);
+  const folded = foldTerminalOutput(
+    state.text.slice(settled) + state.pending + chunk,
+    state.linePen,
+  );
   const full = state.text.slice(0, settled) + folded.text;
   const text = keepTail(full, maxChars);
   return {
     text,
     pending: folded.pending,
+    linePen: folded.linePen,
     truncated: state.truncated || text.length < full.length,
   };
 }
@@ -149,7 +173,7 @@ export function normalizeTerminalOutput(
 }
 
 export function terminalOutputPlainText(text: string): string {
-  return foldTerminalOutput(text).text.replace(SGR_ONLY, "");
+  return foldTerminalOutput(text, {}).text.replace(SGR, "");
 }
 
 export interface TerminalSpan {
@@ -206,7 +230,12 @@ export const TERMINAL_PALETTES = {
   ],
 } as const;
 
-function xtermColor(index: number, palette: ReadonlyArray<string>): string {
+/** Resolves the SGR parameters that set a foreground colour. */
+function cssColor(params: string, palette: ReadonlyArray<string>): string {
+  const [code = 0, , ...values] = params.split(";").map(Number);
+  if (code !== 38) return palette[code < 90 ? code - 30 : code - 82]!;
+  if (values.length === 3) return `rgb(${values.join(",")})`;
+  const index = values[0]!;
   if (index < 16) return palette[index]!;
   if (index >= 232) {
     const level = 8 + (index - 232) * 10;
@@ -249,6 +278,7 @@ interface Pen {
   underline?: boolean;
   strike?: boolean;
   inverse?: boolean;
+  /** SGR parameters that select each colour as a foreground. */
   color?: string | undefined;
   backgroundColor?: string | undefined;
 }
@@ -266,7 +296,7 @@ function sgrCodes(sequence: string): Array<number> {
     });
 }
 
-function applySgr(pen: Pen, sequence: string, palette: ReadonlyArray<string>): Pen {
+function applySgr(pen: Pen, sequence: string): Pen {
   const codes = sgrCodes(sequence);
   let next = { ...pen };
   for (let index = 0; index < codes.length; index += 1) {
@@ -283,10 +313,10 @@ function applySgr(pen: Pen, sequence: string, palette: ReadonlyArray<string>): P
     else if (code === 24) next.underline = false;
     else if (code === 27) next.inverse = false;
     else if (code === 29) next.strike = false;
-    else if (code >= 30 && code <= 37) next.color = palette[code - 30];
-    else if (code >= 90 && code <= 97) next.color = palette[code - 82];
-    else if (code >= 40 && code <= 47) next.backgroundColor = palette[code - 40];
-    else if (code >= 100 && code <= 107) next.backgroundColor = palette[code - 92];
+    else if (code >= 30 && code <= 37) next.color = `${code}`;
+    else if (code >= 90 && code <= 97) next.color = `${code}`;
+    else if (code >= 40 && code <= 47) next.backgroundColor = `${code - 10}`;
+    else if (code >= 100 && code <= 107) next.backgroundColor = `${code - 10}`;
     else if (code === 39) next.color = undefined;
     else if (code === 49) next.backgroundColor = undefined;
     else if (code === 38 || code === 48 || code === 58) {
@@ -294,7 +324,7 @@ function applySgr(pen: Pen, sequence: string, palette: ReadonlyArray<string>): P
       const values = codes.slice(index + 2, index + (rgb ? 5 : 3));
       index += rgb ? 4 : 2;
       if (values.length < (rgb ? 3 : 1) || values.some((value) => value > 255)) continue;
-      const color = rgb ? `rgb(${values.join(",")})` : xtermColor(values[0]!, palette);
+      const color = `38;${rgb ? 2 : 5};${values.join(";")}`;
       // Nothing renders 58, the underline colour.
       if (code === 38) next.color = color;
       if (code === 48) next.backgroundColor = color;
@@ -303,8 +333,25 @@ function applySgr(pen: Pen, sequence: string, palette: ReadonlyArray<string>): P
   return next;
 }
 
+/** One sequence that sets exactly this pen, whatever was active before. */
+function penSgr(pen: Pen): string {
+  const codes = [
+    "0",
+    pen.bold && "1",
+    pen.dim && "2",
+    pen.italic && "3",
+    pen.underline && "4",
+    pen.inverse && "7",
+    pen.strike && "9",
+    pen.color,
+    pen.backgroundColor?.replace(/^\d+/u, (code) => `${Number(code) + 10}`),
+  ];
+  return `${ESC}[${codes.filter(Boolean).join(";")}m`;
+}
+
 function spanStyle(pen: Pen, palette: ReadonlyArray<string>): TerminalSpanStyle | null {
-  let { color, backgroundColor } = pen;
+  let color = pen.color && cssColor(pen.color, palette);
+  let backgroundColor = pen.backgroundColor && cssColor(pen.backgroundColor, palette);
   if (pen.inverse) [color, backgroundColor] = [backgroundColor, color ?? palette[7]];
   // Badges like "PASS" on green assume a terminal's own palette; keep their text readable.
   if (backgroundColor !== undefined) {
@@ -344,18 +391,18 @@ export function terminalOutputSpans(
   const spans: Array<TerminalSpan> = [];
   let pen: Pen = {};
   let cursor = 0;
-  for (const match of text.matchAll(SGR_ONLY)) {
+  for (const match of text.matchAll(SGR)) {
     if (match.index > cursor) {
       spans.push({ text: text.slice(cursor, match.index), style: spanStyle(pen, palette) });
     }
     cursor = match.index + match[0].length;
-    pen = applySgr(pen, match[0], palette);
+    pen = applySgr(pen, match[0]);
     if (spans.length >= maxSpans) {
       pen = {};
       break;
     }
   }
-  const rest = text.slice(cursor).replace(SGR_ONLY, "");
+  const rest = text.slice(cursor).replace(SGR, "");
   if (rest !== "") spans.push({ text: rest, style: spanStyle(pen, palette) });
   return spans;
 }
