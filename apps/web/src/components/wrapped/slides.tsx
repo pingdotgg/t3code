@@ -135,11 +135,11 @@ export const LOOKS: Record<Exclude<SlideId, "finale">, SlideLook> = {
   away: {
     id: "away",
     dur: 9000,
-    bg: "#3B0A2C",
-    ink: "#FFF5EE",
-    dim: "rgba(255,245,238,.76)",
-    accent: "#FFB25E",
-    dark: true,
+    bg: "#BDF5D6",
+    ink: "#06281D",
+    dim: "rgba(6,40,29,.76)",
+    accent: "#0A7A52",
+    dark: false,
   },
   longestThread: {
     id: "longestThread",
@@ -1369,6 +1369,12 @@ export function HandoffsSlide({ report, vp }: SlideProps) {
   const pairs = report.handoffs!;
   const [most] = pairs;
   const [pointed, setPointed] = useState<string | null>(null);
+  // The line leaves while a band is pointed at. Its number counts up only the first time.
+  const [counted, setCounted] = useState(false);
+  const point = (next: string | null) => {
+    setPointed(next);
+    setCounted(true);
+  };
   const [from, to] = [format.nickname(most!.from.name), format.nickname(most!.to.name)];
   const [giver, taker] = from === to ? [most!.from.name, most!.to.name] : [from, to];
 
@@ -1502,7 +1508,7 @@ export function HandoffsSlide({ report, vp }: SlideProps) {
             <Var>{giver}</Var> gave it{" "}
             <b>
               <Var>
-                <Total value={most!.tasks} />
+                {counted ? format.count(most!.tasks, locale) : <Total value={most!.tasks} />}
               </Var>
             </b>{" "}
             tasks.
@@ -1540,14 +1546,12 @@ export function HandoffsSlide({ report, vp }: SlideProps) {
               fillOpacity={shown ? (shown.key === ribbon.key ? 1 : 0.14) : ribbon.main ? 1 : 0.34}
               style={{ transition: "fill-opacity 180ms ease", cursor: "pointer" }}
               onPointerEnter={(event) => {
-                if (event.pointerType === "mouse") setPointed(ribbon.key);
+                if (event.pointerType === "mouse") point(ribbon.key);
               }}
               onPointerLeave={(event) => {
-                if (event.pointerType === "mouse") setPointed(null);
+                if (event.pointerType === "mouse") point(null);
               }}
-              onClick={() =>
-                setPointed((current) => (current === ribbon.key && !hovers() ? null : ribbon.key))
-              }
+              onClick={() => point(pointed === ribbon.key && !hovers() ? null : ribbon.key)}
             />
           ))}
         </svg>
@@ -2288,7 +2292,7 @@ function lanesOf(spans: ReadonlyArray<Run>): ReadonlyArray<ReadonlyArray<Run>> {
   return lanes;
 }
 
-const THREAD_COLORS = ["#FF7A4D", "#FFC85C", "#FF6FA5", "#FFF0DF", "#8FD9FF"] as const;
+const THREAD_COLORS = ["#06281D", "#0B6B4B", "#12A572", "#57D3A0"] as const;
 
 /** The break in which agents worked the most. A pointer reads any moment of it. */
 export function AwaySlide({ report, vp, threadTitle }: SlideProps) {
@@ -2659,6 +2663,7 @@ export function WorkdaySlide({ report, vp, threadTitle }: SlideProps) {
         : Math.min(w * 0.245, (h - top - bottom) / 2),
     ),
   );
+  const textRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const startRef = useRef<number | null>(null);
   const [pointed, setPointed] = useState<ReturnType<typeof partAt>>(null);
@@ -2685,6 +2690,26 @@ export function WorkdaySlide({ report, vp, threadTitle }: SlideProps) {
     return () => cancelAnimationFrame(frame);
   }, [workday, laps, radius, thread]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the sentence takes the room beside the clock, and only the browser knows how a language wraps in it
+  useLayoutEffect(() => {
+    const text = textRef.current!;
+    const title = text.querySelector("h2")!;
+    const words = title.firstElementChild!;
+    // The number still counts up, but its room is that of the last one.
+    const number = title.querySelector("[data-hours]")!.firstElementChild!;
+    const counted = number.textContent;
+    number.textContent = format.count(Math.round(agentHours), locale);
+    const least = headlineSize(vp);
+    let next = portrait ? least : Math.floor(least * 1.5);
+    const fits = () => {
+      title.style.fontSize = `${next}px`;
+      return words.scrollWidth <= words.clientWidth && text.offsetHeight <= h - top - bottom - 48;
+    };
+    while (next > least && !fits()) next = Math.max(least, next - 2);
+    title.style.fontSize = `${next}px`;
+    number.textContent = counted;
+  }, [vp, portrait, h, top, bottom, agentHours, locale]);
+
   const read = (event: { clientX: number; clientY: number; currentTarget: Element }) => {
     // Nothing can be read while the clock still runs.
     if (performance.now() - (startRef.current ?? Infinity) < LAPS_START + LAPS_TIME) return;
@@ -2698,6 +2723,7 @@ export function WorkdaySlide({ report, vp, threadTitle }: SlideProps) {
   return (
     <>
       <div
+        ref={textRef}
         className="hz-abs"
         style={{ left: m, top: vp.top, width: portrait ? w - m * 2 : left - m - 40 }}
       >
@@ -2718,13 +2744,15 @@ export function WorkdaySlide({ report, vp, threadTitle }: SlideProps) {
                 Your agents worked{" "}
                 <span style={{ display: "block", color: "var(--hg-accent)" }}>
                   <Var>
-                    <Count
-                      to={agentHours}
-                      ms={LAPS_START}
-                      dur={LAPS_TIME}
-                      ease={easeInOut}
-                      fmt={(value) => format.count(Math.max(1, Math.round(value)), locale)}
-                    />
+                    <span data-hours>
+                      <Count
+                        to={agentHours}
+                        ms={LAPS_START}
+                        dur={LAPS_TIME}
+                        ease={easeInOut}
+                        fmt={(value) => format.count(Math.max(1, Math.round(value)), locale)}
+                      />
+                    </span>
                   </Var>{" "}
                   hours
                 </span>
