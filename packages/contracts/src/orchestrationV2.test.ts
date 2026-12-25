@@ -50,6 +50,7 @@ const encodeThreadHistoryPage = Schema.encodeSync(
 const decodeOrchestrationV2ProviderCapabilities = Schema.decodeUnknownSync(
   OrchestrationV2ProviderCapabilities,
 );
+const decodeGetWorktreeThreadIdsInput = Schema.decodeSync(OrchestrationV2GetWorktreeThreadIdsInput);
 
 describe("orchestration V2 contracts", () => {
   it("preserves trailing spaces in picked repository paths", () => {
@@ -76,11 +77,9 @@ describe("orchestration V2 contracts", () => {
 
     expect(encode(decode(strategy))).toEqual(strategy);
     // The deletion guard asks who uses this exact folder.
-    expect(
-      Schema.decodeUnknownSync(OrchestrationV2GetWorktreeThreadIdsInput)({
-        worktreePath: "/shop/ui ",
-      }),
-    ).toEqual({ worktreePath: "/shop/ui " });
+    expect(decodeGetWorktreeThreadIdsInput({ worktreePath: "/shop/ui " })).toEqual({
+      worktreePath: "/shop/ui ",
+    });
   });
 
   it("decodes thread event types from a newer server as skippable items", () => {
