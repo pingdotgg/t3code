@@ -625,6 +625,16 @@ export const ComposerModel = Schema.Struct({
   dismissedTrigger: Schema.NullOr(Schema.String),
   /** A trigger the caret moved into, which stays closed until the next edit. */
   caretClosedTrigger: Schema.NullOr(Schema.String),
+  /** apps/web's remembered trigger: an `@` search typed on past a space, which the text can't show. */
+  continuedTrigger: Schema.NullOr(
+    Schema.Struct({
+      kind: Schema.Literals(["path", "pull-request", "slash-command", "skill"]),
+      query: Schema.String,
+      searchQuery: Schema.optionalKey(Schema.String),
+      rangeStart: Schema.Number,
+      rangeEnd: Schema.Number,
+    }),
+  ),
   menuIndex: Schema.Number,
   /** The pointer moved the highlight, so the menu leaves a partly hidden row where it is. */
   menuHovered: Schema.Boolean,
