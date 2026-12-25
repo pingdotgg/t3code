@@ -3556,6 +3556,26 @@ describe("storage cleanup reports and local file policies", () => {
       }),
     ),
   );
+  it.live("keeps a worktree whose project folder was moved instead of failing", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, fs, repo, worktree, command } = yield* cleanupFixture({
+          ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+          worktreeOnMerge: true,
+          worktreeAfterDays: null,
+        });
+        const moved = `${yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-moved-" })}/repo`;
+        yield* fs.rename(repo, moved);
+        yield* command(moved, ["worktree", "repair", worktree]);
+        expect((yield* service.runNow).entries[0]).toMatchObject({
+          kind: "worktree",
+          outcome: "kept",
+          reason: "Project folder is missing",
+        });
+        expect(yield* fs.exists(worktree)).toBe(true);
+      }),
+    ),
+  );
   it.live("keeps a worktree whose branch ref was deleted instead of failing", () =>
     runCleanupTest(
       Effect.gen(function* () {
