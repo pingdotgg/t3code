@@ -5805,6 +5805,12 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       const before = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(before.thread.projectId, newProjectId);
       assert.equal(before.runs.at(-1)?.status, "queued");
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("move-after-turn-rebind"),
+        threadId,
+        worktreePath: folder,
+      });
       const afterSequence = yield* eventSink.latestSequence({ threadId });
       yield* outbox.signalCancellations(
         yield* outbox.cancelUnsettled({

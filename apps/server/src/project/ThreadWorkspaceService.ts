@@ -242,8 +242,11 @@ const make = Effect.gen(function* () {
         if (!move || move.failed || thread.archivedAt !== null || thread.deletedAt !== null) return;
         const { projectId } = move;
         if (!threadHasUnfinishedWork(records)) {
-          for (const id of yield* outbox.listUnsettledCheckpointCaptureIds(threadId)) {
-            yield* outbox.awaitSettled(id);
+          const captures = yield* outbox.listUnsettledCheckpointCaptureIds(threadId);
+          if (captures.length > 0) {
+            for (const id of captures) yield* outbox.awaitSettled(id);
+            // The thread may have changed worktree meanwhile, and a stale one rejects the move.
+            continue;
           }
           // Keep the queue blocked on failure. The user can pick another project or cancel.
           yield* moves.withLock(
