@@ -243,11 +243,17 @@ interface ThreadResumeSnapshot {
   readonly acceptsBoundedSnapshots?: boolean;
 }
 
+/** Where its environment deleted a thread. A sequence only compares within its own event log. */
+export interface ThreadDeletion {
+  readonly sequence: number;
+  readonly eventLogId: string | undefined;
+}
+
 export interface ThreadResumeCache {
   snapshot: ThreadResumeSnapshot | undefined;
   owner: object | undefined;
-  /** The sequence its environment deleted the thread at; a reader saves no older snapshot. */
-  deletedAt?: number;
+  /** A reader saves no snapshot from before it. */
+  deletion?: ThreadDeletion;
 }
 
 function matchesThreadSnapshot(
@@ -504,7 +510,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     if (resumeCache !== undefined && resumeCache.owner !== owner) return;
     if (!(yield* isEnvironmentRegistered)) return;
     if (committed.state.status === "deleted") return;
-    if (snapshot.snapshotSequence < (resumeCache?.deletedAt ?? 0)) return;
+    const deletion = resumeCache?.deletion;
+    if (
+      deletion !== undefined &&
+      snapshot.eventLogId === deletion.eventLogId &&
+      snapshot.snapshotSequence < deletion.sequence
+    )
+      return;
     if (
       committed.persisted &&
       matchesThreadSnapshot(
@@ -2002,10 +2014,10 @@ export class EnvironmentThreads extends Context.Service<
      */
     readonly saveLatestPage: (ref: ScopedThreadRef) => Effect.Effect<void>;
     /**
-     * Removes the saved copy of a thread its environment deleted at `sequence`. A reader that
-     * leaves before its own delete event arrives does not save the thread again.
+     * Removes the saved copy of a thread its environment deleted. A reader that leaves before its
+     * own delete event arrives does not save the thread again.
      */
-    readonly forget: (ref: ScopedThreadRef, sequence: number) => Effect.Effect<void>;
+    readonly forget: (ref: ScopedThreadRef, deletion: ThreadDeletion) => Effect.Effect<void>;
   }
 >()("@t3tools/client-runtime/state/environmentThreads") {}
 
@@ -2147,10 +2159,10 @@ const make = Effect.gen(function* () {
           ),
         );
     }),
-    forget: Effect.fn("EnvironmentThreads.forget")(function* (ref, sequence) {
+    forget: Effect.fn("EnvironmentThreads.forget")(function* (ref, deletion) {
       // The entry outlives this call by the idle TTL, so a page save in flight sees it as held.
       const resume = yield* RcMap.get(resumes, threadKey(ref));
-      resume.deletedAt = sequence;
+      resume.deletion = deletion;
       yield* cache
         .removeThread(ref.environmentId, ref.threadId)
         .pipe(

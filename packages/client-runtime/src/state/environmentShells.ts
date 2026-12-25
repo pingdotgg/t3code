@@ -548,7 +548,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     let receivedAuthoritativeSnapshot = false;
     let snapshotRequired = false;
     let deltas: Array<ShellStreamEvent> = [];
-    const deletedThreads = new Map<ThreadId, number>();
+    const deletedThreads = new Map<ThreadId, EnvironmentThreads.ThreadDeletion>();
     const receivedAtMs = yield* Clock.currentTimeMillis;
     const flushDeltas = () => {
       if (deltas.length > 0 && Option.isSome(next.snapshot)) {
@@ -567,7 +567,12 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             case "thread.removed":
               removedAt ??= new Map(next.removedAt);
               removedAt.set(delta.threadId, delta.sequence);
-              if (delta.deleted) deletedThreads.set(delta.threadId, delta.sequence);
+              if (delta.deleted) {
+                deletedThreads.set(delta.threadId, {
+                  sequence: delta.sequence,
+                  eventLogId: next.snapshot.value.eventLogId,
+                });
+              }
               break;
             case "thread.updated":
               // Replayed catch-up deltas may predate a backward host clock correction.
@@ -752,7 +757,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     if (deletedThreads.size > 0) {
       yield* Effect.forEach(
         deletedThreads,
-        ([threadId, sequence]) => threads.forget({ environmentId, threadId }, sequence),
+        ([threadId, deletion]) => threads.forget({ environmentId, threadId }, deletion),
         { discard: true },
       ).pipe(Effect.forkIn(stateScope));
     }
