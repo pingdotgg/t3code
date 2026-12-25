@@ -1,7 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as Effect from "effect/Effect";
 
+import { projectionOf } from "../testkit/story/ThreadCommands.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 const codexModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
@@ -310,4 +312,73 @@ describe("Spec: Queue and Holds", () => {
       Story.runs(t1, ["completed", "completed", "cancelled"]),
     );
   });
+
+  it.effect(
+    "[#65779] a PR check waits for the account's reset after another thread's limit",
+    () => {
+      const story = Story.make({
+        name: "shared-limit",
+        defaultModel: claudeModel,
+        providers: { claude: { driver: "claudeAgent" } },
+        continueThreadsAfterServerUpdate: false,
+      });
+      const watched = Thread.ref("watched");
+      const limited = Thread.ref("limited");
+      return story(
+        Story.runningTurn(watched, "Watch the PR"),
+        Story.when(Thread.watchPr(watched, 7)),
+        Story.emit(Provider.turnCompleted(watched)),
+        Story.runningTurn(limited, "Use the allowance"),
+        Story.emit(
+          Provider.turnFailed(limited, {
+            message: "Usage limit reached",
+            class: "usage_limit",
+            resetInMs: 60_000,
+          }),
+        ),
+        Story.when({
+          _tag: "CommandBuilder",
+          label: "report failed check",
+          threadId: watched,
+          build: (ctx, threadId) =>
+            projectionOf(ctx.orchestrator, threadId).pipe(
+              Effect.map(({ thread }) => {
+                const watch = thread.pullRequests?.find((link) => link.number === 7)?.watch;
+                assert.isDefined(watch);
+                return {
+                  type: "thread.pull-request-watch.sync" as const,
+                  commandId: ctx.nextCommandId("check"),
+                  threadId,
+                  host: "github.com",
+                  repository: "pingdotgg/t3code",
+                  number: 7,
+                  startedAt: watch.startedAt,
+                  watch: {
+                    ...watch,
+                    headSha: "abc123",
+                    checksPending: false,
+                    failedChecks: ["lint"],
+                    wakes: watch.wakes + 1,
+                  },
+                  wake: {
+                    messageId: ctx.nextMessageId("check"),
+                    text: "Lint failed",
+                    notification: {
+                      source: { kind: "monitor" as const },
+                      outcome: "updated" as const,
+                      summary: "Lint failed",
+                    },
+                  },
+                };
+              }),
+            ),
+        }),
+        Story.runs(watched, ["completed", "queued"]),
+        Story.advance("60 seconds"),
+        Story.turnStarts(watched, "Lint failed"),
+        Story.emit(Provider.turnCompleted(watched)),
+        Story.runs(watched, ["completed", "completed"]),
+      );
+    },
+  );
 });
