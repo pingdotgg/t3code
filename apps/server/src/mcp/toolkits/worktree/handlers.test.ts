@@ -1,5 +1,7 @@
 // `t3_worktree_handoff` through its real access declaration, the real WorktreeMcpService,
 // the real TaskFolders, real ProjectService, and real ThreadManagement over real Git.
+// oxlint-disable effecttsgo/node-builtin-import -- spawns jj in colocated handoff test.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
@@ -64,7 +66,8 @@ type HandoffServices =
   | ThreadManagementService.ThreadManagementService
   | WorktreeMcpService.WorktreeMcpService
   | TaskFolders.TaskFolders
-  | FileSystem.FileSystem;
+  | FileSystem.FileSystem
+  | Path.Path;
 
 /**
  * A project folder that is one repository, and the handoff tool as a live thread in `modes`
@@ -73,6 +76,7 @@ type HandoffServices =
 const handoffFrom = <A, E>(
   modes: Modes,
   test: (context: {
+    readonly project: string;
     readonly handoff: Effect.Effect<
       WorktreeMcpHandoffResult & { readonly message?: string },
       never,
@@ -267,6 +271,7 @@ const handoffFrom = <A, E>(
       Effect.provide(McpToolAccess.HandlersLayer.layer(WorktreeHandlers.layer)),
     );
     return yield* test({
+      project,
       handoff: toolkit
         .handle("t3_worktree_handoff", { branch: "handed-off", startFromOrigin: false })
         .pipe(
@@ -411,5 +416,37 @@ it.live(
         }),
       undefined,
       { plainFolderRepositories: 9 },
+    ),
+);
+
+const jjAvailable =
+  NodeChildProcess.spawnSync("jj", ["workspace", "add", "--help"], {
+    encoding: "utf8",
+  }).stdout?.includes("--colocate") === true;
+
+it.live.skipIf(!jjAvailable)(
+  "t3_worktree_handoff succeeds on a colocated jj repo with detached HEAD without explicit baseRef",
+  () =>
+    handoffFrom(fullAccess, ({ project, handoff }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const jj = (cwd: string, ...args: string[]) => {
+          const r = NodeChildProcess.spawnSync("jj", ["--no-pager", "--color=never", ...args], {
+            cwd,
+            env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", JJ_CONFIG: "/dev/null" },
+            encoding: "utf8",
+          });
+          assert.equal(r.status, 0, r.stderr);
+          return r.stdout;
+        };
+        jj(project, "git", "init", "--colocate");
+        jj(project, "new", "-m", "detached wip");
+        const result = yield* handoff;
+        assert.isString(result.worktreePath, result.message);
+        assert.equal(result.baseRef, "HEAD");
+        assert.equal((yield* fs.stat(path.join(result.worktreePath, ".jj", "repo"))).type, "File");
+        assert.include(jj(result.worktreePath, "status"), "Working copy");
+      }),
     ),
 );
