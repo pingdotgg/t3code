@@ -2986,6 +2986,21 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "keeps a dialog asked between turns open when a later turn ends",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      yield* finishTurn(thread, fake, "first");
+      yield* fake.emit(pi.select("ui-idle", "Which way?", ["A", "B"]));
+      const request = yield* harness.awaitRequest();
+      assert.isNull(request.providerTurnId);
+
+      yield* finishTurn(thread, fake, "second");
+
+      assert.isEmpty(fake.requestsOf("extension_ui_response"));
+    }),
+  );
+
+  piTest(
     "answers each ask_user_question custom text through its follow-up input and keeps blank-placeholder titles",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi();
