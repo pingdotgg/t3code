@@ -321,7 +321,7 @@ const UNMOUNTED_ROW_HEIGHT = 44;
 // Rows of a shelf that just opened are below the screen and have no cell yet, so they count at
 // the height of a mounted row of their type until the shrinking gap brings them in.
 function measureChatRows(rows: ListDataSource<Rows>, viewport: number) {
-  let setGap: ((update: (current: number) => number) => void) | undefined;
+  let onMeasured: ((space: number, allMounted: boolean) => void) | undefined;
   const views = new Map<string, ViewRef>();
   const heightByType = new Map<string, number>();
   let frame: number | undefined;
@@ -337,8 +337,7 @@ function measureChatRows(rows: ListDataSource<Rows>, viewport: number) {
       else allMounted = false;
       remaining -= height || (heightByType.get(item.type) ?? UNMOUNTED_ROW_HEIGHT);
     }
-    // Without a gap, a row that is not mounted means the list does not fit.
-    setGap?.((current) => (allMounted || current > 0 ? Math.max(0, Math.floor(remaining)) : 0));
+    onMeasured?.(Math.max(0, Math.floor(remaining)), allMounted);
   }
   function schedule() {
     frame ??= requestAnimationFrame(measure);
@@ -372,8 +371,8 @@ function measureChatRows(rows: ListDataSource<Rows>, viewport: number) {
     shelf: measured("shelf"),
     showMore: measured("showMore"),
   };
-  function subscribe(onMeasured: NonNullable<typeof setGap>) {
-    setGap = onMeasured;
+  function subscribe(listener: NonNullable<typeof onMeasured>) {
+    onMeasured = listener;
     const unsubscribe = rows.subscribe(schedule);
     schedule();
     return () => {
@@ -1309,10 +1308,11 @@ function ChatsContent() {
       syncingEnvironmentIds,
     ],
   );
-  // Set by a shelf toggle, so the gap change it causes slides the headers instead of jumping.
-  const slideShelves = useRef(false);
+  // A shelf toggle's gap change slides the headers instead of jumping. The gap is only measured
+  // once the toggled rows are in the list, which waits for scrolling to stop.
+  const shelfSlide = useRef<"none" | "toggled" | "submitted">("none");
   const toggleShelf = useCallback((kind: ShelfKind) => {
-    slideShelves.current = true;
+    shelfSlide.current = "toggled";
     const key = SHELF_PREFERENCE[kind];
     void savePreferences({ [key]: !readPreferences()[key] });
   }, []);
@@ -1421,10 +1421,12 @@ function ChatsContent() {
   );
   useLayoutEffect(
     () =>
-      spacing?.subscribe((update) => {
-        const next = update(submittedGap.current);
+      spacing?.subscribe((space, allMounted) => {
+        const current = submittedGap.current;
+        // Without a gap, a row that is not mounted means the list does not fit.
+        const next = allMounted || current > 0 ? space : 0;
         // A toggle that leaves the gap as it was must not animate a later, unrelated change.
-        if (next === submittedGap.current) slideShelves.current = false;
+        if (shelfSlide.current === "submitted" && space === current) shelfSlide.current = "none";
         setShelfGap(next);
       }),
     [spacing],
@@ -1629,8 +1631,9 @@ function ChatsContent() {
       next.some((item, index) => !sameListItem(rows.getItem(index), item));
     const submit = () => {
       if (changed) {
-        const slides = slideShelves.current && gap !== submittedGap.current;
-        if (slides || !canFit) slideShelves.current = false;
+        const slides = shelfSlide.current !== "none" && gap !== submittedGap.current;
+        if (slides || !canFit) shelfSlide.current = "none";
+        else if (shelfSlide.current === "toggled") shelfSlide.current = "submitted";
         submittedGap.current = gap;
         rows.replaceData(next, slides);
       }
