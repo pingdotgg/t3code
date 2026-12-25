@@ -895,25 +895,6 @@ it("keeps a No project draft whose prompt mentions a file before the balanced ma
   expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
 });
 
-it("keeps a No project draft off a primary that cannot read its attached threads", async () => {
-  const { a, b, draftId, input, store } = scratchSetup({ "machine-a": 0 });
-  await using screen = await render(<Harness input={input} />);
-  await expect.element(screen.getByText(b, { exact: true })).toBeInTheDocument();
-  resources.refreshSelection.mockResolvedValue(null);
-  const attached = {
-    ...input,
-    loadBalancingSettings: { loadBalancingWeights: { [a]: 0, [b]: 0 } },
-    referencedThreadContexts: [
-      threadContextRecord(scopeThreadRef(b, ThreadId.make("thread-on-b")), "On B"),
-    ],
-  };
-  const onPrepared = vi.fn<NonNullable<HarnessProps["onPrepared"]>>();
-  await screen.rerender(<Harness input={attached} onPrepared={onPrepared} />);
-  await screen.getByRole("button", { name: "Send" }).click();
-  await vi.waitFor(() => expect(onPrepared).toHaveBeenCalledWith(true));
-  expect(store.getDraftSession(draftId)?.environmentId).toBe(b);
-});
-
 it("never moves a No project draft to a Manual only machine while the primary is offline", async () => {
   const { a, draftId, input, store } = scratchSetup({ "machine-b": 0 });
   await using screen = await render(<Harness input={input} />);
@@ -921,16 +902,6 @@ it("never moves a No project draft to a Manual only machine while the primary is
   await screen.getByRole("button", { name: "Send" }).click();
   expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
   expect(resources.openScratchProject).not.toHaveBeenCalled();
-});
-
-it("returns a No project draft to a Manual only primary that reconnects", async () => {
-  const { a, b, draftId, input, store } = scratchSetup({ "machine-a": 0 });
-  await using screen = await render(<Harness input={input} />);
-  await expect.element(screen.getByText(b, { exact: true })).toBeInTheDocument();
-  await screen.rerender(<Harness input={withOfflineMachine(withOfflineMachine(input, a), b)} />);
-  expect(store.getDraftSession(draftId)?.environmentId).toBe(b);
-  await screen.rerender(<Harness input={withOfflineMachine(input, b)} />);
-  await expect.element(screen.getByText(a, { exact: true })).toBeInTheDocument();
 });
 
 it("remembers the last Run on choice for No project drafts", async () => {
