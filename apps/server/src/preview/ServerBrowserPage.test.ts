@@ -232,15 +232,15 @@ describe("server browser element refs", () => {
 
   it("waits out a caller's own timeout for a click target that never appears", async () => {
     await page.setContent("<p>no buttons</p>");
-    const missing = await ServerBrowserPage.click(
-      page,
-      { selector: "#missing", timeoutMs: 400 },
-      undefined,
-      false,
-    ).catch((error: unknown) => error);
+    // Longer than the 3 s missing-target wait, which would otherwise end the click first.
+    const missing = await ServerBrowserPage.click(page, {
+      selector: "#missing",
+      timeoutMs: 3_500,
+    }).catch((error: unknown) => error);
     expect(missing).toMatchObject({
       tag: "PreviewAutomationTimeoutError",
-      message: expect.stringContaining("No elements matched after the timeout"),
+      // Not "after 3000ms". A slow page may not answer the match count, so that part can vary.
+      message: expect.stringContaining("after the timeout"),
     });
     expect(missing).not.toHaveProperty("detail.timeoutMs");
   });
@@ -766,16 +766,21 @@ describe("server browser click", () => {
     expect(clicks).toHaveLength(1);
   });
 
-  it.each([1, undefined])(
-    "keeps the full timeout when the short wait ends with %s matches",
-    async (matches) => {
-      vi.useFakeTimers();
+  it.each([
+    [1, 12_000],
+    // The unanswered count uses up its own 250 ms too.
+    [undefined, 11_750],
+  ])(
+    "keeps the rest of the full timeout when the short wait ends with %s matches",
+    async (matches, timeout) => {
+      vi.useFakeTimers({ now: 0 });
       try {
         const clicks: Array<unknown> = [];
         const page = {
           locator: () => ({
             // A busy page misses the wait's deadline although the target is there.
-            waitFor: async () => {
+            waitFor: async (options: { readonly timeout: number }) => {
+              vi.setSystemTime(options.timeout);
               throw Object.assign(new Error("Timeout exceeded."), { name: "TimeoutError" });
             },
             count: () => (matches === undefined ? new Promise(() => {}) : Promise.resolve(matches)),
@@ -794,7 +799,7 @@ describe("server browser click", () => {
         );
         await vi.advanceTimersByTimeAsync(1_000);
         expect(await clicked).toEqual({ x: 10, y: 10 });
-        expect(clicks).toHaveLength(1);
+        expect(clicks).toEqual([expect.objectContaining({ timeout })]);
       } finally {
         vi.useRealTimers();
       }

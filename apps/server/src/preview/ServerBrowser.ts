@@ -3420,7 +3420,7 @@ const make = Effect.gen(function* () {
             tab.page,
             input as PreviewAutomationClickInput,
             pointerFor(tab),
-            // A caller's own timeoutMs is how long it chose to wait for the target.
+            // `input` always carries a timeoutMs; only the request shows whether the caller chose it.
             (request.input as PreviewAutomationClickInput).timeoutMs === undefined,
           ),
         );
