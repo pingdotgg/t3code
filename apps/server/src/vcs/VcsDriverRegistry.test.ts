@@ -91,4 +91,29 @@ describe("VcsDriverRegistry", () => {
       }).pipe(Effect.provide(makeDiskBackedLayer(repoDir, calls)));
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
+
+  it.effect("reuses negative lookups until .git appears in cwd or an ancestor", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const rootDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-vcs-registry-neg-" });
+      const nestedDir = path.join(rootDir, "nested", "work");
+      yield* fs.makeDirectory(nestedDir, { recursive: true });
+      const calls: string[] = [];
+
+      yield* Effect.gen(function* () {
+        const registry = yield* VcsDriverRegistry.VcsDriverRegistry;
+        assert.equal(yield* registry.detect({ cwd: nestedDir }), null);
+        assert.equal(yield* registry.detect({ cwd: nestedDir }), null);
+        assert.equal(yield* registry.detect({ cwd: nestedDir, requestedKind: "git" }), null);
+        assert.equal(calls.filter((call) => call === DETECT_COMMAND).length, 1);
+
+        yield* fs.makeDirectory(path.join(rootDir, ".git"));
+
+        const detected = yield* registry.detect({ cwd: nestedDir });
+        assert.equal(detected?.repository.rootPath, rootDir);
+        assert.equal(calls.filter((call) => call === DETECT_COMMAND).length, 2);
+      }).pipe(Effect.provide(makeDiskBackedLayer(rootDir, calls)));
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
 });
