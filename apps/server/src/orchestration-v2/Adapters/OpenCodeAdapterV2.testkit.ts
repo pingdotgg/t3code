@@ -132,6 +132,7 @@ function materializeMessageIds(value: unknown, messageIds: ReadonlyMap<string, s
 export class OpenCodeReplayController {
   private cursor = 0;
   exited = false;
+  exits = 0;
 
   get finished(): boolean {
     return this.cursor >= this.transcript.entries.length;
@@ -267,6 +268,7 @@ export class OpenCodeReplayController {
         this.advance();
         if (entry.status === "success") {
           this.exited = true;
+          this.exits += 1;
           return;
         }
         const mismatch = new OpenCodeReplayMismatchError({
