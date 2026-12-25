@@ -262,11 +262,11 @@ function SegmentPopover({
                 <Button
                   size="xs"
                   variant="outline"
-                  disabled={redeem.busy || !redeem.canManageProviders}
+                  disabled={redeem.busyKey !== null || !redeem.canManageProviders}
                   className="ms-auto"
                   onClick={() => onRedeem(choice)}
                 >
-                  {redeem.busy ? gt`Using…` : choice.actionLabel}
+                  {redeem.busyKey === choice.key ? gt`Using…` : choice.actionLabel}
                 </Button>
               ) : null}
             </span>
@@ -380,10 +380,10 @@ function RedeemableSegment({
         disabled={!redeem.canManageProviders}
       />
       {/* The popover closed before the confirm, so progress and the outcome need a home outside it. */}
-      {redeem.busy || redeem.status ? (
+      {redeem.busyKey !== null || redeem.status ? (
         <span role="status" className="col-span-full text-xs text-muted-foreground">
           <AccountName account={props.account} className="font-medium text-foreground" />{" "}
-          {redeem.busy ? gt`Using reset credit…` : redeem.status}
+          {redeem.busyKey !== null ? gt`Using reset credit…` : redeem.status}
         </span>
       ) : null}
     </>

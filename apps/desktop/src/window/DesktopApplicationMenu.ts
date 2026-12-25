@@ -39,6 +39,8 @@ export class DesktopApplicationMenuActionError extends Schema.TaggedError<Deskto
 export class DesktopApplicationMenu extends Context.Service<
   DesktopApplicationMenu,
   {
+    /** For dialogs shown before the menu exists. */
+    readonly applySavedLanguage: Effect.Effect<void>;
     readonly configure: Effect.Effect<void>;
   }
 >()("@t3tools/desktop/window/DesktopApplicationMenu") {}
@@ -498,6 +500,7 @@ export const make = Effect.gen(function* () {
   yield* frontend.onChange(() => runFork(configure));
   let rebuildsOnLocaleChange = false;
   return DesktopApplicationMenu.of({
+    applySavedLanguage,
     configure: applySavedLanguage.pipe(
       Effect.andThen(configure),
       Effect.tap(() =>

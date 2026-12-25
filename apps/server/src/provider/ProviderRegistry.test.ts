@@ -3635,6 +3635,40 @@ it.layer(
   });
 
   describe("checkClaudeProviderStatus", () => {
+    it.effect("explains a missing Claude binary without exposing wrapper output", () =>
+      Effect.gen(function* () {
+        for (const [stderr, missing] of [
+          ["Error: claude native binary not installed.\nprivate-token", true],
+          ["private-token", false],
+        ] as const) {
+          const status = yield* checkClaudeProviderStatus(defaultClaudeSettings).pipe(
+            Effect.provide(layerMockSpawner(() => ({ stdout: "", stderr, code: 1 }))),
+          );
+          assert.strictEqual(status.status, "error");
+          assert.strictEqual(
+            status.message?.startsWith("Error: claude native binary not installed."),
+            missing,
+          );
+          assert.ok(!status.message?.includes("private-token"));
+        }
+      }),
+    );
+
+    it.effect("reports an unexecutable Claude launcher without disclosing its path", () =>
+      Effect.gen(function* () {
+        const spawner = ChildProcessSpawner.make(() =>
+          Effect.die(Object.assign(new Error("spawn /private/path"), { code: "ENOEXEC" })),
+        );
+        const status = yield* checkClaudeProviderStatus(defaultClaudeSettings).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        assert.strictEqual(status.status, "error");
+        assert.strictEqual(status.installed, true);
+        assert.ok(status.message?.includes("ENOEXEC"));
+        assert.ok(!status.message?.includes("/private/path"));
+      }),
+    );
+
     it.effect("runs the Claude version and capabilities checks concurrently (#40141)", () =>
       Effect.gen(function* () {
         const versionStarted = yield* Deferred.make<void>();

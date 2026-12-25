@@ -387,6 +387,16 @@ export function carriesAwaitedWorkOf(
   );
 }
 
+/** The runs whose awaited work a continuation of `source` redoes, or none when `source` has its own. */
+export function otherLostWorkOwners(
+  source: Pick<OrchestrationV2Run, "id" | "restartCancelledBackgroundWork">,
+): ReadonlyArray<RunId> {
+  const owners = (source.restartCancelledBackgroundWork ?? [])
+    .filter(isAwaitedWork)
+    .map((work) => work.runId ?? source.id);
+  return owners.includes(source.id) ? [] : owners;
+}
+
 export function runOutcome(
   run: Pick<OrchestrationV2Run, "status" | "restartCancelledBackgroundWork">,
 ): OrchestrationV2Run["status"] {
@@ -657,6 +667,23 @@ export function latestRestartContinuation(
     current = next;
   }
   return current;
+}
+
+/** The run that answers for `run`: stopping a continuation that only redid other runs' work does not stop it. */
+export function answeringRestartContinuation(
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  run: OrchestrationV2Run,
+): OrchestrationV2Run {
+  const latest = latestRestartContinuation(runs, run);
+  if (latest.status !== "interrupted" && latest.status !== "cancelled") return latest;
+  let current = run;
+  while (current.id !== latest.id) {
+    if (current.status === "completed" && otherLostWorkOwners(current).length > 0) return current;
+    const next = runs.find((candidate) => candidate.restartContinuationOfRunId === current.id);
+    if (next === undefined) break;
+    current = next;
+  }
+  return latest;
 }
 
 export function restartContinuationBlockReason(
