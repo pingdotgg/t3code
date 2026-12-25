@@ -42,6 +42,11 @@ import kotlin.math.ceil
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+// Left without an action, a keyboard's Done (TalkBack braille's submit) moves focus to the message
+// below. The multi-line input type keeps the Enter key a newline.
+private const val NEWLINE_IME_OPTIONS =
+  EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+
 class HybridComposerEditorView
 private constructor(
   override val nativeState: ViewState,
@@ -158,7 +163,7 @@ private constructor(
       editor.imeOptions = if (submitOnEnter) {
         EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_EXTRACT_UI
       } else {
-        EditorInfo.IME_FLAG_NO_EXTRACT_UI
+        NEWLINE_IME_OPTIONS
       }
     }
 
@@ -496,6 +501,7 @@ class ComposerEditText(context: Context) : EditText(context) {
       InputType.TYPE_CLASS_TEXT or
         InputType.TYPE_TEXT_FLAG_MULTI_LINE or
         InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+    imeOptions = NEWLINE_IME_OPTIONS
     setSingleLine(false)
     setHorizontallyScrolling(false)
 
