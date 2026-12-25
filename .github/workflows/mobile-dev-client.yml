@@ -319,6 +319,8 @@ jobs:
         with:
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
           install-args: --filter=@t3tools/${{ matrix.app == 'nitro' && 'mobile-nitro' || 'mobile' }}... --filter=@t3tools/scripts...
+          # Same as Nitro CD: this store saves about 3s and takes about 18s to save.
+          save-pnpm-store: ${{ matrix.app != 'nitro' }}
 
       - name: Cache T3Markdown vendor
         if: matrix.app == 'nitro'
