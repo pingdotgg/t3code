@@ -10613,13 +10613,28 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       yield* h.awaitTerminal(1);
       yield* h.claude.emitAndWait(wakeTurnInit);
       yield* h.claude.emitAndWait(wakeAssistant);
+      yield* h.claude.emitAndWait(
+        F.assistantToolUse({ id: "toolu-wake-deploy", name: "Bash", input: { command: "deploy" } }),
+      );
       yield* h.awaitContinuation(1);
 
       yield* h.startTurn("Any update on the pull request?", { providerTurnOrdinal: 2 });
+      yield* h.claude.emitAndWait(
+        F.toolResult({ toolUseId: "toolu-wake-deploy", content: "deployed" }),
+      );
       yield* h.finishTurn("Checks passed and the pull request is up to date.");
 
-      yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 3 });
+      const wakeRun = yield* h.startWakeTurn("Background task completed.", {
+        providerTurnOrdinal: 3,
+      });
       assert.equal((yield* h.awaitTerminal(3)).status, "completed");
+      const command = h.harness
+        .eventsOf("turn_item.updated")
+        .map((e) => e.turnItem)
+        .findLast((item) => item.type === "command_execution");
+      assert.equal(command?.runId, wakeRun.runId);
+      assert.equal(command?.status, "completed");
+      assert.include(encodeJsonString(command), "deployed");
       assert.isTrue(
         h.harness.eventsOf("message.updated").some((e) => e.message.text === WAKE_ASSISTANT_TEXT),
       );
