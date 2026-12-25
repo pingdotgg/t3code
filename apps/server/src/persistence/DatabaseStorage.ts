@@ -259,11 +259,10 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => Number.NaN),
   );
   const intervalMs = Duration.toMillis(COMPACTION_INTERVAL);
-  const untilDueMs = Number.isFinite(lastCompactedAt)
-    ? lastCompactedAt + intervalMs - (yield* Clock.currentTimeMillis)
-    : 0;
+  const elapsedMs = (yield* Clock.currentTimeMillis) - lastCompactedAt;
+  const untilDueMs = elapsedMs >= 0 ? intervalMs - elapsedMs : 0;
   const firstCompactionDelay = Duration.millis(
-    Math.min(intervalMs, Math.max(Duration.toMillis(Duration.minutes(1)), untilDueMs)),
+    Math.max(Duration.toMillis(Duration.minutes(1)), untilDueMs),
   );
 
   yield* forkParked(
