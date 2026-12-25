@@ -228,7 +228,7 @@ const responseMessages = ({ body }: HttpServerResponse.HttpServerResponse) =>
 /**
  * Node's fetch, which many agents call with, drops a request that gets no bytes for 300 seconds,
  * and a secret card waits up to an hour. A call still running after a minute answers as an event
- * stream, whose heartbeat keeps it open.
+ * stream, whose heartbeat keeps it open. Untraced, like the middleware it runs in.
  */
 const keepLongCallsOpen = Effect.fnUntraced(function* <E, R>(
   httpEffect: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>,
@@ -542,8 +542,8 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     return yield* httpEffect.pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, admitted),
       Effect.map(normalizeMcpHttpResponse),
-      Effect.map((response) => endWithSession(response, request, admitted.client)),
       keepLongCallsOpen,
+      Effect.map((response) => endWithSession(response, request, admitted.client)),
       Effect.map((response) =>
         linkExpiresAt === undefined
           ? response
