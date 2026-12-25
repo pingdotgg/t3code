@@ -252,6 +252,9 @@ export const make = (input: {
             cwd: turn.runtimePolicy.cwd,
             providerThreadId: turn.providerThread.id,
             agentRelayed: turn.message.agentRelayed === true,
+            pendingBackgroundTaskIds: (turn.providerThread.pendingBackgroundTasks ?? []).map(
+              (task) => task.taskId,
+            ),
             raw: turn,
           });
           yield* turn.onPromptOffer ?? Effect.void;
