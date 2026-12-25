@@ -6002,7 +6002,10 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
       const followUp = (
         runId: RunId,
         ordinal: number,
-        overrides: Pick<OrchestrationV2Run, "delegatedTaskId" | "restartCancelledBackgroundWork">,
+        overrides: Pick<
+          OrchestrationV2Run,
+          "delegatedTaskId" | "restartCancelledBackgroundWork" | "outputSchema"
+        >,
       ) => {
         const event = runEvent({
           threadId: childThreadId,
@@ -6016,9 +6019,13 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
       yield* eventSink.writeWithEffects({
         commandId: reconcileCommandId("cut-wait-followups"),
         events: [
-          followUp(buildRunId, 2, { delegatedTaskId: buildTaskId }),
+          followUp(buildRunId, 2, {
+            delegatedTaskId: buildTaskId,
+            outputSchema: { required: ["built"] },
+          }),
           followUp(noteRunId, 3, {
             delegatedTaskId: noteTaskId,
+            outputSchema: { required: ["note"] },
             restartCancelledBackgroundWork: [
               { kind: "shell", label: "build", id: "build", awaited: true, runId: buildRunId },
             ],
@@ -6050,10 +6057,9 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
         dispatchMode: { type: "start_immediately" },
       });
       const { runs } = yield* orchestrator.getThreadProjection(childThreadId);
-      assert.equal(
-        runs.find((run) => run.userMessageId === messageId)?.delegatedTaskId,
-        buildTaskId,
-      );
+      const rerun = runs.find((run) => run.userMessageId === messageId);
+      assert.equal(rerun?.delegatedTaskId, buildTaskId);
+      assert.deepEqual(rerun?.outputSchema, { required: ["built"] });
     }),
   );
 
