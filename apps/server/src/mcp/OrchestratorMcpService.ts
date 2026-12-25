@@ -80,7 +80,10 @@ import {
   scheduledTaskEffectiveSendMode,
   scheduledTaskThreadMode,
 } from "@t3tools/contracts/scheduledTask";
-import { SECRET_REQUEST_UNSAVED_NOTE } from "@t3tools/contracts/secretRequest";
+import {
+  SECRET_REQUEST_UNSAVED_NOTE,
+  SECRET_REQUEST_WAITING_NOTE,
+} from "@t3tools/contracts/secretRequest";
 import {
   isProviderAvailable,
   type ServerProvider,
@@ -108,6 +111,7 @@ import {
   normalizeThreadPullRequestKey,
   visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -116,10 +120,13 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
@@ -198,6 +205,9 @@ import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 
 const DEFAULT_SECRET_REQUEST_TIMEOUT_MS = 10 * 60 * 1_000;
 const MAX_SECRET_REQUEST_TIMEOUT_MS = 60 * 60 * 1_000;
+/** Room for the answer to arrive before the agent's MCP client abandons the call. */
+const MCP_TOOL_CALL_TIMEOUT_MARGIN_MS = 30_000;
+const MAX_TIMED_OUT_SECRET_REQUESTS = 256;
 const TASK_WAKE_EVENTS = [
   { thread: "parent", eventType: "subagent.updated" },
   { thread: "child", eventType: "run.updated" },
@@ -222,6 +232,16 @@ const THREAD_RESULT_MAX_BYTES = 30_000;
 function promptTitle(prompt: string): string {
   return graphemePrefix(firstLineTitle(prompt) ?? "", 80);
 }
+
+/** How the wait on a secret card ended; none when it timed out. */
+type SecretRequestOutcome = Option.Option<
+  | {
+      readonly kind: "answered";
+      readonly status: "saved" | "declined";
+      readonly delivery: "file" | undefined;
+    }
+  | { readonly kind: "cancelled_in_run" | "cancelled" | "timed_out" }
+>;
 
 interface ResolvedTarget {
   readonly modelSelection: ModelSelection;
@@ -1739,6 +1759,22 @@ const make = Effect.gen(function* () {
     return selection;
   });
   const secretRequests = yield* SecretRequests.SecretRequests;
+  // Waits for agents whose MCP client can't hold one call that long; the next call joins its card's.
+  const secretRequestWaits = yield* FiberMap.make<
+    TurnItemId,
+    SecretRequestOutcome,
+    OrchestratorMcpFailure
+  >();
+  const secretRequestWaitLock = yield* Semaphore.make(1);
+  // Cards that timed out between two calls, so the next one reports timed_out, not cancelled.
+  const timedOutSecretRequests = new Set<TurnItemId>();
+  const rememberTimedOutSecretRequest = (turnItemId: TurnItemId) => {
+    timedOutSecretRequests.add(turnItemId);
+    for (const oldest of timedOutSecretRequests) {
+      if (timedOutSecretRequests.size <= MAX_TIMED_OUT_SECRET_REQUESTS) break;
+      timedOutSecretRequests.delete(oldest);
+    }
+  };
 
   const requireCapability = (scope: McpInvocationScope) =>
     scope.capabilities.has("orchestration")
@@ -3146,7 +3182,8 @@ const make = Effect.gen(function* () {
       }
       const runId = run.id;
       const nodeId = run.rootNodeId;
-      const key = `${runId}:${yield* requestKey(input.clientRequestId)}`;
+      const clientRequestId = yield* requestKey(input.clientRequestId);
+      const key = `${runId}:${clientRequestId}`;
       const turnItemId = TurnItemId.make(
         `turn-item:secret-request:${stablePart(threadId)}:${stablePart(key)}`,
       );
@@ -3179,7 +3216,7 @@ const make = Effect.gen(function* () {
               ),
             ),
           );
-      // Only this call can hand the agent its ref, so the card must not
+      // Only this wait can hand the agent its ref, so the card must not
       // outlive it: a timeout, a failed wait or an aborted call closes it as
       // cancelled.
       const closeCard = record("cancelled").pipe(
@@ -3188,7 +3225,7 @@ const make = Effect.gen(function* () {
         ),
       );
 
-      const answered = yield* Effect.acquireUseRelease(
+      const wait = Effect.acquireUseRelease(
         record("pending"),
         () =>
           Effect.gen(function* () {
@@ -3211,8 +3248,13 @@ const make = Effect.gen(function* () {
               const current = projection.runs.find((candidate) => candidate.id === runId);
               if (item?.type === "secret_request" && item.secretStatus !== "pending") {
                 if (item.secretStatus !== "cancelled") {
-                  return { kind: "answered" as const, status: item.secretStatus };
+                  return {
+                    kind: "answered" as const,
+                    status: item.secretStatus,
+                    delivery: item.delivery,
+                  };
                 }
+                if (timedOutSecretRequests.has(turnItemId)) return { kind: "timed_out" as const };
                 return current !== undefined &&
                   !ThreadManagementService.isTerminalRunStatus(current.status) &&
                   current.rootNodeId === nodeId
@@ -3247,6 +3289,56 @@ const make = Effect.gen(function* () {
           ),
         (_, exit) => (Exit.isSuccess(exit) && Option.isSome(exit.value) ? Effect.void : closeCard),
       );
+      const callTimeoutMs = yield* providerAdapters.get(threadScope.thread.providerInstanceId).pipe(
+        Effect.flatMap((adapter) => adapter.getCapabilities()),
+        Effect.map((capabilities) => capabilities.tools.mcpToolCallTimeoutMs),
+        Effect.orElseSucceed(() => undefined),
+      );
+      let answered: SecretRequestOutcome;
+      if (callTimeoutMs === undefined) {
+        answered = yield* wait;
+      } else {
+        const joined = yield* Effect.uninterruptibleMask((restore) =>
+          Effect.gen(function* () {
+            const running = yield* FiberMap.get(secretRequestWaits, turnItemId).pipe(
+              Effect.flatMap(
+                Option.match({
+                  onSome: Effect.succeed,
+                  onNone: () =>
+                    wait.pipe(
+                      Effect.tap((outcome) =>
+                        Effect.sync(() => {
+                          if (Option.isNone(outcome)) rememberTimedOutSecretRequest(turnItemId);
+                        }),
+                      ),
+                      FiberMap.run(secretRequestWaits, turnItemId),
+                    ),
+                }),
+              ),
+              secretRequestWaitLock.withPermits(1),
+            );
+            // Returning in time leaves the card open for the next call; an aborted call closes it.
+            return yield* restore(
+              Fiber.await(running).pipe(
+                // Another call on this card was aborted, which closed it.
+                Effect.flatMap((exit) =>
+                  Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
+                    ? Effect.succeedSome({ kind: "cancelled" as const })
+                    : exit,
+                ),
+                Effect.timeoutOption(
+                  Duration.millis(callTimeoutMs - MCP_TOOL_CALL_TIMEOUT_MARGIN_MS),
+                ),
+              ),
+            ).pipe(Effect.onInterrupt(() => Fiber.interrupt(running)));
+          }),
+        );
+        if (Option.isNone(joined)) {
+          yield* Effect.annotateCurrentSpan({ "secret_request.status": "waiting" });
+          return { status: "waiting" as const, clientRequestId, note: SECRET_REQUEST_WAITING_NOTE };
+        }
+        answered = joined.value;
+      }
       if (Option.isSome(answered) && answered.value.kind === "cancelled_in_run") {
         // Let fast steers reach the provider before returning cancelled; bounded so adapters
         // whose steer waits on tool return (ACP, Cursor) never stall.
@@ -3254,10 +3346,16 @@ const make = Effect.gen(function* () {
           .awaitActiveSteerDelivery(threadId)
           .pipe(Effect.timeoutOption(Duration.millis(SECRET_REQUEST_STEER_DELIVERY_WAIT_MS)));
       }
-      const status = Option.isSome(answered)
+      const outcome = Option.isSome(answered)
         ? answered.value.kind === "answered"
-          ? answered.value.status
-          : ("cancelled" as const)
+          ? answered.value
+          : {
+              status:
+                answered.value.kind === "timed_out"
+                  ? ("timed_out" as const)
+                  : ("cancelled" as const),
+              delivery: undefined,
+            }
         : yield* threadManagement
             .getThreadRecords(threadId, ["turnItems"], {
               turnItemTypes: ["secret_request"],
@@ -3268,15 +3366,17 @@ const make = Effect.gen(function* () {
                 const item = records.turnItems.find((candidate) => candidate.id === turnItemId);
                 return item?.type === "secret_request" &&
                   (item.secretStatus === "saved" || item.secretStatus === "declined")
-                  ? item.secretStatus
-                  : ("timed_out" as const);
+                  ? { status: item.secretStatus, delivery: item.delivery }
+                  : { status: "timed_out" as const, delivery: undefined };
               }),
-              Effect.orElseSucceed(() => "timed_out" as const),
+              Effect.orElseSucceed(() => ({ status: "timed_out" as const, delivery: undefined })),
             );
+      const { status } = outcome;
       yield* Effect.annotateCurrentSpan({ "secret_request.status": status });
       yield* Metrics.increment(Metrics.secretRequestsTotal, { status });
       if (status !== "saved") return { status, note: SECRET_REQUEST_UNSAVED_NOTE[status] };
-      if (delivery === "file") {
+      // The card's own delivery: a call that joined it may not repeat the one it was opened with.
+      if (outcome.delivery === "file") {
         const saved = yield* secretRequests
           .saveToFile({ threadId, turnItemId })
           .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
