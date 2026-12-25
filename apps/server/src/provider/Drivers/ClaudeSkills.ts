@@ -231,11 +231,12 @@ const findPluginRepositoryRoot = Effect.fnUntraced(function* (cwd: string) {
  * siblings the CLI ignores.
  */
 const SkillOverrideValue = Schema.Literals(["on", "name-only", "user-invocable-only", "off"]);
+export const SkillOverrides = Schema.Record(Schema.String, SkillOverrideValue);
 
 // Lenient because these settings files are hand-edited and Claude Code itself
 // tolerates comments and trailing commas in them.
 const SkillSettings = Schema.Struct({
-  skillOverrides: Schema.optional(Schema.Record(Schema.String, SkillOverrideValue)),
+  skillOverrides: Schema.optional(SkillOverrides),
   enabledPlugins: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
   syncClaudeAiPlugins: Schema.optional(Schema.Unknown),
   syncClaudeAiSkills: Schema.optional(Schema.Unknown),
