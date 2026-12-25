@@ -1,4 +1,11 @@
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
+import {
+  composerSearchQuery,
+  type ComposerTriggerSnapshot,
+  continueComposerTrigger,
+  sameComposerTrigger,
+  settleComposerSearch,
+} from "@t3tools/client-runtime/composer-editor/trigger-continuation";
 import * as Dialog from "../../components/ui/Dialog";
 import type {
   EnvironmentId,
@@ -42,7 +49,6 @@ import {
 } from "../../state/use-composer-drafts";
 import { foldSearchText } from "@t3tools/shared/path";
 import {
-  detectComposerTrigger,
   isTriggerAtPromptStart,
   replaceTextRange,
   serializeComposerFileLink,
@@ -374,22 +380,61 @@ export function useComposerCommandMenu({
     setSelection(nextSelection);
   };
 
-  const trigger = (() => {
-    if (!enabled || selection.start !== selection.end) {
-      return null;
-    }
-    return detectComposerTrigger(draftMessage, selection.end);
+  // Held only while an `@` search is open, so other typing never renders again to store it.
+  const [previousMenu, setPreviousMenu] = useState<{
+    readonly ownerKey: string | null;
+    readonly selectionEnd: number;
+    readonly snapshot: ComposerTriggerSnapshot;
+  } | null>(null);
+  const previous = previousMenu?.ownerKey === ownerKey ? previousMenu : null;
+  // React Native reports `onChangeText` before `onSelectionChange`; move the caret with edits made
+  // at it and hold it until selection catches up, so a typed space keeps `@` open.
+  const triggerCursor = (() => {
+    if (previous === null || selection.end !== previous.selectionEnd) return selection.end;
+    const { text, cursor, trigger: active } = previous.snapshot;
+    if (text === draftMessage) return cursor;
+    return text !== null && active !== null && draftMessage.endsWith(text.slice(cursor))
+      ? cursor + draftMessage.length - text.length
+      : selection.end;
   })();
+  const detectedTrigger =
+    !enabled || selection.start !== selection.end
+      ? null
+      : continueComposerTrigger({
+          previous: previous?.snapshot ?? null,
+          text: draftMessage,
+          cursor: triggerCursor,
+        });
+  const trigger =
+    previous !== null && sameComposerTrigger(previous.snapshot.trigger, detectedTrigger)
+      ? previous.snapshot.trigger
+      : detectedTrigger;
+  if (trigger?.kind !== "path") {
+    if (previousMenu !== null) setPreviousMenu(null);
+  } else if (
+    previous === null ||
+    previous.selectionEnd !== selection.end ||
+    previous.snapshot.text !== draftMessage ||
+    previous.snapshot.cursor !== triggerCursor ||
+    previous.snapshot.trigger !== trigger
+  ) {
+    setPreviousMenu({
+      ownerKey,
+      selectionEnd: selection.end,
+      snapshot: { text: draftMessage, cursor: triggerCursor, trigger },
+    });
+  }
+  const pathQuery = trigger?.kind === "path" ? composerSearchQuery(trigger) : "";
   const pathSearch = useComposerPathSearch({
     environmentId,
     cwd: trigger?.kind === "path" ? projectCwd : null,
-    query: trigger?.kind === "path" ? trigger.query : null,
+    query: trigger?.kind === "path" ? pathQuery : null,
   });
   // Mounts older settled threads matching the mention, here and on linked machines, which shells
   // may leave out.
-  useThreadSearch(
+  const threadSearch = useThreadSearch(
     trigger?.kind === "path" && environmentId ? [environmentId, ...linkedEnvironments.keys()] : [],
-    trigger?.kind === "path" ? trigger.query : "",
+    pathQuery,
     { titlesOnly: true },
   );
   const pullRequestSearch = useComposerPullRequestSearch({
@@ -400,7 +445,7 @@ export function useComposerCommandMenu({
     query: trigger?.kind === "pull-request" ? trigger.query : null,
   });
 
-  const items = ((): ComposerCommandItem[] => {
+  const results = ((): ComposerCommandItem[] => {
     if (!trigger) return [];
 
     if (trigger.kind === "pull-request") {
@@ -561,7 +606,7 @@ export function useComposerCommandMenu({
               environmentId,
               linkedEnvironments,
               excludeThreadId: currentThreadId,
-              query: trigger.query,
+              query: pathQuery,
               now,
             },
             messages,
@@ -569,20 +614,20 @@ export function useComposerCommandMenu({
         : [];
       const environmentItems = environmentId
         ? matchComposerEnvironmentItems(
-            { environments, linkedEnvironments, environmentId, query: trigger.query },
+            { environments, linkedEnvironments, environmentId, query: pathQuery },
             messages,
           )
         : [];
       const modelItems =
         modelOptions && modelProviders
-          ? buildComposerModelItems(modelOptions, trigger.query, modelProviders)
+          ? buildComposerModelItems(modelOptions, pathQuery, modelProviders)
           : [];
       return [
         ...threadItems,
         ...environmentItems,
         ...modelItems,
         ...(environmentId
-          ? matchComposerProjectItems({ projects, environmentId, query: trigger.query }).map(
+          ? matchComposerProjectItems({ projects, environmentId, query: pathQuery }).map(
               (item) => ({ ...item, kind: "directory" as const }),
             )
           : []),
@@ -602,6 +647,21 @@ export function useComposerCommandMenu({
 
     return [];
   })();
+  const { items, trigger: settledTrigger } = settleComposerSearch({
+    trigger,
+    results,
+    // Found threads reach `threadShells` once the search has mounted their rows.
+    isPending: pathSearch.isPending || threadSearch.isPending || !threadSearch.rowsMounted,
+  });
+  if (settledTrigger !== trigger) {
+    setPreviousMenu(
+      settledTrigger && {
+        ownerKey,
+        selectionEnd: selection.end,
+        snapshot: { text: draftMessage, cursor: triggerCursor, trigger: settledTrigger },
+      },
+    );
+  }
 
   const insertSkillText = useStableCallback(
     (input: {

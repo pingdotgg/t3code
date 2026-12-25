@@ -226,6 +226,8 @@ export function useThreadSearch(
   /** The query `matches` are for, which lags the typed one while a search runs. */
   readonly query: string;
   readonly isPending: boolean;
+  /** The rows behind `matches` are in the shared thread registry. */
+  readonly rowsMounted: boolean;
   /** No environment could run the search for the current query, so an empty result is not "no matches". */
   readonly failed: boolean;
 } {
@@ -262,6 +264,7 @@ export function useThreadSearch(
     : { query: "", matches: EMPTY_THREAD_SEARCH_MATCHES };
   // The shown results' rows stay mounted until newer results replace them.
   const shownKey = visible.query === "" ? null : searchKeyOf(visible.query);
+  const [mountedKey, setMountedKey] = useState<string | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts the shown search results' rows into the shared thread registry until newer results replace them
   useEffect(() => {
     if (shownKey === null) return;
@@ -274,7 +277,9 @@ export function useThreadSearch(
         threadSearch.rows(shownKey, environmentId),
       ),
     );
+    const timer = setTimeout(() => setMountedKey(shownKey));
     return () => {
+      clearTimeout(timer);
       for (const release of releases) release();
     };
   }, [shownKey]);
@@ -282,6 +287,7 @@ export function useThreadSearch(
     matches: visible.matches,
     query: visible.query,
     isPending,
+    rowsMounted: shownKey === null || mountedKey === shownKey,
     failed,
   };
 }
