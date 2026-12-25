@@ -5,6 +5,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { artifactAttachment } from "@t3tools/shared/artifacts";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
@@ -2139,6 +2140,17 @@ function HtmlRenderEntry(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "html-render" }>;
 }) {
   const { threadRef } = useActions();
+  const embedWidth = useTimelineEmbedWidth();
+  const { artifact } = props.entry.render;
+  if (artifact) {
+    return (
+      <AttachmentFileCard
+        threadRef={threadRef}
+        attachment={artifactAttachment(artifact)}
+        maxWidth={embedWidth}
+      />
+    );
+  }
   return (
     <TimelineHtmlRender
       key={props.entry.render.attachmentId}

@@ -17,7 +17,7 @@ T4-only server features live in dedicated directories under `apps/server/src/` (
 
 Providers running in `deferred` or `deferred-proxy` mode discover tools through `tool_search` backed by [`apps/server/src/mcp/McpToolExposure.ts`](../../apps/server/src/mcp/McpToolExposure.ts).
 
-- **Domain-grouped activation.** Tools belong to one or more domains (`brain`, `channels`, `connectors`, `browser`, `mobile`, `workflows`, `machines`, `code`, `policy`). Agents can activate a whole domain in a single `tool_search` call by domain name, alias (e.g. `email`, `crm`, `ios`, `decision_queue`), or explicit `domain:<name>` filter (e.g. `domain:browser`, `domain:policy`).
+- **Domain-grouped activation.** Tools belong to one or more domains (`brain`, `channels`, `connectors`, `artifacts`, `browser`, `mobile`, `workflows`, `machines`, `code`, `policy`). Agents can activate a whole domain in a single `tool_search` call by domain name, alias (e.g. `email`, `crm`, `ios`, `decision_queue`), or explicit `domain:<name>` filter (e.g. `domain:browser`, `domain:policy`).
 - **Automatic T4 discovery.** `McpHttpServer.ts` passes `t4ExtensionRegistry.getToolDomainBindings()` into `McpToolExposure.make(...)`, so registering a new T4 toolkit with its domain and aliases automatically makes it discoverable to every provider without editing `McpToolExposure.ts`.
 - **Context budgets.**
   - `deferred-proxy` responses remain strictly capped at 8 KB (`MAX_PROXY_SCHEMA_BYTES`) regardless of how many tools match a domain; schemas degrade gracefully to `{ name, description }` before stopping.

@@ -113,6 +113,7 @@ import { AgentBridgeHub } from "@t3tools/provider-agent-bridge/server/AgentBridg
 import { CompanyBrain } from "../companyBrain/CompanyBrain.ts";
 import { CompanyChannels } from "../companyChannels/CompanyChannels.ts";
 import { Connectors } from "../connectors/Connectors.ts";
+import { ArtifactStore } from "../t4/artifacts/ArtifactStore.ts";
 import { PolicyKernelService } from "../t4/policy/PolicyKernelService.ts";
 import { WebsiteAccessService } from "../t4/websiteAccess/WebsiteAccessService.ts";
 import { BrowserCredentials } from "../browserCredentials/BrowserCredentials.ts";
@@ -322,6 +323,7 @@ const layerPeersAndHandoff = Layer.mergeAll(
 /** T4's tools only list here; nothing calls them. */
 const layerT4Services = Layer.mergeAll(
   Layer.mock(AgentBridgeHub)({}),
+  Layer.mock(ArtifactStore)({}),
   Layer.mock(BrowserCredentials)({}),
   Layer.mock(CompanyBrain)({}),
   Layer.mock(CompanyChannels)({}),

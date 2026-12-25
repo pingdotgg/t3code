@@ -136,6 +136,11 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.connectorsGoogleSignInStart]: AuthSettingsWriteScope,
   [WS_METHODS.connectorsOAuthSignInStart]: AuthSettingsWriteScope,
   [WS_METHODS.connectorsSignInWait]: AuthSettingsWriteScope,
+  [WS_METHODS.artifactsSave]: AuthFilesystemWriteScope,
+  [WS_METHODS.artifactsRestore]: AuthFilesystemWriteScope,
+  [WS_METHODS.artifactsRename]: AuthFilesystemWriteScope,
+  [WS_METHODS.artifactsKeep]: AuthFilesystemWriteScope,
+  [WS_METHODS.artifactsRemove]: AuthFilesystemWriteScope,
   // Decision resolutions and boundary policies govern cross-company & external-action trust.
   [WS_METHODS.decisionQueueResolve]: AuthSettingsWriteScope,
   [WS_METHODS.decisionQueueSetPolicy]: AuthSettingsWriteScope,

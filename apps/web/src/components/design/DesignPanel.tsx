@@ -12,7 +12,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { T, useGT } from "gt-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 
 import { useAssetUrlState } from "~/assets/assetUrls";
 import { observeResize } from "~/lib/observeResize";
@@ -53,11 +53,22 @@ interface DesignPanelProps {
   readonly workspaceMutationId: string | null;
 }
 
+interface DesignListProps extends DesignPanelProps {
+  /** The thread's artifacts, above the files it only wrote. */
+  readonly before?: ReactNode;
+  readonly heading?: ReactNode;
+  /** Files already kept as artifacts, which would show twice. */
+  readonly hiddenNames?: ReadonlySet<string>;
+  readonly onKeep?: ((path: string) => Promise<void>) | undefined;
+}
+
 /** Everything visual the thread made, laid out as artboards. */
-export function DesignPanel(props: DesignPanelProps) {
+export function DesignPanel(props: DesignListProps) {
   const gt = useGT();
   const rows = useQuietThreadVisibleTurnItems(props.threadRef);
-  const designs = deriveThreadDesigns(rows, props.workspaceRoot);
+  const designs = deriveThreadDesigns(rows, props.workspaceRoot).filter(
+    (design) => props.hiddenNames?.has(design.name) !== true,
+  );
   const [focusedPath, setFocusedPath] = useState<string | null>(null);
   const focused = designs.find((design) => design.path === focusedPath);
 
@@ -81,6 +92,7 @@ export function DesignPanel(props: DesignPanelProps) {
             <ArrowLeftIcon />
           </Button>
           <span className="min-w-0 flex-1 truncate text-sm font-medium">{focused.name}</span>
+          {props.onKeep ? <KeepButton path={focused.path} onKeep={props.onKeep} /> : null}
           <Button size="sm" variant="ghost" onClick={() => openInFiles(focused)}>
             <SquareArrowOutUpRightIcon />
             <T context="button, opens the design file">Open file</T>
@@ -91,6 +103,10 @@ export function DesignPanel(props: DesignPanelProps) {
     );
   }
 
+  if (designs.length === 0 && props.before) {
+    return <div className="min-h-0 flex-1 overflow-y-auto pb-4">{props.before}</div>;
+  }
+
   if (designs.length === 0) {
     return (
       <Empty size="compact">
@@ -99,11 +115,11 @@ export function DesignPanel(props: DesignPanelProps) {
         </EmptyMedia>
         <EmptyHeader>
           <EmptyTitle>
-            <T>Nothing designed yet</T>
+            <T>No artifacts yet</T>
           </EmptyTitle>
           <EmptyDescription>
-            <T>Pages, images, slides and documents this thread makes show up here.</T>{" "}
-            <T>Ask for a landing page, a deck, a one-pager or a social graphic.</T>
+            <T>Ask for a document, a landing page, a deck or a spreadsheet.</T>{" "}
+            <T>It opens here, and every version is kept.</T>
           </EmptyDescription>
         </EmptyHeader>
       </Empty>
@@ -112,9 +128,11 @@ export function DesignPanel(props: DesignPanelProps) {
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
+      {props.before}
+      {props.heading}
       <ul className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-4 p-4">
         {designs.map((design) => (
-          <li key={design.path}>
+          <li key={design.path} className="relative">
             <button
               type="button"
               className="group flex w-full flex-col gap-1.5 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
@@ -132,10 +150,37 @@ export function DesignPanel(props: DesignPanelProps) {
                 </span>
               </span>
             </button>
+            {props.onKeep ? (
+              // The button is see-through, and most pages under it are white.
+              <span className="absolute top-1.5 right-1.5 rounded-md bg-popover">
+                <KeepButton path={design.path} onKeep={props.onKeep} />
+              </span>
+            ) : null}
           </li>
         ))}
       </ul>
     </div>
+  );
+}
+
+/** The thread's own file can be cleaned up with its folder. Keeping it stores a copy. */
+function KeepButton(props: {
+  readonly path: string;
+  readonly onKeep: (path: string) => Promise<void>;
+}) {
+  const [keeping, setKeeping] = useState(false);
+  return (
+    <Button
+      size="xs"
+      variant="outline"
+      disabled={keeping}
+      onClick={() => {
+        setKeeping(true);
+        void props.onKeep(props.path).finally(() => setKeeping(false));
+      }}
+    >
+      <T context="button, saves a file the agent wrote as an artifact">Keep</T>
+    </Button>
   );
 }
 

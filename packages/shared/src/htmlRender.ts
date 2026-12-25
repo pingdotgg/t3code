@@ -4,6 +4,7 @@ import {
   type ThemeAppearance,
   type ThemeColors,
 } from "./themePalettes.ts";
+import { type ArtifactReference, artifactReferencesEqual } from "./artifacts.ts";
 import { GENERIC_MIME_TYPES } from "./image.ts";
 import {
   HOST_CONTEXT_CHANGED_METHOD,
@@ -41,7 +42,17 @@ export interface HtmlRenderReference {
   readonly title: string;
   readonly height: number;
   readonly heights?: ReadonlyArray<readonly [width: number, height: number]>;
+  /** T4: a published artifact, which clients show as a card that opens it, not as a frame. */
+  readonly artifact?: ArtifactReference;
 }
+
+/** An artifact card's row in a thread, sized so lists can lay it out before it mounts. */
+export const artifactCardReference = (artifact: ArtifactReference): HtmlRenderReference => ({
+  attachmentId: artifact.attachmentId,
+  title: artifact.title,
+  height: HTML_RENDER_MIN_HEIGHT,
+  artifact,
+});
 
 export const HTML_RENDER_MEASURE_WIDTHS = [320, 375, 430, 520, 640, 728, 860, 1000, 1144] as const;
 
@@ -96,6 +107,7 @@ export function htmlRenderReferencesEqual(left: HtmlRenderReference, right: Html
     left.attachmentId === right.attachmentId &&
     left.title === right.title &&
     left.height === right.height &&
+    artifactReferencesEqual(left.artifact, right.artifact) &&
     (left.heights ?? []).length === (right.heights ?? []).length &&
     (left.heights ?? []).every(
       ([width, height], index) =>

@@ -17,6 +17,7 @@ import {
   registerReadAloudFeed,
 } from "../read-aloud/readAloudFollow";
 import { resolveWorktreeSetupAnchorIndex } from "./worktree-setup-state";
+import { artifactAttachment } from "@t3tools/shared/artifacts";
 import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { Sheet } from "../../components/ui/Sheet";
@@ -2504,6 +2505,17 @@ function renderFeedEntry(
         providerStartingLabel={entry.providerStartingLabel}
         providerStartingDriver={entry.providerStartingDriver}
         streamingSource={entry.streamingSource}
+      />
+    );
+  }
+
+  if (entry.type === "html-render" && entry.render.artifact) {
+    return (
+      <MessageAttachmentFile
+        environmentId={props.environmentId}
+        attachment={artifactAttachment(entry.render.artifact)}
+        onPressPreview={props.onPressPreview}
+        onPlaybackStart={props.onPlaybackStart}
       />
     );
   }
@@ -5290,7 +5302,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         : resolveThreadFeedFixedItemSize("run-fold");
     }
     if (entry.type === "html-render") {
-      return htmlRenderRowHeight(htmlRenderFrameHeight(entry.render, contentWidth));
+      return entry.render.artifact
+        ? undefined
+        : htmlRenderRowHeight(htmlRenderFrameHeight(entry.render, contentWidth));
     }
     if (workRowSizing.fixedRowHeight === undefined) {
       return undefined;

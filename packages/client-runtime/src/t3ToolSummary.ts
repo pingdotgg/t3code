@@ -1136,6 +1136,52 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "artifact-publish": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Published ${{ count }} artifact`,
+                other: part`Published ${{ count }} artifacts`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to publish ${{ count }} artifact`,
+                other: part`Tried to publish ${{ count }} artifacts`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "artifact-read": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Read ${{ count }} artifact`,
+                other: part`Read ${{ count }} artifacts`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to read ${{ count }} artifact`,
+                other: part`Tried to read ${{ count }} artifacts`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "send-to-user": {
       const count = selected.length;
       label = done

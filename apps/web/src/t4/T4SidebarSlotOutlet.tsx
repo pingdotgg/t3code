@@ -1,3 +1,5 @@
+import "./registerExtensions";
+
 import { Fragment, useSyncExternalStore } from "react";
 
 import {

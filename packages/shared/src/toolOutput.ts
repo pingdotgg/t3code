@@ -5,6 +5,12 @@ import {
 import * as Predicate from "effect/Predicate";
 
 import {
+  ARTIFACT_PUBLISH_TOOL_NAME,
+  type ArtifactReference,
+  readArtifactReference,
+} from "./artifacts.ts";
+import {
+  artifactCardReference,
   HTML_RENDER_TOOL_NAME,
   readHtmlRenderReference,
   type HtmlRenderReference,
@@ -57,6 +63,7 @@ interface CompactToolOutput {
   scheduledTaskId?: string;
   status?: "rolled_back";
   htmlRender?: HtmlRenderReference;
+  artifact?: ArtifactReference;
   [MCP_APP_OUTPUT_KEY]?: McpAppReference;
   thread?: { threadId: string; title?: string; link?: string };
   threads?: Array<{ threadId?: string; status?: "rolled_back" }>;
@@ -221,6 +228,8 @@ export function compactDynamicToolOutput(
     if (homeWidgetId !== undefined) output.homeWidgetId = homeWidgetId;
     const htmlRender = readHtmlRenderReference(data.htmlRender);
     if (htmlRender !== undefined) output.htmlRender = htmlRender;
+    const artifact = readArtifactReference(data.artifact);
+    if (artifact !== undefined) output.artifact = artifact;
     const mcpApp = readMcpAppReference(data[MCP_APP_OUTPUT_KEY]);
     if (mcpApp !== undefined) output[MCP_APP_OUTPUT_KEY] = mcpApp;
     const thread = Predicate.isObject(data.thread) ? data.thread : undefined;
@@ -295,10 +304,14 @@ export function htmlRenderFromToolItem(item: {
   readonly toolName: string | null | undefined;
   readonly output?: unknown;
 }): HtmlRenderReference | undefined {
-  if (
-    item.toolName !== OPENCODE_CODE_MODE_TOOL_NAME &&
-    resolveT3McpToolId(item.toolName) !== HTML_RENDER_TOOL_NAME
-  ) {
+  const tool = resolveT3McpToolId(item.toolName);
+  if (tool === ARTIFACT_PUBLISH_TOOL_NAME) {
+    const published = compactDynamicToolOutput(item.output);
+    return published?.isError || published?.artifact === undefined
+      ? undefined
+      : artifactCardReference(published.artifact);
+  }
+  if (item.toolName !== OPENCODE_CODE_MODE_TOOL_NAME && tool !== HTML_RENDER_TOOL_NAME) {
     return undefined;
   }
   const output = compactDynamicToolOutput(item.output);

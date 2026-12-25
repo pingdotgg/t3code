@@ -302,6 +302,14 @@
       "types": "./src/state/connectors.ts",
       "default": "./src/state/connectors.ts"
     },
+    "./state/artifactAutosave": {
+      "types": "./src/state/artifactAutosave.ts",
+      "default": "./src/state/artifactAutosave.ts"
+    },
+    "./state/artifacts": {
+      "types": "./src/state/artifacts.ts",
+      "default": "./src/state/artifacts.ts"
+    },
     "./state/decisionQueue": {
       "types": "./src/state/decisionQueue.ts",
       "default": "./src/state/decisionQueue.ts"

@@ -22,6 +22,7 @@ import { responseContextRecord } from "~/lib/composerContextRecords";
 import { Button } from "../ui/button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { ThreadFindTimelineContext } from "./ThreadFindProvider";
+import { ArtifactCard } from "../artifacts/ArtifactCard";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { McpAppFrame } from "./McpAppFrame";
 import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
@@ -479,6 +480,16 @@ export function HtmlRenderTimelineRow({
   const { onAppFullscreenChange } = ctx;
   const onFullscreenChange = (fullscreen: boolean) => onAppFullscreenChange(row.id, fullscreen);
 
+  if (row.htmlRender.artifact) {
+    return (
+      <div className="min-w-0 px-1 py-1">
+        <ArtifactCard
+          artifact={row.htmlRender.artifact}
+          threadRef={ctx.renderHtmlRender ? null : ctx.threadRef}
+        />
+      </div>
+    );
+  }
   if (ctx.renderHtmlRender) {
     return <div className="min-w-0 px-1">{ctx.renderHtmlRender(row)}</div>;
   }

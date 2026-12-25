@@ -50,7 +50,7 @@ import {
   Files,
   Globe2,
   MessagesSquare,
-  Palette,
+  Layers,
   Plus,
   Smartphone,
   TerminalSquare,
@@ -223,7 +223,7 @@ const SURFACE_DISABLED_REASONS = {
   terminal: msg("Terminal surfaces are only available from a project thread."),
   files: msg("Files are only available when a project is open."),
   diff: msg("Diff is only available for server threads in Git repositories."),
-  design: msg("Design is only available from a project thread."),
+  design: msg("Artifacts are only available from a project thread."),
   pullRequest: msg("This thread's branch has no pull request yet."),
   pullRequests: msg("This thread has no linked items."),
   device: msg("Devices are only available from a thread."),
@@ -428,9 +428,9 @@ function RightPanelEmptyState(props: {
       onClick: props.onAddFiles,
     },
     {
-      label: msg("Design"),
-      description: msg("Pages, images, slides and documents this thread made."),
-      icon: Palette,
+      label: msg("Artifacts"),
+      description: msg("Documents, pages, slides and images this thread made."),
+      icon: Layers,
       shortcut: "G",
       available: props.designAvailable,
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.design),
@@ -682,7 +682,7 @@ function surfaceTitle(
     case "diff":
       return resolve(msg("Diff"));
     case "design":
-      return resolve(msg("Design"));
+      return resolve(msg("Artifacts"));
     case "files":
       return resolve(msg("Files"));
     case "file":
@@ -782,7 +782,7 @@ function SurfaceIcon({
     case "files":
       return <Files className="size-3 shrink-0" />;
     case "design":
-      return <Palette className="size-3 shrink-0" />;
+      return <Layers className="size-3 shrink-0" />;
     case "file":
       return (
         <PierreEntryIcon
@@ -1415,8 +1415,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       onClick: props.onAddFiles,
     },
     {
-      label: msg("Design"),
-      icon: Palette,
+      label: msg("Artifacts"),
+      icon: Layers,
       shortcut: "G",
       available: props.designAvailable,
       disabledReason: messages(SURFACE_DISABLED_REASONS.design),

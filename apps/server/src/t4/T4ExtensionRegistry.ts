@@ -10,6 +10,8 @@ import type { McpToolDomain, ToolDomainBinding } from "../mcp/McpToolExposure.ts
 import * as OrchestratorMcpService from "../mcp/OrchestratorMcpService.ts";
 import * as AgentBridgeHandlers from "../mcp/toolkits/agentBridge/handlers.ts";
 import { AgentBridgeToolkit } from "../mcp/toolkits/agentBridge/tools.ts";
+import * as ArtifactsHandlers from "../mcp/toolkits/artifacts/handlers.ts";
+import { ArtifactsToolkit } from "../mcp/toolkits/artifacts/tools.ts";
 import * as CompanyBrainHandlers from "../mcp/toolkits/companyBrain/handlers.ts";
 import { CompanyBrainToolkit } from "../mcp/toolkits/companyBrain/tools.ts";
 import * as CompanyChannelsHandlers from "../mcp/toolkits/companyChannels/handlers.ts";
@@ -443,6 +445,38 @@ const decisionQueueExtension = defineT4Extension({
   },
 });
 
+const artifactsExtension = defineT4Extension({
+  id: "t4.artifacts",
+  name: "Artifacts",
+  summary: "Documents, pages, decks and images agents hand over, kept with every version.",
+  domain: "artifacts",
+  aliases: [
+    "artifact",
+    "document",
+    "documents",
+    "docx",
+    "deck",
+    "slides",
+    "publish",
+    "deliverable",
+  ],
+  mcpToolkits: [
+    defineT4McpToolkit({
+      id: "t4.artifacts.mcp",
+      name: "Artifacts Toolkit",
+      domain: "artifacts",
+      summary: "Publish finished files beside the chat and read back the user's edits.",
+      toolkit: ArtifactsToolkit,
+      handlers: ArtifactsHandlers.layer,
+    }),
+  ],
+  metadata: {
+    services: ["ArtifactStore"],
+    httpRoutes: ["/api/artifacts/frame"],
+    migrations: [3],
+  },
+});
+
 /** Single composition point for all built-in T4 server extensions and MCP toolkits. */
 export const t4ExtensionRegistry = createT4ExtensionRegistry([
   agentBridgeExtension,
@@ -451,4 +485,5 @@ export const t4ExtensionRegistry = createT4ExtensionRegistry([
   companyBrainExtension,
   websiteAccessExtension,
   decisionQueueExtension,
+  artifactsExtension,
 ]);

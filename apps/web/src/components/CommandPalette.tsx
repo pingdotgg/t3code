@@ -88,6 +88,7 @@ import {
   SquarePenIcon,
   TextSearchIcon,
   UserPlusIcon,
+  LayersIcon,
   WorkflowIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
@@ -634,6 +635,9 @@ function OpenCommandPaletteDialog(props: {
       )
     : undefined;
   const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
+  const artifactsReachable = environments.some(
+    (environment) => environment.serverConfig?.environment.capabilities.artifacts === true,
+  );
   const serverConfigs = useServerConfigs();
   const activeThreadServerConfig = serverConfigs.get(
     activeThread?.environmentId ?? ("" as EnvironmentId),
@@ -2471,6 +2475,19 @@ function OpenCommandPaletteDialog(props: {
       );
     },
   });
+
+  if (artifactsReachable) {
+    actionItems.push({
+      kind: "action",
+      value: "action:artifacts",
+      searchTerms: ["artifacts", "library", "documents", "pages", "slides", "designs", "files"],
+      title: gt`Open artifacts`,
+      icon: <LayersIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/artifacts", search: {} });
+      },
+    });
+  }
 
   if (workflowsReachable) {
     actionItems.push({

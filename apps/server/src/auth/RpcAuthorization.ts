@@ -150,6 +150,10 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.companyBrainListRecords]: AuthFilesystemReadScope,
   [WS_METHODS.companyBrainReadRecord]: AuthFilesystemReadScope,
   [WS_METHODS.companyBrainSourceStatus]: AuthFilesystemReadScope,
+  // Artifacts are files, so a viewer of threads alone cannot read them.
+  [WS_METHODS.artifactsList]: AuthFilesystemReadScope,
+  [WS_METHODS.artifactsGet]: AuthFilesystemReadScope,
+  [WS_METHODS.artifactsChanges]: AuthFilesystemReadScope,
   // Decision queue items can hold private owner-review replies; require owner settings-write or file-read parity.
   [WS_METHODS.decisionQueueList]: AuthSettingsWriteScope,
   [WS_METHODS.decisionQueueListPolicies]: AuthSettingsWriteScope,

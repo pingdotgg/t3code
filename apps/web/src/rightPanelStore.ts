@@ -225,6 +225,8 @@ interface RightPanelStoreState {
   /** Records the title the linked environment gave, so the tab and a reopened one show it. */
   setLinkedThreadTitle: (ref: ScopedThreadRef, surfaceId: string, title: string) => void;
   openDevice: (ref: ScopedThreadRef, target: DeviceTabTarget, automatic?: boolean) => void;
+  /** T4: shows the Artifacts tab for work an agent just published, leaving keyboard focus alone. */
+  revealDesign: (ref: ScopedThreadRef) => void;
   /** Drops a powered-off device's tab from every thread, so an agent can still open it again. */
   closeStoppedDevice: (
     environmentId: string,
@@ -1068,6 +1070,8 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               (state.userActionRevisionByThreadKey[threadKey] ?? 0) ===
                 expectedUserActionRevision &&
               activePanel !== "diff" &&
+              // T4: a finished turn's diff does not cover the artifact it published.
+              activePanel !== "design" &&
               !pullRequestActive;
             // Record the offer even when refused, so a revisit does not retry this turn.
             return automaticUpdate(state, threadKey, (thread) => ({
@@ -1154,6 +1158,12 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               existing ?? surface,
             );
           }),
+        ),
+      revealDesign: (ref) =>
+        set((state) =>
+          automaticUpdate(state, scopedThreadKey(rightPanelHostRef(ref)), (current) =>
+            upsertSurface(current, singletonSurface("design")),
+          ),
         ),
       openThread: (ref, threadId) =>
         set((state) =>

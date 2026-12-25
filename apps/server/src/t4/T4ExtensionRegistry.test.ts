@@ -58,6 +58,7 @@ describe("T4ExtensionRegistry", () => {
       "t4.company-brain",
       "t4.website-access",
       "t4.decision-queue",
+      "t4.artifacts",
     ]);
 
     const allToolNames = t4ExtensionRegistry
@@ -79,6 +80,8 @@ describe("T4ExtensionRegistry", () => {
       "t3_connector_tool",
       "t3_connectors_search",
       "t3_team_activity",
+      "t4_artifact_publish",
+      "t4_artifact_read",
       "t4_decision_request",
       "t4_decision_status",
       "t4_policy_check",

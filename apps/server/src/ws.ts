@@ -21,7 +21,6 @@ import {
   EnvironmentAuthorizationError,
   type AuthAccessStreamEvent,
   type AuthEnvironmentScope,
-  companyMemberIdFromSubject,
 } from "@t3tools/contracts/auth";
 import {
   CommandId,
@@ -3458,10 +3457,7 @@ const layerWsRpc = (
   museCompanies?: Parameters<typeof T4WsRpc.layer>[0]["museCompanies"],
 ) =>
   Layer.mergeAll(
-    T4WsRpc.layer({
-      memberId: companyMemberIdFromSubject(currentSession.subject) ?? undefined,
-      museCompanies,
-    }),
+    T4WsRpc.layer({ session: currentSession, museCompanies }),
     layerServerConfigWsRpc({
       currentSession,
       settingsClient,

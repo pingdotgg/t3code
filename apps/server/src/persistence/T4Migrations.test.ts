@@ -38,7 +38,14 @@ it.layer(NodeServices.layer)("T4 migrations at startup", (it) => {
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
           yield* sql`DROP TABLE t4_sql_migrations`;
-          for (const table of ["muse_messages", "muse_threads", "muse_meta", "muse_bridge_token"]) {
+          for (const table of [
+            "muse_messages",
+            "muse_threads",
+            "muse_meta",
+            "muse_bridge_token",
+            "t4_artifact_versions",
+            "t4_artifacts",
+          ]) {
             yield* sql`DROP TABLE ${sql(table)}`;
           }
           for (const column of created) {
@@ -55,8 +62,9 @@ it.layer(NodeServices.layer)("T4 migrations at startup", (it) => {
       yield* open(
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
-          assert.lengthOf(yield* sql`SELECT 1 FROM t4_sql_migrations`, 2);
+          assert.lengthOf(yield* sql`SELECT 1 FROM t4_sql_migrations`, 3);
           assert.lengthOf(yield* sql`SELECT id FROM muse_threads`, 0);
+          assert.lengthOf(yield* sql`SELECT id FROM t4_artifacts`, 0);
         }),
       );
     }),

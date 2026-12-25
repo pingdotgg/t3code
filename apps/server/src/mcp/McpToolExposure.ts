@@ -33,6 +33,7 @@ const MCP_TOOL_DOMAINS = [
   "machines",
   "code",
   "policy",
+  "artifacts",
 ] as const;
 
 export type McpToolDomain = (typeof MCP_TOOL_DOMAINS)[number];

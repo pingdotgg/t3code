@@ -11,11 +11,7 @@ Ask an agent for a visual (e.g. "show this as a chart" or "make a collage of the
 - **Preview browser**: Before publishing, agents verify their visual with T3 Code's bundled headless Chromium (~120 MB one-time download, shared with [remote browser tabs](./remote-access.md#browser-host-setup)).
 - **Network restrictions**: Previews can load public CDN assets but block private/local-network IPs. If Clash/Mihomo fake-IP DNS causes CDN loads to fail, inline the resource, add the host to `fake-ip-filter`, or switch proxy DNS to `redir-host`.
 
-## Design tab
-
-For work you keep, such as a landing page, a slide deck, a one-pager, a poster, or a Word or Excel file, open **Design** from the right panel's **+** menu. It lays out every page, image, slide deck and document the thread wrote as artboards, and refreshes as the agent edits them. Select a page or image to view it full size in the tab. Slides, documents, spreadsheets and PDFs open in the Files tab. Design is on web and desktop.
-
-To keep a company's designs on brand, fill in `company/DESIGN.md` with its colors, type, logo, and what to avoid. New companies get the file with the company brain, and Muse and Grok Bot read it with every task. Other agents read it when they use a skill that looks for it.
+For work you keep, such as a landing page, a slide deck, or a Word or Excel file, see [Artifacts](./artifacts.md).
 
 ## MCP apps
 

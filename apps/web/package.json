@@ -15,10 +15,13 @@
   "dependencies": {
     "@base-ui/react": "^1.9.0",
     "@betteroffice/docx": "0.7.1",
+    "@betteroffice/docx-react": "0.7.1",
     "@betteroffice/fonts": "0.6.0",
     "@betteroffice/fonts-cjk": "0.6.0",
     "@betteroffice/pptx": "0.7.1",
+    "@betteroffice/pptx-react": "0.7.1",
     "@betteroffice/xlsx": "0.7.1",
+    "@betteroffice/xlsx-react": "0.7.1",
     "@clerk/clerk-js": "catalog:",
     "@clerk/electron": "catalog:",
     "@clerk/react": "catalog:",

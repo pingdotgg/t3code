@@ -562,6 +562,19 @@ import {
   CompanyOutbox,
 } from "./companyChannels.ts";
 import {
+  Artifact,
+  ArtifactChange,
+  ArtifactError,
+  ArtifactInput,
+  ArtifactKeepInput,
+  ArtifactList,
+  ArtifactListInput,
+  ArtifactRemoveResult,
+  ArtifactRenameInput,
+  ArtifactRestoreInput,
+  ArtifactSaveInput,
+} from "./artifacts.ts";
+import {
   BoundaryPolicyListResult,
   BoundaryPolicyRevokeInput,
   BoundaryPolicyRevokeResult,
@@ -810,6 +823,14 @@ export const WS_METHODS = {
   companyBrainConnect: "companyBrain.connect",
   companyBrainSync: "companyBrain.sync",
   companyBrainDisconnect: "companyBrain.disconnect",
+  artifactsList: "artifacts.list",
+  artifactsGet: "artifacts.get",
+  artifactsChanges: "artifacts.changes",
+  artifactsSave: "artifacts.save",
+  artifactsRestore: "artifacts.restore",
+  artifactsRename: "artifacts.rename",
+  artifactsKeep: "artifacts.keep",
+  artifactsRemove: "artifacts.remove",
   decisionQueueList: "decisionQueue.list",
   decisionQueueResolve: "decisionQueue.resolve",
   decisionQueueListPolicies: "decisionQueue.listPolicies",
@@ -1469,6 +1490,57 @@ const WsConnectorsSignInWaitRpc = Rpc.make(WS_METHODS.connectorsSignInWait, {
   payload: ConnectorSignInWaitInput,
   success: Connector,
   error: connectorErrors,
+});
+
+const artifactErrors = Schema.Union([ArtifactError, EnvironmentAuthorizationError]);
+
+const WsArtifactsListRpc = Rpc.make(WS_METHODS.artifactsList, {
+  payload: ArtifactListInput,
+  success: ArtifactList,
+  error: artifactErrors,
+});
+
+const WsArtifactsGetRpc = Rpc.make(WS_METHODS.artifactsGet, {
+  payload: ArtifactInput,
+  success: Artifact,
+  error: artifactErrors,
+});
+
+const WsArtifactsChangesRpc = Rpc.make(WS_METHODS.artifactsChanges, {
+  payload: Schema.Struct({}),
+  success: ArtifactChange,
+  error: artifactErrors,
+  stream: true,
+});
+
+const WsArtifactsSaveRpc = Rpc.make(WS_METHODS.artifactsSave, {
+  payload: ArtifactSaveInput,
+  success: Artifact,
+  error: artifactErrors,
+});
+
+const WsArtifactsRestoreRpc = Rpc.make(WS_METHODS.artifactsRestore, {
+  payload: ArtifactRestoreInput,
+  success: Artifact,
+  error: artifactErrors,
+});
+
+const WsArtifactsRenameRpc = Rpc.make(WS_METHODS.artifactsRename, {
+  payload: ArtifactRenameInput,
+  success: Artifact,
+  error: artifactErrors,
+});
+
+const WsArtifactsKeepRpc = Rpc.make(WS_METHODS.artifactsKeep, {
+  payload: ArtifactKeepInput,
+  success: Artifact,
+  error: artifactErrors,
+});
+
+const WsArtifactsRemoveRpc = Rpc.make(WS_METHODS.artifactsRemove, {
+  payload: ArtifactInput,
+  success: ArtifactRemoveResult,
+  error: artifactErrors,
 });
 
 const decisionQueueErrors = Schema.Union([DecisionQueueError, EnvironmentAuthorizationError]);
@@ -3427,6 +3499,14 @@ export const WsRpcGroup = RpcGroup.make(
   WsCompanyBrainConnectRpc,
   WsCompanyBrainSyncRpc,
   WsCompanyBrainDisconnectRpc,
+  WsArtifactsListRpc,
+  WsArtifactsGetRpc,
+  WsArtifactsChangesRpc,
+  WsArtifactsSaveRpc,
+  WsArtifactsRestoreRpc,
+  WsArtifactsRenameRpc,
+  WsArtifactsKeepRpc,
+  WsArtifactsRemoveRpc,
   WsDecisionQueueListRpc,
   WsDecisionQueueResolveRpc,
   WsDecisionQueueListPoliciesRpc,

@@ -1,3 +1,4 @@
+import type { ArtifactId, ArtifactKeepInput } from "@t3tools/contracts/artifacts";
 import * as AgentBridgeHub from "@t3tools/provider-agent-bridge/server/AgentBridgeHub";
 import { DecisionQueueError } from "@t3tools/contracts/decisionQueue";
 import { MuseBridgeError } from "@t3tools/contracts/muse";
@@ -9,6 +10,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 
+import type * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as BrowserCredentials from "../browserCredentials/BrowserCredentials.ts";
 import * as CompanyBrain from "../companyBrain/CompanyBrain.ts";
 import * as CompanyBrainSource from "../companyBrain/CompanyBrainSource.ts";
@@ -16,6 +18,10 @@ import * as CompanyChannels from "../companyChannels/CompanyChannels.ts";
 import * as Connectors from "../connectors/Connectors.ts";
 import * as MuseBridge from "../muse/MuseBridge.ts";
 import * as RpcInstrumentation from "../observability/RpcInstrumentation.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import { threadWorkspaceRoot } from "../project/threadWorkspaceRoot.ts";
+import * as ArtifactStore from "./artifacts/ArtifactStore.ts";
+import { makeCompanyMemberFence } from "./companyMemberFence.ts";
 import * as PolicyKernelService from "./policy/PolicyKernelService.ts";
 import * as WebsiteAccessService from "./websiteAccess/WebsiteAccessService.ts";
 
@@ -65,6 +71,14 @@ export const T4_WS_RPC_TAGS = [
   WS_METHODS.companyBrainConnect,
   WS_METHODS.companyBrainSync,
   WS_METHODS.companyBrainDisconnect,
+  WS_METHODS.artifactsList,
+  WS_METHODS.artifactsGet,
+  WS_METHODS.artifactsChanges,
+  WS_METHODS.artifactsSave,
+  WS_METHODS.artifactsRestore,
+  WS_METHODS.artifactsRename,
+  WS_METHODS.artifactsKeep,
+  WS_METHODS.artifactsRemove,
   WS_METHODS.decisionQueueList,
   WS_METHODS.decisionQueueResolve,
   WS_METHODS.decisionQueueListPolicies,
@@ -119,13 +133,44 @@ const toDecisionQueueError = (error: PolicyKernelService.PolicyKernelError) => {
 const toWebsiteAccessRpcError = (error: WebsiteAccessService.WebsiteAccessError) =>
   new WebsiteAccessRpcError({ reason: error.reason, message: error.message });
 
-/** Handlers for one connection. `memberId` is the connected teammate; absent for the owner. */
+/** Handlers for one connection. */
 export const layer = (options: {
-  readonly memberId: string | undefined;
+  readonly session: EnvironmentAuth.AuthenticatedSession;
   readonly museCompanies: AgentBridgeHub.CompanyAccess | undefined;
 }) =>
   T4WsRpcGroup.toLayer(
     Effect.gen(function* () {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const member = makeCompanyMemberFence(options.session, threads.getThreadShell);
+      const artifacts = yield* ArtifactStore.ArtifactStore;
+      /** An artifact belongs to whoever started the thread that made it. */
+      const changeArtifact = <A, E, R>(id: ArtifactId, change: Effect.Effect<A, E, R>) =>
+        artifacts.get(id).pipe(
+          Effect.tap(({ threadId }) =>
+            threadId === null
+              ? member.assertNotFenced("change this artifact")
+              : member.assertMayChange([threadId]),
+          ),
+          Effect.andThen(change),
+        );
+      const keepArtifact = Effect.fn("T4WsRpc.keepArtifact")(function* ({
+        threadId,
+        path,
+      }: ArtifactKeepInput) {
+        yield* member.assertMayChange([threadId]);
+        const thread = yield* threads
+          .getThreadShell(threadId)
+          .pipe(Effect.orElseSucceed(() => null));
+        const { artifact } = yield* artifacts.publishFile({
+          path,
+          root: yield* threadWorkspaceRoot(threadId),
+          confined: false,
+          threadId,
+          projectId: thread?.projectId ?? null,
+          author: "user",
+        });
+        return artifact;
+      });
       const browserCredentials = yield* BrowserCredentials.BrowserCredentials;
       const companyChannels = yield* CompanyChannels.CompanyChannels;
       const connectors = yield* Connectors.Connectors;
@@ -179,11 +224,11 @@ export const layer = (options: {
         [WS_METHODS.museSend]: (input) =>
           museBridge.send(input).pipe(Effect.mapError(toMuseBridgeError)),
         [WS_METHODS.museCompanyGet]: ({ projectId }) =>
-          options.memberId === undefined && options.museCompanies
+          member.memberId === undefined && options.museCompanies
             ? options.museCompanies.get(projectId)
             : Effect.succeed(null),
         [WS_METHODS.museCompanyChange]: (input) =>
-          options.memberId === undefined && options.museCompanies
+          member.memberId === undefined && options.museCompanies
             ? options.museCompanies.change(input)
             : Effect.fail(
                 new MuseBridgeError({
@@ -210,6 +255,20 @@ export const layer = (options: {
         [WS_METHODS.companyBrainSync]: ({ projectId }) => companyBrainSource.sync(projectId),
         [WS_METHODS.companyBrainDisconnect]: ({ projectId }) =>
           companyBrainSource.disconnect(projectId),
+        [WS_METHODS.artifactsList]: (input) => artifacts.list(input),
+        [WS_METHODS.artifactsGet]: ({ artifactId }) => artifacts.get(artifactId),
+        [WS_METHODS.artifactsChanges]: () => artifacts.changes,
+        [WS_METHODS.artifactsSave]: (input) =>
+          changeArtifact(input.artifactId, artifacts.save(input)),
+        [WS_METHODS.artifactsRestore]: (input) =>
+          changeArtifact(input.artifactId, artifacts.restore(input)),
+        [WS_METHODS.artifactsRename]: (input) =>
+          changeArtifact(input.artifactId, artifacts.rename(input)),
+        [WS_METHODS.artifactsRemove]: ({ artifactId }) =>
+          changeArtifact(artifactId, artifacts.remove(artifactId)).pipe(
+            Effect.map((removed) => ({ removed })),
+          ),
+        [WS_METHODS.artifactsKeep]: keepArtifact,
         [WS_METHODS.decisionQueueList]: (input) =>
           policyKernel.listDecisions({ ...input, viewerRole: "owner" }).pipe(
             Effect.map((decisions) => ({ decisions })),
@@ -264,6 +323,7 @@ export const shared = Effect.gen(function* () {
     | Connectors.Connectors
     | PolicyKernelService.PolicyKernelService
     | WebsiteAccessService.WebsiteAccessService
+    | ArtifactStore.ArtifactStore
     | MuseBridge.MuseBridge
     | CompanyBrain.CompanyBrain
     | CompanyBrainSource.CompanyBrainSource
@@ -278,6 +338,7 @@ export const shared = Effect.gen(function* () {
         Connectors.Connectors,
         PolicyKernelService.PolicyKernelService,
         WebsiteAccessService.WebsiteAccessService,
+        ArtifactStore.ArtifactStore,
         MuseBridge.MuseBridge,
         CompanyBrain.CompanyBrain,
         CompanyBrainSource.CompanyBrainSource,
