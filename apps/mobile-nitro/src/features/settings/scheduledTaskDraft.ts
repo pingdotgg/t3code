@@ -8,8 +8,7 @@ import {
   type ScheduledTaskSendMode,
   type ScheduledTaskThreadMode,
 } from "@t3tools/contracts/scheduledTask";
-import type { ProviderRuntimeModeLimit, ServerProviderModel } from "@t3tools/contracts/server";
-import { scheduledTaskRuntimeModeNotice } from "@t3tools/client-runtime/scheduled-task-runtime-mode";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 import { webhookFilterDraftsChanged } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { withImplicitFastModeDefault } from "@t3tools/shared/model";
 import * as Atom from "effect/reactivity/Atom";
@@ -17,7 +16,6 @@ import { msg } from "gt-i18n";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import type { RuntimeModeChoice } from "../modelPicker/ModelPicker.tsx";
 import { DEFAULT_SCHEDULE, scheduleDraftForTask, type ScheduleDraft } from "./scheduledTaskForm.ts";
 
 export type ScheduledTaskWorkspace = "worktree" | "root" | "existing_worktree";
@@ -71,22 +69,6 @@ export function updateScheduledTaskEditorDraft(
 
 export function readScheduledTaskEditorSession(): ScheduledTaskEditorSession | null {
   return appAtomRegistry.get(scheduledTaskEditorAtom);
-}
-
-/** The modes the task's provider offers, plus its own `mode`, with why runs cannot use one now. */
-export function runtimeModeChoices(
-  choices: ReadonlyArray<RuntimeModeChoice>,
-  mode: RuntimeMode,
-  offered: ReadonlyArray<RuntimeMode> | undefined,
-  limits: ReadonlyArray<ProviderRuntimeModeLimit> | undefined,
-  m: MessageResolver,
-): ReadonlyArray<RuntimeModeChoice> {
-  return choices
-    .filter((choice) => choice.mode === mode || !offered?.length || offered.includes(choice.mode))
-    .map((choice) => {
-      const notice = scheduledTaskRuntimeModeNotice(choice.mode, offered, limits, m);
-      return notice ? { ...choice, notice } : choice;
-    });
 }
 
 /** Spells out the Fast off the picker shows, or a provider such as Cursor applies its own default. */

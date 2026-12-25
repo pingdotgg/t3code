@@ -935,7 +935,8 @@ function ScheduledTaskEditor(props: {
               projectId: draft.projectId,
               selection: draft.modelSelection,
               runtimeMode: effectiveRuntimeMode,
-              runtimeModeCwd: cwd,
+              // `cwd` lags while the path is typed, and the open sheet would keep the old folder.
+              runtimeModeCwd: scheduledTaskRuntimeModeCwd(draft, selectedProject?.workspaceRoot),
               onSelectModel: (modelSelection) =>
                 updateDraft((current) => ({
                   ...current,

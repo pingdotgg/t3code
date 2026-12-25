@@ -7,7 +7,6 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
-import { mSource } from "gt-i18n";
 import { cannotInheritWebhookSettings } from "@t3tools/client-runtime/scheduled-task-webhook";
 
 import {
@@ -16,7 +15,6 @@ import {
   editDraft,
   hasScheduledTaskDraftChanges,
   rebaseScheduledTaskEditorSession,
-  runtimeModeChoices,
   unbindDraftFromThread,
 } from "./scheduledTaskDraft.ts";
 import { scheduleFromDraft } from "./scheduledTaskForm.ts";
@@ -57,17 +55,6 @@ function editorSession(saved: ScheduledTask) {
 }
 
 describe("scheduledTaskDraft", () => {
-  it("keeps the task's permissions in the menu and says why runs cannot use them", () => {
-    const choices = [
-      { mode: "approval-required", label: "Supervised" },
-      { mode: "auto", label: "Auto" },
-    ] as const;
-    expect(runtimeModeChoices(choices, "auto", ["approval-required"], [], mSource)).toEqual([
-      choices[0],
-      { ...choices[1], notice: expect.stringMatching(/^The provider does not offer this mode/) },
-    ]);
-  });
-
   it("defaults new drafts to a new worktree starting from origin in full-access mode", () => {
     const draft = createDraft(projectA, selection);
     expect(draft.workspace).toBe("worktree");

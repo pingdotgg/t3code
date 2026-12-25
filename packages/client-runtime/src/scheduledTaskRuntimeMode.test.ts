@@ -1,6 +1,7 @@
 import { expect, it } from "vite-plus/test";
 
 import {
+  scheduledTaskRuntimeModeChoices,
   scheduledTaskRuntimeModeCwd,
   scheduledTaskRuntimeModeNotice,
 } from "./scheduledTaskRuntimeMode.ts";
@@ -23,4 +24,15 @@ it.each([
 ] as const)("says why runs cannot use %s when the provider offers %o", (mode, offered, notice) => {
   const limits = [{ mode: "auto", reason: "project-settings" }] as const;
   expect(scheduledTaskRuntimeModeNotice(mode, offered, limits) ?? "").toMatch(notice);
+});
+
+it("keeps the task's permissions in the menu and says why runs cannot use them", () => {
+  const choices = [
+    { mode: "approval-required", label: "Supervised" },
+    { mode: "auto", label: "Auto" },
+  ] as const;
+  expect(scheduledTaskRuntimeModeChoices(choices, "auto", ["approval-required"], [])).toEqual([
+    choices[0],
+    { ...choices[1], notice: expect.stringMatching(/^The provider does not offer this mode/) },
+  ]);
 });

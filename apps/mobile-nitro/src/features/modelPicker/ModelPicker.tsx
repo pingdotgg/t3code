@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/model-traits";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
+import { scheduledTaskRuntimeModeChoices } from "@t3tools/client-runtime/scheduled-task-runtime-mode";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { managedRuntimeModeDenial } from "@t3tools/contracts/managedPolicy";
 import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
@@ -58,7 +59,6 @@ import {
   newChatDraftAtom,
 } from "../../state/newChat.ts";
 import { serverEnvironment } from "../../state/server.ts";
-import { runtimeModeChoices } from "../settings/scheduledTaskDraft.ts";
 import {
   type ComposerSettings,
   composerSettingsAtom,
@@ -139,7 +139,7 @@ export function useTaskRuntimeModes(
   const m = useMessages();
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId ?? null));
   const limits = useAtomValue(runtimeModeLimitsAtom(environmentId, instanceId, cwd));
-  return runtimeModeChoices(
+  return scheduledTaskRuntimeModeChoices(
     RUNTIME_MODE_CHOICES.filter(
       (choice) =>
         managedRuntimeModeDenial(config?.managedPolicy, choice.mode) === undefined ||

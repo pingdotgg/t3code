@@ -26,3 +26,19 @@ export function scheduledTaskRuntimeModeNotice(
         msg("The provider does not offer this mode right now. Until it does, runs use Supervised."),
       );
 }
+
+/** The modes the task's provider offers, plus its own `mode`, with why runs cannot use one now. */
+export function scheduledTaskRuntimeModeChoices<Choice extends { readonly mode: RuntimeMode }>(
+  choices: ReadonlyArray<Choice>,
+  mode: RuntimeMode,
+  offered: ReadonlyArray<RuntimeMode> | undefined,
+  limits: ReadonlyArray<ProviderRuntimeModeLimit> | undefined,
+  resolve: M = mSource,
+): ReadonlyArray<Choice & { readonly notice?: string }> {
+  return choices
+    .filter((choice) => choice.mode === mode || !offered?.length || offered.includes(choice.mode))
+    .map((choice) => {
+      const notice = scheduledTaskRuntimeModeNotice(choice.mode, offered, limits, resolve);
+      return notice ? { ...choice, notice } : choice;
+    });
+}
