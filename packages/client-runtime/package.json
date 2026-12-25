@@ -184,6 +184,7 @@
     "./state/server": "./src/state/server.ts",
     "./state/outdatedServerUpdate": "./src/state/outdatedServerUpdate.ts",
     "./state/session": "./src/state/session.ts",
+    "./state/wrapped": "./src/state/wrapped.ts",
     "./state/usage-access": "./src/state/usageAccess.ts",
     "./state/client-state": "./src/state/clientState.ts",
     "./state/shared-settings": "./src/state/sharedSettings.ts",
