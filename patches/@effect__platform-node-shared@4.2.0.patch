@@ -96,10 +96,35 @@ index 3f8f1f1d151de7f87f23afebe74ca017d13e2fe9..4ecce2093977538686d806b58412aa53
    if (globalThis.process.platform === "win32") {
      return yield* Effect.fail(PlatformError.systemError({
 diff --git a/dist/internal/proxyProcess.js b/dist/internal/proxyProcess.js
-index aa481514522573c3d707c362e8bce49ac43af1fa..e20e49e4cdd26feefe52a28bc5e293a5bb259ebb 100644
+index aa481514522573c3d707c362e8bce49ac43af1fa..646c98263471d1d64c4b60f59ca386eab9fe94ed 100644
 --- a/dist/internal/proxyProcess.js
 +++ b/dist/internal/proxyProcess.js
-@@ -168,11 +168,16 @@ class Proxy {
+@@ -72,12 +72,14 @@ export class ProxiedProcess extends EventEmitter {
+     if (!this.referenced && !this.done) {
+       this.referenced = true;
+       this.proxy.ref();
++      this.proxy.send({ _tag: "Ref", id: this.id, referenced: true });
+     }
+   }
+   unref() {
+     if (this.referenced) {
+       this.referenced = false;
+       this.proxy.unref();
++      if (!this.done) this.proxy.send({ _tag: "Ref", id: this.id, referenced: false });
+     }
+   }
+   attach(fd, socket) {
+@@ -132,8 +134,8 @@ export class ProxiedProcess extends EventEmitter {
+     if (this.pendingExit !== undefined) this.onExit(...this.pendingExit);
+   }
+   finish() {
+-    this.unref();
+     this.done = true;
++    this.unref();
+     this.proxy.release(this.id);
+   }
+ }
+@@ -168,11 +170,16 @@ class Proxy {
    child;
    // Bounds the wait for `Ready`, and for the reply to each sent request
    timers = /*#__PURE__*/new Map();
@@ -116,16 +141,18 @@ index aa481514522573c3d707c362e8bce49ac43af1fa..e20e49e4cdd26feefe52a28bc5e293a5
        if (Buffer.byteLength(socketPath) > maxSocketPathLength) {
          throw new Error(`The proxy process socket path ${socketPath} exceeds ${maxSocketPathLength} bytes; set TMPDIR to a shorter directory`);
        }
-@@ -190,7 +195,7 @@ class Proxy {
+@@ -190,7 +197,9 @@ class Proxy {
        }
        this.child = NodeChildProcess.spawn(options.executable ?? globalThis.process.execPath, options.args ?? ["--input-type=module", "-e", source], {
          env,
 -        stdio: ["inherit", "inherit", "inherit", "ipc"],
++        // Outside the application's process group, so killing that group leaves it to stop the commands
++        detached: true,
 +        stdio: ["inherit", "ignore", "ignore", "ipc"],
          windowsHide: true
        });
        this.pid = this.child.pid;
-@@ -299,26 +304,50 @@ class Proxy {
+@@ -299,26 +308,50 @@ class Proxy {
    }
    startTimer(key) {
      const millis = this.options.responseTimeoutMillis;
@@ -190,7 +217,7 @@ index aa481514522573c3d707c362e8bce49ac43af1fa..e20e49e4cdd26feefe52a28bc5e293a5
      this.closeServer();
    }
    updateRef() {
-@@ -331,9 +360,19 @@ class Proxy {
+@@ -331,9 +364,19 @@ class Proxy {
      }
    }
    receive(message) {
@@ -211,7 +238,7 @@ index aa481514522573c3d707c362e8bce49ac43af1fa..e20e49e4cdd26feefe52a28bc5e293a5
      switch (message._tag) {
        case "Spawned":
          this.stopTimer(message.id);
-@@ -439,9 +478,11 @@ export const make = options => {
+@@ -439,9 +482,11 @@ export const make = options => {
    const get = () => {
      if (current.exited) {
        current = new Proxy(options);
@@ -227,14 +254,14 @@ index aa481514522573c3d707c362e8bce49ac43af1fa..e20e49e4cdd26feefe52a28bc5e293a5
        current = new Proxy(options);
        retired.add(previous);
 diff --git a/dist/internal/proxyProcessSource.js b/dist/internal/proxyProcessSource.js
-index 3cd0dabe30e9f90ac854462cdb65440d9acd5c83..3d11435f1ba567d0929505e85f54aa5e2d427560 100644
+index 3cd0dabe30e9f90ac854462cdb65440d9acd5c83..ff5b0299419a2cae6e41a8f00571302fdb45a653 100644
 --- a/dist/internal/proxyProcessSource.js
 +++ b/dist/internal/proxyProcessSource.js
 @@ -54,6 +54,8 @@ export const run = ()       => {
          socket.write(header, (error) => error ? reject(error) : resolve(socket))
        })
      })
-+  // Each spawned command, with the process or group that kills it
++  // Each spawned command by ID, with the process or group that kills it
 +  const running = new Map()
    const spawn = async (socketPath        , token        , { args, command, id, options }         ) => {
      const stdio = await Promise.allSettled(
@@ -243,21 +270,22 @@ index 3cd0dabe30e9f90ac854462cdb65440d9acd5c83..3d11435f1ba567d0929505e85f54aa5e
          if (errno) throw new Error(\`setBlocking failed: \${Util.getSystemErrorName(errno)}\`)
        }
        const child = ChildProcess.spawn(command, args, { ...options, stdio: values                                  })
-+      child.on("spawn", () => running.set(child, options.detached ? -child.pid : child.pid))
-+      child.on("exit", () => running.delete(child))
++      child.on("spawn", () => running.set(id, { target: options.detached ? -child.pid : child.pid, referenced: true }))
++      child.on("exit", () => running.delete(id))
        child.on("error", (error) => send({ _tag: "Error", id, error: serializeError(error) }))
        child.on("spawn", () => send({ _tag: "Spawned", id, pid: child.pid }))
        child.on("exit", (code, signal) => send({ _tag: "Exit", id, code, signal }))
-@@ -85,8 +89,19 @@ export const run = ()       => {
+@@ -85,8 +89,26 @@ export const run = ()       => {
    // the proxy process exits when its commands have exited.
    process.on("SIGINT", () => {})
    process.on("SIGTERM", () => {})
 +  // An application that was killed never stops its commands, so they die with its channel.
-+  // A deliberate close leaves them, so an unreferenced command can outlive the application.
++  // Unreferenced commands may outlive it, as may every command after a deliberate close.
 +  let closing = false
 +  process.on("disconnect", () => {
 +    if (closing) return
-+    for (const target of running.values()) {
++    for (const { target, referenced } of running.values()) {
++      if (!referenced) continue
 +      try {
 +        process.kill(target, "SIGKILL")
 +      } catch {}
@@ -265,19 +293,25 @@ index 3cd0dabe30e9f90ac854462cdb65440d9acd5c83..3d11435f1ba567d0929505e85f54aa5e
 +  })
    process.once("message", ({ socketPath, token }                                                         ) => {
 -    process.on("message", (request         ) => spawn(socketPath, token, request))
-+    process.on("message", (request         ) => request._tag === "Close" ? closing = true : spawn(socketPath, token, request))
++    process.on("message", (request         ) => {
++      if (request._tag === "Close") closing = true
++      else if (request._tag === "Ref") {
++        const command = running.get(request.id)
++        if (command !== undefined) command.referenced = request.referenced
++      } else spawn(socketPath, token, request)
++    })
      send({ _tag: "Ready" })
    })
  }
 diff --git a/dist/internal/proxyProcessWorker.js b/dist/internal/proxyProcessWorker.js
-index 6694313fefcd21da1d020c46e616a2cb9c318bfd..92dd0a180952127c04f1ef6fcea4d35809c83f38 100644
+index 6694313fefcd21da1d020c46e616a2cb9c318bfd..105e1c9ace5799d132cf96dcbe8e1d4cbdf4a438 100644
 --- a/dist/internal/proxyProcessWorker.js
 +++ b/dist/internal/proxyProcessWorker.js
 @@ -49,6 +49,8 @@ export const run = () => {
        socket.write(header, error => error ? reject(error) : resolve(socket));
      });
    });
-+  // Each spawned command, with the process or group that kills it
++  // Each spawned command by ID, with the process or group that kills it
 +  const running = new Map();
    const spawn = async (socketPath, token, {
      args,
@@ -286,21 +320,22 @@ index 6694313fefcd21da1d020c46e616a2cb9c318bfd..92dd0a180952127c04f1ef6fcea4d358
          ...options,
          stdio: values
        });
-+      child.on("spawn", () => running.set(child, options.detached ? -child.pid : child.pid));
-+      child.on("exit", () => running.delete(child));
++      child.on("spawn", () => running.set(id, { target: options.detached ? -child.pid : child.pid, referenced: true }));
++      child.on("exit", () => running.delete(id));
        child.on("error", error => send({
          _tag: "Error",
          id,
-@@ -103,11 +107,22 @@ export const run = () => {
+@@ -103,11 +107,29 @@ export const run = () => {
    // the proxy process exits when its commands have exited.
    process.on("SIGINT", () => {});
    process.on("SIGTERM", () => {});
 +  // An application that was killed never stops its commands, so they die with its channel.
-+  // A deliberate close leaves them, so an unreferenced command can outlive the application.
++  // Unreferenced commands may outlive it, as may every command after a deliberate close.
 +  let closing = false;
 +  process.on("disconnect", () => {
 +    if (closing) return;
-+    for (const target of running.values()) {
++    for (const { target, referenced } of running.values()) {
++      if (!referenced) continue;
 +      try {
 +        process.kill(target, "SIGKILL");
 +      } catch {}
@@ -311,7 +346,13 @@ index 6694313fefcd21da1d020c46e616a2cb9c318bfd..92dd0a180952127c04f1ef6fcea4d358
      token
    }) => {
 -    process.on("message", request => spawn(socketPath, token, request));
-+    process.on("message", request => request._tag === "Close" ? closing = true : spawn(socketPath, token, request));
++    process.on("message", request => {
++      if (request._tag === "Close") closing = true;
++      else if (request._tag === "Ref") {
++        const command = running.get(request.id);
++        if (command !== undefined) command.referenced = request.referenced;
++      } else spawn(socketPath, token, request);
++    });
      send({
        _tag: "Ready"
      });
