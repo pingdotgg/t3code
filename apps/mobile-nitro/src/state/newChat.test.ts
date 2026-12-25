@@ -1,10 +1,15 @@
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Atom from "effect/reactivity/Atom";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
-const { disk, enqueueNewChat, restoreDraftAttachments } = vi.hoisted(() => ({
+const { disk, enqueueNewChat, restoreDraftAttachments, saved } = vi.hoisted(() => ({
   disk: { failing: false },
+  saved: {
+    config: null as object | null,
+    preferences: { useLastProjectForNewThreads: false, lastThreadProject: null } as object,
+  },
   enqueueNewChat: vi.fn<typeof import("./threadOutbox.ts").enqueueNewChat>(async () => ({
     queued: true,
   })),
@@ -60,17 +65,20 @@ vi.mock("./composerAttachments.ts", () => ({
   readDraftAttachments: () => [],
   restoreDraftAttachments,
 }));
-vi.mock("../features/modelPicker/modelOptions.ts", () => ({}));
 vi.mock("../features/notifications/pushRegistration.ts", () => ({
   armLiveActivityForLocalWork: () => {},
 }));
 vi.mock("../i18n/messages.ts", () => ({ m: String }));
 vi.mock("./newThreadProject.ts", () => ({ readNewChatSeed: (seed: object) => seed }));
 vi.mock("./preferences.ts", () => ({
-  readPreferences: () => ({ useLastProjectForNewThreads: false, lastThreadProject: null }),
-  savePreferences: async () => {},
+  readPreferences: () => saved.preferences,
+  savePreferences: async (patch: object) => {
+    saved.preferences = { ...saved.preferences, ...patch };
+  },
 }));
-vi.mock("./server.ts", () => ({ serverEnvironment: { configValueAtom: () => Atom.make(null) } }));
+vi.mock("./server.ts", () => ({
+  serverEnvironment: { configValueAtom: () => Atom.make(() => saved.config) },
+}));
 vi.mock("./threadOutbox.ts", () => ({
   enqueueNewChat,
   pendingTasksAtom: Atom.make([]),
@@ -85,7 +93,11 @@ vi.mock("./threads.ts", () => ({
   composerSettingsAtom: ({ threadId }: { readonly threadId: string }) =>
     threadId === "unsent"
       ? unsentSettings
-      : Atom.make({ modelSelection: { instanceId: "codex", model: "gpt-5" } }),
+      : threadId === "unpicked"
+        ? Atom.make({})
+        : threadId === "picked"
+          ? Atom.make({ modelSelection: lastUsed })
+          : Atom.make({ modelSelection: { instanceId: "codex", model: "gpt-5" } }),
   environmentProjects: {
     projectAtom: () =>
       Atom.make({ id: "project", title: "Project", workspaceRoot: "/repo", scripts: [] }),
@@ -108,6 +120,11 @@ import {
 import { appAtomRegistry } from "./registry.ts";
 import { addPullRequestContext } from "./reviewComments.ts";
 
+const lastUsed = {
+  instanceId: "claudeAgent",
+  model: "fable",
+  options: [{ id: "effort", value: "max" }],
+};
 const unsentSettings = Atom.make<object>({}).pipe(Atom.keepAlive);
 const queued = Atom.make<object | null>({}).pipe(Atom.keepAlive);
 const outboxReady = Promise.withResolvers<boolean>();
@@ -123,11 +140,11 @@ beforeEach(() => {
   });
 });
 
-const send = (overrides: { readonly isGitRepo?: boolean } = {}) => {
+const send = (overrides: { readonly isGitRepo?: boolean; readonly threadId?: string } = {}) => {
   const draft = appAtomRegistry.get(newChatDraftAtom);
   if (draft === null) throw new Error("no draft");
   return startNewChat({
-    draft: { ...draft, threadId: ThreadId.make("thread") },
+    draft: { ...draft, threadId: ThreadId.make(overrides.threadId ?? "thread") },
     text: "hello",
     attachments: [],
     currentBranch: "main",
@@ -238,6 +255,25 @@ it("holds an incoming share until the sent draft is reset, and releases it when 
   const failing = sendNewChat(sent.threadId, () => Promise.reject(new Error("disk full")));
   await newChatSent(sent.threadId);
   await expect(failing).rejects.toThrow("disk full");
+});
+
+it("starts a new chat on the model and options the last one was sent with", async () => {
+  const provider = (instanceId: string, model: string) => ({
+    instanceId,
+    driver: instanceId,
+    enabled: true,
+    installed: true,
+    auth: { status: "authenticated" },
+    models: [{ slug: model, name: model, isCustom: false, isDefault: true, capabilities: null }],
+  });
+  saved.config = {
+    settings: DEFAULT_SERVER_SETTINGS,
+    providers: [provider("codex", "gpt-5"), provider("claudeAgent", "fable")],
+  };
+  await send({ threadId: "picked" });
+  await send({ threadId: "unpicked" });
+  expect(enqueueNewChat.mock.calls[0]?.[0].modelSelection).toEqual(lastUsed);
+  expect(enqueueNewChat.mock.calls[1]?.[0].modelSelection).toEqual(lastUsed);
 });
 
 it("restores an unsent new chat when an edit reads the drafts a failed start could not", async () => {
