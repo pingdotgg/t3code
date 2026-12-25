@@ -641,9 +641,9 @@ static void T3SyncCodeBlockViewport(ENRMCodeBlockContainerView *codeBlock, ENRMV
 }
 
 /** Copies with the same success haptic as T3Platform's copyText. */
-static void T3CopyCode(NSString *code)
+static void T3CopyText(NSString *text)
 {
-  UIPasteboard.generalPasteboard.string = code;
+  UIPasteboard.generalPasteboard.string = text;
   [[UINotificationFeedbackGenerator new] notificationOccurred:UINotificationFeedbackTypeSuccess];
 }
 
@@ -840,7 +840,7 @@ static void T3VisitQuoteText(NSArray<UIView *> *views, id<UITextViewDelegate> de
     }
     codeBlock.dynamicProps = _dynamicBlockProps;
     codeBlock.onCopyPress = ^(NSString *code, NSString *language) {
-      T3CopyCode(code);
+      T3CopyText(code);
     };
     [codeBlock updateViewportInVisibleArea:_visibleArea];
   } else if ([view isKindOfClass:[ENRMBlockquoteContainerView class]]) {
@@ -854,7 +854,7 @@ static void T3VisitQuoteText(NSArray<UIView *> *views, id<UITextViewDelegate> de
     quote.onLinkPress = ^(NSString *url) { [weakSelf emitLinkPress:url]; };
     quote.onImagePress = ^(NSString *url, NSString *altText) { [weakSelf emitImagePress:url]; };
     quote.onCopyPress = ^(NSString *code, NSString *language) {
-      T3CopyCode(code);
+      T3CopyText(code);
     };
   }
 #if ENRICHED_MARKDOWN_MATH
@@ -1273,7 +1273,7 @@ static void T3VisitQuoteText(NSArray<UIView *> *views, id<UITextViewDelegate> de
   if ([itemText isEqualToString:[_style label:@"openLink" fallback:@"Open link"]]) {
     [self emitLinkPress:url];
   } else if ([itemText isEqualToString:[_style label:@"copyLink" fallback:@"Copy link"]]) {
-    UIPasteboard.generalPasteboard.string = url;
+    T3CopyText(url);
   } else {
     [self shareURL:url];
   }

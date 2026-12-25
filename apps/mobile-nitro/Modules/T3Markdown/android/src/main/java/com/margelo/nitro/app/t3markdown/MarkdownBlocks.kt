@@ -624,18 +624,25 @@ internal class CodeBlockView(context: Context) : ViewGroup(context) {
 
   private fun copyCode() {
     val shown = segment ?: return
-    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-    try {
-      clipboard.setPrimaryClip(ClipData.newPlainText("Code", shown.code))
-    } catch (_: Throwable) {
-      return
-    }
-    if (!canWriteClipboard(context)) return
-    performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+    if (!copyWithHaptic(this, "Code", shown.code)) return
     showCopied(true)
     removeCallbacks(clearCopied)
     postDelayed(clearCopied, COPIED_MS)
   }
+}
+
+/** Copies `text` with a haptic on `view`. False, with no haptic, when the clipboard did not take it. */
+internal fun copyWithHaptic(view: View, label: String, text: String): Boolean {
+  val clipboard =
+    view.context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
+  try {
+    clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+  } catch (_: Throwable) {
+    return false
+  }
+  if (!canWriteClipboard(view.context)) return false
+  view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+  return true
 }
 
 /** Draws a table's shared grid and takes the taps on the links in its cells. */
