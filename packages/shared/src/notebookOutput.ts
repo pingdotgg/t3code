@@ -1,5 +1,6 @@
 import {
   beforeCanceledEscapes,
+  canceledCsiControls,
   stripSavedOsc,
   terminalOutputCollapseRedraws,
   terminalOutputPlainText,
@@ -46,12 +47,7 @@ function dropCanceledEscapes(text: string): string {
     if (esc > cursor) {
       const span = text.slice(cursor, esc);
       // A 7-bit CSI with no final byte stays open across lines until this ESC cancels it.
-      const kept = UNFINISHED_CSI.test(span) ? "" : beforeCanceledEscapes(span);
-      const dropped = span.slice(kept.length);
-      // Live output runs controls inside a CSI, so a carriage return still starts a redraw.
-      result += /^(?:\u001b\0*\[|\u009b)/u.test(dropped)
-        ? kept + dropped.replace(/[^\u0007\b\t\n\v\f\r]/gu, "")
-        : kept;
+      result += UNFINISHED_CSI.test(span) ? canceledCsiControls(span) : beforeCanceledEscapes(span);
     }
     let after = esc + 1;
     while (text[after] === "\0") after += 1;
