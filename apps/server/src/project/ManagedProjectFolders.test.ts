@@ -91,6 +91,27 @@ const layer = (baseDir: string, options?: HarnessOptions) =>
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
 
+const layerFirstGitCheckTimesOut = Layer.effect(
+  VcsProcess.VcsProcess,
+  Effect.gen(function* () {
+    const real = yield* VcsProcess.VcsProcess;
+    let calls = 0;
+    return {
+      run: (input) =>
+        ++calls > 1
+          ? real.run(input)
+          : Effect.fail(
+              new VcsProcessTimeoutError({
+                operation: input.operation,
+                command: input.command,
+                cwd: input.cwd,
+                timeoutMs: 5_000,
+              }),
+            ),
+    } satisfies VcsProcess.VcsProcess["Service"];
+  }),
+).pipe(Layer.provide(VcsProcess.layer), Layer.provide(NodeServices.layer));
+
 const withScratch = <A, E>(
   body: (input: {
     readonly baseDir: string;
@@ -270,6 +291,8 @@ it.effect("keeps the same Scratch project and thread folders after the data fold
 
     yield* Effect.gen(function* () {
       const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
+      // The first Git check fails, so the move waits for the next caller.
+      yield* scratch.relocateScratchProject;
       assert.equal((yield* ensure).projectId, before.projectId);
       const threads = yield* ProjectionStore.ProjectionStoreV2;
       assert.equal(
@@ -286,10 +309,42 @@ it.effect("keeps the same Scratch project and thread folders after the data fold
       Effect.provide(
         ProjectionStore.layer.pipe(
           Layer.provideMerge(
-            layer(newBaseDir, { databasePath: path.join(newBaseDir, "state.sqlite") }),
+            layer(newBaseDir, {
+              databasePath: path.join(newBaseDir, "state.sqlite"),
+              vcsProcess: layerFirstGitCheckTimesOut,
+            }),
           ),
         ),
       ),
+    );
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("leaves the Scratch project alone when the data folder moves into a Git checkout", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-moved-checkout-" });
+    const oldBaseDir = path.join(home, "old");
+    const checkout = path.join(home, "checkout");
+    const newBaseDir = path.join(checkout, "data");
+    yield* fileSystem.makeDirectory(oldBaseDir);
+    yield* fileSystem.makeDirectory(checkout);
+    const { projectId } = yield* ManagedProjectFolders.ManagedProjectFolders.pipe(
+      Effect.flatMap((scratch) => scratch.ensureScratchProject),
+      Effect.provide(layer(oldBaseDir, { databasePath: path.join(oldBaseDir, "state.sqlite") })),
+    );
+    yield* git(checkout, ["init"]);
+    yield* fileSystem.rename(oldBaseDir, newBaseDir);
+
+    yield* Effect.gen(function* () {
+      const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
+      const projects = yield* ProjectService.ProjectService;
+      yield* scratch.relocateScratchProject;
+      const project = Option.getOrThrow(yield* projects.getById(projectId));
+      assert.equal(project.workspaceRoot, path.join(oldBaseDir, "scratch"));
+    }).pipe(
+      Effect.provide(layer(newBaseDir, { databasePath: path.join(newBaseDir, "state.sqlite") })),
     );
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
