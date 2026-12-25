@@ -28,6 +28,8 @@ export const CommitDialogProps = Schema.Struct({
   filesError: Schema.NullOr(Schema.String),
   /** The message a failed commit left, offered again. */
   initialMessage: Schema.String,
+  /** The files that commit left out, left out again. */
+  initialExcluded: Schema.Array(Schema.String),
   /** The session may change source control; Commit is off without it. */
   canCommit: Schema.Boolean,
   /** A feature branch can be made and followed; "Commit on new branch" is off without it. */
@@ -64,6 +66,8 @@ export const CommitDialogEvents = UiSchema.TaggedEnum({
     message: Schema.String,
     featureBranch: Schema.Boolean,
     filePaths: Schema.NullOr(Schema.Array(Schema.String)),
+    /** The files left out, which a failed commit's dialog leaves out again. */
+    excluded: Schema.Array(Schema.String),
   },
   /** A file row was pressed: open it in the editor. Paths are repository-relative. */
   RequestedOpenFile: { path: Schema.String },
@@ -90,7 +94,11 @@ const CommitDialogDef = Html.component({
 
 /** apps/web GitActionsControl's commit dialog: review the files, then commit. */
 export const CommitDialog = CommitDialogDef.make({
-  init: ($) => ({ message: $.props.initialMessage, editingFiles: false, excluded: [] }),
+  init: ($) => ({
+    message: $.props.initialMessage,
+    editingFiles: false,
+    excluded: $.props.initialExcluded,
+  }),
   update: {
     UpdatedMessage: ($, { value }) => $.evolve({ message: value }),
     ToggledEditFiles: ($) => $.evolve({ editingFiles: !$.model.editingFiles }),
@@ -119,6 +127,7 @@ export const CommitDialog = CommitDialogDef.make({
           featureBranch,
           // All files is the server's default; a narrowed list names them.
           filePaths: selected.length === files.length ? null : selected.map((file) => file.path),
+          excluded: $.model.excluded,
         }),
       );
     },

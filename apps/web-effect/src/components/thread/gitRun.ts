@@ -69,8 +69,6 @@ export const gitControlFields = {
   commitOpen: Schema.Boolean,
   /** Counts the commit dialog's file reads; Retry reads them again after a failure. */
   commitFilesAttempt: Schema.Number,
-  /** The message the commit dialog opens with: a failed commit's, offered again. */
-  commitDraft: Schema.String,
   /** The message of the commit in flight, kept until it settles. */
   commitInFlight: Schema.NullOr(Schema.String),
   publishOpen: Schema.Boolean,
@@ -85,7 +83,6 @@ export const gitControlFields = {
 export const initialGitControl = {
   commitOpen: false,
   commitFilesAttempt: 0,
-  commitDraft: "",
   commitInFlight: null,
   publishOpen: false,
   pendingDefaultBranch: null,
