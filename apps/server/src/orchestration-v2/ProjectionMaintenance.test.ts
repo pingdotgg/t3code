@@ -1489,6 +1489,7 @@ it.effect.each(["events", "receipts"] as const)(
 const blankPayload = {
   "recent item event": `UPDATE orchestration_events SET payload_json = '' WHERE event_id = 'event:turn-item-compaction:command:2'`,
   "old run event": `UPDATE orchestration_events SET payload_json = '' WHERE event_id = 'event:prune:run-running'`,
+  "event of a thread left to purge": `UPDATE orchestration_events SET payload_json = '' WHERE event_id = 'event:purge:thread:interrupted'`,
   "purged deleted thread": `UPDATE orchestration_v2_projection_threads SET payload_json = '' WHERE thread_id = 'thread:purged'`,
 };
 
@@ -1522,5 +1523,41 @@ it.effect.each(
     yield* TestClock.adjust("1 day");
     assert.isAbove((yield* prune()).deletedEventCount, 0);
     assert.equal(yield* contentRowCount(interrupted.id), 0);
+    assert.equal((yield* prune()).purgedRowCount, 0);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a live fork keeps its history when the deleted fork between them is damaged", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const now = yield* DateTime.now;
+    const forkOf = (id: string, source: ThreadId): OrchestrationV2AppThread => ({
+      ...makeThread(ThreadId.make(id), now),
+      forkedFrom: { type: "run", threadId: source, runId: RunId.make(`run:${source}`) },
+    });
+    const source = makeThread(ThreadId.make("thread:source"), now);
+    const middle = forkOf("thread:middle", source.id);
+    yield* writeThread(source, now);
+    yield* writeThread(middle, now);
+    yield* writeThread(forkOf("thread:leaf", middle.id), now);
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_context_transfers (
+        context_transfer_id, source_thread_id, target_thread_id, type, status, updated_at,
+        payload_json
+      ) VALUES (
+        'transfer:middle', ${source.id}, ${middle.id}, 'fork', 'consumed',
+        ${DateTime.formatIso(now)}, '{}'
+      )
+    `;
+    yield* deleteThread(source, now);
+    yield* deleteThread(middle, now);
+    yield* sql`
+      UPDATE orchestration_v2_projection_threads SET payload_json = ''
+      WHERE thread_id = ${middle.id}
+    `;
+
+    yield* maintenance.pruneEventStore();
+    assert.isAbove(yield* contentRowCount(source.id), 0);
   }).pipe(Effect.provide(layerTest)),
 );
