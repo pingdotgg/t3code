@@ -13,6 +13,7 @@ import {
   type DriveBaseEntry,
   type DriveConflict,
   type DriveElement,
+  type DrivePendingBase,
   type DrivePendingImage,
   type DriveStoredAccount,
   type DriveStoredLink,
@@ -37,6 +38,7 @@ interface LinkRow {
   readonly file_id: C.SpaceDriveFileId;
   readonly web_view_url: string;
   readonly revision_id: string | null;
+  readonly tab_id: string | null;
   readonly pause_reason: C.SpaceDrivePauseReason | null;
   readonly guard: string | null;
   readonly last_synced_at: string | null;
@@ -48,6 +50,7 @@ interface BaseRow {
   readonly element: string;
   readonly hash: string;
   readonly asset_id: C.SpaceAssetId | null;
+  readonly gone: number;
 }
 
 interface ConflictRow {
@@ -79,6 +82,7 @@ const baseFromRow = Effect.fnUntraced(function* (row: BaseRow) {
     element: yield* decodeElement(row.element),
     hash: row.hash,
     ...(row.asset_id === null ? {} : { assetId: row.asset_id }),
+    ...(row.gone === 1 ? { gone: true as const } : {}),
   } satisfies DriveBaseEntry;
 });
 
@@ -99,6 +103,7 @@ const linkFromRow = Effect.fnUntraced(function* (row: LinkRow) {
     fileId: row.file_id,
     webViewUrl: row.web_view_url,
     revisionId: row.revision_id,
+    ...(row.tab_id === null ? {} : { tabId: row.tab_id }),
     pauseReason: row.pause_reason,
     guard: row.guard === null ? null : yield* decodeGuard(row.guard),
     lastSyncedAt: row.last_synced_at,
@@ -124,6 +129,7 @@ const baseValues = Effect.fnUntraced(function* (
     element: yield* encodeJson(entry.element),
     hash: entry.hash,
     asset_id: entry.assetId ?? null,
+    gone: entry.gone ? 1 : 0,
   };
 });
 
@@ -167,6 +173,23 @@ export const make = <E>(acquire: Effect.Effect<SqlClient.SqlClient, E>): DriveSt
         changes_page_token = excluded.changes_page_token`;
   }, fail("saveAccount"));
 
+  const setNeedsReconnect = Effect.fn("SpacesDriveStore.setNeedsReconnect")(function* (
+    accountId: C.SpaceDriveAccountId,
+  ) {
+    const sql = yield* acquire;
+    yield* sql`UPDATE spaces_drive_accounts SET needs_reconnect = 1
+      WHERE account_id = ${accountId}`;
+  }, fail("setNeedsReconnect"));
+
+  const setChangesToken = Effect.fn("SpacesDriveStore.setChangesToken")(function* (
+    accountId: C.SpaceDriveAccountId,
+    token: string,
+  ) {
+    const sql = yield* acquire;
+    yield* sql`UPDATE spaces_drive_accounts SET changes_page_token = ${token}
+      WHERE account_id = ${accountId}`;
+  }, fail("setChangesToken"));
+
   const removeAccount = Effect.fn("SpacesDriveStore.removeAccount")(function* (
     accountId: C.SpaceDriveAccountId,
   ) {
@@ -205,11 +228,11 @@ export const make = <E>(acquire: Effect.Effect<SqlClient.SqlClient, E>): DriveSt
         const createdAt = DateTime.formatIso(yield* DateTime.now);
         const guard = link.guard === null ? null : yield* encodeJson(link.guard);
         yield* sql`INSERT INTO spaces_drive_links
-            (page_id, account_id, file_id, web_view_url, revision_id, pause_reason, guard,
+            (page_id, account_id, file_id, web_view_url, revision_id, tab_id, pause_reason, guard,
              last_synced_at, created_at)
           VALUES (${link.pageId}, ${link.accountId}, ${link.fileId}, ${link.webViewUrl},
-            ${link.revisionId}, ${link.pauseReason}, ${guard}, ${link.lastSyncedAt},
-            ${createdAt})`;
+            ${link.revisionId}, ${link.tabId ?? null}, ${link.pauseReason}, ${guard},
+            ${link.lastSyncedAt}, ${createdAt})`;
         yield* insertBase(sql, link.pageId, base);
       }),
     );
@@ -241,10 +264,46 @@ export const make = <E>(acquire: Effect.Effect<SqlClient.SqlClient, E>): DriveSt
 
   const getBase = Effect.fn("SpacesDriveStore.getBase")(function* (pageId: C.SpacePageId) {
     const sql = yield* acquire;
-    const rows = yield* sql<BaseRow>`SELECT block_id, element, hash, asset_id
+    const rows = yield* sql<BaseRow>`SELECT block_id, element, hash, asset_id, gone
       FROM spaces_drive_base_blocks WHERE page_id = ${pageId} ORDER BY position`;
     return yield* Effect.forEach(rows, baseFromRow);
   }, fail("getBase"));
+
+  const getPendingBase = Effect.fn("SpacesDriveStore.getPendingBase")(function* (
+    pageId: C.SpacePageId,
+  ) {
+    const sql = yield* acquire;
+    const [row] = yield* sql<{ readonly pending_base: string | null }>`
+      SELECT pending_base FROM spaces_drive_links WHERE page_id = ${pageId}`;
+    return row?.pending_base == null
+      ? null
+      : ((yield* decodeJson(row.pending_base)) as DrivePendingBase);
+  }, fail("getPendingBase"));
+
+  const setPendingBase = Effect.fn("SpacesDriveStore.setPendingBase")(function* (
+    pageId: C.SpacePageId,
+    pending: DrivePendingBase | null,
+  ) {
+    const sql = yield* acquire;
+    const json = pending === null ? null : yield* encodeJson(pending);
+    yield* sql`UPDATE spaces_drive_links SET pending_base = ${json} WHERE page_id = ${pageId}`;
+  }, fail("setPendingBase"));
+
+  const saveBase = Effect.fn("SpacesDriveStore.saveBase")(function* (
+    pageId: C.SpacePageId,
+    base: ReadonlyArray<DriveBaseEntry>,
+  ) {
+    const sql = yield* acquire;
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        const linked = yield* sql`UPDATE spaces_drive_links SET pending_base = NULL
+          WHERE page_id = ${pageId} RETURNING page_id`;
+        if (linked.length === 0) return;
+        yield* sql`DELETE FROM spaces_drive_base_blocks WHERE page_id = ${pageId}`;
+        yield* insertBase(sql, pageId, base);
+      }),
+    );
+  }, fail("saveBase"));
 
   // A link stopped or purged while its cycle ran has nothing left to record.
   const commitCycle = Effect.fn("SpacesDriveStore.commitCycle")(function* (
@@ -255,7 +314,7 @@ export const make = <E>(acquire: Effect.Effect<SqlClient.SqlClient, E>): DriveSt
       Effect.gen(function* () {
         const linked = yield* sql`UPDATE spaces_drive_links
           SET revision_id = ${input.revisionId}, last_synced_at = ${input.syncedAt},
-            pending_images = NULL
+            pending_images = NULL, pending_base = NULL
           WHERE page_id = ${input.pageId} RETURNING page_id`;
         if (linked.length === 0) return;
         yield* sql`DELETE FROM spaces_drive_base_blocks WHERE page_id = ${input.pageId}`;
@@ -297,6 +356,14 @@ export const make = <E>(acquire: Effect.Effect<SqlClient.SqlClient, E>): DriveSt
             AND conflict_id = ${input.conflictId}
           RETURNING conflict_id`;
         if (dropped.length === 0) return;
+        // A write still pending must not bring the old entry back.
+        const pending = yield* getPendingBase(input.pageId);
+        if (pending !== null) {
+          const base = pending.base.flatMap((entry) =>
+            entry.blockId !== input.blockId ? [entry] : input.base ? [input.base] : [],
+          );
+          yield* setPendingBase(input.pageId, { ...pending, base });
+        }
         if (input.base === null) {
           yield* sql`DELETE FROM spaces_drive_base_blocks
             WHERE page_id = ${input.pageId} AND block_id = ${input.blockId}`;
@@ -308,7 +375,7 @@ export const make = <E>(acquire: Effect.Effect<SqlClient.SqlClient, E>): DriveSt
         const row = yield* baseValues(input.pageId, input.base, end?.position ?? 0);
         yield* sql`INSERT INTO spaces_drive_base_blocks ${sql.insert(row)}
           ON CONFLICT(page_id, block_id) DO UPDATE SET element = excluded.element,
-            hash = excluded.hash, asset_id = excluded.asset_id`;
+            hash = excluded.hash, asset_id = excluded.asset_id, gone = excluded.gone`;
       }),
     );
   }, fail("resolveConflict"));
@@ -316,6 +383,8 @@ export const make = <E>(acquire: Effect.Effect<SqlClient.SqlClient, E>): DriveSt
   return DriveStore.of({
     listAccounts,
     saveAccount,
+    setNeedsReconnect,
+    setChangesToken,
     removeAccount,
     listLinks,
     getLink,
@@ -325,6 +394,9 @@ export const make = <E>(acquire: Effect.Effect<SqlClient.SqlClient, E>): DriveSt
     setPendingImages,
     deleteLink,
     getBase,
+    getPendingBase,
+    setPendingBase,
+    saveBase,
     commitCycle,
     listConflicts,
     resolveConflict,

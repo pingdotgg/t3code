@@ -4016,6 +4016,8 @@
   "6a3f077c7157fd0a": "该地址不是 Google 发送给你的地址。",
   "898243c29c8b894f": "已取消 Google 登录。",
   "b19b13c6d10dfde0": "Google 登录失败。",
+  "34247d4fcfd87fde": "请使用之前连接的同一个 Google 账号登录。",
+  "046b0e84b764cedc": "请为你的 Google 应用启用 Google Drive API 和 Google Docs API。",
   "5e1410ebfb1587c0": "请重新连接你的 Google 账户。",
   "76a399df68ba8bb1": "该 Google 账户未连接。",
   "4f1e4d5f14472d58": "已连接的 Google 账户过多。",

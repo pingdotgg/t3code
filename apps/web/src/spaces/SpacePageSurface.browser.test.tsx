@@ -31,6 +31,7 @@ vi.mock(import("../state/entities"), async (original) => ({
 vi.mock(import("../state/environments"), async (original) => ({
   ...(await original()),
   useEnvironment: (() => ({
+    connection: { phase: "connected" },
     serverConfig: {
       environment: { capabilities: { spaces: { version: 2, features: mocks.features } } },
     },

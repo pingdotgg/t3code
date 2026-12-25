@@ -25,7 +25,11 @@ import { EditorSurface, EmbeddedSurface } from "./SpaceEditorSurface";
 import { syncedPasteExtension } from "./synced/syncedPaste";
 import { spaceMarkdownPasteExtension } from "./spaceMarkdownPaste";
 import { spaceTableKeymap } from "./tables/tableKeymap";
-import { setAgentHighlights, spaceAgentHighlightsExtension } from "./agentHighlights";
+import {
+  setAgentHighlights,
+  setNotSyncedMarks,
+  spaceAgentHighlightsExtension,
+} from "./agentHighlights";
 import { AskAgentHint } from "./SpaceEditorAskAgent";
 import { SpaceEditorAdapterContext, withSpaceNodeViews } from "./spaceNodeViews";
 import {
@@ -147,6 +151,7 @@ export function SpaceEditor({
   onBookmarkPreview,
   comments,
   agentChanges,
+  notInGoogleDoc,
   embedded = false,
 }: {
   /** A synced copy's editor inside another editor: no toolbar, handle or page-level controls. */
@@ -168,6 +173,8 @@ export function SpaceEditor({
   readonly targetBlockId?: SpaceBlockId | undefined;
   /** Blocks agents changed since the viewer last looked; shown with a soft highlight. */
   readonly agentChanges?: ReadonlySet<SpaceBlockId> | undefined;
+  /** Blocks of a synced page that its Google Doc does not have. */
+  readonly notInGoogleDoc?: ReadonlySet<SpaceBlockId> | undefined;
   readonly current?: (() => boolean) | undefined;
   readonly sourceOwner?: { current(): boolean } | null | undefined;
   readonly renderChild?: ((block: SpaceBlock, captionInEditor?: boolean) => ReactNode) | undefined;
@@ -292,6 +299,11 @@ export function SpaceEditor({
   useEffect(() => {
     if (editor) setAgentHighlights(editor, agentChanges ?? NO_BLOCKS);
   }, [editor, agentChanges]);
+  const notInDocLabel = gt`Not in the Google Doc`;
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- Hands the ids of blocks outside the Google Doc to the mounted ProseMirror view, as above.
+  useEffect(() => {
+    if (editor) setNotSyncedMarks(editor, notInGoogleDoc ?? NO_BLOCKS, notInDocLabel);
+  }, [editor, notInGoogleDoc, notInDocLabel]);
   const shell = useEditorState({
     editor,
     selector: ({ editor }) => {

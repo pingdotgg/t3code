@@ -41,11 +41,12 @@ export function spaceAgentChanges(
   const agents = new Map<string, SpaceActor>();
   let many = false;
   for (const entry of entries) {
-    if (entry.revision <= sinceRevision || entry.actor?.kind !== "agent") continue;
+    const actor = entry.actor;
+    if (entry.revision <= sinceRevision || actor?.kind !== "agent" || actor.sync) continue;
     for (const id of entry.blockIds) blockIds.add(id);
     if (entry.blockCount > entry.blockIds.length) many = true;
-    const key = entry.actor.threadId ?? entry.actor.label ?? "";
-    if (!agents.has(key)) agents.set(key, entry.actor);
+    const key = actor.threadId ?? actor.label ?? "";
+    if (!agents.has(key)) agents.set(key, actor);
   }
   return { blockIds, many, agents: [...agents.values()] };
 }

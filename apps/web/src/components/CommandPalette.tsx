@@ -2238,13 +2238,20 @@ function OpenCommandPaletteDialog(props: {
         openSpaceAgentReview(openSpacePage);
       },
     });
-  // The open space when it can take an import, else another environment's default space.
+  // The environment being worked in when it can take an import, else another; the dialog names it.
+  const workingEnvironmentId =
+    openSpace?.environmentId ??
+    activeThread?.environmentId ??
+    activeDraftThread?.environmentId ??
+    primaryEnvironmentId;
+  const driveImportEnvironmentId =
+    driveImportEnvironments.find((id) => id === workingEnvironmentId) ?? driveImportEnvironments[0];
   const driveImportTarget =
-    openSpace !== null && driveImportEnvironments.includes(openSpace.environmentId)
-      ? openSpace
-      : driveImportEnvironments[0] === undefined
-        ? null
-        : { environmentId: driveImportEnvironments[0] };
+    driveImportEnvironmentId === undefined
+      ? null
+      : openSpace?.environmentId === driveImportEnvironmentId
+        ? openSpace
+        : { environmentId: driveImportEnvironmentId };
   if (driveImportTarget !== null)
     actionItems.push({
       kind: "action",

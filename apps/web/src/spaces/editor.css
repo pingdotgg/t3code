@@ -335,6 +335,22 @@ html.dark {
   background-color: color-mix(in srgb, var(--primary) 8%, transparent);
   border-radius: 0.25rem;
 }
+[data-space-editor] [data-space-not-synced]::after {
+  content: attr(data-space-not-synced);
+  display: block;
+  text-align: end;
+  font-family: var(--font-sans);
+  font-size: 0.6875rem;
+  font-style: normal;
+  font-weight: 400;
+  line-height: 1rem;
+  color: var(--muted-foreground);
+  user-select: none;
+}
+/* A column list is a grid flowing by column, where the label would add a column. */
+[data-space-editor] [data-space-type="column_list"][data-space-not-synced]::after {
+  grid-area: 2 / 1;
+}
 
 [data-space-editor] [data-space-type="table"] {
   overflow-x: auto;

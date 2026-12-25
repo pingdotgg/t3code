@@ -14,6 +14,7 @@ import { elementBlockContent, pageElements } from "./doc/blocks.ts";
 import { docElements } from "./doc/fromGoogle.ts";
 import { docRequests } from "./doc/requests.ts";
 import type * as GoogleAuth from "./google/GoogleAuth.ts";
+import { hashDriveElement } from "./merge/Element.ts";
 import { mergeDrive } from "./merge/Merge.ts";
 import { mutationBatches, pageMutations } from "./Pages.ts";
 import {
@@ -21,6 +22,7 @@ import {
   type DriveBaseEntry,
   type DriveDocElement,
   type DriveElement,
+  type DrivePendingBase,
   type DriveStore,
   type DriveStoredAccount,
   type DriveStoredLink,
@@ -78,11 +80,36 @@ export const importDocImage = Effect.fnUntraced(function* (input: {
   });
 });
 
+/**
+ * Whether a write whose outcome was never recorded reached the Doc. It is one batch, so any
+ * content it added being there, or failing that all it removed being gone, means it all did.
+ */
+function writeLanded(
+  base: ReadonlyArray<DriveBaseEntry>,
+  pending: DrivePendingBase,
+  revisionId: string,
+  doc: ReadonlyArray<DriveDocElement>,
+) {
+  if (revisionId === pending.revisionId) return false;
+  const known = new Set(base.map((entry) => entry.hash));
+  const next = new Set(pending.base.map((entry) => entry.hash));
+  const held = new Set(doc.map((item) => hashDriveElement(item.element)));
+  const added = [...next].filter((hash) => !known.has(hash));
+  return added.length > 0
+    ? added.some((hash) => held.has(hash))
+    : [...known].every((hash) => next.has(hash) || !held.has(hash));
+}
+
 export type CycleOutcome =
   /** Nothing left to do: synced, paused, or waiting on a reconnect. */
   | { readonly kind: "done"; readonly pageRevision?: number }
   /** Try again later; only `permanent` failures count towards pausing the link. */
-  | { readonly kind: "retry"; readonly permanent: boolean };
+  | {
+      readonly kind: "retry";
+      readonly permanent: boolean;
+      /** Why, when Google or storage is to blame. */
+      readonly error?: C.SpaceDriveError["reason"];
+    };
 
 export interface SyncDependencies {
   readonly store: DriveStore["Service"];
@@ -91,8 +118,8 @@ export interface SyncDependencies {
   readonly workspace: Workspace;
   /** False once Drive or Spaces is turned off; nothing is written after that. */
   readonly enabled: Effect.Effect<boolean>;
-  /** Pages whose next cycle may apply the deletions the guard stopped. */
-  readonly confirmed: Set<C.SpacePageId>;
+  /** The deletions the user confirmed per page: what the guard showed, and no more. */
+  readonly confirmed: Map<C.SpacePageId, C.SpaceDriveDeletionGuard>;
 }
 
 export const makeSync = (deps: SyncDependencies) => {
@@ -115,10 +142,6 @@ export const makeSync = (deps: SyncDependencies) => {
       ),
     );
 
-  const setAccountNeedsReconnect = Effect.fnUntraced(function* (account: DriveStoredAccount) {
-    yield* store.saveAccount({ ...account, needsReconnect: true });
-  });
-
   const pause = (link: DriveStoredLink, reason: C.SpaceDrivePauseReason) =>
     store.setPause(link.pageId, { reason, guard: null });
 
@@ -140,23 +163,33 @@ export const makeSync = (deps: SyncDependencies) => {
         return done;
       }
       const document = yield* withToken(account.accountId, (token) =>
-        google.getDocument(token, link.fileId),
+        google.getDocument(token, link.fileId, link.tabId),
       );
-      const base = yield* store.getBase(link.pageId);
+      let base = yield* store.getBase(link.pageId);
       const doc = syncedDocElements(document);
+      const pending = yield* store.getPendingBase(link.pageId);
+      if (pending !== null) {
+        if (writeLanded(base, pending, document.revisionId, doc)) {
+          base = pending.base;
+          yield* store.saveBase(link.pageId, base);
+        } else yield* store.setPendingBase(link.pageId, null);
+      }
       const projected = pageElements(
         blocks,
         base,
         doc.filter((item) => item.element.kind === "divider").length,
         pendingImages,
       );
-      const result = mergeDrive({
-        base,
-        page: projected.elements,
-        doc,
-        newBlockId,
-        allowMassDeletion: deps.confirmed.has(link.pageId),
-      });
+      const merge = (allowMassDeletion: boolean) =>
+        mergeDrive({ base, page: projected.elements, doc, newBlockId, allowMassDeletion });
+      let result = merge(false);
+      const approved = deps.confirmed.get(link.pageId);
+      if (
+        approved &&
+        result.guard?.side === approved.side &&
+        result.guard.deleted <= approved.deleted
+      )
+        result = merge(true);
       if (result.guard !== null) {
         yield* store.setPause(link.pageId, { reason: "mass_deletion", guard: result.guard });
         return done;
@@ -184,25 +217,44 @@ export const makeSync = (deps: SyncDependencies) => {
         );
       }
 
+      const withAssets = (entries: ReadonlyArray<DriveBaseEntry>) =>
+        entries.map((entry) => {
+          if (entry.element.kind !== "image") return entry;
+          const block = byId.get(entry.blockId);
+          const kept =
+            block?.type === "image"
+              ? (block.content as { assetId?: C.SpaceAssetId }).assetId
+              : undefined;
+          const assetId = assets.get(entry.blockId) ?? entry.assetId ?? kept;
+          return assetId === undefined ? entry : { ...entry, assetId };
+        });
+
       let revisionId = document.revisionId;
       const requests: ReadonlyArray<Schema.Json> =
         result.docOps.length === 0 ? [] : docRequests(document, result.docOps);
       if (requests.length > 0) {
         // A viewer gets no revision id and may not write.
         if (revisionId === "") {
-          yield* pause(link, "access_lost");
+          yield* pause(link, "view_only");
           return done;
         }
         if (!(yield* deps.enabled)) return done;
         const now = yield* Clock.currentTimeMillis;
         const recent = (writes.get(account.accountId) ?? []).filter((at) => now - at < 60_000);
-        if (recent.length >= WRITES_PER_MINUTE) return { kind: "retry", permanent: false } as const;
+        if (recent.length >= WRITES_PER_MINUTE)
+          return { kind: "retry", permanent: false, error: "rate_limited" } as const;
         writes.set(account.accountId, [...recent, now]);
+        // Recorded first: whatever happens next, a later cycle knows what was sent.
+        yield* store.setPendingBase(link.pageId, {
+          revisionId: document.revisionId,
+          base: withAssets(result.docBase),
+        });
         const written = yield* withToken(account.accountId, (token) =>
           google.batchUpdate(token, {
             fileId: link.fileId,
             requests,
             requiredRevisionId: document.revisionId,
+            ...(document.tabId === undefined ? {} : { tabId: document.tabId }),
           }),
         ).pipe(
           Effect.catchIf(
@@ -210,7 +262,10 @@ export const makeSync = (deps: SyncDependencies) => {
             () => Effect.succeed(null),
           ),
         );
-        if (written === null) continue;
+        if (written === null) {
+          yield* store.setPendingBase(link.pageId, null);
+          continue;
+        }
         revisionId = written.revisionId;
       }
 
@@ -237,25 +292,16 @@ export const makeSync = (deps: SyncDependencies) => {
         const saved = yield* workspace.applyBlocks({
           pageId: link.pageId,
           baseRevision: page.revision,
-          batches: mutationBatches(mutations),
+          batches: mutationBatches(mutations, blocks),
         });
         // Someone typed meanwhile: merge again with what they wrote.
         if (saved.status === "conflict") continue;
         pageRevision = saved.revision;
       }
 
-      const assetOf = (entry: DriveBaseEntry) => {
-        const block = byId.get(entry.blockId);
-        const kept =
-          block?.type === "image" ? (block.content as { assetId?: C.SpaceAssetId }).assetId : null;
-        return assets.get(entry.blockId) ?? entry.assetId ?? kept ?? undefined;
-      };
       yield* store.commitCycle({
         pageId: link.pageId,
-        base: result.nextBase.map((entry) => {
-          const assetId = entry.element.kind === "image" ? assetOf(entry) : undefined;
-          return assetId === undefined ? entry : { ...entry, assetId };
-        }),
+        base: withAssets(result.nextBase),
         conflicts: result.conflicts,
         revisionId,
         syncedAt: DateTime.formatIso(yield* DateTime.now),
@@ -282,10 +328,10 @@ export const makeSync = (deps: SyncDependencies) => {
           switch (error._tag) {
             case "SpaceDriveError":
               if (error.reason === "reconnect_required") {
-                yield* setAccountNeedsReconnect(account);
+                yield* store.setNeedsReconnect(account.accountId);
                 return done;
               }
-              return { kind: "retry", permanent: false } as const;
+              return { kind: "retry", permanent: false, error: error.reason } as const;
             case "GoogleApiError":
               if (error.reason === "not_found" || error.reason === "forbidden") {
                 yield* pause(link, "access_lost");
@@ -293,7 +339,14 @@ export const makeSync = (deps: SyncDependencies) => {
               }
               return {
                 kind: "retry",
-                permanent: error.reason === "invalid_response" || error.reason === "too_large",
+                permanent:
+                  error.reason === "invalid_response" ||
+                  error.reason === "too_large" ||
+                  error.reason === "api_disabled",
+                error:
+                  error.reason === "rate_limited" || error.reason === "api_disabled"
+                    ? error.reason
+                    : "unavailable",
               } as const;
             case "SpaceValidationError":
               if (error.reason === "trashed") {
@@ -311,6 +364,7 @@ export const makeSync = (deps: SyncDependencies) => {
             case "SpacesDisabledError":
               return done;
             case "DriveStoreError":
+              return { kind: "retry", permanent: false, error: "storage" } as const;
             case "SpacesUnavailableError":
               return { kind: "retry", permanent: false } as const;
             default:

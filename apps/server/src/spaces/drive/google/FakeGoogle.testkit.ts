@@ -65,7 +65,12 @@ export function makeFakeGoogle(
   const refreshTokens = new Map<string, string>();
   const accessTokens = new Map<string, string>();
   const faults: Array<FakeFault & { left: number }> = [];
-  const requests: Array<{ method: string; url: string; authorization: string | null }> = [];
+  const requests: Array<{
+    method: string;
+    url: string;
+    authorization: string | null;
+    body: string;
+  }> = [];
 
   const file = (id: string) => {
     const found = files.get(id);
@@ -175,8 +180,15 @@ export function makeFakeGoogle(
       if (match === null) return json({ error: { code: 404 } }, 404);
       const id = match[1]!;
       const found = docFile(id);
-      if (match[2] === undefined && method === "GET")
-        return json(renderDocument(id, found.name, found.doc));
+      if (match[2] === undefined && method === "GET") {
+        const rendered = renderDocument(id, found.name, found.doc);
+        if (url.searchParams.get("includeTabsContent") !== "true") return json(rendered);
+        const { body, lists, inlineObjects, ...rest } = rendered;
+        return json({
+          ...rest,
+          tabs: [{ tabProperties: { tabId: "t.0" }, documentTab: { body, lists, inlineObjects } }],
+        });
+      }
       const body = (await request.json()) as {
         requests: Array<unknown>;
         writeControl?: { requiredRevisionId?: string };
@@ -246,6 +258,7 @@ export function makeFakeGoogle(
       method: request.method,
       url: request.url,
       authorization: request.headers.get("authorization"),
+      body: await request.clone().text(),
     });
     const fault = faults.find(
       (candidate) =>

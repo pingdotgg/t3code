@@ -84,6 +84,8 @@ export class GoogleAuth extends Context.Service<
       readonly caller: string;
       /** Sign this account in again without picking files. */
       readonly reconnectAccountId?: SpaceDriveAccountId | undefined;
+      /** Records the account as its grant is saved, so no grant is left unlisted. */
+      readonly record?: (signIn: GoogleSignIn) => Effect.Effect<void, SpaceDriveError>;
     }) => Effect.Effect<GoogleSignInAttempt, SpaceDriveError, Scope.Scope>;
     readonly submitCallback: (input: {
       readonly caller: string;
@@ -117,8 +119,8 @@ const apiFailure = (fallback: "authorization_failed" | "unavailable") => (error:
   fail(
     error.reason === "invalid_client"
       ? "invalid_app"
-      : error.reason === "rate_limited"
-        ? "rate_limited"
+      : error.reason === "rate_limited" || error.reason === "api_disabled"
+        ? error.reason
         : error.reason === "unavailable"
           ? "unavailable"
           : fallback,
@@ -220,10 +222,9 @@ const make = Effect.gen(function* () {
     Effect.tap(() => Effect.sync(() => accessTokens.clear())),
   );
 
-  const begin = Effect.fn("GoogleAuth.begin")(function* (input: {
-    readonly caller: string;
-    readonly reconnectAccountId?: SpaceDriveAccountId | undefined;
-  }) {
+  const begin = Effect.fn("GoogleAuth.begin")(function* (
+    input: Parameters<GoogleAuth["Service"]["begin"]>[0],
+  ) {
     const app = yield* requireApp;
     const attemptId = SpaceDriveAttemptId.make(yield* randomText(16));
     const state = yield* randomText(32);
@@ -307,10 +308,17 @@ const make = Effect.gen(function* () {
         .about(token.accessToken)
         .pipe(Effect.mapError(apiFailure("authorization_failed")));
       if (input.reconnectAccountId !== undefined && account.accountId !== input.reconnectAccountId)
-        return yield* fail("authorization_failed");
+        return yield* fail("wrong_account");
       const name = yield* grantName(account.accountId);
       const now = yield* Clock.currentTimeMillis;
-      yield* accountLock.withLock(
+      const signIn = {
+        accountId: account.accountId,
+        label: account.label,
+        fileIds: [...new Set(picked)]
+          .slice(0, MAX_PICKED_FILES)
+          .map((id) => SpaceDriveFileId.make(id)),
+      } satisfies GoogleSignIn;
+      const save = accountLock.withLock(
         account.accountId,
         writeSecret(
           name,
@@ -329,13 +337,11 @@ const make = Effect.gen(function* () {
           ),
         ),
       );
-      return {
-        accountId: account.accountId,
-        label: account.label,
-        fileIds: [...new Set(picked)]
-          .slice(0, MAX_PICKED_FILES)
-          .map((id) => SpaceDriveFileId.make(id)),
-      } satisfies GoogleSignIn;
+      yield* save.pipe(
+        Effect.andThen(input.record?.(signIn) ?? Effect.void),
+        Effect.uninterruptible,
+      );
+      return signIn;
     });
 
     return {

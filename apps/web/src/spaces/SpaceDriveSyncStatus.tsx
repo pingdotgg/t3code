@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -13,7 +12,6 @@ import type {
   SpaceId,
   SpacePageId,
 } from "@t2code/contracts/spaces";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, part, plural, T, useGT, useMessages } from "gt-react";
 import {
   CheckIcon,
@@ -29,7 +27,6 @@ import {
 import { useState } from "react";
 
 import { ensureLocalApi } from "~/localApi";
-import { useEnvironment } from "~/state/environments";
 import { spacesEnvironment, useSpacesDriveAccess } from "~/state/spaces";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../components/ui/button";
@@ -44,6 +41,7 @@ import {
 } from "../components/ui/menu";
 import { toastManager } from "../components/ui/toast";
 import { requestConfirmDialog } from "../confirmDialog";
+import { useSpaceDriveLink } from "./spaceDriveImport";
 import { SpaceDriveSyncConflicts } from "./SpaceDriveSyncConflicts";
 import { SpaceDriveSyncReconnect } from "./SpaceDriveSyncReconnect";
 
@@ -59,6 +57,7 @@ const PAUSE_REASONS: Record<SpaceDrivePauseReason, string> = {
   user: msg("You paused syncing."),
   doc_trashed: msg("The Google Doc is in the Drive trash."),
   access_lost: msg("Access to the Google Doc was lost."),
+  view_only: msg("You can only view the Google Doc, so page changes can't be sent to it."),
   page_trashed: msg("This page was moved to the trash."),
   account_disconnected: msg("The Google account was disconnected."),
   mass_deletion: msg("Syncing would delete more than half of the content."),
@@ -73,21 +72,9 @@ interface Props {
 
 /** Header chip for a page linked to a Google Doc. Other pages show nothing. */
 export function SpaceDriveSyncStatus(props: Props) {
-  const settings = useEnvironment(props.environmentId)?.serverConfig?.settings;
-  const enabled = settings?.spacesEnabled === true && settings.googleDriveEnabled === true;
-  return enabled ? <EnabledChip {...props} /> : null;
-}
-
-function EnabledChip(props: Props) {
-  const access = useSpacesDriveAccess(props.environmentId);
-  if (!access.supported || !access.canRead) return null;
-  return <LinkedChip key={props.pageId} {...props} canOperate={access.canOperate} />;
-}
-
-function LinkedChip({ canOperate, ...props }: Props & { readonly canOperate: boolean }) {
-  const result = useAtomValue(spacesEnvironment.drive.link(props.environmentId, props.pageId));
-  const link = AsyncResult.getOrElse(result, () => null)?.link;
-  return link ? <Chip {...props} link={link} canOperate={canOperate} /> : null;
+  const link = useSpaceDriveLink(props.environmentId, props.pageId);
+  const { canOperate } = useSpacesDriveAccess(props.environmentId);
+  return link ? <Chip key={props.pageId} {...props} link={link} canOperate={canOperate} /> : null;
 }
 
 function Chip({
@@ -231,6 +218,7 @@ function Chip({
           environmentId={environmentId}
           pageId={pageId}
           canResolve={canOperate}
+          waitsFor={needsSignIn ? "reconnect" : paused ? "resume" : null}
           onClose={() => setDialog(null)}
         />
       ) : null}

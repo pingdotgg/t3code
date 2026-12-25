@@ -29,6 +29,7 @@ import {
 import { Input } from "~/components/ui/input";
 import { Switch } from "~/components/ui/switch";
 import { readLocalApi } from "~/localApi";
+import { useEnvironment } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
 import { spacesEnvironment } from "~/state/spaces";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -58,11 +59,11 @@ export default function SpaceDriveImportDialog({
     spacesEnvironment.drive.status({ environmentId, input: { environmentId } }),
   );
   const catalog = useEnvironmentQuery(
-    target.spaceId === undefined
-      ? spacesEnvironment.list({ environmentId, input: { environmentId, limit: 1 } })
-      : null,
+    spacesEnvironment.list({ environmentId, input: { environmentId } }),
   );
   const spaceId = target.spaceId ?? catalog.data?.defaultSpaceId;
+  const spaceTitle = catalog.data?.items.find((space) => space.id === spaceId)?.title;
+  const environmentName = useEnvironment(environmentId)?.label;
   const importFiles = useAtomCommand(spacesEnvironment.drive.importFiles, { reportFailure: false });
   const submitCallback = useAtomCommand(spacesEnvironment.drive.submitCallback, {
     reportFailure: false,
@@ -114,7 +115,8 @@ export default function SpaceDriveImportDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && !running && onClose()}>
-      <DialogPopup className="max-w-lg">
+      {/* Closing would not stop a running import; Cancel does. */}
+      <DialogPopup className="max-w-lg" showCloseButton={!running}>
         <DialogHeader>
           <DialogTitle>
             <T>Import from Google Drive</T>
@@ -150,6 +152,13 @@ export default function SpaceDriveImportDialog({
               </div>
             ) : stage.name === "setup" ? (
               <>
+                {spaceTitle === undefined || environmentName === undefined ? null : (
+                  <p>
+                    <T>
+                      Files go to <Var>{spaceTitle}</Var> on <Var>{environmentName}</Var>.
+                    </T>
+                  </p>
+                )}
                 {status.error !== null ? (
                   <p role="alert" className="text-destructive-foreground">
                     {status.error}

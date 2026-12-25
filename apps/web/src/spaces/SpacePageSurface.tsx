@@ -31,6 +31,7 @@ import { RowPeekContext } from "./databases/row/rowPeekContext";
 import { SpacePinButton } from "./SpacePinButton";
 import { SpacePageShareStatus } from "./SpacePageShareStatus";
 import { SpaceDriveSyncStatus } from "./SpaceDriveSyncStatus";
+import { useSpaceDriveLink } from "./spaceDriveImport";
 import { SpaceCommentsButton } from "./comments/SpaceCommentsButton";
 import { SpacesUnavailable } from "./SpacesUnavailable";
 import { SpaceDocumentSurface } from "./SpaceDocumentSurface";
@@ -115,6 +116,7 @@ function SpacePageSurfaceBody(props: SpacePageSurfaceProps) {
   const router = useRouter();
   const history = useRef<SpaceSavedHistoryHandle>(null);
   const activity = useSpacePageActivity(props.target, null);
+  const driveLink = useSpaceDriveLink(props.target.environmentId, props.target.pageId);
   const current = () => {
     if (!canBrowseSpaces(availability)) return false;
     if (props.peek) return props.peek.isOpen(props.target.pageId);
@@ -171,6 +173,7 @@ function SpacePageSurfaceBody(props: SpacePageSurfaceProps) {
           onOpenSource={openSource}
           historyRef={history}
           agentChanges={activity.changed}
+          notInGoogleDoc={driveLink ? new Set(driveLink.localOnlyBlockIds) : undefined}
         />
       </SpacePageMetadata>
     </section>

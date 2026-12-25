@@ -4114,6 +4114,8 @@
   "6a3f077c7157fd0a": "Esa dirección no es la que Google te envió.",
   "898243c29c8b894f": "Se canceló el inicio de sesión de Google.",
   "b19b13c6d10dfde0": "No se pudo iniciar sesión en Google.",
+  "34247d4fcfd87fde": "Inicia sesión con la misma cuenta de Google que conectaste antes.",
+  "046b0e84b764cedc": "Activa la API de Google Drive y la API de Google Docs para tu app de Google.",
   "5e1410ebfb1587c0": "Vuelve a conectar tu cuenta de Google.",
   "76a399df68ba8bb1": "Esa cuenta de Google no está conectada.",
   "4f1e4d5f14472d58": "Hay demasiadas cuentas de Google conectadas.",

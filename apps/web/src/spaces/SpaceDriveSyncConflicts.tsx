@@ -43,11 +43,14 @@ export function SpaceDriveSyncConflicts({
   environmentId,
   pageId,
   canResolve,
+  waitsFor,
   onClose,
 }: {
   readonly environmentId: EnvironmentId;
   readonly pageId: SpacePageId;
   readonly canResolve: boolean;
+  /** What has to happen before a choice reaches the page or the Doc, while sync is stopped. */
+  readonly waitsFor: "resume" | "reconnect" | null;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -86,10 +89,22 @@ export function SpaceDriveSyncConflicts({
             <T>Resolve conflicts</T>
           </DialogTitle>
           <DialogDescription>
-            <T>
-              These parts changed on both sides. Choose which version to keep. The rest of the page
-              keeps syncing.
-            </T>
+            {waitsFor === "resume" ? (
+              <T>
+                These parts changed on both sides. Choose which version to keep. Syncing is paused,
+                so your choice applies after you resume.
+              </T>
+            ) : waitsFor === "reconnect" ? (
+              <T>
+                These parts changed on both sides. Choose which version to keep. Syncing is stopped,
+                so your choice applies after you reconnect.
+              </T>
+            ) : (
+              <T>
+                These parts changed on both sides. Choose which version to keep. The rest of the
+                page keeps syncing.
+              </T>
+            )}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -122,6 +137,14 @@ export function SpaceDriveSyncConflicts({
                       <Version title={gt`Spaces`} text={conflict.spaces?.text ?? null} />
                       <Version title={gt`Google Doc`} text={conflict.google?.text ?? null} />
                     </div>
+                    {conflict.spaces?.text && conflict.spaces.text === conflict.google?.text ? (
+                      <p className="text-xs text-muted-foreground">
+                        <T>
+                          The words match. Only the formatting differs, such as bold, italic, a
+                          link, or the list or heading level.
+                        </T>
+                      </p>
+                    ) : null}
                     {conflict.canKeepSpaces ? null : (
                       <p className="text-xs text-muted-foreground">
                         <T>T2 Code can't change this part of the Google Doc.</T>

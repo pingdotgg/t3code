@@ -276,9 +276,15 @@ function insertParagraph(index: number, element: Text, split: boolean, filled: b
   return requests;
 }
 
+const plain = (startIndex: number, endIndex: number): Array<Request> => [
+  unbullet(startIndex, endIndex),
+  paragraphStyle(startIndex, endIndex, "NORMAL_TEXT", true),
+];
+
 /**
- * Docs adds a newline at `at`, then the table. With `split`, `at` ends the paragraph before, so an
- * empty paragraph is left after the table and takes that paragraph's style.
+ * Docs adds a newline at `at`, then the table. Before a paragraph that leaves an empty line ahead
+ * of the table. With `split`, `at` ends the paragraph before and the empty line follows the table.
+ * Either way the line takes a neighbour's style, so it is reset.
  */
 function insertTable(at: number, element: Table, split: boolean): Array<Request> {
   const rows = element.rows.length;
@@ -289,9 +295,7 @@ function insertTable(at: number, element: Table, split: boolean): Array<Request>
   const lengths = element.rows.map((row) => row.map(() => 1));
   const requests: Array<Request> = [
     { insertTable: { rows, columns, location: { index: at } } },
-    ...(split
-      ? [unbullet(after, after + 1), paragraphStyle(after, after + 1, "NORMAL_TEXT", true)]
-      : []),
+    ...(split ? plain(after, after + 1) : plain(at, at + 1)),
   ];
   for (let r = rows - 1; r >= 0; r--)
     for (let c = columns - 1; c >= 0; c--) {
@@ -336,6 +340,10 @@ export function docRequests(
   const insertsAt = (index: number, table: boolean) =>
     inserts.some((op) => op.index === index && (op.element.kind === "table") === table);
 
+  const isStyled = (element: GoogleStructuralElement | undefined) =>
+    element?.paragraph?.bullet !== undefined ||
+    (element?.paragraph?.paragraphStyle?.namedStyleType ?? "NORMAL_TEXT") !== "NORMAL_TEXT";
+
   const deleted: Array<DriveRange> = [];
   const targets = ops
     .flatMap((op) => (op.kind === "delete" && !op.target.locked ? [op.target] : []))
@@ -352,6 +360,7 @@ export function docRequests(
   const steps: Array<{ at: number; order: number; run: () => ReadonlyArray<Request> }> = [];
   const emptied = new Set<number>();
   const tabled = new Set<number>();
+  const removed = new Set(deleted.map((range) => range.startIndex));
   for (const { startIndex, endIndex } of deleted) {
     // Docs keeps the last newline of the body and the one before a table.
     const keepsNewline =
@@ -360,21 +369,29 @@ export function docRequests(
         (!insertsAt(endIndex, false) &&
           (endIndex >= bodyEnd || startingAt.get(endIndex)?.table !== undefined)));
     let range: DriveRange = { startIndex, endIndex };
+    let reset = false;
     if (keepsNewline) {
       const before = endingAt.get(startIndex);
       const lastParagraph = endingAt.get(endIndex);
       const refill = insertsAt(startIndex, false);
       const joins =
-        !refill && before && lastParagraph && mergesCleanly(before, lastParagraph) ? 1 : 0;
+        !refill &&
+        !insertsAt(startIndex, true) &&
+        before &&
+        lastParagraph &&
+        mergesCleanly(before, lastParagraph)
+          ? 1
+          : 0;
       if (refill) emptied.add(startIndex);
+      // A kept newline that stays empty must not keep a bullet or heading, or it returns as one.
+      reset = !refill && joins === 0 && isStyled(lastParagraph);
       range = { startIndex: startIndex - joins, endIndex: endIndex - 1 };
     }
-    if (range.endIndex > range.startIndex)
-      steps.push({
-        at: startIndex,
-        order: 0,
-        run: () => [remove(range.startIndex, range.endIndex)],
-      });
+    const requests = [
+      ...(range.endIndex > range.startIndex ? [remove(range.startIndex, range.endIndex)] : []),
+      ...(reset ? plain(startIndex, startIndex + 1) : []),
+    ];
+    if (requests.length > 0) steps.push({ at: startIndex, order: 0, run: () => requests });
   }
 
   for (const op of ops) {
@@ -398,11 +415,15 @@ export function docRequests(
       at: index,
       order: 1,
       run: () => {
-        const atEnd = index >= bodyEnd || startingAt.get(index)?.table !== undefined;
+        const atEnd =
+          index >= bodyEnd || (startingAt.get(index)?.table !== undefined && !removed.has(index));
         const after = endingAt.get(index)?.paragraph !== undefined;
         if (element.kind === "table") {
-          tabled.add(index);
-          return insertTable(after ? index - 1 : index, element, after);
+          const split = after && atEnd && !emptied.has(index);
+          // The empty line left ahead of the table is where a paragraph before it goes.
+          if (split) tabled.add(index);
+          else emptied.add(index);
+          return insertTable(split ? index - 1 : index, element, split);
         }
         if (!isText(element)) return [];
         // The first of several into an emptied paragraph is the last in the final order.

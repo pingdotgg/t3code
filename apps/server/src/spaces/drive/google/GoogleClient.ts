@@ -77,11 +77,23 @@ const ChangesJson = Schema.Struct({
   nextPageToken: Schema.optionalKey(Schema.String),
   newStartPageToken: Schema.optionalKey(Schema.String),
 });
+const Body = Schema.Struct({ content: Schema.Array(Schema.Unknown) });
+interface TabJson {
+  readonly tabProperties?: { readonly tabId?: string };
+  readonly documentTab?: { readonly body: typeof Body.Type };
+  readonly childTabs?: ReadonlyArray<TabJson>;
+}
+const Tab: Schema.Codec<TabJson> = Schema.Struct({
+  tabProperties: Schema.optionalKey(Schema.Struct({ tabId: Schema.optionalKey(Schema.String) })),
+  documentTab: Schema.optionalKey(Schema.Struct({ body: Body })),
+  childTabs: Schema.optionalKey(Schema.Array(Schema.suspend((): Schema.Codec<TabJson> => Tab))),
+});
 const DocumentJson = Schema.Struct({
   documentId: Schema.String,
   revisionId: Schema.optionalKey(Schema.String),
   title: Schema.optionalKey(Schema.String),
-  body: Schema.Struct({ content: Schema.Array(Schema.Unknown) }),
+  tabs: Schema.optionalKey(Schema.Array(Tab)),
+  body: Schema.optionalKey(Body),
 });
 const BatchUpdateJson = Schema.Struct({
   writeControl: Schema.Struct({ requiredRevisionId: Schema.NonEmptyString }),
@@ -93,6 +105,9 @@ const ErrorJson = Schema.Struct({
       message: Schema.optionalKey(Schema.String),
       status: Schema.optionalKey(Schema.String),
       errors: Schema.optionalKey(
+        Schema.Array(Schema.Struct({ reason: Schema.optionalKey(Schema.String) })),
+      ),
+      details: Schema.optionalKey(
         Schema.Array(Schema.Struct({ reason: Schema.optionalKey(Schema.String) })),
       ),
     }),
@@ -124,6 +139,12 @@ const classify = (operation: string, status: number, body: string): Reason => {
     const reasons = detail?.errors?.map((entry) => entry.reason) ?? [];
     if (reasons.some((reason) => reason?.endsWith("ateLimitExceeded"))) return "rate_limited";
     if (detail?.status === "RESOURCE_EXHAUSTED") return "rate_limited";
+    // The user's own Google project has not turned the Drive or Docs API on.
+    if (
+      reasons.includes("accessNotConfigured") ||
+      detail?.details?.some((entry) => entry.reason === "SERVICE_DISABLED")
+    )
+      return "api_disabled";
     return "forbidden";
   }
   if (operation === "batchUpdate" && status === 400 && /revision/i.test(detail?.message ?? ""))
@@ -177,6 +198,33 @@ const imageUrl = (value: string) => {
     url.password === ""
     ? url
     : undefined;
+};
+
+/** A tab as sent, unknown element kinds included. */
+interface RawTab {
+  readonly tabProperties?: { readonly tabId?: string };
+  readonly documentTab?: Partial<GoogleDocument>;
+  readonly childTabs?: ReadonlyArray<RawTab>;
+}
+
+const allTabs = (tabs: ReadonlyArray<RawTab>): ReadonlyArray<RawTab> =>
+  tabs.flatMap((tab) => [tab, ...allTabs(tab.childTabs ?? [])]);
+
+/** Ranges in a request are read in the first tab unless they name theirs. */
+const inTab = (value: Schema.Json, tabId: string): Schema.Json => {
+  if (Array.isArray(value)) return value.map((item) => inTab(item, tabId));
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, child]) => {
+      const next = inTab(child, tabId);
+      return [
+        key,
+        key === "location" || key === "range" || key === "tableStartLocation"
+          ? { ...(next as object), tabId }
+          : next,
+      ];
+    }),
+  );
 };
 
 const make = Effect.gen(function* () {
@@ -457,18 +505,29 @@ const make = Effect.gen(function* () {
   const getDocument = Effect.fn("GoogleDriveClient.getDocument")(function* (
     accessToken: Redacted.Redacted<string>,
     fileId: SpaceDriveFileId,
+    tabId?: string,
   ) {
     const url = yield* fileUrl("getDocument", DOCS_URL, fileId);
     const { value, raw } = yield* json(
       "getDocument",
-      get(url, accessToken),
+      get(`${url}?includeTabsContent=true`, accessToken),
       DocumentJson,
       MAX_DOCUMENT_BYTES,
     );
     // The raw JSON keeps element kinds the model does not know, so they can be locked.
+    const { tabs, ...document } = raw as GoogleDocument & { readonly tabs?: Array<RawTab> };
+    const found = allTabs(tabs ?? []);
+    const tab =
+      tabId === undefined ? found[0] : found.find((item) => item.tabProperties?.tabId === tabId);
+    const read = { ...document, ...tab?.documentTab };
+    if ((tabId !== undefined && !tab) || read.body === undefined)
+      return yield* fail("getDocument", "invalid_response");
+    const readTab = tab?.tabProperties?.tabId;
     // Google sends no revisionId to a viewer who cannot edit.
     return {
-      ...(raw as GoogleDocument),
+      ...read,
+      body: read.body,
+      ...(readTab === undefined ? {} : { tabId: readTab }),
       revisionId: value.revisionId ?? "",
       title: value.title ?? "",
     };
@@ -484,7 +543,10 @@ const make = Effect.gen(function* () {
     const { value } = yield* json(
       "batchUpdate",
       post(`${url}:batchUpdate`, accessToken, {
-        requests: input.requests,
+        requests:
+          input.tabId === undefined
+            ? input.requests
+            : input.requests.map((request) => inTab(request, input.tabId!)),
         writeControl: { requiredRevisionId: input.requiredRevisionId },
       }),
       BatchUpdateJson,

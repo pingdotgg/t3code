@@ -22,6 +22,7 @@ export function environmentWith(
 ) {
   return {
     environmentId: TEST_ENVIRONMENT,
+    connection: { phase: "connected" },
     serverConfig: {
       environment: {
         capabilities: {

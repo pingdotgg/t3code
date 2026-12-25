@@ -28,7 +28,7 @@ import { makeImport } from "./Import.ts";
 import { driveElementText } from "./merge/Element.ts";
 import { resolvedBaseEntry } from "./merge/Merge.ts";
 import * as DriveStoreSql from "./store/DriveStoreSql.ts";
-import { makeSync } from "./Sync.ts";
+import { makeSync, type CycleOutcome } from "./Sync.ts";
 import {
   GoogleDriveClient,
   type DriveElement,
@@ -45,6 +45,10 @@ const IDLE_POLL_MS = 5 * 60_000;
 const MAX_RETRY_MS = 5 * 60_000;
 /** Failures that will not fix themselves, before a link pauses. */
 const MAX_FAILURES = 5;
+/** One failure can be a blip; after this many in a row the link no longer reads as synced. */
+const VISIBLE_FAILURES = 2;
+/** Cycles run at once when every link catches up, to stay inside Google's quota. */
+const CATCH_UP_CONCURRENCY = 3;
 const MAX_CHANGE_PAGES = 50;
 
 type DriveFailure = C.SpaceDriveError | C.SpaceServiceError;
@@ -122,7 +126,7 @@ const make = Effect.gen(function* () {
     Effect.map((current) => current.spacesEnabled && current.googleDriveEnabled),
     Effect.orElseSucceed(() => false),
   );
-  const confirmed = new Set<C.SpacePageId>();
+  const confirmed = new Map<C.SpacePageId, C.SpaceDriveDeletionGuard>();
   const sync = makeSync({ store, auth, google, workspace, enabled, confirmed });
   const importer = makeImport({ store, google, workspace, sync });
 
@@ -134,11 +138,26 @@ const make = Effect.gen(function* () {
   const syncedRevisions = new Map<C.SpacePageId, number>();
   const failures = new Map<
     C.SpacePageId,
-    { readonly attempts: number; readonly permanent: number; readonly retryAt: number }
+    {
+      readonly attempts: number;
+      readonly permanent: number;
+      readonly retryAt: number;
+      readonly error?: C.SpaceDriveError["reason"] | undefined;
+    }
   >();
+  /** Change checks failed in a row, so Doc edits are not being heard of. */
+  const pollFailures = new Map<C.SpaceDriveAccountId, number>();
   const polledAt = new Map<C.SpaceDriveAccountId, number>();
 
   const publish = (pageId: C.SpacePageId) => Effect.asVoid(PubSub.publish(changed, pageId));
+  const publishLinks = (accountId?: C.SpaceDriveAccountId) =>
+    Effect.flatMap(store.listLinks, (links) =>
+      Effect.forEach(
+        links.filter((link) => accountId === undefined || link.accountId === accountId),
+        (link) => publish(link.pageId),
+        { discard: true },
+      ),
+    );
   const forget = (pageId: C.SpacePageId) => {
     failures.delete(pageId);
     syncedRevisions.delete(pageId);
@@ -157,10 +176,11 @@ const make = Effect.gen(function* () {
       locks.withLock(
         pageId,
         Effect.gen(function* () {
-          if (!(yield* enabled) || !(yield* store.getLink(pageId))) return;
+          const link = yield* store.getLink(pageId);
+          if (!(yield* enabled) || !link) return;
           running.add(pageId);
           yield* publish(pageId);
-          const outcome = yield* sync.cycle(pageId).pipe(
+          const outcome: CycleOutcome = yield* sync.cycle(pageId).pipe(
             Effect.ensuring(
               Effect.suspend(() => {
                 running.delete(pageId);
@@ -170,6 +190,7 @@ const make = Effect.gen(function* () {
           );
           if (outcome.kind === "done") {
             failures.delete(pageId);
+            pollFailures.delete(link.accountId);
             if (outcome.pageRevision !== undefined)
               syncedRevisions.set(pageId, outcome.pageRevision);
           } else {
@@ -182,7 +203,7 @@ const make = Effect.gen(function* () {
             } else {
               const wait = Math.min(POLL_TICK_MS * 2 ** (attempts - 1), MAX_RETRY_MS);
               const retryAt = (yield* Clock.currentTimeMillis) + wait;
-              failures.set(pageId, { attempts, permanent, retryAt });
+              failures.set(pageId, { attempts, permanent, retryAt, error: outcome.error });
             }
           }
           yield* publish(pageId);
@@ -206,9 +227,8 @@ const make = Effect.gen(function* () {
     }
     for (const link of links)
       if (link.accountId === accountId && files.has(link.fileId)) yield* syncOne(link.pageId);
-    const current = (yield* store.listAccounts).find((item) => item.accountId === accountId);
-    if (current && current.changesPageToken !== token)
-      yield* store.saveAccount({ ...current, changesPageToken: token });
+    if (account.changesPageToken !== token) yield* store.setChangesToken(accountId, token);
+    if (pollFailures.delete(accountId)) yield* publishLinks(accountId);
   });
 
   const poll = Effect.gen(function* () {
@@ -221,14 +241,17 @@ const make = Effect.gen(function* () {
       const last = polledAt.get(account.accountId);
       if (!watched && last !== undefined && now - last < IDLE_POLL_MS) continue;
       polledAt.set(account.accountId, now);
+      const { accountId } = account;
       yield* pollAccount(account).pipe(
         Effect.catchTags({
           SpaceDriveError: (error) =>
             error.reason === "reconnect_required"
-              ? store
-                  .saveAccount({ ...account, needsReconnect: true })
-                  .pipe(Effect.andThen(Effect.forEach(own, (link) => publish(link.pageId))))
+              ? store.setNeedsReconnect(accountId).pipe(Effect.andThen(publishLinks(accountId)))
               : Effect.fail(error),
+        }),
+        Effect.tapError(() => {
+          pollFailures.set(accountId, (pollFailures.get(accountId) ?? 0) + 1);
+          return publishLinks(accountId);
         }),
         (effect) => quietly(effect, "Google Drive change check failed."),
       );
@@ -257,7 +280,11 @@ const make = Effect.gen(function* () {
       const links = yield* store.listLinks;
       // At start, and after missing events: catch up without waiting.
       if (event.type === "resync") {
-        for (const link of links) yield* Effect.forkIn(syncOne(link.pageId), scope);
+        yield* Effect.forEach(
+          links.filter((link) => link.pauseReason === null || link.pauseReason === "page_trashed"),
+          (link) => syncOne(link.pageId),
+          { concurrency: CATCH_UP_CONCURRENCY, discard: true },
+        ).pipe(Effect.forkIn(scope));
         return;
       }
       const linked = new Set(links.map((link) => link.pageId));
@@ -297,6 +324,7 @@ const make = Effect.gen(function* () {
           runner = null;
           polledAt.clear();
           failures.clear();
+          pollFailures.clear();
           syncedRevisions.clear();
           yield* Scope.close(scope, Exit.void);
         }
@@ -334,6 +362,13 @@ const make = Effect.gen(function* () {
     const link = yield* store.getLink(pageId);
     if (!link) return { pageId, link: null } satisfies C.SpaceDriveLinkResult;
     const account = (yield* store.listAccounts).find((item) => item.accountId === link.accountId);
+    // Without the app nothing can sync until it is added and, for another app, signed in again.
+    const reconnect = account?.needsReconnect || (account && !(yield* auth.appConfigured));
+    const failing =
+      Math.max(failures.get(pageId)?.attempts ?? 0, pollFailures.get(link.accountId) ?? 0) >=
+      VISIBLE_FAILURES;
+    const pauseReason =
+      link.pauseReason ?? (failing && !reconnect && !running.has(pageId) ? "sync_failed" : null);
     const conflictCount = (yield* store.listConflicts(pageId)).length;
     const base = yield* store.getBase(pageId);
     const localOnlyBlockIds = yield* workspace.readPage(pageId).pipe(
@@ -348,16 +383,16 @@ const make = Effect.gen(function* () {
         accountId: link.accountId,
         fileId: link.fileId,
         webViewUrl: C.clipUtf16(link.webViewUrl, C.SPACE_DRIVE_LIMITS.maxUrlChars),
-        state: account?.needsReconnect
+        state: reconnect
           ? "reconnect"
-          : link.pauseReason !== null
+          : pauseReason !== null
             ? "paused"
             : running.has(pageId)
               ? "syncing"
               : conflictCount > 0
                 ? "conflict"
                 : "synced",
-        ...(link.pauseReason === null ? {} : { pauseReason: link.pauseReason }),
+        ...(pauseReason === null ? {} : { pauseReason }),
         ...(link.guard === null ? {} : { guard: link.guard }),
         conflictCount,
         lastSyncedAt: link.lastSyncedAt,
@@ -386,12 +421,14 @@ const make = Effect.gen(function* () {
       clientId: input.clientId,
       clientSecret: Redacted.make(input.clientSecret),
     });
+    yield* publishLinks();
     return yield* readStatus;
   }, api);
 
   const clearApp = Effect.fn("SpacesDrive.clearApp")(function* (input: C.SpaceDriveStatusInput) {
     yield* spaces.checkAvailable(input.environmentId);
     yield* auth.clearApp;
+    yield* publishLinks();
     return yield* readStatus;
   }, api);
 
@@ -404,14 +441,20 @@ const make = Effect.gen(function* () {
       return yield* fail("account_not_found");
     yield* auth.disconnect(accountId);
     yield* store.removeAccount(accountId);
-    for (const link of yield* store.listLinks) {
-      if (link.accountId !== accountId) continue;
+    pollFailures.delete(accountId);
+    for (const { pageId, accountId: owner } of yield* store.listLinks) {
+      if (owner !== accountId) continue;
       yield* locks.withLock(
-        link.pageId,
-        store.setPause(link.pageId, { reason: "account_disconnected", guard: null }),
+        pageId,
+        Effect.gen(function* () {
+          // Only a running link: reconnecting must not resume one paused for another reason.
+          const link = yield* store.getLink(pageId);
+          if (link?.pauseReason === null || link?.pauseReason === "page_trashed")
+            yield* store.setPause(pageId, { reason: "account_disconnected", guard: null });
+        }),
       );
-      forget(link.pageId);
-      yield* publish(link.pageId);
+      forget(pageId);
+      yield* publish(pageId);
     }
     yield* reconcile;
     return yield* readStatus;
@@ -431,7 +474,29 @@ const make = Effect.gen(function* () {
       !(yield* store.listLinks).some((link) => link.accountId === reconnectAccountId)
     )
       return yield* fail("account_not_found");
-    const attempt = yield* auth.begin({ caller, reconnectAccountId });
+    /** Lists the account as soon as its grant exists, so it can always be disconnected. */
+    const record = Effect.fnUntraced(
+      function* ({ accountId, label }: GoogleAuth.GoogleSignIn) {
+        const accounts = yield* store.listAccounts;
+        const known = accounts.find((account) => account.accountId === accountId);
+        if (!known && accounts.length >= C.SPACE_DRIVE_LIMITS.maxAccounts) {
+          yield* auth.disconnect(accountId);
+          return yield* fail("account_limit");
+        }
+        yield* store
+          .saveAccount({
+            accountId,
+            label,
+            needsReconnect: false,
+            changesPageToken: known?.changesPageToken ?? null,
+          })
+          .pipe(
+            Effect.onError(() => (known ? Effect.void : Effect.ignore(auth.disconnect(accountId)))),
+          );
+      },
+      Effect.catchTags({ DriveStoreError: () => Effect.fail(fail("storage")) }),
+    );
+    const attempt = yield* auth.begin({ caller, reconnectAccountId, record });
     yield* emit({
       type: "authorization",
       attemptId: attempt.attemptId,
@@ -441,19 +506,12 @@ const make = Effect.gen(function* () {
     const signedIn = yield* attempt.result;
     yield* admit(input.environmentId);
     const { accountId } = signedIn;
-    const accounts = yield* store.listAccounts;
-    const known = accounts.find((account) => account.accountId === accountId);
-    if (!known && accounts.length >= C.SPACE_DRIVE_LIMITS.maxAccounts) {
-      yield* auth.disconnect(accountId);
-      return yield* fail("account_limit");
-    }
-    yield* store.saveAccount({
-      accountId,
-      label: signedIn.label,
-      needsReconnect: false,
-      changesPageToken:
-        known?.changesPageToken ?? (yield* sync.withToken(accountId, google.changesStartToken)),
-    });
+    const account = (yield* store.listAccounts).find((item) => item.accountId === accountId);
+    if (account && account.changesPageToken === null)
+      yield* store.setChangesToken(
+        accountId,
+        yield* sync.withToken(accountId, google.changesStartToken),
+      );
     const resumed = (yield* store.listLinks).filter((link) => link.accountId === accountId);
     for (const link of resumed)
       if (link.pauseReason === "account_disconnected")
@@ -539,6 +597,8 @@ const make = Effect.gen(function* () {
   const syncNow = Effect.fn("SpacesDrive.syncNow")(function* (input: C.SpaceDriveLinkInput) {
     yield* requireLink(input);
     yield* syncOne(input.pageId);
+    const error = failures.get(input.pageId)?.error;
+    if (error !== undefined) return yield* fail(error);
     return yield* linkResult(input.pageId);
   }, api);
 
@@ -557,7 +617,8 @@ const make = Effect.gen(function* () {
   const resume = Effect.fn("SpacesDrive.resume")(function* (input: C.SpaceDriveResumeInput) {
     const link = yield* requireLink(input);
     forget(input.pageId);
-    if (input.confirmDeletions && link.pauseReason === "mass_deletion") confirmed.add(input.pageId);
+    if (input.confirmDeletions && link.pauseReason === "mass_deletion" && link.guard)
+      confirmed.set(input.pageId, link.guard);
     yield* locks.withLock(
       input.pageId,
       store.setPause(input.pageId, { reason: null, guard: null }),

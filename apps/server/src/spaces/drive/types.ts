@@ -66,6 +66,8 @@ export interface DriveDocElement extends DriveRange {
   readonly element: DriveElement;
   /** Rewriting it would destroy content the model lacks (chips, footnotes, suggestions). */
   readonly locked: boolean;
+  /** A blank line with no paragraph after it, which Docs may require; skipped unless claimed. */
+  readonly filler?: true;
   /** Table cell content ranges, rows then cells. */
   readonly cells?: ReadonlyArray<ReadonlyArray<DriveRange>>;
 }
@@ -79,6 +81,8 @@ export interface DriveBaseEntry {
   readonly hash: string;
   /** The page asset holding an image element. */
   readonly assetId?: SpaceAssetId;
+  /** Conflicted and no longer in the Doc: only the same content coming back is this block. */
+  readonly gone?: true;
 }
 
 // The merge is pure: unchanged sides give no ops. A crash can leave one side written and the base
@@ -137,6 +141,8 @@ export interface DriveMergeResult {
   /** Set when a side would lose more than half of its synced blocks. */
   readonly guard: SpaceDriveDeletionGuard | null;
   readonly nextBase: ReadonlyArray<DriveBaseEntry>;
+  /** The base once `docOps` land and no `pageOps` do. */
+  readonly docBase: ReadonlyArray<DriveBaseEntry>;
 }
 
 // Docs API `documents.get` JSON, read with the default inline suggestions so indices match writes.
@@ -189,6 +195,8 @@ export interface GoogleDocument {
   readonly documentId: string;
   readonly revisionId: string;
   readonly title: string;
+  /** The tab `body` came from; writes must name it. */
+  readonly tabId?: string;
   readonly body: { readonly content: ReadonlyArray<GoogleStructuralElement> };
   readonly lists?: {
     readonly [listId: string]: {
@@ -220,6 +228,7 @@ export class GoogleApiError extends Schema.TaggedError<GoogleApiError>()("Google
     "invalid_grant",
     "unauthorized",
     "forbidden",
+    "api_disabled",
     "not_found",
     "revision_mismatch",
     "rate_limited",
@@ -294,13 +303,19 @@ export class GoogleDriveClient extends Context.Service<
     readonly fileMetadata: (accessToken: Token, fileId: SpaceDriveFileId) => Call<GoogleFile>;
     readonly changesStartToken: (accessToken: Token) => Call<string>;
     readonly changes: (accessToken: Token, pageToken: string) => Call<GoogleChanges>;
-    readonly getDocument: (accessToken: Token, fileId: SpaceDriveFileId) => Call<GoogleDocument>;
+    /** One tab of the Doc: `tabId`, or the first. */
+    readonly getDocument: (
+      accessToken: Token,
+      fileId: SpaceDriveFileId,
+      tabId?: string,
+    ) => Call<GoogleDocument>;
     readonly batchUpdate: (
       accessToken: Token,
       input: {
         readonly fileId: SpaceDriveFileId;
         readonly requests: ReadonlyArray<Schema.Json>;
         readonly requiredRevisionId: string;
+        readonly tabId?: string;
       },
     ) => Call<{ readonly revisionId: string }>;
     readonly downloadFile: (
@@ -337,12 +352,20 @@ export interface DriveStoredLink {
   readonly fileId: SpaceDriveFileId;
   readonly webViewUrl: string;
   readonly revisionId: string | null;
+  /** The Doc tab the page mirrors, so reordering tabs cannot swap its content. */
+  readonly tabId?: string;
   /** Null while sync runs. Syncing, conflict and reconnect are derived, not stored. */
   readonly pauseReason: SpaceDrivePauseReason | null;
   readonly guard: SpaceDriveDeletionGuard | null;
   readonly lastSyncedAt: string | null;
   /** Image blocks a cycle set out to add; only a commit clears them. */
   readonly pendingImages?: ReadonlyArray<DrivePendingImage>;
+}
+
+/** A Doc write sent at `revisionId` and not yet committed, with the base it leads to. */
+export interface DrivePendingBase {
+  readonly revisionId: string;
+  readonly base: ReadonlyArray<DriveBaseEntry>;
 }
 
 export interface DrivePendingImage {
@@ -358,6 +381,9 @@ export class DriveStore extends Context.Service<
     readonly listAccounts: Stored<ReadonlyArray<DriveStoredAccount>>;
     /** Inserts, or replaces the row with the same `accountId`. */
     readonly saveAccount: (account: DriveStoredAccount) => Stored<void>;
+    /** These two change only a row that exists, so they cannot undo a disconnect. */
+    readonly setNeedsReconnect: (accountId: SpaceDriveAccountId) => Stored<void>;
+    readonly setChangesToken: (accountId: SpaceDriveAccountId, token: string) => Stored<void>;
     /** Keeps the account's links. */
     readonly removeAccount: (accountId: SpaceDriveAccountId) => Stored<void>;
     readonly listLinks: Stored<ReadonlyArray<DriveStoredLink>>;
@@ -378,6 +404,13 @@ export class DriveStore extends Context.Service<
       pageId: SpacePageId,
       images: ReadonlyArray<DrivePendingImage>,
     ) => Stored<void>;
+    readonly getPendingBase: (pageId: SpacePageId) => Stored<DrivePendingBase | null>;
+    readonly setPendingBase: (
+      pageId: SpacePageId,
+      pending: DrivePendingBase | null,
+    ) => Stored<void>;
+    /** Replaces the base of a pending write found to have landed, and clears it. */
+    readonly saveBase: (pageId: SpacePageId, base: ReadonlyArray<DriveBaseEntry>) => Stored<void>;
     /** Removes the link with its base and conflicts; the page and the Doc stay. */
     readonly deleteLink: (pageId: SpacePageId) => Stored<void>;
     readonly getBase: (pageId: SpacePageId) => Stored<ReadonlyArray<DriveBaseEntry>>;

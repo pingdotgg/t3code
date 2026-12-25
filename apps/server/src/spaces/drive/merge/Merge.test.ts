@@ -222,6 +222,46 @@ describe("mergeDrive", () => {
     }
   });
 
+  it("never glues an open conflict onto a paragraph it has nothing to do with", () => {
+    const state = synced("Shopping list: milk and eggs", "Call the dentist on Monday", "End");
+    const shopping = p("Shopping list: milk, eggs, bread");
+    const dentist = p("Tuesday now. Call the dentist on Monday");
+    const first = sync({
+      ...state,
+      page: [block("b0", shopping), state.page[2]!],
+      doc: [node(dentist), state.doc[2]!],
+    });
+    // Keeping Google restores the line Spaces deleted, not the other conflict's missing one.
+    const entry = resolvedBaseEntry(
+      first.result.conflicts.find((conflict) => conflict.blockId === "b1")!,
+      "google",
+    );
+    const restored = sync({
+      ...first.next,
+      base: first.next.base.flatMap((value) =>
+        value.blockId === "b1" ? (entry ? [entry] : []) : [value],
+      ),
+    });
+    expect(texts(restored.next.page)).toContain(driveElementText(dentist));
+    expect(restored.result.conflicts).toMatchObject([{ blockId: "b0", google: null }]);
+
+    // Nor does what is typed there later become Google's version of the shopping list.
+    const typed = node(p("Project deadline moved to March"));
+    const later = sync({ ...restored.next, doc: [typed, ...restored.next.doc] });
+    expect(texts(later.next.page)).toContain("Project deadline moved to March");
+    expect(later.result.conflicts).toEqual(restored.result.conflicts);
+  });
+
+  it("keeps the block of a paragraph edited while its neighbour moved past it", () => {
+    const state = synced("Agenda", "Budget is 100", "End");
+    const { next } = sync({
+      ...state,
+      doc: [node(p("Budget is 1100")), state.doc[0]!, state.doc[2]!],
+    });
+    expect(next.page.map((item) => item.blockId)).toEqual(["b1", "b0", "b2"]);
+    expect(texts(next.page)).toEqual(["Budget is 1100", "Agenda", "End"]);
+  });
+
   it("asks before dropping an edit when the Doc removes one of two identical paragraphs", () => {
     const state = synced("same", "same");
     const { next, result } = sync({
@@ -427,6 +467,22 @@ describe("mergeDrive with random edits", () => {
       const byId = (list: ReadonlyArray<DriveConflict>) =>
         list.map((conflict) => conflict.conflictId).sort();
       expect(byId(again.result.conflicts), `seed ${seed}`).toEqual(byId(result.conflicts));
+    }
+  });
+
+  it("converges from the recorded base when the Doc took a write the page never followed", () => {
+    for (const seed of seeds) {
+      const { state, ours, theirs } = scenario(seed);
+      const { result, halves } = sync(state);
+      const after = sync({ base: result.docBase, page: state.page, doc: halves.doc });
+      expectAgreement(after.next, after.result.conflicts, `seed ${seed}`);
+      for (const token of [...ours.fresh, ...theirs.fresh]) {
+        for (const side of [texts(after.next.page), texts(after.next.doc)]) {
+          const count = side.filter((text) => text.includes(token)).length;
+          expect(count, `seed ${seed} ${token}`).toBeLessThanOrEqual(1);
+        }
+      }
+      expect(writes(sync(after.next).result), `seed ${seed}`).toEqual([]);
     }
   });
 

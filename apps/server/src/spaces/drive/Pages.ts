@@ -3,6 +3,7 @@
 import * as C from "@t2code/contracts/spaces";
 import type * as Schema from "effect/Schema";
 
+import { limits } from "../CorePolicy.ts";
 import type { DriveElement, DrivePageElement, DrivePageOp } from "./types.ts";
 
 export type BlockBody = { readonly type: string; readonly content: Schema.Json };
@@ -242,21 +243,64 @@ export function pageMutations(input: {
   return [...upserts, ...removals];
 }
 
-/** Splits mutations so each batch stays inside the per-batch node and byte limits. */
+/**
+ * Splits mutations so each batch stays inside the per-batch node and byte limits. A batch touches
+ * each block it changes with everything above and below it, before and after the change.
+ */
 export function mutationBatches(
   mutations: ReadonlyArray<C.SpaceBlockMutation>,
+  blocks: ReadonlyArray<C.SpaceBlock> = [],
 ): ReadonlyArray<ReadonlyArray<C.SpaceBlockMutation>> {
+  const parents = new Map<C.SpaceBlockId, Set<C.SpaceBlockId>>();
+  const children = new Map<C.SpaceBlockId, Set<C.SpaceBlockId>>();
+  const link = <K, V>(map: Map<K, Set<V>>, key: K, value: V) => {
+    const set = map.get(key);
+    if (set) set.add(value);
+    else map.set(key, new Set([value]));
+  };
+  for (const block of [
+    ...blocks,
+    ...mutations.flatMap((mutation) => (mutation.kind === "delete" ? [] : [mutation.block])),
+  ]) {
+    if (block.parentId === null) continue;
+    link(parents, block.id, block.parentId);
+    link(children, block.parentId, block.id);
+  }
+  const reach = (id: C.SpaceBlockId) => {
+    const found = new Set([id]);
+    for (const map of [parents, children]) {
+      const queue = [id];
+      for (const at of queue)
+        for (const next of map.get(at) ?? []) {
+          if (found.has(next)) continue;
+          found.add(next);
+          queue.push(next);
+        }
+    }
+    return found;
+  };
+
   const batches: Array<Array<C.SpaceBlockMutation>> = [];
   let chars = 0;
+  let touched = new Set<C.SpaceBlockId>();
   for (const mutation of mutations) {
     const size = JSON.stringify(mutation).length;
+    const nodes = reach(mutation.kind === "delete" ? mutation.blockId : mutation.block.id);
     const batch = batches.at(-1);
-    if (!batch || batch.length >= BATCH_MUTATIONS || chars + size > BATCH_CHARS) {
+    const together = new Set([...touched, ...nodes]);
+    if (
+      !batch ||
+      batch.length >= BATCH_MUTATIONS ||
+      chars + size > BATCH_CHARS ||
+      together.size > limits.maxMutationNodes
+    ) {
       batches.push([mutation]);
       chars = size;
+      touched = nodes;
     } else {
       batch.push(mutation);
       chars += size;
+      touched = together;
     }
   }
   return batches;

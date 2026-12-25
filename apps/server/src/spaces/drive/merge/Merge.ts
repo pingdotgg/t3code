@@ -52,14 +52,8 @@ const pinned = (doc: DriveDocElement) =>
 const writable = (element: DriveElement) => element.kind !== "divider" && element.kind !== "image";
 
 /** An update cannot turn one into the other, so the element is deleted and inserted again. */
-function needsRewrite(doc: DriveElement, next: DriveElement) {
-  if (driveElementFamily(doc) !== driveElementFamily(next)) return true;
-  if (doc.kind !== "table" || next.kind !== "table") return false;
-  return (
-    doc.rows.length !== next.rows.length ||
-    doc.rows.some((row, index) => row.length !== next.rows[index]!.length)
-  );
-}
+const needsRewrite = (doc: DriveElement, next: DriveElement) =>
+  driveElementFamily(doc) !== driveElementFamily(next);
 
 /** Items of `from` outside the heaviest run that is already in the order of `to`. */
 function outOfOrder<A>(
@@ -147,7 +141,15 @@ export function mergeDrive(input: DriveMergeInput): DriveMergeResult {
     items.push({ blockId, entry: undefined, pageAt, docAt: match.newToDoc.get(blockId) });
   });
   const claimed = new Set(items.map((item) => item.docAt));
-  const docNew = doc.flatMap((_, docAt) => (claimed.has(docAt) ? [] : [docAt]));
+  const unclaimed = doc.flatMap((_, docAt) => (claimed.has(docAt) ? [] : [docAt]));
+  const docNew = unclaimed.filter((docAt) => !doc[docAt]!.value.filler);
+  /** Unclaimed filler lines by where they end. */
+  const spare = new Map(
+    unclaimed.flatMap((docAt) => {
+      const { value } = doc[docAt]!;
+      return value.filler ? [[value.endIndex, value] as const] : [];
+    }),
+  );
 
   const conflicts: Array<DriveConflict> = [];
   /** Kept on both sides with this content. */
@@ -215,6 +217,7 @@ export function mergeDrive(input: DriveMergeInput): DriveMergeResult {
       conflicts,
       guard: { side: pageDeletes >= docDeletes ? "spaces" : "google", deleted, total },
       nextBase: input.base,
+      docBase: input.base,
     };
   }
 
@@ -286,6 +289,13 @@ export function mergeDrive(input: DriveMergeInput): DriveMergeResult {
   const nextBase: Array<DriveBaseEntry> = [];
   let afterBlockId: SpaceBlockId | null = null;
   let docEnd = input.doc[0]?.startIndex ?? 1;
+  /** Items the page has yet to take. */
+  const pulled = new Set<Item>();
+  // A conflicted block the Doc no longer holds must not pair with whatever is typed there next.
+  const kept = (item: Item): DriveBaseEntry => {
+    const { gone: _, ...entry } = item.entry!;
+    return item.docAt === undefined ? { ...entry, gone: true } : entry;
+  };
 
   sequence.forEach((item, order) => {
     const p = item.pageAt === undefined ? undefined : page[item.pageAt]!;
@@ -305,13 +315,16 @@ export function mergeDrive(input: DriveMergeInput): DriveMergeResult {
         ...(sameAsset ? { assetId: entry.assetId } : {}),
       });
     };
-    const insertInDoc = (value: DriveElement, at: number) =>
+    // Ahead of a filler line, not between it and the table that needs it.
+    const insertInDoc = (value: DriveElement, before: number) => {
+      const at = spare.get(before)?.startIndex ?? before;
       docOps.push({ at, order, op: { kind: "insert", index: at, element: value } });
+    };
     const deleteFromDoc = (target: DriveDocElement) =>
       docOps.push({ at: target.startIndex, order: -1, op: { kind: "delete", target } });
 
     if (frozen.has(item)) {
-      nextBase.push(item.entry!);
+      nextBase.push(kept(item));
       if (p && !astrayOnPage.has(item)) afterBlockId = item.blockId;
       if (d && !astrayInDoc.has(item)) docEnd = d.value.endIndex;
     } else if (element) {
@@ -321,8 +334,10 @@ export function mergeDrive(input: DriveMergeInput): DriveMergeResult {
       if (addedSet.has(item) || pageMoves.has(item)) {
         if (p) pageDeleteOps.push({ kind: "delete", blockId: item.blockId });
         pageInsertOps.push({ kind: "insert", blockId: item.blockId, afterBlockId, element });
+        pulled.add(item);
       } else if (p && p.hash !== hash) {
         pageUpdateOps.push({ kind: "update", blockId: item.blockId, element });
+        pulled.add(item);
       }
       afterBlockId = item.blockId;
 
@@ -357,6 +372,7 @@ export function mergeDrive(input: DriveMergeInput): DriveMergeResult {
       afterBlockId = item.blockId;
     } else if (p) {
       pageDeleteOps.push({ kind: "delete", blockId: item.blockId });
+      pulled.add(item);
     }
   });
   // The next merge pairs by position: an entry follows its Doc element, or else keeps its place.
@@ -367,7 +383,7 @@ export function mergeDrive(input: DriveMergeInput): DriveMergeResult {
   );
   for (const item of baseItems) {
     if (!frozen.has(item)) continue;
-    byBlock.set(item.blockId, item.entry!);
+    byBlock.set(item.blockId, kept(item));
     if (item.docAt === undefined) place(baseOrder, baseItems, item);
   }
 
@@ -378,6 +394,27 @@ export function mergeDrive(input: DriveMergeInput): DriveMergeResult {
       order: -1,
       op: { kind: "delete", target: doc[item.docAt!]!.value },
     });
+  // A table takes the blank line before it along, or that line would stay behind as a block.
+  for (const { op } of docOps) {
+    if (op.kind !== "delete" || op.target.element.kind !== "table") continue;
+    const filler = spare.get(op.target.startIndex);
+    if (filler)
+      docOps.push({ at: filler.startIndex, order: -1, op: { kind: "delete", target: filler } });
+  }
+
+  // What the Doc takes moves its base entry; what only the page has yet to take keeps the old one.
+  const docBaseOrder = [...baseItems];
+  for (const item of sequence) {
+    const added = !item.entry && byBlock.has(item.blockId) && !pulled.has(item);
+    if (!docMoves.has(item) && !added) continue;
+    const at = docBaseOrder.indexOf(item);
+    if (at >= 0) docBaseOrder.splice(at, 1);
+    place(docBaseOrder, sequence, item);
+  }
+  const docBase = docBaseOrder.flatMap((item) => {
+    const entry = pulled.has(item) ? item.entry : byBlock.get(item.blockId);
+    return entry ? [entry] : [];
+  });
 
   return {
     pageOps: [...pageDeleteOps, ...pageUpdateOps, ...pageInsertOps],
@@ -390,6 +427,7 @@ export function mergeDrive(input: DriveMergeInput): DriveMergeResult {
     conflicts,
     guard: null,
     nextBase: baseOrder.map((item) => byBlock.get(item.blockId)!),
+    docBase,
   };
 }
 
@@ -402,5 +440,11 @@ export function resolvedBaseEntry(
   keep: "spaces" | "google",
 ): DriveBaseEntry | null {
   const losing = keep === "spaces" ? conflict.google : conflict.spaces;
-  return losing && { blockId: conflict.blockId, element: losing, hash: hashDriveElement(losing) };
+  if (!losing) return null;
+  return {
+    blockId: conflict.blockId,
+    element: losing,
+    hash: hashDriveElement(losing),
+    ...(conflict.google ? {} : { gone: true as const }),
+  };
 }

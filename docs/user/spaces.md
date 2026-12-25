@@ -245,11 +245,11 @@ Each environment keeps its own Google app and accounts, and never shows the clie
 
 ### Import files
 
-Choose **Import from Google Drive…** from the **Create** menu or the command palette. Leave **Keep Google Docs in sync** on to link each Doc to its page, or turn it off for a one-time copy. Choose **Choose files**, then **Open Google**, sign in and pick up to 100 files. Each file becomes a page, and the results list says why any file was skipped or failed.
+Choose **Import from Google Drive…** from the **Create** menu or the command palette. Leave **Keep Google Docs in sync** on to link each Doc to its page, or turn it off for a one-time copy. The dialog says which space and environment the files go to. Choose **Choose files**, then **Open Google**, sign in and pick up to 100 files. Each file becomes a page, and the results list says why any file was skipped or failed.
 
 Google sends your browser back to the machine that runs T2 Code. If you are on another computer, that page does not load: copy its whole address from the browser, paste it into the import dialog and choose **Continue**.
 
-You can pick Google Docs, PDFs (up to 25 MiB), PNG, JPEG, GIF and WebP images (up to 10 MiB), and MP4 and WebM videos (up to 50 MiB). A Doc that is already linked is not imported a second time.
+You can pick Google Docs, PDFs (up to 25 MiB), PNG, JPEG, GIF and WebP images (up to 10 MiB), and MP4 and WebM videos (up to 50 MiB). With **Keep Google Docs in sync** on, a Doc that is already linked is not imported a second time. With it off, you get a separate copy that does not sync. If the linked page is in Trash, the Doc is imported as a new page and the trashed one stops syncing.
 
 ### What syncs
 
@@ -258,7 +258,7 @@ These sync both ways: paragraphs, headings 1 to 3, bulleted, numbered and to-do 
 - Images and dividers go from the Doc to the page only. One you add in Spaces stays on the page, and removing a Doc image from the page leaves it in the Doc. Removing a divider on either side removes it from both.
 - To-do ticks and a table's header row setting are not synced.
 - Page titles and icons are not synced.
-- Quotes, callouts, code, toggles, tabs, columns, synced blocks, databases, sub-pages, bookmarks and media stay on the page. The sync menu says how many blocks are not in the Google Doc.
+- Quotes, callouts, code, toggles, tabs, columns, synced blocks, databases, sub-pages, bookmarks and media stay on the page. On web and desktop, blocks that are only on the page are marked **Not in the Google Doc**, and the sync menu says how many there are.
 - Comments, suggestions, fonts, colors, headers, footers and anything else Spaces cannot show stay in the Doc. Tables with merged cells or images, and very large tables, are not brought in.
 - A line holding something Spaces cannot read, such as a smart chip, is never written to the Doc. If you change it in Spaces, the conflict offers only **Keep Google**. The same goes for a Doc image or divider you replaced on the page.
 - Rewriting a paragraph can lose special styling, or where a Google comment is attached, inside that paragraph.
@@ -271,7 +271,7 @@ If you can only view a Doc, its changes still reach the page. Once you change sy
 
 The page header shows whether a linked page is **Synced**, **Syncing**, in **Conflict**, **Paused** or needs you to **Reconnect**. Its menu has **Sync now**, **Pause**, **Resume**, **Open in Drive** and **Stop syncing**.
 
-If the same paragraph, list item or table changed on both sides, or was changed on one and deleted on the other, it stops syncing and both versions are kept. Choose **Resolve conflicts…** and then **Keep Spaces** or **Keep Google**. **Keep Spaces** is missing where T2 Code cannot change that part of the Doc. The rest of the page keeps syncing.
+If the same paragraph, list item or table changed on both sides, or was changed on one and deleted on the other, it stops syncing and both versions are kept. Choose **Resolve conflicts…** and then **Keep Spaces** or **Keep Google**. **Keep Spaces** is missing where T2 Code cannot change that part of the Doc. The rest of the page keeps syncing. While sync is paused or needs you to reconnect, your choice applies after you resume or reconnect.
 
 Sync also pauses when:
 

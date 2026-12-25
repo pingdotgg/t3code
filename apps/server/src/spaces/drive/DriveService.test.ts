@@ -313,13 +313,15 @@ it.effect("converges when the Doc moves on mid-write or the write's answer is lo
       editDoc(fake, "new Gamma", "very ");
       const before = writes(fake);
       fake.fail({ match: ":batchUpdate", status: 0, afterApply: true });
-      yield* drive.syncNow(target);
+      assert.strictEqual((yield* Effect.flip(drive.syncNow(target)))._tag, "SpaceDriveError");
       assert.deepStrictEqual(yield* pageText(pageId), ["Alpha 2", "Beta 2", "new Gamma"]);
-      yield* drive.syncNow(target);
-      assert.strictEqual(writes(fake), before + 1);
+      // More typing in what was written must not read as a clash with Google.
+      yield* editPage(pageId, "Beta 2", "Beta 2 and more");
+      assert.strictEqual((yield* drive.syncNow(target)).link?.state, "synced");
+      assert.strictEqual(writes(fake), before + 2);
       assert.deepStrictEqual(yield* both, [
-        "Alpha 2\nBeta 2\nvery new Gamma\n",
-        ["Alpha 2", "Beta 2", "very new Gamma"],
+        "Alpha 2\nBeta 2 and more\nvery new Gamma\n",
+        ["Alpha 2", "Beta 2 and more", "very new Gamma"],
       ]);
     }),
   );
@@ -348,13 +350,82 @@ it.effect("does not add a Doc image twice after a crash before the base was save
         "Gamma",
         { image: { objectId: "image-1", contentUri: IMAGE_URI } },
       ]);
-      yield* drive.syncNow(target);
+      yield* Effect.flip(drive.syncNow(target));
       const added = yield* images;
       assert.lengthOf(added, 1);
 
       yield* sql`DROP TRIGGER crash`;
       assert.strictEqual((yield* drive.syncNow(target)).link?.state, "synced");
       assert.deepStrictEqual(yield* images, added);
+    }),
+  );
+});
+
+it.effect("adds no blank lines around tables or where a trailing bullet was", () => {
+  const fake = FakeGoogle.makeFakeGoogle();
+  return harness(
+    fake,
+    Effect.gen(function* () {
+      const drive = yield* DriveService.SpacesDrive;
+      const spaces = yield* SpacesService.SpacesService;
+      yield* drive.configureApp({
+        ...env,
+        clientId: fake.app.clientId,
+        clientSecret: fake.app.clientSecret,
+      });
+      fake.addDocument("doc", "Notes", [
+        "Intro",
+        { table: [["a"]] },
+        "Outro",
+        { runs: ["Last"], bullet: { kind: "bulleted" } },
+      ]);
+      const pageId = (yield* runImport(fake, ["doc"])).results[0]!.pageId!;
+      const target = { ...env, pageId };
+      const shape = Effect.map(readBlocks(pageId), ({ blocks }) =>
+        blocks.map((block) =>
+          block.type === "table"
+            ? `${(block.content as { rows: ReadonlyArray<unknown> }).rows.length} rows`
+            : textOf(block),
+        ),
+      );
+      /** Rewrites the table with `rows` and drops the other blocks reading `without`. */
+      const edit = Effect.fnUntraced(function* (rows: ReadonlyArray<string>, last: boolean) {
+        const { page, blocks } = yield* readBlocks(pageId);
+        const { mutationAdmission } = yield* spaces.getPage({ ...env, pageId });
+        const table = blocks.find((block) => block.type === "table")!;
+        yield* spaces.applyBlockBatch({
+          ...env,
+          receiptEpoch: mutationAdmission.epoch,
+          mutationId: `table-${page.revision}`,
+          pageId,
+          baseRevision: page.revision,
+          generation: 0,
+          mutations: [
+            {
+              kind: "replace",
+              block: {
+                ...table,
+                order: last ? "f".repeat(32) : table.order,
+                content: {
+                  headerRow: false,
+                  rows: rows.map((text) => [[{ text, marks: [] }]]),
+                },
+              } as C.SpaceBlock,
+            },
+          ],
+        });
+      });
+      const settle = drive.syncNow(target).pipe(Effect.andThen(drive.syncNow(target)));
+
+      yield* editPage(pageId, "Last", null);
+      yield* edit(["a", "b"], false);
+      yield* settle;
+      assert.deepStrictEqual(yield* shape, ["Intro", "2 rows", "Outro"]);
+
+      // Moving the table and growing it at once still makes a batch Google accepts.
+      yield* edit(["a", "b", "c"], true);
+      assert.strictEqual((yield* settle).link?.state, "synced");
+      assert.deepStrictEqual(yield* shape, ["Intro", "Outro", "3 rows"]);
     }),
   );
 });
@@ -374,9 +445,14 @@ it.effect("asks before a deletion that would take most of a side", () => {
       );
       assert.strictEqual((yield* drive.resume(target)).link?.pauseReason, "mass_deletion");
       assert.lengthOf(yield* pageText(pageId), 3);
+      // More goes while it waits: what was shown no longer covers it.
+      fake.edit("doc", [{ deleteContentRange: { range: { startIndex: 1, endIndex: 6 } } }]);
+      const again = yield* drive.resume({ ...target, confirmDeletions: true });
+      assert.deepStrictEqual(again.link?.guard, { side: "spaces", deleted: 3, total: 3 });
+      assert.lengthOf(yield* pageText(pageId), 3);
       const resumed = yield* drive.resume({ ...target, confirmDeletions: true });
       assert.strictEqual(resumed.link?.state, "synced");
-      assert.deepStrictEqual(yield* pageText(pageId), ["Gamma"]);
+      assert.deepStrictEqual(yield* pageText(pageId), []);
     }),
   );
 });
@@ -431,6 +507,14 @@ it.effect("asks to reconnect when Google drops the grant, and carries on afterwa
 
       yield* runImport(fake, [], accountId);
       assert.strictEqual((yield* drive.syncNow(target)).link?.state, "synced");
+
+      // A page the user paused stays paused through the same round trip.
+      yield* drive.pause(target);
+      yield* drive.disconnectAccount({ ...env, accountId });
+      yield* editPage(pageId, "Alpha offline", "Alpha draft");
+      yield* runImport(fake, [], accountId);
+      assert.strictEqual((yield* drive.syncNow(target)).link?.pauseReason, "user");
+      assert.notInclude(fake.text("doc"), "draft");
     }),
   );
 });

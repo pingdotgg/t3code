@@ -19,10 +19,12 @@ export default Effect.gen(function* () {
     file_id TEXT NOT NULL UNIQUE,
     web_view_url TEXT NOT NULL,
     revision_id TEXT,
+    tab_id TEXT,
     pause_reason TEXT,
     guard TEXT CHECK (guard IS NULL OR json_valid(guard)),
     last_synced_at TEXT,
     pending_images TEXT CHECK (pending_images IS NULL OR json_valid(pending_images)),
+    pending_base TEXT CHECK (pending_base IS NULL OR json_valid(pending_base)),
     created_at TEXT NOT NULL
   )`;
   yield* sql`CREATE INDEX spaces_drive_links_by_account ON spaces_drive_links(account_id, page_id)`;
@@ -34,6 +36,7 @@ export default Effect.gen(function* () {
     element TEXT NOT NULL CHECK (json_valid(element)),
     hash TEXT NOT NULL,
     asset_id TEXT,
+    gone INTEGER NOT NULL DEFAULT 0 CHECK (gone IN (0,1)),
     PRIMARY KEY (page_id, position),
     UNIQUE (page_id, block_id)
   ) WITHOUT ROWID`;

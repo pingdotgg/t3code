@@ -105,3 +105,39 @@ it.effect("downloads images from Google content hosts only, and never sends them
     assert.strictEqual(large.reason, "too_large");
   }).pipe(Effect.provide(layerFor(fake)));
 });
+
+it.effect("stays on the pinned tab after a reorder and names it in writes", () => {
+  const fake = FakeGoogle.makeFakeGoogle();
+  fake.addDocument("doc-1", "Notes", ["hello"]);
+  const token = Redacted.make(fake.grant().accessToken);
+  const tab = (tabId: string, content: ReadonlyArray<unknown>) => ({
+    tabProperties: { tabId },
+    documentTab: { body: { content } },
+  });
+  return Effect.gen(function* () {
+    const google = yield* GoogleDriveClient;
+    fake.fail({
+      match: "includeTabsContent=true",
+      status: 200,
+      body: { documentId: "doc-1", tabs: [tab("t.new", []), tab("t.0", [{ endIndex: 1 }])] },
+    });
+    const document = yield* google.getDocument(token, DOC, "t.0");
+    assert.deepStrictEqual([document.tabId, document.body.content], ["t.0", [{ endIndex: 1 }]]);
+
+    yield* google.batchUpdate(token, {
+      fileId: DOC,
+      requiredRevisionId: "rev-1",
+      tabId: "t.0",
+      requests: [{ insertText: { location: { index: 1 }, text: "a" } }],
+    });
+    assert.include(fake.requests.at(-1)!.body, '"location":{"index":1,"tabId":"t.0"}');
+
+    fake.fail({
+      match: "includeTabsContent=true",
+      status: 403,
+      body: { error: { status: "PERMISSION_DENIED", details: [{ reason: "SERVICE_DISABLED" }] } },
+    });
+    const disabled = yield* Effect.flip(google.getDocument(token, DOC));
+    assert.strictEqual(disabled.reason, "api_disabled");
+  }).pipe(Effect.provide(layerFor(fake)));
+});

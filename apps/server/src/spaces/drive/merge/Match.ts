@@ -5,6 +5,8 @@ import { heaviestChain, type ChainPair } from "./Chain.ts";
 import { driveElementFamily, driveElementSimilarity } from "./Element.ts";
 
 const SIMILAR = 0.5;
+/** Outside its gap, only a near copy is taken for the same paragraph moved and edited. */
+const MOVED_SIMILAR = 0.8;
 /** Caps the pairs that hundreds of identical lines would make. */
 const MAX_COPIES = 64;
 /** Above this, a gap is paired by position only. */
@@ -149,6 +151,11 @@ export function matchDoc(
   };
   const compatible = (i: number, j: number) =>
     driveElementFamily(base[i]!.element) === driveElementFamily(doc[j]!.value.element);
+  const open = (i: number) => !baseToDoc.has(i) && !base[i]!.gone;
+  // A filler line is matched by its content only, so no edit is ever paired with it.
+  const unpaired = (j: number) => !used.has(j) && !doc[j]!.value.filler;
+  const score = (i: number, j: number) =>
+    driveElementSimilarity(base[i]!.element, doc[j]!.value.element);
   const between = (from: number, to: number, isFree: (index: number) => boolean) => {
     const found: Array<number> = [];
     for (let index = from + 1; index < to; index++) if (isFree(index)) found.push(index);
@@ -166,18 +173,19 @@ export function matchDoc(
   };
 
   const edges = [{ i: -1, j: -1 }, ...anchors, { i: base.length, j: doc.length }];
+  const gaps: Array<readonly [ReadonlyArray<number>, ReadonlyArray<number>]> = [];
   for (let edge = 1; edge < edges.length; edge++) {
     const from = edges[edge - 1]!;
     const to = edges[edge]!;
-    const olds = between(from.i, to.i, (i) => !baseToDoc.has(i));
-    const news = between(from.j, to.j, (j) => !used.has(j));
+    const olds = between(from.i, to.i, open);
+    const news = between(from.j, to.j, unpaired);
     if (olds.length === 0 || news.length === 0) continue;
     const similar: Array<ChainPair> = [];
     if (olds.length * news.length <= MAX_SIMILARITY_CELLS)
       olds.forEach((i, a) =>
         news.forEach((j, b) => {
-          const score = driveElementSimilarity(base[i]!.element, doc[j]!.value.element);
-          if (score >= SIMILAR) similar.push({ i: a, j: b, weight: score });
+          const weight = score(i, j);
+          if (weight >= SIMILAR) similar.push({ i: a, j: b, weight });
         }),
       );
     let previous = { i: -1, j: -1 };
@@ -185,10 +193,28 @@ export function matchDoc(
       ...heaviestChain(similar, news.length),
       { i: olds.length, j: news.length },
     ]) {
-      pairByPosition(olds.slice(previous.i + 1, next.i), news.slice(previous.j + 1, next.j));
+      gaps.push([olds.slice(previous.i + 1, next.i), news.slice(previous.j + 1, next.j)]);
       if (next.i < olds.length) take(olds[next.i]!, news[next.j]!);
       previous = next;
     }
   }
+
+  // Moved and edited at once, which would otherwise read as deleted and added again.
+  const left = base.flatMap((_, i) => (open(i) ? [i] : []));
+  const free = doc.flatMap((_, j) => (unpaired(j) ? [j] : []));
+  if (left.length * free.length <= MAX_SIMILARITY_CELLS)
+    left
+      .flatMap((i) =>
+        free.flatMap((j) => {
+          const weight = compatible(i, j) ? score(i, j) : 0;
+          return weight >= MOVED_SIMILAR ? [{ i, j, weight }] : [];
+        }),
+      )
+      .sort((a, b) => b.weight - a.weight || a.i - b.i || a.j - b.j)
+      .forEach(({ i, j }) => {
+        if (open(i) && !used.has(j)) take(i, j);
+      });
+
+  for (const [olds, news] of gaps) pairByPosition(olds.filter(open), news.filter(unpaired));
   return { baseToDoc, newToDoc };
 }

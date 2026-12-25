@@ -30,15 +30,21 @@ const reasonFor = (error: unknown): Reason => {
   const failure = error as { readonly _tag?: string; readonly reason?: string };
   switch (failure._tag) {
     case "GoogleApiError":
-      return failure.reason === "rate_limited"
-        ? "rate_limited"
+      return failure.reason === "rate_limited" || failure.reason === "api_disabled"
+        ? failure.reason
         : failure.reason === "too_large"
           ? "too_large"
           : failure.reason === "forbidden" || failure.reason === "not_found"
             ? "access_denied"
             : "download_failed";
     case "SpaceDriveError":
-      return failure.reason === "rate_limited" ? "rate_limited" : "access_denied";
+      return failure.reason === "rate_limited" || failure.reason === "api_disabled"
+        ? failure.reason
+        : failure.reason === "reconnect_required"
+          ? "access_denied"
+          : failure.reason === "storage"
+            ? "write_failed"
+            : "download_failed";
     case "SpaceLimitExceededError":
       return "limit_exceeded";
     default:
@@ -77,10 +83,9 @@ export const makeImport = (deps: ImportDependencies) => {
     const document = yield* sync.withToken(accountId, (token) =>
       google.getDocument(token, file.id),
     );
-    const elements = syncedDocElements(document).map((item) => ({
-      blockId: newBlockId(),
-      element: item.element,
-    }));
+    const elements = syncedDocElements(document).flatMap((item) =>
+      item.filler ? [] : [{ blockId: newBlockId(), element: item.element }],
+    );
     const assets = new Map<C.SpaceBlockId, C.SpaceAssetId>();
     for (const { blockId, element } of elements) {
       if (element.kind !== "image") continue;
@@ -113,6 +118,7 @@ export const makeImport = (deps: ImportDependencies) => {
             fileId: file.id,
             webViewUrl: file.webViewLink ?? `https://docs.google.com/document/d/${file.id}/edit`,
             revisionId: document.revisionId,
+            ...(document.tabId === undefined ? {} : { tabId: document.tabId }),
             pauseReason: null,
             guard: null,
             lastSyncedAt: syncedAt,
@@ -184,7 +190,20 @@ export const makeImport = (deps: ImportDependencies) => {
       yield* input.started(C.clipUtf16(name, C.SPACE_DRIVE_LIMITS.maxNameChars));
       if (file.trashed) return result({ outcome: "skipped", reason: "trashed" });
       if (file.mimeType === DOC_MIME) {
-        const linked = input.keepInSync ? yield* store.findLinkByFile(file.id) : null;
+        let linked = input.keepInSync ? yield* store.findLinkByFile(file.id) : null;
+        // A trashed page gives up its link, or the Doc could not be imported again.
+        if (linked) {
+          const trashed = yield* workspace.getPage(linked.pageId).pipe(
+            Effect.as(false),
+            Effect.catchTags({
+              SpaceValidationError: (error) => Effect.succeed(error.reason === "trashed"),
+            }),
+          );
+          if (trashed) {
+            yield* store.deleteLink(linked.pageId);
+            linked = null;
+          }
+        }
         if (linked)
           return result({
             outcome: "skipped",

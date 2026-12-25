@@ -160,12 +160,20 @@ function tableElement(
 
 /** The Doc's synced elements in order. Everything left out is never written. */
 export function docElements(document: GoogleDocument): ReadonlyArray<DriveDocElement> {
-  return document.body.content.flatMap((structural) => {
+  const { content } = document.body;
+  return content.flatMap((structural, index) => {
     const element = structural.paragraph
       ? paragraphElement(document, structural.paragraph, rangeOf(structural))
       : structural.table
         ? tableElement(structural.table, rangeOf(structural))
         : null;
-    return element ? [element] : [];
+    if (!element) return [];
+    const filler =
+      !element.locked &&
+      element.element.kind === "paragraph" &&
+      element.element.runs.length === 0 &&
+      (structural.paragraph?.paragraphStyle?.namedStyleType ?? "NORMAL_TEXT") === "NORMAL_TEXT" &&
+      content[index + 1]?.paragraph === undefined;
+    return [filler ? { ...element, filler: true as const } : element];
   });
 }

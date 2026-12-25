@@ -4103,6 +4103,8 @@
   "6a3f077c7157fd0a": "That address is not the one Google sent you to.",
   "898243c29c8b894f": "Google sign-in was cancelled.",
   "b19b13c6d10dfde0": "Google sign-in failed.",
+  "34247d4fcfd87fde": "Sign in with the same Google account you connected before.",
+  "046b0e84b764cedc": "Turn on the Google Drive API and Google Docs API for your Google app.",
   "5e1410ebfb1587c0": "Reconnect your Google account.",
   "76a399df68ba8bb1": "That Google account is not connected.",
   "4f1e4d5f14472d58": "Too many Google accounts are connected.",

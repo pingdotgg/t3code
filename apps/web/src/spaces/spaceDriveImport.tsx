@@ -1,13 +1,21 @@
+import { useAtomValue } from "@effect/atom-react";
 import { spacesFeature } from "@t2code/client-runtime/state/spaces";
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import type { SpaceId } from "@t2code/contracts/spaces";
+import type {
+  SpaceDriveLink,
+  SpaceDriveLinkResult,
+  SpaceId,
+  SpacePageId,
+} from "@t2code/contracts/spaces";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { lazy, Suspense } from "react";
 import { create } from "zustand";
 
 import { useEnvironment } from "~/state/environments";
 import { useEnvironmentsWithScope } from "~/state/session";
-import { useSpacesDriveAccess, useSpacesEnvironments } from "~/state/spaces";
+import { spacesEnvironment, useSpacesDriveAccess, useSpacesEnvironments } from "~/state/spaces";
 
 const SpaceDriveImportDialog = lazy(() => import("./SpaceDriveImportDialog"));
 
@@ -47,6 +55,23 @@ export function useSpaceDriveImportAvailable(environmentId: EnvironmentId): bool
   const { supported, canRead, canOperate } = useSpacesDriveAccess(environmentId);
   const settings = useEnvironment(environmentId)?.serverConfig?.settings;
   return supported && canRead && canOperate && driveOn(settings);
+}
+
+const NO_LINK = Atom.make(AsyncResult.initial<SpaceDriveLinkResult>());
+
+/** The page's Google Doc link; null without one, or while Drive is off or out of reach. */
+export function useSpaceDriveLink(
+  environmentId: EnvironmentId,
+  pageId: SpacePageId,
+): SpaceDriveLink | null {
+  const { supported, canRead } = useSpacesDriveAccess(environmentId);
+  const settings = useEnvironment(environmentId)?.serverConfig?.settings;
+  const result = useAtomValue(
+    supported && canRead && driveOn(settings)
+      ? spacesEnvironment.drive.link(environmentId, pageId)
+      : NO_LINK,
+  );
+  return AsyncResult.getOrElse(result, () => null)?.link ?? null;
 }
 
 /** Every environment an import can go to. */

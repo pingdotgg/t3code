@@ -75,12 +75,14 @@ export function SpaceDocumentSurface({
   onOpenSource,
   historyRef,
   agentChanges,
+  notInGoogleDoc,
 }: {
   target: SpacePageNavigationTarget;
   current: () => boolean;
   onOpenSource: OpenSpaceSource;
   historyRef?: Ref<SpaceSavedHistoryHandle | null>;
   agentChanges?: ReadonlySet<SpaceBlockId> | undefined;
+  notInGoogleDoc?: ReadonlySet<SpaceBlockId> | undefined;
 }) {
   const registry = useContext(RegistryContext);
   const [attempt, setAttempt] = useState(0);
@@ -137,6 +139,7 @@ export function SpaceDocumentSurface({
       onOpenSource={onOpenSource}
       historyRef={historyRef}
       agentChanges={agentChanges}
+      notInGoogleDoc={notInGoogleDoc}
     />
   );
 }
@@ -166,6 +169,7 @@ function DocumentContent({
   onOpenSource,
   historyRef,
   agentChanges,
+  notInGoogleDoc,
 }: {
   controller: SpaceDocumentController;
   targetBlockId?: SpaceBlockId | undefined;
@@ -173,6 +177,7 @@ function DocumentContent({
   onOpenSource: OpenSpaceSource;
   historyRef: Ref<SpaceSavedHistoryHandle | null> | undefined;
   agentChanges: ReadonlySet<SpaceBlockId> | undefined;
+  notInGoogleDoc: ReadonlySet<SpaceBlockId> | undefined;
 }) {
   const gt = useGT();
 
@@ -421,6 +426,7 @@ function DocumentContent({
               bridge={bridge}
               targetBlockId={targetBlockId}
               agentChanges={agentChanges}
+              notInGoogleDoc={notInGoogleDoc}
               sourceOwner={sources}
               images={spaceImages(registry)}
               current={canReadSource}
