@@ -345,6 +345,16 @@ describe("RunExecutionService provider event routing", () => {
     const [lateAccepted, afterLate] = route(childCreated(late, root, root), identity, ended);
     assert.isFalse(lateAccepted);
     assert.isFalse(afterLate.ownedThreadIds.has(late));
+    // Unless it names this run as the one that shows it.
+    const lateFor = (runId: RunId): Event => {
+      const created = childCreated(late, root, root);
+      assert(created.type === "app_thread.created");
+      return { ...created, runId };
+    };
+    assert.isFalse(accepts(lateFor(RunId.make("run:late-child:other")), identity, ended));
+    const [ownAccepted, afterOwn] = route(lateFor(identity.runId), identity, ended);
+    assert.isTrue(ownAccepted);
+    assert.isTrue(accepts(assistantMessage(late, null), identity, afterOwn));
     // Nor is a member nobody enrolled.
     assert.isFalse(accepts(childCreated(member, early, root), identity, ended));
 
