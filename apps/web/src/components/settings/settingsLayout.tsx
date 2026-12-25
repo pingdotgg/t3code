@@ -296,7 +296,9 @@ export function SettingsUnavailableGroup({
         <InfoIcon className="mt-0.5 size-3.5 shrink-0 text-warning" />
         <p>{message}</p>
       </div>
-      <div className="[&_h3]:opacity-64 [&_p]:opacity-64">{children}</div>
+      <div className="*:not-first:border-t *:not-first:border-border/50 [&_h3]:opacity-64 [&_p]:opacity-64 [&>[data-slot=settings-row]]:rounded-none">
+        {children}
+      </div>
     </div>
   );
 }
