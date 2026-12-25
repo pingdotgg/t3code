@@ -124,7 +124,10 @@ vi.mock("../state/environments", async (original) => ({
         connection: { phase: "connected" },
         entry: { target: { _tag: "PrimaryConnectionTarget" } },
         serverConfig: {
-          environment: { platform: { os: "linux" }, capabilities: { projectCloneTracking: true } },
+          environment: {
+            platform: { os: "linux" },
+            capabilities: { projectCloneTracking: true, newProjectParentDirectory: true },
+          },
           settings: { addProjectBaseDirectory: "/workspace/" },
           newProjectsRoot: "/workspace/",
           providers: [],
@@ -252,6 +255,30 @@ it("rejects a picked POSIX folder whose name ends in a space instead of adding i
   );
   expect(scopes.addProject).not.toHaveBeenCalled();
   expect(scopes.openDraft).not.toHaveBeenCalled();
+});
+
+it("creates a new project in a folder picked with the native dialog", async () => {
+  setup();
+  using _bridge = stubGlobal("desktopBridge", {
+    getWslState: async () => null,
+    pickFolder: async () => "/picked/code",
+  });
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByText("New project", { exact: true }).click();
+  await page.getByRole("combobox").fill("My App");
+  await page.getByText("Project location", { exact: true }).click();
+  await act(() =>
+    (page.getByRole("button", { name: /Open in/ }).element() as HTMLButtonElement).click(),
+  );
+  await expect.element(page.getByText("Creates /picked/code/my-app")).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(scopes.createNewProject).toHaveBeenCalledWith(
+      expect.objectContaining({ input: { name: "My App", parentDirectory: "/picked/code" } }),
+    ),
+  );
+  localStorage.removeItem("t3code:new-project-parents");
 });
 
 it.each([
