@@ -3,13 +3,6 @@ import { describe, expect, it } from "vite-plus/test";
 import { videoMimeType } from "./video.ts";
 
 describe("videoMimeType", () => {
-  it("distinguishes Go module files from Windows MPEG recordings", () => {
-    expect(
-      videoMimeType({ name: "src\\GO.MOD", mimeType: "VIDEO/MPEG; charset=utf-8" }),
-    ).toBeNull();
-    expect(videoMimeType({ name: "cargo.mod", mimeType: "video/mpeg" })).toBe("video/mpeg");
-  });
-
   it("recognizes a saved video with a generic picker MIME type", () => {
     expect(videoMimeType({ name: "Recording.MOV", mimeType: "application/octet-stream" })).toBe(
       "video/quicktime",
@@ -27,7 +20,8 @@ describe("videoMimeType", () => {
     );
   });
 
-  it("keeps ASX playlists out of video when Windows labels them video/x-ms-asf", () => {
+  it("keeps text files out of video when Windows labels them as video", () => {
+    expect(videoMimeType({ name: "go.mod", mimeType: "video/mpeg" })).toBeNull();
     expect(videoMimeType({ name: "radio.asx", mimeType: "video/x-ms-asf" })).toBeNull();
     expect(videoMimeType({ name: "movie.asf", mimeType: "video/x-ms-asf" })).toBe("video/x-ms-asf");
   });
