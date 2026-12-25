@@ -1,5 +1,6 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- FileSystem has no statfs, and its layer is not a dependency of this client.
 import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeUtil from "node:util";
 import * as NodeWorkerThreads from "node:worker_threads";
@@ -225,9 +226,12 @@ try {
   next.exec("PRAGMA busy_timeout = 5000;");
   // Reads the header, so a file that is not a database fails here rather than on first use.
   const mode = String(next.prepare("PRAGMA journal_mode").get().journal_mode).toLowerCase();
-  // Without WAL a reader's shared lock blocks the writer's commits, so refuse.
-  if (workerData.requireWal && mode !== "wal") {
-    throw Object.assign(new Error("database uses journal_mode " + mode + ", not wal"), { code: ${JSON.stringify(NOT_WAL)} });
+  if (workerData.role === "reader") {
+    // Without WAL a reader's shared lock blocks the writer's commits, so refuse.
+    if (mode !== "wal") {
+      throw Object.assign(new Error("database uses journal_mode " + mode + ", not wal"), { code: ${JSON.stringify(NOT_WAL)} });
+    }
+    next.exec("PRAGMA temp_store = MEMORY; PRAGMA cache_size = -" + workerData.cacheKiB + ";");
   }
   db = next;
   parentPort.postMessage({ type: "ready" });
@@ -460,9 +464,23 @@ const endsReadTransaction = (sql: string) => /^\s*ROLLBACK\b|^\s*COMMIT\b/i.test
 
 // WAL readers run concurrently; one worker serialized every read behind the slowest transaction.
 const READER_POOL_SIZE = 4;
+const READER_CACHE_MIN_KIB = 8 * 1024;
+const READER_CACHE_MAX_KIB = 64 * 1024;
 const READER_STARTUP_TIMEOUT = Duration.seconds(10);
 const READER_RETRY_DELAY = Duration.seconds(1);
 const READER_RETRY_MAX_DELAY = Duration.minutes(1);
+
+// Keep pooled reader caches within ~1/32 of available RAM, bounded to 8–64 MiB per reader.
+const readerCacheKiB = () => {
+  const total = NodeOS.totalmem();
+  const constrained = process.constrainedMemory();
+  const available =
+    typeof constrained === "number" && constrained > 0 ? Math.min(total, constrained) : total;
+  return Math.min(
+    READER_CACHE_MAX_KIB,
+    Math.max(READER_CACHE_MIN_KIB, Math.floor(available / 1024 / 32 / READER_POOL_SIZE)),
+  );
+};
 
 type WhileWaiting = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
 
@@ -575,7 +593,8 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
       workerData: {
         filename: options.filename,
         readOnly,
-        requireWal: options.role === "reader",
+        role: options.role,
+        cacheKiB: options.role === "reader" ? readerCacheKiB() : undefined,
         allowExtension: false,
         prepareCacheSize: 200,
       },

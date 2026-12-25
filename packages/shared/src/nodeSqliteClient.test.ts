@@ -1,3 +1,4 @@
+import * as NodeOS from "node:os";
 import * as NodeSqlite from "node:sqlite";
 import type * as NodeWorkerThreads from "node:worker_threads";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -609,10 +610,21 @@ it.effect("fails a read-only transaction whose reader stops, then starts a new r
   withReaderClient((sql) =>
     Effect.gen(function* () {
       const startedBefore = startedWorkers.length;
+      const total = NodeOS.totalmem();
+      const constrained = process.constrainedMemory();
+      const available =
+        typeof constrained === "number" && constrained > 0 ? Math.min(total, constrained) : total;
+      const expectedCacheKiB = Math.min(
+        64 * 1024,
+        Math.max(8 * 1024, Math.floor(available / 1024 / 32 / 4)),
+      );
+      const settings = sql`SELECT cache_size, temp_store FROM pragma_cache_size, pragma_temp_store`;
+      const expected = [{ cache_size: -expectedCacheKiB, temp_store: 2 }];
       const error = yield* sql
         .withTransaction(
           Effect.gen(function* () {
             yield* countEntries(sql);
+            assert.deepEqual(yield* settings, expected);
             yield* Effect.promise(() => startedWorkers.at(-1)!.terminate());
             return yield* countEntries(sql);
           }),
@@ -622,6 +634,7 @@ it.effect("fails a read-only transaction whose reader stops, then starts a new r
       assert.equal(error._tag, "SqlError");
       assert.include(String(error.reason.cause), "Database reader exited");
       assert.equal(yield* countEntries(sql).pipe(SqliteClient.readOnly), 1);
+      assert.deepEqual(yield* settings.pipe(SqliteClient.readOnly), expected);
       assert.equal(startedWorkers.length, startedBefore + 2);
     }),
   ),
