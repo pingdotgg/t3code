@@ -112,9 +112,16 @@ export function exitCodeBlockOnClosingFence(
   const lineEnd = newlineAfter === -1 ? block.text.length : newlineAfter;
   const line = block.text.slice(lineStart, lineEnd);
   const node = state.selection.$from.parent;
-  // Auto-indent carries the code's indentation onto the closing line.
   const closer = line.trimStart();
   if (caret !== lineEnd || !isClosingFence(closer, String(node.attrs.fence))) return false;
+  // Past three spaces a fence line is code, unless auto-indent carried the line above onto it.
+  const indent = leadingWhitespace(line);
+  const above =
+    block.text
+      .slice(0, Math.max(0, lineStart - 1))
+      .split("\n")
+      .at(-1) ?? "";
+  if (!/^ {0,3}$/.test(indent) && indent !== leadingWhitespace(above)) return false;
 
   if (dispatch) {
     const { schema } = state;
@@ -123,7 +130,8 @@ export function exitCodeBlockOnClosingFence(
     const code = block.text.slice(0, Math.max(0, lineStart - 1));
     const rest = newlineAfter === -1 ? [] : block.text.slice(newlineAfter + 1).split("\n");
     const closed = node.type.create(
-      { ...node.attrs, close: `\n${closer}` },
+      // `code` is also empty when its one line is, which the closer has to keep.
+      { ...node.attrs, close: !code && lineStart > 0 ? `\n\n${closer}` : `\n${closer}` },
       code ? schema.text(code) : null,
     );
     const start = state.selection.$from.before();
@@ -196,12 +204,15 @@ interface FencePair extends Fence {
   readonly to: number;
   readonly code: string;
   readonly closeLine: string;
+  /** Lines that followed the closer inside a block the parser left unclosed. */
+  readonly rest: readonly string[];
 }
 
 /**
  * Pairs the literal fence lines among the top-level blocks in document order and returns the first
  * pair `wanted` accepts. Lists and quotes cannot hold fences, and a finished code block ends the
- * search for a partner; one the parser left unclosed still counts as an opening fence.
+ * search for a partner. A block the parser left unclosed counts as an opening fence, or as the
+ * closing one when a fence is already open, as after pasting a closer with prose below it.
  */
 function findFencePair(
   state: EditorState,
@@ -219,7 +230,7 @@ function findFencePair(
     const line =
       node.type.name === "paragraph"
         ? serializeSelection(state.doc, from + 1, to - 1)
-        : bare
+        : bare || (open && unclosed && !node.attrs.language)
           ? `${node.attrs.indent}${node.attrs.fence}`
           : null;
     if (open && line !== null && isClosingFence(line, open.fence)) {
@@ -228,7 +239,10 @@ function findFencePair(
         const between =
           index === open.index + 1 ? null : serializeSelection(state.doc, openerEnd + 1, from - 1);
         const code = [open.body || null, between].filter((part) => part !== null).join("\n");
-        return { ...open, opener: open.index, closer: index, to, code, closeLine: line };
+        const rest = unclosed && node.content.size > 0 ? node.textContent.split("\n") : [];
+        // As in `exitCodeBlockOnClosingFence`, a single empty line lives in the closer.
+        const closeLine = between === "" && !open.body ? `\n${line}` : line;
+        return { ...open, opener: open.index, closer: index, to, code, closeLine, rest };
       }
       open = null;
     } else if (unclosed) {
@@ -257,11 +271,18 @@ function pairingTransaction(
     { language, fence, indent, close: `\n${closeLine}` },
     code ? schema.text(code) : null,
   );
-  const transaction = state.tr.replaceWith(from, to, block);
+  const rest = pair.rest.map((line) =>
+    schema.nodes.paragraph!.create(null, line ? schema.text(line) : null),
+  );
+  const transaction = state.tr.replaceWith(from, to, [block, ...rest]);
   const end = from + block.nodeSize;
   const selectionReplaced = state.selection.from >= from && state.selection.from <= to;
-  if (caret === "after" || (caret === "keep" && selectionReplaced)) {
-    if (caret === "after" || !transaction.doc.resolve(end).nodeAfter) {
+  if (caret === "keep" && selectionReplaced && rest.length > 0) {
+    const restEnd = rest.reduce((position, node) => position + node.nodeSize, end);
+    transaction.setSelection(TextSelection.create(transaction.doc, restEnd - 1));
+  } else if (caret === "after" || (caret === "keep" && selectionReplaced)) {
+    const next = transaction.doc.resolve(end).nodeAfter;
+    if (caret === "after" || !next?.isTextblock || next.type.spec.code) {
       transaction.insert(end, schema.nodes.paragraph!.create());
     }
     transaction.setSelection(TextSelection.create(transaction.doc, end + 1));

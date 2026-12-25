@@ -387,3 +387,74 @@ describe("where fences cannot pair", () => {
     expect(value(editor)).toContain("```\ncode\n```");
   });
 });
+
+describe("review findings", () => {
+  it.each(["Control", "Meta"])("%s+Enter straight after a closing fence sends", async (key) => {
+    await using screen = await mount();
+    await type("```\none\n```");
+    await userEvent.keyboard(`{${key}>}{Enter}{/${key}}`);
+    expect(screen.sent).toEqual(["```\none\n```\n"]);
+  });
+
+  it("puts the caret on a new line when a quote follows the pasted pair", async () => {
+    await using screen = await mount();
+    const { editor } = screen;
+    await type("\none\n\n> quoted");
+    await caretAtEndOf(editor, 2);
+    await type("```");
+    await caretAtEndOf(editor, 0);
+    await paste(editor, "```");
+    await type("X");
+    expect(value(editor)).toBe("```\none\n```\nX\n> quoted");
+  });
+
+  it("keeps one empty line between paired fences", async () => {
+    await using screen = await mount();
+    const { editor } = screen;
+    await type("\n\n```");
+    await caretAtEndOf(editor, 0);
+    await type("```");
+    await enter();
+    expect(value(editor).replace(/\n$/, "")).toBe("```\n\n```");
+  });
+
+  it("keeps one empty line typed inside an open block, until code replaces it", async () => {
+    await using screen = await mount();
+    const { editor } = screen;
+    await type("```\n\n```");
+    expect(value(editor).replace(/\n$/, "")).toBe("```\n\n```");
+    await caretAtEndOf(editor, 0);
+    await type("x");
+    expect(value(editor).replace(/\n$/, "")).toBe("```\nx\n```");
+  });
+
+  it("keeps the empty line of a restored draft", async () => {
+    await using screen = await mount("```\n\n```");
+    expect(value(screen.editor)).toBe("```\n\n```");
+  });
+
+  it("keeps a closer typed deeper than the code as code", async () => {
+    await using screen = await mount();
+    const { editor } = screen;
+    await type("```\none\n    ```");
+    expect(blocks(editor)).toEqual(["code():one\n    ```"]);
+  });
+
+  it("pairs a pasted closer that has prose after it", async () => {
+    await using screen = await mount();
+    const { editor } = screen;
+    await type("```");
+    await paste(editor, "\ncode\n```\nprose");
+    expect(blocks(editor)).toEqual(["code():code", "prose"]);
+    expect(value(editor)).toBe("```\ncode\n```\nprose");
+  });
+
+  it("completing the opener above a closing fence takes Enter", async () => {
+    await using screen = await mount();
+    const { editor } = screen;
+    await type("\none\n```");
+    await caretAtEndOf(editor, 0);
+    await type("```");
+    expect(blocks(editor)).toEqual(["```", "one", "```"]);
+  });
+});

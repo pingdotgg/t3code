@@ -1975,6 +1975,9 @@ function ComposerPromptEditorTiptapInner(
           if (
             event.key === "Enter" &&
             !event.shiftKey &&
+            !event.ctrlKey &&
+            !event.metaKey &&
+            !event.altKey &&
             fenced &&
             fenced.doc === view.state.doc &&
             fenced.selection.eq(view.state.selection)
