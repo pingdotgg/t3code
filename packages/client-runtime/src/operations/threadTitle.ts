@@ -7,7 +7,7 @@ import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineToke
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { truncate } from "@t3tools/shared/String";
 
-import { collectComposerModelMentions } from "../composerModelMentions.ts";
+import { composerModelMentionsToPlainText } from "../composerModelMentions.ts";
 
 export interface ThreadTitleSeedInput {
   readonly text: string;
@@ -23,13 +23,7 @@ function normalizeTitleSeed(value: string): string {
 }
 
 function modelMentionsAsSlugs(value: string): string {
-  let result = "";
-  let cursor = 0;
-  for (const mention of collectComposerModelMentions(value)) {
-    result += value.slice(cursor, mention.start) + mention.model;
-    cursor = mention.end;
-  }
-  return result + value.slice(cursor);
+  return composerModelMentionsToPlainText(value, (_source, { model }) => model);
 }
 
 function attachedImagesTitle(count: number, resolve: M): string {

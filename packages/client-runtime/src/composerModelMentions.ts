@@ -1,4 +1,6 @@
+import { excludeOverlappingRanges } from "@t3tools/shared/composerInlineTokens";
 import { foldSearchText } from "@t3tools/shared/path";
+import { composerCodeBlockRanges } from "./composerEditor/codeFence.ts";
 import { rankModelPickerSearch, type ModelPickerSearchableModel } from "./modelSearch.ts";
 
 const COMPOSER_MODEL_MENTION_LIMIT = 8;
@@ -94,14 +96,27 @@ export function collectComposerModelMentions(
   return occurrences;
 }
 
-/** Writes each model mention as its label, for one-line plain text; an unknown model stays raw. */
+/** The mentions of a whole prompt outside its code blocks, where the composer shows plain code. */
+export function collectModelMentionsOutsideCode(
+  text: string,
+): ReadonlyArray<ComposerModelMentionOccurrence> {
+  const mentions = collectComposerModelMentions(text);
+  return mentions.length === 0
+    ? mentions
+    : excludeOverlappingRanges(mentions, composerCodeBlockRanges(text));
+}
+
+/**
+ * Writes each model mention as its label, for one-line plain text; an unknown model and code
+ * blocks stay raw. Pass the prompt with its line breaks, which the fences need.
+ */
 export function composerModelMentionsToPlainText(
   text: string,
   labelFor: (source: string, mention: ComposerModelMentionOccurrence) => string | undefined,
 ): string {
   let result = "";
   let cursor = 0;
-  for (const mention of collectComposerModelMentions(text)) {
+  for (const mention of collectModelMentionsOutsideCode(text)) {
     const label = labelFor(mention.source, mention);
     if (label === undefined) continue;
     result += text.slice(cursor, mention.start) + label;

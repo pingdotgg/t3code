@@ -121,4 +121,16 @@ describe("composerModelMentionsToPlainText", () => {
       ),
     ).toBe("Compare GPT-6.1. with model:pi/other");
   });
+
+  it.each([
+    ["a longer tilde fence", "~~~~\n~~~\nmodel:codex/gpt-6.1 x\n~~~~\r\n", "GPT-6.1"],
+    ["an unclosed fence", "```\nmodel:codex/gpt-6.1 x\n", "model:codex/gpt-6.1"],
+  ])("keeps %s as written", (_name, code, after) => {
+    expect(
+      composerModelMentionsToPlainText(
+        `Ask model:codex/gpt-6.1 to run\n${code}model:codex/gpt-6.1`,
+        () => "GPT-6.1",
+      ),
+    ).toBe(`Ask GPT-6.1 to run\n${code}${after}`);
+  });
 });
