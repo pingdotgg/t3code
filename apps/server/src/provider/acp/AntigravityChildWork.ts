@@ -10,6 +10,8 @@ import type {
   OrchestrationV2NativeChildWork,
 } from "@t3tools/contracts/orchestrationV2";
 import type {
+  AcpNativeCompaction,
+  AcpNativeCompactionReader,
   AcpPromptBackgroundActivity,
   AcpSubagentTranscriptEntry,
 } from "@t3tools/provider-acp/server/adapter";
@@ -363,6 +365,9 @@ const TranscriptLine = Schema.Struct({
   content: Schema.optional(Schema.String),
   error: Schema.optional(Schema.String),
   model: Schema.optional(Schema.String),
+  input_tokens: Schema.optional(Schema.Number),
+  cache_read_tokens: Schema.optional(Schema.Number),
+  output_tokens: Schema.optional(Schema.Number),
   tool_calls: Schema.optional(
     Schema.Array(Schema.Struct({ name: Schema.String, args: Schema.optional(Schema.Unknown) })),
   ),
@@ -370,6 +375,53 @@ const TranscriptLine = Schema.Struct({
 });
 type TranscriptStep = typeof TranscriptLine.Type;
 const decodeTranscriptLine = Schema.decodeUnknownOption(Schema.fromJsonString(TranscriptLine));
+
+const NATIVE_COMPACTION_CHUNK_BYTES = 4 * 1024 * 1024;
+const NATIVE_COMPACTION_MAX_READ_BYTES = 16 * 1024 * 1024;
+
+function transcriptStepContextTokens(step: TranscriptStep | undefined): number | undefined {
+  if (step === undefined) return undefined;
+  const input =
+    typeof step.input_tokens === "number" &&
+    Number.isFinite(step.input_tokens) &&
+    step.input_tokens >= 0
+      ? Math.round(step.input_tokens)
+      : undefined;
+  const cached =
+    typeof step.cache_read_tokens === "number" &&
+    Number.isFinite(step.cache_read_tokens) &&
+    step.cache_read_tokens >= 0
+      ? Math.round(step.cache_read_tokens)
+      : undefined;
+  if (input === undefined && cached === undefined) return undefined;
+  const total = (input ?? 0) + (cached ?? 0);
+  return total > 0 ? total : undefined;
+}
+
+function checkpointStatus(
+  step: TranscriptStep,
+  finalize: boolean,
+): "completed" | "failed" | undefined {
+  const status = step.status?.trim().toUpperCase();
+  if (status === "DONE") return "completed";
+  if (status === "ERROR") return "failed";
+  if (finalize && (status === "RUNNING" || status === "PENDING" || status === "IN_PROGRESS")) {
+    return "failed";
+  }
+  return undefined;
+}
+
+function afterCompactionTokens(
+  steps: ReadonlyArray<TranscriptStep>,
+  checkpointIndex: number,
+): number | undefined {
+  for (let i = checkpointIndex + 1; i < steps.length; i += 1) {
+    const candidate = steps[i]!;
+    if (candidate.type === "CHECKPOINT") return undefined;
+    if (candidate.type === "PLANNER_RESPONSE") return transcriptStepContextTokens(candidate);
+  }
+  return undefined;
+}
 
 const REASONING_TEXT_CAP = 16_000;
 const ASSISTANT_TEXT_CAP = 32_000;
@@ -805,11 +857,30 @@ export function transcriptToSubagentEntries(
   let headCutOff = options.truncated === true;
   const openingEnd = openingEnvelopeEnd(steps, launchPrompt);
 
+  const pushCheckpoint = (checkpoint: TranscriptStep, checkpointIndex: number) => {
+    const status = checkpointStatus(checkpoint, finalize);
+    if (status === undefined) return;
+    const beforeTokenCount = transcriptStepContextTokens(checkpoint);
+    const afterTokenCount =
+      status === "completed" ? afterCompactionTokens(steps, checkpointIndex) : undefined;
+    entries.push({
+      kind: "compaction",
+      itemId: `${prefix}step:${checkpoint.step_index}:compaction`,
+      status,
+      ...(beforeTokenCount === undefined ? {} : { beforeTokenCount }),
+      ...(afterTokenCount === undefined ? {} : { afterTokenCount }),
+      createdAt: parseTranscriptTimestamp(checkpoint.created_at),
+    });
+  };
+
   for (let index = openingEnd + 1; index < steps.length; index += 1) {
     const step = steps[index]!;
     const createdAt = parseTranscriptTimestamp(step.created_at);
 
-    if (step.type === "CHECKPOINT") continue;
+    if (step.type === "CHECKPOINT") {
+      pushCheckpoint(step, index);
+      continue;
+    }
 
     // Results at the head of a tail belong to a planner step that was cut off, so a failed one
     // is that step's failed tool call and not an error of its own.
@@ -887,10 +958,15 @@ export function transcriptToSubagentEntries(
       if (calls.length > 0) {
         // Pair each tool call 1-to-1 with the following tool-result steps until the next turn boundary.
         const resultSteps: Array<TranscriptStep> = [];
+        const pairedCheckpoints: Array<{
+          readonly step: TranscriptStep;
+          readonly stepIndex: number;
+        }> = [];
         let cursor = index + 1;
         while (cursor < steps.length && resultSteps.length < calls.length) {
           const candidate = steps[cursor]!;
           if (candidate.type === "CHECKPOINT") {
+            pairedCheckpoints.push({ step: candidate, stepIndex: cursor });
             cursor += 1;
             continue;
           }
@@ -917,6 +993,9 @@ export function transcriptToSubagentEntries(
             ...(projectedStatus === undefined ? {} : { projectedStatus }),
             createdAt: parseTranscriptTimestamp(resultStep?.created_at) ?? createdAt,
           });
+        }
+        for (const checkpoint of pairedCheckpoints) {
+          pushCheckpoint(checkpoint.step, checkpoint.stepIndex);
         }
       }
       continue;
@@ -2407,4 +2486,160 @@ export const readAntigravityPromptBackgroundActivity = Effect.fn(
     try: read,
     catch: (cause) => new AntigravityChildWorkReadError({ cause }),
   }).pipe(Effect.orElseSucceed(() => undefined));
+});
+
+const EMPTY_COMPACTIONS: ReadonlyArray<AcpNativeCompaction> = [];
+const NOOP_COMPACTION_READER: AcpNativeCompactionReader = () => Effect.succeed(EMPTY_COMPACTIONS);
+
+/**
+ * Incrementally reads newly appended `CHECKPOINT` steps from an Antigravity root session's
+ * `transcript.jsonl`. Initializes at current EOF so resumed sessions do not replay historical
+ * compactions into new turns.
+ */
+export const createAntigravityNativeCompactionReader = Effect.fn(
+  "createAntigravityNativeCompactionReader",
+)(function* (input: {
+  readonly profileDirectory: string;
+  readonly sessionId: string;
+}): Effect.fn.Return<AcpNativeCompactionReader> {
+  if (!NATIVE_ID.test(input.sessionId)) return NOOP_COMPACTION_READER;
+  const segments = [
+    "antigravity-acp",
+    "brain",
+    input.sessionId,
+    ".system_generated",
+    "logs",
+    "transcript.jsonl",
+  ] as const;
+  const init = yield* Effect.tryPromise({
+    try: async () => {
+      const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+      if (profileRoot === undefined) return undefined;
+      const existing = await antigravityManagedPath(profileRoot, segments, "file");
+      return {
+        profileRoot,
+        byteOffset: existing?.info.size ?? 0,
+        fileIdentity:
+          existing === undefined ? undefined : { dev: existing.info.dev, ino: existing.info.ino },
+      };
+    },
+    catch: (cause) => new AntigravityChildWorkReadError({ cause }),
+  }).pipe(Effect.orElseSucceed(() => undefined));
+  if (init === undefined) return NOOP_COMPACTION_READER;
+
+  let byteOffset = init.byteOffset;
+  let fileIdentity = init.fileIdentity;
+  const emittedSteps = new Set<number>();
+  let pendingAfter: AcpNativeCompaction | undefined;
+
+  const poll = async (settle: boolean): Promise<ReadonlyArray<AcpNativeCompaction>> => {
+    try {
+      const file = await antigravityManagedPath(init.profileRoot, segments, "file");
+      if (file === undefined) return EMPTY_COMPACTIONS;
+      if (
+        fileIdentity !== undefined &&
+        (file.info.dev !== fileIdentity.dev || file.info.ino !== fileIdentity.ino)
+      ) {
+        fileIdentity = { dev: file.info.dev, ino: file.info.ino };
+        byteOffset = file.info.size;
+        pendingAfter = undefined;
+        return EMPTY_COMPACTIONS;
+      }
+      fileIdentity ??= { dev: file.info.dev, ino: file.info.ino };
+      if (file.info.size < byteOffset) {
+        byteOffset = file.info.size;
+        pendingAfter = undefined;
+        return EMPTY_COMPACTIONS;
+      }
+      if (file.info.size === byteOffset) return EMPTY_COMPACTIONS;
+
+      const steps: Array<TranscriptStep> = [];
+      const handle = await NodeFSP.open(
+        file.path,
+        NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NOFOLLOW ?? 0),
+      );
+      try {
+        const stat = await handle.stat();
+        if (!stat.isFile()) return EMPTY_COMPACTIONS;
+        if (stat.size < byteOffset) {
+          byteOffset = stat.size;
+          pendingAfter = undefined;
+          return EMPTY_COMPACTIONS;
+        }
+        let totalRead = 0;
+        while (byteOffset < stat.size && totalRead < NATIVE_COMPACTION_MAX_READ_BYTES) {
+          const toRead = Math.min(
+            stat.size - byteOffset,
+            NATIVE_COMPACTION_CHUNK_BYTES,
+            NATIVE_COMPACTION_MAX_READ_BYTES - totalRead,
+          );
+          const buffer = Buffer.alloc(toRead);
+          const { bytesRead } = await handle.read(buffer, 0, toRead, byteOffset);
+          if (bytesRead <= 0) break;
+          totalRead += bytesRead;
+          const slice = buffer.subarray(0, bytesRead);
+          const lastNewline = slice.lastIndexOf(0x0a);
+          if (lastNewline === -1) {
+            if (bytesRead >= NATIVE_COMPACTION_CHUNK_BYTES) {
+              // Skip an oversized single line without newline so later checkpoints are not blocked.
+              byteOffset += bytesRead;
+              continue;
+            }
+            break;
+          }
+          byteOffset += lastNewline + 1;
+          for (const line of slice.toString("utf8", 0, lastNewline).split("\n")) {
+            const decoded = decodeTranscriptLine(line);
+            if (Option.isSome(decoded)) steps.push(decoded.value);
+          }
+        }
+      } finally {
+        await handle.close();
+      }
+
+      const emitted: Array<AcpNativeCompaction> = [];
+      for (let i = 0; i < steps.length; i += 1) {
+        const step = steps[i]!;
+        if (pendingAfter !== undefined) {
+          if (step.type === "PLANNER_RESPONSE") {
+            const afterTokenCount = transcriptStepContextTokens(step);
+            if (afterTokenCount !== undefined) {
+              emitted.push({ ...pendingAfter, afterTokenCount });
+            }
+            pendingAfter = undefined;
+          } else if (step.type === "CHECKPOINT") {
+            pendingAfter = undefined;
+          }
+        }
+        if (step.type !== "CHECKPOINT" || emittedSteps.has(step.step_index)) continue;
+        const status = checkpointStatus(step, false);
+        if (status === undefined) continue;
+        emittedSteps.add(step.step_index);
+        const beforeTokenCount = transcriptStepContextTokens(step);
+        const afterTokenCount =
+          status === "completed" ? afterCompactionTokens(steps, i) : undefined;
+        const createdAt = parseTranscriptTimestamp(step.created_at);
+        const compaction: AcpNativeCompaction = {
+          compactionId: `${input.sessionId}:checkpoint:${step.step_index}`,
+          status,
+          ...(createdAt === undefined ? {} : { createdAt }),
+          ...(beforeTokenCount === undefined ? {} : { beforeTokenCount }),
+          ...(afterTokenCount === undefined ? {} : { afterTokenCount }),
+        };
+        emitted.push(compaction);
+        if (status === "completed" && afterTokenCount === undefined) {
+          pendingAfter = compaction;
+        }
+      }
+      return emitted;
+    } finally {
+      if (settle) pendingAfter = undefined;
+    }
+  };
+
+  return (options) =>
+    Effect.tryPromise({
+      try: () => poll(options?.settle === true),
+      catch: (cause) => new AntigravityChildWorkReadError({ cause }),
+    }).pipe(Effect.orElseSucceed(() => EMPTY_COMPACTIONS));
 });

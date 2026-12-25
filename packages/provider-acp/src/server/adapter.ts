@@ -702,6 +702,10 @@ export interface AcpAdapterFlavor {
     readonly model?: string | undefined;
     readonly modelSelection?: ModelSelection | undefined;
   }>;
+  /** Reads compactions recorded outside ACP `compaction_update` (e.g. Antigravity's transcript). */
+  readonly createNativeCompactionReader?: (
+    sessionId: string,
+  ) => Effect.Effect<AcpNativeCompactionReader>;
   /** Sends `/compact` as a prompt, only to sessions whose advertised commands include `compact`. */
   readonly compactViaAdvertisedCommand?: boolean;
   /**
@@ -970,6 +974,18 @@ export interface AcpAdapterSubagentUpdate {
   readonly parked?: boolean;
 }
 
+export interface AcpNativeCompaction {
+  readonly compactionId: string;
+  readonly status: "completed" | "failed";
+  readonly createdAt?: DateTime.Utc | undefined;
+  readonly beforeTokenCount?: number | undefined;
+  readonly afterTokenCount?: number | undefined;
+}
+
+export type AcpNativeCompactionReader = (options?: {
+  readonly settle?: boolean;
+}) => Effect.Effect<ReadonlyArray<AcpNativeCompaction>>;
+
 export type AcpSubagentTranscriptEntry = (
   | {
       readonly kind: "reasoning";
@@ -1002,6 +1018,14 @@ export type AcpSubagentTranscriptEntry = (
       readonly kind: "error";
       readonly itemId: string;
       readonly message: string;
+      readonly createdAt?: DateTime.Utc | undefined;
+    }
+  | {
+      readonly kind: "compaction";
+      readonly itemId: string;
+      readonly status: "completed" | "failed";
+      readonly beforeTokenCount?: number | undefined;
+      readonly afterTokenCount?: number | undefined;
       readonly createdAt?: DateTime.Utc | undefined;
     }
 ) & {
@@ -2150,6 +2174,8 @@ interface ActiveAcpTurn {
   unsettledReplyVerifyFiber: Fiber.Fiber<void> | undefined;
   /** `replyEndsWithUsageUpdate`: output arrived and its closing `usage_update` has not. */
   replyOpen: boolean;
+  /** Native transcript compaction ids already emitted for this turn. */
+  readonly emittedNativeCompactionIds: Set<string>;
   /** The agent's own id for this turn's prompt, from `forkFromTurn.nativeTurnId`. */
   nativePromptId: string | undefined;
   /** Clock millis of the prompt's last progress, for `promptInactivityTimeout`. */
@@ -2343,6 +2369,13 @@ function acpSubagentTranscriptEntryFingerprint(entry: AcpSubagentTranscriptEntry
       return JSON.stringify([entry.kind, entry.text]);
     case "error":
       return JSON.stringify([entry.kind, entry.message]);
+    case "compaction":
+      return JSON.stringify([
+        entry.kind,
+        entry.status,
+        entry.beforeTokenCount ?? null,
+        entry.afterTokenCount ?? null,
+      ]);
     case "tool":
       return JSON.stringify([
         entry.kind,
@@ -3344,6 +3377,22 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             },
           };
         };
+        const nativeCompactionReaders = yield* Ref.make(
+          new Map<string, AcpNativeCompactionReader>(),
+        );
+        const nativeCompactionPermit = yield* Semaphore.make(1);
+        const ensureNativeCompactionReader = Effect.fnUntraced(function* (sessionId: string) {
+          const createReader = flavor.createNativeCompactionReader;
+          if (createReader === undefined) return;
+          if ((yield* Ref.get(nativeCompactionReaders)).has(sessionId)) return;
+          const reader = yield* createReader(sessionId).pipe(
+            Effect.catchCause(() => Effect.undefined),
+          );
+          if (reader === undefined) return;
+          yield* Ref.update(nativeCompactionReaders, (current) =>
+            current.has(sessionId) ? current : new Map(current).set(sessionId, reader),
+          );
+        });
         const advertisedCommandNames = yield* SubscriptionRef.make(
           new Map<string, ReadonlySet<string>>(),
         );
@@ -5139,6 +5188,38 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               });
               return true;
             }
+            case "compaction": {
+              yield* emitProviderEvent({
+                type: "turn_item.updated",
+                driver,
+                turnItem: {
+                  id: providerTurnItemId(nativeItemId),
+                  threadId: subagent.childThreadId,
+                  runId: null,
+                  nodeId: subagent.childRootNodeId,
+                  providerThreadId: subagent.task.providerThreadId,
+                  providerTurnId: null,
+                  nativeItemRef,
+                  parentItemId: null,
+                  ordinal,
+                  type: "compaction",
+                  driver,
+                  status: entry.status,
+                  title:
+                    entry.status === "failed" ? "Context compaction failed" : "Context compacted",
+                  startedAt,
+                  completedAt: entry.createdAt ?? now,
+                  updatedAt: now,
+                  ...(entry.beforeTokenCount === undefined
+                    ? {}
+                    : { beforeTokenCount: entry.beforeTokenCount }),
+                  ...(entry.afterTokenCount === undefined
+                    ? {}
+                    : { afterTokenCount: entry.afterTokenCount }),
+                },
+              });
+              return true;
+            }
             case "tool": {
               const toolCall = entry.toolCall;
               const status = entry.projectedStatus ?? toolStatus(toolCall.status);
@@ -5286,7 +5367,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   changed = true;
                   subagent.transcriptExecutionEntryIds.add(entry.itemId);
                 }
-                if (subagent.transcriptExecutionEntryIds.has(entry.itemId)) {
+                if (
+                  entry.kind !== "compaction" &&
+                  subagent.transcriptExecutionEntryIds.has(entry.itemId)
+                ) {
                   subagent.lastTranscriptEntryKinds.set(entry.childKey ?? "", entry.kind);
                 }
               }
@@ -7860,6 +7944,83 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
         });
 
+        const syncNativeCompactions = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          source: "usage_update" | "finalize",
+        ) {
+          if (flavor.createNativeCompactionReader === undefined) return;
+          yield* nativeCompactionPermit.withPermit(
+            Effect.gen(function* () {
+              if (source === "usage_update" && context.finalized) return;
+              const reader = (yield* Ref.get(nativeCompactionReaders)).get(context.nativeThreadId);
+              if (reader === undefined) return;
+              const compactions = yield* reader({ settle: source === "finalize" }).pipe(
+                Effect.timeoutOrElse({
+                  duration: PROMPT_OUTCOME_CHECK_TIMEOUT,
+                  orElse: () => Effect.succeed([] as ReadonlyArray<AcpNativeCompaction>),
+                }),
+                Effect.catchCause(() => Effect.succeed([] as ReadonlyArray<AcpNativeCompaction>)),
+              );
+              if (compactions.length === 0) return;
+              const now = yield* DateTime.now;
+              for (const compaction of compactions) {
+                const nativeItemId = compaction.compactionId;
+                const isNew = !context.emittedNativeCompactionIds.has(nativeItemId);
+                context.emittedNativeCompactionIds.add(nativeItemId);
+                const completedAt =
+                  compaction.createdAt !== undefined &&
+                  DateTime.isLessThanOrEqualTo(compaction.createdAt, now)
+                    ? compaction.createdAt
+                    : now;
+                yield* emitProviderEvent({
+                  type: "turn_item.updated",
+                  driver,
+                  turnItem: {
+                    id: providerTurnItemId(nativeItemId),
+                    threadId: context.input.threadId,
+                    runId: context.input.runId,
+                    nodeId: context.input.rootNodeId,
+                    providerThreadId: context.input.providerThread.id,
+                    providerTurnId: context.providerTurnId,
+                    nativeItemRef: { driver, nativeId: nativeItemId, strength: "strong" },
+                    parentItemId: null,
+                    ordinal: yield* resolveItemOrdinal(context, nativeItemId),
+                    type: "compaction",
+                    driver,
+                    status: compaction.status,
+                    title:
+                      compaction.status === "failed"
+                        ? "Context compaction failed"
+                        : "Context compacted",
+                    startedAt: completedAt,
+                    completedAt,
+                    updatedAt: now,
+                    ...(compaction.beforeTokenCount === undefined
+                      ? {}
+                      : { beforeTokenCount: compaction.beforeTokenCount }),
+                    ...(compaction.afterTokenCount === undefined
+                      ? {}
+                      : { afterTokenCount: compaction.afterTokenCount }),
+                  },
+                });
+                if (compaction.status === "completed") {
+                  yield* markSessionCompacted(context.nativeThreadId, compaction.compactionId);
+                  // A checkpoint first observed at turn end had no later usage_update to replace
+                  // the pre-compaction context count.
+                  if (source === "finalize" && isNew) {
+                    context.contextUsage = null;
+                    yield* Ref.update(contextUsageBySessionId, (current) => {
+                      const updated = new Map(current);
+                      updated.delete(context.nativeThreadId);
+                      return updated;
+                    });
+                  }
+                }
+              }
+            }),
+          );
+        });
+
         const handleSessionUpdate = Effect.fnUntraced(function* (
           notification: EffectAcpSchema.SessionNotification,
         ) {
@@ -7927,6 +8088,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             );
             if (stateEvent === undefined) return;
             if (stateEvent._tag === "UsageUpdated") {
+              if (
+                context !== null &&
+                !context.finalized &&
+                context.nativeThreadId === notification.sessionId
+              ) {
+                yield* syncNativeCompactions(context, "usage_update");
+              }
               yield* Ref.update(contextUsageBySessionId, (current) =>
                 new Map(current).set(notification.sessionId, stateEvent.usage),
               );
@@ -9896,6 +10064,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* Ref.set(deliveredAppContext, new Map());
             yield* Ref.set(compactionMarkers, new Map());
             yield* Ref.set(completedCompactionIds, new Set());
+            yield* Ref.set(nativeCompactionReaders, new Map());
+            yield* ensureNativeCompactionReader(candidate.sessionId);
             yield* Ref.set(snapshot, emptySnapshotState());
             yield* endReleasedTools("failed");
             yield* continuationPermit.withPermit(
@@ -9966,6 +10136,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           started = yield* startAcpRuntime(input.threadId);
         }
         yield* Ref.set(activeSessionId, started.sessionId);
+        yield* ensureNativeCompactionReader(started.sessionId);
         yield* Ref.set(
           resumedSessionAwaitingFirstPrompt,
           Result.isSuccess(initialStart) &&
@@ -10727,6 +10898,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (settledStatus !== "failed") {
             yield* emitProviderRetry(context, settledStatus);
           }
+          yield* syncNativeCompactions(context, "finalize");
           if (
             compactsContext &&
             isCompactCommand(context.input.message) &&
@@ -10739,6 +10911,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             compactsContext &&
             isCompactionMessage(context.input.message) &&
             settledStatus === "completed" &&
+            context.emittedNativeCompactionIds.size === 0 &&
             !context.tools.keys().some((id) => id.startsWith("acp-compaction:"))
           ) {
             context.contextUsage = null;
@@ -11687,6 +11860,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* Ref.set(deliveredAppContext, new Map());
           yield* Ref.set(compactionMarkers, new Map());
           yield* Ref.set(completedCompactionIds, new Set());
+          yield* Ref.set(nativeCompactionReaders, new Map());
           yield* Ref.set(snapshot, emptySnapshotState());
           return true;
         });
@@ -12106,6 +12280,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             if (needsSessionActivation) {
               const activated = yield* activateSession(requestedSessionId, turnInput.threadId);
               yield* Ref.set(activeSessionId, activated.sessionId);
+              yield* ensureNativeCompactionReader(activated.sessionId);
               yield* Ref.set(loadingSessionId, null);
               yield* setActiveSessionSetup(activated);
               // An activation reply can lack a usable model list. After a failed configure, the
@@ -12321,6 +12496,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               unsettledReplyVerifyGeneration: 0,
               unsettledReplyVerifyFiber: undefined,
               replyOpen: false,
+              emittedNativeCompactionIds: new Set(),
               nativePromptId: undefined,
               lastProgressAt: 0,
               lastBackgroundProgressTokens: undefined,
@@ -12527,6 +12703,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               }
               return;
             }
+            yield* ensureNativeCompactionReader(requestedSessionId);
             const checkPromptOutcome =
               flavor.watchPromptOutcome === undefined
                 ? undefined
@@ -13174,6 +13351,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       threadInput.providerThread.appThreadId,
                     ).pipe(Effect.tapError(() => restorePreviousItemIdentity));
                     yield* Ref.set(activeSessionId, activated.sessionId);
+                    yield* ensureNativeCompactionReader(activated.sessionId);
                     yield* Ref.set(loadingSessionId, null);
                     yield* setActiveSessionSetup(activated);
                     const nextSelection = threadInput.modelSelection ?? input.modelSelection;
@@ -13870,6 +14048,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     yield* readSessionTerminalEnvironment(forkInput.targetThreadId),
                   );
                   yield* Ref.set(activeSessionId, forked.sessionId);
+                  yield* ensureNativeCompactionReader(forked.sessionId);
                   yield* setActiveSessionSetup(forked);
                   yield* Ref.set(activeSelection, null);
                   yield* Ref.set(activeInteractionMode, null);
