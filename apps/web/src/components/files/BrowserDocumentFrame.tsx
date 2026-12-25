@@ -423,6 +423,23 @@ export function HtmlRenderDocument(props: {
   };
   const [expandedImage, setExpandedImage] = useState<ExpandedImagePreview | null>(null);
   const [followHeight] = useState(htmlRenderHeightFollower);
+  const takesHeight = props.onContentHeight !== undefined;
+  const missedSize = useRef<ReturnType<typeof readHtmlRenderContentSize>>(undefined);
+  const takeSize = useEffectEvent(
+    (size: NonNullable<ReturnType<typeof readHtmlRenderContentSize>>, at: number) => {
+      missedSize.current = takesHeight ? undefined : size;
+      props.onContentHeight?.(followHeight(size.height, at), size);
+    },
+  );
+  // The page reports a size only once. When the caller takes heights again, hand over the one it
+  // missed, unless the frame is now another width, where the page reports again.
+  // Older published pages send no width and never repeat a height, so they always need it.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the iframe's committed width before handing over the missed size
+  useLayoutEffect(() => {
+    const size = missedSize.current;
+    const width = frameRef.current?.clientWidth;
+    if (takesHeight && size && (size.width ?? width) === width) takeSize(size, performance.now());
+  }, [takesHeight, frameRef]);
   const postTheme = () => {
     frameRef.current?.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
   };
@@ -522,7 +539,7 @@ export function HtmlRenderDocument(props: {
     const size = readHtmlRenderContentSize(event.data);
     if (size !== undefined) {
       report("hasHeight");
-      props.onContentHeight?.(followHeight(size.height, event.timeStamp), size);
+      takeSize(size, event.timeStamp);
       return;
     }
     const active = frame.ownerDocument.activeElement;
@@ -626,7 +643,11 @@ export function HtmlRenderDocument(props: {
             const zoom = box.width / frame.offsetWidth || 1;
             const size = menu.getBoundingClientRect();
             const position = resolveSelectionToolbarPosition({
-              bounds: intersectSelectionRects(box, selectionClipRects(frame.parentElement)),
+              // Full screen is in the top layer, so the timeline around it does not clip.
+              bounds: intersectSelectionRects(
+                box,
+                selectionClipRects(frame.parentElement, frame.closest('[role="dialog"]')),
+              ),
               viewport: { width: view.innerWidth, height: view.innerHeight },
               selection: {
                 top: box.top + selection.top * zoom,
