@@ -8,7 +8,7 @@ import { foldSearchText } from "@t3tools/shared/path";
 import { useMessages, T, useGT } from "gt-react";
 import { FolderXIcon, MessageSquareDashedIcon, SearchIcon } from "lucide-react";
 import { useRef, useState } from "react";
-import { textDirection } from "~/textDirection";
+import { isolateTextDirection, textDirection } from "~/textDirection";
 
 import { useProject, useProjects } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
@@ -246,8 +246,8 @@ function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceD
               <div className="flex items-center justify-between gap-2 text-sm">
                 <span className="min-w-0 break-words">
                   {pendingMove?.failed
-                    ? gt`Could not move to ${{ machine: pendingProject?.title ?? pendingProjectId }}`
-                    : gt`Moving to ${{ machine: pendingProject?.title ?? pendingProjectId }} when this turn ends`}
+                    ? gt`Could not move to ${{ machine: isolateTextDirection(pendingProject?.title ?? pendingProjectId) }}`
+                    : gt`Moving to ${{ machine: isolateTextDirection(pendingProject?.title ?? pendingProjectId) }} when this turn ends`}
                 </span>
                 <Button
                   type="button"

@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { isolateTextDirection } from "@t3tools/shared/textDirection";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -50,7 +51,7 @@ export function PendingProjectMoveCard({
   const m = useMessages();
   const theme = useTheme();
   const project = useAtomValue(projectAtomOrNone(thread.environmentId, move.projectId));
-  const machine = project?.title ?? move.projectId;
+  const machine = isolateTextDirection(project?.title ?? move.projectId);
   return (
     <View layout={{ gap: 8, padding: 12 }}>
       <Text fontSize={14} color={theme.foreground} numberOfLines={0}>
@@ -210,8 +211,8 @@ export function ThreadWorkspaceSheet() {
           <Text fontSize={14} color={theme.foreground} numberOfLines={0}>
             {m(
               pendingMove?.failed
-                ? msg`Could not move to ${{ machine: pendingProject?.title ?? pendingProjectId }}`
-                : msg`Moving to ${{ machine: pendingProject?.title ?? pendingProjectId }} when this turn ends`,
+                ? msg`Could not move to ${{ machine: isolateTextDirection(pendingProject?.title ?? pendingProjectId) }}`
+                : msg`Moving to ${{ machine: isolateTextDirection(pendingProject?.title ?? pendingProjectId) }} when this turn ends`,
             )}
           </Text>
           <Button

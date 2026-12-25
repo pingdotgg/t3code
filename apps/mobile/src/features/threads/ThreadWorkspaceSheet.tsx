@@ -6,6 +6,7 @@ import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { isolateTextDirection } from "@t3tools/shared/textDirection";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Platform, Pressable, ScrollView, View } from "react-native";
@@ -48,7 +49,7 @@ export function PendingProjectMoveCard({
     });
   const gt = useGT();
   const project = useProject(scopeProjectRef(thread.environmentId, move.projectId));
-  const machine = project?.title ?? move.projectId;
+  const machine = isolateTextDirection(project?.title ?? move.projectId);
   return (
     <View className="mx-3 mb-2 gap-2 rounded-xl border border-border-subtle bg-screen p-3">
       <Text className="text-sm font-t3-medium text-foreground">
@@ -190,8 +191,8 @@ export function ThreadWorkspaceSheet({ route }: StaticScreenProps<WorkspaceTarge
         <View className="gap-2">
           <Text>
             {pendingMove?.failed
-              ? gt`Could not move to ${{ machine: pendingProject?.title ?? pendingProjectId }}`
-              : gt`Moving to ${{ machine: pendingProject?.title ?? pendingProjectId }} when this turn ends`}
+              ? gt`Could not move to ${{ machine: isolateTextDirection(pendingProject?.title ?? pendingProjectId) }}`
+              : gt`Moving to ${{ machine: isolateTextDirection(pendingProject?.title ?? pendingProjectId) }} when this turn ends`}
           </Text>
           <Button label={gt`Keep it here`} disabled={pending} onPress={() => void submit(true)} />
         </View>

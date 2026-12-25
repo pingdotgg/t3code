@@ -28,6 +28,7 @@ import {
 import { useProject } from "~/state/entities";
 import { canMoveThreadWorkspaceAtom, openThreadWorkspaceDialog } from "~/state/threadWorkspace";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { isolateTextDirection } from "~/textDirection";
 import { linkedThreadRouteParams } from "../../linkedThreadSurface";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { Button } from "../ui/button";
@@ -109,7 +110,7 @@ export function useThreadHandoffBannerItem(
     canMoveThreadWorkspaceAtom(shell?.environmentId ?? ("" as HandoffShell["environmentId"])),
   );
   if (shell && move) {
-    const machine = project?.title ?? move.projectId;
+    const machine = isolateTextDirection(project?.title ?? move.projectId);
     return {
       id: `project-move:${shell.id}`,
       variant: move.failed ? "error" : "info",
