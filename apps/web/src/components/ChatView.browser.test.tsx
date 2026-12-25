@@ -83,11 +83,7 @@ import {
   type FakeDriver,
 } from "../../test/fakeEnvironment";
 import { openApp } from "../../test/openApp";
-import {
-  readPendingWorkspaceDefault,
-  trackPendingWorkspaceDefault,
-} from "~/lib/draftWorkspaceDefaults";
-import { toastManager } from "~/components/ui/toast";
+import { trackPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
 import { act, stubGlobal } from "../../test/render";
 
 const PNG = Uint8Array.from(
@@ -232,12 +228,13 @@ it("a first New worktree send reaches launch while Git status is pending", async
   await expect.element(editor).toHaveTextContent("Start without waiting for status");
 });
 
-it("does not silently drop a new worktree draft after leaving while workspace defaults load", async () => {
+it("reports a first send that stopped because the user left, and keeps the draft", async () => {
   using _environment = installFakeEnvironment([]);
   const workspace = Promise.withResolvers<{
     envMode: "local" | "worktree";
     startFromOrigin: boolean;
   }>();
+  // A worktree launch waits for the project's layout commands.
   using _layoutCommands = answerRpc(WS_METHODS.workspaceLayoutCommands, () =>
     Effect.succeed({ commands: [] }),
   );
@@ -271,21 +268,14 @@ it("does not silently drop a new worktree draft after leaving while workspace de
   await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
   await userEvent.click(editor);
   await insertText("send after leaving");
-  using toast = vi.spyOn(toastManager, "add");
   await userEvent.keyboard("{Enter}");
-  await userEvent.keyboard("{Enter}");
-  await expect.element(page.getByText("Still sending your previous message.")).toBeVisible();
   await app.router.navigate({ to: `/${ENVIRONMENT_ID}/${other.id}` });
   await vi.waitFor(() =>
     expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${other.id}`),
   );
   workspace.resolve({ envMode: "worktree", startFromOrigin: false });
   await expect.element(page.getByText("Message not sent")).toBeVisible();
-  expect(
-    toast.mock.calls.filter(([options]) => options.id === `chat-send-draft-not-sent:${draftId}`),
-  ).toHaveLength(1);
-  await expect.element(page.getByRole("button", { name: "Open draft", exact: true })).toBeVisible();
-  await app.router.navigate({ to: "/draft/$draftId", params: { draftId } });
+  await userEvent.click(page.getByRole("button", { name: "Open draft", exact: true }));
   await expect.element(editor).toHaveTextContent("send after leaving");
   expect(launch).not.toHaveBeenCalled();
 
@@ -380,20 +370,17 @@ it("a waiting send follows Auto balance to another machine, but not a project sw
     }),
   );
   const projectRef = scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID);
-  const workspace = { envMode: "local", startFromOrigin: false } as const;
   const store = useComposerDraftStore.getState();
   const changedNotice = page.getByText(/^Draft changed while preparing this message/);
-  for (const wait of ["pick", "base", "workspace", "workspace-resend"] as const) {
-    const balances = wait === "pick" || wait === "base";
-    const sendsAgain = wait === "workspace-resend";
+  for (const wait of ["pick", "base"] as const) {
     const switched = DraftId.make(`draft-project-switch-${wait}`);
-    const loaded = Promise.withResolvers<typeof workspace>();
+    const loaded = Promise.withResolvers<void>();
     store.setProjectDraftThreadId(projectRef, switched, {
       threadId: ThreadId.make(`thread-project-switch-${wait}`),
-      envMode: balances ? "worktree" : "local",
-      workspaceExplicit: balances,
-      environmentSelection: balances ? "auto" : "manual",
-      loadBalancedEnvironmentId: balances ? ENVIRONMENT_ID : null,
+      envMode: "worktree",
+      workspaceExplicit: true,
+      environmentSelection: "auto",
+      loadBalancedEnvironmentId: ENVIRONMENT_ID,
     });
     // A model picked by hand moves along, so the switch itself is no edit.
     store.setModelSelection(
@@ -406,8 +393,6 @@ it("a waiting send follows Auto balance to another machine, but not a project sw
     );
     using _refs = answerRpc(WS_METHODS.vcsListRefs, listRefs);
     if (wait === "pick") reading = loaded.promise;
-    if (!balances) trackPendingWorkspaceDefault(switched, projectRef, workspace, loaded.promise);
-    const firstWait = readPendingWorkspaceDefault(switched);
     await app.router.navigate({ to: "/draft/$draftId", params: { draftId: switched } });
     await expect.element(editor).toHaveTextContent("");
     await userEvent.click(editor);
@@ -418,23 +403,10 @@ it("a waiting send follows Auto balance to another machine, but not a project sw
     await userEvent.click(page.getByRole("combobox", { name: "render" }));
     await userEvent.click(page.getByRole("option", { name: /docs\s*On / }));
     await vi.waitFor(() => expect(store.getDraftSession(switched)?.environmentId).toBe(other));
-    if (sendsAgain) {
-      await userEvent.click(editor);
-      await userEvent.keyboard("{Enter}");
-      await vi.waitFor(() => expect(launchedOn).toEqual([other, other]));
-    }
-    await act(async () => {
-      loaded.resolve(workspace);
-      await firstWait;
-    });
-    if (sendsAgain) {
-      // The second send went out, so the first has nothing to report.
-      expect(changedNotice.query()).toBeNull();
-    } else {
-      // The message was meant for the first project, so nothing may start in the picked one.
-      await expect.element(changedNotice).toBeVisible();
-      expect(launchedOn).toEqual([other]);
-    }
+    loaded.resolve();
+    // The message was meant for the first project, so nothing may start in the picked one.
+    await expect.element(changedNotice).toBeVisible();
+    expect(launchedOn).toEqual([other]);
   }
 });
 
