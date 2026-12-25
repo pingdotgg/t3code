@@ -1,3 +1,4 @@
+import type { AttachmentAddition } from "@t3tools/client-runtime/state/attachments";
 import * as Equal from "effect/Equal";
 import { useEffect, useRef } from "react";
 import { create } from "zustand";
@@ -19,6 +20,8 @@ export interface PreparingComposerImage {
   readonly file: File;
   /** Looks like an image the draft already has: it holds its slot but shows no tile. */
   readonly hidden: boolean;
+  /** Places its tile where the finished image will join the draft. */
+  readonly addition?: AttachmentAddition;
 }
 
 const NO_PREPARING_IMAGES: ReadonlyArray<PreparingComposerImage> = [];

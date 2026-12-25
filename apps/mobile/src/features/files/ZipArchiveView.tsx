@@ -1,7 +1,12 @@
 import { downloadError, downloadWithRetry } from "@t3tools/client-runtime/file-preview";
 import { FilePasswordPrompt } from "./FilePasswordPrompt";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import {
+  type AttachmentAddition,
+  beginAttachmentAddition,
+  endAttachmentAddition,
+  formatAttachmentSize,
+} from "@t3tools/client-runtime/state/attachments";
 import {
   ARCHIVE_ENTRY_MAX_BYTES,
   ARCHIVE_MAX_BYTES,
@@ -645,12 +650,25 @@ export function ZipArchiveView(props: {
   );
 }
 
-async function addZipEntryToDraft(input: {
-  readonly entry: ZipEntry;
-  readonly draftKey: string;
-  readonly maxBytes: number;
-  readonly signal: AbortSignal;
-}) {
+async function addZipEntryToDraft(input: Parameters<typeof addZipEntry>[0]) {
+  // Added when tapped: what joins the draft while the entry is written out goes behind it.
+  const addition = beginAttachmentAddition();
+  try {
+    await addZipEntry(input, addition);
+  } finally {
+    endAttachmentAddition(addition);
+  }
+}
+
+async function addZipEntry(
+  input: {
+    readonly entry: ZipEntry;
+    readonly draftKey: string;
+    readonly maxBytes: number;
+    readonly signal: AbortSignal;
+  },
+  addition: AttachmentAddition,
+) {
   const { entry, signal } = input;
   const file = await writeGeneratedAttachmentFile({
     bytes: entry.bytes,
@@ -670,7 +688,12 @@ async function addZipEntryToDraft(input: {
       signal.throwIfAborted();
     }
     // Rejected attachments are cleaned up by the draft store.
-    if (appendComposerDraftAttachments(input.draftKey, [attachment], { appendReference: true }))
+    if (
+      appendComposerDraftAttachments(input.draftKey, [attachment], {
+        appendReference: true,
+        addition,
+      })
+    )
       throw new Error(m(msg("This message already has as many attachments as it can hold.")));
   } finally {
     file.dispose();

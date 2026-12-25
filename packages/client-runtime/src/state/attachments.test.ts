@@ -11,7 +11,11 @@ import { Atom, AtomRegistry } from "effect/reactivity";
 
 import type { AtomCommand } from "./runtime.ts";
 import {
+  addedOrderIndex,
+  beginAttachmentAddition,
+  endAttachmentAddition,
   formatAttachmentSize,
+  insertInAddedOrder,
   runAttachmentUploadCycle,
   verifyPersistedAttachmentUpload,
 } from "./attachments.ts";
@@ -153,5 +157,53 @@ describe("formatAttachmentSize", () => {
     [1_048_576, "1.0 MB"],
   ])("formats %d bytes as %s", (sizeBytes, label) => {
     expect(formatAttachmentSize(sizeBytes)).toBe(label);
+  });
+});
+
+describe("insertInAddedOrder", () => {
+  const item = (id: string) => ({ id });
+  const ids = (held: ReadonlyArray<{ readonly id: string }>) => held.map(({ id }) => id);
+
+  it("puts a slow attachment ahead of the ones added while it was preparing", () => {
+    const slow = beginAttachmentAddition();
+    const slower = beginAttachmentAddition();
+    const fast = beginAttachmentAddition();
+    let held = insertInAddedOrder([item("before")], [item("fast")], fast);
+    endAttachmentAddition(fast);
+    // With no addition, like a path nobody wired up, it is appended.
+    held = insertInAddedOrder(held, [item("unprepared")]);
+    expect(ids(held)).toEqual(["before", "fast", "unprepared"]);
+    // A preparing tile is drawn where its attachment will land.
+    expect(addedOrderIndex(held, slower)).toBe(1);
+
+    held = insertInAddedOrder(held, [item("slower-1"), item("slower-2")], slower);
+    endAttachmentAddition(slower);
+    held = insertInAddedOrder(held, [item("slow")], slow);
+    endAttachmentAddition(slow);
+
+    expect(ids(held)).toEqual(["before", "slow", "slower-1", "slower-2", "fast", "unprepared"]);
+  });
+
+  it("keeps a preparing attachment behind ones moved or restored into the draft meanwhile", () => {
+    const slow = beginAttachmentAddition();
+    // Added before `slow`, and only now back in the draft: a move or a restore has no addition.
+    const held = insertInAddedOrder([], [item("earlier")]);
+
+    expect(ids(insertInAddedOrder(held, [item("slow")], slow))).toEqual(["earlier", "slow"]);
+    endAttachmentAddition(slow);
+  });
+
+  it("appends when nothing was added meanwhile, also after its addition has ended", () => {
+    const first = beginAttachmentAddition();
+    const second = beginAttachmentAddition();
+    endAttachmentAddition(first);
+    const held = insertInAddedOrder([item("held")], [item("first")], first);
+
+    expect(ids(insertInAddedOrder(held, [item("second")], second))).toEqual([
+      "held",
+      "first",
+      "second",
+    ]);
+    endAttachmentAddition(second);
   });
 });

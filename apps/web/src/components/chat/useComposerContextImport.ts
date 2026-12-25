@@ -6,6 +6,11 @@ import {
 } from "@t3tools/client-runtime/connection";
 import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  type AttachmentAddition,
+  beginAttachmentAddition,
+  endAttachmentAddition,
+} from "@t3tools/client-runtime/state/attachments";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import type { RefObject } from "react";
@@ -115,7 +120,7 @@ export function useComposerContextImport(input: {
   readonly pendingThreadImportsRef: RefObject<Map<string, number>>;
   readonly addComposerFilesToDraft: (
     files: ComposerFileAttachment[],
-    options?: { readonly allowDuplicates?: boolean },
+    options?: { readonly allowDuplicates?: boolean; readonly addition?: AttachmentAddition },
   ) => string[];
   readonly removedQueuedAttachments?: ReadonlyArray<QueuedAttachmentContextBinding> | undefined;
   readonly onRestoreQueuedAttachment?: ((attachment: ChatAttachment) => void) | undefined;
@@ -208,6 +213,7 @@ export function useComposerContextImport(input: {
     sourceEnvironmentId: EnvironmentId,
     importTargetKey: string,
     releaseQuestionPreparation: () => void,
+    addition: AttachmentAddition,
   ) => {
     const fail = (reason: string) => {
       toastManager.add({
@@ -351,7 +357,10 @@ export function useComposerContextImport(input: {
     releaseQuestionPreparation();
     if (stagedImage) {
       const image = { ...stagedImage, previewUrl: URL.createObjectURL(file) };
-      const accepted = addComposerDraftImages(attachmentDraftTarget, [image], { allowDuplicates });
+      const accepted = addComposerDraftImages(attachmentDraftTarget, [image], {
+        allowDuplicates,
+        addition,
+      });
       if (!accepted.includes(localId)) {
         fail(m(msg("The draft rejected this attachment (duplicate or attachment limit reached).")));
         return;
@@ -362,6 +371,7 @@ export function useComposerContextImport(input: {
     } else {
       const accepted = addComposerFilesToDraft([{ type: "file", id: localId, ...metadata, file }], {
         allowDuplicates: heldDifferentBytes,
+        addition,
       });
       if (!accepted.includes(localId))
         fail(m(msg("The draft rejected this attachment (duplicate or attachment limit reached).")));
@@ -386,13 +396,17 @@ export function useComposerContextImport(input: {
         changeQuestionAttachmentPreparation(questionAttachmentTarget, -1);
       }
     };
+    // Pasted now, downloaded later: what joins the draft meanwhile goes behind it.
+    const addition = beginAttachmentAddition();
     await runAttachmentImport(
       record,
       localId,
       sourceEnvironmentId,
       importTargetKey,
       releaseQuestionPreparation,
+      addition,
     ).finally(() => {
+      endAttachmentAddition(addition);
       releaseQuestionPreparation();
       releaseRequests?.();
       pendingDraftWork.end(importTargetKey);

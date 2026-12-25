@@ -5,7 +5,7 @@ import type {
   ScopedThreadRef,
   SnapShotSource,
 } from "@t3tools/contracts";
-import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { addedOrderIndex, formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { T, useGT, useMessages } from "gt-react";
 import {
   CircleAlertIcon,
@@ -232,6 +232,15 @@ export function ComposerAttachmentMediaRow({
   const uploadsByImageId = useAttachmentUploadStore((state) => state.uploadsByImageId);
   const pendingSnapShotIdSet = new Set(pendingSnapShotIds);
   const nonPersistedImageIdSet = new Set(nonPersistedImageIds);
+  const tiles: {
+    id: string;
+    image: ComposerImageAttachment | PreparingComposerImage;
+    ready: ComposerImageAttachment | null;
+  }[] = expandedImages.map((image) => ({ id: image.id, image, ready: image }));
+  // A preparing image's tile sits where the image will join the draft, ahead of ones added later.
+  for (const image of preparingImages) {
+    tiles.splice(addedOrderIndex(tiles, image.addition), 0, { id: image.id, image, ready: null });
+  }
   return (
     <div
       className={cn(
@@ -244,10 +253,7 @@ export function ComposerAttachmentMediaRow({
     >
       {/* A preparing image renders through the same tile, keyed by the id its compressed image
           takes, so the thumbnail element survives the swap. */}
-      {[
-        ...expandedImages.map((image) => ({ image, ready: image })),
-        ...preparingImages.map((image) => ({ image, ready: null })),
-      ]
+      {tiles
         .map(({ image, ready }) => {
           const upload =
             ready && supportsAttachmentUploads ? uploadsByImageId[image.id] : undefined;

@@ -1,6 +1,10 @@
 import type { AssistantCitation } from "@t3tools/contracts";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import {
+  type AttachmentAddition,
+  insertInAddedOrder,
+} from "@t3tools/client-runtime/state/attachments";
 import { useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-react-native";
 import { m } from "../i18n/messages";
@@ -428,6 +432,7 @@ export function insertComposerDraftContext(
     attachments?: ReadonlyArray<DraftComposerAttachment>;
   },
   target?: ComposerDraftInsertion,
+  addition?: AttachmentAddition,
 ): boolean {
   let inserted = false;
   let removed: ReadonlyArray<DraftComposerAttachment> = [];
@@ -442,7 +447,7 @@ export function insertComposerDraftContext(
       return current;
     const nextDraft = draftWithInsertedContext(
       draftKey,
-      { ...draft, attachments: [...draft.attachments, ...attachments] },
+      { ...draft, attachments: insertInAddedOrder(draft.attachments, attachments, addition) },
       content,
       target,
     );
@@ -1653,6 +1658,8 @@ export function appendComposerDraftAttachments(
     readonly appendReference?: boolean;
     readonly insertion?: ComposerDraftInsertion;
     readonly maxAttachments?: number;
+    /** The work that prepared them, when it took time: keeps them in the order they were added. */
+    readonly addition?: AttachmentAddition;
   },
 ): number {
   if (incoming.length === 0) {
@@ -1693,7 +1700,10 @@ export function appendComposerDraftAttachments(
     if (accepted.length === 0) {
       return current;
     }
-    let draft = { ...existing, attachments: [...existing.attachments, ...accepted] };
+    let draft = {
+      ...existing,
+      attachments: insertInAddedOrder(existing.attachments, accepted, options?.addition),
+    };
     if (options?.appendReference) {
       const records = accepted.map((attachment) => attachmentContextRecord(attachment));
       const inserted = draftWithInsertedContext(

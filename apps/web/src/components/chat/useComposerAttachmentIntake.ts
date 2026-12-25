@@ -36,6 +36,9 @@ import {
   rememberComposerImageSource,
 } from "./composerAttachmentFiles";
 import {
+  type AttachmentAddition,
+  beginAttachmentAddition,
+  endAttachmentAddition,
   formatAttachmentSize,
   uploadTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
@@ -92,11 +95,17 @@ export function useComposerAttachmentIntake(input: {
   readonly isRevertingCheckpointRef: RefObject<boolean>;
   readonly setThreadError: ChatComposerProps["setThreadError"];
   readonly countReservedAttachments: () => number;
-  readonly addComposerImage: (image: ComposerImageAttachment) => string[];
-  readonly addComposerImagesToDraft: (images: ComposerImageAttachment[]) => string[];
+  readonly addComposerImage: (
+    image: ComposerImageAttachment,
+    addition?: AttachmentAddition,
+  ) => string[];
+  readonly addComposerImagesToDraft: (
+    images: ComposerImageAttachment[],
+    addition?: AttachmentAddition,
+  ) => string[];
   readonly addComposerFilesToDraft: (
     files: ComposerFileAttachment[],
-    options?: { readonly allowDuplicates?: boolean },
+    options?: { readonly allowDuplicates?: boolean; readonly addition?: AttachmentAddition },
   ) => string[];
   readonly removeComposerImageFromDraft: (imageId: string) => void;
   readonly insertAttachmentReferences: (
@@ -134,7 +143,8 @@ export function useComposerAttachmentIntake(input: {
   } = input;
   const getComposerDraft = useComposerDraftStore((store) => store.getComposerDraft);
 
-  const addComposerAttachments = async (
+  const stageAddition = async (
+    addition: AttachmentAddition,
     files: File[],
     options?: {
       readonly source?: ChatFileAttachment["source"];
@@ -265,7 +275,7 @@ export function useComposerAttachmentIntake(input: {
     const addFilesToDraft = (
       nextFiles: ComposerFileAttachment[],
       selection: { start: number; end: number } | undefined,
-      addOptions?: { readonly allowDuplicates?: boolean },
+      addOptions?: { readonly allowDuplicates?: boolean; readonly addition?: AttachmentAddition },
     ) => {
       const storedIds = new Set(addComposerFilesToDraft(nextFiles, addOptions));
       const storedFiles = nextFiles.filter((file) => storedIds.has(file.id));
@@ -278,7 +288,7 @@ export function useComposerAttachmentIntake(input: {
       return storedFiles;
     };
     if (acceptedFiles.length > 0) {
-      const storedFiles = addFilesToDraft(acceptedFiles, options?.selection);
+      const storedFiles = addFilesToDraft(acceptedFiles, options?.selection, { addition });
       if (options?.source?._tag === "pasted-text" && storedFiles.length > 0) {
         const attached = storedFiles[0]!;
         toastManager.add({
@@ -333,7 +343,9 @@ export function useComposerAttachmentIntake(input: {
           }
           if (drop) continue;
           // Another paste may have taken the last slot during the read.
-          if (addFilesToDraft([file], undefined, { allowDuplicates: true }).length === 0) {
+          if (
+            addFilesToDraft([file], undefined, { allowDuplicates: true, addition }).length === 0
+          ) {
             setThreadError(
               threadId,
               m(
@@ -366,7 +378,13 @@ export function useComposerAttachmentIntake(input: {
       const sourceKey = composerImageSourceKey(file);
       const hidden = imageSourceKeys.has(sourceKey);
       imageSourceKeys.add(sourceKey);
-      return { id: randomUUID(), name: file.name.trim() ? file.name : "image", file, hidden };
+      return {
+        id: randomUUID(),
+        name: file.name.trim() ? file.name : "image",
+        file,
+        hidden,
+        addition,
+      };
     });
     addPreparingComposerImages(attachmentTargetKey, preparingImages);
     if (questionAttachmentTarget)
@@ -434,11 +452,12 @@ export function useComposerAttachmentIntake(input: {
           movedThread
             ? draftStore.addImages(movedThread, nextImages, {
                 onCapacityExceeded: (image) => unrestoredImageNames.push(image.name),
+                addition,
               })
             : nextImages.length === 1 && nextImages[0]
-              ? addComposerImage(nextImages[0])
+              ? addComposerImage(nextImages[0], addition)
               : nextImages.length > 1
-                ? addComposerImagesToDraft(nextImages)
+                ? addComposerImagesToDraft(nextImages, addition)
                 : [],
         ),
     );
@@ -492,6 +511,16 @@ export function useComposerAttachmentIntake(input: {
       await draftStore.appendPersistedAttachments(movedThread, storedImages, serialized);
     }
     return insertedAny;
+  };
+
+  const addComposerAttachments = (
+    files: File[],
+    options?: Parameters<typeof stageAddition>[2],
+  ): ReturnType<typeof stageAddition> => {
+    // Opened in the tick the user added them, so whatever joins the draft while these compress
+    // or are read goes behind them. A .finally() call: the React Compiler cannot compile try/finally.
+    const addition = beginAttachmentAddition();
+    return stageAddition(addition, files, options).finally(() => endAttachmentAddition(addition));
   };
 
   const removeComposerImage = (imageId: string) => {

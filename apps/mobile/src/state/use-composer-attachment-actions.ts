@@ -55,6 +55,7 @@ export function useComposerAttachmentActions(props: {
     const { text } = getComposerDraftSnapshot(target);
     return appendComposerDraftAttachments(target, attachments, {
       appendReference: true,
+      addition: operation.addition,
       // The selection was in the draft this left, so chips go after the new draft's text.
       insertion: target === key ? insertion : { text, start: text.length, end: text.length },
     });
