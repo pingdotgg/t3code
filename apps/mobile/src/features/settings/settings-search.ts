@@ -174,6 +174,8 @@ const SETTINGS_SEARCH_TERMS = {
     "ghq",
   ],
   SettingsWorktrees: [
+    msg("Worktree branch naming"),
+    msg("Branch naming instructions"),
     msg("worktree", { $context: "settings search keyword" }),
     msg("branch naming", { $context: "settings search keyword" }),
     msg("branch prefix", { $context: "settings search keyword" }),
