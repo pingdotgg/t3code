@@ -278,6 +278,8 @@ const SAME_RESET_MS = 60_000;
 
 export type LimitRecoveryRow = ProjectionLimitRecoveryCandidate & {
   readonly latestRunModel: string;
+  /** The latest run is a refused continuation that reported no later reset. */
+  readonly refusedWithoutReset?: true;
 };
 
 export type ProjectionThreadPullRequests = Pick<
@@ -7732,6 +7734,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ? { latestRunRequestedAt: DateTime.makeUnsafe(row.requested_at) }
               : {}),
             latestRunModel: row.run_model,
+            ...(refusedSource === null ? {} : { refusedWithoutReset: true }),
             latestRunCompletedAt:
               row.completed_at === null ? null : DateTime.makeUnsafe(row.completed_at),
             updatedAt: thread.updatedAt,

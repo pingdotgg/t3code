@@ -179,7 +179,10 @@ it.effect("idle sweeps skip SQL until the next wake time or a relevant event", (
 );
 
 it.effect.each([
-  { name: "resumes early, then waits for the reset a refusal repeats", readings: [[100], [0]] },
+  {
+    name: "resumes early on up to three refills while a refusal repeats the reset",
+    readings: [[100], [0]],
+  },
   {
     name: "resumes early, then keeps its reset when a refusal has none",
     readings: [[100], [0]],
@@ -374,20 +377,26 @@ it.effect.each([
 
       // Codex reports the same reset a second apart.
       const repeatedResetAt = DateTime.formatIso(DateTime.add(now, { hours: 4, seconds: 1 }));
-      yield* hitLimit(runs[1]!, refusedWithoutReset ? null : repeatedResetAt);
-      // Another refill does not start a second early try.
-      yield* read([100]);
-      yield* read([1]);
+      const earlyTries = refusedWithoutReset ? 1 : 3;
+      for (let tries = 1; tries <= earlyTries; tries++) {
+        const latest = (yield* getThread).runs;
+        assert.lengthOf(latest, 1 + tries);
+        yield* TestClock.adjust("30 seconds");
+        yield* hitLimit(latest[tries]!, refusedWithoutReset ? null : repeatedResetAt);
+        yield* read([100]);
+        assert.lengthOf((yield* getThread).runs, 1 + tries);
+        yield* read([1]);
+      }
       yield* TestClock.setTime(Date.parse(resetAt) - 1);
-      assert.lengthOf((yield* getThread).runs, 2);
+      assert.lengthOf((yield* getThread).runs, 1 + earlyTries);
       yield* TestClock.adjust("6 seconds");
       const resumed = (yield* getThread).runs;
-      assert.lengthOf(resumed, 3);
+      assert.lengthOf(resumed, 2 + earlyTries);
 
-      // The early refusal used up none of the 2, 5 and 15 minute retries.
-      yield* hitLimit(resumed[2]!, null);
+      // The early refusals used up none of the 2, 5 and 15 minute retries.
+      yield* hitLimit(resumed[1 + earlyTries]!, null);
       yield* TestClock.adjust("130 seconds");
-      assert.lengthOf((yield* getThread).runs, 4);
+      assert.lengthOf((yield* getThread).runs, 3 + earlyTries);
     }).pipe(Effect.provide(layerTest));
   }),
 );

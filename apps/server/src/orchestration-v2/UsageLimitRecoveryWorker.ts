@@ -2,6 +2,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
@@ -30,6 +31,9 @@ const startsLimitWait = (event: OrchestrationV2DomainEvent) =>
     event.payload.failure.class === "usage_limit") ||
   (event.type === "thread.metadata-updated" && event.payload.limitRecovery?.autoResume === true);
 
+// A reading can clear before the provider accepts work again, but must not start a retry loop.
+const MAX_EARLY_TRIES = 3;
+
 const makeSweep = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const threads = yield* ThreadManagement.ThreadManagementService;
@@ -38,6 +42,8 @@ const makeSweep = Effect.gen(function* () {
   const registry = yield* ProviderRegistry.ProviderRegistry;
   // Null while no thread waits for a reset, so provider updates cost nothing then.
   let refills: ReturnType<typeof makeRefillTracker> | null = null;
+  // Early tries per thread, read only while its latest one stands refused ahead of the same reset.
+  const earlyTries = new Map<ThreadId, number>();
   let refillsSeen = 0;
   let refillsHandled = 0;
   const due = DueHint.make();
@@ -80,11 +86,14 @@ const makeSweep = Effect.gen(function* () {
     });
     let acted = false;
     for (const thread of candidates) {
-      // A refused early try waits for the reset it was sent ahead of.
+      const tries =
+        thread.refusedContinuationOfRunId === undefined ? 0 : (earlyTries.get(thread.id) ?? 0);
+      // Another refusal without a reset would lose the one this thread still waits for.
       const refilled =
         checkRefills &&
         refills !== null &&
-        thread.refusedContinuationOfRunId === undefined &&
+        !thread.refusedWithoutReset &&
+        tries < MAX_EARLY_TRIES &&
         refills.hasRefilled(thread, nowMs);
       const command = limitRecoveryCommand(
         thread,
@@ -107,6 +116,7 @@ const makeSweep = Effect.gen(function* () {
           });
         } else {
           yield* threads.dispatch(command);
+          if (early) earlyTries.set(thread.id, tries + 1);
         }
       }).pipe(
         Effect.catchCause((cause) =>
