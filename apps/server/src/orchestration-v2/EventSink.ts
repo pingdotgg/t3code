@@ -460,6 +460,22 @@ const layerBase: Layer.Layer<
       Effect.fnUntraced(function* (events: ReadonlyArray<OrchestrationV2DomainEvent>) {
         const staleRequests = new Set<RuntimeRequestId>();
         const staleNodes = new Set<NodeId>();
+        // A live adapter can send the node and card separately, after the request
+        // cancellation lost a race to an answer. Turn-end batches are checked below.
+        const single = events.length === 1 ? events[0] : undefined;
+        if (single?.type === "node.updated" || single?.type === "turn-item.updated") {
+          const requestId =
+            single.type === "node.updated" && single.payload.kind === "user_input_request"
+              ? single.payload.runtimeRequestId
+              : single.type === "turn-item.updated" && single.payload.type === "user_input_request"
+                ? single.payload.requestId
+                : null;
+          if (requestId !== null && single.payload.status === "cancelled") {
+            const request = yield* projectionStore.getRuntimeRequest(single.threadId, requestId);
+            if (request?.status === "resolved") return [];
+          }
+          return events;
+        }
         for (const event of events) {
           if (event.type !== "runtime-request.updated" || event.payload.status !== "cancelled")
             continue;
@@ -774,6 +790,7 @@ const layerBase: Layer.Layer<
         input.events.length === 1 &&
         input.effects.length === 0 &&
         input.onlyIf === undefined &&
+        !input.guardPendingRequestCancellations &&
         input.commandId === undefined &&
         input.unlessNativeThreadOwned === undefined &&
         prepareInsert &&

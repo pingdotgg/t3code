@@ -1002,7 +1002,13 @@ export const layer: Layer.Layer<
               input.event.type === "turn.terminal" ||
               input.event.type === "provider_turn.updated" ||
               (input.event.type === "runtime_request.updated" &&
-                input.event.runtimeRequest.kind === "user_input");
+                input.event.runtimeRequest.kind === "user_input") ||
+              (input.event.type === "node.updated" &&
+                input.event.node.kind === "user_input_request" &&
+                input.event.node.status === "cancelled") ||
+              (input.event.type === "turn_item.updated" &&
+                input.event.turnItem.type === "user_input_request" &&
+                input.event.turnItem.status === "cancelled");
             const mapWriteError = (cause: unknown) =>
               new ProviderEventPublishError({
                 providerSessionId: input.providerSessionId,
