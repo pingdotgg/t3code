@@ -229,6 +229,7 @@ export const ProvidersSettingsMessage = UiSchema.TaggedEnum({
     value: Schema.Redacted(Schema.String),
   },
   PressedSubmitCredentials: Instance,
+  PressedPlaintextStorageChoice: { ...Instance, allow: Schema.Boolean },
   ChangedCallbackUrl: { ...Instance, value: Schema.Redacted(Schema.String) },
   PressedSubmitCallbackUrl: Instance,
   CompletedProviderAuth: {

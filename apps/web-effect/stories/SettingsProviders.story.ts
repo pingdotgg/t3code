@@ -1,4 +1,5 @@
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
 import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
@@ -255,6 +256,68 @@ it.effect(
                 setup: { canAuthenticate: true, canInstall: false },
               }),
             ],
+            // Copilot starts off until someone turns it on.
+            settings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              providerInstances: {
+                [ProviderInstanceId.make("githubCopilot")]: {
+                  driver: ProviderDriverKind.make("githubCopilot"),
+                  enabled: true,
+                },
+              },
+            },
+          },
+        }),
+      ),
+    ),
+);
+
+it.effect(
+  "GitHub Copilot asks before saving its sign-in without a keychain, and sends the answer, as apps/web (#65087)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const copilot = HtmlLocator.role("button", { name: "Select GitHub Copilot" });
+      yield* play.expect(copilot).toExist();
+      yield* play.click(copilot);
+      yield* play.click(HtmlLocator.role("button", { name: "Sign in" }));
+      yield* play.expect(Locator.text("Choose how to save your sign-in below.")).toExist();
+      yield* play
+        .expect(Locator.text("GitHub Copilot found no system keychain on", { exact: false }))
+        .toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Save without encryption" }));
+      yield* play.expect(Locator.text("Signed in.")).toExist();
+      assert.deepStrictEqual(
+        (yield* PlayServers).primary.providerAuth.responses.map(({ response }) => response),
+        [{ type: "plaintextStorage", allow: true }],
+      );
+    }).pipe(
+      Effect.provide(
+        providersApp("/settings/providers", {
+          providerAuth: {
+            interactions: { githubCopilot: { type: "plaintextStorage", id: "copilot-storage" } },
+          },
+          serverConfig: {
+            providers: [
+              codex,
+              provider({
+                instanceId: "githubCopilot",
+                displayName: "GitHub Copilot",
+                status: "error",
+                auth: { status: "unauthenticated" },
+                setup: { canAuthenticate: true, canInstall: false },
+              }),
+            ],
+            // Copilot starts off until someone turns it on.
+            settings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              providerInstances: {
+                [ProviderInstanceId.make("githubCopilot")]: {
+                  driver: ProviderDriverKind.make("githubCopilot"),
+                  enabled: true,
+                },
+              },
+            },
           },
         }),
       ),

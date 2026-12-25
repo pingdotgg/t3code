@@ -175,7 +175,14 @@ export { ProvidersSettingsMessage, ProvidersSettingsModel };
 
 type H = Html.H<ProvidersMessage>;
 const ProviderAuthAction = Schema.Literals(["read", "start", "accept", "cancel", "logout"]);
-const ProviderAuthStep = Schema.Literals(["start", "credentials", "complete", "removeMethod"]);
+const ProviderAuthStep = Schema.Literals([
+  "start",
+  "credentials",
+  "complete",
+  "removeMethod",
+  "allowPlaintextStorage",
+  "denyPlaintextStorage",
+]);
 
 class SaveAgentsSettings extends Command.Service<SaveAgentsSettings>()(
   "settings/ProvidersSettings/SaveAgentsSettings",
@@ -405,13 +412,21 @@ class RunProviderAuthStep extends Command.Service<RunProviderAuthStep>()(
                     values: EffectRecord.map(values, Redacted.value),
                   },
                 })
-              : step === "complete"
-                ? api.completeProviderAuth({
-                    instanceId,
-                    flowId: flowId ?? "",
-                    callbackUrl: Redacted.value(text).trim(),
+              : step === "allowPlaintextStorage" || step === "denyPlaintextStorage"
+                ? api.respondProviderAuth({
+                    ...flow,
+                    response: {
+                      type: "plaintextStorage",
+                      allow: step === "allowPlaintextStorage",
+                    },
                   })
-                : api.removeProviderAuthMethod({ instanceId, methodId: methodId ?? "" });
+                : step === "complete"
+                  ? api.completeProviderAuth({
+                      instanceId,
+                      flowId: flowId ?? "",
+                      callbackUrl: Redacted.value(text).trim(),
+                    })
+                  : api.removeProviderAuthMethod({ instanceId, methodId: methodId ?? "" });
         return effect;
       };
     }),
@@ -665,7 +680,7 @@ const runAuth = (
   );
 
 const authStep = (
-  step: "start" | "credentials" | "complete" | "removeMethod",
+  step: typeof ProviderAuthStep.Type,
   instanceId: ProviderInstanceId,
   state: AgentsAuthState | undefined,
   extra: {
@@ -2246,6 +2261,14 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         authStep("credentials", instanceId, $.model.auth[instanceId], {
           values: $.model.credentialValues[instanceId] ?? {},
         }),
+      ),
+    PressedPlaintextStorageChoice: ($, { instanceId, allow }) =>
+      $.evolve({ authPending: instanceId }).run(
+        authStep(
+          allow ? "allowPlaintextStorage" : "denyPlaintextStorage",
+          instanceId,
+          $.model.auth[instanceId],
+        ),
       ),
     ChangedCallbackUrl: ($, { instanceId, value }) =>
       $.evolve({ callbackUrl: (urls) => ({ ...urls, [instanceId]: Redacted.value(value) }) }),

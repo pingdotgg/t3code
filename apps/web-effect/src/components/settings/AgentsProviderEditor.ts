@@ -1,3 +1,4 @@
+import { plaintextStorageQuestion } from "@t3tools/client-runtime/provider-sign-in";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { bidiTitle } from "../../lib/bidi.ts";
 import { localeOf } from "../../i18n/messages.ts";
@@ -928,7 +929,32 @@ const CUSTOM_MODEL_PLACEHOLDERS: Partial<Record<string, string>> = {
   pi: "anthropic/claude-sonnet-5",
 };
 
-const AuthFlow = (h: H, m: M, row: AgentsProviderRow, model: ProvidersSettingsModel) => {
+/** apps/web's ProviderAuthPlaintextChoice: may the provider save the sign-in in a plain file. */
+export const PlaintextStorageChoice = <Message>(
+  h: Html.H<Message>,
+  m: M,
+  size: "xs" | "sm",
+  disabled: boolean,
+  choose: (allow: boolean) => Message,
+) =>
+  h.div
+    .class("flex flex-wrap items-center gap-2")
+    .children(
+      Button(h, { size, variant: "outline", disabled, onPress: choose(true) }).children(
+        m(msg("Save without encryption")),
+      ),
+      Button(h, { size, variant: "ghost", disabled, onPress: choose(false) }).children(
+        m(msg("Don't save")),
+      ),
+    );
+
+const AuthFlow = (
+  h: H,
+  m: M,
+  row: AgentsProviderRow,
+  model: ProvidersSettingsModel,
+  environmentLabel: string,
+) => {
   const state = model.auth[row.instanceId];
   if (!state) return null;
   const instanceId = row.instanceId;
@@ -998,6 +1024,17 @@ const AuthFlow = (h: H, m: M, row: AgentsProviderRow, model: ProvidersSettingsMo
         ),
       );
   }
+  if (state.interactionType === "plaintextStorage") {
+    const question = m(
+      plaintextStorageQuestion(row.live?.displayName ?? row.driver, environmentLabel),
+    );
+    return h.div.class("grid gap-2 py-2 text-sm text-muted-foreground").children(
+      h.p.attr("dir", textDirection(question)).children(question),
+      PlaintextStorageChoice(h, m, "sm", pending, (allow) =>
+        Msg.PressedPlaintextStorageChoice({ instanceId, allow }),
+      ),
+    );
+  }
   if (state.interactionType === "browser" || (state.url !== null && state.phase === "waiting")) {
     // Claude Code's remote sign-in ends on claude.ai's code page, not a localhost URL.
     const claude = row.driver === "claudeAgent";
@@ -1055,7 +1092,9 @@ export const AccountRow = (
             ? m(msg("Complete sign-in in the terminal below."))
             : state.interactionType === "credentials"
               ? m(msg("Enter your credentials below."))
-              : m(msg("Finish signing in in your browser."))))
+              : state.interactionType === "plaintextStorage"
+                ? m(msg("Choose how to save your sign-in below."))
+                : m(msg("Finish signing in in your browser."))))
     : signedIn
       ? live.authEmail
         ? m(msg`Signed in as ${{ email: live.authEmail }}`)
@@ -1151,7 +1190,7 @@ export const AccountRow = (
               }).children(m(msg("Sign out")))
             : null,
         ],
-    children: active ? [AuthFlow(h, m, row, model)] : [],
+    children: active ? [AuthFlow(h, m, row, model, label)] : [],
   });
 };
 
