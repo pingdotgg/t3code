@@ -2,6 +2,8 @@ import { Platform } from "react-native";
 
 export type MobileFontId = "system" | "dm-sans";
 export type MobileMonoFontId = "system" | "meslo";
+/** The composer's own typeface. Unset, it follows the app font. */
+export type MobilePromptFontId = MobileFontId | "meslo";
 
 export interface MobileFontFamilies {
   readonly regular: string;
@@ -46,6 +48,20 @@ export function resolveMobileFontId(value: unknown): MobileFontId {
 
 export function resolveMobileMonoFontId(value: unknown): MobileMonoFontId {
   return value === "system" || value === "meslo" ? value : DEFAULT_MOBILE_MONO_FONT_ID;
+}
+
+/** `undefined` follows the app font. */
+export function resolveMobilePromptFontId(value: unknown): MobilePromptFontId | undefined {
+  return value === "system" || value === "dm-sans" || value === "meslo" ? value : undefined;
+}
+
+export function mobilePromptFontFamily(
+  promptFontId: MobilePromptFontId | null,
+  fontId: MobileFontId,
+): string {
+  return promptFontId === "meslo"
+    ? MOBILE_MONO_FONT_FAMILIES.meslo
+    : MOBILE_FONT_FAMILIES[promptFontId ?? fontId].regular;
 }
 
 export function resolveFontFamilyVariables(

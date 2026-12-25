@@ -1,7 +1,9 @@
 import type { ProviderOptionChoice, ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { EffortDisplay } from "@t3tools/contracts/settings";
 import {
   buildProviderOptionSelectionsFromDescriptors,
+  DEFAULT_VARIANT_CHOICE_ID,
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
   isClaudeUltrathinkPrompt,
@@ -180,4 +182,83 @@ export function buildTraitsTriggerDisplay(
     }
   }
   return { label: labels.join(" · "), speedIcon, ultracode };
+}
+
+/**
+ * The composer's traits text with reasoning effort as bars when the setting asks for them.
+ * `label` keeps the full wording for accessibility; `text` leaves out what the bars show.
+ */
+export function buildEffortTriggerDisplay(
+  input: Parameters<typeof buildTraitsTriggerDisplay>[0],
+  effortDisplay: EffortDisplay,
+  resolve: M = mSource,
+): { label: string; text: string; bars: { count: number; filled: number } | null } {
+  const { label } = buildTraitsTriggerDisplay(input, resolve);
+  const reasoning =
+    effortDisplay === "bars" ? input.descriptors.find(isReasoningSelect) : undefined;
+  const glyph = reasoning
+    ? resolveEffortGlyph(
+        reasoning,
+        input.ultrathinkPromptControlled && reasoning.id === input.primarySelectDescriptorId
+          ? "ultrathink"
+          : getDescriptorStringValue(reasoning, input.modelSelection, input.reportedModelSelection),
+      )
+    : null;
+  // Named levels such as Max or Ultracode always show their name.
+  if (!reasoning || !glyph || glyph.special !== null) return { label, text: label, bars: null };
+  const rest = buildTraitsTriggerDisplay(
+    { ...input, descriptors: input.descriptors.filter(({ id }) => id !== reasoning.id) },
+    resolve,
+  );
+  return { label, text: rest.label, bars: { count: glyph.count, filled: glyph.filled } };
+}
+
+type SelectDescriptor = Extract<ProviderOptionDescriptor, { type: "select" }>;
+
+// Older servers offer Ultracode as a level. It changes the workflow, so it keeps its name.
+// Max and Ultra sit above the bar scale. Default and Auto leave the level to the agent.
+const NAMED_LEVELS = new Set([
+  "ultracode",
+  "max",
+  "default",
+  "auto",
+  DEFAULT_VARIANT_CHOICE_ID,
+  "ultra",
+  "persistent",
+]);
+const OFF_LEVELS = new Set(["off", "none"]);
+// More bars than this no longer fit the glyph's height in whole pixels.
+const MAX_BARS = 7;
+
+/**
+ * Maps a reasoning select to bars: one per ordinary level, filled up to the current one, with an
+ * off level as none filled. Max, Default, Auto, Ultra, prompt-injected and workflow levels keep their names.
+ */
+export function resolveEffortGlyph(descriptor: SelectDescriptor, current: string | null) {
+  const special = new Set([...(descriptor.promptInjectedValues ?? []), ...NAMED_LEVELS]);
+  const listed = descriptor.options.filter((option) => !special.has(option.id));
+  if (listed.length < 2 || listed.length > MAX_BARS || current === null) return null;
+  // ACP agents may list levels high to low; an off level last marks that order.
+  const levels = OFF_LEVELS.has(listed.at(-1)!.id) ? [...listed].reverse() : listed;
+  const startsAtOff = OFF_LEVELS.has(levels[0]!.id);
+  const count = startsAtOff ? levels.length - 1 : levels.length;
+  if (special.has(current)) {
+    const label = descriptor.options.find((option) => option.id === current)?.label ?? current;
+    return { count, filled: count, special: label, label };
+  }
+  const index = levels.findIndex((option) => option.id === current);
+  if (index < 0) return null;
+  return {
+    count,
+    filled: startsAtOff ? index : index + 1,
+    special: null,
+    label: levels[index]!.label,
+  };
+}
+
+/** Bar heights that rise by one whole-pixel step, from about half height up to `maxBar`. */
+export function effortBarHeights(count: number, maxBar: number): number[] {
+  // Rounding each bar separately mixes 1px and 2px steps, so round the step once.
+  const step = Math.max(1, Math.round(maxBar / 2 / Math.max(count - 1, 1)));
+  return Array.from({ length: count }, (_, index) => maxBar - (count - 1 - index) * step);
 }

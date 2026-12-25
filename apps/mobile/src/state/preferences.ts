@@ -1,4 +1,5 @@
 import { createRuntimeCommand } from "@t3tools/client-runtime/state/runtime";
+import type { EffortDisplay } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -130,6 +131,20 @@ export const usageLimitsShowUsedAtom = Atom.make((get): boolean | null => {
   const preferences = get(mobilePreferencesAtom);
   if (!AsyncResult.isSuccess(preferences) || preferences.waiting) return null;
   return preferences.value.usageLimitsShowUsed === true;
+});
+
+/** Hidden until preferences load, so a turned-off badge never flashes. */
+export const stageBadgeEnabledAtom = Atom.make((get): boolean => {
+  const preferences = get(mobilePreferencesAtom);
+  return AsyncResult.isSuccess(preferences) && preferences.value.stageBadgeEnabled !== false;
+});
+export const effortDisplayAtom = Atom.make((get): EffortDisplay => {
+  const preferences = get(mobilePreferencesAtom);
+  return (AsyncResult.isSuccess(preferences) && preferences.value.effortDisplay) || "label";
+});
+export const persistComposerContextAtom = Atom.make((get): boolean => {
+  const preferences = get(mobilePreferencesAtom);
+  return AsyncResult.isSuccess(preferences) && preferences.value.persistComposerContext === true;
 });
 
 export function resizeImageAttachmentsFromPreferences(

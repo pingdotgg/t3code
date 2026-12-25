@@ -188,6 +188,7 @@ import {
 import { BackgroundWorkLines } from "./ThreadBackgroundWorkScreen.tsx";
 import { ThreadGuestShareBar, useThreadGuestShare } from "./ThreadGuestShareBar.tsx";
 import { useCanShareWithGuest } from "./ThreadGuestShareScreen.tsx";
+import { ThreadBranchControl } from "./ThreadBranchControl.tsx";
 import { ThreadHandoffCard } from "./ThreadHandoffCard.tsx";
 import {
   showThreadHostPressureNote,
@@ -1338,6 +1339,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             canOperate={canOperate}
           />
         ) : null}
+        <ThreadBranchControl threadRef={threadRef} />
       </>
     ),
     [

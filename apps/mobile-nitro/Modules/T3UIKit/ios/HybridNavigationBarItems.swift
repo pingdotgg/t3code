@@ -38,6 +38,10 @@ final class HybridNavigationBarItems: HybridNavigationBarItemsSpec {
     didSet { view.leadingTitleBrand = leadingTitleBrand }
   }
 
+  var leadingTitleBadge: Bool = true {
+    didSet { view.leadingTitleBadge = leadingTitleBadge }
+  }
+
   var titleMenu: [NavigationFilter] = [] {
     didSet { view.titleMenu = titleMenu }
   }
@@ -132,6 +136,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
   var onActionSelected: (any Callback<(String), Void>)?
   var leadingTitle: String? { didSet { if leadingTitle != oldValue { dirty = true } } }
   var leadingTitleBrand = false { didSet { if leadingTitleBrand != oldValue { dirty = true } } }
+  var leadingTitleBadge = true { didSet { if leadingTitleBadge != oldValue { dirty = true } } }
   var titleMenu: [NavigationFilter] = [] { didSet { dirty = true } }
   var leadingSubtitle: String? { didSet { if leadingSubtitle != oldValue { dirty = true } } }
   var railCompose = false { didSet { if railCompose != oldValue { dirty = true } } }
@@ -876,8 +881,8 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
       appliedSubtitle = leadingSubtitle
     }
     if leadingTitleBrand {
-      if !(item.titleView is BrandTitleView) {
-        let brand = BrandTitleView(accessibilityTitle: leadingTitle)
+      if (item.titleView as? BrandTitleView)?.showsBadge != leadingTitleBadge {
+        let brand = BrandTitleView(accessibilityTitle: leadingTitle, showsBadge: leadingTitleBadge)
         item.titleView = brand
         appliedTitleView = brand
       } else {
@@ -1056,9 +1061,11 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
 /// apps/mobile's CompactBrandTitle: the T3 wordmark (15 pt tall), "Code" in 21 pt medium, and the
 /// build's stage badge, wrapped for iOS 26 UINavigationItem.titleView AutoLayout + scroll-edge fade.
 private final class BrandTitleView: UIView {
+  let showsBadge: Bool
   private let stack = UIStackView()
 
-  init(accessibilityTitle: String) {
+  init(accessibilityTitle: String, showsBadge: Bool) {
+    self.showsBadge = showsBadge
     super.init(frame: .zero)
     translatesAutoresizingMaskIntoConstraints = false
     isAccessibilityElement = true
@@ -1134,7 +1141,7 @@ private final class BrandTitleView: UIView {
 
     stack.addArrangedSubview(mark)
     stack.addArrangedSubview(suffix)
-    stack.addArrangedSubview(pill)
+    if showsBadge { stack.addArrangedSubview(pill) }
 
     NSLayoutConstraint.activate([
       stack.leadingAnchor.constraint(equalTo: leadingAnchor),

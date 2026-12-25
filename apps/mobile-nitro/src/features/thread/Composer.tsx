@@ -69,6 +69,7 @@ import {
 } from "@t3tools/shared/composerTrigger";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
+import { effortBarHeights } from "@t3tools/client-runtime/model-traits";
 import { trimMessageText } from "@t3tools/shared/model";
 import { msg } from "gt-i18n";
 import * as Cause from "effect/Cause";
@@ -497,15 +498,39 @@ function ComposerNotice(props: {
   );
 }
 
+const EFFORT_BARS_HEIGHT = 12;
+
+/** Reasoning effort as rising bars, filled up to the current level. */
+function EffortBars(props: { readonly count: number; readonly filled: number }) {
+  const theme = useTheme();
+  return (
+    <View
+      isUserInteractionEnabled={false}
+      layout={{ flexDirection: "row", alignItems: "flex-end", gap: 2, height: EFFORT_BARS_HEIGHT }}
+    >
+      {effortBarHeights(props.count, EFFORT_BARS_HEIGHT).map((height, index) => (
+        <View
+          key={height}
+          layout={{ width: 2, height }}
+          style={{ background: theme.muted, opacity: index < props.filled ? 1 : 0.4 }}
+        />
+      ))}
+    </View>
+  );
+}
+
 /** The model the next message runs on; opens the picker. Spelled out only on a multi-line draft. */
 function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compact: boolean }) {
   const theme = useTheme();
   const summary = useModelSummary(props.threadRef);
   const title = summary.effortLabel ? `${summary.label} · ${summary.effortLabel}` : summary.label;
+  const bars = props.compact ? null : summary.effortBars;
   return (
     <Pressable
       onPress={() => openModelPicker(props.threadRef)}
-      accessibilityTitle={props.compact ? title : undefined}
+      accessibilityTitle={
+        props.compact ? title : bars === null ? undefined : (summary.effortLabel ?? undefined)
+      }
       layout={{
         flexDirection: "row",
         alignItems: "center",
@@ -530,9 +555,10 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
           ellipsizeMode="tail"
           layout={{ flexShrink: 1 }}
         >
-          {title}
+          {bars === null ? title : summary.label}
         </Text>
       )}
+      {bars === null ? null : <EffortBars {...bars} />}
       <Icon name="chevron.down" size={10} color={theme.secondary} />
     </Pressable>
   );
@@ -634,7 +660,7 @@ export const Composer = memo(function Composer(props: {
   };
 }) {
   const theme = useTheme();
-  const { uiFonts } = useAppearanceTypography();
+  const { promptFont } = useAppearanceTypography();
   const m = useMessages();
   const sides = useThreadContentInsets();
   const splitExpanded = useIsSplitExpanded();
@@ -2067,7 +2093,7 @@ export const Composer = memo(function Composer(props: {
                 textColor={theme.foreground}
                 placeholderColor={theme.secondary}
                 fontSize={FONT_SIZE}
-                font={uiFonts.regular}
+                font={promptFont}
                 lineHeight={LINE_HEIGHT}
                 contentInsetVertical={TEXT_INSET}
                 editable={editable}

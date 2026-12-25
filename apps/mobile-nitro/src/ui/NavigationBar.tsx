@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
   type NavigationAction,
   NavigationBarItems,
@@ -11,6 +12,7 @@ import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-r
 
 import { useMessages } from "../i18n/messages.ts";
 import { useInspectorPane } from "../navigation/splitView.ts";
+import { preferencesAtom } from "../state/preferences.ts";
 import { useTheme } from "./theme.ts";
 
 interface NativeProps extends SharedViewProps {
@@ -26,6 +28,7 @@ interface NativeProps extends SharedViewProps {
   menuTitle?: string;
   leadingTitle?: string;
   leadingTitleBrand?: boolean;
+  leadingTitleBadge?: boolean;
   leadingSubtitle?: string;
   titleMenu?: NavigationFilter[];
   railCompose?: boolean;
@@ -113,6 +116,9 @@ const NativeNavigationBar = registerView("NavigationBarItems", () => new Navigat
   },
   leadingTitleBrand: (view, value) => {
     view.leadingTitleBrand = value ?? false;
+  },
+  leadingTitleBadge: (view, value) => {
+    view.leadingTitleBadge = value ?? true;
   },
   leadingSubtitle: (view, value) => {
     view.leadingSubtitle = value;
@@ -425,6 +431,10 @@ export function NavigationBar(props: {
       searchField,
     ],
   );
+  const stageBadgeEnabled = useAtomValue(
+    preferencesAtom,
+    (preferences) => preferences.stageBadgeEnabled,
+  );
   // Inactive backgrounded inspector panes must not compete for the inspector navigation bar.
   if (inspectorPane !== null && !inspectorPane.active) {
     return null;
@@ -440,6 +450,7 @@ export function NavigationBar(props: {
       {...(title === undefined ? {} : { leadingTitle: title.text })}
       {...(title?.subtitle === undefined ? {} : { leadingSubtitle: title.subtitle })}
       leadingTitleBrand={title?.brand ?? false}
+      leadingTitleBadge={stageBadgeEnabled}
       titleMenu={title?.menu === undefined ? [] : [...title.menu.items]}
       railCompose={props.railCompose ?? false}
       materialBackground={props.materialBackground ?? false}

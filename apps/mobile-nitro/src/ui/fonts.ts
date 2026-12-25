@@ -85,6 +85,10 @@ export interface AppearanceTypography {
   readonly appearance: ResolvedAppearance;
   readonly fontId: MobileFontId;
   readonly monoFontId: MobileMonoFontId;
+  /** The composer's own typeface; the system face when undefined. */
+  readonly promptFont: FontAsset | undefined;
+  readonly terminalFont: FontAsset | undefined;
+  readonly nativeTerminalFont: string;
   readonly uiFonts: UiFontAssets;
   readonly monoFont: FontAsset | undefined;
   readonly nativeUiFonts: NativeFontNames;
@@ -102,12 +106,21 @@ export const appearanceTypographyAtom = Atom.make((get): AppearanceTypography =>
   const appearance = resolveAppearance(preferences);
   const fontId = resolveMobileFontId(preferences.fontId, Platform.OS);
   const monoFontId = preferences.monoFontId;
+  const { promptFontId } = preferences;
+  const terminalFontId = preferences.terminalFontId ?? monoFontId;
   ensureFontsRegistered(fontId, monoFontId);
-  const key = `${appearance.baseFontSize}:${appearance.codeFontSize}:${appearance.terminalFontSize}:${appearance.isCodeFontSizeCustom ? 1 : 0}${appearance.isTerminalFontSizeCustom ? 1 : 0}:${appearance.codeWordBreak ? 1 : 0}:${fontId}:${monoFontId}`;
+  ensureFontsRegistered(fontId, terminalFontId);
+  const key = `${appearance.baseFontSize}:${appearance.codeFontSize}:${appearance.terminalFontSize}:${appearance.isCodeFontSizeCustom ? 1 : 0}${appearance.isTerminalFontSizeCustom ? 1 : 0}:${appearance.codeWordBreak ? 1 : 0}:${fontId}:${monoFontId}:${promptFontId}:${terminalFontId}`;
   return {
     appearance,
     fontId,
     monoFontId,
+    promptFont:
+      promptFontId === "meslo"
+        ? MONO_FONT_ASSETS.meslo
+        : UI_FONT_ASSETS[promptFontId ?? fontId].regular,
+    terminalFont: MONO_FONT_ASSETS[terminalFontId],
+    nativeTerminalFont: NATIVE_MONO_FONT_NAMES[terminalFontId],
     uiFonts: UI_FONT_ASSETS[fontId],
     monoFont: MONO_FONT_ASSETS[monoFontId],
     nativeUiFonts: NATIVE_UI_FONT_NAMES[fontId],

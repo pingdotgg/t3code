@@ -58,6 +58,7 @@ import { alert, dismissKeyboard } from "../../ui/uikit.ts";
 import { changeRequestTermKind } from "../pull-requests/pullRequestPresentation.ts";
 import { Composer } from "../thread/Composer.tsx";
 import { useNewChatContext } from "./newChatContext.ts";
+import { InlineControl } from "../thread/InlineControl.tsx";
 import { ProjectCloneBanner } from "./ProjectCloneBanner.tsx";
 import { useDraftGitMenu } from "./useDraftGitMenu.ts";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
@@ -69,52 +70,6 @@ const HEADING_PROJECT_SLOT = "\uE000";
 // The hero sits a third of the way down the space above the composer, like apps/mobile; measured
 // against it, the composer's own top margin adds a little to the third.
 const HERO_RISE = 0.37;
-
-/** apps/mobile's ComposerInlineControl: a quiet icon-and-label control above the draft. */
-function InlineControl(props: {
-  readonly icon: string | React.ReactNode;
-  readonly label: string;
-  readonly onPress?: () => void;
-  readonly chevron?: boolean;
-  readonly suffix?: React.ReactNode;
-}) {
-  const theme = useTheme();
-  const enabled = props.onPress !== undefined;
-  return (
-    <Pressable
-      onPress={() => props.onPress?.()}
-      layout={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 6,
-        height: 44,
-        paddingLeft: 8,
-        paddingRight: 8,
-        flexShrink: 1,
-      }}
-      style={{ opacity: enabled ? 1 : 0.45 }}
-    >
-      {typeof props.icon === "string" ? (
-        <Icon name={props.icon} size={16} color={theme.iconMuted} />
-      ) : (
-        props.icon
-      )}
-      <Text
-        fontSize={14}
-        fontWeight="medium"
-        color={theme.muted}
-        numberOfLines={1}
-        iosRenderer="label"
-        ellipsizeMode="tail"
-        layout={{ flexShrink: 1 }}
-      >
-        {props.label}
-      </Text>
-      {props.chevron ? <Icon name="chevron.right" size={11} color={theme.iconMuted} /> : null}
-      {props.suffix}
-    </Pressable>
-  );
-}
 
 /** apps/mobile's NewTaskWorkspaceIcon: a folder, badged with a branch unless it is the project checkout. */
 function WorkspaceIcon(props: { readonly worktree: boolean }) {

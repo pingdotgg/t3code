@@ -9,6 +9,7 @@ import {
   type MobileThemeVariables,
   themeColorWithAlpha,
   themeColorWithContrast,
+  withThemeContrast,
 } from "@t3tools/shared/mobileTheme";
 import { useSyncExternalStore } from "react";
 import { Platform } from "nitro-ui-core";
@@ -158,7 +159,7 @@ function withVisibleSelection(variables: MobileThemeVariables): MobileThemeVaria
 }
 
 /** apps/mobile's theme tokens for a color theme, under the names Nitro's components use. */
-function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
+function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance, contrast: number) {
   const baseVariables = getMobileThemeVariables(
     themeId === "material-you" ? DEFAULT_MOBILE_THEME_ID : themeId,
     appearance,
@@ -173,12 +174,14 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
         )
       : baseVariables;
   // Material You keeps its palette's own selection roles, as it does in apps/mobile.
-  const v =
+  const v = withThemeContrast(
     Platform.OS !== "android"
       ? withVisibleSelection(applyIosThemeVariables(resolved, themeId, appearance))
       : themeId === "material-you"
         ? resolved
-        : withVisibleSelection(applyAndroidThemeVariables(resolved, themeId, appearance));
+        : withVisibleSelection(applyAndroidThemeVariables(resolved, themeId, appearance)),
+    contrast,
+  );
   // Clerk's profile pages keep its build-time palette (the default theme) under any app theme.
   const clerk = getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, appearance);
   return {
@@ -261,11 +264,15 @@ export type Theme = ReturnType<typeof buildTheme>;
 
 const cache = new Map<string, Theme>();
 
-export function themeFor(themeId: ThemeId, appearance: MobileThemeAppearance): Theme {
-  const key = `${themeId}:${appearance}`;
+export function themeFor(
+  themeId: ThemeId,
+  appearance: MobileThemeAppearance,
+  contrast = 100,
+): Theme {
+  const key = `${themeId}:${appearance}:${contrast}`;
   let theme = cache.get(key);
   if (theme === undefined) {
-    theme = buildTheme(themeId, appearance);
+    theme = buildTheme(themeId, appearance, contrast);
     cache.set(key, theme);
   }
   return theme;
@@ -308,7 +315,8 @@ export function useTheme(): Theme {
   const themeId = useAtomValue(preferencesAtom, (preferences) =>
     appearance === "dark" ? preferences.darkThemeId : preferences.lightThemeId,
   );
-  return themeFor(themeId, appearance);
+  const contrast = useAtomValue(preferencesAtom, (preferences) => preferences.appearanceContrast);
+  return themeFor(themeId, appearance, contrast);
 }
 
 /** apps/mobile's projectMonogramColor: a stable hue from the project's name. */

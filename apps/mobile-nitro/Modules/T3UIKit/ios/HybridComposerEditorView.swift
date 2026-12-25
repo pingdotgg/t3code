@@ -1,8 +1,19 @@
+internal import CoreText
 internal import Foundation
 internal import NitroModules
 internal import NitroUIRenderer
 internal import UIKit
 internal import UniformTypeIdentifiers
+
+/// Makes a bundled font available to UIFont and returns its name, or nil for an empty or bad asset.
+private func registeredFontName(asset: String) -> String? {
+  guard !asset.isEmpty, let data = NSDataAsset(name: asset)?.data,
+    let provider = CGDataProvider(data: data as CFData), let font = CGFont(provider)
+  else { return nil }
+  // This fails when the font is already registered, and its name still resolves.
+  CTFontManagerRegisterGraphicsFont(font, nil)
+  return font.postScriptName as String?
+}
 
 /// apps/mobile's T3ComposerEditorView (modules/t3-composer-editor) on Nitro. The view owns its text:
 /// JS hears edits and answers with the chips for that text, and replaces the whole draft only for
@@ -20,7 +31,9 @@ final class HybridComposerEditorView: HybridComposerEditorViewSpec {
   var textColor = "" { didSet { view.setTextColor(cssColor(textColor)) } }
   var placeholderColor = "" { didSet { view.setPlaceholderColor(cssColor(placeholderColor)) } }
   var fontSize: Double = 17 { didSet { view.setTypography(size: fontSize, lineHeight: lineHeight) } }
-  var fontAsset: String = ""
+  var fontAsset: String = "" {
+    didSet { if fontAsset != oldValue { view.setFontAsset(fontAsset) } }
+  }
   var lineHeight: Double = 22 {
     didSet { view.setTypography(size: fontSize, lineHeight: lineHeight) }
   }
@@ -631,6 +644,8 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   private var tokens: [ChipToken] = []
   private var textColor: UIColor = .label
   private var fontSize: CGFloat = 17
+  /// A bundled face's PostScript name; nil for the system face.
+  private var fontName: String?
   private var lineHeight: CGFloat = 22
   private var isApplyingDocument = false
   private var lastContentSize = CGRect(x: -1, y: -1, width: -1, height: -1)
@@ -775,6 +790,16 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
     self.lineHeight = CGFloat(lineHeight)
     applyTypography()
     rebuild()
+  }
+
+  func setFontAsset(_ asset: String) {
+    fontName = registeredFontName(asset: asset)
+    applyTypography()
+    rebuild()
+  }
+
+  private func draftFont() -> UIFont {
+    fontName.flatMap { UIFont(name: $0, size: fontSize) } ?? .systemFont(ofSize: fontSize)
   }
 
   func setContentInsetVertical(_ inset: CGFloat) {
@@ -959,13 +984,13 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
     paragraph.minimumLineHeight = lineHeight
     paragraph.maximumLineHeight = lineHeight
     return [
-      .font: UIFont.systemFont(ofSize: fontSize), .foregroundColor: textColor,
+      .font: draftFont(), .foregroundColor: textColor,
       .paragraphStyle: paragraph,
     ]
   }
 
   private func applyTypography() {
-    let font = UIFont.systemFont(ofSize: fontSize)
+    let font = draftFont()
     textView.font = font
     placeholderLabel.font = font
     if textView.markedTextRange == nil { textView.typingAttributes = baseAttributes() }

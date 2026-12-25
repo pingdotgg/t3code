@@ -1,4 +1,5 @@
 import type { ProjectIconColor } from "@t3tools/contracts/project";
+import { MAX_APPEARANCE_CONTRAST, MIN_APPEARANCE_CONTRAST } from "@t3tools/contracts/settings";
 import {
   BUILT_IN_THEMES,
   T3_CHAT_THEME,
@@ -717,4 +718,159 @@ export function getMobileThemePreviewColors(
     accent: themeColorToNativeColor(colors.accent),
     messageAction: themeColorToNativeColor(colors.messageAction),
   };
+}
+
+type Rgba = readonly [number, number, number, number];
+
+function parseRgba(color: string): Rgba | null {
+  const opaque = /^rgba\(([\d.]+), ([\d.]+), ([\d.]+), 1\)$/.exec(themeColorWithAlpha(color, 1));
+  if (!opaque) return null;
+  const alphaHex = /^#[\da-f]{6}([\da-f]{2})$/i.exec(color);
+  const alphaValue = /^rgba?\([^,]+,[^,]+,[^,]+,\s*([\d.]+)\s*\)$/i.exec(color);
+  const alpha = alphaHex
+    ? Number.parseInt(alphaHex[1]!, 16) / 255
+    : alphaValue
+      ? Number(alphaValue[1])
+      : 1;
+  return [Number(opaque[1]), Number(opaque[2]), Number(opaque[3]), alpha];
+}
+
+function formatRgba([red, green, blue, alpha]: Rgba): string {
+  return alpha >= 1
+    ? `#${[red, green, blue].map((channel) => channel.toString(16).padStart(2, "0")).join("")}`
+    : `rgba(${red}, ${green}, ${blue}, ${Number(alpha.toFixed(4))})`;
+}
+
+/** CSS `color-mix(in oklab | srgb, first, second amount)`, with the same premultiplied alpha. */
+function mixColors(space: "oklab" | "srgb", first: Rgba, second: Rgba, amount: number): Rgba {
+  if (amount <= 0) return first;
+  if (amount >= 1) return second;
+  const alpha = first[3] * (1 - amount) + second[3] * amount;
+  if (alpha <= 0) return [first[0], first[1], first[2], 0];
+  const channels = (color: Rgba) =>
+    space === "oklab" ? srgbToOklab([color[0], color[1], color[2]]) : color;
+  const from = channels(first);
+  const to = channels(second);
+  const mixed = (index: 0 | 1 | 2) =>
+    (from[index] * first[3] * (1 - amount) + to[index] * second[3] * amount) / alpha;
+  const [red, green, blue] =
+    space === "oklab"
+      ? oklabToSrgb(mixed(0), mixed(1), mixed(2))
+      : ([Math.round(mixed(0)), Math.round(mixed(1)), Math.round(mixed(2))] as const);
+  return [red, green, blue, alpha];
+}
+
+export const THEME_CONTRAST_STEP = 5;
+
+/** A saved Contrast setting, or 100 when it is missing or out of range. */
+export function normalizeThemeContrast(value: unknown): number {
+  return typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= MIN_APPEARANCE_CONTRAST &&
+    value <= MAX_APPEARANCE_CONTRAST
+    ? value
+    : 100;
+}
+
+const CONTRAST_TEXT_ROLES: ReadonlyArray<
+  readonly [surface: MobileThemeVariable, roles: ReadonlyArray<MobileThemeVariable>]
+> = [
+  [
+    "--color-screen",
+    [
+      "--color-foreground",
+      "--color-foreground-secondary",
+      "--color-foreground-muted",
+      "--color-foreground-tertiary",
+      "--color-placeholder",
+      "--color-icon",
+      "--color-icon-muted",
+      "--color-icon-subtle",
+      "--color-chevron",
+      "--color-dot-separator",
+      "--color-wordmark",
+      "--color-md-body",
+      "--color-md-strong",
+    ],
+  ],
+  ["--color-md-code-bg", ["--color-md-code-text"]],
+  ["--color-header", ["--color-header-foreground"]],
+  ["--color-secondary", ["--color-secondary-foreground"]],
+  ["--color-drawer", ["--color-drawer-foreground", "--color-drawer-foreground-muted"]],
+  [
+    "--color-thread-selected",
+    ["--color-thread-selected-foreground", "--color-thread-selected-foreground-muted"],
+  ],
+  [
+    "--color-user-bubble",
+    [
+      "--color-user-bubble-foreground",
+      "--color-user-bubble-foreground-muted",
+      "--color-md-user-code-text",
+      "--color-md-user-fence-text",
+    ],
+  ],
+];
+
+const CONTRAST_BORDER_ROLES: ReadonlyArray<
+  readonly [foreground: MobileThemeVariable, roles: ReadonlyArray<MobileThemeVariable>]
+> = [
+  [
+    "--color-foreground",
+    [
+      "--color-border",
+      "--color-border-subtle",
+      "--color-separator",
+      "--color-composer-border",
+      "--color-secondary-border",
+      "--color-input-border",
+      "--color-md-hr",
+      "--color-md-blockquote-border",
+    ],
+  ],
+  ["--color-header-foreground", ["--color-header-border"]],
+  ["--color-drawer-foreground", ["--color-drawer-border"]],
+];
+
+/**
+ * The Contrast setting: web's `--contrast-*` rules. Below 100, text fades into its surface and
+ * borders into nothing. Above 100, text moves to black or white and borders to the text color.
+ * Web picks black or white by appearance; here each surface picks the one that reads on it, since a
+ * mobile theme can put light text on a dark bubble in light mode.
+ */
+export function withThemeContrast(
+  variables: MobileThemeVariables,
+  contrast: number,
+): MobileThemeVariables {
+  if (contrast === 100) return variables;
+  const kept = Math.min(contrast, 100) / 100;
+  const boost = Math.max(contrast - 100, 0) / 100;
+  const screen = variables["--color-screen"];
+  const next: Record<MobileThemeVariable, string> = { ...variables };
+  for (const [surfaceRole, roles] of CONTRAST_TEXT_ROLES) {
+    const surface = parseRgba(flattenThemeColor(variables[surfaceRole], screen));
+    if (!surface) continue;
+    for (const role of roles) {
+      const color = parseRgba(variables[role]);
+      if (!color) continue;
+      const faded = mixColors("oklab", surface, color, kept);
+      const channels = [color[0], color[1], color[2]] as const;
+      const target: Rgba =
+        relativeLuminance(channels) >= relativeLuminance([surface[0], surface[1], surface[2]])
+          ? [255, 255, 255, 1]
+          : [0, 0, 0, 1];
+      next[role] = formatRgba(mixColors("oklab", faded, target, boost));
+    }
+  }
+  for (const [foregroundRole, roles] of CONTRAST_BORDER_ROLES) {
+    const foreground = parseRgba(variables[foregroundRole]);
+    if (!foreground) continue;
+    for (const role of roles) {
+      const color = parseRgba(variables[role]);
+      if (!color) continue;
+      const faded: Rgba = [color[0], color[1], color[2], color[3] * kept];
+      next[role] = formatRgba(mixColors("srgb", faded, foreground, boost / 4));
+    }
+  }
+  return next;
 }

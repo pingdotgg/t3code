@@ -12,12 +12,14 @@ import {
   AppearancePreviewSeparator,
   TerminalAppearancePreview,
 } from "../components/AppearancePreviews";
+import { FontMenuRow, TERMINAL_FONT_CHOICES } from "../components/FontMenuRow";
 import { FontSizeSliderRow } from "../components/FontSizeSliderRow";
 
 export function TerminalAppearanceSection() {
   const gt = useGT();
   const locale = useFormattingLocale();
-  const { isReady, appearance, setTerminalFontSize } = useAppearancePreferences();
+  const { isReady, appearance, setTerminalFontSize, terminalFontId, setTerminalFontId } =
+    useAppearancePreferences();
   const fontSizeFormat = new Intl.NumberFormat(locale, {
     minimumFractionDigits: 1,
     maximumFractionDigits: 1,
@@ -32,6 +34,14 @@ export function TerminalAppearanceSection() {
     <SettingsSection title={gt({ context: "settings section for the terminal" })`Terminal`}>
       <TerminalAppearancePreview fontSize={appearance.terminalFontSize} />
       <AppearancePreviewSeparator />
+      <FontMenuRow
+        disabled={!isReady}
+        icon="chevron.left.forwardslash.chevron.right"
+        label={gt({ context: "settings row for the typeface of the terminal" })`Font`}
+        choices={TERMINAL_FONT_CHOICES}
+        selected={terminalFontId ?? "code"}
+        onSelect={(id) => setTerminalFontId(id === "code" ? null : id)}
+      />
       <SettingsSwitchRow
         disabled={!isReady}
         icon="terminal"

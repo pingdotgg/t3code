@@ -1,8 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { ToolCallVisibility } from "@t3tools/contracts/settings";
+import {
+  type EffortDisplay,
+  MAX_APPEARANCE_CONTRAST,
+  MIN_APPEARANCE_CONTRAST,
+  type ToolCallVisibility,
+} from "@t3tools/contracts/settings";
 import {
   getMobileThemePreviewColors,
   MOBILE_THEME_OPTIONS,
+  THEME_CONTRAST_STEP,
   type MobileThemeAppearance,
 } from "@t3tools/shared/mobileTheme";
 import { mixThemePreviewBase } from "@t3tools/shared/themePreview";
@@ -29,6 +35,7 @@ import {
   TERMINAL_FONT_SIZE_STEP,
   type MobileFontId,
   type MobileMonoFontId,
+  type MobilePromptFontId,
   type ThemeId,
   type ThemePreference,
 } from "../../state/preferences.logic.ts";
@@ -85,6 +92,16 @@ const FONT_CHOICES: ReadonlyArray<FontChoice<MobileFontId>> = [
   { id: "dm-sans", label: msg({ context: "font choice: the DM Sans typeface name" })`DM Sans` },
 ];
 
+/** "app" follows the app font. */
+const PROMPT_FONT_CHOICES: ReadonlyArray<FontChoice<MobilePromptFontId | "app">> = [
+  { id: "app", label: msg({ context: "font choice: the same font as the app" })`App font` },
+  ...FONT_CHOICES,
+  {
+    id: "meslo",
+    label: msg({ context: "font choice: the MesloLGS NF typeface name" })`MesloLGS NF`,
+  },
+];
+
 const MONO_FONT_CHOICES: ReadonlyArray<FontChoice<MobileMonoFontId>> = [
   {
     id: "system",
@@ -98,6 +115,17 @@ const MONO_FONT_CHOICES: ReadonlyArray<FontChoice<MobileMonoFontId>> = [
       context: "font choice detail: the font has terminal prompt icons",
     })`Includes Nerd Font symbols`,
   },
+];
+
+/** "code" follows the monospace font. */
+const TERMINAL_FONT_CHOICES: ReadonlyArray<FontChoice<MobileMonoFontId | "code">> = [
+  { id: "code", label: msg({ context: "font choice: the same font as code" })`Monospace font` },
+  ...MONO_FONT_CHOICES,
+];
+
+const EFFORT_DISPLAY_CHOICES: ReadonlyArray<FontChoice<EffortDisplay>> = [
+  { id: "label", label: msg({ context: "show effort as a word" })`Word` },
+  { id: "bars", label: msg({ context: "show effort as bars" })`Bars` },
 ];
 
 const fontSizeFormats = new Map<string, Intl.NumberFormat>();
@@ -356,7 +384,7 @@ function ThemeCard(props: {
 }
 
 /** Discrete stepper + visual fill bar matching RN's FontSizeSliderRow at 120fps. */
-function FontSizeSliderRow(props: {
+function SliderRow(props: {
   readonly icon: string;
   readonly label: string;
   readonly value: number;
@@ -383,8 +411,8 @@ function FontSizeSliderRow(props: {
     <View
       layout={{ gap: 10, paddingLeft: 18, paddingRight: 18, paddingTop: 12, paddingBottom: 12 }}
     >
-      <View layout={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-        <Icon name={props.icon} size={20} color={theme.icon} />
+      <View layout={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
+        <Icon name={props.icon} size={22} color={theme.iconMuted} />
         <Text fontSize={17} color={theme.foreground} layout={{ flex: 1 }}>
           {props.label}
         </Text>
@@ -446,7 +474,7 @@ function FontSizeSliderRow(props: {
   );
 }
 
-function FontMenuRow<Id extends string>(props: {
+function MenuRow<Id extends string>(props: {
   readonly icon: string;
   readonly label: string;
   readonly choices: ReadonlyArray<FontChoice<Id>>;
@@ -467,7 +495,7 @@ function FontMenuRow<Id extends string>(props: {
         paddingRight: 18,
       }}
     >
-      <Icon name={props.icon} size={20} color={theme.icon} />
+      <Icon name={props.icon} size={22} color={theme.iconMuted} />
       <Text fontSize={17} color={theme.foreground} layout={{ flex: 1 }}>
         {props.label}
       </Text>
@@ -554,7 +582,7 @@ function TerminalPreview(props: { readonly fontSize: number }) {
       <Text
         fontSize={props.fontSize}
         lineHeight={Math.max(12, Math.round(props.fontSize * 1.45))}
-        {...(typography.monoFont === undefined ? {} : { font: typography.monoFont })}
+        {...(typography.terminalFont === undefined ? {} : { font: typography.terminalFont })}
         color="#e4e4e7"
         numberOfLines={1}
         iosRenderer="core-text"
@@ -633,6 +661,44 @@ export function AppearanceScreen() {
 
       {belowFoldReady ? (
         <>
+          <GroupedSection
+            key="interface"
+            title={m(msg("Interface"))}
+            footer={m(msg("Branch controls stay above the message box after a thread starts."))}
+          >
+            <SliderRow
+              icon="sun.max"
+              label={m(msg("Contrast"))}
+              min={MIN_APPEARANCE_CONTRAST}
+              max={MAX_APPEARANCE_CONTRAST}
+              step={THEME_CONTRAST_STEP}
+              value={preferences.appearanceContrast}
+              valueLabel={`${preferences.appearanceContrast}%`}
+              onChange={(appearanceContrast) => void savePreferences({ appearanceContrast })}
+            />
+            <MenuRow
+              icon="chart.bar"
+              label={m(msg("Effort display"))}
+              choices={EFFORT_DISPLAY_CHOICES}
+              selected={preferences.effortDisplay}
+              onSelect={(effortDisplay) => void savePreferences({ effortDisplay })}
+            />
+            <ToggleRow
+              icon="arrow.triangle.branch"
+              title={m(msg("Keep branch controls"))}
+              value={preferences.persistComposerContext}
+              onChange={(persistComposerContext) =>
+                void savePreferences({ persistComposerContext })
+              }
+            />
+            <ToggleRow
+              icon="tag"
+              title={m(msg("Version pill"))}
+              value={preferences.stageBadgeEnabled}
+              onChange={(stageBadgeEnabled) => void savePreferences({ stageBadgeEnabled })}
+            />
+          </GroupedSection>
+
           <View key="tool-calls" layout={{ gap: 8 }}>
             <GroupedSection title={m(msg("Tool calls in chat"))}>
               {TOOL_CALL_VISIBILITY_OPTIONS.map((option) => (
@@ -658,7 +724,7 @@ export function AppearanceScreen() {
             title={m(msg({ context: "settings section for text size" })`Text`)}
           >
             <TextPreview fontSize={appearance.baseFontSize} />
-            <FontSizeSliderRow
+            <SliderRow
               icon="textformat.size"
               label={m(msg("Text size"))}
               min={MIN_BASE_FONT_SIZE}
@@ -668,14 +734,23 @@ export function AppearanceScreen() {
               valueLabel={m(msg`${{ size: appearance.baseFontSize }} pt`)}
               onChange={(baseFontSize) => void savePreferences({ baseFontSize })}
             />
-            <FontMenuRow
+            <MenuRow
               icon="textformat"
               label={m(msg({ context: "settings row for the app typeface" })`Font`)}
               choices={FONT_CHOICES}
               selected={typography.fontId}
               onSelect={(fontId) => void savePreferences({ fontId })}
             />
-            <FontMenuRow
+            <MenuRow
+              icon="pencil"
+              label={m(
+                msg({ context: "settings row for the typeface of the message box" })`Prompt font`,
+              )}
+              choices={PROMPT_FONT_CHOICES}
+              selected={preferences.promptFontId ?? "app"}
+              onSelect={(id) => void savePreferences({ promptFontId: id === "app" ? null : id })}
+            />
+            <MenuRow
               icon="chevron.left.forwardslash.chevron.right"
               label={m(
                 msg({
@@ -698,7 +773,7 @@ export function AppearanceScreen() {
               }
             />
             {appearance.isCodeFontSizeCustom ? (
-              <FontSizeSliderRow
+              <SliderRow
                 icon="textformat.size"
                 label={m(msg("Font size"))}
                 min={MIN_CODE_FONT_SIZE}
@@ -721,6 +796,13 @@ export function AppearanceScreen() {
             title={m(msg({ context: "settings section for the terminal" })`Terminal`)}
           >
             <TerminalPreview fontSize={appearance.terminalFontSize} />
+            <MenuRow
+              icon="chevron.left.forwardslash.chevron.right"
+              label={m(msg({ context: "settings row for the typeface of the terminal" })`Font`)}
+              choices={TERMINAL_FONT_CHOICES}
+              selected={preferences.terminalFontId ?? "code"}
+              onSelect={(id) => void savePreferences({ terminalFontId: id === "code" ? null : id })}
+            />
             <ToggleRow
               title={m(msg("Custom font size"))}
               value={appearance.isTerminalFontSizeCustom}
@@ -731,7 +813,7 @@ export function AppearanceScreen() {
               }
             />
             {appearance.isTerminalFontSizeCustom ? (
-              <FontSizeSliderRow
+              <SliderRow
                 icon="textformat.size"
                 label={m(msg("Font size"))}
                 min={MIN_TERMINAL_FONT_SIZE}
