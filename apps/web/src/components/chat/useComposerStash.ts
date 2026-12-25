@@ -382,7 +382,7 @@ export function useComposerStash(input: {
     let unrestoredFileNames: string[] = [];
     const expiredFileNames: string[] = [];
     const stashedFiles = entry.files ?? [];
-    rankAttachments([...entry.attachments, ...stashedFiles], -1);
+    rankAttachments([...entry.attachments, ...stashedFiles]);
     if (stashedFiles.length > 0) {
       // The composer's attachment refs lag a render behind the store, so an
       // overlapping restore would plan against files the store already holds.

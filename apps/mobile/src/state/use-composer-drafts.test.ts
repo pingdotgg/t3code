@@ -703,10 +703,10 @@ describe("mobile composer drafts", () => {
       expect(getComposerDraftSnapshot(key).attachments).toEqual([held, fast]);
       appendComposerDraftAttachments(key, [slow], { insertion: slowPaste });
       expect(getComposerDraftSnapshot(key).attachments).toEqual([held, slow, fast]);
-      // A failed send and a closed question return pictures from before a restart.
+      // What a failed send and a closed question put back goes last, like its text.
       appendComposerDraftAttachments(key, [sent], { restore: true });
       appendUnsentQuestionAttachments(key, [answer]);
-      expect(getComposerDraftSnapshot(key).attachments).toEqual([sent, answer, held, slow, fast]);
+      expect(getComposerDraftSnapshot(key).attachments).toEqual([held, slow, fast, sent, answer]);
     });
 
     it("adds image chips only once the prompt has text, and always chips other files", () => {
@@ -1821,7 +1821,7 @@ describe("mobile composer drafts", () => {
     const returned = { text: "", attachments: [refused] };
     expect(
       mergeComposerDraftContentState(merged, draftKey, returned)[draftKey]?.attachments,
-    ).toEqual([refused, sharedAttachment]);
+    ).toEqual([sharedAttachment, refused]);
   });
 
   it("lets a shared file through the send check", async () => {

@@ -14,6 +14,7 @@ import {
   insertInAddedOrder,
   previewFileMimeType,
   rankAttachments,
+  rankAttachmentsBehind,
   runAttachmentUploadCycle,
 } from "./attachments.ts";
 
@@ -131,12 +132,40 @@ describe("previewFileMimeType", () => {
   });
 });
 
-it("keeps attachments in the order they were added, whichever is ready first", () => {
-  const id = (name: string) => ({ id: name });
-  rankAttachments([id("slow"), id("slow-too")]);
-  const held = insertInAddedOrder([id("before-reload")], [id("fast")]);
-  const all = insertInAddedOrder(held, [id("slow"), id("slow-too")]);
-  expect(all.map((item) => item.id)).toEqual(["before-reload", "slow", "slow-too", "fast"]);
-  // A failed send puts back what it held, in the order it was sent.
-  expect(insertInAddedOrder([], all)).toEqual(all);
+describe("insertInAddedOrder", () => {
+  const add = (held: ReadonlyArray<{ id: string }>, ...ids: string[]) =>
+    insertInAddedOrder(
+      held,
+      ids.map((id) => ({ id })),
+    );
+  const rank = (...ids: string[]) => rankAttachments(ids.map((id) => ({ id })));
+  const ids = (attachments: ReadonlyArray<{ id: string }>) => attachments.map(({ id }) => id);
+
+  it("keeps attachments in the order they were added, whichever is ready first", () => {
+    rank("slow", "slow-too");
+    rank("fast");
+    const held = add([{ id: "before-reload" }], "fast");
+    expect(ids(add(held, "slow", "slow-too"))).toEqual([
+      "before-reload",
+      "slow",
+      "slow-too",
+      "fast",
+    ]);
+  });
+
+  it("puts returned attachments last, and moved ones ahead of what still follows them", () => {
+    rank("sent");
+    rank("moved");
+    rank("following");
+    rank("returning");
+    const held = add([{ id: "old" }], "returning");
+    rank("sent");
+    expect(ids(add(held, "sent"))).toEqual(["old", "returning", "sent"]);
+
+    const target = [{ id: "old" }];
+    rankAttachmentsBehind(target, [{ id: "moved" }]);
+    expect(ids(add(add(target, "moved"), "following"))).toEqual(["old", "moved", "following"]);
+    rankAttachmentsBehind(held, [{ id: "moved" }]);
+    expect(ids(add(held, "moved"))).toEqual(["old", "returning", "moved"]);
+  });
 });

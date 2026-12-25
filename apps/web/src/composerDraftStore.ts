@@ -60,7 +60,7 @@ import {
   scopedThreadKey,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import { insertInAddedOrder, rankAttachments } from "@t3tools/client-runtime/state/attachments";
+import { insertInAddedOrder } from "@t3tools/client-runtime/state/attachments";
 import * as Schema from "effect/Schema";
 import * as Equal from "effect/Equal";
 import * as Effect from "effect/Effect";
@@ -2962,7 +2962,6 @@ function toHydratedThreadDraft(
     })) ?? [];
 
   const images = hydrateImagesFromPersisted(persistedDraft.attachments);
-  rankAttachments([...images, ...files], 0);
   const hydratedImageIds = new Set(images.map((image) => image.id));
 
   return {

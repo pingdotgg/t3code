@@ -51,6 +51,7 @@ import {
   insertInAddedOrder,
   nextAttachmentAddition,
   rankAttachments,
+  rankAttachmentsBehind,
 } from "@t3tools/client-runtime/state/attachments";
 import {
   mergeSavedDraftAttachments,
@@ -1768,7 +1769,9 @@ export function appendComposerDraftAttachments(
     if (accepted.length === 0 || (options?.allOrNothing && rejected.length > 0)) {
       return current;
     }
-    rankAttachments(accepted, options?.restore ? 0 : options?.insertion?.addition);
+    if (options?.restore || options?.insertion?.addition !== undefined) {
+      rankAttachments(accepted, options.insertion?.addition);
+    }
     let draft = { ...existing, attachments: insertInAddedOrder(existing.attachments, accepted) };
     const referenced = accepted.filter(needsReference);
     if (referenced.length > 0) {
@@ -2128,7 +2131,8 @@ export function mergeComposerDraftContentState(
     attachmentIds.add(attachment.id);
     return true;
   });
-  rankAttachments(incomingAttachments, content.sourceShareId ? undefined : -1);
+  if (content.sourceShareId) rankAttachments(incomingAttachments);
+  else rankAttachmentsBehind(existing.attachments, incomingAttachments);
   const attachments = insertInAddedOrder(existing.attachments, incomingAttachments);
   const text = mergeComposerDraftText(existing.text, content.text);
   const context = mergeReferencedComposerContext(text, existing.context, content.context);

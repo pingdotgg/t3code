@@ -1,5 +1,10 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { TextInputWrapper } from "expo-paste-input";
+import {
+  insertInAddedOrder,
+  nextAttachmentAddition,
+  rankAttachments,
+} from "@t3tools/client-runtime/state/attachments";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useMessages, T, useGT, plural, part } from "gt-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -71,13 +76,17 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
     };
   }, []);
 
-  function appendImages(images: ReadonlyArray<DraftComposerImageAttachment>): void {
+  function appendImages(
+    images: ReadonlyArray<DraftComposerImageAttachment>,
+    addition: number,
+  ): void {
     if (!isMountedRef.current) {
       scheduleUnusedComposerAttachmentCleanup(images);
       return;
     }
     if (images.length > 0) {
-      replaceAttachments([...attachmentsRef.current, ...images]);
+      rankAttachments(images, addition);
+      replaceAttachments(insertInAddedOrder(attachmentsRef.current, images));
     }
   }
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
@@ -124,6 +133,7 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
     navigation.goBack();
   };
   const handleNativePaste = useNativePaste((uris) => {
+    const addition = nextAttachmentAddition();
     void (async () => {
       const result = await convertPastedImagesToAttachments({
         uris,
@@ -134,7 +144,7 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
         return null;
       });
       if (result === null) return;
-      appendImages(result.attachments);
+      appendImages(result.attachments, addition);
       if (result.error && isMountedRef.current) {
         Dialog.alert(gt`Could not paste image`, result.error);
       }
@@ -143,6 +153,7 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
 
   function handlePickImages(source: ComposerMediaSource): Promise<void> {
     setPickingImages(true);
+    const addition = nextAttachmentAddition();
     return loadResizeImageAttachments()
       .then((resizeImages) =>
         pickComposerImages({
@@ -152,7 +163,7 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
         }),
       )
       .then((result) => {
-        appendImages(result.images);
+        appendImages(result.images, addition);
         if (result.error && isMountedRef.current) {
           setPendingConnectionError(result.error);
         }

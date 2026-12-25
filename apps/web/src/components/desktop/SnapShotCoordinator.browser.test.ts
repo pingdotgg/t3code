@@ -202,6 +202,7 @@ describe("durable snapshot delivery", () => {
     };
     const earlier = { ...capture, id: "earlier", name: "earlier.png" };
     rankAttachments([earlier]);
+    rankAttachments([capture]);
     const acknowledgeSnapShot = vi.fn(async () => undefined);
     const bridge = {
       readSnapShot: async () => capture,

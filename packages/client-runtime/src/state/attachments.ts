@@ -49,35 +49,57 @@ export function createAttachmentEnvironmentAtoms<R, E>(
 }
 
 let lastAddition = 0;
+// Holds only the latest additions: an attachment without an entry counts as older than all of them.
+const MAX_RANKED_ATTACHMENTS = 1000;
 const additionById = new Map<string, number>();
+const additionOf = ({ id }: { readonly id: string }) => additionById.get(id) ?? 0;
 
 /** Call when the user adds attachments, before preparing them. */
 export const nextAttachmentAddition = () => ++lastAddition;
 
-/** Remembers when attachments were added; the first call for an id counts. 0: before a reload, -1: put back. */
+/** Remembers when attachments were added, or put back into a draft: the last call counts. */
 export function rankAttachments(
   attachments: ReadonlyArray<{ readonly id: string }>,
   addition = nextAttachmentAddition(),
 ): void {
-  for (const { id } of attachments) if (!additionById.has(id)) additionById.set(id, addition);
+  for (const { id } of attachments) {
+    additionById.delete(id);
+    additionById.set(id, addition);
+  }
+  for (const id of additionById.keys()) {
+    if (additionById.size <= MAX_RANKED_ATTACHMENTS) break;
+    additionById.delete(id);
+  }
+}
+
+/**
+ * For attachments moving to a draft that holds `held`: they go behind those, but stay ahead of
+ * later ones still being prepared that will follow them there.
+ */
+export function rankAttachmentsBehind(
+  held: ReadonlyArray<{ readonly id: string }>,
+  moved: ReadonlyArray<{ readonly id: string }>,
+): void {
+  let latest = Math.max(0, ...held.map(additionOf));
+  for (const attachment of moved) {
+    latest = Math.max(latest, additionOf(attachment));
+    rankAttachments([attachment], latest);
+  }
 }
 
 /**
  * Puts prepared attachments ahead of any the user added later that were ready sooner.
- * `added` keeps its own order.
+ * `added` keeps its own order; one that was never ranked goes last.
  */
 export function insertInAddedOrder<T extends { readonly id: string }>(
   held: ReadonlyArray<T>,
   added: ReadonlyArray<T>,
 ): T[] {
-  rankAttachments(added);
   const result = [...held];
   let from = 0;
   for (const item of added) {
-    const addition = additionById.get(item.id) ?? 0;
-    const later = result.findIndex(
-      ({ id }, index) => index >= from && (additionById.get(id) ?? 0) > addition,
-    );
+    const addition = additionById.get(item.id) ?? Infinity;
+    const later = result.findIndex((other, index) => index >= from && additionOf(other) > addition);
     const place = later < 0 ? result.length : later;
     result.splice(place, 0, item);
     from = place + 1;

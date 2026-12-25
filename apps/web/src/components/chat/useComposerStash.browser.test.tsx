@@ -229,7 +229,7 @@ it("keeps a stashed prompt in the stash until its images finish saving", async (
       .getState()
       .getComposerDraft(target)
       ?.images.map((image) => image.id),
-  ).toEqual(["stashed-screenshot", "newer-screenshot"]);
+  ).toEqual(["newer-screenshot", "stashed-screenshot"]);
 });
 
 it("keeps a stashed thread mention from an unlinked environment in the stash", async () => {

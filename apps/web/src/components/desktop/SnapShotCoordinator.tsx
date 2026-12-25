@@ -376,8 +376,8 @@ function Active({
       do {
         rerunRequestedRef.current = false;
         const pending = await bridge.listPendingSnapShots();
-        // Recovered captures had no requested event.
-        rankAttachments(pending);
+        // Recovered captures had no requested event, so nothing pinned them yet.
+        rankAttachments(pending.filter(({ id }) => !questionPinsRef.current.has(id)));
         for (const item of pending) {
           if (!getClientSettings().snapShotEnabled) return;
           playCaptureSound(item.id);
