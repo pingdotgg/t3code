@@ -11,8 +11,11 @@ const IMAGE_MIME_KEYS = ["mimeType", "mime_type", "media_type", "type"] as const
 const IMAGE_BODY_KEYS = new Set(["data", "blob", "base64"]);
 const MAX_DEPTH = 32;
 const MIN_BODY_LENGTH = 64;
-const BASE64_BODY = /^[A-Za-z0-9+/_-]+={0,2}$/;
 const IMAGE_DATA_URL_PREFIX = /^data:image\/[\w.+-]{1,64};base64,/i;
+const BASE64_CHARS = new Uint8Array(128);
+for (const char of "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/_-") {
+  BASE64_CHARS[char.charCodeAt(0)] = 1;
+}
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -33,8 +36,18 @@ function isImageBody(record: UnknownRecord, key: string | undefined): boolean {
   );
 }
 
+function unpaddedLength(value: string): number {
+  return value.length - (value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0);
+}
+
+// A whole-body regexp can overflow the stack during provider event ingestion.
 function isBase64Body(value: unknown): value is string {
-  return typeof value === "string" && value.length >= MIN_BODY_LENGTH && BASE64_BODY.test(value);
+  if (typeof value !== "string" || value.length < MIN_BODY_LENGTH) return false;
+  const length = unpaddedLength(value);
+  for (let index = 0; index < length; index++) {
+    if (!BASE64_CHARS[value.charCodeAt(index)]) return false;
+  }
+  return true;
 }
 
 // With viewedImagePath previewing the file, a data:image URL anywhere repeats its bytes.
@@ -44,14 +57,6 @@ function imageDataUrlBody(value: unknown): string | undefined {
   if (prefix === null) return undefined;
   const body = value.slice(prefix[0].length);
   return isBase64Body(body) ? body : undefined;
-}
-
-function base64DecodedLength(encoded: string): number {
-  let length = encoded.length;
-  while (length > 0 && encoded.charCodeAt(length - 1) === 0x3d) {
-    length -= 1;
-  }
-  return Math.floor((length * 3) / 4);
 }
 
 // An MCP app receives `result` as its tool result, so those images are served too.
@@ -125,7 +130,7 @@ function strip(
     }
   }
   if (next !== undefined && removedBody !== undefined) {
-    next.sizeBytes = base64DecodedLength(removedBody);
+    next.sizeBytes = Math.floor((unpaddedLength(removedBody) * 3) / 4);
   }
   return next ?? record;
 }
