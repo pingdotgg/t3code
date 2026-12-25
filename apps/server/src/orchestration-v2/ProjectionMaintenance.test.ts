@@ -1618,12 +1618,25 @@ it.effect("pruneSteps and recursive fork checks preserve ancestors across damage
       { turn_item_id: "turn-item:compaction:reasoning" },
     ]);
 
-    // If middle's thread.created event is ALSO damaged, ancestry is incomplete so root still stays protected.
+    // Unusable creation payloads ('null', '{}', '') on either an intermediate or live fork must keep root protected.
+    for (const badPayload of ["null", "{}", ""]) {
+      yield* sql`
+        UPDATE orchestration_events SET payload_json = ${badPayload}
+        WHERE stream_id = ${middle.id} AND event_type = 'thread.created'
+      `;
+      assert.equal(yield* maintenance.purgeDeletedThread(root.id), 0);
+      assert.isAbove(yield* contentRowCount(root.id), 0);
+    }
+
+    // Also verify a live fork with damaged projection + unusable thread.created keeps its source protected.
     yield* sql`
-      UPDATE orchestration_events SET payload_json = ''
-      WHERE stream_id = ${middle.id} AND event_type = 'thread.created'
+      UPDATE orchestration_v2_projection_threads SET payload_json = '' WHERE thread_id = ${leaf.id}
     `;
-    assert.equal(yield* maintenance.purgeDeletedThread(root.id), 0);
-    assert.isAbove(yield* contentRowCount(root.id), 0);
+    yield* sql`
+      UPDATE orchestration_events SET payload_json = '{}'
+      WHERE stream_id = ${leaf.id} AND event_type = 'thread.created'
+    `;
+    assert.equal(yield* maintenance.purgeDeletedThread(middle.id), 0);
+    assert.isAbove(yield* contentRowCount(middle.id), 0);
   }).pipe(Effect.provide(layerTest)),
 );

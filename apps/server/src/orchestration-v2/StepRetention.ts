@@ -30,6 +30,29 @@ const encodeItem = Schema.encodeSync(Schema.fromJsonString(OrchestrationV2TurnIt
 /** Names the row that holds the newest compaction whose earlier output is already gone. */
 export const expiredOutputMark = (threadId: string) => `expired-output:${threadId}`;
 
+const hasUsableForkAncestry = (sql: SqlClient.SqlClient, column: "thread" | "fork" | "ev") => {
+  const payload = sql(`${column}.payload_json`);
+  return sql`(CASE
+    WHEN json_valid(${payload})
+    THEN json_type(${payload}) = 'object'
+      AND (
+        json_type(${payload}, '$.forkedFrom') = 'null'
+        OR (
+          json_type(${payload}, '$.forkedFrom') = 'object'
+          AND (
+            (
+              json_extract(${payload}, '$.forkedFrom.type') = 'run'
+              AND json_type(${payload}, '$.forkedFrom.threadId') = 'text'
+              AND length(json_extract(${payload}, '$.forkedFrom.threadId')) > 0
+            )
+            OR json_extract(${payload}, '$.forkedFrom.type') IN ('node', 'provider_thread')
+          )
+        )
+      )
+    ELSE 0
+  END)`;
+};
+
 const createdForkSource = (sql: SqlClient.SqlClient, tableAlias: "thread" | "fork") =>
   sql`(
     SELECT CASE
@@ -45,6 +68,7 @@ const createdForkSource = (sql: SqlClient.SqlClient, tableAlias: "thread" | "for
       AND ev.aggregate_kind = 'thread'
       AND ev.stream_id = ${sql(`${tableAlias}.thread_id`)}
       AND ev.event_type = 'thread.created'
+      AND ${hasUsableForkAncestry(sql, "ev")}
     ORDER BY ev.sequence DESC
     LIMIT 1
   )`;
@@ -61,7 +85,7 @@ export const shownThreads = (sql: SqlClient.SqlClient) => sql`shown(thread_id) A
     SELECT ${createdForkSource(sql, "thread")}
     FROM orchestration_v2_projection_threads AS thread
     WHERE thread.deleted_at IS NULL
-      AND NOT json_valid(thread.payload_json)
+      AND NOT ${hasUsableForkAncestry(sql, "thread")}
     UNION
     SELECT transfer.source_thread_id
     FROM orchestration_v2_projection_context_transfers AS transfer
@@ -71,7 +95,7 @@ export const shownThreads = (sql: SqlClient.SqlClient) => sql`shown(thread_id) A
       AND target.deleted_at IS NULL
     UNION
     SELECT CASE
-      WHEN json_valid(fork.payload_json)
+      WHEN ${hasUsableForkAncestry(sql, "fork")}
       THEN CASE
         WHEN json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
         THEN json_extract(fork.payload_json, '$.forkedFrom.threadId')
@@ -82,21 +106,38 @@ export const shownThreads = (sql: SqlClient.SqlClient) => sql`shown(thread_id) A
     JOIN orchestration_v2_projection_threads AS fork ON fork.thread_id = shown.thread_id
   )`;
 
-/** True when a shown run-fork has unreadable JSON in both its projection and thread.created event. */
-export const shownThreadsIncomplete = (sql: SqlClient.SqlClient) => sql`EXISTS (
-    SELECT 1
-    FROM shown
-    JOIN orchestration_v2_projection_threads AS fork ON fork.thread_id = shown.thread_id
-    WHERE NOT json_valid(fork.payload_json)
-      AND NOT EXISTS (
-        SELECT 1 FROM orchestration_events AS ev
-          INDEXED BY idx_orchestration_events_agent_stream_sequence
-        WHERE ev.application_event_version = 2
-          AND ev.aggregate_kind = 'thread'
-          AND ev.stream_id = fork.thread_id
-          AND ev.event_type = 'thread.created'
-          AND json_valid(ev.payload_json)
-      )
+/** True when a live thread or shown fork lacks usable fork ancestry in both projection and thread.created. */
+export const shownThreadsIncomplete = (sql: SqlClient.SqlClient) => sql`(
+    EXISTS (
+      SELECT 1
+      FROM orchestration_v2_projection_threads AS thread
+      WHERE thread.deleted_at IS NULL
+        AND NOT ${hasUsableForkAncestry(sql, "thread")}
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_events AS ev
+            INDEXED BY idx_orchestration_events_agent_stream_sequence
+          WHERE ev.application_event_version = 2
+            AND ev.aggregate_kind = 'thread'
+            AND ev.stream_id = thread.thread_id
+            AND ev.event_type = 'thread.created'
+            AND ${hasUsableForkAncestry(sql, "ev")}
+        )
+    )
+    OR EXISTS (
+      SELECT 1
+      FROM shown
+      JOIN orchestration_v2_projection_threads AS fork ON fork.thread_id = shown.thread_id
+      WHERE NOT ${hasUsableForkAncestry(sql, "fork")}
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_events AS ev
+            INDEXED BY idx_orchestration_events_agent_stream_sequence
+          WHERE ev.application_event_version = 2
+            AND ev.aggregate_kind = 'thread'
+            AND ev.stream_id = fork.thread_id
+            AND ev.event_type = 'thread.created'
+            AND ${hasUsableForkAncestry(sql, "ev")}
+        )
+    )
   )`;
 
 /**
