@@ -112,7 +112,7 @@ const ev = (
       id: `evt_${type.replaceAll(".", "")}0000`,
       created: 1,
       type,
-      ...(type.startsWith("rpc.") ? { location: { directory: WORK } } : {}),
+      ...(/^(rpc\.|(command|skill)\.updated$)/.test(type) ? { location: { directory: WORK } } : {}),
       data,
       durable: { aggregateID: SESSION, seq: 1, version },
     },
@@ -2667,6 +2667,35 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         assert.equal((yield* thread.turn("$greet again")).terminal.status, "completed");
         assert.deepInclude(prompts[0], { skills: [{ id: "greet" }] });
       }),
+  );
+
+  it.effect("attaches a $skill whose scan outlasts OpenCode's model list", () =>
+    Effect.gen(function* () {
+      const prompts: Array<unknown> = [];
+      const greet = {
+        id: "greet",
+        name: "greet",
+        path: `${WORK}/.opencode/skills/greet/SKILL.md`,
+        content: "Say hello.",
+      };
+      const skills = (data: ReadonlyArray<unknown>) =>
+        req("skill.list", { "location[directory]": WORK }, dirResp(data));
+      const { thread } = yield* openResumed(
+        [
+          ...skills([]),
+          ...dirModels(WORK),
+          ...skills([]),
+          ev("command.updated", {}),
+          ev("skill.updated", {}),
+          ...skills([greet]),
+          ...promptSeq(),
+          execOk(),
+        ],
+        { onPrompt: (input) => prompts.push(input) },
+      );
+      yield* thread.startTurn("$greet again").pipe(Effect.exit);
+      assert.deepInclude(prompts[0], { skills: [{ id: "greet" }] });
+    }),
   );
 
   it.effect("recovers an owned server after more than five HTTP 503 reconciliation replies", () =>
