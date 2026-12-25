@@ -34,8 +34,7 @@ const KNOWN_SHARED_DIRECTORIES = [
 ] as const;
 const KNOWN_SHARED_DIRECTORY_NAMES: ReadonlySet<string> = new Set(KNOWN_SHARED_DIRECTORIES);
 
-// auth.lock guards the shadow home's private auth.json. Codex also creates auth.json.lock
-// beside it, which must stay private or the shadow home fails to materialize.
+// auth.lock and auth.json.lock guard the shadow home's private auth.json.
 const PRIVATE_ENTRY_NAMES = new Set([
   "auth.json",
   "auth.lock",
