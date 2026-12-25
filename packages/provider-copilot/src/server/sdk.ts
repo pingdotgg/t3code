@@ -320,15 +320,20 @@ const resolveCopilotExecutable = Effect.fn("CopilotSdk.resolveExecutable")(funct
   binaryPath: string,
   environment: NodeJS.ProcessEnv,
 ) {
-  const command = yield* resolveCommandPath(binaryPath, { env: environment }).pipe(
+  const resolved = yield* resolveCommandPath(binaryPath, { env: environment }).pipe(
     Effect.orElseSucceed(() => null),
   );
-  if (command === null) {
+  if (resolved === null) {
     return yield* new CopilotSdkError({ operation: "resolve", reason: "not_installed" });
   }
+  const path = yield* Path.Path;
+  // Startup and the version probe can run in different directories. Keep symlink/.. intact.
+  const root = path.parse(resolved).root;
+  const command = path.isAbsolute(resolved)
+    ? resolved
+    : `${path.resolve(root)}${path.sep}${resolved.slice(root.length)}`;
   if ((yield* HostProcess.Platform) !== "win32" || !isWindowsShim(command)) return command;
   const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
   const directory = path.dirname(command);
   // A global install puts the shim beside node_modules; a project install puts it in `.bin`.
   const modules =
