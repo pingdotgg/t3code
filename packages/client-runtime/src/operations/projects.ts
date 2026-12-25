@@ -421,7 +421,10 @@ export function resolveNewProjectParent(
   input: { readonly rawPath: string; readonly platform: string },
   resolve: M = mSource,
 ): { readonly ok: true; readonly path: string } | { readonly ok: false; readonly error: string } {
-  const path = input.rawPath.trim();
+  const trimmed = input.rawPath.trim();
+  // Only Windows drops a space that ends a name; elsewhere `demo ` and `demo` are two folders.
+  const path =
+    trimmed === "~" || isWindowsPlatform(input.platform) ? trimmed : input.rawPath.trimStart();
   if (path !== "~" && !isHostPath(path)) {
     return {
       ok: false,

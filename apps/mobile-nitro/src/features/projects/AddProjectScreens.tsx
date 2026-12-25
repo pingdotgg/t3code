@@ -42,6 +42,7 @@ import {
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
 } from "@t3tools/contracts/auth";
@@ -64,7 +65,7 @@ import { useFilesystemReadAccess, filesystemEnvironment } from "../../state/file
 import { randomUUID } from "../../platform/native.ts";
 import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
 import { listedCloneStarts, waitForProjectClone } from "../../state/projectClones.ts";
-import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
+import { preferencesAtom, saveNewProjectParents } from "../../state/preferences.ts";
 import { projectEnvironment, waitForProject } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
@@ -577,14 +578,9 @@ function LocalFolderScreen(props: {
     parentDirectory: string,
   ) => {
     try {
-      await savePreferences({
-        newProjectParents: rememberNewProjectParent(
-          readPreferences().newProjectParents,
-          environmentId,
-          parentDirectory,
-          newProjectsRoot,
-        ),
-      });
+      await saveNewProjectParents((parents) =>
+        rememberNewProjectParent(parents, environmentId, parentDirectory, newProjectsRoot),
+      );
       return null;
     } catch (cause) {
       return formatQueryError(Cause.fail(cause));
@@ -1010,7 +1006,19 @@ export function AddProjectNewScreen() {
     environment?.environmentId ?? null,
     AuthFilesystemReadScope,
   );
-  const canPickParent = environment?.canSetNewProjectParent === true && canReadFiles;
+  const canWriteFiles = useEnvironmentScope(
+    environment?.environmentId ?? null,
+    AuthFilesystemWriteScope,
+  );
+  const canWriteSourceControl = useEnvironmentScope(
+    environment?.environmentId ?? null,
+    AuthSourceControlWriteScope,
+  );
+  const canPickParent =
+    environment?.canSetNewProjectParent === true &&
+    canReadFiles &&
+    canWriteFiles &&
+    canWriteSourceControl;
   const newProjectParents = useAtomValue(preferencesAtom, (prefs) => prefs.newProjectParents);
   const parentDirectory = canPickParent
     ? (newProjectParents[environment.environmentId] ?? null)

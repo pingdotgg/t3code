@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
@@ -382,7 +383,9 @@ describe("New project location", () => {
       return resolved.ok ? resolved.path : null;
     };
     expect(parent("~")).toBe("~/");
-    expect(parent(" /srv/code ")).toBe("/srv/code/");
+    expect(parent(" /srv/code")).toBe("/srv/code/");
+    expect(parent(resolvePastedPath("~/", "'/srv/demo '"))).toBe("/srv/demo /");
+    expect(parent(" C:\\code ", "Win32")).toBe("C:\\code\\");
     expect(parent("~/demo\\/")).toBe("~/demo\\/");
     expect(parent("~/foo\\bar")).toBe("~/foo\\bar/");
     expect(parent("~/demo\\")).toBe("~/demo\\/");

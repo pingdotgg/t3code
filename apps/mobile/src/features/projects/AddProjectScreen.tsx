@@ -61,6 +61,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
 } from "@t3tools/contracts/auth";
 import {
   CommandId,
@@ -1287,7 +1288,19 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
     environment?.environmentId ?? null,
     AuthFilesystemReadScope,
   );
-  const canPickParent = environment?.canSetNewProjectParent === true && canReadFiles;
+  const canWriteFiles = useEnvironmentScope(
+    environment?.environmentId ?? null,
+    AuthFilesystemWriteScope,
+  );
+  const canWriteSourceControl = useEnvironmentScope(
+    environment?.environmentId ?? null,
+    AuthSourceControlWriteScope,
+  );
+  const canPickParent =
+    environment?.canSetNewProjectParent === true &&
+    canReadFiles &&
+    canWriteFiles &&
+    canWriteSourceControl;
   const preferences = useAtomValue(mobilePreferencesAtom);
   const parentDirectory =
     canPickParent && AsyncResult.isSuccess(preferences)

@@ -5,8 +5,45 @@ import {
   decodePreferences,
   DEFAULT_PREFERENCES,
   encodePreferences,
+  type Preferences,
+  preferenceSaver,
   resolveAppearance,
 } from "./preferences.logic.ts";
+
+describe("preferenceSaver", () => {
+  it("leaves the New project folder as it was when writing the pick fails", async () => {
+    let current: Preferences = { ...DEFAULT_PREFERENCES, newProjectParents: { env: "/old" } };
+    let file = "";
+    let diskFull = true;
+    const saver = preferenceSaver({
+      read: () => current,
+      set: (preferences) => {
+        current = preferences;
+      },
+      write: async (raw) => {
+        if (diskFull) throw new Error("Disk full");
+        file = raw;
+      },
+    });
+    const pick = () => saver.saveThenApply(() => ({ newProjectParents: { env: "/new" } }));
+
+    const failed = pick();
+    // Queued before the pick fails, so it must not carry the pick into the file either.
+    const unrelated = saver.save({ baseFontSize: 18 });
+    await expect(failed).rejects.toThrow("Disk full");
+    diskFull = false;
+    await unrelated.catch(() => undefined);
+    await saver.save({ codeWordBreak: true });
+    expect(current.newProjectParents).toEqual({ env: "/old" });
+    expect(decodePreferences(file)).toEqual({ ...current, baseFontSize: 18, codeWordBreak: true });
+
+    const picked = pick();
+    const later = saver.save({ baseFontSize: 20 });
+    await Promise.all([picked, later]);
+    expect(current.newProjectParents).toEqual({ env: "/new" });
+    expect(decodePreferences(file)).toEqual(current);
+  });
+});
 
 describe("decodePreferences", () => {
   it("defaults a missing or unreadable file", () => {

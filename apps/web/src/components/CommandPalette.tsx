@@ -52,6 +52,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
 } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
@@ -2670,9 +2671,16 @@ function OpenCommandPaletteDialog(props: {
     newProjectPublishKind,
   );
   const newProjectName = query.trim();
+  const canWriteFiles = useEnvironmentScope(browseEnvironmentId, AuthFilesystemWriteScope);
+  const canCreateRepositories = useEnvironmentScope(
+    browseEnvironmentId,
+    AuthSourceControlWriteScope,
+  );
   const canSetNewProjectParent =
     browseEnvironment?.serverConfig?.environment.capabilities.newProjectParentDirectory === true &&
-    browseAccess.canReadFiles;
+    browseAccess.canReadFiles &&
+    canWriteFiles &&
+    canCreateRepositories;
   const newProjectParentDirectory =
     newProjectFlow !== null && canSetNewProjectParent
       ? (newProjectParents[newProjectFlow.environmentId] ?? null)

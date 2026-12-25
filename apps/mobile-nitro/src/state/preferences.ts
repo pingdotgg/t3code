@@ -8,8 +8,8 @@ import { applyLoadedConnectionTraces, setConnectionTracesEnabled } from "./conne
 import {
   decodePreferences,
   DEFAULT_PREFERENCES,
-  encodePreferences,
   type Preferences,
+  preferenceSaver,
 } from "./preferences.logic.ts";
 import { appAtomRegistry } from "./registry.ts";
 
@@ -43,7 +43,6 @@ function systemLocales(): ReadonlyArray<string> {
 }
 
 let loaded = false;
-let writes: Promise<void> = Promise.resolve();
 
 /**
  * Reads the saved preferences and applies the theme, once, before the app module loads. The
@@ -71,17 +70,28 @@ export function readPreferences(): Preferences {
   return appAtomRegistry.get(preferencesAtom);
 }
 
+const saver = preferenceSaver({
+  read: readPreferences,
+  set: (preferences) => appAtomRegistry.set(preferencesAtom, preferences),
+  write: (raw) => t3Platform().writeCacheFile(PREFERENCES_FILE, raw),
+});
+
 /** Applies `patch` now and writes the file after any earlier save. */
 export function savePreferences(patch: Partial<Preferences>): Promise<void> {
-  const next = { ...readPreferences(), ...patch };
-  appAtomRegistry.set(preferencesAtom, next);
+  const saved = saver.save(patch);
   if (patch.theme !== undefined) Appearance.setColorScheme(patch.theme);
   if (patch.language !== undefined) void applyLanguage(patch.language, systemLocales());
   if (patch.connectionTracesEnabled !== undefined) {
     setConnectionTracesEnabled(patch.connectionTracesEnabled);
   }
-  writes = writes
-    .catch(() => undefined)
-    .then(() => t3Platform().writeCacheFile(PREFERENCES_FILE, encodePreferences(next)));
-  return writes;
+  return saved;
+}
+
+/** Keeps the folder picked for New project once it is written; a failed write keeps the last one. */
+export function saveNewProjectParents(
+  update: (parents: Preferences["newProjectParents"]) => Preferences["newProjectParents"],
+): Promise<void> {
+  return saver.saveThenApply((current) => ({
+    newProjectParents: update(current.newProjectParents),
+  }));
 }

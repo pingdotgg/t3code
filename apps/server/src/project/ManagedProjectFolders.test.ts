@@ -435,7 +435,7 @@ it.effect("starts a named project in a chosen folder without touching what is al
           const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
           const fileSystem = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const parentDirectory = path.join(baseDir, "code");
+          const parentDirectory = path.join(yield* fileSystem.realPath(baseDir), "code");
           const owned = path.join(parentDirectory, "pinball-stats", "notes.txt");
           yield* fileSystem.makeDirectory(path.dirname(owned), { recursive: true });
           yield* fileSystem.writeFileString(owned, "mine");
@@ -488,6 +488,118 @@ it.effect("starts a named project in a chosen folder without touching what is al
       }),
     },
   ),
+);
+
+it.effect("keeps the folders T3 Code makes for itself free of named projects", () =>
+  withScratch(({ baseDir }) =>
+    withGitEnv(
+      TEST_IDENTITY,
+      Effect.gen(function* () {
+        const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+        const path = yield* Path.Path;
+        const create = (name: string) =>
+          folders.createNamedProject({ name, parentDirectory: baseDir });
+
+        const named = yield* create("Scratch");
+        assert.equal(path.basename(named.workspaceRoot), "scratch-2");
+        assert.equal(path.basename((yield* create("Projects")).workspaceRoot), "projects-2");
+
+        const { projectId } = yield* folders.ensureScratchProject;
+        assert.notEqual(projectId, named.projectId);
+        assert.isFalse(yield* folders.isScratchProject(named.projectId));
+      }),
+    ),
+  ),
+);
+
+it.effect("finds a project's owner through a link to its parent folder", () =>
+  withScratch(({ baseDir }) =>
+    withGitEnv(
+      TEST_IDENTITY,
+      Effect.gen(function* () {
+        const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const code = path.join(yield* fileSystem.realPath(baseDir), "code");
+        const link = path.join(baseDir, "link");
+        yield* fileSystem.makeDirectory(code);
+        yield* fileSystem.symlink(code, link);
+
+        const first = yield* folders.createNamedProject({ name: "App", parentDirectory: link });
+        assert.equal(first.workspaceRoot, path.join(code, "app"));
+        yield* fileSystem.remove(first.workspaceRoot, { recursive: true });
+        const second = yield* folders.createNamedProject({ name: "App", parentDirectory: code });
+        assert.equal(second.workspaceRoot, path.join(code, "app-2"));
+      }),
+    ),
+  ),
+);
+
+it.effect("removes only the folder it made when a creation is cancelled", () =>
+  Effect.gen(function* () {
+    let entered = yield* Deferred.make<void>();
+    yield* withScratch(
+      ({ baseDir }) =>
+        withGitEnv(
+          TEST_IDENTITY,
+          Effect.gen(function* () {
+            const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+            const fileSystem = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            const code = path.join(baseDir, "code");
+            const other = path.join(baseDir, "other");
+            const link = path.join(baseDir, "link");
+            for (const parent of [code, other]) yield* fileSystem.makeDirectory(parent);
+            yield* fileSystem.symlink(code, link);
+            const cancelAfter = <A, E, R>(change: Effect.Effect<A, E, R>) =>
+              Effect.gen(function* () {
+                entered = yield* Deferred.make<void>();
+                const fiber = yield* folders
+                  .createNamedProject({ name: "App", parentDirectory: link })
+                  .pipe(Effect.forkChild);
+                yield* Deferred.await(entered);
+                yield* change;
+                yield* Fiber.interrupt(fiber);
+              });
+            const writeOther = (parent: string) =>
+              fileSystem
+                .makeDirectory(path.join(parent, "app"))
+                .pipe(
+                  Effect.andThen(
+                    fileSystem.writeFileString(path.join(parent, "app", "notes.txt"), "mine"),
+                  ),
+                );
+
+            // The link the user picked now leads somewhere else.
+            yield* writeOther(other);
+            yield* cancelAfter(
+              fileSystem.remove(link).pipe(Effect.andThen(fileSystem.symlink(other, link))),
+            );
+            assert.isTrue(yield* fileSystem.exists(path.join(other, "app", "notes.txt")));
+            assert.deepEqual(yield* fileSystem.readDirectory(code), []);
+
+            // Another folder now has the new project's path.
+            yield* fileSystem.remove(link);
+            yield* fileSystem.symlink(code, link);
+            yield* cancelAfter(
+              fileSystem
+                .rename(path.join(code, "app"), path.join(code, "moved"))
+                .pipe(Effect.andThen(writeOther(code))),
+            );
+            assert.isTrue(yield* fileSystem.exists(path.join(code, "app", "notes.txt")));
+          }),
+        ),
+      {
+        projects: (real) => ({
+          ...real,
+          create: () =>
+            Effect.suspend(() => Deferred.succeed(entered, undefined)).pipe(
+              Effect.andThen(Effect.never),
+            ),
+        }),
+      },
+    );
+  }),
 );
 
 it.effect("keeps a named project and reports why when Git cannot commit", () =>

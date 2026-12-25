@@ -1063,7 +1063,7 @@ it.effect("an agent starts a project in the default folder, or in the one it nam
       });
       expect(yield* create({ parentDirectory })).toMatchObject({
         title: "Pinball Stats",
-        workspaceRoot: path.join(parentDirectory, "pinball-stats"),
+        workspaceRoot: path.join(yield* fs.realPath(parentDirectory), "pinball-stats"),
       });
 
       const missing = path.join(baseDir, "missing");

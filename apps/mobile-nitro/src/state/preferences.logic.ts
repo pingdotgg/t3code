@@ -645,3 +645,31 @@ export function decodePreferences(raw: string | undefined): Preferences {
 }
 
 export const encodePreferences = (preferences: Preferences): string => encodeJson(preferences);
+
+/** Saves preferences one write at a time, each with what is current when it runs. */
+export function preferenceSaver(store: {
+  readonly read: () => Preferences;
+  readonly set: (preferences: Preferences) => void;
+  readonly write: (raw: string) => Promise<void>;
+}) {
+  let writes: Promise<void> = Promise.resolve();
+  const enqueue = (write: () => Promise<void>) => {
+    writes = writes.catch(() => undefined).then(write);
+    return writes;
+  };
+  return {
+    /** Applies `patch` now, even if the write then fails. */
+    save(patch: Partial<Preferences>): Promise<void> {
+      store.set({ ...store.read(), ...patch });
+      return enqueue(() => store.write(encodePreferences(store.read())));
+    },
+    /** Applies `update` once it is written, so a failed write changes nothing. */
+    saveThenApply(update: (current: Preferences) => Partial<Preferences>): Promise<void> {
+      const updated = () => ({ ...store.read(), ...update(store.read()) });
+      return enqueue(async () => {
+        await store.write(encodePreferences(updated()));
+        store.set(updated());
+      });
+    },
+  };
+}
