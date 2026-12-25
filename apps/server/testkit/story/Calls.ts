@@ -16,8 +16,8 @@ import { StepFailed } from "./Report.ts";
 
 type Matcher<T> = T extends string
   ? T | RegExp
-  : T extends ReadonlyArray<unknown>
-    ? T
+  : T extends ReadonlyArray<infer Item>
+    ? ReadonlyArray<Matcher<Item>>
     : T extends object
       ? { readonly [K in keyof T]?: Matcher<T[K]> }
       : T;

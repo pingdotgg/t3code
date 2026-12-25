@@ -34,6 +34,7 @@ import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
 import { CodexSettings, ServerSettingsError } from "@t3tools/contracts/settings";
 import { assert, describe, it } from "@effect/vitest";
+import type * as CodexClient from "effect-codex-app-server/client";
 import * as CodexError from "effect-codex-app-server/errors";
 import * as CodexSchema from "effect-codex-app-server/schema";
 import * as Cause from "effect/Cause";
@@ -1612,6 +1613,59 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
             : []),
         ],
       );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("[#65516] sends other agents' messages whole, outside the user input Codex keeps", () =>
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      const { thread, controller } = yield* openCodexHarness({
+        scenario: "agent-message-context",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Deferred.await(release).pipe(
+              Effect.andThen(controller.completeTurn({ threadId, turnId, status: "completed" })),
+            ),
+        },
+      });
+      const report = "Übergabe – 完了 🎉 ".repeat(600);
+      const turn = yield* thread.startTurn("", {
+        createdBy: "agent",
+        creationSource: "mcp",
+        agentMessages: [report],
+      });
+      yield* turn.awaitStarted();
+      yield* turn.steer("", { agentMessages: ["Stop after this step."] });
+      yield* Deferred.succeed(release, undefined);
+      yield* turn.awaitTerminal();
+      yield* (yield* thread.startTurn("", { agentMessages: [report] })).awaitTerminal();
+
+      const [first, steer, second] = controller
+        .requests()
+        .filter(({ method }) => method === "turn/start" || method === "turn/steer")
+        .map(({ params }) => {
+          const { input, additionalContext } = params as typeof CodexClient.V2TurnStartParams.Type;
+          const messages = Object.entries(additionalContext ?? {})
+            .filter(([key]) => key.startsWith("agent_message_"))
+            .toSorted(([a], [b]) => (a < b ? -1 : 1));
+          return { input, keys: messages.map(([key]) => key), values: messages.map(([, v]) => v) };
+        });
+      assert.isDefined(first);
+      assert.isDefined(steer);
+      assert.isDefined(second);
+      // turn/steer rejects an empty list, so an empty text stands in for the prompt.
+      assert.deepEqual(first.input, [{ type: "text", text: "" }]);
+      assert.deepEqual(steer.input, [{ type: "text", text: "" }]);
+      assert.equal(first.values.map(({ value }) => value).join(""), report);
+      // Older Codex versions silently cut longer values.
+      assert.isTrue(first.values.every(({ value }) => Buffer.byteLength(value) <= 4_000));
+      assert.isTrue(first.values.every(({ kind }) => kind === "untrusted"));
+      // A steer's context replaces the turn's, so it repeats the message that started the turn.
+      assert.includeMembers(steer.keys, first.keys);
+      assert.isTrue(steer.values.some(({ value }) => value === "Stop after this step."));
+      // Codex skips an entry it already has, so the same text sent again needs new keys.
+      assert.equal(second.values.map(({ value }) => value).join(""), report);
+      assert.isFalse(second.keys.some((key) => first.keys.includes(key)));
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

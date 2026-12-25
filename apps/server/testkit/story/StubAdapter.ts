@@ -37,7 +37,7 @@ export interface StoryProviderConfig {
   readonly scriptResumeThread?: boolean;
   readonly supportsResumeTurn?: boolean;
   readonly reportsSteerAcceptance?: boolean;
-  readonly prefersMessageReferences?: boolean;
+  readonly takesAgentMessagesAsContext?: boolean;
   readonly backgroundTasksEndWithProcess?: true;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   readonly hasRunningDetachedCommand?: Effect.Effect<boolean>;
@@ -182,7 +182,7 @@ export const make = (input: {
           model: session.modelSelection.model,
           capabilities,
         }),
-        prefersMessageReferences: input.config.prefersMessageReferences === true,
+        takesAgentMessagesAsContext: input.config.takesAgentMessagesAsContext === true,
         supportsRestartSteerReceipts: () => driver === "codex",
         reportsSteerAcceptance: input.config.reportsSteerAcceptance === true,
         ...(input.config.backgroundTasksEndWithProcess === true
@@ -247,6 +247,7 @@ export const make = (input: {
             runId: turn.runId,
             messageId: turn.message.messageId,
             text: turn.message.text,
+            agentMessages: turn.message.agentMessages ?? [],
             attachments: turn.message.attachments.map((attachment) => attachment.name),
             model: turn.modelSelection.model,
             cwd: turn.runtimePolicy.cwd,
@@ -279,6 +280,7 @@ export const make = (input: {
               providerTurnId: steer.providerTurnId,
               messageId: steer.message.messageId,
               text: steer.message.text,
+              agentMessages: steer.message.agentMessages ?? [],
               requeuedIfUnread: steer.requeuedIfUnread === true,
               delegatedCompletion: steer.message.delegatedCompletion !== undefined,
               raw: steer,

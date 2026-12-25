@@ -668,7 +668,6 @@ describe("Spec: Thread Stop & Held Queues", () => {
 describe("Regressions: Steering & Stop Safety", () => {
   const story = Story.make({
     name: "steering-stop-regressions",
-    providers: { codex: { prefersMessageReferences: true } },
   });
 
   it.effect(
@@ -683,25 +682,33 @@ describe("Regressions: Steering & Stop Safety", () => {
       } as const;
       const steer = (text: string, expected: RegExp) => [
         Story.when(Thread.send(t, text, sender)),
-        Story.call(Provider.steerTurn, { threadId: t, text: expected }),
+        Story.call(Provider.steerTurn, { threadId: t, text: "", agentMessages: [expected] }),
         Story.succeed(Provider.steerTurn),
         Story.emit(Provider.steerUpdated(t, { status: "pending" })),
       ];
-      return story(
+      return Story.make({
+        name: "restart-agent-messages",
+        providers: { codex: { takesAgentMessagesAsContext: true } },
+      })(
         Story.runningTurn(t, "first"),
         ...steer("update one", /update one$/),
-        ...steer("long update ".repeat(200), /t3_thread_read .*"itemId":"turn-item:message:/),
+        ...steer("long update ".repeat(200), /(long update ){200}$/),
         Story.when(Thread.restart(t, "replacement")),
         Story.turnInterrupts(t),
-        Story.turnStarts(
-          t,
-          /worker[^\n]*\n\nupdate one\n\n[^\n]*worker[^\n]*\n\n[^\n]*t3_thread_read [^\n]*\n\nUser message:\nreplacement$/,
-        ),
+        Story.call(Provider.startTurn, {
+          threadId: t,
+          text: "replacement",
+          agentMessages: [/worker[^\n]*\n\nupdate one$/, /worker[^\n]*\n\n(long update ){200}$/],
+        }),
+        Story.succeed(Provider.startTurn),
+        Story.emit(Provider.turnRunning(t)),
         Story.emit(Provider.restartPromptRecorded(t)),
         Story.emit(Provider.turnCompleted(t)),
         Story.runs(t, ["completed"]),
         Story.when(Thread.send(t, "next", sender)),
-        Story.turnStarts(t, /next$/),
+        Story.call(Provider.startTurn, { threadId: t, text: "", agentMessages: [/next$/] }),
+        Story.succeed(Provider.startTurn),
+        Story.emit(Provider.turnRunning(t)),
         Story.runs(t, ["completed", "running"]),
       );
     },

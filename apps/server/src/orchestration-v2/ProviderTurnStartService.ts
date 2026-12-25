@@ -71,7 +71,7 @@ import {
 import type * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
-import { withMessageReferences } from "./NotificationMailbox.ts";
+import { isAgentContextMessage } from "./NotificationMailbox.ts";
 import {
   backgroundCompactionApplyReason,
   backgroundCompactionMatches,
@@ -1925,32 +1925,36 @@ export const layer: Layer.Layer<
         !projection.attempts.some(
           (candidate) => candidate.runId === followUp.id && candidate.reason === "steering_restart",
         );
-      const promptMessage = withMessageReferences(providerMessage, session, opensThread);
+      const promptIsContext = isAgentContextMessage(providerMessage, session, opensThread);
       // Keep the item ID in the handoff so the next turn knows the retry delivered it.
-      const historyWithPromptReference = (
+      const historyWithoutContextPrompt = (
         items: ReadonlyArray<ProjectionStore.ProviderSwitchHistoryItem>,
       ) =>
-        promptMessage.text === providerMessage.text
+        !promptIsContext
           ? items
           : items.map((item) =>
               "type" in item &&
               item.type === "user_message" &&
               item.messageId === providerMessage.id
-                ? { ...item, text: promptMessage.text }
+                ? { ...item, text: "[Delivered with this turn.]" }
                 : item,
             );
-      const { promptText, promptAttachments, carriedSteerMessageIds } = yield* restartSteerPrompt({
-        attempt,
-        attempts: projection.attempts,
-        providerMessage: promptMessage,
-        manualResume,
-        session,
-      }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
+      const { promptText, agentMessages, promptAttachments, carriedSteerMessageIds } =
+        yield* restartSteerPrompt({
+          attempt,
+          attempts: projection.attempts,
+          providerMessage,
+          manualResume,
+          opensThread,
+          session,
+        }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
       const userText =
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
           ? promptText
-          : `${promptText}\n\n${outputInstructions(run.outputSchema)}`;
+          : [promptText, outputInstructions(run.outputSchema)]
+              .filter((part) => part !== "")
+              .join("\n\n");
       // A scheduled side session can leave the last visible answer outside the conversation we resume.
       // An undelivered send stays in the retry handoff until a prompt reaches the provider.
       const earlierRuns = projection.runs.filter((source) => source.ordinal < followUp.ordinal);
@@ -2266,7 +2270,9 @@ export const layer: Layer.Layer<
             return handoffBudget({
               tokenCap,
               modelContextWindow,
-              userText: turnContext === "" ? userText : `${turnContext}\n\n${userText}`,
+              userText: [turnContext, ...agentMessages, userText]
+                .filter((part) => part !== "")
+                .join("\n\n"),
               attachments: promptAttachments,
               providerThread: budgetProviderThread,
               nativeContextEstimate:
@@ -2309,7 +2315,7 @@ export const layer: Layer.Layer<
                       to: missedRuns.at(-1)!.ordinal,
                     },
                     strategy: "delta_since_target_last_seen",
-                    items: historyWithPromptReference(missedItems),
+                    items: historyWithoutContextPrompt(missedItems),
                     runs: projection.runs,
                     createdAt: yield* DateTime.now,
                   }),
@@ -2377,7 +2383,7 @@ export const layer: Layer.Layer<
                   projection.thread,
                 )
               : []),
-            ...historyWithPromptReference(
+            ...historyWithoutContextPrompt(
               (yield* projectionStore.getProviderSwitchHistory(input.threadId, [
                 ...includedRunIds,
                 ...(boundary === 0 ? [null] : []),
@@ -3454,7 +3460,11 @@ export const layer: Layer.Layer<
           // A resume that must be prompted still needs a request, or the agent has nothing to do.
           const requestText =
             turnInput.resume && prompted && userText === "" ? RESUME_PROMPT : userText;
-          const text = slashCommand ? userText : withInlineContext(context, requestText);
+          const text = slashCommand
+            ? userText
+            : requestText === "" && agentMessages.length > 0
+              ? context
+              : withInlineContext(context, requestText);
           let offerRecorded = false;
           const onPromptOffer = Effect.suspend(() => {
             // An adapter can send the same prompt again, also after its delivery was recorded.
@@ -3760,6 +3770,7 @@ export const layer: Layer.Layer<
           text: userText,
           attachments: promptAttachments,
           ...(carriedSteerMessageIds.length === 0 ? {} : { carriedSteerMessageIds }),
+          ...(agentMessages.length === 0 ? {} : { agentMessages }),
           createdBy: message.createdBy,
           creationSource: message.creationSource,
           ...(message.scheduledTaskId === undefined
