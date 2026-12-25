@@ -803,6 +803,8 @@ it.effect("keeps a folder whose owner cannot be looked up", () =>
     let entered = yield* Deferred.make<void>();
     const failOnce = new Set<string>();
     let unreachable = "";
+    let stalledLinks: ReadonlyArray<string> = [];
+    let stalled = yield* Deferred.make<void>();
     yield* withScratch(
       ({ baseDir }) =>
         withGitEnv(
@@ -816,15 +818,19 @@ it.effect("keeps a folder whose owner cannot be looked up", () =>
             const link = path.join(baseDir, "link");
             yield* fileSystem.makeDirectory(code);
             yield* fileSystem.symlink(code, link);
-            for (const [name, ownerRoot, staysUnreachable] of [
-              ["same-path", path.join(code, "same-path"), false],
-              ["linked-parent", path.join(link, "linked-parent"), false],
-              ["linked", path.join(baseDir, "alias"), false],
-              ["unreachable", path.join(baseDir, "other-alias"), true],
+            for (const [name, ownerRoot, aliasOf, staysUnreachable] of [
+              ["same-path", path.join(code, "same-path"), null, false],
+              ["linked-parent", path.join(link, "linked-parent"), null, false],
+              ["linked", path.join(baseDir, "alias-1"), code, false],
+              ["unreachable", path.join(baseDir, "alias-2"), code, true],
+              // Its second link never answers.
+              ["unreachable-parent", path.join(baseDir, "alias-3"), link, true],
             ] as const) {
               const create = folders.createNamedProject({ name, parentDirectory: code });
               const folder = path.join(code, name);
-              if (path.basename(ownerRoot) !== name) yield* fileSystem.symlink(folder, ownerRoot);
+              if (aliasOf !== null) {
+                yield* fileSystem.symlink(path.join(aliasOf, name), ownerRoot);
+              }
               entered = yield* Deferred.make<void>();
               const cancelled = yield* create.pipe(Effect.forkChild);
               yield* Deferred.await(entered);
@@ -843,12 +849,19 @@ it.effect("keeps a folder whose owner cannot be looked up", () =>
               failOnce.clear();
               if (ownerRoot !== folder) failOnce.add(ownerRoot);
               unreachable = staysUnreachable ? ownerRoot : "";
+              stalledLinks = [folder, path.join(link, name)];
+              stalled = yield* Deferred.make<void>();
               entered = yield* Deferred.make<void>();
               const next = yield* create.pipe(Effect.forkChild);
+              const timeout = yield* Deferred.await(stalled).pipe(
+                Effect.andThen(TestClock.adjust("2 seconds")),
+                Effect.forkChild,
+              );
               yield* Deferred.await(entered);
               assert.isTrue(yield* fileSystem.exists(`${folder}-2`), name);
               assert.isFalse(yield* fileSystem.exists(folder), name);
               yield* Fiber.interrupt(next);
+              yield* Fiber.interrupt(timeout);
             }
           }),
         ),
@@ -860,6 +873,12 @@ it.effect("keeps a folder whose owner cannot be looked up", () =>
         fileSystem: (real) => ({
           ...real,
           stat: (target) => real.stat(target === unreachable ? `${target}-unreachable` : target),
+          readLink: (target) =>
+            stalledLinks.includes(target)
+              ? Effect.suspend(() => Deferred.succeed(stalled, undefined)).pipe(
+                  Effect.andThen(Effect.never),
+                )
+              : real.readLink(target),
         }),
         projects: (real) => ({
           ...real,

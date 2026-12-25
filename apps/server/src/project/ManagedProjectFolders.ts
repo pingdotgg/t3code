@@ -584,17 +584,20 @@ const make = Effect.gen(function* () {
     yield* fileSystem.remove(workspaceRoot, options);
   });
 
-  /** The name of the folder a path leads to, as far as its links can be read. */
-  const linkedFolderName = (folder: string, linksLeft = 40): Effect.Effect<string> =>
-    linksLeft === 0
-      ? Effect.succeed(path.basename(folder))
-      : fileSystem.readLink(folder).pipe(
-          Effect.matchEffect({
-            onFailure: () => Effect.succeed(path.basename(folder)),
-            onSuccess: (link) =>
-              linkedFolderName(path.resolve(path.dirname(folder), link), linksLeft - 1),
-          }),
-        );
+  /** Whether a path's links end in the claimed folder's name, as far as they can be read in time. */
+  const linksToName = Effect.fn("ManagedProjectFolders.linksToName")(function* (
+    { workspaceRoot, target }: ClaimedFolder,
+    projectRoot: string,
+  ) {
+    let folder = projectRoot;
+    yield* Effect.gen(function* () {
+      for (let links = 0; links < 40; links++) {
+        folder = path.resolve(path.dirname(folder), yield* fileSystem.readLink(folder));
+        if (isSamePath(folder, workspaceRoot) || isSamePath(folder, target)) return;
+      }
+    }).pipe(Effect.timeout("2 seconds"), Effect.ignore);
+    return path.basename(folder).toLowerCase() === path.basename(workspaceRoot).toLowerCase();
+  });
 
   // Asks the file system directly, then goes by name: a path only leads to the claimed folder if it
   // ends in that name once its links are followed. Treating every project that stays unreachable as
@@ -603,15 +606,7 @@ const make = Effect.gen(function* () {
     fileSystem.stat(projectRoot).pipe(
       Effect.map((info) => fileIdentity(info) === claimed.identity),
       Effect.timeout("2 seconds"),
-      Effect.catch(() =>
-        linkedFolderName(projectRoot).pipe(
-          Effect.timeout("2 seconds"),
-          Effect.orElseSucceed(() => path.basename(projectRoot)),
-          Effect.map(
-            (name) => name.toLowerCase() === path.basename(claimed.workspaceRoot).toLowerCase(),
-          ),
-        ),
-      ),
+      Effect.catch(() => linksToName(claimed, projectRoot)),
     );
 
   const acceptNamedFolder = Effect.fn("ManagedProjectFolders.acceptNamedFolder")(function* (
