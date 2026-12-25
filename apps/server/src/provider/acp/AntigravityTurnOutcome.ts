@@ -437,6 +437,30 @@ const BLANK_REPLY = {
 
 const conversationSegments = ["antigravity-acp", "conversations"];
 
+/**
+ * Whether the session log now ends in an error that the turn's failure will name. An error the
+ * failure can only describe generically does not count: agy's own message is then the only detail.
+ */
+export const antigravityEndsInNamedError = Effect.fn("AntigravityTurnOutcome.endsInNamedError")(
+  function* (profileDirectory: string, sessionId: string) {
+    if (!NATIVE_SESSION_ID.test(sessionId)) return false;
+    const database = yield* Effect.tryPromise({
+      try: async () => {
+        const root = await antigravityProfileRoot(profileDirectory);
+        return root === undefined
+          ? undefined
+          : antigravityManagedPath(root, [...conversationSegments, `${sessionId}.db`], "file");
+      },
+      catch: sessionLogError,
+    });
+    if (database === undefined) return false;
+    const step = yield* readSteps(database.path, lastStepAfter(-1, -1, false));
+    const outcome = turnFailure("end_turn", step, undefined);
+    return outcome !== undefined && outcome.failure.code != null;
+  },
+  Effect.orElseSucceed(() => false),
+);
+
 type PromptOutcomeCheck = (
   result: EffectAcpSchema.PromptResponse,
   options?: { readonly retired?: boolean },

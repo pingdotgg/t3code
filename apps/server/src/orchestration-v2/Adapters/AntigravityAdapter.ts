@@ -44,7 +44,10 @@ import {
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
 import { antigravitySessionBelongsToOtherWorkspace } from "../../provider/acp/AntigravitySessionFiles.ts";
-import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
+import {
+  antigravityEndsInNamedError,
+  watchAntigravityPromptOutcome,
+} from "../../provider/acp/AntigravityTurnOutcome.ts";
 import {
   antigravityApprovalOptions,
   antigravityApprovalPresentation,
@@ -63,6 +66,7 @@ import {
   makeAntigravityReadRepair,
   makeAntigravityUpdateStepsPlans,
   makeAntigravityUserInputResponse,
+  mayBeAntigravityErrorMessage,
   normalizeAntigravityToolCall,
 } from "../../provider/acp/AntigravityProtocol.ts";
 import {
@@ -221,14 +225,46 @@ export function makeAntigravityAcpAdapterFlavor(
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
+      let openPrompts = 0;
+      // agy's chat copy of the error that the open prompt is about to fail with.
+      let heldError: Parameters<Parameters<typeof runtime.handleSessionUpdate>[0]>[0] | undefined;
+      const failsWithNamedError = (sessionId: string) =>
+        profileDirectory === undefined
+          ? Effect.succeed(false)
+          : antigravityEndsInNamedError(profileDirectory, sessionId);
+      const releaseHeldError = Effect.suspend(() => {
+        const held = heldError;
+        heldError = undefined;
+        return held === undefined || projectUpdate === undefined
+          ? Effect.void
+          : projectUpdate(held);
+      });
       const prompt: typeof runtime.prompt = (...args) =>
-        runtime.prompt(...args).pipe(
+        Effect.suspend(() => {
+          openPrompts += 1;
+          return runtime.prompt(...args);
+        }).pipe(
           Effect.catchTags({
             AcpProcessExitedError: (error) =>
               diagnoseAntigravityExit(error, profileMcpLogFile).pipe(
                 Effect.provideService(FileSystem.FileSystem, options.fileSystem),
               ),
           }),
+          Effect.tap(() =>
+            heldError === undefined || openPrompts > 1
+              ? Effect.void
+              : failsWithNamedError(heldError.sessionId).pipe(
+                  Effect.flatMap((fails) =>
+                    fails ? Effect.void : updates.withPermit(releaseHeldError),
+                  ),
+                ),
+          ),
+          Effect.ensuring(
+            Effect.sync(() => {
+              openPrompts -= 1;
+              if (openPrompts === 0) heldError = undefined;
+            }),
+          ),
         );
       // Repair keeps state across updates, so each runtime must have one session-update handler.
       const reads = makeAntigravityReadRepair();
@@ -337,6 +373,24 @@ export function makeAntigravityAcpAdapterFlavor(
         }).pipe(Effect.andThen(runtime.cancel)),
         handleSessionUpdate: (handler) => {
           projectUpdate = handler;
+          const project = Effect.fnUntraced(function* (update: Parameters<typeof handler>[0]) {
+            if (
+              heldError !== undefined &&
+              ANTIGRAVITY_PROMPT_ACTIVITY.has(update.update.sessionUpdate)
+            ) {
+              yield* releaseHeldError;
+            }
+            // Without an open prompt no turn failure follows, so the message is the only report.
+            if (
+              openPrompts > 0 &&
+              mayBeAntigravityErrorMessage(update.update) &&
+              (yield* failsWithNamedError(update.sessionId))
+            ) {
+              if (openPrompts > 0) heldError = update;
+              return;
+            }
+            yield* handler(update);
+          });
           return runtime.handleSessionUpdate((notification) => {
             const started =
               startupActivity !== undefined &&
@@ -349,7 +403,7 @@ export function makeAntigravityAcpAdapterFlavor(
             const update = plans(repaired);
             return started.pipe(
               Effect.andThen(
-                update === undefined ? Effect.void : updates.withPermit(handler(update)),
+                update === undefined ? Effect.void : updates.withPermit(project(update)),
               ),
             );
           });

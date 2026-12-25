@@ -847,6 +847,12 @@ export function normalizeAntigravitySessionUpdate(
   };
 }
 
+/** agy writes an upstream error into the chat as one chunk that starts with a warning sign. */
+export const mayBeAntigravityErrorMessage = (update: EffectAcpSchema.SessionUpdate): boolean =>
+  update.sessionUpdate === "agent_message_chunk" &&
+  update.content.type === "text" &&
+  update.content.text.trimStart().startsWith("\u26a0");
+
 function antigravityUpdateSteps(
   rawInput: unknown,
 ):

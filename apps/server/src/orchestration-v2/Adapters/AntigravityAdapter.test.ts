@@ -1414,6 +1414,47 @@ describe("AntigravityAdapter provider errors", () => {
       );
     }).pipe(Effect.provide(layerSession)),
   );
+
+  it.effect.each([
+    {
+      name: "keeps agy's error message when the turn failure cannot name the error",
+      error: "agent executor error: tool registry is gone",
+      recovers: false,
+      status: "failed",
+    },
+    {
+      name: "shows agy's error message when agy goes on to answer",
+      error: "UNAVAILABLE (code 503): Try again.",
+      recovers: true,
+      status: "completed",
+    },
+  ])("$name", ({ error, recovers, status }) =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-ag-error-kept-");
+      const message = `\n⚠ ${error}\n`;
+      const agy = yield* openAgyHarness({
+        profileDirectory: profile.dir,
+        runtime: {
+          onPrompt: Effect.fn("keptError.onPrompt")(function* (_p, _o, ctrl) {
+            yield* profile.appendStep(14, 3, "Look it up.");
+            yield* profile.appendStep(17, 3, error);
+            yield* ctrl.emitSessionUpdate(u.msg(message));
+            if (recovers) {
+              yield* profile.appendStep(15, 3, "Found it.");
+              yield* ctrl.emitSessionUpdate(u.msg("Found it."));
+            }
+            return END_TURN;
+          }),
+        },
+      });
+      const { terminal } = yield* agy.thread.turn("Look it up.");
+      assert.equal(terminal.status, status);
+      const texts = agy.harness
+        .eventsOf("turn_item.updated")
+        .flatMap(({ turnItem }) => (turnItem.type === "assistant_message" ? [turnItem.text] : []));
+      assert.equal(texts.at(-1), recovers ? `${message}Found it.` : message);
+    }).pipe(Effect.provide(layerSession)),
+  );
 });
 
 describe("AntigravityAdapter html_render pages", () => {
