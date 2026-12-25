@@ -103,6 +103,8 @@ it("does not open the current thread's menu when the parent is right-clicked", a
       originTitle="Parent thread"
       originDescription="Open parent thread: Parent thread"
       onOpenOrigin={() => {}}
+      originThreadEnvironmentId={EnvironmentId.make("environment")}
+      originThreadId={ThreadId.make("parent")}
       rightPanelOpen={false}
     />,
   );
@@ -110,6 +112,7 @@ it("does not open the current thread's menu when the parent is right-clicked", a
     .getByRole("button", { name: "Open parent thread: Parent thread" })
     .click({ button: "right" });
   expect(openMenu).not.toHaveBeenCalledWith("thread");
+  expect(openMenu).toHaveBeenLastCalledWith("parent");
 
   await screen
     .getByRole("button", { name: "Thread actions for Child thread" })
