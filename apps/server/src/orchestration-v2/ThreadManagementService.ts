@@ -1229,7 +1229,7 @@ const make = Effect.gen(function* () {
     if (
       turns?.supportsActiveSteering !== true ||
       turns.activeSteeringInterruptsTools === true ||
-      target.runtimeRequests.some((request) => request.status === "pending") ||
+      target.runtimeRequests.length > 0 ||
       !(yield* isProviderInstanceEnabledForProject({
         projectId: target.thread.projectId,
         instanceId: steerableRun.providerInstanceId,
@@ -2004,11 +2004,10 @@ const make = Effect.gen(function* () {
   const interruptThread: ThreadManagementServiceShape["interruptThread"] = Effect.fn(
     "ThreadManagementService.interruptThread",
   )(function* (input) {
-    const target = yield* getProjectThreadRecords(input, ["runs", "providerTurns"]);
     const explicitRun =
       input.runId === undefined
         ? undefined
-        : target.runs.find((candidate) => candidate.id === input.runId);
+        : (yield* getProjectThreadRecords(input, ["runs"], { runIds: [input.runId] })).runs[0];
     if (input.runId !== undefined && explicitRun === undefined) {
       return yield* new ThreadManagementRunNotFoundError({
         threadId: input.threadId,
@@ -2073,7 +2072,9 @@ const make = Effect.gen(function* () {
         runId: explicitRun.id,
       });
     }
-    const interruptibleRun = latestActiveRun(target);
+    const interruptibleRun = latestActiveRun(
+      yield* getProjectThreadRecords(input, ["runs"], { runStatuses: ACTIVE_RUN_STATUSES }),
+    );
     if (interruptibleRun === undefined) {
       if (input.runId === undefined) {
         return { type: "no_active_run" } as const;
