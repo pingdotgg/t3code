@@ -1,12 +1,13 @@
 import { getMessages } from "gt-react";
 import { prepareReadAloudMath } from "./readAloudMath";
 import {
+  appleSystemSpeechRate,
   createEnvironmentReadAloud,
   createReadAloudController,
+  createSystemSpeech,
+  isAppleWebKit,
   type SpeechPlayback,
-  type SpokenWord,
 } from "@t3tools/client-runtime/read-aloud";
-import { spokenWordAt } from "@t3tools/shared/read-aloud";
 import { readPreparedConnection } from "../state/session";
 import { canCapturePlayback, playbackLevels } from "./playbackLevels";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
@@ -19,48 +20,46 @@ function systemPlayback(
 ): SpeechPlayback {
   if (!("speechSynthesis" in window))
     throw new Error("System voices are not available in this browser.");
-  const utterance = new SpeechSynthesisUtterance(text);
-  utterance.rate = speed;
-  if (language !== "auto") utterance.lang = language;
-  utterance.voice = speechSynthesis.getVoices().find((entry) => entry.voiceURI === voice) ?? null;
-  let done: () => void = () => {};
-  let reject: (error: Error) => void = () => {};
-  const finished = new Promise<void>((resolve, fail) => {
-    done = resolve;
-    reject = fail;
+  const systemVoice = speechSynthesis.getVoices().find((entry) => entry.voiceURI === voice) ?? null;
+  // Chrome drops the events of an utterance nothing refers to.
+  const utterances: SpeechSynthesisUtterance[] = [];
+  const speech = createSystemSpeech({
+    text,
+    voice: JSON.stringify([voice, language]),
+    speakPiece: (piece, { onWord, onDone, onError }) => {
+      const utterance = new SpeechSynthesisUtterance(piece);
+      utterance.rate = isAppleWebKit(navigator.userAgent) ? appleSystemSpeechRate(speed) : speed;
+      if (language !== "auto") utterance.lang = language;
+      utterance.voice = systemVoice;
+      utterance.onend = onDone;
+      utterance.onerror = () =>
+        onError(new Error("The system voice could not read this response."));
+      // Some voices, such as Chrome's network voices, send no boundaries; those read unhighlighted.
+      utterance.onboundary = (event) => {
+        if (event.name === "word") onWord(event.charIndex);
+      };
+      utterances.push(utterance);
+      speechSynthesis.speak(utterance);
+    },
   });
-  utterance.onend = done;
-  utterance.onerror = () => reject(new Error("The system voice could not read this response."));
-  const listeners = new Set<(word: SpokenWord | null) => void>();
-  // Some voices, such as Chrome's network voices, send no boundaries; those read unhighlighted.
-  utterance.onboundary = (event) => {
-    if (event.name !== "word") return;
-    const word = spokenWordAt(text, event.charIndex);
-    for (const listener of listeners) listener(word);
-  };
   let started = false;
   return {
     play: async () => {
-      if (started) speechSynthesis.resume();
-      else {
-        started = true;
-        speechSynthesis.resume();
-        speechSynthesis.speak(utterance);
-      }
+      speechSynthesis.resume();
+      if (started) return;
+      started = true;
+      speech.speak();
     },
     pause: () => speechSynthesis.pause(),
     stop: () => {
-      utterance.onerror = null;
+      speech.interrupt();
       speechSynthesis.cancel();
-      done();
+      utterances.length = 0;
+      speech.finish();
     },
-    finished,
-    words: (listener) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
+    finished: speech.finished,
+    position: speech.position,
+    words: speech.words,
   };
 }
 
@@ -74,12 +73,26 @@ const environmentReadAloud = createEnvironmentReadAloud({
 
 export const warmReadAloud = environmentReadAloud.warm;
 
+// WebKit grants playback to the element touched by the gesture. Start it with one silent
+// WAV sample while the click is still active, then reuse it for each generated chunk.
+const SILENT_WAV =
+  "data:audio/wav;base64,UklGRiUAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQEAAACA";
+let speechAudio: HTMLAudioElement | undefined;
+
+function primeAudio() {
+  const audio = (speechAudio ??= new Audio());
+  if (audio.onended || canCapturePlayback(audio)) return;
+  audio.src = SILENT_WAV;
+  void audio.play().catch(() => {});
+}
+
 export const readAloudController = createReadAloudController(
   async (text, settings, signal, from) => {
     if (settings.provider === "system")
       return systemPlayback(text, settings.voice, settings.speed, settings.language);
     const speech = await environmentReadAloud.start(text, settings, signal, from);
-    const audio = new Audio();
+    signal.throwIfAborted();
+    const audio = (speechAudio ??= new Audio());
     // CORS mode, like the environment's API requests, so the waveform can read what plays.
     audio.crossOrigin = "anonymous";
     audio.src = speech.url;
@@ -89,7 +102,7 @@ export const readAloudController = createReadAloudController(
     let done: () => void = () => {};
     const finished = new Promise<void>((resolve, reject) => {
       done = resolve;
-      audio.onended = () => resolve();
+      audio.onended = done;
       audio.onerror = () => reject(new Error("Could not play the generated speech."));
     });
     let timed: ReturnType<typeof speech.timedWords> | null = null;
@@ -115,10 +128,13 @@ export const readAloudController = createReadAloudController(
       stop: () => {
         if (timed) for (const type of CLOCK_EVENTS) audio.removeEventListener(type, timed.refresh);
         timed?.stop();
+        done();
+        if (audio.onended !== done) return;
+        audio.onended = null;
+        audio.onerror = null;
         audio.pause();
         audio.removeAttribute("src");
         audio.load();
-        done();
       },
       finished,
       words: (listener) => timedWords().subscribe(listener),
@@ -147,6 +163,7 @@ export const readAloudController = createReadAloudController(
   },
   getMessages,
   prepareReadAloudMath,
+  { primeAudio },
 );
 
 function seekable(audio: HTMLAudioElement, seconds: number) {

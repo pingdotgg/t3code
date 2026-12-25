@@ -4,7 +4,8 @@ import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import { HttpClient, HttpClientRequest } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -17,6 +18,7 @@ import * as Stream from "effect/Stream";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as ServerConfig from "../config.ts";
+import { UNTRUSTED_CERTIFICATE_CODES } from "../httpClientErrors.ts";
 import { expandHomePath } from "../os-jank.ts";
 import type { SpeechModel } from "./model.ts";
 
@@ -42,14 +44,6 @@ class SpeechModelDownloadError extends Schema.TaggedError<SpeechModelDownloadErr
 }
 
 const isSpeechModelDownloadError = Schema.is(SpeechModelDownloadError);
-
-// Extra CAs can fix untrusted chains; expiry/hostname failures report codes only.
-const UNTRUSTED_CERTIFICATE_CODES = new Set([
-  "DEPTH_ZERO_SELF_SIGNED_CERT",
-  "SELF_SIGNED_CERT_IN_CHAIN",
-  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
-  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
-]);
 
 // Node's fetch wraps TLS and socket error codes inside generic TypeErrors.
 function nodeErrorCode(cause: unknown): string | undefined {
@@ -399,6 +393,10 @@ const make = Effect.gen(function* () {
         for (let failures = 0; ;) {
           const offset = Number((yield* statFile(partialPath))?.size ?? 0);
           if (offset === model.size) break;
+          if (offset > model.size) {
+            yield* fs.remove(partialPath, { force: true });
+            continue;
+          }
           const downloaded = yield* fetchInto(
             model,
             url,

@@ -13,8 +13,11 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   type EnvironmentProject,
+  type EnvironmentThreadShell,
   shellSnapshotSequence,
 } from "@t3tools/client-runtime/state/shell";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, plural, part } from "gt-i18n";
 import { useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
@@ -25,8 +28,13 @@ import type { AddProjectRoutes, SettingsRoutes } from "../../routes.ts";
 import { environmentPresentations, environmentShell } from "../../state/environments.ts";
 import { projectEnvironment, projectGroupsAtom } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { environmentSession, sessionHasScope } from "../../state/server.ts";
 import { environmentThreadShells, readUnloadedThreadCount } from "../../state/threads.ts";
+import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { SwipeActions } from "../../ui/SwipeActions.tsx";
+import { useTheme } from "../../ui/theme.ts";
+import { confirmAlert, showAlert } from "../../ui/uikit.ts";
 import {
   ActionRow,
   ConfirmRow,
@@ -45,22 +53,157 @@ const checkoutCount = (count: number, m: MessageResolver) =>
     msg`${plural({ count }, { one: part`${{ count }} checkout`, other: part`${{ count }} checkouts` })}`,
   );
 
+type Presentations = Atom.Type<typeof environmentPresentations.presentationsAtom>;
+
+const isConnected = (presentations: Presentations, project: EnvironmentProject) =>
+  presentations.get(project.environmentId)?.connection.phase === "connected";
+
+/** Connected machines where this session may remove projects. */
+const removableEnvironmentIdsAtom = Atom.make(
+  (get) =>
+    new Set(
+      [...get(environmentPresentations.presentationsAtom)].flatMap(([id, { connection }]) =>
+        connection.phase === "connected" &&
+        sessionHasScope(get(environmentSession.sessionStateAtom(id)), AuthOrchestrationOperateScope)
+          ? [id]
+          : [],
+      ),
+    ),
+).pipe(Atom.withLabel("nitro:removable-project-environments"));
+
+function planRemoval(
+  group: ProjectGroup<EnvironmentProject>,
+  targets: ReadonlyArray<EnvironmentProject>,
+  presentations: Presentations,
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+  m: MessageResolver,
+) {
+  const members = group.members.map((member) => member.project);
+  return planProjectRemoval(
+    {
+      members: targets.map((member) => ({
+        ...member,
+        environmentLabel: presentations.get(member.environmentId)?.entry.target.label ?? null,
+      })),
+      groupMemberCount: members.length,
+      hasOtherMembers: false,
+      displayName: deriveProjectGroupLabel({
+        groupKey: group.key,
+        representative: members[0]!,
+        members,
+      }),
+      threads,
+      unloadedThreadCount: readUnloadedThreadCount(targets, threads),
+      snapshotSequence: (environmentId) =>
+        shellSnapshotSequence(appAtomRegistry.get(environmentShell.stateValueAtom(environmentId))),
+    },
+    m,
+  );
+}
+
+const deleteMember = (
+  member: EnvironmentProject,
+  removal: ReturnType<typeof planRemoval>,
+): Promise<AtomCommandResult<unknown, unknown>> =>
+  runAtomCommand(appAtomRegistry, projectEnvironment.delete, {
+    environmentId: member.environmentId,
+    input: { projectId: member.id, force: true, ...removal.confirmedThreads(member) },
+  });
+
+let removing = false;
+
+async function confirmRemoveProject(group: ProjectGroup<EnvironmentProject>): Promise<boolean> {
+  if (removing) return false;
+  const members = group.members.map((member) => member.project);
+  const removal = planRemoval(
+    group,
+    members,
+    appAtomRegistry.get(environmentPresentations.presentationsAtom),
+    appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+    mNow,
+  );
+  removing = true;
+  try {
+    const confirmed = await confirmAlert({
+      title: mNow(msg("Remove project")),
+      message: removal.confirmationMessage,
+      confirmTitle: mNow(msg("Remove project")),
+      destructive: true,
+    });
+    if (!confirmed) return false;
+    // A machine can drop while the alert is open; stopping here keeps the project whole.
+    const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
+    const offline = members.find((member) => !isConnected(presentations, member));
+    if (offline !== undefined) {
+      const host = presentations.get(offline.environmentId)?.entry.target.label;
+      void showAlert(
+        mNow(msg`Failed to remove "${{ project: offline.title }}"`),
+        host === undefined
+          ? mNow(msg("This environment is not connected."))
+          : mNow(msg`${{ host }} is not connected.`),
+      );
+      return false;
+    }
+    for (const member of members) {
+      const failure = failureText(await deleteMember(member, removal));
+      if (failure !== null) {
+        void showAlert(mNow(msg`Failed to remove "${{ project: member.title }}"`), failure);
+        return false;
+      }
+    }
+    return true;
+  } finally {
+    removing = false;
+  }
+}
+
 export function ProjectsScreen() {
   const navigation = useNavigation<Navigation>();
   const m = useMessages();
+  const theme = useTheme();
   const groups = useAtomValue(projectGroupsAtom);
+  const removableEnvironmentIds = useAtomValue(removableEnvironmentIdsAtom);
   const open = pickableProjectGroups(groups);
   const archived = groups.filter((group) => group.archived);
-  const row = (group: ProjectGroup<EnvironmentProject>) => (
-    <GroupedRow
-      key={group.key}
-      icon={group.pinned ? "pin" : "folder"}
-      title={group.label}
-      subtitle={checkoutCount(group.members.length, m)}
-      chevron
-      onPress={() => navigation.push("Project", { groupKey: group.key })}
-    />
-  );
+  const row = (group: ProjectGroup<EnvironmentProject>) => {
+    const content = (
+      <GroupedRow
+        key={group.key}
+        icon={group.pinned ? "pin" : "folder"}
+        title={group.label}
+        subtitle={checkoutCount(group.members.length, m)}
+        chevron
+        onPress={() => navigation.push("Project", { groupKey: group.key })}
+      />
+    );
+    if (!group.members.every(({ project }) => removableEnvironmentIds.has(project.environmentId))) {
+      return content;
+    }
+    const action = { id: "remove", systemImage: "trash" };
+    return (
+      <SwipeActions
+        key={group.key}
+        resetKey={group.key}
+        background={theme.groupedCard}
+        actions={[
+          {
+            ...action,
+            title: m(msg("Remove")),
+            accessibilityLabel: m(msg`Remove ${{ name: group.label }}`),
+            tone: "danger",
+          },
+        ]}
+        onAction={() => confirmRemoveProject(group)}
+      >
+        <ContextMenu
+          items={[{ ...action, title: m(msg("Remove project")), destructive: true }]}
+          onSelect={() => void confirmRemoveProject(group)}
+        >
+          {content}
+        </ContextMenu>
+      </SwipeActions>
+    );
+  };
   return (
     <SettingsPage lazy>
       <GroupedSection key="add">
@@ -129,8 +272,7 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
   const [error, setError] = useState<string | null>(null);
   const labelOf = (project: EnvironmentProject) =>
     presentations.get(project.environmentId)?.entry.target.label ?? null;
-  const connected = (project: EnvironmentProject) =>
-    presentations.get(project.environmentId)?.connection.phase === "connected";
+  const connected = (project: EnvironmentProject) => isConnected(presentations, project);
   const canOrganize = members.every(
     (member) =>
       connected(member) &&
@@ -168,21 +310,7 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
       }),
     );
   const plan = (targets: ReadonlyArray<EnvironmentProject>) =>
-    planProjectRemoval(
-      {
-        members: targets.map((member) => ({ ...member, environmentLabel: labelOf(member) })),
-        groupMemberCount: members.length,
-        hasOtherMembers: false,
-        displayName,
-        threads,
-        unloadedThreadCount: readUnloadedThreadCount(targets, threads),
-        snapshotSequence: (environmentId) =>
-          shellSnapshotSequence(
-            appAtomRegistry.get(environmentShell.stateValueAtom(environmentId)),
-          ),
-      },
-      m,
-    );
+    planRemoval(props.group, targets, presentations, threads, m);
   // The plan each row was armed with: later renders may hold threads its prompt never counted.
   const armedRemovals = useRef(new Map<string, ReturnType<typeof plan>>());
   const removalRow = (key: string, targets: ReadonlyArray<EnvironmentProject>) => {
@@ -192,13 +320,13 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
       onArm: () => armedRemovals.current.set(key, removal),
       onConfirm: () => {
         const armed = armedRemovals.current.get(key) ?? removal;
-        void runAll(targets, (member) =>
-          runAtomCommand(appAtomRegistry, projectEnvironment.delete, {
-            environmentId: member.environmentId,
-            input: { projectId: member.id, force: true, ...armed.confirmedThreads(member) },
-          }),
-        ).then((removed) => {
-          if (removed && targets.length === members.length) navigation.goBack();
+        void runAll(targets, (member) => deleteMember(member, armed)).then((removed) => {
+          if (!removed || targets.length !== members.length) return;
+          // goBack() closes whichever page is on top, and the user may have left this one.
+          const top = navigation.getState().routes.at(-1);
+          if (top?.name !== "Project") return;
+          const { groupKey } = top.params as SettingsRoutes["Project"];
+          if (groupKey === props.group.key) navigation.goBack();
         });
       },
     };

@@ -1,4 +1,4 @@
-import type { SpeechSynthesisWord } from "@t3tools/contracts";
+import type { SpeechSynthesisWord } from "@t3tools/contracts/readAloud";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -111,7 +111,6 @@ const make = Effect.gen(function* () {
     const code = language.toLowerCase().split("-")[0]!;
     // The romanized text carries no language of its own; the code is only recorded.
     const alignmentLanguage = code === "auto" ? "und" : code;
-    const allWords = textWords(text);
     let pending: AlignmentAudio[] = [];
 
     const alignSpan = Effect.fnUntraced(function* (parts: ReadonlyArray<AlignmentAudio>) {
@@ -129,17 +128,10 @@ const make = Effect.gen(function* () {
       }
       const startSeconds = first.startSeconds + MP3_ENCODER_DELAY_SAMPLES / rate;
       const bounds = { startSeconds, endSeconds: startSeconds + length / rate };
-      // Words are sorted and disjoint: the stretch's words are the run from its first word.
-      let low = 0;
-      let high = allWords.length;
-      while (low < high) {
-        const mid = (low + high) >>> 1;
-        if (allWords[mid]!.start < span.start) low = mid + 1;
-        else high = mid;
-      }
-      let end = low;
-      while (end < allWords.length && allWords[end]!.end <= span.end) end++;
-      const words = allWords.slice(low, end);
+      const words = textWords(text.slice(span.start, span.end)).map((word) => ({
+        start: span.start + word.start,
+        end: span.start + word.end,
+      }));
       const spellings = words.map((word) => alignerSpelling(text.slice(word.start, word.end)));
       const spelled = spellings.map((spelling) => !!spelling);
       const transcript = spellings.filter((spelling) => !!spelling).join(" ");
