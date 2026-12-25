@@ -22,7 +22,6 @@ import {
   providerDraftProblems,
   type ProviderTextId,
   savedProviderText,
-  withoutProviderDraftText,
   withProviderDraftArguments,
   withProviderDraftText,
 } from "@t3tools/client-runtime/provider-instance-draft";
@@ -33,10 +32,7 @@ import {
 import { providerPageStatus } from "@t3tools/client-runtime/provider-page-text";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { ProviderSecretSetting } from "@t3tools/client-runtime/provider-secret-forms";
-import { groupIconColorLabels } from "@t3tools/client-runtime/thread-group-editor";
-import { ProjectIconColor } from "@t3tools/contracts/project";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { PROJECT_ICON_COLORS } from "@t3tools/shared/mobileTheme";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -49,16 +45,14 @@ import {
   useState,
 } from "react";
 import { Platform } from "nitro-ui-core";
-import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { environmentSession } from "../../state/server.ts";
+import { ColorRow } from "../../ui/ColorRow.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
-import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
-import { useTheme } from "../../ui/theme.ts";
 import { confirm, dismissKeyboard, showAlert } from "../../ui/uikit.ts";
 import {
   ActionRow,
@@ -247,15 +241,8 @@ function ProviderDetail(props: {
     : new Set<ProviderTextId>();
   const changeText = (id: ProviderTextId, text: string) =>
     setDraft((current) => withProviderDraftText(current, instance, id, text));
-  const pickColor = async (color: string) => {
-    const typed = draft.texts.accentColor;
-    if (!(await saveNow(withProviderAccentColor(instance, color)))) return;
-    setDraft((current) =>
-      typed !== undefined && current.texts.accentColor === typed
-        ? withoutProviderDraftText(current, "accentColor")
-        : current,
-    );
-  };
+  const pickColor = (color: string | undefined) =>
+    saveNow(withProviderAccentColor(instance, color ?? ""));
   const saveDraft = async () => {
     dismissKeyboard();
     if (disabled) return;
@@ -377,16 +364,7 @@ function ProviderDetail(props: {
         locked={locked}
       />
     ) : null,
-    <GroupedSection
-      key="accentColor"
-      title={m(msg("Appearance"))}
-      separated
-      problem={
-        problems.has("accentColor")
-          ? m(msg`Enter a color as six hex digits, such as ${{ example: "#2563eb" }}.`)
-          : undefined
-      }
-    >
+    <GroupedSection key="appearance" title={m(msg("Appearance"))} separated>
       <FieldRow
         key={`name:${draft.revision}:${savedName}`}
         label={m(msg("Name"))}
@@ -396,30 +374,14 @@ function ProviderDetail(props: {
         disabled={textLocked}
         onChange={(text) => changeText("displayName", text)}
       />
-      <AccentSwatches
-        key="swatches"
+      <ColorRow
+        key="color"
+        label={m(msg("Accent color"))}
         value={color}
+        canClear
         disabled={disabled}
-        onPick={(picked) => void pickColor(picked)}
+        onPick={pickColor}
       />
-      <FieldRow
-        key={`color:${draft.revision}:${color ?? ""}`}
-        label={m(msg("Hex color"))}
-        placeholder="#2563eb"
-        defaultValue={draft.texts.accentColor ?? color ?? ""}
-        verbatim
-        disabled={textLocked}
-        onChange={(text) => changeText("accentColor", text)}
-      />
-      {color === undefined ? null : (
-        <ActionRow
-          key="clear"
-          icon="xmark"
-          title={m(msg("Clear color"))}
-          disabled={disabled}
-          onPress={() => void pickColor("")}
-        />
-      )}
     </GroupedSection>,
     !locked && provider && canManageProviderAccount(provider) ? (
       <ProviderAccount
@@ -554,82 +516,5 @@ function ProviderDetail(props: {
         {sections}
       </ProviderPage>
     </>
-  );
-}
-
-const SWATCHES_PER_ROW = 6;
-const SWATCH_ROWS = Array.from(
-  { length: Math.ceil(ProjectIconColor.literals.length / SWATCHES_PER_ROW) },
-  (_, row) => ProjectIconColor.literals.slice(row * SWATCHES_PER_ROW, (row + 1) * SWATCHES_PER_ROW),
-);
-
-export function AccentSwatches(props: {
-  readonly value: string | undefined;
-  readonly disabled: boolean;
-  readonly onPick: (color: string) => void;
-}) {
-  const m = useMessages();
-  const theme = useTheme();
-  const current = props.value?.toLowerCase();
-  return (
-    <View layout={{ gap: 4, paddingLeft: 18, paddingRight: 18, paddingTop: 10, paddingBottom: 10 }}>
-      <Text fontSize={17} color={props.disabled ? theme.tertiary : theme.foreground}>
-        {m(msg("Accent color"))}
-      </Text>
-      <View
-        layout={{ marginLeft: -6, marginRight: -6, maxWidth: 336 }}
-        style={{ opacity: props.disabled ? 0.45 : 1 }}
-      >
-        {SWATCH_ROWS.map((names) => (
-          <View key={names[0]} layout={{ flexDirection: "row", justifyContent: "space-between" }}>
-            {names.map((name) => {
-              const color = PROJECT_ICON_COLORS[name];
-              const selected = current === color;
-              const title = m(groupIconColorLabels[name]);
-              return (
-                <View
-                  key={name}
-                  layout={{
-                    width: 44,
-                    flexShrink: 1,
-                    height: 44,
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <View
-                    layout={{
-                      width: 32,
-                      height: 32,
-                      alignItems: "center",
-                      justifyContent: "center",
-                      borderWidth: selected ? 2 : 0,
-                    }}
-                    style={{ borderColor: color, cornerRadius: 16 }}
-                  >
-                    <View
-                      layout={{ width: 24, height: 24 }}
-                      style={{ background: color, cornerRadius: 12 }}
-                    />
-                  </View>
-                  {props.disabled ? null : (
-                    <MenuOverlay
-                      items={[]}
-                      onSelect={() => {}}
-                      onPress={() => void props.onPick(color)}
-                      accessibilityTitle={
-                        selected
-                          ? m(msg`${{ title }} (selected)`)
-                          : m(msg`${{ title }} (not selected)`)
-                      }
-                    />
-                  )}
-                </View>
-              );
-            })}
-          </View>
-        ))}
-      </View>
-    </View>
   );
 }

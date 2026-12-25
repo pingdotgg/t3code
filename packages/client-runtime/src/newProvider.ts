@@ -1049,15 +1049,11 @@ export function newProviderView(
       ? newProviderNameProblem(draft, ProviderInstanceId.make(instanceId), resolve)
       : null;
   const edited = description === undefined ? null : applyProviderDraft(texts, description);
-  const badColor =
-    draft.accentColor.trim() !== "" &&
-    normalizeProviderAccentColor(draft.accentColor) === undefined;
   const problems: ReadonlyArray<NewProviderProblem> =
     sentBefore !== null || description === undefined
       ? []
       : [
           ...(nameProblem === null ? [] : (["name"] as const)),
-          ...(badColor ? (["accentColor"] as const) : []),
           ...(idProblem === null ? [] : (["id"] as const)),
           ...providerDraftProblems(texts, description),
           ...secretProblems,

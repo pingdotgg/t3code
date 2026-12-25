@@ -45,6 +45,7 @@
     "./mcp-server-form": "./src/mcpServerForm.ts",
     "./typed-text": "./src/typedText.ts",
     "./argument-rows": "./src/argumentRows.ts",
+    "./color-picker": "./src/colorPicker.ts",
     "./custom-model-editor": "./src/customModelEditor.ts",
     "./grouped-row-drag": "./src/groupedRowDrag.ts",
     "./model-ordering": "./src/modelOrdering.ts",

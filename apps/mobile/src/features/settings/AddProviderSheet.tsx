@@ -52,6 +52,7 @@ import { Keyboard, View } from "react-native";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
+import { ColorRow } from "../../components/ui/ColorRow";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListInputRow } from "../../components/ui/ListInputRow";
 import { ListRow } from "../../components/ui/ListRow";
@@ -68,7 +69,6 @@ import { FormEnvironments } from "./FormEnvironments";
 import { ProviderConfigSections } from "./ProviderFields";
 import { ProviderVariableSections, SecretValueSections } from "./ProviderSecretSheets";
 import { ProviderAccount } from "./ProviderAccount";
-import { AccentSwatches } from "./SettingsProviderRouteScreen";
 
 type Step = "environments" | "agent" | "details" | "sign-in";
 type DetailsScroller = ReturnType<typeof detailsScroller>;
@@ -608,17 +608,15 @@ function ProviderDetails(props: {
       {several && (fixed || environmentProblem !== undefined) ? (
         <EnvironmentChoices view={view} form={form} onChange={onChange} />
       ) : null}
-      <View onLayout={({ nativeEvent }) => scroller.place("accentColor", nativeEvent.layout.y)}>
+      <View onLayout={({ nativeEvent }) => scroller.place("name", nativeEvent.layout.y)}>
         <ListSection
           separated
           problem={
             problems.has("name")
               ? (view.nameProblem ?? undefined)
-              : problems.has("accentColor")
-                ? gt`Enter a color as six hex digits, such as ${{ example: "#2563eb" }}.`
-                : several
-                  ? undefined
-                  : environmentProblem
+              : several
+                ? undefined
+                : environmentProblem
           }
           footer={notes.length === 0 ? undefined : notes.join("\n")}
         >
@@ -631,30 +629,17 @@ function ProviderDetails(props: {
             disabled={fixed}
             onChangeText={(label) => onChange((current) => updateNewProvider(current, { label }))}
           />
-          {chatGpt
-            ? null
-            : [
-                <AccentSwatches
-                  key="swatches"
-                  value={color}
-                  disabled={fixed}
-                  onPick={(accentColor) =>
-                    onChange((current) => updateNewProvider(current, { accentColor }))
-                  }
-                />,
-                <ListInputRow
-                  key="color"
-                  label={gt`Hex color`}
-                  accessibilityLabel={gt`Custom hex accent color`}
-                  placeholder="#2563eb"
-                  value={draft.accentColor}
-                  keyboard="verbatim"
-                  disabled={fixed}
-                  onChangeText={(accentColor) =>
-                    onChange((current) => updateNewProvider(current, { accentColor }))
-                  }
-                />,
-              ]}
+          {chatGpt ? null : (
+            <ColorRow
+              label={gt`Accent color`}
+              value={color}
+              canClear
+              disabled={fixed}
+              onPick={(next) =>
+                onChange((current) => updateNewProvider(current, { accentColor: next ?? "" }))
+              }
+            />
+          )}
         </ListSection>
       </View>
       {agentUrl === null ? null : (

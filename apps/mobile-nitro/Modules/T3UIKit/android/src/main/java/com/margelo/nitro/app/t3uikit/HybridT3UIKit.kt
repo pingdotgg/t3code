@@ -793,6 +793,16 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       }
     }
 
+  // Android has no color picker of its own, so ColorRow opens a sheet of swatches instead.
+  override fun pickColor(
+    title: String,
+    color: String,
+    onChange: Callback<(color: String) -> Unit>,
+    onClose: Callback<() -> Unit>,
+  ) {
+    onClose.callAndForget()
+  }
+
   override fun promptSecrets(
     title: String,
     message: String,
