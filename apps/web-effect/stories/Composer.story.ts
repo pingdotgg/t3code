@@ -59,6 +59,7 @@ import {
   commentMic,
   composerApp,
   edited,
+  expectDraft,
   editorCodeLanguage,
   editorValue,
   modelOptions,
@@ -945,6 +946,39 @@ it.effect(
       const play = yield* HtmlPlay.make(HostedComposer, running);
       yield* play.mounted(MountPromptEditor, edited("Ship it"));
       play.root.setProps({ ...running, isRunning: false });
+      yield* play.expect(HtmlLocator.role("button", { name: "Submit message" })).toExist();
+      yield* play.keydown(HtmlLocator.label("Message"), "Enter", { meta: true, code: "Enter" });
+      yield* play.mounted(MountPromptEditor, submitRequested(1, "Ship it"));
+      assert.deepStrictEqual(
+        (yield* sentMessages).map((message) => message.text),
+        ["Ship it"],
+      );
+      assert.deepStrictEqual(
+        play.root.emitted.filter(
+          (event) => event._tag === "SentPrompt" || event._tag === "RequestedNextThread",
+        ),
+        [ComposerEvents.SentPrompt()],
+      );
+    }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect(
+  "Mod+Enter on a follow-up draft stays in its thread after its composer comes back, as apps/web (#64282)",
+  () =>
+    Effect.gen(function* () {
+      // Typed while the turn ran, then the thread left the screen long enough to unmount.
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const away = yield* HtmlPlay.make(HostedComposer, {
+            ...threadComposerProps,
+            isRunning: true,
+          });
+          yield* away.mounted(MountPromptEditor, edited("Ship it"));
+          yield* TestClock.adjust("300 millis");
+          yield* expectDraft(away, "Ship it");
+        }),
+      );
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
       yield* play.expect(HtmlLocator.role("button", { name: "Submit message" })).toExist();
       yield* play.keydown(HtmlLocator.label("Message"), "Enter", { meta: true, code: "Enter" });
       yield* play.mounted(MountPromptEditor, submitRequested(1, "Ship it"));
