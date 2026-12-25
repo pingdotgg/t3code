@@ -76,6 +76,7 @@ const threadShell = vi.hoisted(() => ({
   activeOrderKey: null as string | null,
   unsettledAt: null as string | null,
   snoozedUntil: null as string | null,
+  settledOverride: null as "settled" | null,
   projectId: "project",
   environmentId: "undo-env",
   session: null,
@@ -87,6 +88,10 @@ vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   readEnvironmentServerConfigLoaded: () => true,
   readThreadShell: () => (shellLoaded.current ? threadShell : null),
+  subscribeThreadShell: (_ref: unknown, listener: (thread: typeof threadShell) => void) => {
+    listener(threadShell);
+    return () => {};
+  },
   waitForThreadShell,
 }));
 vi.mock("../state/use-atom-command", () => ({
@@ -141,6 +146,7 @@ beforeEach(() => {
   threadShell.activeOrderKey = null;
   threadShell.unsettledAt = null;
   threadShell.snoozedUntil = null;
+  threadShell.settledOverride = null;
   shellLoaded.current = true;
 });
 afterEach(() => {
@@ -261,6 +267,22 @@ describe("delete navigation", () => {
 });
 
 describe("settle and snooze Undo", () => {
+  // regression: #27309 undoing before the reply still sent un-settle after the server refused
+  it("sends nothing when the settle it undoes is refused", async () => {
+    let refuse!: () => void;
+    commands.settle.mockImplementation(() => {
+      threadShell.settledOverride = "settled";
+      return new Promise((resolve) => {
+        refuse = () => resolve(AsyncResult.failure(Cause.fail(new Error("Still working"))));
+      });
+    });
+    const settling = useThreadActions().settleThread(target);
+    const undone = currentUndo()();
+    refuse();
+    await Promise.all([settling, undone]);
+    expect(commands.unsettle).not.toHaveBeenCalled();
+  });
+
   it("re-pins and re-snoozes a thread that settling had cleared", async () => {
     const snoozedUntil = "2030-01-01T09:00:00.000Z";
     threadShell.pinnedAt = "2026-01-01T00:00:00.000Z";

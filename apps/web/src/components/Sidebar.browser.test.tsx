@@ -881,7 +881,8 @@ describe("sidebar settle and advance", () => {
     const activeProject = project("active");
     const threads = [threadShell(activeProject.id, 0), threadShell(activeProject.id, 1)];
     const refs = threads.map((thread) => scopeThreadRef(thread.environmentId, thread.id));
-    const settled = { ...threads[0]!, settledOverride: "settled" as const };
+    let first = threads[0]!;
+    let publish!: Parameters<typeof subscribeThreadShell>[1];
     using stack = new DisposableStack();
     stack.defer(() => ThreadUndo.invalidate("settle", scopedThreadKey(refs[0]!)));
     for (const mock of [
@@ -892,9 +893,10 @@ describe("sidebar settle and advance", () => {
       vi.mocked(useOrchestrationCommand).mockReturnValue(() => new Promise(() => {})),
       vi
         .mocked(readThreadShell)
-        .mockImplementation((ref) => (ref.threadId === settled.id ? settled : threads[1]!)),
+        .mockImplementation((ref) => (ref.threadId === first.id ? first : threads[1]!)),
       vi.mocked(subscribeThreadShell).mockImplementation((_ref, listener) => {
-        listener(settled);
+        publish = listener;
+        listener(first);
         return () => {};
       }),
     ]) {
@@ -923,7 +925,12 @@ describe("sidebar settle and advance", () => {
     await act(() => {
       settleAndAdvance(refs[0]!);
     });
+    expect(router.state.location.pathname).toBe("/local/thread-0");
 
+    await act(() => {
+      first = { ...first, settledOverride: "settled" };
+      publish(first);
+    });
     await expect.poll(() => router.state.location.pathname).toBe("/local/thread-1");
   });
 });
