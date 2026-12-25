@@ -80,7 +80,7 @@ describe("runtime diagnostics in the v2 work log", () => {
     );
 
     expect(workEntryDisplayLabel(entry, undefined)).toBe("Retrying provider (2/5)");
-    expect(entry.detail).toBe(`${retainedMessage} Retrying in 1.5s.`);
+    expect(entry.detail).toBe(`${retainedMessage} Retry delay: 1.5s.`);
   });
 
   it("keeps a diagnostic separate from adjacent tool summaries", () => {
