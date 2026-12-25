@@ -39,8 +39,8 @@ describe("getProjectFilePickerMatches", () => {
     ] as const;
 
     assert.deepEqual(getProjectFilePickerMatches(entries, "ශ")[0]?.nameMatchIndices, [0, 1, 2, 3, 4]);
-    assert.deepEqual(getProjectFilePickerMatches(entries, "ပ")[0]?.nameMatchIndices, [0, 1]);
-    assert.deepEqual(getProjectFilePickerMatches(entries, "ค")[0]?.nameMatchIndices, [0, 1, 2]);
-    assert.deepEqual(getProjectFilePickerMatches(entries, "ຄ")[0]?.nameMatchIndices, [0, 1, 2]);
+    assert.deepEqual(getProjectFilePickerMatches(entries, "ပ")[1]?.nameMatchIndices, [0, 1]);
+    assert.deepEqual(getProjectFilePickerMatches(entries, "ค")[2]?.nameMatchIndices, [0, 1, 2]);
+    assert.deepEqual(getProjectFilePickerMatches(entries, "ຄ")[3]?.nameMatchIndices, [0, 1, 2]);
   });
 });
