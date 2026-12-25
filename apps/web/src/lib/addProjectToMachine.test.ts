@@ -5,22 +5,28 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { addProjectToMachine, withDecodedBom } from "./addProjectToMachine";
 
-const { clonesAtom, startReply, startHandled, writeFile } = vi.hoisted(() => ({
+const { clonesAtom, startReply, startHandled, writeFile, target } = vi.hoisted(() => ({
   clonesAtom: { current: null as Atom.Writable<ReadonlyArray<ProjectCloneSnapshot>> | null },
   startReply: { projectId: "" },
   startHandled: { resolve: () => {} },
   writeFile: vi.fn(),
+  target: { projectRoot: "/work/repo" },
 }));
 
 vi.mock("@t3tools/client-runtime/state/runtime", async () => {
   const { AsyncResult } = await import("effect/reactivity");
+  const Cause = await import("effect/Cause");
   return {
     executeAtomQuery: vi.fn(async () =>
       AsyncResult.success({ contents: "KEY=1\n", byteLength: 6 }),
     ),
     squashAtomCommandFailure: vi.fn(),
-    runAtomCommand: vi.fn(async (_registry: unknown, command: unknown, payload: unknown) => {
+    runAtomCommand: vi.fn(async (_registry: unknown, command: unknown, payload) => {
       if (command === "writeFile") {
+        const { cwd } = payload.input;
+        if (cwd !== target.projectRoot) {
+          return AsyncResult.failure(Cause.fail(new Error(`'${cwd}' is not a registered project`)));
+        }
         writeFile(payload);
         return AsyncResult.success(undefined);
       }
@@ -113,4 +119,52 @@ describe("addProjectToMachine", () => {
       });
     },
   );
+
+  it.each([
+    ["the project's own folder", "/work/repo/apps/web", ".env"],
+    ["the repository root without that folder", "/work/repo", "apps/web/.env"],
+  ])("copies a nested project's ignored files into %s", async (_name, cwd, relativePath) => {
+    const projectId = ProjectId.make(`project-nested-${cwd}`);
+    startReply.projectId = projectId;
+    target.projectRoot = cwd;
+    writeFile.mockClear();
+    const handled = new Promise<void>((resolve) => {
+      startHandled.resolve = resolve;
+    });
+    await addProjectToMachine({
+      source: { environmentId: EnvironmentId.make("source"), cwd: "/src/repo/apps/web" },
+      subdirectory: "apps/web",
+      target: { environmentId: EnvironmentId.make("target"), label: "Target" },
+      projectId,
+      title: "web",
+      remoteUrl: "https://github.com/acme/repo.git",
+      destinationPath: "/work/repo",
+      files: [".env"],
+      base64: false,
+    });
+    await handled;
+    appAtomRegistry.set(clonesAtom.current!, [
+      {
+        projectId,
+        remoteUrl: "https://github.com/acme/repo.git",
+        destinationPath: "/work/repo",
+        repository: null,
+        phase: "done",
+        stage: "connecting",
+        percent: null,
+        detail: null,
+        error: null,
+        startedAt: "2026-12-09T10:00:00.000Z",
+        endedAt: null,
+        sequence: 1,
+      },
+    ]);
+
+    await vi.waitFor(() => expect(writeFile).toHaveBeenCalledOnce());
+    expect(writeFile.mock.calls[0]![0].input).toEqual({
+      cwd,
+      relativePath,
+      contents: "KEY=1\n",
+    });
+  });
 });
