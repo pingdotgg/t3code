@@ -753,6 +753,23 @@ describe("Regressions: Steering & Stop Safety", () => {
     );
   });
 
+  it.effect("[#65618] a user's later message waits behind their command that cannot steer", () => {
+    const target = Thread.ref("user-send-order");
+    const composer = { deliveryIntent: "steer" } as const;
+    return story(
+      Story.runningTurn(target, "first"),
+      Story.when(Thread.send(target, "/context", composer)),
+      Story.runs(target, ["running", "queued"]),
+      Story.when(Thread.send(target, "plain follow-up", composer)),
+      Story.runs(target, ["running", "queued", "queued"]),
+
+      Story.emit(Provider.turnCompleted(target)),
+      Story.turnStarts(target, /context/),
+      Story.emit(Provider.turnCompleted(target)),
+      Story.turnStarts(target, /plain follow-up/),
+    );
+  });
+
   it.effect("[#58176] agent auto sends stop overtaking a turn queued for too long", () => {
     const target = Thread.ref("queued-turn-fairness");
     const agent = { createdBy: "agent", creationSource: "mcp", deliveryIntent: "auto" } as const;
