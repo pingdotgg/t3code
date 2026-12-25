@@ -952,7 +952,19 @@ it.effect(
 it.effect.each([
   { step: "that ran the cut command stops the restart's run", target: "awaiting", stops: true },
   { step: "that had finished leaves the restart's run alone", target: "later", stops: false },
-])("interruptThread following a restart from a run $step", ({ target, stops }) =>
+  {
+    step: "that ran the cut command stops a continuation still to start",
+    target: "awaiting",
+    stops: true,
+    pending: true,
+  },
+  {
+    step: "that had finished leaves a continuation still to start alone",
+    target: "later",
+    stops: false,
+    pending: true,
+  },
+])("interruptThread following a restart from a run $step", ({ target, stops, pending }) =>
   Effect.gen(function* () {
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -982,6 +994,7 @@ it.effect.each([
     const later = makeRun(threadId, RunId.make("later"), now, {
       ordinal: 3,
       providerThreadId,
+      rootNodeId: started.rootNodeId,
       restartCancelledBackgroundWork: [
         { kind: "shell", label: "build", awaited: true, runId: awaiting.id },
       ],
@@ -991,12 +1004,26 @@ it.effect.each([
       ordinal: 4,
       restartContinuationOfRunId: later.id,
     };
-    yield* sink.write({
+    yield* sink.writeWithEffects({
       events: [
         runEvent("awaiting", "run.created", awaiting),
         runEvent("later", "run.created", later),
-        runEvent("continuation", "run.updated", continuation),
+        runEvent(
+          "continuation",
+          "run.updated",
+          pending ? { ...started, status: "completed", completedAt: now } : continuation,
+        ),
       ],
+      effects: pending
+        ? [
+            {
+              id: `effect:restart-continuation:${later.id}`,
+              commandId: CommandId.make("continue"),
+              threadId,
+              request: { type: "provider-runtime.continue", sourceRunId: later.id },
+            },
+          ]
+        : [],
     });
 
     const result = yield* threads.interruptThread({
@@ -1009,7 +1036,7 @@ it.effect.each([
 
     expect(result).toMatchObject(
       stops
-        ? { type: "interrupt_requested", run: { id: continuation.id } }
+        ? { type: "interrupt_requested", run: { id: pending ? later.id : continuation.id } }
         : { type: "already_terminal", run: { id: later.id } },
     );
   }).pipe(Effect.provide(makeLayer())),
