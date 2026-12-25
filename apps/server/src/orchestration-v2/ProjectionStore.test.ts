@@ -14819,9 +14819,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           .join("\n");
         assert.include(awarenessPlan, "orchestration_v2_projection_threads_active_shell_idx");
         assert.lengthOf(
-          awarenessPlan.match(/orchestration_v2_projection_messages_latest_user_idx/g) ?? [],
+          awarenessPlan.match(/orchestration_v2_projection_messages_latest_authored_idx/g) ?? [],
           1,
         );
+        assert.notInclude(awarenessPlan, "orchestration_v2_projection_messages_latest_user_idx");
         const awarenessBytecode = yield* sql.unsafe<{ readonly p4: string | null }>(
           `EXPLAIN ${awarenessQuery}`,
         );
@@ -14848,6 +14849,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           .map((row) => row.detail)
           .join("\n");
         assert.include(unsettledPlan, "orchestration_v2_projection_threads_active_shell_idx");
+        assert.include(unsettledPlan, "orchestration_v2_projection_messages_latest_user_idx");
+        assert.include(unsettledPlan, "orchestration_v2_projection_messages_latest_authored_idx");
         const unsettledBytecode = yield* sql.unsafe<{ readonly p4: string | null }>(
           `EXPLAIN ${unsettledQuery}`,
         );

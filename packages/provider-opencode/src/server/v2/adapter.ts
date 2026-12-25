@@ -202,6 +202,8 @@ interface ActiveTurn {
   interruptAttempts: number;
   interruptConfirmed: boolean;
   unsent: boolean;
+  /** `ThreadState.starts` when a bare `/goal` began on an idle session. */
+  goalShowStarts: number | undefined;
   readonly steers: Map<string, SteerAdmission>;
   readonly settledInbox: Set<string>;
   steerReconciliation: Fiber.Fiber<void> | undefined;
@@ -339,7 +341,15 @@ interface ThreadState {
   /** Prompts other clients queued while no T3 turn ran, shown once delivered; `leads` the next wake if no report preceded it. */
   readonly externalPrompts: Map<string, { readonly text: string; leads: boolean }>;
   mcp:
-    | { readonly name: string; readonly directory: string; readonly credential: string }
+    | {
+        readonly name: string;
+        readonly directory: string;
+        readonly credential: string;
+        /** Undefined until OpenCode first lists it connected, false once its status changed since. */
+        connected?: boolean;
+        statusChanged?: Deferred.Deferred<void>;
+        start?: { readonly fiber: Fiber.Fiber<boolean> };
+      }
     | undefined;
   /** The user's MCP servers OpenCode may hold for this thread, kept until a removal succeeds. */
   userMcp: Array<{
@@ -650,6 +660,10 @@ const isContinuation = (turnInput: ProviderAdapter.ProviderAdapterTurnInput) =>
 const wakeTurnId = (sessionId: string, attemptId: string) => `${sessionId}:wake:${attemptId}`;
 const isWakeTurn = (turn: OrchestrationV2ProviderTurn) =>
   turn.nativeTurnRef?.nativeId?.includes(":wake:") === true;
+
+const GOAL_SHOW = "goal-show:";
+const isGoalShowTurn = (turn: OrchestrationV2ProviderTurn) =>
+  turn.nativeTurnRef?.nativeId?.startsWith(GOAL_SHOW) === true;
 
 // OpenCode's claude-agent reports a spent Claude plan as provider.unknown with Claude's own text.
 const claudeUsageLimit = (message: string | undefined) =>
@@ -1956,6 +1970,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       interruptAttempts: 0,
       interruptConfirmed: false,
       unsent: false,
+      goalShowStarts: undefined,
       steers: new Map(),
       settledInbox: new Set(),
       steerReconciliation: undefined,
@@ -2809,6 +2824,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const promptDropped = terminal.status === "interrupted" && turn.unsent;
       // Background subagents have their own sessions, so only losing OpenCode's session ends them.
       const endsBackground = terminal.status === "failed" && threadDisposition === "broken";
+      // A bare /goal adds nothing to OpenCode's history unless an execution joined its turn.
+      if (turn.goalShowStarts === state.starts && !turn.missedEvents) {
+        turn.providerTurn = {
+          ...turn.providerTurn,
+          nativeTurnRef: ref(GOAL_SHOW + turn.providerTurn.id, "weak"),
+        };
+      }
       state.active = undefined;
       yield* stopSteerReconciliation(turn);
       for (const [inboxID, steer] of turn.steers) {
@@ -4129,6 +4151,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const handleEvent = Effect.fnUntraced(function* (event: OpenCode2Client.OpenCode2StreamEvent) {
+      if (event.type === "mcp.status.changed") {
+        for (const { mcp } of threads.values()) {
+          if (mcp?.name !== event.data.server) continue;
+          if (mcp.connected) mcp.connected = false;
+          if (mcp.statusChanged !== undefined)
+            yield* Deferred.succeed(mcp.statusChanged, undefined);
+        }
+        return;
+      }
       if (event.type === "model.updated") {
         const target = event.location?.directory;
         if (target === undefined) {
@@ -5272,7 +5303,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             turn.providerThreadId === providerThreadId &&
             turn.ordinal > (kept?.ordinal ?? 0) &&
             !turn.promptDropped &&
-            !isWakeTurn(turn),
+            !isWakeTurn(turn) &&
+            !isGoalShowTurn(turn),
         )
         .toSorted((left, right) => left.ordinal - right.ordinal);
       for (const turn of later) {
@@ -5419,7 +5451,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     // Gone counts as removed: OpenCode forgets runtime servers when it restarts or evicts a Location.
-    const removeMcp = (mcp: ThreadState["userMcp"][number]) =>
+    const removeMcp = (mcp: {
+      readonly name: string;
+      readonly directory: string;
+      readonly start?: { readonly fiber: Fiber.Fiber<unknown> };
+    }) =>
       Effect.suspend(() => (mcp.start ? Fiber.interrupt(mcp.start.fiber) : Effect.void)).pipe(
         Effect.andThen(() =>
           client.mcp.remove({ server: mcp.name, location: { directory: mcp.directory } }),
@@ -5516,16 +5552,22 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                     disabled: true,
                   });
             const target = { server: mcp.name, location: { directory } };
+            const reconnecting = yield* Deferred.make<void>();
             const fiber = yield* client.mcp.add({ ...target, config }).pipe(
               Effect.andThen(client.mcp.list({ location: { directory } })),
               // The answer can get lost, and asking again changes nothing.
               Effect.retry({ times: 2 }),
-              Effect.flatMap(({ data }) =>
-                // Re-adding an unchanged config keeps its connection. Connecting would restart it.
-                data.some(({ name, status }) => name === mcp.name && status.status === "disabled")
-                  ? client.mcp.connect(target)
-                  : Effect.void,
-              ),
+              Effect.flatMap(({ data }) => {
+                // Re-adding an unchanged config keeps its connection, or its failure.
+                const status = data.find(({ name }) => name === mcp.name)?.status.status;
+                if (status === "disabled") return client.mcp.connect(target);
+                // Turns do not wait for this one: a broken server would slow each of them.
+                if (status === "failed")
+                  return Deferred.succeed(reconnecting, undefined).pipe(
+                    Effect.andThen(client.mcp.connect(target)),
+                  );
+                return Effect.void;
+              }),
               // Longer than OpenCode tries: a connect cut short can leave the server pending.
               Effect.timeout("1 minute"),
               Effect.catchCause((cause) =>
@@ -5537,7 +5579,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               ),
               Effect.forkIn(sessionScope, { startImmediately: true }),
             );
-            const wait = yield* Fiber.await(fiber).pipe(
+            const wait = yield* Effect.raceFirst(
+              Fiber.await(fiber),
+              Deferred.await(reconnecting),
+            ).pipe(
               Effect.timeoutOrElse({
                 duration: INVENTORY_TIMEOUT,
                 orElse: () =>
@@ -5557,6 +5602,57 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (fresh && compareSemverVersions(connection.version, "2.2.6") < 0) {
         yield* Effect.sleep(MCP_TOOL_RELOAD_SETTLE);
       }
+    });
+
+    /** Adds T3's own server and reconnects it if OpenCode left it failed. True once connected. */
+    const startT3Mcp = Effect.fnUntraced(function* (
+      mcp: NonNullable<ThreadState["mcp"]>,
+      endpoint: string,
+    ) {
+      const location = { directory: mcp.directory };
+      const target = { server: mcp.name, location };
+      const readStatus = Effect.gen(function* () {
+        while (true) {
+          const changed = yield* Deferred.make<void>();
+          mcp.statusChanged = changed;
+          const { data } = yield* client.mcp.list({ location });
+          const status = data.find(({ name }) => name === mcp.name)?.status.status;
+          if (status === "connected") mcp.connected = !(yield* Deferred.isDone(changed));
+          if (status !== "pending") return status;
+          yield* Deferred.await(changed);
+        }
+      });
+      let settle = mcp.connected === undefined;
+      // Idle Location eviction drops runtime MCP servers without clearing T3's cache.
+      // Re-adding an unchanged config keeps its existing connection, or its failure.
+      yield* client.mcp.add({
+        ...target,
+        config: new Mcp.RemoteConfig({
+          type: "remote",
+          url: endpoint,
+          headers: { Authorization: mcp.credential },
+          oauth: false,
+        }),
+      });
+      if (mcp.connected) return true;
+      // An add or connect cut short leaves the server pending for good on OpenCode 2.4.0.
+      let status = yield* readStatus.pipe(
+        Effect.timeoutOrElse({
+          duration: "2 seconds",
+          orElse: () => Effect.succeed("pending" as const),
+        }),
+      );
+      if (status !== "connected") {
+        settle = true;
+        // Succeeds even when the server fails again.
+        yield* client.mcp.connect(target);
+        status = yield* readStatus;
+      }
+      // Before 2.2.6, OpenCode loads a new server's tools 100 ms after it connects, and a prompt sent sooner lacks them.
+      if (settle && compareSemverVersions(connection.version, "2.2.6") < 0) {
+        yield* Effect.sleep(MCP_TOOL_RELOAD_SETTLE);
+      }
+      return status === "connected";
     });
 
     const prepareTurn = Effect.fnUntraced(function* (
@@ -5583,36 +5679,33 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         yield* removeMcp(state.mcp);
         state.mcp = undefined;
       }
-      // Idle Location eviction drops runtime MCP servers without clearing T3's cache.
-      // Re-adding an unchanged config keeps its existing connection.
       let mcpAvailable = false;
       if (wanted !== undefined) {
-        const fresh = state.mcp === undefined;
-        mcpAvailable = yield* client.mcp
-          .add({
-            server: name,
-            location: { directory },
-            config: new Mcp.RemoteConfig({
-              type: "remote",
-              url: mcpSession!.endpoint,
-              headers: { Authorization: wanted.credential },
-              oauth: false,
-            }),
-          })
-          .pipe(
-            Effect.timeout(INVENTORY_TIMEOUT),
-            Effect.as(true),
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Could not add T3 Code's MCP server to OpenCode.", cause).pipe(
+        const mcp: NonNullable<ThreadState["mcp"]> = (state.mcp ??= wanted);
+        if (mcp.start === undefined || mcp.start.fiber.pollUnsafe() !== undefined) {
+          mcp.start = {
+            fiber: yield* startT3Mcp(mcp, mcpSession!.endpoint).pipe(
+              // Longer than OpenCode tries, so that it is not cut short.
+              Effect.timeout("1 minute"),
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Could not add T3 Code's MCP server to OpenCode.", cause).pipe(
+                  Effect.as(false),
+                ),
+              ),
+              Effect.forkIn(sessionScope, { startImmediately: true }),
+            ),
+          };
+        }
+        mcpAvailable = yield* Fiber.await(mcp.start.fiber).pipe(
+          Effect.map((exit) => Exit.isSuccess(exit) && exit.value),
+          Effect.timeoutOrElse({
+            duration: INVENTORY_TIMEOUT,
+            orElse: () =>
+              Effect.logWarning("T3 Code's MCP server in OpenCode is still starting.").pipe(
                 Effect.as(false),
               ),
-            ),
-          );
-        if (mcpAvailable) state.mcp = wanted;
-        // Before 2.2.6, OpenCode loads a new server's tools 100 ms after it connects, and a prompt sent sooner lacks them.
-        if (mcpAvailable && fresh && compareSemverVersions(connection.version, "2.2.6") < 0) {
-          yield* Effect.sleep(MCP_TOOL_RELOAD_SETTLE);
-        }
+          }),
+        );
       }
       yield* prepareUserMcp(
         state,
@@ -5911,6 +6004,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const goalCommand = supportsNativeGoals() ? parseGoalCommand(turnInput.message) : null;
       if (goalCommand?.type === "show") {
         if (!sending()) return;
+        if (!busy.has(sessionId)) turn.goalShowStarts = state.starts;
         yield* readGoal(state);
         return yield* finishControl;
       }
@@ -6037,7 +6131,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           );
         }
       }
-      const skills = yield* skillsMentioned(location, text);
+      // Mentions in inline handoff history are history, not this turn's skill.
+      const skills = yield* skillsMentioned(
+        location,
+        turnInput.message.text.slice(turnInput.inlineContextLength),
+      );
       const files = yield* promptFiles(turnInput.message.attachments);
       const messageText = turnInput.resume ? "" : yield* promptText(turnInput);
       yield* turnInput.onPromptOffer ?? Effect.void;
