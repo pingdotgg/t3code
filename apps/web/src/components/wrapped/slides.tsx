@@ -656,7 +656,6 @@ function FirstPromptsSlide({ report, vp }: SlideProps) {
           since <Var>{format.longDay(since, locale)}</Var>.
         </T>
       }
-      line={<T>Every line is a day.</T>}
     >
       <div
         aria-hidden="true"
@@ -912,13 +911,13 @@ function familyStory(families: NonNullable<WrappedReport["families"]>) {
       led.filter((entry) => entry.family === b).length -
       led.filter((entry) => entry.family === a).length,
   );
-  return { first: led[0]!.family, last: led.at(-1)!.family, switches, leaders };
+  return { first: led[0]!.family, switches, leaders };
 }
 
 export function FamiliesSlide({ report, vp }: SlideProps) {
   const locale = useLocale();
   const families = report.families!;
-  const { first, last, switches, leaders } = familyStory(families)!;
+  const { first, switches, leaders } = familyStory(families)!;
   const name = (family: WrappedFamily) => (
     <Named family={family} dark>
       {familyName(family)}
@@ -936,7 +935,11 @@ export function FamiliesSlide({ report, vp }: SlideProps) {
           </T>
         ) : switches.length === 1 ? (
           <T>
-            You moved from <Var>{name(first)}</Var> to <Var>{name(last)}</Var>.
+            <Var>{name(leaders[0]!)}</Var> or <Var>{name(leaders[1]!)}</Var>? You switched once.
+          </T>
+        ) : switches.length === 2 ? (
+          <T>
+            <Var>{name(leaders[0]!)}</Var> or <Var>{name(leaders[1]!)}</Var>? You switched twice.
           </T>
         ) : (
           <T>
