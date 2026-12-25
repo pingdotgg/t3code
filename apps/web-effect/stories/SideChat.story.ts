@@ -268,5 +268,7 @@ it.effect("a side chat deleted on the machine says so, and its composer goes", (
     server.threads.removeThread(SIDE);
     yield* play.expect(Locator.text("This side chat was deleted.")).toExist();
     yield* play.expect(sideComposer).toBeAbsent();
+    // Focus recovery keeps focus in the pane, so the rest of a sentence stays out of the main chat.
+    yield* play.expect(Locator.attr("data-side-chat-pane")).toHaveAttribute("tabindex", "-1");
   }).pipe(Effect.provide(openSideChatApp)),
 );

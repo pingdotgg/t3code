@@ -188,6 +188,8 @@ const SideChatPaneModel = Schema.Struct({
   findRevealEntryId: Schema.NullOr(Schema.String),
   /** The first timeline item on screen, where a new find search starts. */
   firstVisibleRowId: Schema.NullOr(Schema.String),
+  /** The pane itself has focus, so it stays focusable when its chat comes back. */
+  paneFocused: Schema.optional(Schema.Boolean),
   /** A subagent's standing, for apps/web SideThreadPane's subagent header. */
   subagentPane: Schema.optional(Schema.NullOr(SubagentPane)),
   stoppingSubagent: Schema.optional(Schema.Boolean),
@@ -208,6 +210,8 @@ const SideChatPaneModel = Schema.Struct({
 export const SideChatPaneMessage = UiSchema.TaggedEnum({
   ReceivedSnapshot: {},
   ReceivedShells: {},
+  FocusedPane: {},
+  BlurredPane: {},
   ReceivedUnlistedThread: { thread: UnlistedThread },
   ReceivedParentTitle: { title: Schema.NullOr(Schema.String) },
   /** An MCP app's approved message: sent as the user's, queued after the active turn. */
@@ -702,6 +706,8 @@ const SideChatPaneBase = Html.component({
     LeftFileDrop: ($) => ($.model.fileDragActive ? $.evolve({ fileDragActive: false }) : $.model),
     DroppedFiles: ($, { files }) =>
       askComposer($.evolve({ fileDragActive: false }), ComposerAsk.Attach({ files })),
+    FocusedPane: ($) => ($.model.paneFocused === true ? $.model : $.evolve({ paneFocused: true })),
+    BlurredPane: ($) => ($.model.paneFocused === true ? $.evolve({ paneFocused: false }) : $.model),
     ReceivedShells: ($) =>
       !$.model.listed && listedIn($.queries.shells, $.props.threadId)
         ? $.evolve({ listed: true })
@@ -1292,10 +1298,22 @@ const SideChatPaneBase = Html.component({
         bringBack: SideChatPaneMessage.PressedPoppedOutThread({ action: "bringBack" }),
         show: SideChatPaneMessage.PressedPoppedOutThread({ action: "show" }),
       });
-    if (props.poppedOut === true && props.embedded === true) {
-      return h.div
+    // apps/web SideThreadPane: a pane with no chat to hold focus takes it, so typing goes nowhere
+    // else. Focus recovery moves it here.
+    const paneRoot = (focusable: boolean) =>
+      h.div
         .attr("data-side-chat-pane", props.threadId)
-        .class("flex h-full min-h-0 min-w-0 flex-1 flex-col")
+        .attr("tabindex", focusable || model.paneFocused === true ? "-1" : undefined)
+        .on("focus", () => SideChatPaneMessage.FocusedPane())
+        // Switching windows blurs the pane too, but it keeps focus.
+        .on("blur", () =>
+          typeof document !== "undefined" && !document.hasFocus()
+            ? undefined
+            : SideChatPaneMessage.BlurredPane(),
+        );
+    if (props.poppedOut === true && props.embedded === true) {
+      return paneRoot(snapshot === null)
+        .class("flex h-full min-h-0 min-w-0 flex-1 flex-col outline-none")
         .children(poppedOutState());
     }
 
@@ -1323,9 +1341,8 @@ const SideChatPaneBase = Html.component({
     if (snapshot === null || missing) {
       // A tab opens for side chats and subagents only, so an unloaded one is still one of them.
       const sideChat = snapshot?.meta.parentLink === "sideChat";
-      return h.div
-        .attr("data-side-chat-pane", props.threadId)
-        .class("flex h-full min-h-0 min-w-0 flex-1 flex-col")
+      return paneRoot(true)
+        .class("flex h-full min-h-0 min-w-0 flex-1 flex-col outline-none")
         .children(
           header,
           (missing || loadFailed) &&
@@ -1342,16 +1359,14 @@ const SideChatPaneBase = Html.component({
     }
 
     if (props.poppedOut === true) {
-      return h.div
-        .attr("data-side-chat-pane", props.threadId)
-        .class("flex h-full min-h-0 min-w-0 flex-1 flex-col")
+      return paneRoot(false)
+        .class("flex h-full min-h-0 min-w-0 flex-1 flex-col outline-none")
         .children(header, poppedOutState());
     }
 
     return (
-      h.div
-        .attr("data-side-chat-pane", props.threadId)
-        .class("relative flex h-full min-h-0 min-w-0 flex-1 flex-col")
+      paneRoot(false)
+        .class("relative flex h-full min-h-0 min-w-0 flex-1 flex-col outline-none")
         // apps/web: a side chat takes file drops anywhere, as the main chat does.
         .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
         .on("drop", ({ files }) => SideChatPaneMessage.DroppedFiles({ files: [...files] }))

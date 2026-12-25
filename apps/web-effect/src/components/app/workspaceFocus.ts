@@ -213,6 +213,15 @@ function recoverFocus(doc: Document, history: FocusHistory, event: FocusEvent): 
           ) ?? (area && pane.contains(area) && isVisible(area) ? area : undefined));
     if (remounted) remounted.focus({ preventScroll: true });
     else if (neighbour) neighbour.focus({ preventScroll: true });
+    // A side chat whose chat went away keeps focus, or the rest of a sentence would go to the main
+    // composer.
+    else if (
+      pane instanceof HTMLElement &&
+      !paneArea &&
+      pane.isConnected &&
+      pane.hasAttribute("tabindex")
+    )
+      pane.focus({ preventScroll: true });
     else if (
       recoveryArea === undefined ||
       !(paneArea
