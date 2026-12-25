@@ -23,6 +23,10 @@ import type {
 } from "@pierre/diffs";
 import type { CodeViewAnnotationArgs, CodeViewDiffItem, CodeViewHandle } from "@pierre/diffs/react";
 import { SOURCE_CONTROL_MEDIA_ASSET } from "@t3tools/contracts/assets";
+import {
+  squashAtomCommandFailure,
+  type AtomCommandResult,
+} from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
@@ -78,6 +82,7 @@ import {
   pullRequestFindingKey,
   type PullRequestChatSubject,
   type PullRequestFinding,
+  readableFailure,
 } from "./pullRequestDetail.logic";
 import {
   canEditPullRequestComment,
@@ -1347,13 +1352,23 @@ function PullRequestCodeTab({
   };
 
   const runThreadCommand = useStableCallback(
-    async (label: string, run: () => Promise<{ readonly _tag: string }>): Promise<boolean> => {
+    async (
+      label: string,
+      run: () => Promise<AtomCommandResult<unknown, unknown>>,
+      failureHint?: string,
+    ): Promise<boolean> => {
       if (threadPending) return false;
       setThreadPending(true);
       const result = await run();
       setThreadPending(false);
       if (result._tag === "Failure") {
-        toastManager.add({ type: "error", title: label });
+        toastManager.add({
+          type: "error",
+          title: label,
+          ...(failureHint !== undefined && {
+            description: readableFailure(squashAtomCommandFailure(result), failureHint),
+          }),
+        });
         return false;
       }
       onRefresh();
@@ -1395,11 +1410,14 @@ function PullRequestCodeTab({
         return result.value;
       }}
       onReply={(body) =>
-        runThreadCommand(messages(msg("Reply could not be posted")), () =>
-          replyToThread({
-            environmentId,
-            input: { ...reference, threadId: thread.id, body },
-          }),
+        runThreadCommand(
+          messages(msg("Reply could not be posted")),
+          () =>
+            replyToThread({
+              environmentId,
+              input: { ...reference, threadId: thread.id, body },
+            }),
+          messages(msg("Try again.")),
         )
       }
       canEditComment={(comment) =>

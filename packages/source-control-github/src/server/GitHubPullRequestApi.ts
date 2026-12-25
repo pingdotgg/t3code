@@ -1,4 +1,5 @@
 import { isCommitSha, normalizeHost } from "@t3tools/source-control-core/server/pullRequestUtils";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import {
   diffFileSection,
@@ -283,6 +284,18 @@ export class GitHubSubjectScopeError extends Schema.TaggedError<GitHubSubjectSco
   }
 }
 
+export class GitHubReplyPendingError extends Schema.TaggedError<GitHubReplyPendingError>()(
+  "GitHubReplyPendingError",
+  {
+    cwd: Schema.String,
+    number: Schema.Int,
+  },
+) {
+  override get message(): string {
+    return "GitHub saved the reply as a draft only you can see. Submit your pending review on GitHub to publish it. Replying again adds a second copy.";
+  }
+}
+
 export class GitHubWorkflowApprovalRefusedError extends Schema.TaggedError<GitHubWorkflowApprovalRefusedError>()(
   "GitHubWorkflowApprovalRefusedError",
   {
@@ -385,6 +398,7 @@ export type GitHubPullRequestApiError =
   | GitHubDiffFileContentsUnavailableError
   | GitHubRepositorySelectorError
   | GitHubSubjectScopeError
+  | GitHubReplyPendingError
   | GitHubWorkflowApprovalRefusedError
   | GitHubWorkflowApprovalHeadUnavailableError
   | GitHubWorkflowApprovalHeadChangedError
@@ -1337,6 +1351,7 @@ export const make = Effect.gen(function* () {
       value: { accountId: string; viewer: string };
     }
   >();
+  const replyLocks = yield* KeyedLock.make<string>();
   const identityLocks = new Map<string, { gate: Semaphore.Semaphore; users: number }>();
   const RoutingIdentity = Schema.Struct({
     id: PositiveInt,
@@ -4118,9 +4133,18 @@ export const make = Effect.gen(function* () {
       const target = { ...input, operation: "replyToReviewThread" };
       return requireThreadOfPullRequest(target).pipe(
         Effect.andThen(
-          client
-            .AddReviewThreadReply({ threadId: input.threadId, body: input.body })
-            .pipe(graphql(target), Effect.asVoid),
+          // GitHub leaves some of the replies one account sends to a pull request at once pending.
+          replyLocks.withLock(
+            `${normalizeHost(input.host)}/${input.repository.toLowerCase()}#${input.number}`,
+            client
+              .AddReviewThreadReply({ threadId: input.threadId, body: input.body })
+              .pipe(graphql(target)),
+          ),
+        ),
+        Effect.flatMap((result) =>
+          result.addPullRequestReviewThreadReply?.comment?.state === "PENDING"
+            ? Effect.fail(new GitHubReplyPendingError({ cwd: input.cwd, number: input.number }))
+            : Effect.void,
         ),
       );
     }),

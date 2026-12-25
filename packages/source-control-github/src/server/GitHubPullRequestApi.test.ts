@@ -3512,6 +3512,53 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  // regression: #65628 GitHub leaves some of the replies it receives at once pending
+  it.effect("sends overlapping replies to one pull request one at a time", () =>
+    Effect.gen(function* () {
+      const firstSent = yield* Deferred.make<void>();
+      const answerFirst = yield* Deferred.make<void>();
+      const answer = output(
+        encodeJson({
+          data: {
+            addPullRequestReviewThreadReply: { comment: { id: "PRRC_1", state: "SUBMITTED" } },
+          },
+        }),
+      );
+      mockedExecute.mockImplementation((call) =>
+        call.kind === "graphql" && call.variables?.threadId === "PRRT_1"
+          ? Deferred.succeed(firstSent, undefined).pipe(
+              Effect.andThen(Deferred.await(answerFirst)),
+              Effect.as(answer),
+            )
+          : Effect.succeed(answer),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const reply = (number: number, threadId: string) =>
+        cli.replyToReviewThread({
+          cwd: "/w",
+          repository: "acme/web",
+          host: "github.com",
+          number,
+          threadId,
+          threadVerified: true,
+          body: "Fixed.",
+        });
+      const sent = () => variablesOf("AddReviewThreadReply").map(({ threadId }) => threadId);
+
+      const first = yield* Effect.forkChild(reply(7, "PRRT_1"));
+      yield* Deferred.await(firstSent);
+      const second = yield* Effect.forkChild(reply(7, "PRRT_2"), { startImmediately: true });
+      // Another pull request does not wait, and by its answer the second reply would have been sent.
+      yield* reply(8, "PRRT_3");
+      assert.deepStrictEqual(sent(), ["PRRT_1", "PRRT_3"]);
+
+      yield* Deferred.succeed(answerFirst, undefined);
+      yield* Fiber.join(first);
+      yield* Fiber.join(second);
+      assert.deepStrictEqual(sent(), ["PRRT_1", "PRRT_3", "PRRT_2"]);
+    }),
+  );
+
   it.effect("decodes reviewers, labels and workflow checks without another detail read", () =>
     Effect.gen(function* () {
       mockedExecute.mockReturnValue(

@@ -38,6 +38,7 @@ mutation AddReviewThreadReply($threadId: ID!, $body: String!) {
   addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $threadId, body: $body }) {
     comment {
       id
+      state
     }
   }
 }
