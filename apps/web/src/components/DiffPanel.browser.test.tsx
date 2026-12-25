@@ -1030,7 +1030,10 @@ it("hides Latest turn in the diff scope menu until a turn completes", async () =
 it("reopens at the line it was left on in a file past the first batch", async () => {
   using context = setup("origin/orphan");
   const metadata = preview();
-  const lines = Array.from({ length: 1000 }, (_, index) => `SELECT ${index + 1};`);
+  const lines = Array.from(
+    { length: 1000 },
+    (_, index) => `SELECT ${index + 1}${", wrapped".repeat((index % 6) * 6)};`,
+  );
   const files = Array.from({ length: 6 }, (_, index) => ({
     path: `file-${index}.sql`,
     previousPath: null,
