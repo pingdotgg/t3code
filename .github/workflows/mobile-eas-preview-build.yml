@@ -52,7 +52,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          fetch-depth: 0
+          # Only HEAD and the one build tag are read; the full history is not.
+          fetch-depth: 1
 
       - id: record
         name: Check build record
@@ -114,7 +115,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          fetch-depth: 0
+          # Only HEAD and the one build tag are read; the full history is not.
+          fetch-depth: 1
 
       - name: Setup Node
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
@@ -190,7 +192,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          fetch-depth: 0
+          # Only HEAD and the one build tag are read; the full history is not.
+          fetch-depth: 1
 
       - name: Record build
         uses: ./.github/actions/record-build-tag
