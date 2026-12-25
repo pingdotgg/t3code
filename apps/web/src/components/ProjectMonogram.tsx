@@ -2,6 +2,9 @@ import type { ProjectIconColor } from "@t3tools/contracts/project";
 import { projectIconColorClassName } from "../projectIconColors";
 import { cn } from "~/lib/utils";
 
+/** Glyphs about one em wide, twice a Latin letter in the mono font. */
+const WIDE_GLYPH =
+  /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}\p{Emoji_Presentation}\uFF01-\uFF60]/u;
 const monogramSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 export function ProjectMonogram({
@@ -18,7 +21,14 @@ export function ProjectMonogram({
     <span
       aria-hidden="true"
       data-slot="project-monogram"
-      className={cn("inline-flex size-4 shrink-0 items-center justify-center", className)}
+      // Chat text draws the tile from these instead of the SVG; see index.css.
+      data-monogram={text}
+      data-monogram-wide={WIDE_GLYPH.test(text) ? "" : undefined}
+      className={cn(
+        "inline-flex size-4 shrink-0 items-center justify-center",
+        className,
+        projectIconColorClassName(color),
+      )}
     >
       <svg
         viewBox="0 0 16 16"
