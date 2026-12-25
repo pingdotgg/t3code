@@ -381,6 +381,8 @@ interface PendingPiPrompt {
   readonly node: OrchestrationV2ExecutionNode;
   readonly turnItem: OrchestrationV2TurnItem;
   readonly customAnswerRoute: PiCustomAnswerRoute | undefined;
+  /** Asked with no turn or wake running, so no turn's end settles it. */
+  readonly betweenTurns: boolean;
 }
 
 /**
@@ -1925,9 +1927,14 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
 
       const cancelPendingPrompts = Effect.fn("PiAdapter.cancelPendingPrompts")(function* (
         resolvedAt: DateTime.Utc,
+        keepBetweenTurns = false,
       ) {
-        const pending = Array.from(pendingPrompts.values());
-        pendingPrompts.clear();
+        const pending: Array<PendingPiPrompt> = [];
+        for (const [requestId, prompt] of pendingPrompts) {
+          if (keepBetweenTurns && prompt.betweenTurns) continue;
+          pendingPrompts.delete(requestId);
+          pending.push(prompt);
+        }
         customAnswerFollowUps.clear();
         yield* Effect.forEach(pending, (prompt) => cancelPrompt(prompt, resolvedAt), {
           discard: true,
@@ -2149,6 +2156,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           node,
           turnItem,
           customAnswerRoute: askUser?.customAnswerRoute,
+          // A wake's dialog has no turn id yet but belongs to the turn that adopts the wake.
+          betweenTurns: turn === null && pendingWake === null,
         };
         pendingPrompts.set(String(requestId), pending);
         yield* emit({
@@ -2303,7 +2312,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             turn.activeProviderRetry = null;
           }
         }
-        yield* cancelPendingPrompts(completedAt);
+        yield* cancelPendingPrompts(completedAt, !closed);
         // Stop or process exit drops Pi's queue, so an unread steer was lost; otherwise Pi read it before settling.
         for (const messageId of turn.unreadSteers.splice(0)) {
           yield* emitSteerStatus(
@@ -4241,12 +4250,13 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         idleTimeoutMs: PI_IDLE_CACHE_WARMING_MS,
         events: Stream.fromQueue(events),
         backgroundTasksEndWithProcess: true,
-        // An async pi-subagents run or outlived open tool dies with the Pi process, so the session stays loaded.
+        // An async pi-subagents run, open dialog or outlived open tool dies with the Pi process, so the session stays loaded.
         hasPendingBackgroundWork: Effect.sync(
           () =>
             pendingWake !== null ||
             piAsyncRuns.size > 0 ||
             asyncCompletionWakeHolds.size > 0 ||
+            pendingPrompts.size > 0 ||
             hasOutlivedOpenTools(),
         ),
         hasPendingBackgroundWorkForThread: (providerThread, probe) =>

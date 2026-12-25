@@ -2997,6 +2997,31 @@ describe("PiAdapter", () => {
       yield* finishTurn(thread, fake, "second");
 
       assert.isEmpty(fake.requestsOf("extension_ui_response"));
+      assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+
+      yield* harness.session.respondToRuntimeRequest({
+        requestId: request.id,
+        answers: { "ui-idle": "B" },
+      });
+      assert.equal((yield* fake.takeRequest("extension_ui_response"))["value"], "B");
+      assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+    }),
+  );
+
+  piTest(
+    "cancels a dialog asked during a wake when the turn that adopts the wake ends",
+    Effect.gen(function* () {
+      const { fake, harness, thread, offers } = yield* openPi({ withOffers: true });
+      yield* fake.emit(pi.agentStart);
+      yield* Queue.take(offers);
+      yield* fake.emit(pi.select("ui-wake", "Which way?", ["A", "B"]));
+      const request = yield* harness.awaitRequest();
+      assert.isNull(request.providerTurnId);
+
+      yield* finishTurn(thread, fake);
+
+      assert.isTrue((yield* fake.takeRequest("extension_ui_response"))["cancelled"]);
+      assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
     }),
   );
 
