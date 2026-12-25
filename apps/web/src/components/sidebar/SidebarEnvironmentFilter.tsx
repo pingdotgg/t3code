@@ -1,4 +1,5 @@
-import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { useGT } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon, ServerIcon } from "lucide-react";
 import { useId, useState } from "react";
@@ -33,7 +34,9 @@ export function SidebarEnvironmentFilter(props: {
         className="flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-left text-base outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:min-h-7 sm:text-sm"
       >
         <ServerIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1 truncate">{props.label}</span>
+        <span dir="auto" className="min-w-0 flex-1 truncate">
+          {props.label}
+        </span>
         {expanded ? (
           <ChevronUpIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
         ) : (
@@ -83,7 +86,9 @@ export function SidebarEnvironmentFilter(props: {
                 kind={props.machineByEnvironmentId.get(environment.environmentId) ?? "server"}
                 className="size-3.5 shrink-0 text-muted-foreground"
               />
-              <span className="min-w-0 flex-1 truncate">{environment.label}</span>
+              <span dir="auto" className="min-w-0 flex-1 truncate">
+                {environment.label}
+              </span>
               {environment.environmentId === props.primaryEnvironmentId ? (
                 <span className="text-xs text-muted-foreground">{gt`This machine`}</span>
               ) : null}

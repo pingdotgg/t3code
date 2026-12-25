@@ -1,3 +1,5 @@
+import * as NodeModule from "node:module";
+
 import { FileFinder, type GrepResult, type WatchEvent } from "@ff-labs/fff-node";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterEach, expect, it } from "@effect/vitest";
@@ -5,7 +7,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -53,6 +55,7 @@ it.live("keeps file filters and whitespace in regex searches", () =>
     expect(yield* paths("src/ ^  hello")).toEqual(["src/app.ts"]);
     expect(yield* paths("^  hello src/")).toEqual(["src/app.ts"]);
     expect(yield* paths("(?x)^  hello")).toEqual(["other/app.ts"]);
+    expect(yield* paths("(?-x)^  hello")).toEqual(["src/app.ts"]);
     const caseSensitive = yield* searchIndex.searchContents({
       query: "^  HELLO",
       limit: 10,
@@ -645,14 +648,21 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
     );
     yield* fileSystem.writeFileString(path.join(cwd, "élan.txt"), "!élan\nhello\n");
     yield* fileSystem.writeFileString(path.join(cwd, "other.txt"), "!élan\nhello\nfunción {a,b}\n");
+    const loneWords = ["!lone", "src/*", "*.md", "!x\\new"];
+    const loneFiles = ["lone.md", "other.md", "src/lone.rs"];
+    for (const file of loneFiles) {
+      yield* fileSystem.writeFileString(path.join(cwd, file), loneWords.join("\n"));
+    }
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+    // fff reads files newest first, so words.md's 100 capped matches can come before notes.md.
     const search = (query: string, wholeWord = false, caseSensitive = false) =>
       searchIndex
-        .searchContents({ query, limit: 10, caseSensitive, wholeWord, useRegex: false })
+        .searchContents({ query, limit: 200, caseSensitive, wholeWord, useRegex: false })
         .pipe(
           Effect.map((result) =>
             result.matches
               .filter((match) => wholeWord || match.path === "notes.md")
+              .toSorted((a, b) => a.path.localeCompare(b.path) || a.lineNumber - b.lineNumber)
               .map(({ path, lineNumber, matchRanges }) => [path, lineNumber, matchRanges]),
           ),
         );
@@ -731,7 +741,14 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
       ["café  au", [["src/notes.rs", 4]]],
       ["é\n*foo", []],
       ["É\u00a0*FOO", [["notes.md", 10]]],
-      ["!élan", [["other.txt", 1]]],
+      // A lone word is text, so it finds the file it would leave out as a filter.
+      [
+        "!élan",
+        [
+          ["other.txt", 1],
+          ["élan.txt", 1],
+        ],
+      ],
       ["élan !ÉLAN.TXT", [["other.txt", 1]]],
       ["FUNCIÓN {A,B}", [["other.txt", 3]]],
     ] as const) {
@@ -742,7 +759,22 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
         wholeWord: false,
         useRegex: false,
       });
-      expect(result.matches.map(({ path, lineNumber }) => [path, lineNumber])).toEqual(expected);
+      expect(result.matches.map(({ path, lineNumber }) => [path, lineNumber]).toSorted()).toEqual(
+        expected,
+      );
+    }
+    for (const query of loneWords) {
+      for (const caseSensitive of [false, true]) {
+        const result = yield* searchIndex.searchContents({
+          query,
+          limit: 10,
+          caseSensitive,
+          wholeWord: false,
+          useRegex: false,
+        });
+        const files = result.matches.map((match) => match.path).toSorted();
+        expect({ query, caseSensitive, files }).toEqual({ query, caseSensitive, files: loneFiles });
+      }
     }
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
@@ -1110,6 +1142,8 @@ it.effect("rereads the folders that changed since the last symlink scan", () =>
     for (const directory of directories.filter((directory) => directory !== "late")) {
       yield* fs.makeDirectory(path.join(cwd, directory));
     }
+    // A past mtime makes adding the link change the stamp even on a coarse filesystem clock.
+    yield* fs.utimes(path.join(cwd, "linked"), 0, 0);
     yield* fs.writeFileString(path.join(cwd, "target"), "target\n");
     yield* fs.writeFileString(path.join(cwd, "kept"), "kept\n");
 
@@ -1141,10 +1175,35 @@ it.effect("rereads the folders that changed since the last symlink scan", () =>
       return entries.filter((entry) => entry.kind === "file").map((entry) => entry.path);
     });
 
-    expect(yield* listLinks).toEqual([]);
+    // The index reads folders through node:fs/promises, whose ESM exports follow this object.
+    const fsPromises: { readdir: (target: string, ...rest: Array<never>) => Promise<unknown> } =
+      NodeModule.createRequire(import.meta.url)("node:fs/promises");
+    const readdir = fsPromises.readdir;
+    const readFolders: string[] = [];
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        fsPromises.readdir = (target, ...rest) => {
+          const relative = path.relative(cwd, target);
+          if (!relative.startsWith("..")) readFolders.push(relative.split(path.sep).join("/"));
+          return readdir(target, ...rest);
+        };
+        NodeModule.syncBuiltinESMExports();
+      }),
+      () =>
+        Effect.sync(() => {
+          fsPromises.readdir = readdir;
+          NodeModule.syncBuiltinESMExports();
+        }),
+    );
 
+    expect(yield* listLinks).toEqual([]);
+    expect(readFolders.toSorted()).toEqual(["", "late", "linked", "tree", "tree/sub"]);
+
+    // The first scan's reads are reused: only the changed folder and the unreadable one are read.
+    readFolders.length = 0;
     yield* fs.symlink(path.join(cwd, "target"), path.join(cwd, "linked/link"));
     expect(yield* listLinks).toEqual(["linked/link"]);
+    expect(readFolders.toSorted(), "folders reread after one change").toEqual(["late", "linked"]);
 
     // A link's target changes outside the link's folder, and `late` could not be read before.
     yield* fs.remove(path.join(cwd, "target"));

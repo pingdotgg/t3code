@@ -6,16 +6,15 @@ import {
   EventId,
   MessageId,
   NodeId,
-  type OrchestrationV2DomainEvent,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -609,6 +608,19 @@ it.live("puts restored folders back when a later folder's restore fails", () =>
         last,
         yield* thread.run(last, "rev-parse", "--git-path", "index.lock"),
       );
+      // Staged for a commit, then edited again.
+      for (const cwd of Object.values(folders)) {
+        yield* write(path.join(cwd, "staged.txt"), "staged");
+        yield* thread.run(cwd, "add", "a.txt", "staged.txt");
+        yield* write(path.join(cwd, "staged.txt"), "edited");
+      }
+      const staging = Effect.forEach(Object.values(folders), (cwd) =>
+        Effect.all([
+          thread.run(cwd, "ls-files", "--stage"),
+          thread.run(cwd, "status", "--porcelain"),
+        ]),
+      );
+      const before = yield* staging;
       yield* write(lock, "");
 
       const failed = yield* thread.rewind(1).pipe(Effect.flip);
@@ -622,6 +634,7 @@ it.live("puts restored folders back when a later folder's restore fails", () =>
         ]),
         ["2", "2", "2"],
       );
+      assert.deepEqual(yield* staging, before);
       const recorded = yield* thread.recorded;
       assert.deepEqual(recorded.runs, ["completed", "completed"]);
       assert.deepEqual(recorded.checkpoints.api, { 0: "ready", 1: "ready", 2: "ready" });

@@ -4,7 +4,7 @@ import {
   type OrchestrationV2CommandOutputFrame,
   type OrchestrationV2SubscribeCommandOutputInput,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import {
   appendTerminalOutputScreen,
   EMPTY_TERMINAL_OUTPUT_SCREEN,
@@ -277,7 +277,14 @@ export const make = Effect.gen(function* () {
             if (settledAtSubscribe) {
               observeRead?.("command", [{ ...settled, output: output.text }]);
             }
-            return { kind: "replace", ...output, running: false };
+            return {
+              kind: "replace",
+              ...output,
+              ...(settled.savedOutputPath !== undefined
+                ? { savedOutputPath: settled.savedOutputPath }
+                : {}),
+              running: false,
+            };
           }
           if (subscriber.needsReplace || tail === undefined) {
             if (subscriber.overflowed) throttle = COMMAND_OUTPUT_REPLACE_INTERVAL_MS;
