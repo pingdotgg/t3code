@@ -30,6 +30,9 @@ export function ModelRowContent(
     },
 ) {
   const gt = useGT();
+  // Custom models often share a long path, so cut its middle and keep the model name visible.
+  // Android only middle-ellipsizes a single line.
+  const isPath = props.option.label.includes("/");
   const badge = props.option.providerBadge;
   const disabled =
     props.option.isUnavailable === true || (props.option.isHidden === true && !props.selected);
@@ -90,7 +93,8 @@ export function ModelRowContent(
                 "min-w-0 shrink text-base text-foreground",
                 props.selected ? "font-t3-semibold" : "font-t3-medium",
               )}
-              numberOfLines={2}
+              numberOfLines={isPath ? 1 : 2}
+              ellipsizeMode={isPath ? "middle" : "tail"}
             >
               {props.option.label}
             </Text>
