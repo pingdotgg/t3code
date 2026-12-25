@@ -330,6 +330,23 @@ it.effect("leaves threads in other projects alone", () =>
   ),
 );
 
+it.effect("does not discover sibling Scratch thread repositories as tracked folders", () =>
+  withScratch(({ baseDir }) =>
+    Effect.gen(function* () {
+      const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
+      const projects = yield* ProjectService.ProjectService;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const siblingRepo = path.join(baseDir, "scratch", "2026-12-09-old-thread", "repo");
+      yield* fileSystem.makeDirectory(path.join(siblingRepo, ".git"), { recursive: true });
+
+      const { projectId } = yield* scratch.ensureScratchProject;
+      const project = Option.getOrThrow(yield* projects.getById(projectId));
+      assert.deepEqual(project.trackedFolders, []);
+    }),
+  ),
+);
+
 const GIT_IDENTITY_KEYS = [
   "GIT_AUTHOR_NAME",
   "GIT_AUTHOR_EMAIL",

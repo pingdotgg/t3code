@@ -57,6 +57,7 @@ import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import { isScratchFolderRoot } from "../project/ManagedProjectFolders.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -734,6 +735,8 @@ const make = Effect.gen(function* () {
   const plan: TaskFolders["Service"]["plan"] = Effect.fn("TaskFolders.plan")(function* (input) {
     const project = yield* readProject("plan", input.projectId);
     const projectRoot = path.resolve(project.workspaceRoot);
+    // Scratch holds unrelated per-thread folders, never a shared multi-repository worktree.
+    if (yield* isScratchFolderRoot(projectRoot, config.baseDir, fileSystem, path)) return null;
     const classified = yield* Effect.forEach(
       yield* trackedFolders(project),
       (folder) => {

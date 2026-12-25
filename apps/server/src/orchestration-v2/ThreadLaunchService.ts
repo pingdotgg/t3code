@@ -2072,6 +2072,7 @@ const make = Effect.gen(function* () {
     Effect.fn("ThreadLaunchService.resolveClientWorkspaceStrategy")(function* (input) {
       const strategy = input.workspaceStrategy;
       if (strategy.type !== "worktree") return strategy;
+      if (yield* managedFolders.isScratchProject(input.projectId)) return { type: "root" };
       const { baseRef, plainProjectBaseRef, ...worktree } = strategy;
       const hasSelectedRepositories = (worktree.repositories?.length ?? 0) > 0;
       if (baseRef !== undefined && hasSelectedRepositories) return { ...worktree, baseRef };
@@ -2106,6 +2107,12 @@ const make = Effect.gen(function* () {
 
   const childWorktreeRepositories: ThreadLaunchService["Service"]["childWorktreeRepositories"] =
     Effect.fn("ThreadLaunchService.childWorktreeRepositories")(function* (input) {
+      if (yield* managedFolders.isScratchProject(input.projectId)) {
+        return yield* new TaskFolderError({
+          operation: "plan",
+          detail: "No project (Scratch) has no shared Git repository for a worktree child.",
+        });
+      }
       const parentFolder =
         input.parentWorktreePath === null
           ? null
