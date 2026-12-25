@@ -79,6 +79,13 @@ export function useSearchToolbarInset(search: AppBarSearch | undefined): number 
     : 0;
 }
 
+/** Where a full-screen list with an AppBar `search` ends: clear of its toolbar and the screen's edge. */
+export function useSearchListBottomInset(search: AppBarSearch | undefined): number {
+  const insets = useSafeAreaInsets();
+  const toolbar = useSearchToolbarInset(search);
+  return toolbar + (Platform.OS === "ios" ? 18 : Math.max(insets.bottom, 18) + 18);
+}
+
 /** Where a sheet's scrolling content ends: clear of the bottom safe area, with a little room. */
 export function useSheetContentBottomInset(): number {
   const insets = useSafeAreaInsets();
