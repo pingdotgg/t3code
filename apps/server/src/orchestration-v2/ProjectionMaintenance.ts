@@ -19,7 +19,7 @@ import {
   makeStepRetention,
   runForkSource,
   shownThreads,
-  shownThreadsIncompleteForProject,
+  shownThreadsIncomplete,
 } from "./StepRetention.ts";
 
 export class ProjectionMaintenanceError extends Schema.TaggedError<ProjectionMaintenanceError>()(
@@ -551,7 +551,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = candidate.thread_id
       WHERE thread.deleted_at IS NOT NULL
         AND thread.thread_id NOT IN (SELECT thread_id FROM shown WHERE thread_id IS NOT NULL)
-        AND NOT ${shownThreadsIncompleteForProject(sql, "thread")}
+        AND NOT ${shownThreadsIncomplete(sql)}
         -- Earlier effects still read the thread; a later purge or sweep takes it.
         AND NOT EXISTS (
           SELECT 1 FROM orchestration_v2_effect_outbox AS effect

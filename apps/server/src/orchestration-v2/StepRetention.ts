@@ -30,10 +30,7 @@ const encodeItem = Schema.encodeSync(Schema.fromJsonString(OrchestrationV2TurnIt
 /** Names the row that holds the newest compaction whose earlier output is already gone. */
 export const expiredOutputMark = (threadId: string) => `expired-output:${threadId}`;
 
-const hasUsableForkAncestry = (
-  sql: SqlClient.SqlClient,
-  column: "thread" | "fork" | "unresolved" | "ev",
-) => {
+const hasUsableForkAncestry = (sql: SqlClient.SqlClient, column: "thread" | "fork" | "ev") => {
   const payload = sql(`${column}.payload_json`);
   return sql`COALESCE(CASE
     WHEN json_valid(${payload})
@@ -112,49 +109,24 @@ export const shownThreads = (sql: SqlClient.SqlClient) => sql`shown(thread_id) A
   )`;
 
 /**
- * True when a live thread or shown fork in the candidate thread's project lacks usable fork
- * ancestry in both its projection and thread events (run forks stay within one project).
+ * True when an intermediate fork already in `shown` lacks usable ancestry in both its projection
+ * and thread events, so further ancestors (even across project moves) cannot be enumerated.
  */
-export const shownThreadsIncompleteForProject = (
-  sql: SqlClient.SqlClient,
-  candidateAlias: "thread",
-) => {
-  const projectId = sql(`${candidateAlias}.project_id`);
-  return sql`(
-    EXISTS (
-      SELECT 1
-      FROM orchestration_v2_projection_threads AS unresolved
-      WHERE unresolved.deleted_at IS NULL
-        AND unresolved.project_id = ${projectId}
-        AND NOT ${hasUsableForkAncestry(sql, "unresolved")}
-        AND NOT EXISTS (
-          SELECT 1 FROM orchestration_events AS ev
-            INDEXED BY idx_orchestration_events_agent_stream_sequence
-          WHERE ev.application_event_version = 2
-            AND ev.aggregate_kind = 'thread'
-            AND ev.stream_id = unresolved.thread_id
-            AND ev.event_type LIKE 'thread.%'
-            AND ${hasUsableForkAncestry(sql, "ev")}
-        )
-    )
-    OR EXISTS (
-      SELECT 1
-      FROM shown
-      JOIN orchestration_v2_projection_threads AS fork ON fork.thread_id = shown.thread_id
-      WHERE fork.project_id = ${projectId}
-        AND NOT ${hasUsableForkAncestry(sql, "fork")}
-        AND NOT EXISTS (
-          SELECT 1 FROM orchestration_events AS ev
-            INDEXED BY idx_orchestration_events_agent_stream_sequence
-          WHERE ev.application_event_version = 2
-            AND ev.aggregate_kind = 'thread'
-            AND ev.stream_id = fork.thread_id
-            AND ev.event_type LIKE 'thread.%'
-            AND ${hasUsableForkAncestry(sql, "ev")}
-        )
-    )
+export const shownThreadsIncomplete = (sql: SqlClient.SqlClient) => sql`EXISTS (
+    SELECT 1
+    FROM shown
+    JOIN orchestration_v2_projection_threads AS fork ON fork.thread_id = shown.thread_id
+    WHERE NOT ${hasUsableForkAncestry(sql, "fork")}
+      AND NOT EXISTS (
+        SELECT 1 FROM orchestration_events AS ev
+          INDEXED BY idx_orchestration_events_agent_stream_sequence
+        WHERE ev.application_event_version = 2
+          AND ev.aggregate_kind = 'thread'
+          AND ev.stream_id = fork.thread_id
+          AND ev.event_type LIKE 'thread.%'
+          AND ${hasUsableForkAncestry(sql, "ev")}
+      )
   )`;
-};
 
 /**
  * Deletes tool calls, their output and reasoning that nobody reads anymore. Messages, answers,
@@ -163,6 +135,7 @@ export const shownThreadsIncompleteForProject = (
 export const makeStepRetention = (sql: SqlClient.SqlClient) => {
   const stepTypes = sql.in(DEFERRED_WORK_ITEM_TYPES);
   // Both rules check this again in their write, since a pass runs for hours beside new forks.
+  // Both shown checks stay non-correlated so SQLite evaluates the CTE once per statement.
   const protectedThread = sql`(
     -- Restoring files checks a side chat's steps to learn whether it touched them.
     CASE
@@ -170,11 +143,13 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
       THEN json_extract(thread.payload_json, '$.lineage.sideChat') IS 1
       ELSE 1
     END
+    OR thread.thread_id IN (
+      WITH RECURSIVE ${shownThreads(sql)}
+      SELECT thread_id FROM shown WHERE thread_id IS NOT NULL
+    )
     OR EXISTS (
       WITH RECURSIVE ${shownThreads(sql)}
-      SELECT 1
-      WHERE thread.thread_id IN (SELECT thread_id FROM shown WHERE thread_id IS NOT NULL)
-        OR ${shownThreadsIncompleteForProject(sql, "thread")}
+      SELECT 1 WHERE ${shownThreadsIncomplete(sql)}
     )
   )`;
   // A provider's own subagent works in turns without a run.
