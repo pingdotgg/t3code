@@ -2051,33 +2051,43 @@ const make = Effect.gen(function* () {
     recreate,
   }) {
     const restoreFailed = fail("create", "Could not restore the worktrees");
-    // A project that lays its own folder out rebuilds it; whatever is still missing after that
-    // comes back as a plain checkout below.
-    const config = yield* projectFile(taskFolder.projectRoot);
-    // A package manager may replace an excluded dependency's worktree with its own clone. The
-    // thread resumes without it instead of refusing the clone, unless the project tracks it by hand.
-    const ignored = (config?.ignoreRepositories ?? []).map((entry) =>
-      path.resolve(taskFolder.projectRoot, entry),
+    const unlinked = yield* Effect.filter(taskFolder.repositories, (repository) =>
+      linkedGitDir(repository).pipe(Effect.map((gitDir) => gitDir === null)),
     );
-    const cloned = yield* Effect.filter(taskFolder.repositories, (repository) =>
-      ignored.some((root) => isWithinRoot(path, repository.repositoryPath, root)) &&
-      isWithinRoot(path, repository.repositoryPath, taskFolder.projectRoot) &&
-      isWithinRoot(path, repository.worktreePath, taskFolder.projectPath)
-        ? fileSystem.lstat(path.join(repository.worktreePath, ".git")).pipe(
-            Effect.map((stat) => stat.type === "Directory"),
-            Effect.orElseSucceed(() => false),
-          )
-        : Effect.succeed(false),
+    // A found repository can be deleted from the project, or a package manager can replace its
+    // worktree with a clone. The thread resumes without it, unless the project tracks it by hand.
+    const dead = yield* Effect.filter(
+      unlinked,
+      Effect.fnUntraced(function* (repository) {
+        if (
+          !isWithinRoot(path, repository.repositoryPath, taskFolder.projectRoot) ||
+          !isWithinRoot(path, repository.worktreePath, taskFolder.projectPath)
+        )
+          return false;
+        const sourceExists = yield* fileSystem
+          .exists(path.join(repository.repositoryPath, ".git"))
+          .pipe(Effect.orElseSucceed(() => true));
+        // With the whole project gone, as on an unplugged drive, nothing says this one was deleted.
+        if (!sourceExists)
+          return yield* taskFolder.projectIsWorktree
+            ? isRepository(taskFolder.projectRoot)
+            : exists(taskFolder.projectRoot);
+        const cloned = yield* fileSystem.lstat(path.join(repository.worktreePath, ".git")).pipe(
+          Effect.map((stat) => stat.type === "Directory"),
+          Effect.orElseSucceed(() => false),
+        );
+        return cloned && (yield* isRepository(repository.worktreePath));
+      }),
     );
     let repositories = taskFolder.repositories;
-    if (cloned.length > 0) {
+    if (dead.length > 0) {
       const project = yield* readProject("create", taskFolder.projectId);
       const explicit = new Set(
         project.trackedFolders
           .filter((folder) => !folder.discovered)
           .map((folder) => path.resolve(folder.path)),
       );
-      const stale = cloned.filter(
+      const stale = dead.filter(
         (repository) => !explicit.has(path.resolve(repository.repositoryPath)),
       );
       if (stale.length > 0) {
@@ -2085,6 +2095,8 @@ const make = Effect.gen(function* () {
         yield* store.put({ ...taskFolder, repositories });
       }
     }
+    // A project that lays its own folder out rebuilds it; whatever is still missing after that
+    // comes back as a plain checkout below.
     const present = yield* Effect.forEach(
       [taskFolder.projectPath, ...repositories.map((entry) => entry.worktreePath)],
       exists,
@@ -2144,7 +2156,12 @@ const make = Effect.gen(function* () {
         ...repositories.map((repository) => repository.repositoryPath),
       ]).pipe(Effect.mapError(restoreFailed));
     }
-    for (const repository of repositories.toSorted(
+    // Only a layout command can have changed the worktrees found linked above.
+    const unchecked =
+      layout === null
+        ? repositories.filter((repository) => unlinked.includes(repository))
+        : repositories;
+    for (const repository of unchecked.toSorted(
       (left, right) => depth(left.worktreePath) - depth(right.worktreePath),
     )) {
       yield* recreateMissing(repository);
