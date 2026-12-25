@@ -63,6 +63,7 @@ import {
 import { createMemoryStorage } from "./lib/storage";
 
 import {
+  COMPOSER_DRAFT_IMAGE_STORAGE_PREFIX,
   COMPOSER_DRAFT_STORAGE_KEY,
   subscribeComposerDraftModelReconciliation,
   deriveEffectiveComposerModelState,
@@ -646,9 +647,22 @@ describe("composerDraftStore context persistence", () => {
       vi.resetModules();
       return (await import("./composerDraftStore")).useComposerDraftStore;
     };
-    const savedDraft = () =>
-      JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string).state
+    const resolveSavedAttachments = (
+      attachments: ReadonlyArray<Record<string, unknown>>,
+    ): Array<Record<string, unknown>> =>
+      attachments.map((entry) => {
+        if (typeof entry.dataUrlKey !== "string") return entry;
+        const { dataUrlKey, ...rest } = entry;
+        return {
+          ...rest,
+          dataUrl: sharedStorage.getItem(`${COMPOSER_DRAFT_IMAGE_STORAGE_PREFIX}${dataUrlKey}`),
+        };
+      });
+    const savedDraft = () => {
+      const draft = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string).state
         .draftsByThreadKey[scopedThreadKey(threadRef)];
+      return draft ? { ...draft, attachments: resolveSavedAttachments(draft.attachments) } : draft;
+    };
     const saveFirstImage = async (uploader: DraftActions) => {
       uploader.setPrompt(threadRef, "uploader draft");
       uploader.addImages(threadRef, hydrateImagesFromPersisted([image]));
@@ -784,9 +798,171 @@ describe("composerDraftStore context persistence", () => {
       window.dispatchEvent(new Event("beforeunload"));
       expect(draft()?.nonPersistedImageIds).toEqual([]);
       const saved = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
-      expect(saved.state.draftsByThreadKey[scopedThreadKey(threadRef)]?.attachments).toEqual([
-        attachment,
-      ]);
+      const savedAttachment = saved.state.draftsByThreadKey[scopedThreadKey(threadRef)]
+        ?.attachments?.[0] as { dataUrlKey: string } & Record<string, unknown>;
+      expect(savedAttachment).toMatchObject({
+        id: attachment.id,
+        name: attachment.name,
+        mimeType: attachment.mimeType,
+        sizeBytes: attachment.sizeBytes,
+      });
+      expect(
+        sharedStorage.getItem(
+          `${COMPOSER_DRAFT_IMAGE_STORAGE_PREFIX}${savedAttachment.dataUrlKey}`,
+        ),
+      ).toBe(attachment.dataUrl);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
+  // regression: #65246 unsent image drafts forced every typing pause to rewrite all image bytes
+  it("stores draft images outside the main draft key and cleans them up when unreferenced", async () => {
+    const sharedStorage = createMemoryStorage();
+    vi.stubGlobal("localStorage", sharedStorage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.useFakeTimers();
+    vi.resetModules();
+    try {
+      const tab = await import("./composerDraftStore");
+      const store = tab.useComposerDraftStore.getState();
+      const firstRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("img-draft-1"));
+      const secondRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("img-draft-2"));
+      const typingRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("typing-thread"));
+      const payload = `data:image/png;base64,${"A".repeat(4096)}`;
+      const sharedAttachment = {
+        id: "shot-1",
+        name: "shot.png",
+        mimeType: "image/png",
+        sizeBytes: 3072,
+        dataUrl: payload,
+      };
+      const duplicateAttachment = { ...sharedAttachment, id: "shot-2" };
+
+      store.addImages(firstRef, tab.hydrateImagesFromPersisted([sharedAttachment]));
+      expect(await store.syncPersistedAttachments(firstRef, [sharedAttachment])).toBe(true);
+      store.addImages(secondRef, tab.hydrateImagesFromPersisted([duplicateAttachment]));
+      expect(await store.syncPersistedAttachments(secondRef, [duplicateAttachment])).toBe(true);
+
+      const rawDrafts = sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string;
+      expect(rawDrafts).not.toContain(payload);
+      const parsed = JSON.parse(rawDrafts);
+      const dataUrlKey = parsed.state.draftsByThreadKey[scopedThreadKey(firstRef)].attachments[0]
+        .dataUrlKey as string;
+      const imageKey = `${COMPOSER_DRAFT_IMAGE_STORAGE_PREFIX}${dataUrlKey}`;
+      expect(sharedStorage.getItem(imageKey)).toBe(payload);
+
+      const setSpy = vi.spyOn(sharedStorage, "setItem");
+      const getSpy = vi.spyOn(sharedStorage, "getItem");
+      store.setPrompt(typingRef, "typing without touching images");
+      await vi.advanceTimersByTimeAsync(300);
+
+      expect(setSpy.mock.calls.map(([key]) => key)).toEqual([COMPOSER_DRAFT_STORAGE_KEY]);
+      expect(
+        getSpy.mock.calls.every(([key]) => !key.startsWith(COMPOSER_DRAFT_IMAGE_STORAGE_PREFIX)),
+      ).toBe(true);
+
+      // Reloading in a new tab restores the full image bytes from the per-image key.
+      vi.resetModules();
+      const reloaded = await import("./composerDraftStore");
+      const restored = reloaded.useComposerDraftStore
+        .getState()
+        .getComposerDraft(firstRef)?.persistedAttachments;
+      expect(restored).toEqual([sharedAttachment]);
+
+      // Clearing one thread keeps the shared image key until the last reference is removed.
+      reloaded.useComposerDraftStore.getState().clearComposerContent(firstRef);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(sharedStorage.getItem(imageKey)).toBe(payload);
+
+      reloaded.useComposerDraftStore.getState().clearComposerContent(secondRef);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(sharedStorage.getItem(imageKey)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
+  it("migrates legacy inline images and keeps text saved when a new image hits storage quota", async () => {
+    const sharedStorage = createMemoryStorage();
+    const legacyRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("legacy-inline-thread"));
+    const quotaRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("quota-thread"));
+    const legacyAttachment = {
+      id: "legacy-img",
+      name: "legacy.png",
+      mimeType: "image/png",
+      sizeBytes: 1,
+      dataUrl: "data:image/png;base64,AA==",
+    };
+    sharedStorage.setItem(
+      COMPOSER_DRAFT_STORAGE_KEY,
+      JSON.stringify({
+        version: 9,
+        state: {
+          draftsByThreadKey: {
+            [scopedThreadKey(legacyRef)]: {
+              prompt: "legacy prompt",
+              attachments: [legacyAttachment],
+            },
+          },
+          draftThreadsByThreadKey: {},
+          logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+        },
+      }),
+    );
+
+    vi.stubGlobal("localStorage", sharedStorage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.useFakeTimers();
+    vi.resetModules();
+    try {
+      const tab = await import("./composerDraftStore");
+      const store = tab.useComposerDraftStore.getState();
+      expect(store.getComposerDraft(legacyRef)?.persistedAttachments).toEqual([legacyAttachment]);
+
+      store.setPrompt(quotaRef, "keep this text");
+      await vi.advanceTimersByTimeAsync(300);
+      const migratedRaw = sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string;
+      expect(migratedRaw).not.toContain(legacyAttachment.dataUrl);
+      const migratedKey = JSON.parse(migratedRaw).state.draftsByThreadKey[
+        scopedThreadKey(legacyRef)
+      ].attachments[0].dataUrlKey as string;
+      expect(sharedStorage.getItem(`${COMPOSER_DRAFT_IMAGE_STORAGE_PREFIX}${migratedKey}`)).toBe(
+        legacyAttachment.dataUrl,
+      );
+
+      const newImage = makeImage({ id: "quota-img", previewUrl: "blob:quota-img" });
+      const newAttachment = {
+        id: newImage.id,
+        name: newImage.name,
+        mimeType: newImage.mimeType,
+        sizeBytes: newImage.sizeBytes,
+        dataUrl: "data:image/png;base64,BBBB",
+      };
+      store.addImage(quotaRef, newImage);
+      const originalSetItem = sharedStorage.setItem.bind(sharedStorage);
+      vi.spyOn(sharedStorage, "setItem").mockImplementation((key, value) => {
+        if (key.startsWith(COMPOSER_DRAFT_IMAGE_STORAGE_PREFIX)) {
+          throw new DOMException("Quota exceeded", "QuotaExceededError");
+        }
+        originalSetItem(key, value);
+      });
+
+      expect(await store.syncPersistedAttachments(quotaRef, [newAttachment])).toBe(true);
+      const quotaDraft = tab.useComposerDraftStore.getState().getComposerDraft(quotaRef);
+      expect(quotaDraft?.nonPersistedImageIds).toEqual([newImage.id]);
+      expect(quotaDraft?.persistedAttachments).toEqual([]);
+      const savedAfterQuota = JSON.parse(
+        sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string,
+      );
+      expect(savedAfterQuota.state.draftsByThreadKey[scopedThreadKey(quotaRef)]).toEqual({
+        prompt: "keep this text",
+        attachments: [],
+      });
     } finally {
       vi.useRealTimers();
       vi.unstubAllGlobals();

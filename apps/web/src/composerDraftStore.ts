@@ -80,7 +80,6 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
-import { getLocalStorageItem } from "./hooks/useLocalStorage";
 import { readThreadPreviewState } from "./previewStateStore";
 import {
   readInstanceCustomModels,
@@ -141,6 +140,7 @@ const isPreviewAnnotationPayload = Schema.is(PreviewAnnotationPayloadSchema);
 const isResponseContextRecord = Schema.is(ResponseContextRecord);
 
 export const COMPOSER_DRAFT_STORAGE_KEY = "t3code:composer-drafts:v1";
+export const COMPOSER_DRAFT_IMAGE_STORAGE_PREFIX = "t3code:composer-draft-image:v1:";
 const COMPOSER_DRAFT_STORAGE_VERSION = 9;
 const DraftThreadEnvModeSchema = Schema.Literals(["local", "worktree"]);
 export type DraftThreadEnvMode = typeof DraftThreadEnvModeSchema.Type;
@@ -157,12 +157,243 @@ type ComposerPersistState =
 const composerDraftBaseStorage =
   typeof localStorage !== "undefined" ? localStorage : createMemoryStorage();
 
+const attachmentImageKeyCache = new WeakMap<PersistedComposerImageAttachment, string>();
+
+function composerDraftImageStorageKey(dataUrlKey: string): string {
+  return `${COMPOSER_DRAFT_IMAGE_STORAGE_PREFIX}${dataUrlKey}`;
+}
+
+function hashComposerImageDataUrl(dataUrl: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < dataUrl.length; i++) {
+    const ch = dataUrl.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01000193);
+    h2 = Math.imul(h2 ^ ch, 0x85ebca6b);
+  }
+  return `${dataUrl.length.toString(36)}-${(h1 >>> 0).toString(36)}-${(h2 >>> 0).toString(36)}`;
+}
+
+function getComposerDraftImageKey(attachment: PersistedComposerImageAttachment): string {
+  const cached = attachmentImageKeyCache.get(attachment);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const key = hashComposerImageDataUrl(attachment.dataUrl);
+  attachmentImageKeyCache.set(attachment, key);
+  return key;
+}
+
+function isStoredImageAttachmentRef(
+  attachment: StoredComposerImageAttachment,
+): attachment is StoredComposerImageAttachmentRef {
+  return "dataUrlKey" in attachment;
+}
+
+function storedAttachmentSignature(attachment: StoredComposerImageAttachment): string {
+  return isStoredImageAttachmentRef(attachment)
+    ? attachment.dataUrlKey
+    : getComposerDraftImageKey(attachment);
+}
+
+function readStoredImageDataUrl(dataUrlKey: string): string | null {
+  try {
+    const value = composerDraftBaseStorage.getItem(composerDraftImageStorageKey(dataUrlKey));
+    return typeof value === "string" && value.length > 0 ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function removeStoredImageDataUrl(dataUrlKey: string): void {
+  try {
+    composerDraftBaseStorage.removeItem(composerDraftImageStorageKey(dataUrlKey));
+  } catch {
+    // Ignore storage removal errors.
+  }
+}
+
+function resolveStoredImageAttachment(
+  attachment: StoredComposerImageAttachment,
+): PersistedComposerImageAttachment | null {
+  if (!isStoredImageAttachmentRef(attachment)) {
+    return attachment.dataUrl.length > 0 ? attachment : null;
+  }
+  const dataUrl = readStoredImageDataUrl(attachment.dataUrlKey);
+  if (dataUrl === null) {
+    return null;
+  }
+  const hydrated: PersistedComposerImageAttachment = {
+    id: attachment.id,
+    name: attachment.name,
+    mimeType: attachment.mimeType,
+    sizeBytes: attachment.sizeBytes,
+    dataUrl,
+    ...(attachment.source ? { source: attachment.source } : {}),
+  };
+  attachmentImageKeyCache.set(hydrated, attachment.dataUrlKey);
+  return hydrated;
+}
+
+function collectStoredImageKeys(
+  state: PersistedComposerDraftStoreState | null | undefined,
+): Set<string> {
+  const keys = new Set<string>();
+  if (!state) return keys;
+  for (const draft of Object.values(state.draftsByThreadKey)) {
+    for (const attachment of draft.attachments) {
+      if (isStoredImageAttachmentRef(attachment)) {
+        keys.add(attachment.dataUrlKey);
+      }
+    }
+  }
+  return keys;
+}
+
+function collectInlineAttachmentsByKey(
+  state: PersistedComposerDraftStoreState | null | undefined,
+): Map<string, PersistedComposerImageAttachment> {
+  const byKey = new Map<string, PersistedComposerImageAttachment>();
+  if (!state) return byKey;
+  for (const draft of Object.values(state.draftsByThreadKey)) {
+    for (const attachment of draft.attachments) {
+      if (!isStoredImageAttachmentRef(attachment)) {
+        byKey.set(getComposerDraftImageKey(attachment), attachment);
+      }
+    }
+  }
+  return byKey;
+}
+
+function externalizeDraftStoreAttachments(
+  state: PersistedComposerDraftStoreState,
+  storedImageKeys: ReadonlySet<string>,
+  dataUrlsByKey?: Map<string, string>,
+): PersistedComposerDraftStoreState {
+  let changed = false;
+  const nextDraftsByThreadKey: Record<string, PersistedComposerThreadDraftState> = {};
+  for (const [threadKey, draft] of Object.entries(state.draftsByThreadKey)) {
+    if (draft.attachments.length === 0) {
+      nextDraftsByThreadKey[threadKey] = draft;
+      continue;
+    }
+    let draftChanged = false;
+    const nextAttachments: StoredComposerImageAttachment[] = draft.attachments.map((attachment) => {
+      if (isStoredImageAttachmentRef(attachment)) {
+        return attachment;
+      }
+      draftChanged = true;
+      const dataUrlKey = getComposerDraftImageKey(attachment);
+      if (dataUrlsByKey && !storedImageKeys.has(dataUrlKey)) {
+        dataUrlsByKey.set(dataUrlKey, attachment.dataUrl);
+      }
+      return {
+        id: attachment.id,
+        name: attachment.name,
+        mimeType: attachment.mimeType,
+        sizeBytes: attachment.sizeBytes,
+        dataUrlKey,
+        ...(attachment.source ? { source: attachment.source } : {}),
+      };
+    });
+    if (draftChanged) {
+      changed = true;
+      nextDraftsByThreadKey[threadKey] = { ...draft, attachments: nextAttachments };
+    } else {
+      nextDraftsByThreadKey[threadKey] = draft;
+    }
+  }
+  return changed ? { ...state, draftsByThreadKey: nextDraftsByThreadKey } : state;
+}
+
+function isPersistedDraftEmpty(draft: PersistedComposerThreadDraftState): boolean {
+  const hasModelData =
+    (draft.modelSelectionByProvider !== undefined &&
+      Object.keys(draft.modelSelectionByProvider).length > 0) ||
+    (draft.activeProvider !== undefined && draft.activeProvider !== null);
+  return (
+    draft.prompt.length === 0 &&
+    draft.attachments.length === 0 &&
+    (draft.files?.length ?? 0) === 0 &&
+    (draft.terminalContexts?.length ?? 0) === 0 &&
+    (draft.previewAnnotations?.length ?? 0) === 0 &&
+    (draft.reviewComments?.length ?? 0) === 0 &&
+    (draft.threadContexts?.length ?? 0) === 0 &&
+    (draft.environmentContexts?.length ?? 0) === 0 &&
+    draft.replyTo === undefined &&
+    !hasModelData &&
+    draft.runtimeMode === undefined &&
+    draft.interactionMode === undefined
+  );
+}
+
+function applyFailedImageWrites(
+  state: PersistedComposerDraftStoreState,
+  failedImageKeys: ReadonlySet<string>,
+  legacyInlineByKey: ReadonlyMap<string, PersistedComposerImageAttachment>,
+): PersistedComposerDraftStoreState {
+  const nextDraftsByThreadKey: Record<string, PersistedComposerThreadDraftState> = {};
+  for (const [threadKey, draft] of Object.entries(state.draftsByThreadKey)) {
+    let draftChanged = false;
+    const nextAttachments: StoredComposerImageAttachment[] = [];
+    for (const attachment of draft.attachments) {
+      if (isStoredImageAttachmentRef(attachment) && failedImageKeys.has(attachment.dataUrlKey)) {
+        draftChanged = true;
+        const legacyInline = legacyInlineByKey.get(attachment.dataUrlKey);
+        if (legacyInline) {
+          nextAttachments.push({
+            id: attachment.id,
+            name: attachment.name,
+            mimeType: attachment.mimeType,
+            sizeBytes: attachment.sizeBytes,
+            dataUrl: legacyInline.dataUrl,
+            ...(attachment.source ? { source: attachment.source } : {}),
+          });
+        }
+        continue;
+      }
+      nextAttachments.push(attachment);
+    }
+    const nextDraft = draftChanged ? { ...draft, attachments: nextAttachments } : draft;
+    if (!isPersistedDraftEmpty(nextDraft)) {
+      nextDraftsByThreadKey[threadKey] = nextDraft;
+    }
+  }
+  return { ...state, draftsByThreadKey: nextDraftsByThreadKey };
+}
+
+function removeAllStoredImageKeys(extraKeys: Iterable<string>): void {
+  const keysToRemove = new Set<string>(extraKeys);
+  if (
+    "length" in composerDraftBaseStorage &&
+    typeof composerDraftBaseStorage.length === "number" &&
+    "key" in composerDraftBaseStorage &&
+    typeof composerDraftBaseStorage.key === "function"
+  ) {
+    try {
+      for (let i = 0; i < composerDraftBaseStorage.length; i++) {
+        const key = composerDraftBaseStorage.key(i);
+        if (key?.startsWith(COMPOSER_DRAFT_IMAGE_STORAGE_PREFIX)) {
+          keysToRemove.add(key.slice(COMPOSER_DRAFT_IMAGE_STORAGE_PREFIX.length));
+        }
+      }
+    } catch {
+      // Ignore storage enumeration errors.
+    }
+  }
+  for (const dataUrlKey of keysToRemove) {
+    removeStoredImageDataUrl(dataUrlKey);
+  }
+}
+
 interface ComposerDraftWrite {
   readonly text: string;
   /** This tab's own state as of the write; entries it still matches were not edited here. */
   readonly local: PersistedComposerDraftStoreState;
   readonly merged: PersistedComposerDraftStoreState;
   readonly cleared: ReadonlySet<string>;
+  readonly newlyWrittenKeys: ReadonlySet<string>;
+  readonly previousKeys: ReadonlySet<string>;
 }
 let composerDraftLoadedState: PersistedComposerDraftStoreState | null = null;
 let composerDraftLastWrite: ComposerDraftWrite | null = null;
@@ -243,7 +474,10 @@ function serializeComposerDraftState(value: StorageValue<ComposerPersistState>):
     // A failed read can hide drafts saved by other tabs. Retry the merge on the next flush.
     return null;
   }
-  const local = partializeComposerDraftStoreState(value.state.capturedState, baseline, stored);
+  const localRaw = partializeComposerDraftStoreState(value.state.capturedState, baseline, stored);
+  const storedImageKeys = collectStoredImageKeys(stored);
+  const dataUrlsByKey = new Map<string, string>();
+  const local = externalizeDraftStoreAttachments(localRaw, storedImageKeys, dataUrlsByKey);
   const { draftsByThreadKey, sendingDraftsByThreadKey } = value.state.capturedState;
   // While only the uploading message is saved, its clear stays pending for what replaces it.
   const cleared = new Set(
@@ -253,10 +487,55 @@ function serializeComposerDraftState(value: StorageValue<ComposerPersistState>):
         composerDraftHasUserContent(draftsByThreadKey[key]),
     ),
   );
-  const merged =
+  const mergedRaw =
     stored && baseline ? mergeComposerDraftStates(stored, local, baseline, cleared) : local;
-  const text = JSON.stringify({ state: merged, version: value.version });
-  composerDraftPendingWrite = { text, local, merged, cleared };
+  const legacyInlineByKey = collectInlineAttachmentsByKey(stored);
+  const merged = externalizeDraftStoreAttachments(mergedRaw, storedImageKeys, dataUrlsByKey);
+
+  const newlyWrittenKeys = new Set<string>();
+  const failedImageKeys = new Set<string>();
+  for (const dataUrlKey of collectStoredImageKeys(merged)) {
+    if (storedImageKeys.has(dataUrlKey) || newlyWrittenKeys.has(dataUrlKey)) {
+      continue;
+    }
+    const dataUrl = dataUrlsByKey.get(dataUrlKey) ?? legacyInlineByKey.get(dataUrlKey)?.dataUrl;
+    if (dataUrl === undefined) {
+      if (readStoredImageDataUrl(dataUrlKey) === null) {
+        failedImageKeys.add(dataUrlKey);
+      }
+      continue;
+    }
+    try {
+      composerDraftBaseStorage.setItem(composerDraftImageStorageKey(dataUrlKey), dataUrl);
+      newlyWrittenKeys.add(dataUrlKey);
+    } catch {
+      failedImageKeys.add(dataUrlKey);
+    }
+  }
+
+  const finalMerged =
+    failedImageKeys.size > 0
+      ? applyFailedImageWrites(merged, failedImageKeys, legacyInlineByKey)
+      : merged;
+  const finalLocal =
+    failedImageKeys.size > 0
+      ? applyFailedImageWrites(local, failedImageKeys, legacyInlineByKey)
+      : local;
+
+  const previousKeys = collectStoredImageKeys(stored);
+  for (const key of collectStoredImageKeys(composerDraftLastWrite?.merged)) {
+    previousKeys.add(key);
+  }
+
+  const text = JSON.stringify({ state: finalMerged, version: value.version });
+  composerDraftPendingWrite = {
+    text,
+    local: finalLocal,
+    merged: finalMerged,
+    cleared,
+    newlyWrittenKeys,
+    previousKeys,
+  };
   return text;
 }
 
@@ -270,14 +549,27 @@ const composerDebouncedStorage = createDeferredStorage<StorageValue<ComposerPers
       }
     },
     setItem: (name, text) => {
+      const pending = composerDraftPendingWrite?.text === text ? composerDraftPendingWrite : null;
+      composerDraftPendingWrite = null;
       try {
         composerDraftBaseStorage.setItem(name, text);
-        if (composerDraftPendingWrite?.text === text) {
-          composerDraftLastWrite = composerDraftPendingWrite;
-          for (const key of composerDraftPendingWrite.cleared) composerDraftClearedKeys.delete(key);
+        if (pending) {
+          const activeKeys = collectStoredImageKeys(pending.merged);
+          for (const key of pending.previousKeys) {
+            if (!activeKeys.has(key)) {
+              removeStoredImageDataUrl(key);
+            }
+          }
+          composerDraftLastWrite = pending;
+          for (const key of pending.cleared) composerDraftClearedKeys.delete(key);
           confirmWrittenAttachments(composerDraftLastWrite.merged);
         }
       } catch {
+        if (pending) {
+          for (const key of pending.newlyWrittenKeys) {
+            removeStoredImageDataUrl(key);
+          }
+        }
         // Leave composerDraftLastWrite unchanged so attachment verification detects failed writes.
       }
     },
@@ -287,8 +579,14 @@ const composerDebouncedStorage = createDeferredStorage<StorageValue<ComposerPers
       } catch {
         // Ignore storage removal errors.
       }
+      const knownKeys = collectStoredImageKeys(composerDraftLastWrite?.merged);
+      for (const key of collectStoredImageKeys(composerDraftLoadedState)) {
+        knownKeys.add(key);
+      }
+      removeAllStoredImageKeys(knownKeys);
       composerDraftLoadedState = null;
       composerDraftLastWrite = null;
+      composerDraftPendingWrite = null;
       composerDraftClearedKeys.clear();
     },
   },
@@ -323,6 +621,22 @@ export const PersistedComposerImageAttachment = Schema.Struct({
   dataUrl: Schema.String,
 });
 export type PersistedComposerImageAttachment = typeof PersistedComposerImageAttachment.Type;
+
+const StoredComposerImageAttachmentRef = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  mimeType: Schema.String,
+  sizeBytes: Schema.Number,
+  source: Schema.optional(SnapShotSource),
+  dataUrlKey: Schema.String,
+});
+type StoredComposerImageAttachmentRef = typeof StoredComposerImageAttachmentRef.Type;
+
+const StoredComposerImageAttachment = Schema.Union([
+  PersistedComposerImageAttachment,
+  StoredComposerImageAttachmentRef,
+]);
+type StoredComposerImageAttachment = typeof StoredComposerImageAttachment.Type;
 
 export interface ComposerImageAttachment extends Omit<ChatImageAttachment, "previewUrl"> {
   previewUrl: string;
@@ -401,7 +715,7 @@ type PersistedTerminalContextDraft = typeof PersistedTerminalContextDraft.Type;
 
 const PersistedComposerThreadDraftState = Schema.Struct({
   prompt: Schema.String,
-  attachments: Schema.Array(PersistedComposerImageAttachment),
+  attachments: Schema.Array(StoredComposerImageAttachment),
   files: Schema.optionalKey(Schema.Array(PersistedComposerDraftFileAttachment)),
   terminalContexts: Schema.optionalKey(Schema.Array(PersistedTerminalContextDraft)),
   previewAnnotations: Schema.optionalKey(Schema.Array(PreviewAnnotationPayloadSchema)),
@@ -515,6 +829,9 @@ const PersistedComposerDraftStoreStorage = Schema.Struct({
   version: Schema.Number,
   state: PersistedComposerDraftStoreState,
 });
+const decodePersistedComposerDraftStoreStorage = Schema.decodeUnknownSync(
+  PersistedComposerDraftStoreStorage,
+);
 
 export interface ComposerContextAddOptions {
   appendReference?: boolean;
@@ -1553,17 +1870,29 @@ function normalizePersistedAttachment(value: unknown): PersistedComposerImageAtt
   const name = candidate.name;
   const mimeType = candidate.mimeType;
   const sizeBytes = candidate.sizeBytes;
-  const dataUrl = candidate.dataUrl;
   if (
     typeof id !== "string" ||
     typeof name !== "string" ||
     typeof mimeType !== "string" ||
     typeof sizeBytes !== "number" ||
     !Number.isFinite(sizeBytes) ||
-    typeof dataUrl !== "string" ||
-    id.length === 0 ||
-    dataUrl.length === 0
+    id.length === 0
   ) {
+    return null;
+  }
+  const source = isSnapShotSource(candidate.source) ? candidate.source : undefined;
+  if (typeof candidate.dataUrlKey === "string" && candidate.dataUrlKey.length > 0) {
+    return resolveStoredImageAttachment({
+      id,
+      name,
+      mimeType,
+      sizeBytes,
+      dataUrlKey: candidate.dataUrlKey,
+      ...(source ? { source } : {}),
+    });
+  }
+  const dataUrl = candidate.dataUrl;
+  if (typeof dataUrl !== "string" || dataUrl.length === 0) {
     return null;
   }
   return {
@@ -1572,7 +1901,7 @@ function normalizePersistedAttachment(value: unknown): PersistedComposerImageAtt
     mimeType,
     sizeBytes,
     dataUrl,
-    ...(isSnapShotSource(candidate.source) ? { source: candidate.source } : {}),
+    ...(source ? { source } : {}),
   };
 }
 
@@ -2563,7 +2892,7 @@ export function partializeComposerDraftStoreState(
     }
     // Keep the last save while an edit is encoding or failed. Only the write may
     // use these bytes: the live cache reuses data URLs by id on the next attempt.
-    let attachments = draft.persistedAttachments;
+    let attachments: StoredComposerImageAttachment[] = draft.persistedAttachments;
     if (baseline && stored && attachments.length < draft.images.length) {
       let previous = baseline.draftsByThreadKey[threadKey]?.attachments;
       // Until the move is saved, the queued edit owns the last copy, possibly updated in another tab.
@@ -2576,7 +2905,9 @@ export function partializeComposerDraftStoreState(
         if (promoted) previous = baseline.draftsByThreadKey[promoted[0]]?.attachments;
       }
       if (previous?.length) {
-        const byId = new Map([...previous, ...attachments].map((item) => [item.id, item]));
+        const byId = new Map<string, StoredComposerImageAttachment>(
+          [...previous, ...attachments].map((item) => [item.id, item]),
+        );
         attachments = draft.images.flatMap(({ id }) => byId.get(id) ?? []);
       }
     }
@@ -2775,14 +3106,20 @@ function readPersistedAttachmentsFromStorage(
     return [];
   }
   try {
-    const persisted = getLocalStorageItem(
-      COMPOSER_DRAFT_STORAGE_KEY,
-      PersistedComposerDraftStoreStorage,
-    );
-    if (!persisted || persisted.version !== COMPOSER_DRAFT_STORAGE_VERSION) {
+    const raw = composerDraftBaseStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
+    if (typeof raw !== "string") {
       return [];
     }
-    return persisted.state.draftsByThreadKey[threadKey]?.attachments ?? [];
+    const persisted = decodePersistedComposerDraftStoreStorage(JSON.parse(raw));
+    if (persisted.version !== COMPOSER_DRAFT_STORAGE_VERSION) {
+      return [];
+    }
+    return (persisted.state.draftsByThreadKey[threadKey]?.attachments ?? []).flatMap(
+      (attachment) => {
+        const resolved = resolveStoredImageAttachment(attachment);
+        return resolved ? [resolved] : [];
+      },
+    );
   } catch {
     return [];
   }
@@ -2847,15 +3184,17 @@ function confirmWrittenAttachments(written: PersistedComposerDraftStoreState): v
     let nextDraftsByThreadKey: Record<string, ComposerThreadDraftState> | null = null;
     for (const [threadKey, draft] of Object.entries(state.draftsByThreadKey)) {
       if (draft.nonPersistedImageIds.length === 0) continue;
-      const savedUrls = new Map(
-        (written.draftsByThreadKey[threadKey]?.attachments ?? []).map(({ id, dataUrl }) => [
-          id,
-          dataUrl,
+      const savedRefs = new Map(
+        (written.draftsByThreadKey[threadKey]?.attachments ?? []).map((attachment) => [
+          attachment.id,
+          storedAttachmentSignature(attachment),
         ]),
       );
       const confirmedIds = new Set(
         draft.persistedAttachments
-          .filter(({ id, dataUrl }) => savedUrls.get(id) === dataUrl)
+          .filter(
+            (attachment) => savedRefs.get(attachment.id) === storedAttachmentSignature(attachment),
+          )
           .map(({ id }) => id),
       );
       const nonPersistedImageIds = draft.nonPersistedImageIds.filter((id) => !confirmedIds.has(id));
@@ -2942,7 +3281,11 @@ function toHydratedThreadDraft(
         : {}),
     })) ?? [];
 
-  const images = hydrateImagesFromPersisted(persistedDraft.attachments);
+  const resolvedAttachments = persistedDraft.attachments.flatMap((attachment) => {
+    const resolved = resolveStoredImageAttachment(attachment);
+    return resolved ? [resolved] : [];
+  });
+  const images = hydrateImagesFromPersisted(resolvedAttachments);
   const hydratedImageIds = new Set(images.map((image) => image.id));
 
   return {
@@ -2956,7 +3299,7 @@ function toHydratedThreadDraft(
     images,
     files,
     nonPersistedImageIds: [],
-    persistedAttachments: persistedDraft.attachments.filter((attachment) =>
+    persistedAttachments: resolvedAttachments.filter((attachment) =>
       hydratedImageIds.has(attachment.id),
     ),
     terminalContexts:
@@ -4936,7 +5279,10 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
   ),
 );
 
-composerDraftLoadedState = partializeComposerDraftStoreState(composerDraftStore.getState());
+composerDraftLoadedState = externalizeDraftStoreAttachments(
+  partializeComposerDraftStoreState(composerDraftStore.getState()),
+  new Set(),
+);
 
 export const useComposerDraftStore = composerDraftStore;
 
