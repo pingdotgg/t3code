@@ -994,13 +994,17 @@ export function PullRequestTimelineTab({
     row.kind === "comments" ? row.events.some(matches) : matches(row.event),
   );
   // An open editor holds unsaved text, which unmounting its row on scroll would drop.
-  const editingIndices = rows.flatMap((row, index) =>
-    (row.kind === "comments" ? row.events : [row.event, ...(row.event.thread?.replies ?? [])]).some(
-      (event) => editingIds.has(event.id),
-    )
-      ? [index]
-      : [],
-  );
+  const editingIndices =
+    editingIds.size === 0
+      ? []
+      : rows.flatMap((row, index) =>
+          (row.kind === "comments"
+            ? row.events
+            : [row.event, ...(row.event.thread?.replies ?? [])]
+          ).some((event) => editingIds.has(event.id))
+            ? [index]
+            : [],
+        );
   const stopHolding = useRef<(() => void) | null>(null);
   const reveal = useEffectEvent(() => {
     const list = listRef.current;
