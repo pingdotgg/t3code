@@ -5,10 +5,19 @@ Run the [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-
 ## Set up GitHub Copilot
 
 1. Install the CLI on the server machine: `npm install -g @github/copilot`.
-2. Run `copilot login` as the user running T3 Code. If you already use the GitHub CLI (`gh`), Copilot can use that login instead.
-3. Open **Settings → Providers**, select the environment, enable **GitHub Copilot** (set **Binary path** if `copilot` is not on `PATH`), and refresh provider status.
+2. Open **Settings → Providers**, select the environment, and enable **GitHub Copilot** (set **Binary path** if `copilot` is not on `PATH`).
+3. Click **Sign in**. If you already use the GitHub CLI (`gh`), Copilot can use that login and you can skip this step.
 
-- **Token**: To use another account for one instance, add `COPILOT_GITHUB_TOKEN` in that instance's **Environment** settings. It overrides the saved login. T3 Code ignores GitHub tokens inherited from the server process.
+## Sign in and out
+
+- **Same computer**: GitHub's sign-in page opens in your browser. Approve Copilot and T3 Code updates.
+- **Another device**: T3 Code shows a code. Open the link, enter the code, and approve Copilot.
+- **GitHub Enterprise Cloud**: If your company signs in on its own `ghe.com` address, pick **GitHub Enterprise Cloud** as the sign-in method and enter the address.
+- **No system keychain**: Copilot keeps your login in the server's keychain. On a server without one, such as many headless Linux machines, T3 Code asks before Copilot saves it unencrypted in `config.json` in Copilot's folder: `~/.copilot`, or your `COPILOT_HOME`. Copilot cannot remove a login saved this way, so delete it from that file to sign out.
+- **Change account** switches Copilot to the account you sign in with next.
+- **Sign out** also signs out Copilot in the terminal and other GitHub Copilot providers that use the same login, and stops their running threads. If Copilot has another saved account, or `gh` is signed in, Copilot uses that login next.
+- **GitHub CLI login**: T3 Code shows no **Sign out** while Copilot uses the `gh` login. Run `gh auth logout` to remove it, or **Change account** to give Copilot its own.
+- **Token**: To use another account for one instance, add `COPILOT_GITHUB_TOKEN` in that instance's **Environment** settings. It overrides the saved login, so that instance has no sign-in or sign-out. T3 Code ignores GitHub tokens inherited from the server process.
 - **Repository accounts**: The [GitHub account you choose for a repository](./source-control.md) never changes the account Copilot runs on. An instance with its own `COPILOT_GITHUB_TOKEN` also gives the repository's account to `gh`; other instances leave `gh` on its own login.
 
 ## Models and context window
