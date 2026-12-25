@@ -41,8 +41,19 @@ type MarkdownImageHastNode = {
   children?: MarkdownImageHastNode[];
 };
 
+function fileSourceText(file: unknown): string | undefined {
+  if (typeof file === "string") return file;
+  if (typeof file === "object" && file !== null && "value" in file) {
+    const value = (file as { readonly value?: unknown }).value;
+    if (typeof value === "string") return value;
+  }
+  return undefined;
+}
+
 function rehypePreserveBareAnchorPlaceholders() {
-  return (tree: MarkdownImageHastNode) => {
+  return (tree: MarkdownImageHastNode, file: unknown) => {
+    const source = fileSourceText(file);
+    if (source !== undefined && !source.includes("<")) return;
     for (const anchor of scanRawHtmlAnchors("raw")(tree).bare) anchor.type = "text";
   };
 }
@@ -255,7 +266,9 @@ function breakLinesAroundImages(paragraph: Paragraph) {
  * image alone on its source line keeps that line; prose and inline badges still wrap.
  */
 function remarkBreakAroundImageLines() {
-  return (tree: Root) => {
+  return (tree: Root, file: unknown) => {
+    const source = fileSourceText(file);
+    if (source !== undefined && !source.includes("!")) return;
     const visit = (node: Root | RootContent) => {
       if (node.type === "paragraph") breakLinesAroundImages(node);
       else if (node.type !== "heading" && node.type !== "table" && "children" in node)
@@ -277,7 +290,9 @@ type MarkdownAstNode = {
 
 function remarkKeepAutolinkSuffixes(): Transformer<Root> {
   return (tree, file) => {
-    const source = String(file).replace(/^\uFEFF/, "");
+    const rawSource = fileSourceText(file);
+    if (rawSource !== undefined && !rawSource.includes("_") && !rawSource.includes("~")) return;
+    const source = (rawSource ?? String(file)).replace(/^\uFEFF/, "");
     const visit = (node: Root | RootContent) => {
       if (!("children" in node) || node.type === "link" || node.type === "linkReference") return;
       for (let index = 0; index < node.children.length; index++) {
@@ -321,21 +336,36 @@ function remarkKeepAutolinkSuffixes(): Transformer<Root> {
   };
 }
 function remarkLinkAbsoluteFilePaths(): Transformer<Root> {
-  return (tree) => {
+  return (tree, file) => {
+    const source = fileSourceText(file);
+    if (source !== undefined && !source.includes("/") && !source.includes("\\")) return;
     // Raw `<a>` tags are sibling html nodes, so text inside one is not under a link node.
-    const { insideAnchor } = scanRawHtmlAnchors("html")(tree);
+    const insideAnchor =
+      source !== undefined && !source.includes("<")
+        ? undefined
+        : scanRawHtmlAnchors("html")(tree).insideAnchor;
     const visit = (node: Root | RootContent) => {
       if (!("children" in node) || node.type === "link" || node.type === "linkReference") return;
-      node.children = node.children.flatMap((child): typeof node.children => {
-        if (child.type !== "text" || insideAnchor(child)) {
+      const children = node.children as Array<RootContent | PhrasingContent>;
+      let nextChildren: Array<RootContent | PhrasingContent> | undefined;
+      for (let i = 0; i < children.length; i += 1) {
+        const child = children[i]!;
+        if (child.type !== "text" || insideAnchor?.(child)) {
           visit(child);
-          return [child];
+          nextChildren?.push(child);
+          continue;
         }
-        const parts: PhrasingContent[] = [];
+        const value = child.value;
+        if (!value.includes("/") && !value.includes("\\")) {
+          nextChildren?.push(child);
+          continue;
+        }
         let offset = 0;
-        for (const { index, path, href, isDrivePath } of absoluteFilePathMatches(child.value)) {
-          if (index > offset) parts.push({ type: "text", value: child.value.slice(offset, index) });
-          parts.push({
+        for (const { index, path, href, isDrivePath } of absoluteFilePathMatches(value)) {
+          nextChildren ??= children.slice(0, i);
+          if (index > offset)
+            nextChildren.push({ type: "text", value: value.slice(offset, index) });
+          nextChildren.push({
             type: "link",
             url: href,
             children: [{ type: "text", value: path }],
@@ -344,11 +374,15 @@ function remarkLinkAbsoluteFilePaths(): Transformer<Root> {
           });
           offset = index + path.length;
         }
-        if (offset === 0) return [child];
-        if (offset < child.value.length)
-          parts.push({ type: "text", value: child.value.slice(offset) });
-        return parts;
-      });
+        if (offset === 0) {
+          nextChildren?.push(child);
+        } else if (offset < value.length) {
+          nextChildren!.push({ type: "text", value: value.slice(offset) });
+        }
+      }
+      if (nextChildren !== undefined) {
+        node.children = nextChildren as typeof node.children;
+      }
     };
     visit(tree);
   };

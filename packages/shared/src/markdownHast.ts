@@ -19,10 +19,12 @@ type MarkdownImageHastNode = {
   children?: MarkdownImageHastNode[];
 };
 
+function isMeaningfulHastChild(child: MarkdownImageHastNode): boolean {
+  return !(child.type === "text" && (child as { value?: string }).value?.trim() === "");
+}
+
 function meaningfulHastChildren(node: MarkdownImageHastNode): MarkdownImageHastNode[] {
-  return (node.children ?? []).filter(
-    (child) => !(child.type === "text" && (child as { value?: string }).value?.trim() === ""),
-  );
+  return (node.children ?? []).filter(isMeaningfulHastChild);
 }
 
 const STANDALONE_IMAGE_BLOCKS = new Set([
@@ -37,9 +39,15 @@ const STANDALONE_IMAGE_BLOCKS = new Set([
 ]);
 
 function soleImageDescendant(node: MarkdownImageHastNode): MarkdownImageHastNode | undefined {
-  const children = meaningfulHastChildren(node);
-  if (children.length !== 1) return undefined;
-  const only = children[0];
+  const children = node.children;
+  if (children === undefined || children.length === 0) return undefined;
+  let only: MarkdownImageHastNode | undefined;
+  for (let i = 0; i < children.length; i += 1) {
+    const child = children[i]!;
+    if (!isMeaningfulHastChild(child)) continue;
+    if (only !== undefined) return undefined;
+    only = child;
+  }
   if (only?.type !== "element") return undefined;
   if (only.tagName === "img") return only;
   return only.tagName === "a" ||
@@ -146,6 +154,7 @@ function moveColorSchemeSourcesToImage(picture: MarkdownImageHastNode) {
 
 export function rehypePreserveImageSourceMeta() {
   return (tree: MarkdownImageHastNode) => {
+    let hasImage = false;
     const visit = (node: MarkdownImageHastNode) => {
       const src = node.properties?.src;
       const title = node.properties?.title;
@@ -153,6 +162,7 @@ export function rehypePreserveImageSourceMeta() {
         moveColorSchemeSourcesToImage(node);
       }
       if (node.type === "element" && node.tagName === "img") {
+        hasImage = true;
         node.properties = {
           ...node.properties,
           ...(typeof src === "string" && isWindowsDrivePathHref(src) ? { dataLocalSrc: src } : {}),
@@ -167,7 +177,7 @@ export function rehypePreserveImageSourceMeta() {
     };
 
     visit(tree);
-    markStandaloneImages(tree);
+    if (hasImage) markStandaloneImages(tree);
   };
 }
 
