@@ -7,7 +7,7 @@ import {
   undo,
   undoDepth,
 } from "@tiptap/pm/history";
-import type { MarkType, Node as ProseMirrorNode } from "@tiptap/pm/model";
+import type { Mark, MarkType, Node as ProseMirrorNode, Slice } from "@tiptap/pm/model";
 import {
   AllSelection,
   type EditorState,
@@ -18,7 +18,14 @@ import {
   TextSelection,
   type Transaction,
 } from "@tiptap/pm/state";
-import { type Mapping, StepMap } from "@tiptap/pm/transform";
+import {
+  AddMarkStep,
+  type Mapping,
+  RemoveMarkStep,
+  ReplaceAroundStep,
+  ReplaceStep,
+  StepMap,
+} from "@tiptap/pm/transform";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 
 import { inlineMarkdownUnitMarks, MARKDOWN_SOURCE_MARK, type RichTextMark } from "./richText.ts";
@@ -312,10 +319,70 @@ function stripAdjacentStyledWhitespace(tr: Transaction, from: number, to: number
   }
 }
 
+function hasStyleMark(marks: readonly Mark[]): boolean {
+  for (let i = 0; i < marks.length; i++) {
+    const name = marks[i]!.type.name;
+    if (name === "bold" || name === "italic" || name === "strike" || name === "code") {
+      return true;
+    }
+  }
+  return false;
+}
+
+function selectionMayTouchStyledText(doc: ProseMirrorNode, selection: Selection): boolean {
+  if (selection.empty) {
+    const $from = selection.$from;
+    const parent = $from.parent;
+    if (!parent.isTextblock || parent.type.name === "codeBlock") return false;
+    const before = parent.childBefore($from.parentOffset).node;
+    if (before && (!before.isText || hasStyleMark(before.marks))) return true;
+    const after = parent.childAfter($from.parentOffset).node;
+    if (after && (!after.isText || hasStyleMark(after.marks))) return true;
+    return false;
+  }
+  let found = false;
+  doc.nodesBetween(selection.from, selection.to, (node) => {
+    if (found || node.type.name === "codeBlock") return false;
+    if (node.isInline && (!node.isText || hasStyleMark(node.marks))) {
+      found = true;
+      return false;
+    }
+    return true;
+  });
+  return found;
+}
+
+function sliceHasMark(slice: Slice, type: MarkType): boolean {
+  let found = false;
+  slice.content.descendants((node) => {
+    if (found) return false;
+    if (type.isInSet(node.marks)) {
+      found = true;
+      return false;
+    }
+    return true;
+  });
+  return found;
+}
+
+function transactionMayAddMark(tr: Transaction, type: MarkType): boolean {
+  for (const step of tr.steps) {
+    if (step instanceof AddMarkStep) {
+      if (step.mark.type === type) return true;
+    } else if (step instanceof ReplaceStep || step instanceof ReplaceAroundStep) {
+      if (step.slice.size > 0 && sliceHasMark(step.slice, type)) return true;
+    } else if (!(step instanceof RemoveMarkStep)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Shows styled text the selection touches as Markdown, returning the source it added. */
 function revealStyledText(tr: Transaction, type: MarkType, typed: boolean, takesBefore: boolean) {
   const { schema } = tr.doc.type;
   const selection = tr.selection;
+  if (!selectionMayTouchStyledText(tr.doc, selection)) return [];
   const ranges = collectStyledRanges(tr.doc).filter(
     (range) => touches(selection, range) && revealsFaithfully(tr.doc, range),
   );
@@ -359,11 +426,17 @@ function revealStyledText(tr: Transaction, type: MarkType, typed: boolean, takes
 }
 
 /** Shows styled text the selection touches as Markdown, and parses source it left. */
-function normalizeMarkdownSource(state: EditorState, typed: boolean): Transaction | null {
+function normalizeMarkdownSource(
+  state: EditorState,
+  typed: boolean,
+  hasSource: boolean,
+): Transaction | null {
   const type = state.schema.marks[MARKDOWN_SOURCE_MARK];
   if (!type) return null;
   const tr = state.tr;
-  collapseMarkdownSource(tr, (region) => touches(state.selection, region));
+  if (hasSource) {
+    collapseMarkdownSource(tr, (region) => touches(state.selection, region));
+  }
   revealStyledText(tr, type, typed, caretTakesMarksBefore(state));
   return tr.docChanged ? tr : null;
 }
@@ -436,9 +509,11 @@ function previewDecorations(
   doc: ProseMirrorNode,
   type: MarkType,
   hidden: Selection | null,
-): DecorationSet {
+): { decorations: DecorationSet; hasSource: boolean } {
+  const regions = sourceRegions(doc, type);
+  if (regions.length === 0) return { decorations: DecorationSet.empty, hasSource: false };
   const decorations: Decoration[] = [];
-  for (const region of sourceRegions(doc, type)) {
+  for (const region of regions) {
     const hide = hidden !== null && !touches(hidden, region);
     const { text, units } = regionUnits(doc, region);
     const codeTicks = new Set<number>();
@@ -475,11 +550,12 @@ function previewDecorations(
       },
     );
   }
-  return DecorationSet.create(doc, decorations);
+  return { decorations: DecorationSet.create(doc, decorations), hasSource: true };
 }
 
 type MarkdownSourceState = {
   decorations: DecorationSet;
+  hasSource: boolean;
   /** From an undo or redo until the next recorded edit; see `normalizeDetached`. */
   detached: boolean;
   /** Source `normalizeDetached` revealed, which the history knows as styled text. */
@@ -523,7 +599,7 @@ function markdownSourcePlugin(type: MarkType): Plugin<MarkdownSourceState> {
     },
     state: {
       init: (_, state) => ({
-        decorations: previewDecorations(state.doc, type, null),
+        ...previewDecorations(state.doc, type, null),
         detached: false,
         revealed: [],
       }),
@@ -539,14 +615,24 @@ function markdownSourcePlugin(type: MarkType): Plugin<MarkdownSourceState> {
               (tr.docChanged
                 ? old.revealed.map((range) => mapRange(tr.mapping, range))
                 : old.revealed));
+        const mayHaveSource = old.hasSource || (tr.docChanged && transactionMayAddMark(tr, type));
+        if (!mayHaveSource) {
+          return {
+            decorations: DecorationSet.empty,
+            hasSource: false,
+            detached,
+            revealed,
+          };
+        }
         const redraw =
           tr.docChanged ||
           detached !== old.detached ||
           (detached && tr.selectionSet && !mouseSelecting);
+        const preview = redraw
+          ? previewDecorations(state.doc, type, detached ? state.selection : null)
+          : { decorations: old.decorations, hasSource: old.hasSource };
         return {
-          decorations: redraw
-            ? previewDecorations(state.doc, type, detached ? state.selection : null)
-            : old.decorations,
+          ...preview,
           detached,
           revealed,
         };
@@ -579,6 +665,7 @@ function markdownSourcePlugin(type: MarkType): Plugin<MarkdownSourceState> {
       const tr = normalizeMarkdownSource(
         state,
         transactions.some((item) => item.docChanged && !isPasteTransaction(item)),
+        source?.hasSource ?? true,
       );
       // With nothing to undo, a recorded rewrite would only add a no-op undo.
       if (tr && undoDepth(state) === 0) tr.setMeta("addToHistory", false);
