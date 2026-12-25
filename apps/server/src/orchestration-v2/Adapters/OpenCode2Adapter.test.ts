@@ -1782,6 +1782,41 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("sends the prompt when OpenCode already holds a forgotten turn under its ID", () =>
+    Effect.gen(function* () {
+      const id = turnNativeId(1);
+      const { harness, thread } = yield* openResumed([
+        // OpenCode answers a reused ID with the message it already has and starts nothing.
+        ...reqData(
+          "session.prompt",
+          { sessionID: SESSION, id, text: "<any>" },
+          {
+            id,
+            sessionID: SESSION,
+            time: { created: 1 },
+            type: "user",
+            payload: { text: "Reply with TWO" },
+            delivery: "steer",
+          },
+        ),
+        ...promptSeq("<any>", "<any>"),
+        execStart(),
+        textEnded(ASSISTANT, "THREE"),
+        execOk(),
+      ]);
+      const turn = yield* thread.startTurn("Reply with THREE", {
+        attemptId: RunAttemptId.make(`attempt:${threadId}:1`),
+      });
+      const ended = yield* turn
+        .awaitTerminal()
+        .pipe(Effect.timeoutOption("5 seconds"), Effect.forkScoped);
+      yield* TestClock.adjust("5 seconds");
+      const terminal = yield* Fiber.join(ended);
+      assert.equal(terminal._tag === "Some" ? terminal.value.status : "never ended", "completed");
+      assert.deepEqual(asstTexts(harness), ["THREE"]);
+    }),
+  );
+
   it.effect("checks server after prompt 502 and reports still-stopping on next turn", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openResumed([
