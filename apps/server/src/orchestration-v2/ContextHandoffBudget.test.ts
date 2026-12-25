@@ -1038,7 +1038,7 @@ describe("handoff delivery", () => {
             {
               ...handoff,
               id: ContextHandoffId.make("handoff:bg-1"),
-              history: { ...handoff.history!, coverage: `${coverage}\n${"r".repeat(1_500)}` },
+              history: { ...handoff.history!, coverage: `${"r".repeat(1_500)}\n${coverage}` },
             },
             {
               ...handoff,
@@ -1054,6 +1054,27 @@ describe("handoff delivery", () => {
         assert.include(compacted.context, "detailed coverage references omitted");
         assert.include(compacted.context, "Active background tasks still running");
         assert.include(compacted.context, "task=bg-0");
+
+        const finished = yield* deliverContextHandoffs({
+          handoffs: [tasks, []].map((activeBackgroundTasks, index) => ({
+            ...handoff,
+            id: ContextHandoffId.make(`handoff:bg-finished-${index}`),
+            history: {
+              ...handoff.history!,
+              coverage: handoffCoverage({
+                threadId,
+                coveredRunOrdinals: { from: 1, to: 5 },
+                items: [{ id: "item:u1" }],
+                activeBackgroundTasks,
+              }),
+            },
+          })),
+          providerThread,
+          budget: 64_000,
+          alreadyDeliveredItemIds: new Set(),
+          persist: () => Effect.void,
+        });
+        assert.notInclude(finished.context, "task=bg-0");
 
         const singleMonitor = handoffCoverage({
           threadId,

@@ -1165,6 +1165,12 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
           /Active background tasks still running[\s\S]*\[monitor\] watch build logs \(task=bg-monitor\)[\s\S]*\[command\] python3 -m http\.server 18765 \(task=cmd:http-server\)[\s\S]*Status: running at handoff \(no exit code yet\)[\s\S]*what is running\?/,
           { provider: claude, model: "claude-sonnet-4-6" },
         ),
+        // Native task IDs can repeat across provider threads.
+        Story.emit(
+          Provider.backgroundTasks(t, [
+            { taskId: "bg-monitor", kind: "monitor", description: "watch test logs" },
+          ]),
+        ),
         Story.emit(Provider.assistantMessage(t, "The HTTP server and monitor are running.")),
         Story.emit(Provider.turnCompleted(t)),
 
@@ -1182,7 +1188,7 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
         Story.succeed(codex.unloadThread),
         Story.turnStarts(
           t,
-          /delta_since_target_last_seen[\s\S]*Active background tasks still running[\s\S]*\[monitor\] watch build logs \(task=bg-monitor\)[\s\S]*\[command\] python3 -m http\.server 18765 \(task=cmd:http-server\)[\s\S]*still running\?/,
+          /delta_since_target_last_seen[\s\S]*Active background tasks still running[\s\S]*\[monitor\] watch build logs \(task=bg-monitor\)[\s\S]*\[command\] python3 -m http\.server 18765 \(task=cmd:http-server\)[\s\S]*\[monitor\] watch test logs \(task=bg-monitor\)[\s\S]*still running\?/,
           { provider: claude, model: "claude-sonnet-4-6" },
         ),
         Story.emit(Provider.turnCompleted(t)),
@@ -1191,9 +1197,10 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
   );
 
   it.effect(
-    "[#59116] restart handoff lists earlier background work but not the replaced run's foreground tools",
+    "[#59116] restart handoff lists earlier background work and delegated tasks but not the replaced run's foreground tools",
     () => {
       const t = Thread.ref("handoff-restart-background");
+      const child = Thread.ref("handoff-restart-child");
       return story(
         Story.runningTurn(t, "start dev server"),
         Story.emit(
@@ -1210,6 +1217,8 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
         Story.emit(
           Provider.commandItem(t, { id: "cmd:foreground", command: "vp test", status: "running" }),
         ),
+        Story.when(Thread.delegate(t, "review diff", { as: child })),
+        Story.turnStarts(child, /review diff/),
 
         Story.when(Thread.restart(t, "switch over", { modelSelection: claudeModel })),
         Story.turnInterrupts(t),
@@ -1217,7 +1226,7 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
         Story.succeed(codex.unloadThread),
         Story.turnStarts(
           t,
-          /Active background tasks still running[^\n]*\n- \[command\] python3 -m http\.server 18765 \(task=cmd:http-server\)\nSelected[\s\S]*switch over/,
+          /Active background tasks still running[^\n]*\n- \[command\] python3 -m http\.server 18765 \(task=cmd:http-server\)\n- \[subagent\] review diff \(task=[^\n]*; child-thread=[^\n]*\)\nSelected[\s\S]*switch over/,
           { provider: claude, model: "claude-sonnet-4-6" },
         ),
         Story.emit(Provider.turnCompleted(t)),

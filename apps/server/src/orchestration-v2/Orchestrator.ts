@@ -2381,24 +2381,48 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (cause) => new OrchestratorProjectionError({ threadId: projection.thread.id, cause }),
         ),
       );
-    // Restart handoffs run while the replaced run is still marked "running". Its own items are
-    // foreground work the interrupt ends, so only earlier runs' work and provider-reported tasks
-    // are listed, and the run counts as interrupted to pass the settled-run gate.
+    // Restart handoffs run while the replaced run is still marked "running". The interrupt ends its
+    // own items except delegated tasks, which run in their own thread, and the run counts as
+    // interrupted to pass the settled-run gate.
     const replacing = latestRun?.status === "running";
-    return derivePendingBackgroundWork({
-      latestRun:
-        latestRun === undefined
-          ? null
-          : replacing
-            ? { ...latestRun, status: "interrupted" as const }
-            : latestRun,
-      providerThreads: projection.providerThreads,
-      turnItems: replacing ? turnItems.filter((item) => item.runId !== latestRun.id) : turnItems,
-      activeProviderThreadId: null,
-      hasActiveRun: false,
-      runs: projection.runs,
-      pullRequests: projection.thread.pullRequests,
-    });
+    const survivingItems = replacing
+      ? turnItems.filter(
+          (item) =>
+            item.runId !== latestRun.id ||
+            (item.type === "subagent" && item.origin === "app_owned"),
+        )
+      : turnItems;
+    const settledRun =
+      latestRun === undefined
+        ? null
+        : replacing
+          ? { ...latestRun, status: "interrupted" as const }
+          : latestRun;
+    // Native task IDs are only unique within a provider thread, so each one is derived on its own.
+    const providerThreadIds = new Set([
+      ...projection.providerThreads.map((thread) => thread.id),
+      ...survivingItems.map((item) => item.providerThreadId),
+    ]);
+    return [
+      ...Array.from(providerThreadIds).flatMap((providerThreadId) =>
+        derivePendingBackgroundWork({
+          latestRun: settledRun,
+          providerThreads: projection.providerThreads.filter(
+            (thread) => thread.id === providerThreadId,
+          ),
+          turnItems: survivingItems.filter((item) => item.providerThreadId === providerThreadId),
+          hasActiveRun: false,
+          runs: projection.runs,
+        }),
+      ),
+      ...derivePendingBackgroundWork({
+        latestRun: settledRun,
+        providerThreads: [],
+        turnItems: [],
+        hasActiveRun: false,
+        pullRequests: projection.thread.pullRequests,
+      }),
+    ];
   });
 
   const readHandoffItems = (threadId: ThreadId, runIds?: ReadonlyArray<RunId | null>) =>

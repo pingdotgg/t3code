@@ -294,6 +294,9 @@ const MAX_HANDOFF_BACKGROUND_TASK_ID_CHARS = 120;
 const MAX_HANDOFF_BACKGROUND_TASKS_BYTES = 1_200;
 const ACTIVE_BACKGROUND_TASKS_HEADING =
   "Active background tasks still running from earlier runs in this thread (owned by this thread; T3 will deliver completion notifications here when they finish):";
+// Recorded so a newer handoff with nothing running overrides an older pending one's list.
+const NO_ACTIVE_BACKGROUND_TASKS =
+  "No background tasks from earlier runs in this thread are still running.";
 
 function compactBackgroundText(text: string, maxChars: number): string {
   const compacted = text.replace(/\s+/g, " ").trim();
@@ -316,8 +319,8 @@ function truncateUtf8(text: string, maxBytes: number): string {
 
 function formatActiveBackgroundTasks(
   tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
-): string | null {
-  if (tasks.length === 0) return null;
+): string {
+  if (tasks.length === 0) return NO_ACTIVE_BACKGROUND_TASKS;
   const lines: Array<string> = [];
   const summaryLine = (remaining: number) =>
     `- ... and ${remaining} more active background ${remaining === 1 ? "task" : "tasks"}.`;
@@ -359,9 +362,18 @@ function formatActiveBackgroundTasks(
   return [ACTIVE_BACKGROUND_TASKS_HEADING, ...lines].join("\n");
 }
 
-export function extractActiveBackgroundTasksSection(coverage: string): string | null {
-  const index = coverage.indexOf(ACTIVE_BACKGROUND_TASKS_HEADING);
-  return index === -1 ? null : coverage.slice(index).trimEnd();
+/** `activeTasks` is undefined when the handoff recorded no inventory, and null when nothing ran. */
+export function splitActiveBackgroundTasks(coverage: string): {
+  readonly coverage: string;
+  readonly activeTasks: string | null | undefined;
+} {
+  const listed = coverage.indexOf(ACTIVE_BACKGROUND_TASKS_HEADING);
+  const index = listed === -1 ? coverage.indexOf(NO_ACTIVE_BACKGROUND_TASKS) : listed;
+  if (index === -1) return { coverage, activeTasks: undefined };
+  return {
+    coverage: coverage.slice(0, index).trimEnd(),
+    activeTasks: listed === -1 ? null : coverage.slice(index).trimEnd(),
+  };
 }
 
 export function selectHistory(input: {
