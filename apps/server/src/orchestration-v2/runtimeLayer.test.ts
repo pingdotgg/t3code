@@ -5823,6 +5823,7 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       assert.equal(after.thread.projectId, projectId);
       assert.isUndefined(after.thread.pendingProjectMove);
       assert.equal(after.checkpointScopes.at(-1)?.cwd, second);
+      assert.equal((yield* tasks.find(task.id))?.projectId, projectId);
     }).pipe(Effect.scoped),
   );
 

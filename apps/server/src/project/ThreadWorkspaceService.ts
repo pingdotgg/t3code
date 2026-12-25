@@ -221,14 +221,8 @@ const make = Effect.gen(function* () {
       ({ event }) =>
         event.type === "thread.metadata-updated" && event.payload.pendingProjectMove !== undefined,
     );
-    if (!deferred && afterTurn !== "cancel") {
-      yield* scheduledTasks
-        .moveThreadTasks({ threadIds: [threadId], projectId })
-        .pipe(
-          Effect.mapError(
-            fail("The thread moved, but its scheduled tasks could not be updated. Retry the move."),
-          ),
-        );
+    if (!deferred && afterTurn !== "cancel" && thread.projectId !== projectId) {
+      yield* scheduledTasks.notifyThreadTasksMoved;
     }
     return deferred;
   }, Effect.uninterruptible);

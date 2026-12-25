@@ -20189,6 +20189,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: commandThreadId(command),
         commandType: command.type,
         acceptedAt,
+        ...(command.type === "thread.workspace.move" &&
+        command.expectedProjectId !== command.projectId &&
+        plan.events.some(
+          (event) =>
+            event.type === "thread.metadata-updated" &&
+            event.payload.projectId === command.projectId,
+        )
+          ? { moveThreadTasksTo: command.projectId }
+          : {}),
         events:
           cancelledTask === undefined
             ? plan.events

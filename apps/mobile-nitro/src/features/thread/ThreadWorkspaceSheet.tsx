@@ -156,7 +156,7 @@ export function ThreadWorkspaceSheet() {
   const pendingMove = thread?.pendingProjectMove;
   const pendingProjectId = pendingMove?.projectId;
   const running = thread?.runtime?.activeRunId != null;
-  const pendingProject = projects.find((project) => project.id === pendingProjectId);
+  const pendingProject = useAtomValue(projectAtomOrNone(environmentId, pendingProjectId));
   const source = thread?.worktreePath ?? current?.workspaceRoot;
 
   const submit = async (cancel = false) => {

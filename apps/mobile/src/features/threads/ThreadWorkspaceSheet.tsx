@@ -140,7 +140,9 @@ export function ThreadWorkspaceSheet({ route }: StaticScreenProps<WorkspaceTarge
   const pendingMove = thread?.pendingProjectMove;
   const pendingProjectId = pendingMove?.projectId;
   const running = thread?.runtime?.activeRunId != null;
-  const pendingProject = projects.find((project) => project.id === pendingProjectId);
+  const pendingProject = useProject(
+    pendingProjectId ? scopeProjectRef(environmentId, pendingProjectId) : null,
+  );
   const source = thread?.worktreePath ?? current?.workspaceRoot;
   const close = () => navigation.goBack();
   const title = mode === "scratch" ? gt`Continue without project` : gt`Move thread to project`;
