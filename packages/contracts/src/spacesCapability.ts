@@ -209,6 +209,7 @@ export const SpaceCapability = Schema.Struct({
       agentReview: Schema.optionalKey(Schema.Literal(true)),
       databaseAgentButtons: Schema.optionalKey(Schema.Literal(true)),
       agentAskModel: Schema.optionalKey(Schema.Literal(true)),
+      googleDrive: Schema.optionalKey(Schema.Literal(true)),
     }),
   ),
 });

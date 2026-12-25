@@ -75,6 +75,7 @@ export * from "./spacesBlockKinds.ts";
 export * from "./spacesSynced.ts";
 export * from "./spacesPageLinks.ts";
 export * from "./spacesHistory.ts";
+export * from "./spacesGoogleDrive.ts";
 
 const textContent = { runs: SpaceRichText };
 export const SpaceKnownBlock = Schema.Union([

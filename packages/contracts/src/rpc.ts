@@ -567,6 +567,19 @@ import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
 
 export const WS_METHODS = {
+  spacesDriveStatus: "spaces.drive.status",
+  spacesDriveConfigureApp: "spaces.drive.app.configure",
+  spacesDriveClearApp: "spaces.drive.app.clear",
+  spacesDriveAccountsDisconnect: "spaces.drive.accounts.disconnect",
+  spacesDriveImportStart: "spaces.drive.import.start",
+  spacesDriveImportSubmitCallback: "spaces.drive.import.submitCallback",
+  spacesDriveLinksSubscribe: "spaces.drive.links.subscribe",
+  spacesDriveLinksSyncNow: "spaces.drive.links.syncNow",
+  spacesDriveLinksPause: "spaces.drive.links.pause",
+  spacesDriveLinksResume: "spaces.drive.links.resume",
+  spacesDriveLinksStop: "spaces.drive.links.stop",
+  spacesDriveConflictsList: "spaces.drive.conflicts.list",
+  spacesDriveConflictsResolve: "spaces.drive.conflicts.resolve",
   spacesList: "spaces.list",
   spacesCreate: "spaces.create",
   spacesRename: "spaces.rename",
@@ -932,6 +945,97 @@ export const WS_METHODS = {
   subscribeAuthAccess: "subscribeAuthAccess",
   subscribeResourceTelemetry: "subscribeResourceTelemetry",
 } as const;
+
+const SpaceDriveRpcError = Schema.Union([
+  Spaces.SpaceDriveError,
+  Spaces.SpaceServiceError,
+  EnvironmentAuthorizationError,
+]);
+
+export const WsSpacesDriveStatusRpc = Rpc.make(WS_METHODS.spacesDriveStatus, {
+  payload: Spaces.SpaceDriveStatusInput,
+  success: Spaces.SpaceDriveStatus,
+  error: SpaceDriveRpcError,
+});
+
+export const WsSpacesDriveConfigureAppRpc = Rpc.make(WS_METHODS.spacesDriveConfigureApp, {
+  payload: Spaces.SpaceDriveConfigureAppInput,
+  success: Spaces.SpaceDriveStatus,
+  error: SpaceDriveRpcError,
+});
+
+export const WsSpacesDriveClearAppRpc = Rpc.make(WS_METHODS.spacesDriveClearApp, {
+  payload: Spaces.SpaceDriveStatusInput,
+  success: Spaces.SpaceDriveStatus,
+  error: SpaceDriveRpcError,
+});
+
+export const WsSpacesDriveAccountsDisconnectRpc = Rpc.make(
+  WS_METHODS.spacesDriveAccountsDisconnect,
+  {
+    payload: Spaces.SpaceDriveDisconnectAccountInput,
+    success: Spaces.SpaceDriveStatus,
+    error: SpaceDriveRpcError,
+  },
+);
+
+export const WsSpacesDriveImportStartRpc = Rpc.make(WS_METHODS.spacesDriveImportStart, {
+  payload: Spaces.SpaceDriveImportStartInput,
+  success: Spaces.SpaceDriveImportEvent,
+  error: SpaceDriveRpcError,
+  stream: true,
+});
+
+export const WsSpacesDriveImportSubmitCallbackRpc = Rpc.make(
+  WS_METHODS.spacesDriveImportSubmitCallback,
+  {
+    payload: Spaces.SpaceDriveSubmitCallbackInput,
+    error: SpaceDriveRpcError,
+  },
+);
+
+export const WsSpacesDriveLinksSubscribeRpc = Rpc.make(WS_METHODS.spacesDriveLinksSubscribe, {
+  payload: Spaces.SpaceDriveLinkInput,
+  success: Spaces.SpaceDriveLinkResult,
+  error: SpaceDriveRpcError,
+  stream: true,
+});
+
+export const WsSpacesDriveLinksSyncNowRpc = Rpc.make(WS_METHODS.spacesDriveLinksSyncNow, {
+  payload: Spaces.SpaceDriveLinkInput,
+  success: Spaces.SpaceDriveLinkResult,
+  error: SpaceDriveRpcError,
+});
+
+export const WsSpacesDriveLinksPauseRpc = Rpc.make(WS_METHODS.spacesDriveLinksPause, {
+  payload: Spaces.SpaceDriveLinkInput,
+  success: Spaces.SpaceDriveLinkResult,
+  error: SpaceDriveRpcError,
+});
+
+export const WsSpacesDriveLinksResumeRpc = Rpc.make(WS_METHODS.spacesDriveLinksResume, {
+  payload: Spaces.SpaceDriveResumeInput,
+  success: Spaces.SpaceDriveLinkResult,
+  error: SpaceDriveRpcError,
+});
+
+export const WsSpacesDriveLinksStopRpc = Rpc.make(WS_METHODS.spacesDriveLinksStop, {
+  payload: Spaces.SpaceDriveLinkInput,
+  success: Spaces.SpaceDriveLinkResult,
+  error: SpaceDriveRpcError,
+});
+
+export const WsSpacesDriveConflictsListRpc = Rpc.make(WS_METHODS.spacesDriveConflictsList, {
+  payload: Spaces.SpaceDriveLinkInput,
+  success: Spaces.SpaceDriveConflictsResult,
+  error: SpaceDriveRpcError,
+});
+
+export const WsSpacesDriveConflictsResolveRpc = Rpc.make(WS_METHODS.spacesDriveConflictsResolve, {
+  payload: Spaces.SpaceDriveResolveConflictInput,
+  success: Spaces.SpaceDriveLinkResult,
+  error: SpaceDriveRpcError,
+});
 
 export const WsSpacesListRpc = Rpc.make(WS_METHODS.spacesList, {
   payload: Spaces.SpaceListInput,
@@ -3480,6 +3584,19 @@ export const WsRpcGroup = RpcGroup.make(
   WsSpacesDatabasesQueryRpc,
   WsSpacesDatabasesSubscribeChangesRpc,
   WsSpacesPagesSubscribeChangesRpc,
+  WsSpacesDriveStatusRpc,
+  WsSpacesDriveConfigureAppRpc,
+  WsSpacesDriveClearAppRpc,
+  WsSpacesDriveAccountsDisconnectRpc,
+  WsSpacesDriveImportStartRpc,
+  WsSpacesDriveImportSubmitCallbackRpc,
+  WsSpacesDriveLinksSubscribeRpc,
+  WsSpacesDriveLinksSyncNowRpc,
+  WsSpacesDriveLinksPauseRpc,
+  WsSpacesDriveLinksResumeRpc,
+  WsSpacesDriveLinksStopRpc,
+  WsSpacesDriveConflictsListRpc,
+  WsSpacesDriveConflictsResolveRpc,
   WsSpacesDatabasesRowsGetRpc,
   WsSpacesDatabasesRowsAgentRunsRpc,
   WsSpacesDatabasesCreateRpc,
