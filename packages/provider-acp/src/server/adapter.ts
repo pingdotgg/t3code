@@ -2635,7 +2635,7 @@ interface SnapshotMessageState {
   readonly messages: Map<string, OrchestrationV2ConversationMessage>;
   /** Messages loaded from thought chunks; `messages` stores them as assistant text. */
   readonly reasoningIds: ReadonlySet<OrchestrationV2ConversationMessage["id"]>;
-  /** Uncut text of user messages whose display cut may have split T3's instructions. */
+  /** Full text and boundaries for replayed user messages with clipped text or attachments. */
   readonly uncutUserText: Map<string, UncutUserText>;
   loadingRole: "user" | "assistant" | "thought" | null;
   loadingMessageId: string | null;
@@ -2645,7 +2645,7 @@ interface SnapshotMessageState {
 /** Each part's shown text is a prefix of its uncut text; `parts` holds both lengths. */
 interface UncutUserText {
   readonly text: string;
-  readonly parts: ReadonlyArray<readonly [shown: number, uncut: number]>;
+  readonly parts: ReadonlyArray<readonly [shown: number, uncut: number, attachment?: boolean]>;
 }
 
 const shownOffset = (parts: UncutUserText["parts"], uncutOffset: number): number => {
@@ -2672,6 +2672,50 @@ const unwrapLoadedUserText = (text: string, uncut: UncutUserText | undefined): s
   if (shown !== text) return shown;
   const recovered = stripT3PromptInstructions(uncut.text);
   return recovered === uncut.text ? shown : boundedContentText(recovered);
+};
+
+const unwrapLoadedUserMessage = (text: string, uncut: UncutUserText | undefined): string => {
+  if (!uncut?.parts.some(([, , attachment]) => attachment)) {
+    return unwrapLoadedUserText(text, uncut);
+  }
+  const segments: string[] = [];
+  let shown = 0;
+  let full = 0;
+  let shownStart = 0;
+  let fullStart = 0;
+  let startPart = 0;
+  const flushText = (endPart: number) => {
+    segments.push(
+      unwrapLoadedUserText(text.slice(shownStart, shown), {
+        text: uncut.text.slice(fullStart, full),
+        parts: uncut.parts.slice(startPart, endPart),
+      }),
+    );
+  };
+  for (const [index, [shownLength, fullLength, attachment]] of uncut.parts.entries()) {
+    if (attachment) {
+      flushText(index);
+      segments.push(text.slice(shown, shown + shownLength));
+    }
+    shown += shownLength;
+    full += fullLength;
+    if (attachment) {
+      shownStart = shown;
+      fullStart = full;
+      startPart = index + 1;
+    }
+  }
+  flushText(uncut.parts.length);
+  if (segments.join("") === text) return text;
+  return segments
+    .filter(Boolean)
+    .reduce(
+      (shown, segment) =>
+        !shown || shown.endsWith("\n") || segment.startsWith("\n")
+          ? shown + segment
+          : `${shown}\n${segment}`,
+      "",
+    );
 };
 
 const emptySnapshotState = (): SnapshotMessageState => ({
@@ -7450,7 +7494,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           Effect.fnUntraced(function* (
             notification: EffectAcpSchema.SessionNotification,
             role: "user" | "assistant" | "thought",
-            blocks: ReadonlyArray<{ readonly display: string; readonly uncut: string }>,
+            blocks: ReadonlyArray<{
+              readonly display: string;
+              readonly uncut: string;
+              readonly attachment: boolean;
+            }>,
             replace = false,
           ) {
             const text = blocks.map((block) => block.display).join("\n");
@@ -7486,10 +7534,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 const shownBefore = replace ? "" : (previous?.text ?? "");
                 const parts = blocks.flatMap((block, index) => [
                   ...(index === 0 ? [] : [[1, 1] as const]),
-                  [block.display.length, block.uncut.length] as const,
+                  [block.display.length, block.uncut.length, block.attachment] as const,
                 ]);
                 const uncut: UncutUserText | undefined =
-                  uncutBefore !== undefined || uncutText.length > text.length
+                  uncutBefore !== undefined ||
+                  uncutText.length > text.length ||
+                  blocks.some((block) => block.attachment)
                     ? {
                         text: `${uncutBefore?.text ?? shownBefore}${uncutText}`,
                         parts: [
@@ -7498,7 +7548,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         ],
                       }
                     : undefined;
-                if (uncut !== undefined && mayContainT3PromptInstructions(uncut.text)) {
+                if (
+                  uncut !== undefined &&
+                  (uncut.parts.some(([, , attachment]) => attachment) ||
+                    mayContainT3PromptInstructions(uncut.text))
+                ) {
                   current.uncutUserText.set(key, uncut);
                 } else {
                   current.uncutUserText.delete(key);
@@ -8030,6 +8084,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 {
                   display: text,
                   uncut: update.content.type === "text" ? update.content.text : text,
+                  attachment: update.content.type !== "text",
                 },
               ],
             );
@@ -8043,7 +8098,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const display = acpContentBlockDisplayText(content);
               return display === undefined
                 ? []
-                : [{ display, uncut: content.type === "text" ? content.text : display }];
+                : [
+                    {
+                      display,
+                      uncut: content.type === "text" ? content.text : display,
+                      attachment: content.type !== "text",
+                    },
+                  ];
             });
             yield* appendLoadedHistory(
               notification,
@@ -14123,7 +14184,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       message.role === "user"
                         ? {
                             ...message,
-                            text: unwrapLoadedUserText(message.text, state.uncutUserText.get(key)),
+                            text: unwrapLoadedUserMessage(
+                              message.text,
+                              state.uncutUserText.get(key),
+                            ),
                           }
                         : message;
                     return normalized.text.trim().length === 0 &&
