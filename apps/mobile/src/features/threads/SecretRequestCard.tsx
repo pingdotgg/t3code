@@ -264,10 +264,11 @@ function PendingSecretRequestForm(props: {
                 inputRefs.current[index] = handle;
               }}
               placeholder={input.placeholder}
-              value={secretRequestValue(values, input.key)}
+              // iOS offers to save a masked field that leaves the screen with text in it as a login
+              // password, so the card is blank while its answer is on the way.
+              value={submitting ? "" : secretRequestValue(values, input.key)}
               onChangeText={(value) => setValue(input.key, value)}
               editable={!submitting}
-              saving={submitting}
               returnKeyType={last ? "done" : "next"}
               onSubmitEditing={(value) =>
                 last
