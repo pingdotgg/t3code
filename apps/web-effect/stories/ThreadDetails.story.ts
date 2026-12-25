@@ -64,6 +64,12 @@ it.effect(
       );
       assert.deepStrictEqual(renames, ["Clamp helper"]);
 
+      // Another header button saves the title on its way out, as apps/web.
+      yield* play.fire(HtmlLocator.role("heading", { name: "Clamp helper" }), "dblclick", {});
+      yield* play.type(field, "Clamp tests");
+      yield* play.click(HtmlLocator.role("button", { name: "Toggle thread details panel" }));
+      yield* play.expect(HtmlLocator.role("heading", { name: "Clamp tests" })).toExist();
+
       // Test hosts run no mounts; the canvas reports that the inline card fits, as in a browser.
       yield* play.mounted(TrackChatCanvas, { fits: true, tall: true });
       const branch = HtmlLocator.role("button", { name: "Branch: t3/feature" });
