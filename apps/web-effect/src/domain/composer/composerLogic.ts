@@ -48,6 +48,7 @@ import {
   withAssistantCitationComment,
 } from "@t3tools/shared/assistantCitations";
 import { detectComposerTrigger, type ComposerTrigger } from "@t3tools/shared/composerTrigger";
+import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import { foldSearchText } from "@t3tools/shared/path";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
@@ -392,7 +393,8 @@ export function buildMenuItems(
       id: `path:${entry.kind}:${entry.path}`,
       label: basename(entry.path),
       description: dirname(entry.path),
-      path: entry.path,
+      // The server reads a leading `~/` as home, so an entry in a folder named `~` stays relative.
+      path: projectPanelPath(entry.path),
       pathKind: entry.kind,
     }));
     const environments = context.environmentResults.map(({ type: _, ...item }) => ({

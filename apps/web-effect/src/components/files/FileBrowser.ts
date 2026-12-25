@@ -557,7 +557,7 @@ const folderToggled = (
 /** apps/web's drag mention: a selected row carries the whole selection, another only itself. */
 const dragMentions = (path: string, selection: ReadonlyArray<string>) =>
   (selection.includes(path) ? selection : [path])
-    .map((selected) => serializeComposerFileLink(selected))
+    .map((selected) => serializeComposerFileLink(projectPanelPath(selected)))
     .join(" ");
 
 /** The rows from `from` to `to`, in the order shown; just `to` when `from` is not shown. */
@@ -861,7 +861,7 @@ export const FileBrowserNoDeps = Html.component({
       if (value === "open") return open("file-manager", false);
       if (value === "reveal-in-folder") return open("file-manager", true);
       if (value === "add-to-chat")
-        return step.emit(FileBrowserEvents.RequestedMention({ path: menu.path }));
+        return step.emit(FileBrowserEvents.RequestedMention({ path: projectPanelPath(menu.path) }));
       if (value === "open-in-new-tab")
         return step.emit(
           FileBrowserEvents.RequestedOpenFile({
@@ -910,7 +910,7 @@ export const FileBrowserNoDeps = Html.component({
             text:
               value === "copy-path"
                 ? workspaceHostPath($.props.cwd, menu.path)
-                : serializeComposerFileLink(menu.path),
+                : serializeComposerFileLink(projectPanelPath(menu.path)),
           }),
         );
       }

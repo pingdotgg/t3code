@@ -19,6 +19,8 @@ import { AppRoute } from "../src/routes.ts";
 import { thread } from "../testkit/FakeServer.ts";
 import { makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
 import { MountPdfPages } from "../src/components/files/pdfPages.ts";
+import { editorValue } from "../testkit/ComposerHost.ts";
+import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 
 const at = (iso: string) => DateTime.makeUnsafe(iso);
 const mod = () => (isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true });
@@ -374,6 +376,34 @@ it.effect(
                 threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" })],
               },
               workspace: { files: { "doc.pdf": "%PDF-1.4" } },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
+it.effect(
+  "a file in a folder named ~ goes into the prompt as a relative mention, not a home path, as apps/web (#64350)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* openPanel;
+      yield* play.click(HtmlLocator.role("button", { name: /^Files/ }));
+      yield* play.click(HtmlLocator.role("treeitem", { name: "~" }));
+      yield* play.fire(HtmlLocator.role("treeitem", { name: "notes.md" }), "contextmenu", pointer);
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Add to chat" }));
+      assert.include(yield* editorValue, serializeComposerFileLink("./~/notes.md"));
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/local/thread-1",
+            primary: {
+              shell: {
+                threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" })],
+              },
+              workspace: { files: { "~/notes.md": "# Notes\n" } },
             },
           }),
           TestGlobalEvents.layer,
