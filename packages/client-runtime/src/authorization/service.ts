@@ -71,6 +71,8 @@ export interface RemoteEnvironmentAuthorizationOptions {
    * Only enable when the runtime `Socket.WebSocketConstructor` accepts a `{ headers }` options object.
    */
   readonly directWebSocketHeaders?: boolean;
+  /** Open a connection that the next WebSocket to this host picks up. */
+  readonly warmWebSocketHost?: (httpBaseUrl: string) => void;
 }
 
 export interface AuthorizedRemoteHttpEnvironment {
@@ -118,6 +120,8 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
       readonly rejectedAccessToken?: string;
       readonly directHttpBaseUrl?: string;
     }) => Effect.Effect<AuthorizedRemoteHttpEnvironment, ConnectionAttemptError>;
+    /** Opens the connections that a login and a socket to this host will use. */
+    readonly warmHost: (httpBaseUrl: string) => Effect.Effect<void>;
     /**
      * Lets the next direct authorization of this address skip its own descriptor
      * read. Kept only where the address reaches the same machine on every network.
@@ -440,6 +444,12 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     return connected;
   });
 
+  const warmHost = Effect.fnUntraced(function* (httpBaseUrl: string) {
+    options.warmWebSocketHost?.(httpBaseUrl);
+    const url = environmentEndpointUrl(httpBaseUrl, "/.well-known/t3/environment");
+    yield* httpClient.head(url).pipe(Effect.ignore, Effect.forkIn(serviceScope));
+  });
+
   /** What the host said on its last connection. After an update of this app that can be outdated. */
   const lastDescriptor = Effect.fnUntraced(function* (environmentId: EnvironmentId) {
     if (Option.isNone(environmentCache)) return undefined;
@@ -458,15 +468,27 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       identity: ClientCapabilities.CloudSessionIdentity,
       directHttpBaseUrl?: string,
     ) {
+      const saved = Option.getOrUndefined(yield* tokenStore.get(environmentId));
+      // A renewal has a socket already.
+      if (saved && saved.expiresAtEpochMs <= (yield* Clock.currentTimeMillis)) {
+        yield* httpClient.head(relay.relayUrl).pipe(Effect.ignore, Effect.forkChild);
+        yield* warmHost(saved.endpoint.httpBaseUrl);
+      }
       const bootstrap = yield* obtainBootstrap(environmentId, identity);
       // A LAN address can change hosts during the cloud call. Check it again before signing.
       const httpBaseUrl = directHttpBaseUrl ?? bootstrap.endpoint.httpBaseUrl;
       const connectionMethod = directHttpBaseUrl === undefined ? "relay" : "direct";
-      const descriptor = yield* fetchDescriptor(httpBaseUrl, connectionMethod).pipe(
-        Effect.provideService(FetchHttpClient.RequestInit, { cache: "no-store" }),
-        Effect.provideService(HttpClient.HttpClient, httpClient),
-        Effect.withSpan("environment.authorization.descriptor"),
-      );
+      const known =
+        saved?.endpoint.httpBaseUrl === httpBaseUrl
+          ? yield* lastDescriptor(environmentId)
+          : undefined;
+      const descriptor =
+        known ??
+        (yield* fetchDescriptor(httpBaseUrl, connectionMethod).pipe(
+          Effect.provideService(FetchHttpClient.RequestInit, { cache: "no-store" }),
+          Effect.provideService(HttpClient.HttpClient, httpClient),
+          Effect.withSpan("environment.authorization.descriptor"),
+        ));
       if (descriptor.environmentId !== environmentId) {
         return yield* environmentMismatchError({
           expected: environmentId,
@@ -512,7 +534,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         expiresAtEpochMs: issuedAt + access.expires_in * 1_000,
         dpopThumbprint: thumbprint,
       });
-      return { token, descriptor } satisfies IssuedDpopToken;
+      return { token, ...(known ? {} : { descriptor }) } satisfies IssuedDpopToken;
     },
   );
 
@@ -891,6 +913,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
 
   return RemoteEnvironmentAuthorization.of({
     authorizeBearer,
+    warmHost,
     // Untraced: it runs on every route and host check.
     rememberCheckedDescriptor: Effect.fnUntraced(function* (httpBaseUrl, descriptor, keepsItsHost) {
       if (Option.isNone(descriptor) || !keepsItsHost) {

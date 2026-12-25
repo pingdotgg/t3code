@@ -20,10 +20,10 @@ const reconnect = Connection.stepUntil(box, {
   connected: true,
 });
 
-const client = (name: string) =>
+const client = (name: string, warmWebSocketHost = (_httpBaseUrl: string) => {}) =>
   Story.make({
     name,
-    connection: { directWebSocketHeaders: true },
+    connection: { directWebSocketHeaders: true, warmWebSocketHost },
     initialCloudAccount: { accountId: "account-1" },
     hosts: [box],
   });
@@ -79,3 +79,24 @@ it.effect("what the host said before this app was updated is read again", () =>
     Auth.expectCounts(box, { descriptorFetchesDelta: 1, relayConnectsDelta: 0 }),
   ),
 );
+
+it.effect("the early connection waits for a login that needs it", () => {
+  const warmed: Array<string> = [];
+  const forget = Story.do("forget the first login", () => void warmed.splice(0));
+  return client("early-connection", (host) => void warmed.push(host))(
+    Story.Relay.linkHost(box),
+    Story.Client.registerRelay(box),
+    Story.Client.awaitConnected(box, { minGeneration: 1 }),
+    forget,
+    ...Array.from({ length: 120 }, () => Story.advance("1 minute")),
+    Story.do("a renewal has a socket already", () => expect(warmed).toEqual([])),
+
+    Story.Client.remove(box),
+    Story.settle(12),
+    Story.Client.restart(),
+    Story.settle(12),
+    Story.Relay.refreshDiscovery(),
+    ...Array.from({ length: 20 }, () => Story.advance("1 second")),
+    Story.do("a removed computer is left alone", () => expect(warmed).toEqual([])),
+  );
+});
