@@ -88,8 +88,12 @@ class AgentSessionThreadModifiedError extends Schema.TaggedError<AgentSessionThr
 
 class NativeHistoryUnsupportedError extends Schema.TaggedError<NativeHistoryUnsupportedError>()(
   "NativeHistoryUnsupportedError",
-  {},
-) {}
+  { threadId: ThreadId },
+) {
+  override get message(): string {
+    return `The agent of thread '${this.threadId}' cannot load its native session's history.`;
+  }
+}
 
 // ACP imports read the history while holding the session-mutation lock, and an agent can
 // leave session/resume or initialize unanswered. Longer than session/load's own deadline.
@@ -622,9 +626,9 @@ const make = Effect.gen(function* () {
       .pipe(
         Effect.flatMap(
           Effect.fnUntraced(function* (session) {
-            // A successful session/resume can leave an empty snapshot without replaying history.
+            // session/resume replays nothing, so its empty snapshot is not an empty conversation.
             if (!session.providerSession.capabilities.threads.canReadThreadSnapshot) {
-              return yield* new NativeHistoryUnsupportedError();
+              return yield* new NativeHistoryUnsupportedError({ threadId: input.threadId });
             }
             return yield* session.readThreadSnapshot({ providerThread });
           }),
