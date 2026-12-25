@@ -1,4 +1,5 @@
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import { WebSocket } from "@effect/platform-node/NodeWS";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Bind an isolated WebSocket negotiation fixture.
 import * as NodeHttp from "node:http";
@@ -15,6 +16,7 @@ import {
   AuthAccessReadScope,
   AuthEnvironmentScope,
   AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
   AuthSettingsWriteScope,
   type AuthAccessStreamEvent,
 } from "@t3tools/contracts/auth";
@@ -36,6 +38,8 @@ import {
 import {
   ORCHESTRATION_PROTOCOL_VERSION,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
+  CLIENT_CAPABILITIES_QUERY_PARAM,
+  SETTINGS_SECRET_REFERENCES_CAPABILITY,
 } from "@t3tools/contracts/environment";
 import { GitManagerError } from "@t3tools/contracts/git";
 import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
@@ -78,6 +82,9 @@ import {
   applyServerSettingsWirePatch,
 } from "@t3tools/contracts/settings";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
+import { ClientActivityClientId } from "@t3tools/contracts/background";
+import { PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
   KEYBINDINGS_DEFAULTS_DIGEST,
@@ -94,14 +101,17 @@ import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as Headers from "effect/http/Headers";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 import * as Context from "effect/Context";
+import * as Socket from "effect/socket/Socket";
 import * as Ws from "./ws.ts";
 import type * as Rpc from "effect/rpc/Rpc";
+import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMessage from "effect/rpc/RpcMessage";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
@@ -117,6 +127,15 @@ import * as Statement from "effect/sql/Statement";
 
 import { layerTestAnalytics, makeTestAnalytics } from "../testkit/AnalyticsFixtures.ts";
 import { AnalyticsService } from "./telemetry/AnalyticsService.ts";
+import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
+import * as HostPowerMonitor from "./background/HostPowerMonitor.ts";
+import * as ServerBrowser from "./preview/ServerBrowser.ts";
+import * as DesktopTelemetryReceiver from "./resourceTelemetry/DesktopTelemetryReceiver.ts";
+import * as NativeTelemetryClient from "./resourceTelemetry/NativeTelemetryClient.ts";
+import * as ResourceAttribution from "./resourceTelemetry/ResourceAttribution.ts";
+import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
+import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
+import { SECRET_REDACTED } from "./settingsSecrets.ts";
 import {
   applyThreadStreamItem,
   initialThreadStreamState,
@@ -1707,6 +1726,467 @@ it.live.each([
     );
     assert.equal(socket.extensions, extensions);
   }).pipe(Effect.scoped),
+);
+
+it.live(
+  "singleton WS layer propagates distinct per-connection context to concurrent real WebSocket unary and streaming RPC fibers",
+  () =>
+    Effect.gen(function* () {
+      const secretReference = {
+        provider: SecretProviderId.make("personal"),
+        reference: "op://Private/OpenAI/key",
+      } as const;
+      const baseFileAttachmentMaxBytes = 1024;
+      const codexProvider = makeTestServerProvider({
+        instanceId: ProviderInstanceId.make("codex"),
+        driver: ProviderDriverKind.make("codex"),
+      });
+      const mcpFailure = {
+        instanceId: codexProvider.instanceId,
+        name: "docs",
+        canDisable: true,
+        definedBy: "settings" as const,
+        projectId: null,
+      };
+      const expectedMcpFailure = {
+        name: "docs",
+        canDisable: true,
+        definedBy: "settings" as const,
+        projectId: null,
+      };
+      const sessionA = {
+        sessionId: AuthSessionId.make("ws-session-a"),
+        subject: "client-a",
+        method: "bearer-access-token" as const,
+        scopes: [AuthOrchestrationReadScope, AuthAccessReadScope, AuthProvidersManageScope],
+      };
+      const sessionB = {
+        sessionId: AuthSessionId.make("ws-session-b"),
+        subject: "client-b",
+        method: "bearer-access-token" as const,
+        scopes: [AuthOrchestrationReadScope, AuthAccessReadScope],
+      };
+      const observedAuthAccessSessionIds: Array<AuthSessionId> = [];
+      const observedActivityReports: Array<readonly [ClientActivityClientId, AuthSessionId]> = [];
+      let nextProfileReporterId = 0;
+      const activeProfileReporters = new Set<number>();
+      const cleanupOrder: Array<string> = [];
+      const lifecycleSubscribedA = yield* Deferred.make<void>();
+      const rpcStreamClosedA = yield* Deferred.make<void>();
+      const activityRemovedA = yield* Deferred.make<AuthSessionId>();
+      const profileReleasedA = yield* Deferred.make<number>();
+      const updatedSecretReference = {
+        provider: SecretProviderId.make("personal"),
+        reference: "op://Private/OpenAI/rotated-key",
+      } as const;
+
+      const services = Layer.mergeAll(
+        overrideService(EnvironmentAuth.EnvironmentAuth, {
+          authenticateWebSocketUpgrade: (request) =>
+            Effect.succeed(request.headers["x-test-client"] === "a" ? sessionA : sessionB),
+          listPairingLinks: () => Effect.succeed([]),
+          listConnectDevices: () => Effect.succeed([]),
+          listClientSessions: (currentSessionId) =>
+            Effect.sync(() => {
+              observedAuthAccessSessionIds.push(currentSessionId);
+              return [
+                {
+                  sessionId: currentSessionId,
+                  subject: currentSessionId,
+                  method: "bearer-access-token" as const,
+                  client: { label: currentSessionId, deviceType: "desktop" },
+                  scopes: [],
+                  issuedAt: TEST_DEFAULT_DATE,
+                  expiresAt: TEST_DEFAULT_DATE,
+                  lastConnectedAt: TEST_DEFAULT_DATE,
+                  connected: true,
+                  current: true,
+                },
+              ];
+            }),
+        }),
+        overrideService(SessionStore.SessionStore, {
+          markConnected: () => Effect.void,
+          markDisconnected: () => Effect.void,
+          awaitInvalidation: () => Effect.never,
+          streamChanges: Stream.empty,
+        }),
+        overrideService(PairingGrantStore.PairingGrantStore, {
+          streamChanges: Stream.empty,
+        }),
+        overrideService(ProviderRegistry.ProviderRegistry, {
+          getProviders: Effect.succeed([codexProvider]),
+          streamChanges: Stream.empty,
+        }),
+        overrideService(McpProviderSessions.McpProviderSessions, {
+          startupFailures: Effect.succeed([mcpFailure]),
+        }),
+        Layer.effect(
+          ServerEnvironment.ServerEnvironment,
+          Effect.map(ServerEnvironment.ServerEnvironment, (base) =>
+            ServerEnvironment.ServerEnvironment.of({
+              ...base,
+              getDescriptor: Effect.map(base.getDescriptor, (descriptor) => ({
+                ...descriptor,
+                capabilities: {
+                  ...descriptor.capabilities,
+                  fileAttachments: { maxUploadBytes: baseFileAttachmentMaxBytes },
+                },
+              })),
+            }),
+          ),
+        ),
+        Layer.effectDiscard(
+          Effect.flatMap(ServerSettings.ServerSettingsService, (settings) =>
+            settings.updateSettings({
+              cloudSpeechCredentials: {
+                openai: secretReference,
+              },
+            }),
+          ),
+        ),
+        Layer.succeed(
+          ServerBrowser.ServerBrowser,
+          ServerBrowser.ServerBrowser.of({
+            attachViewer: ({ threadId, tabId }) =>
+              Effect.fail(
+                new ServerBrowser.ServerBrowserTabNotFoundError({
+                  threadId,
+                  tabId,
+                }),
+              ),
+            answerFileChooser: () => Effect.succeed(false),
+            openDownload: () => Effect.succeedNone,
+            clearProfile: () => Effect.void,
+            profileReporter: Effect.acquireRelease(
+              Effect.sync(() => {
+                const id = nextProfileReporterId++;
+                activeProfileReporters.add(id);
+                return id;
+              }),
+              (id) =>
+                Effect.sync(() => {
+                  activeProfileReporters.delete(id);
+                  cleanupOrder.push("profileReporter");
+                }).pipe(Effect.andThen(Deferred.succeed(profileReleasedA, id))),
+            ).pipe(Effect.as(() => Effect.void)),
+          }),
+        ),
+        Layer.effect(
+          ServerLifecycleEvents.ServerLifecycleEvents,
+          Effect.map(ServerLifecycleEvents.ServerLifecycleEvents, (base) =>
+            ServerLifecycleEvents.ServerLifecycleEvents.of({
+              ...base,
+              stream: Stream.unwrap(
+                Deferred.succeed(lifecycleSubscribedA, undefined).pipe(
+                  Effect.as(
+                    base.stream.pipe(
+                      Stream.ensuring(
+                        Effect.sync(() => {
+                          cleanupOrder.push("rpcStreamClosed");
+                        }).pipe(Effect.andThen(Deferred.succeed(rpcStreamClosedA, undefined))),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            }),
+          ),
+        ).pipe(Layer.provide(ServerLifecycleEvents.layer)),
+        ResourceTelemetry.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              NativeTelemetryClient.layerTest(),
+              DesktopTelemetryReceiver.layerTest(),
+              ResourceAttribution.layer,
+            ),
+          ),
+        ),
+        Layer.effect(
+          BackgroundPolicy.BackgroundPolicy,
+          Effect.map(BackgroundPolicy.BackgroundPolicy, (base) =>
+            BackgroundPolicy.BackgroundPolicy.of({
+              ...base,
+              reportClientActivity: (sessionId, rpcClientId, input) =>
+                Effect.sync(() => {
+                  observedActivityReports.push([input.clientId, sessionId]);
+                }).pipe(Effect.andThen(base.reportClientActivity(sessionId, rpcClientId, input))),
+              removeRpcClient: (sessionId, rpcClientId) =>
+                base.removeRpcClient(sessionId, rpcClientId).pipe(
+                  Effect.tap(() =>
+                    Effect.sync(() => {
+                      cleanupOrder.push(`removeRpcClient:${sessionId}`);
+                    }),
+                  ),
+                  Effect.tap(() => Deferred.succeed(activityRemovedA, sessionId)),
+                ),
+            }),
+          ),
+        ).pipe(
+          Layer.provide(
+            BackgroundPolicy.layer.pipe(
+              Layer.provide(
+                Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make()),
+              ),
+            ),
+          ),
+        ),
+        layerTestAnalytics,
+      ).pipe(Layer.provideMerge(Layer.fresh(layerConfigSources)));
+
+      const singletonGroup = Ws.ServerConfigWsRpcGroup.merge(Ws.AuthAccessWsRpcGroup).merge(
+        Ws.ServerLifecycleAndTelemetryWsRpcGroup,
+      );
+      const route = Ws.makeSingletonWsLayer(
+        singletonGroup,
+        Layer.mergeAll(
+          Ws.layerServerConfigWsRpc(),
+          Ws.layerAuthAccessWsRpc(),
+          Ws.layerServerLifecycleAndTelemetryWsRpc(),
+        ),
+      );
+      const context = yield* Layer.build(
+        HttpRouter.serve(route, { disableListenLog: true }).pipe(
+          Layer.provideMerge(
+            NodeHttpServer.layer(NodeHttp.createServer, {
+              host: "127.0.0.1",
+              port: 0,
+            }),
+          ),
+          Layer.provideMerge(services),
+        ),
+      );
+      const server = Context.get(context, HttpServer.HttpServer);
+      const settingsService = Context.get(context, ServerSettings.ServerSettingsService);
+      const backgroundPolicy = Context.get(context, BackgroundPolicy.BackgroundPolicy);
+      const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
+
+      const connectClient = (url: string, headers: Readonly<Record<string, string>>) =>
+        Effect.gen(function* () {
+          const socket = yield* Socket.makeWebSocket(url, { headers }).pipe(
+            Effect.provide(NodeSocket.layerWebSocketConstructor),
+          );
+          const protocol = yield* RpcClient.makeProtocolSocket().pipe(
+            Effect.provideService(Socket.Socket, socket),
+            Effect.provide(RpcSerialization.layerJson),
+          );
+          return yield* RpcClient.make(singletonGroup).pipe(
+            Effect.provideService(RpcClient.Protocol, protocol),
+          );
+        });
+
+      const clientAScope = yield* Scope.make();
+      yield* Effect.addFinalizer((exit) => Scope.close(clientAScope, exit));
+      const [clientA, clientB] = yield* Effect.all(
+        [
+          connectClient(
+            `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}&${CLIENT_CAPABILITIES_QUERY_PARAM}=${SETTINGS_SECRET_REFERENCES_CAPABILITY}`,
+            { "x-test-client": "a" },
+          ).pipe(Scope.provide(clientAScope)),
+          connectClient(
+            `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}`,
+            { "x-test-client": "b", "cf-ray": "test-tunnel-ray" },
+          ),
+        ],
+        { concurrency: "unbounded" },
+      );
+
+      const firstStreamItem = <A, E, R>(stream: Stream.Stream<A, E, R>) =>
+        stream.pipe(
+          Stream.take(1),
+          Stream.runHead,
+          Effect.flatMap(
+            Option.match({ onNone: () => Effect.die("empty stream"), onSome: Effect.succeed }),
+          ),
+        );
+
+      const snapshotReadyA = yield* Deferred.make<void>();
+      const snapshotReadyB = yield* Deferred.make<void>();
+      const watchConfigUntilSettingsUpdate = <E, R>(
+        stream: Stream.Stream<ServerConfigStreamEvent, E, R>,
+        ready: Deferred.Deferred<void>,
+      ) =>
+        Effect.gen(function* () {
+          let snapshot: Extract<ServerConfigStreamEvent, { readonly type: "snapshot" }> | undefined;
+          let settingsUpdated:
+            | Extract<ServerConfigStreamEvent, { readonly type: "settingsUpdated" }>
+            | undefined;
+          yield* stream.pipe(
+            Stream.tap((event) =>
+              Effect.sync(() => {
+                if (event.type === "snapshot" && snapshot === undefined) {
+                  snapshot = event;
+                } else if (event.type === "settingsUpdated") {
+                  settingsUpdated = event;
+                }
+              }).pipe(
+                Effect.andThen(
+                  event.type === "snapshot" ? Deferred.succeed(ready, undefined) : Effect.void,
+                ),
+              ),
+            ),
+            Stream.takeUntil((event) => event.type === "settingsUpdated"),
+            Stream.runDrain,
+          );
+          return { snapshot: snapshot!, settingsUpdated: settingsUpdated! };
+        });
+
+      const [configWatchA, configWatchB] = yield* Effect.all([
+        Effect.forkScoped(
+          watchConfigUntilSettingsUpdate(
+            clientA[WS_METHODS.subscribeServerConfig]({}),
+            snapshotReadyA,
+          ),
+        ),
+        Effect.forkScoped(
+          watchConfigUntilSettingsUpdate(
+            clientB[WS_METHODS.subscribeServerConfig]({}),
+            snapshotReadyB,
+          ),
+        ),
+      ]);
+
+      const [configA, configB, settingsA, settingsB, authEventA, authEventB] = yield* Effect.all(
+        [
+          clientA[WS_METHODS.serverGetConfig]({}),
+          clientB[WS_METHODS.serverGetConfig]({}),
+          clientA[WS_METHODS.serverGetSettings]({}),
+          clientB[WS_METHODS.serverGetSettings]({}),
+          firstStreamItem(clientA[WS_METHODS.subscribeAuthAccess]({})),
+          firstStreamItem(clientB[WS_METHODS.subscribeAuthAccess]({})),
+          clientA[WS_METHODS.serverReportClientActivity]({
+            clientId: ClientActivityClientId.make("client-a"),
+            clientKind: "web",
+            visible: true,
+            focused: true,
+            recentlyInteracted: true,
+            scopes: [{ type: "server-config" }],
+            observedAt: TEST_DEFAULT_DATE,
+          }),
+          clientB[WS_METHODS.serverReportClientActivity]({
+            clientId: ClientActivityClientId.make("client-b"),
+            clientKind: "web",
+            visible: true,
+            focused: true,
+            recentlyInteracted: true,
+            scopes: [{ type: "server-config" }],
+            observedAt: TEST_DEFAULT_DATE,
+          }),
+          Deferred.await(snapshotReadyA),
+          Deferred.await(snapshotReadyB),
+        ],
+        { concurrency: "unbounded" },
+      );
+
+      yield* settingsService.updateSettings({
+        cloudSpeechCredentials: {
+          openai: updatedSecretReference,
+        },
+      });
+      const [
+        { snapshot: configEventA, settingsUpdated: settingsUpdateA },
+        { snapshot: configEventB, settingsUpdated: settingsUpdateB },
+      ] = yield* Effect.all([Fiber.join(configWatchA), Fiber.join(configWatchB)]);
+
+      // Client A: AuthProvidersManageScope + secretReferences + direct loopback route
+      assert.deepEqual(configA.providers[0]?.mcpStartupFailures, [expectedMcpFailure]);
+      assert.deepEqual(configA.settings.cloudSpeechCredentials.openai, secretReference);
+      assert.deepEqual(settingsA.cloudSpeechCredentials.openai, secretReference);
+      assert.equal(
+        configA.environment.capabilities.fileAttachments?.maxUploadBytes,
+        PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+      );
+
+      // Client B: no AuthProvidersManageScope + legacy settingsClient + tunneled (cf-ray) route
+      assert.isUndefined(configB.providers[0]?.mcpStartupFailures);
+      assert.equal(configB.settings.cloudSpeechCredentials.openai, SECRET_REDACTED);
+      assert.equal(settingsB.cloudSpeechCredentials.openai, SECRET_REDACTED);
+      assert.equal(
+        configB.environment.capabilities.fileAttachments?.maxUploadBytes,
+        baseFileAttachmentMaxBytes,
+      );
+
+      // Streaming RPCs also see each connection's distinct context with zero cross-contamination
+      assert.equal(configEventA.type, "snapshot");
+      assert.equal(configEventB.type, "snapshot");
+      if (configEventA.type === "snapshot" && configEventB.type === "snapshot") {
+        assert.deepEqual(configEventA.config.providers[0]?.mcpStartupFailures, [
+          expectedMcpFailure,
+        ]);
+        assert.deepEqual(
+          configEventA.config.settings.cloudSpeechCredentials.openai,
+          secretReference,
+        );
+        assert.equal(
+          configEventA.config.environment.capabilities.fileAttachments?.maxUploadBytes,
+          PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+        );
+
+        assert.isUndefined(configEventB.config.providers[0]?.mcpStartupFailures);
+        assert.equal(configEventB.config.settings.cloudSpeechCredentials.openai, SECRET_REDACTED);
+        assert.equal(
+          configEventB.config.environment.capabilities.fileAttachments?.maxUploadBytes,
+          baseFileAttachmentMaxBytes,
+        );
+      }
+
+      assert.deepEqual(
+        settingsUpdateA.payload.settings.cloudSpeechCredentials.openai,
+        updatedSecretReference,
+      );
+      assert.equal(settingsUpdateB.payload.settings.cloudSpeechCredentials.openai, SECRET_REDACTED);
+
+      assert.equal(authEventA.type, "snapshot");
+      assert.equal(authEventB.type, "snapshot");
+      if (authEventA.type === "snapshot" && authEventB.type === "snapshot") {
+        assert.equal(authEventA.payload.clientSessions[0]?.sessionId, sessionA.sessionId);
+        assert.equal(authEventB.payload.clientSessions[0]?.sessionId, sessionB.sessionId);
+      }
+      assert.deepEqual(
+        new Set(observedAuthAccessSessionIds),
+        new Set([sessionA.sessionId, sessionB.sessionId]),
+      );
+      assert.equal(observedActivityReports.length, 2);
+      assert.deepEqual(
+        new Map(observedActivityReports),
+        new Map([
+          [ClientActivityClientId.make("client-a"), sessionA.sessionId],
+          [ClientActivityClientId.make("client-b"), sessionB.sessionId],
+        ]),
+      );
+
+      assert.equal(activeProfileReporters.size, 2);
+      const beforeDisconnect = yield* backgroundPolicy.snapshot;
+      assert.deepEqual(
+        new Set(beforeDisconnect.leases.map((lease) => lease.sessionId)),
+        new Set([sessionA.sessionId, sessionB.sessionId]),
+      );
+
+      yield* Effect.forkScoped(
+        Stream.runDrain(clientA[WS_METHODS.subscribeServerLifecycle]({})).pipe(Effect.ignore),
+      );
+      yield* Deferred.await(lifecycleSubscribedA);
+      yield* Scope.close(clientAScope, Exit.void);
+      const [, removedSessionId] = yield* Effect.all([
+        Deferred.await(rpcStreamClosedA),
+        Deferred.await(activityRemovedA),
+        Deferred.await(profileReleasedA),
+      ]);
+      assert.equal(removedSessionId, sessionA.sessionId);
+      assert.deepEqual(cleanupOrder, [
+        "rpcStreamClosed",
+        `removeRpcClient:${sessionA.sessionId}`,
+        "profileReporter",
+      ]);
+      assert.equal(activeProfileReporters.size, 1);
+      const afterDisconnect = yield* backgroundPolicy.snapshot;
+      assert.deepEqual(
+        afterDisconnect.leases.map((lease) => lease.sessionId),
+        [sessionB.sessionId],
+      );
+      const settingsBAfterDisconnect = yield* clientB[WS_METHODS.serverGetSettings]({});
+      assert.equal(settingsBAfterDisconnect.cloudSpeechCredentials.openai, SECRET_REDACTED);
+    }).pipe(Effect.scoped),
 );
 
 it.effect.each([

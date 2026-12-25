@@ -6,6 +6,7 @@ import type { VcsDriverKind } from "@t3tools/contracts/vcs";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -69,6 +70,7 @@ export class SourceControlDiscovery extends Context.Service<
   SourceControlDiscovery,
   {
     readonly discover: Effect.Effect<SourceControlDiscoveryResult>;
+    readonly discoverWithFreshPath: Effect.Effect<SourceControlDiscoveryResult>;
   }
 >()("t3/sourceControl/SourceControlDiscovery") {}
 
@@ -81,9 +83,15 @@ export const make = Effect.gen(function* () {
   // Discovery re-reads the login shell so a tool installed since launch
   // resolves here and in every later spawn. Thread views, the palette and
   // mobile also run discovery, so one interactive shell serves a short window.
-  const refreshPath = yield* refreshPathFromLoginShell().pipe(
+  // Only cache refreshes that actually applied a PATH; timeouts or missing PATH stay retryable.
+  const [refreshPath, invalidatePathRefresh] = yield* refreshPathFromLoginShell().pipe(
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-    Effect.cachedWithTTL(Duration.seconds(10)),
+    Effect.cachedInvalidateWithTTL(
+      Exit.match({
+        onSuccess: (applied) => (applied ? Duration.seconds(10) : Duration.zero),
+        onFailure: () => Duration.zero,
+      }),
+    ),
   );
 
   const probe = <Kind extends VcsDriverKind>(
@@ -136,34 +144,37 @@ export const make = Effect.gen(function* () {
       );
   };
 
-  return SourceControlDiscovery.of({
-    discover: Effect.andThen(
-      refreshPath,
-      Effect.all(
-        {
-          versionControlSystems: Effect.all(
-            VCS_PROBES.map((entry) =>
-              Effect.flatMap(isExecutableOnPath(entry.executable), (found) =>
-                found
-                  ? probe(entry)
-                  : Effect.succeed({
-                      kind: entry.kind,
-                      label: entry.label,
-                      executable: entry.executable,
-                      implemented: entry.implemented,
-                      status: "missing" as const,
-                      version: Option.none<string>(),
-                      installHint: entry.installHint,
-                      detail: Option.none<string>(),
-                    }),
-              ),
-            ) as ReadonlyArray<Effect.Effect<VcsDiscoveryItem>>,
-            { concurrency: "unbounded" },
+  const runDiscover = Effect.all(
+    {
+      versionControlSystems: Effect.all(
+        VCS_PROBES.map((entry) =>
+          Effect.flatMap(isExecutableOnPath(entry.executable), (found) =>
+            found
+              ? probe(entry)
+              : Effect.succeed({
+                  kind: entry.kind,
+                  label: entry.label,
+                  executable: entry.executable,
+                  implemented: entry.implemented,
+                  status: "missing" as const,
+                  version: Option.none<string>(),
+                  installHint: entry.installHint,
+                  detail: Option.none<string>(),
+                }),
           ),
-          sourceControlProviders: sourceControlProviders.discover,
-        },
+        ) as ReadonlyArray<Effect.Effect<VcsDiscoveryItem>>,
         { concurrency: "unbounded" },
       ),
+      sourceControlProviders: sourceControlProviders.discover,
+    },
+    { concurrency: "unbounded" },
+  );
+
+  return SourceControlDiscovery.of({
+    discover: Effect.andThen(refreshPath, runDiscover),
+    discoverWithFreshPath: Effect.andThen(
+      invalidatePathRefresh,
+      Effect.andThen(refreshPath, runDiscover),
     ),
   });
 });

@@ -329,10 +329,10 @@ export class RpcInstrumentation extends RpcMiddleware.Service<RpcInstrumentation
 const MAX_USER_AGENT_LENGTH = 256;
 
 /** Built once per socket so every call's span names the client that sent it. */
-export const makeRpcInstrumentationLayer = (client: {
+export const makeRpcInstrumentation = (client: {
   readonly userAgent: string | undefined;
   readonly surface: string | undefined;
-}) => {
+}): RpcInstrumentation["Service"] => {
   const connectionAttributes = {
     ...DEFAULT_RPC_SPAN_ATTRIBUTES,
     ...(client.userAgent
@@ -340,7 +340,7 @@ export const makeRpcInstrumentationLayer = (client: {
       : {}),
     ...(client.surface === undefined ? {} : { "t3.client.surface": client.surface }),
   };
-  return Layer.succeed(RpcInstrumentation)((effect, { rpc }) => {
+  return (effect, { rpc }) => {
     const method = rpc._tag;
     const measured = effect.pipe(
       withMetrics({ counter: rpcRequestsTotal, timer: rpcRequestDuration, attributes: { method } }),
@@ -370,5 +370,11 @@ export const makeRpcInstrumentationLayer = (client: {
         ),
       ),
     );
-  });
+  };
 };
+
+/** Built once per socket so every call's span names the client that sent it. */
+export const makeRpcInstrumentationLayer = (client: {
+  readonly userAgent: string | undefined;
+  readonly surface: string | undefined;
+}) => Layer.succeed(RpcInstrumentation, makeRpcInstrumentation(client));
