@@ -334,7 +334,8 @@ const make = Effect.gen(function* () {
       }
       const inheritedOptions =
         instanceId === inherited.instanceId && model === inherited.model
-          ? inherited.options
+          ? // Unset here stays unset there, where omitted options mean the ones saved there.
+            (inherited.options ?? [])
           : undefined;
       // Only full access may pick an agent's own mode there, and the other side cannot see
       // that this thread already runs in one. Below that the task starts in the agent's default.

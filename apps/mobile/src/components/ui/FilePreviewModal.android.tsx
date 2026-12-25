@@ -32,6 +32,7 @@ import { AppText as Text } from "./AppText";
 function PdfDocumentPreview(props: {
   readonly source: ResolvedFilePreviewDocument;
   readonly onRequestClose: () => void;
+  readonly onOpenError?: (error: unknown) => void;
   readonly onAttachFile?: FilePreviewViewerProps["onAttachFile"];
 }) {
   const gt = useGT();
@@ -98,6 +99,14 @@ function PdfDocumentPreview(props: {
                 },
               }
             : {})}
+          onNotPdf={
+            props.source.webLink
+              ? (error) => {
+                  props.onOpenError?.(error);
+                  props.onRequestClose();
+                }
+              : undefined
+          }
         />
       </View>
     </Modal>
@@ -132,6 +141,7 @@ function DocumentPreview(props: {
           (props.source.kind === "pdf" ? "application/pdf" : "application/octet-stream"),
       },
       signal: controller.signal,
+      webLink: props.source.webLink,
     };
     const opened = openAttachmentInViewer(input);
     void opened
@@ -142,7 +152,7 @@ function DocumentPreview(props: {
         if (!controller.signal.aborted) onRequestClose();
       });
     return () => controller.abort();
-  }, [uri, name, props.source.mimeType, props.source.kind]);
+  }, [uri, name, props.source.mimeType, props.source.kind, props.source.webLink]);
   return (
     <Modal transparent animationType="fade" onRequestClose={props.onRequestClose}>
       <View className="flex-1 items-center justify-center bg-backdrop p-6">

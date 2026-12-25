@@ -1,3 +1,4 @@
+import { resolveEpubLocation } from "@t3tools/client-runtime/preview/epub-location";
 import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import { sha1 } from "@noble/hashes/legacy";
@@ -715,21 +716,9 @@ export async function openEpub(archive: JSZip) {
       if (path && !chapterIndex.has(path)) chapterIndex.set(path, index);
     }
   function resolve(base: string, href: string, current?: number): EpubLocation | undefined {
-    const [path, fragment] = href.trim().split(/#(.*)/s);
-    const samePage = !path || path.startsWith("?");
-    const target = samePage ? base : localPath(archive, base, href.split("#", 1)[0]!);
-    const index =
-      samePage && current !== undefined ? current : target ? chapterIndex.get(target) : undefined;
-    if (index === undefined) return;
-    let anchor = fragment;
-    if (anchor) {
-      try {
-        anchor = decodeURIComponent(anchor);
-      } catch {
-        // Some books use unescaped percent signs in IDs.
-      }
-    }
-    return { index, ...(anchor ? { anchor } : {}) };
+    return resolveEpubLocation(base, href, current, chapterIndex, (path) =>
+      archiveEntryPath(archive, base, path),
+    );
   }
 
   const chapterTitles: (string | undefined)[] = Array.from({ length: chapters.length });
@@ -1001,14 +990,14 @@ export async function openEpub(archive: JSZip) {
       for (const par of find(overlay, "smil:par").slice(0, 4096)) {
         const audio = par.children.find((child) => child.name === "smil:audio");
         const target = par.children.find((child) => child.name === "smil:text")?.attrs.src;
-        const textPath = target?.split("#", 1)[0];
-        if (!textPath || localPath(archive, narrationPath, textPath) !== path || !audio) continue;
+        const location = target && resolve(narrationPath, target);
+        if (!location || chapters[location.index]?.path !== path || !audio) continue;
         const begin = mediaTime(audio.attrs.clipBegin) ?? 0;
         const end = mediaTime(audio.attrs.clipEnd);
         if (end !== undefined && end <= begin) continue;
         const src = await resource(localPath(archive, narrationPath, audio.attrs.src ?? ""));
         if (!src) continue;
-        const anchor = target && resolve(narrationPath, target)?.anchor;
+        const { anchor } = location;
         cues.push({
           src,
           begin,
