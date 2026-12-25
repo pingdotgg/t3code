@@ -517,10 +517,12 @@ function serializeComposerDraftState(value: StorageValue<ComposerPersistState>):
     failedImageKeys.size > 0
       ? applyFailedImageWrites(merged, failedImageKeys, legacyInlineByKey)
       : merged;
+  const droppedImageKeys = new Set(
+    [...failedImageKeys].filter((key) => !legacyInlineByKey.has(key)),
+  );
+  // Keep legacy fallback refs canonical in the merge baseline so later saves do not treat them as edits.
   const finalLocal =
-    failedImageKeys.size > 0
-      ? applyFailedImageWrites(local, failedImageKeys, legacyInlineByKey)
-      : local;
+    droppedImageKeys.size > 0 ? applyFailedImageWrites(local, droppedImageKeys, new Map()) : local;
 
   const previousKeys = collectStoredImageKeys(stored);
   for (const key of collectStoredImageKeys(composerDraftLastWrite?.merged)) {

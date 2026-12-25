@@ -890,6 +890,10 @@ describe("composerDraftStore context persistence", () => {
   it("migrates legacy inline images and keeps text saved when a new image hits storage quota", async () => {
     const sharedStorage = createMemoryStorage();
     const legacyRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("legacy-inline-thread"));
+    const deletedLegacyRef = scopeThreadRef(
+      TEST_ENVIRONMENT_ID,
+      ThreadId.make("legacy-deleted-thread"),
+    );
     const quotaRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("quota-thread"));
     const legacyAttachment = {
       id: "legacy-img",
@@ -897,6 +901,13 @@ describe("composerDraftStore context persistence", () => {
       mimeType: "image/png",
       sizeBytes: 1,
       dataUrl: "data:image/png;base64,AA==",
+    };
+    const deletedLegacyAttachment = {
+      id: "legacy-deleted-img",
+      name: "deleted.png",
+      mimeType: "image/png",
+      sizeBytes: 1,
+      dataUrl: "data:image/png;base64,CC==",
     };
     sharedStorage.setItem(
       COMPOSER_DRAFT_STORAGE_KEY,
@@ -907,6 +918,10 @@ describe("composerDraftStore context persistence", () => {
             [scopedThreadKey(legacyRef)]: {
               prompt: "legacy prompt",
               attachments: [legacyAttachment],
+            },
+            [scopedThreadKey(deletedLegacyRef)]: {
+              prompt: "deleted in other tab",
+              attachments: [deletedLegacyAttachment],
             },
           },
           draftThreadsByThreadKey: {},
@@ -924,13 +939,36 @@ describe("composerDraftStore context persistence", () => {
       const store = tab.useComposerDraftStore.getState();
       expect(store.getComposerDraft(legacyRef)?.persistedAttachments).toEqual([legacyAttachment]);
 
+      const originalSetItem = sharedStorage.setItem.bind(sharedStorage);
+      let blockImageKeys = true;
+      vi.spyOn(sharedStorage, "setItem").mockImplementation((key, value) => {
+        if (blockImageKeys && key.startsWith(COMPOSER_DRAFT_IMAGE_STORAGE_PREFIX)) {
+          throw new DOMException("Quota exceeded", "QuotaExceededError");
+        }
+        originalSetItem(key, value);
+      });
+
+      // First save hits quota on image keys: legacy drafts fall back inline.
+      store.setPrompt(quotaRef, "initial text");
+      await vi.advanceTimersByTimeAsync(300);
+      const fallbackSaved = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
+      expect(fallbackSaved.state.draftsByThreadKey[scopedThreadKey(legacyRef)].attachments).toEqual(
+        [legacyAttachment],
+      );
+
+      // Another tab deletes deletedLegacyRef and frees storage; editing quotaRef must not revive it.
+      delete fallbackSaved.state.draftsByThreadKey[scopedThreadKey(deletedLegacyRef)];
+      originalSetItem(COMPOSER_DRAFT_STORAGE_KEY, JSON.stringify(fallbackSaved));
+      blockImageKeys = false;
+
       store.setPrompt(quotaRef, "keep this text");
       await vi.advanceTimersByTimeAsync(300);
       const migratedRaw = sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string;
       expect(migratedRaw).not.toContain(legacyAttachment.dataUrl);
-      const migratedKey = JSON.parse(migratedRaw).state.draftsByThreadKey[
-        scopedThreadKey(legacyRef)
-      ].attachments[0].dataUrlKey as string;
+      const migratedDrafts = JSON.parse(migratedRaw).state.draftsByThreadKey;
+      expect(migratedDrafts[scopedThreadKey(deletedLegacyRef)]).toBeUndefined();
+      const migratedKey = migratedDrafts[scopedThreadKey(legacyRef)].attachments[0]
+        .dataUrlKey as string;
       expect(sharedStorage.getItem(`${COMPOSER_DRAFT_IMAGE_STORAGE_PREFIX}${migratedKey}`)).toBe(
         legacyAttachment.dataUrl,
       );
@@ -944,13 +982,7 @@ describe("composerDraftStore context persistence", () => {
         dataUrl: "data:image/png;base64,BBBB",
       };
       store.addImage(quotaRef, newImage);
-      const originalSetItem = sharedStorage.setItem.bind(sharedStorage);
-      vi.spyOn(sharedStorage, "setItem").mockImplementation((key, value) => {
-        if (key.startsWith(COMPOSER_DRAFT_IMAGE_STORAGE_PREFIX)) {
-          throw new DOMException("Quota exceeded", "QuotaExceededError");
-        }
-        originalSetItem(key, value);
-      });
+      blockImageKeys = true;
 
       expect(await store.syncPersistedAttachments(quotaRef, [newAttachment])).toBe(true);
       const quotaDraft = tab.useComposerDraftStore.getState().getComposerDraft(quotaRef);
