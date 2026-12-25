@@ -1605,6 +1605,17 @@ export function claudeResumeSessionAt(
 // Each folder checked alone costs an event loop turn, and there is one folder per checkout. A hung
 // check holds a libuv worker, but these are all in the home Claude has to read to start at all.
 const CLAUDE_PROJECT_SCAN_CONCURRENCY = 64;
+
+// Claude usually names a project's folder after its cwd, but hashes long paths and resolves links,
+// and a thread that moved left its files elsewhere. So the other folders still need a look.
+function claudeProjectsOwnFirst(projects: ReadonlyArray<string>, cwd: string) {
+  const ownProject = cwd.replace(/[^a-zA-Z0-9]/g, "-");
+  return [
+    projects.filter((project) => project === ownProject),
+    projects.filter((project) => project !== ownProject),
+  ];
+}
+
 // A complete emitted message resets the scan, so earlier lines cannot change the answer.
 const CLAUDE_TRANSCRIPT_SMALL_TAIL_BYTES = 16 * 1024;
 // A single transcript line can exceed 100 KB.
@@ -10010,23 +10021,24 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             configDir ?? path.join(yield* HostProcess.HomeDirectory, ".claude"),
             "projects",
           );
-          // Claude names the project folder after the resolved, possibly hashed, cwd; find the session instead.
-          let found: string | undefined;
-          for (const project of yield* fileSystem.readDirectoryEntries(projectsDir).pipe(
+          const projects = yield* fileSystem.readDirectoryEntries(projectsDir).pipe(
             Effect.map(directoryCandidateNames),
             Effect.orElseSucceed((): ReadonlyArray<string> => []),
-          )) {
-            const candidate = path.join(projectsDir, project, context.nativeThreadId, "subagents");
-            if (
-              yield* fileSystem
-                .exists(path.join(candidate, `agent-${taskId}.jsonl`))
-                .pipe(Effect.orElseSucceed(() => false))
-            ) {
-              found = candidate;
-              break;
-            }
+          );
+          for (const group of claudeProjectsOwnFirst(projects, cwd)) {
+            const [transcriptDir] = yield* Effect.filter(
+              group.map((project) =>
+                path.join(projectsDir, project, context.nativeThreadId, "subagents"),
+              ),
+              (candidate) =>
+                fileSystem
+                  .exists(path.join(candidate, `agent-${taskId}.jsonl`))
+                  .pipe(Effect.orElseSucceed(() => false)),
+              { concurrency: CLAUDE_PROJECT_SCAN_CONCURRENCY },
+            );
+            if (transcriptDir !== undefined) return { transcriptDir, configDir };
           }
-          return found === undefined ? undefined : { transcriptDir: found, configDir };
+          return undefined;
         });
 
         // Reads on from `from` until the first reply or the end of what is written; undefined when unreadable.
@@ -18239,12 +18251,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ),
             ),
           );
-          // Claude names a project's folder after its cwd. A thread that moved left its copy elsewhere.
-          const ownProject = session.cwd.replace(/[^a-zA-Z0-9]/g, "-");
-          for (const group of [
-            projects.filter((project) => project === ownProject),
-            projects.filter((project) => project !== ownProject),
-          ]) {
+          for (const group of claudeProjectsOwnFirst(projects, session.cwd)) {
             const transcripts = yield* Effect.filter(
               group.map((project) => path.join(projectsDir, project, `${nativeThreadId}.jsonl`)),
               (transcript) => fileSystem.exists(transcript).pipe(Effect.orElseSucceed(() => false)),
