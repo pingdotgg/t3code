@@ -29,6 +29,7 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useWrapped } from "../../state/wrapped";
 import { useNavigateToMainApp } from "../sidebar/mainAppLocation";
+import { UsageAccessDialog } from "../usage/UsageAccessDialog";
 import { T3_WORDMARK_PATH, T3_WORDMARK_VIEWBOX } from "../t3WordmarkPath";
 import { Button } from "../ui/button";
 import { ENDING } from "./slides";
@@ -140,6 +141,7 @@ export function WrappedPage() {
   // The story keeps the report it started with, whatever connects while it plays.
   const [playing, setPlaying] = useState<WrappedReport | null>(null);
   const [threadTitles, setThreadTitles] = useState<Readonly<Record<string, string>>>({});
+  const [askedForUsage, setAskedForUsage] = useState(false);
   const [connecting, setConnecting] = useState<ReadonlySet<EnvironmentId>>(() => new Set());
 
   const look = useEffectEvent(() => {
@@ -176,6 +178,7 @@ export function WrappedPage() {
   // Another computer can still bring enough, and there is no report while one is being read.
   const isTooFew =
     playing !== null && live.report !== null && live.report.prompts < WRAPPED_MIN_PROMPTS;
+  const asksForUsage = !hasStory && !askedForUsage && live.accessPrompts.length > 0;
   const canStart = !isBusy && !isTooFew && live.report !== null;
   const canRetry = machines.some(({ status }) => status === "offline" || status === "failed");
   // The report has no titles, so nothing that is made from it can show one.
@@ -214,7 +217,8 @@ export function WrappedPage() {
   }, []);
 
   return (
-    <div className="fixed inset-0 z-60">
+    // A dialog opens over the page, so the page only covers the sidebar's button while none does.
+    <div className={cn("fixed inset-0", asksForUsage ? "z-50" : "z-60")}>
       {!hasStory ? (
         <StartSlide
           title={isTooFew ? <T>Not enough prompts.</T> : <T>Your year in T3 Code.</T>}
@@ -279,12 +283,18 @@ export function WrappedPage() {
         />
       ) : (
         <WrappedStory
-          report={playing}
+          report={{ ...playing, ...(live.report ? { machines: live.report.machines } : {}) }}
           threadTitles={threadTitles}
           appearance={resolvedTheme === "light" ? "light" : "dark"}
           onClose={close}
         />
       )}
+      {asksForUsage ? (
+        <UsageAccessDialog
+          prompts={live.accessPrompts}
+          onOpenChange={() => setAskedForUsage(true)}
+        />
+      ) : null}
     </div>
   );
 }

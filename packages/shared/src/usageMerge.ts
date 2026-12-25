@@ -342,6 +342,68 @@ export function isCompatibleUsageContractVersion(version: number, expected: numb
   return version >= USAGE_MERGE_COMPATIBLE_SINCE && version <= expected;
 }
 
+/** What one computer's own history adds up to. Environments that read the same folder are one. */
+export interface ComputerUsage {
+  readonly environmentIds: ReadonlyArray<EnvironmentId>;
+  /** Only providers whose history could be read. */
+  readonly costUsd: ReadonlyMap<UsageProviderKind, number>;
+}
+
+/** Each computer's cost by provider, counting every folder once as `mergeUsage` does. */
+export function usageByComputer(
+  environments: readonly EnvironmentUsage[],
+  expectedContractVersion: number,
+): ReadonlyArray<ComputerUsage> {
+  const current = environments.filter(({ summary }) =>
+    isCompatibleUsageContractVersion(summary.contractVersion, expectedContractVersion),
+  );
+  const sourceKey = sourceIdentity(
+    current.flatMap(({ summary }) => summary.sources.map(({ fingerprint }) => fingerprint)),
+  );
+  const { ownerScanByFingerprint, supplementalBucketsByEnvironment, sessionsByFingerprint } =
+    claimSources(current, sourceKey);
+  let computers: Array<{
+    readonly environmentIds: EnvironmentId[];
+    readonly folders: Set<string>;
+    readonly costUsd: Map<UsageProviderKind, number>;
+  }> = [];
+  for (const environment of current) {
+    const read = environment.summary.sources.filter(
+      ({ status }) => status === "ok" || status === "partial",
+    );
+    const computer = {
+      environmentIds: [environment.environmentId],
+      folders: new Set(read.map(({ fingerprint }) => sourceKey(fingerprint))),
+      costUsd: new Map<UsageProviderKind, number>(
+        read.map(({ fingerprint }) => [fingerprint.provider, 0]),
+      ),
+    };
+    const { buckets } = ownedContribution(
+      environment,
+      ownerScanByFingerprint,
+      supplementalBucketsByEnvironment.get(environment.environmentId) ?? new Set(),
+      sessionsByFingerprint,
+      sourceKey,
+    );
+    for (const { provider, costUsd } of buckets) {
+      computer.costUsd.set(provider, (computer.costUsd.get(provider) ?? 0) + costUsd);
+    }
+    const shared = computers.filter(({ folders }) =>
+      [...folders].some((folder) => computer.folders.has(folder)),
+    );
+    computers = computers.filter((known) => !shared.includes(known));
+    for (const known of shared) {
+      computer.environmentIds.unshift(...known.environmentIds);
+      for (const folder of known.folders) computer.folders.add(folder);
+      for (const [provider, usd] of known.costUsd) {
+        computer.costUsd.set(provider, (computer.costUsd.get(provider) ?? 0) + usd);
+      }
+    }
+    computers.push(computer);
+  }
+  return computers;
+}
+
 const EMPTY_MERGED: MergedUsage = {
   costUsd: 0,
   uncachedInputTokens: 0,

@@ -15,7 +15,10 @@ import type { createEnvironmentSessionAtoms } from "./session.ts";
 export interface WrappedAtomOptions {
   readonly presentationsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, EnvironmentPresentation>>;
   readonly sessionStateAtom: ReturnType<typeof createEnvironmentSessionAtoms>["sessionStateAtom"];
-  readonly server: Pick<ReturnType<typeof createServerEnvironmentAtoms>, "wrappedHistory">;
+  readonly server: Pick<
+    ReturnType<typeof createServerEnvironmentAtoms>,
+    "configValueAtom" | "usageSummary" | "wrappedHistory"
+  >;
 }
 
 type SessionState = Atom.Type<ReturnType<WrappedAtomOptions["sessionStateAtom"]>>;

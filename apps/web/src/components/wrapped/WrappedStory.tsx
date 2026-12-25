@@ -22,6 +22,7 @@ import {
   LaunchesSlide,
   LongestThreadSlide,
   LOOKS,
+  MachinesSlide,
   MainModelSlide,
   PromptsPerDaySlide,
   RankingSlide,
@@ -101,7 +102,7 @@ function useShareCopy(report: WrappedReport): ShareCardCopy {
 }
 
 export function WrappedStory({
-  report,
+  report: latest,
   appearance,
   threadTitles,
   shareImage,
@@ -121,12 +122,18 @@ export function WrappedStory({
 }) {
   const gt = useGT();
   const locale = useLocale();
-  const shareCopy = useShareCopy(report);
-  const slides = slidesOf(report);
-  const last = slides.length - 1;
   const canvasRef = useRef<HTMLDivElement>(null);
   const [vp, setVp] = useState(() => metrics(window.innerWidth, window.innerHeight));
   const [at, setAt] = useState(() => ({ index: 0, run: 1 }));
+  // Other tools' history can take a while to add up. It counts until the story gets to it.
+  const [machines, setMachines] = useState(latest.machines);
+  const report = machines ? { ...latest, machines } : latest;
+  const shareCopy = useShareCopy(report);
+  const slides = slidesOf(report);
+  const last = slides.length - 1;
+  if (latest.machines !== machines && at.index <= slides.indexOf("spend")) {
+    setMachines(latest.machines);
+  }
   const [curtain, setCurtain] = useState<{
     index: number;
     dir: "next" | "prev";
@@ -209,6 +216,8 @@ export function WrappedStory({
         return <MainModelSlide {...props} />;
       case "spend":
         return <SpendSlide {...props} />;
+      case "machines":
+        return <MachinesSlide {...props} />;
       case "launches":
         return <LaunchesSlide {...props} />;
       case "handoffs":

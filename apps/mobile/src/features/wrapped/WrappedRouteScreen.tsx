@@ -30,6 +30,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useWrapped } from "../../state/wrapped";
+import { UsageAccessCard } from "../usage/UsageAccessCard";
 import { T3Reflection } from "./WrappedHorizonVisuals";
 import wrappedBundle from "./wrappedWebBundle.generated.json";
 
@@ -284,6 +285,23 @@ export function WrappedRouteScreen() {
         onStatusBarTone={setStatusBarDark}
         onClose={handleClose}
       />
+    );
+  }
+
+  if (live.accessPrompts.length > 0) {
+    return (
+      <ScrollView
+        className="flex-1 bg-sheet"
+        contentContainerStyle={{
+          flexGrow: 1,
+          justifyContent: "center",
+          paddingHorizontal: 16,
+          paddingTop: insets.top + 14,
+          paddingBottom: insets.bottom + 24,
+        }}
+      >
+        <UsageAccessCard prompts={live.accessPrompts} />
+      </ScrollView>
     );
   }
 
