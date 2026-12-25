@@ -32,20 +32,19 @@ import {
   canDetachThreadProviderSession,
   resolveLatestMergeBackRun,
 } from "@t3tools/client-runtime/state/thread-workflows";
+import { NodeId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
+  canStopNativeSubagent,
   isProviderNativeSubagentThread,
-  NodeId,
-  type EnvironmentId,
   type OrchestrationV2DelegatedFrom,
   type OrchestrationV2RemoteTaskChild,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShell,
-  type ScopedThreadRef,
-  type ServerProvider,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
-import { groupBy } from "effect/Array";
+import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import {
@@ -68,7 +67,7 @@ import type { MessageResolver } from "~/i18n/messages";
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
-import { useLinkedThreadOpener } from "../../state/linkedThreadView";
+import { readLinkedThreadOpen, useLinkedThreadOpener } from "../../state/linkedThreadView";
 import {
   useProjects,
   useQuietThreadProjection,
@@ -481,6 +480,16 @@ function DelegatedFromRow(props: {
       params: buildThreadRouteParams(parentRef),
     });
   };
+  // Being delegated here took no link from here, so without one this client has to connect there.
+  const openUnconnected = async () => {
+    const location = router.latestLocation;
+    const open = await readLinkedThreadOpen(props.childRef.environmentId, parentRef.environmentId);
+    if (router.latestLocation !== location) return;
+    if (open === "linked") opener?.open("main");
+    else {
+      void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(parentRef) });
+    }
+  };
   return (
     <li className="group relative flex h-8 items-center rounded-lg">
       <Tooltip>
@@ -492,7 +501,7 @@ function DelegatedFromRow(props: {
               variant="ghost"
               part="row"
               onClick={() => {
-                if (opener?.mode === "linked") opener.open("main");
+                if (opener?.mode === "linked") void openUnconnected();
                 else void openParent();
               }}
             />
@@ -722,7 +731,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
     active = [],
     previous = [],
     sideChats = [],
-  } = groupBy(visibleRelationships, ({ threadId, edge }) => {
+  } = Arr.groupBy(visibleRelationships, ({ threadId, edge }) => {
     const isParent = isParentThreadRelationship(edge, props.threadId);
     if (!isParent && graph.nodes.get(threadId)?.thread?.lineage.sideChat === true)
       return "sideChats";
@@ -770,7 +779,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
       remoteByChild.set(key, remote);
     }
   }
-  const { remoteActive = [], remotePrevious = [] } = groupBy(
+  const { remoteActive = [], remotePrevious = [] } = Arr.groupBy(
     [...remoteByChild.values()].map((remote) => ({ remote })),
     ({ remote }) => (isFinishedAgentStatus(remote.status) ? "remotePrevious" : "remoteActive"),
   );
@@ -966,11 +975,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
     const canStop =
       agent &&
       (agent.origin === "app_owned" ||
-        (agent.origin === "provider_native" &&
-          agent.driver === "claudeAgent" &&
-          agent.runId != null &&
-          agent.nativeTaskRef?.strength === "strong" &&
-          agent.nativeTaskRef.nativeId !== null &&
+        (canStopNativeSubagent(agent) &&
           ["pending", "running", "waiting"].includes(agent.nativeStatus))) &&
       agent.startedAt &&
       ["pending", "running", "waiting"].includes(agent.status);

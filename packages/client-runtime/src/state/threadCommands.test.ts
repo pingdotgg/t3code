@@ -4,14 +4,16 @@ import {
   EnvironmentId,
   MessageId,
   RunId,
-  ORCHESTRATION_V2_WS_METHODS,
   ProjectId,
-  ProviderInstanceId,
   ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2Command,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadFamily,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -25,7 +27,8 @@ import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import {
@@ -713,6 +716,38 @@ describe("settle and snooze while the environment is offline", () => {
     }),
   );
 });
+
+// regression: #65244 settling many threads replaced every waiting row on each change
+it.effect.each([
+  ["waiting for the server", true],
+  ["queued on the device", false],
+] as const)("a settle %s keeps its row while another thread is settled", ([, connected]) =>
+  Effect.gen(function* () {
+    const h = yield* makeHarness({ connected });
+    const ids = [ThreadId.make("a"), ThreadId.make("b")];
+    h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
+      ...SNAPSHOT,
+      threads: ids.map((id) => ({ ...SNAPSHOT.threads[0]!, id })),
+    });
+    const settle = (threadId: ThreadId) => {
+      const run = h.commands.settle.run(h.registry, {
+        environmentId: ENVIRONMENT_ID,
+        input: { threadId },
+      });
+      return connected
+        ? Effect.forkChild(run, { startImmediately: true }).pipe(
+            Effect.andThen(Queue.take(h.requests)),
+          )
+        : run;
+    };
+    const rows = () => h.registry.get(h.visibleAtom)!.threads;
+    yield* settle(ids[0]!);
+    const waiting = rows()[0];
+    yield* settle(ids[1]!);
+    expect(rows().map((row) => row.settledOverride)).toEqual(["settled", "settled"]);
+    expect(rows()[0]).toBe(waiting);
+  }),
+);
 
 describe("branch pull requests linked elsewhere", () => {
   type Thread = OrchestrationV2ShellSnapshot["threads"][number];

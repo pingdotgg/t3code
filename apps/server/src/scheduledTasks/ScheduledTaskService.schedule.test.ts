@@ -1,17 +1,20 @@
-import { expect, it } from "@effect/vitest";
+import { expect, it, vi } from "@effect/vitest";
 import {
   CommandId,
   EventId,
   MessageId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderThreadId,
   RunId,
   ScheduledTaskId,
-  ScheduledTaskUpsertInput,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  type ScheduledTask,
+  type ScheduledTaskError,
+  ScheduledTaskUpsertInput,
+} from "@t3tools/contracts/scheduledTask";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -680,5 +683,101 @@ it.effect("a dispatch that never returns does not stop other due tasks", () =>
       for (let minute = 0; minute < 5; minute++) yield* TestClock.adjust("61 seconds");
       expect(yield* Ref.get(launched)).toContain("Healthy");
     }).pipe(Effect.provide(serviceLayer));
+  }),
+);
+
+const withClockPolls = <A, E, R>(
+  schedule: ScheduledTaskUpsertInput["schedule"],
+  use: (
+    pollAt: (time: string) => Effect.Effect<number, ScheduledTaskError>,
+    task: Effect.Effect<ScheduledTask | undefined, ScheduledTaskError>,
+  ) => Effect.Effect<A, E, R>,
+) =>
+  Effect.gen(function* () {
+    const launches = yield* Ref.make(0);
+    const runDueWork = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+    const serviceLayer = makeScheduledTaskServiceLayer({
+      // Capture the poll pass: a jump of the test clock would poll at every tick in between.
+      scheduler: {
+        register: (name, work) =>
+          name !== "scheduled-tasks"
+            ? Effect.void
+            : Effect.context<Effect.Services<typeof work>>().pipe(
+                Effect.flatMap((context) =>
+                  Ref.set(runDueWork, work.pipe(Effect.provideContext(context), Effect.ignore)),
+                ),
+              ),
+      },
+      decorateLaunch: (real) => ({
+        ...real,
+        isNonGitProject: () => Effect.succeed(false),
+        launch: (input) =>
+          Ref.update(launches, (count) => count + 1).pipe(
+            Effect.as(makeStubLaunchResult(ThreadId.make("thread-clock"), input)),
+          ),
+      }),
+    });
+    return yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* service.upsert(
+        yield* decodeUpsertInput({
+          title: "Recurring",
+          prompt: "Check progress",
+          enabled: true,
+          schedule,
+          projectId: "project-clock",
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        }),
+      );
+      return yield* use(
+        (time) =>
+          TestClock.setTime(Date.parse(time)).pipe(
+            Effect.andThen(Effect.flatten(Ref.get(runDueWork))),
+            Effect.andThen(service.list()),
+            Effect.andThen(Ref.get(launches)),
+          ),
+        service.list().pipe(Effect.map(({ tasks }) => tasks[0])),
+      );
+    }).pipe(Effect.provide(serviceLayer));
+  });
+
+it.effect("a recurring task keeps running after the clock was briefly ahead", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-07-01T10:00:00.000Z"));
+    yield* withClockPolls({ type: "interval", everyMs: 300_000 }, (pollAt) =>
+      Effect.gen(function* () {
+        expect(yield* pollAt("2026-07-02T10:00:00.000Z")).toBe(1);
+        // The clock is right again, and an hour passes.
+        yield* pollAt("2026-07-01T10:01:00.000Z");
+        expect(yield* pollAt("2026-07-01T11:01:00.000Z")).toBeGreaterThan(1);
+      }),
+    );
+  }),
+);
+
+it.effect.each([
+  { schedule: { type: "fixed_time", timeOfDay: "09:00" }, back: "2026-07-01T09:06:00.000Z" },
+  { schedule: { type: "fixed_time", timeOfDay: "09:00" }, back: "2026-07-01T14:00:00.000Z" },
+  { schedule: { type: "interval", everyMs: 86_400_000 }, back: "2026-07-01T14:00:00.000Z" },
+] as const)("a clock briefly behind does not repeat a $schedule.type run at $back", (row) =>
+  Effect.gen(function* () {
+    vi.stubEnv("TZ", "UTC");
+    yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
+    yield* TestClock.setTime(Date.parse("2026-06-30T09:00:00.000Z"));
+    yield* withClockPolls(row.schedule, (pollAt, task) =>
+      Effect.gen(function* () {
+        expect(yield* pollAt("2026-07-01T09:00:02.000Z")).toBe(1);
+        const ran = yield* task;
+        yield* pollAt("2026-06-30T09:06:00.000Z");
+        expect(yield* pollAt(row.back)).toBe(1);
+        expect(yield* task).toMatchObject({
+          nextRunAt: ran?.nextRunAt,
+          lastRunStatus: ran?.lastRunStatus,
+        });
+      }),
+    );
   }),
 );

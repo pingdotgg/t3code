@@ -1,16 +1,19 @@
 import {
   DeviceBootError,
-  type DeviceHostId,
   DeviceOperationError,
+  type DeviceHostId,
   type DevicePlatform,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/device";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import type { DeviceHostReady, DeviceOperations, HostDevice } from "./DeviceHost.ts";
 
@@ -708,5 +711,6 @@ export const makeDeviceHubOperations = (options: {
         Effect.withSpan("DeviceHubOperations.screenshot"),
       );
 
-  return { list, boot, attach, shutdown, screenshot };
+  // serve-sim's start boots a simulator that is off and waits for its boot to finish.
+  return { list, boot, attach, shutdown, screenshot, fixedIdPlatforms: ["ios"] };
 };
