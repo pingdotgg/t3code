@@ -4,8 +4,13 @@ import {
   percentOf,
   summarizeHostStorage,
 } from "@t3tools/client-runtime/host-storage";
-import type { EnvironmentId, HostPressureLevel, HostResourcesSnapshot } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  HostPressureLevel,
+  HostResourcesSnapshot,
+} from "@t3tools/contracts/resourceTelemetry";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useGT, plural, part } from "gt-react";
 import { use, useState, useSyncExternalStore } from "react";
 
@@ -120,7 +125,12 @@ function DiskTooltip({
           {storage.disks.map((disk) => (
             <div key={disk.mount} className="col-span-3 grid grid-cols-subgrid items-baseline">
               <span className="flex min-w-0 items-baseline gap-1.5">
-                <span className="truncate text-foreground">{disk.displayName}</span>
+                <span
+                  dir={disk.displayName === disk.mount ? "ltr" : "auto"}
+                  className="truncate text-foreground"
+                >
+                  {disk.displayName}
+                </span>
                 {disk.isT3Storage ? (
                   <span className="shrink-0 text-3xs text-muted-foreground">T3</span>
                 ) : null}

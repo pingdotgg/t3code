@@ -1,3 +1,8 @@
+import {
+  composerSearchQuery,
+  settleComposerSearch,
+} from "@t3tools/client-runtime/composer-editor/trigger-continuation";
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import { appThreadOpens } from "@t3tools/client-runtime/state/thread-search";
 import {
@@ -7,6 +12,7 @@ import {
   matchComposerThreadItems,
 } from "@t3tools/client-runtime/composerThreadItems";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
 import {
@@ -26,22 +32,22 @@ import {
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
+import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ComposerContextRecord,
+  PullRequestContextMetadata,
+} from "@t3tools/contracts/composerContext";
+import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ProjectSearchEntriesResult } from "@t3tools/contracts/project";
+import type { PullRequestListResult } from "@t3tools/contracts/pullRequest";
 import {
-  AuthFilesystemReadScope,
-  type ComposerContextRecord,
-  type EnvironmentId,
-  type EnvironmentMachineKind,
-  type ProjectId,
-  type ProjectSearchEntriesResult,
-  type PullRequestContextMetadata,
-  type PullRequestListResult,
   resolveEnvironmentMachineKind,
-  type ScopedThreadRef,
   type ServerProvider,
   type ServerProviderSkill,
   type ServerProviderSlashCommand,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   composerPullRequestsFromLinks,
   filterComposerPullRequestMatches,
@@ -58,6 +64,7 @@ import {
 } from "@t3tools/shared/composerTrigger";
 import { sanitizeComposerContextLabel } from "@t3tools/shared/composerContextReferences";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import { foldSearchText } from "@t3tools/shared/path";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import {
   insertRankedSearchResult,
@@ -65,9 +72,10 @@ import {
   scoreQueryMatch,
 } from "@t3tools/shared/searchRanking";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
@@ -76,7 +84,6 @@ import { openModelPicker, useThreadPicks } from "../modelPicker/ModelPicker.tsx"
 import type { ModelOption } from "../modelPicker/modelOptions.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { pullRequestStatus, toneColor } from "../pull-requests/pullRequestPresentation.ts";
-import { MACHINE_SYMBOLS } from "../settings/EnvironmentRows.tsx";
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { randomUUID } from "../../platform/native.ts";
@@ -88,7 +95,7 @@ import {
   setFreshSessionPending,
 } from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { pullRequests } from "../../state/forge.ts";
+import { formatQueryError, pullRequests } from "../../state/forge.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { providerWorkspaceSnapshotRefresh } from "../../state/providerWorkspace.ts";
@@ -184,6 +191,8 @@ export type ComposerMenuEdit = (
   replacement: string,
   expectedDraftKey?: string,
 ) => boolean;
+/** Replaces the open trigger once its results settled, unless an edit came first. */
+export type ComposerMenuSettle = (from: ComposerTrigger, to: ComposerTrigger | null) => void;
 /** `:skill-name`: reads the local skill file and puts its instructions in place of the trigger. */
 export type ComposerSkillExpand = (trigger: ComposerTrigger, skillPath: string) => void;
 
@@ -284,8 +293,7 @@ function slashItems(input: {
   readonly resolve: MessageResolver;
 }): CommandItem[] {
   const { resolve } = input;
-  const query = input.trigger.query.toLowerCase();
-  const nfcQuery = query.normalize("NFC");
+  const query = foldSearchText(input.trigger.query);
   const items: CommandItem[] = "model".includes(query)
     ? [
         {
@@ -332,9 +340,8 @@ function slashItems(input: {
       input.provider.driver,
     );
     for (const command of commands) {
-      const name = command.name.toLowerCase();
-      if (!name.includes(query) && !name.normalize("NFC").includes(nfcQuery)) continue;
-      if (name === "fork") continue;
+      if (!foldSearchText(command.name).includes(query)) continue;
+      if (command.name.toLowerCase() === "fork") continue;
       if (command.name === "clear" && input.local.offersFreshSession) continue;
       // Opens the Usage tab; sent as text, the provider would not know it.
       if (command.name === USAGE_LIMITS_COMMAND.name) {
@@ -356,7 +363,7 @@ function slashItems(input: {
   }
   const ranked = visibleSkills
     .flatMap((skill) => {
-      const score = scoreSlashSkillQuery(skill, query);
+      const score = scoreSlashSkillQuery(skill, input.trigger.query);
       return score === null ? [] : [{ skill, score }];
     })
     .sort((left, right) => left.score - right.score)
@@ -515,8 +522,31 @@ function usePathSearch(environmentId: EnvironmentId, cwd: string | null, query: 
         })
       : NO_ENTRIES,
   );
-  const sameCheckout = settledCwd === cwd;
-  return sameCheckout ? (AsyncResult.getOrElse(result, () => null)?.entries ?? []) : [];
+  const entries = AsyncResult.getOrElse(result, () => null)?.entries ?? null;
+  // A new query keeps showing the last entries from the same checkout until its answer arrives.
+  const [answered, setAnswered] = useState<{
+    readonly environmentId: EnvironmentId;
+    readonly cwd: string;
+    readonly entries: NonNullable<typeof entries>;
+  } | null>(null);
+  if (entries !== null && settledCwd !== undefined && answered?.entries !== entries) {
+    setAnswered({ environmentId, cwd: settledCwd, entries });
+  }
+  const isPending =
+    canReadFiles &&
+    target !== null &&
+    (settled !== target || result.waiting || (entries === null && !AsyncResult.isFailure(result)));
+  if (!canReadFiles || settledCwd !== cwd) return { entries: [], isPending };
+  if (entries !== null) return { entries, isPending };
+  return {
+    entries:
+      !AsyncResult.isFailure(result) &&
+      answered?.environmentId === environmentId &&
+      answered.cwd === cwd
+        ? answered.entries
+        : [],
+    isPending,
+  };
 }
 
 /**
@@ -529,6 +559,7 @@ function usePullRequestSearch(input: {
   readonly repository: string | null;
   readonly links: ReadonlyArray<ThreadPullRequestLink>;
   readonly query: string | null;
+  readonly resolve: MessageResolver;
 }) {
   const [settled, setSettled] = useState(input.query);
   useEffect(() => {
@@ -555,11 +586,16 @@ function usePullRequestSearch(input: {
       : NO_PULL_REQUESTS,
   );
   if (input.query === null || input.projectId === null || input.repository === null) {
-    return { entries: [], pending: false };
+    return { entries: [], pending: false, error: null };
   }
   const repository = input.repository.toLowerCase();
   const linked = composerPullRequestsFromLinks(input.links, input.projectId);
-  const listed = ready ? (AsyncResult.getOrElse(result, () => null)?.entries ?? []) : [];
+  const list = ready ? AsyncResult.getOrElse(result, () => null) : null;
+  const listed = list?.entries ?? [];
+  const error =
+    ready && AsyncResult.isFailure(result)
+      ? formatQueryError(result.cause, input.resolve)
+      : (list?.errors[0]?.message ?? null);
   const pending = !ready || AsyncResult.isInitial(result) || result.waiting;
   if (/^\d*$/.test(input.query)) {
     return {
@@ -573,6 +609,7 @@ function usePullRequestSearch(input: {
         limit: 20,
       }),
       pending,
+      error,
     };
   }
   const words = foldPullRequestCompletionSearch(input.query).split(/\s+/).filter(Boolean);
@@ -602,6 +639,7 @@ function usePullRequestSearch(input: {
       limit: 20,
     }),
     pending,
+    error,
   };
 }
 
@@ -745,6 +783,7 @@ function MenuPopover(props: {
   readonly repository: string | null;
   readonly expandsSkillText: boolean;
   readonly onEdit: ComposerMenuEdit;
+  readonly onSettle: ComposerMenuSettle;
   readonly onExpandSkill: ComposerSkillExpand;
   readonly onAddSecret: (() => void) | null;
 }) {
@@ -752,10 +791,11 @@ function MenuPopover(props: {
   const m = useMessages();
   const { trigger } = props;
   const environmentId = props.threadRef.environmentId;
-  const pathEntries = usePathSearch(
+  const pathQuery = trigger.kind === "path" ? composerSearchQuery(trigger) : "";
+  const pathSearch = usePathSearch(
     environmentId,
     trigger.kind === "path" ? props.cwd : null,
-    trigger.kind === "path" ? trigger.query : null,
+    trigger.kind === "path" ? pathQuery : null,
   );
   const threadShell = useAtomValue(
     trigger.kind === "pull-request"
@@ -768,6 +808,7 @@ function MenuPopover(props: {
     repository: props.repository,
     links: threadShell?.pullRequests ?? [],
     query: trigger.kind === "pull-request" ? trigger.query : null,
+    resolve: m,
   });
   // Thread mentions rank by recency as of when the menu opened.
   const [now] = useState(() => Date.now());
@@ -804,7 +845,7 @@ function MenuPopover(props: {
       link.label,
     ]),
   );
-  const items: CommandItem[] =
+  const results: CommandItem[] =
     trigger.kind === "slash-command"
       ? slashItems({
           trigger,
@@ -846,7 +887,7 @@ function MenuPopover(props: {
                   linkedEnvironments,
                   excludeThreadId: props.hasThread ? props.threadRef.threadId : null,
                   threadOpens: appThreadOpens,
-                  query: trigger.query,
+                  query: pathQuery,
                   now,
                 },
                 m,
@@ -856,28 +897,38 @@ function MenuPopover(props: {
                   environments,
                   linkedEnvironments,
                   environmentId,
-                  query: trigger.query,
+                  query: pathQuery,
                 },
                 m,
               ),
-              ...modelItems(props.options, props.providers, trigger.query),
+              ...modelItems(props.options, props.providers, pathQuery),
               ...matchComposerProjectItems({
                 projects,
                 environmentId,
-                query: trigger.query,
+                query: pathQuery,
               }).map((item): CommandItem => ({ ...item, kind: "directory" })),
-              ...pathEntries.map((entry): CommandItem => {
+              ...pathSearch.entries.map((entry): CommandItem => {
                 const parts = entry.path.normalize("NFC").split("/");
                 return {
                   id: `path:${entry.path}`,
                   type: "path",
-                  path: entry.path,
+                  path: projectPanelPath(entry.path),
                   kind: entry.kind,
                   label: parts[parts.length - 1] ?? entry.path,
                   description: parts.length > 1 ? parts.slice(0, -1).join("/") : "",
                 };
               }),
             ];
+  const { items, trigger: settledTrigger } = settleComposerSearch({
+    trigger,
+    results,
+    isPending: pathSearch.isPending,
+  });
+  const { onSettle } = props;
+  // Search results from the server decide whether text typed past a space is still a name.
+  useLayoutEffect(() => {
+    if (settledTrigger !== trigger) onSettle(trigger, settledTrigger);
+  });
   const pullRequestNotice =
     trigger.kind !== "pull-request" || items.length > 0
       ? null
@@ -885,9 +936,9 @@ function MenuPopover(props: {
         ? m(msg("Pull requests are unavailable for this project."))
         : pullRequestSearch.pending
           ? m(msg("Loading…"))
-          : m(msg("No matching pull requests."));
+          : (pullRequestSearch.error ?? m(msg("No matching pull requests.")));
   if (items.length === 0 && pullRequestNotice === null) return null;
-  const label = groupLabel(trigger.kind, items, m)?.toLocaleUpperCase() ?? null;
+  const label = groupLabel(trigger.kind, items, m)?.toUpperCase() ?? null;
   // Mentions put their chip in the text and the record it names in the draft's context.
   const attach = (record: ComposerContextRecord) => {
     if (!addComposerDraftRecord(props.draftKey, record)) {
@@ -989,7 +1040,7 @@ function MenuPopover(props: {
             {items.map((item, index) => (
               <View key={item.id}>
                 {index === 0 ? null : (
-                  <View layout={{ height: 0.5 }} style={{ background: theme.border }} />
+                  <View layout={{ height: 1 }} style={{ background: theme.border }} />
                 )}
                 <Row
                   item={item}
@@ -1061,6 +1112,8 @@ export const ComposerCommandMenu = memo(
     /** Must keep its identity across renders. */
     readonly onEdit: ComposerMenuEdit;
     /** Must keep its identity across renders. */
+    readonly onSettle: ComposerMenuSettle;
+    /** Must keep its identity across renders. */
     readonly onExpandSkill: ComposerSkillExpand;
     /** Null where `/secret` is unavailable; otherwise must keep its identity across renders. */
     readonly onAddSecret: (() => void) | null;
@@ -1110,6 +1163,7 @@ export const ComposerCommandMenu = memo(
         repository={project?.repositoryIdentity?.displayName ?? null}
         expandsSkillText={props.expandsSkillText}
         onEdit={props.onEdit}
+        onSettle={props.onSettle}
         onExpandSkill={props.onExpandSkill}
         onAddSecret={props.onAddSecret}
       />
@@ -1130,6 +1184,7 @@ export const ComposerCommandMenu = memo(
       previous.expandsSkillText === next.expandsSkillText &&
       previous.hasThread === next.hasThread &&
       previous.onEdit === next.onEdit &&
+      previous.onSettle === next.onSettle &&
       previous.onExpandSkill === next.onExpandSkill &&
       previous.onAddSecret === next.onAddSecret &&
       previous.draftKey === next.draftKey &&
