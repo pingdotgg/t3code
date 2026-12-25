@@ -2242,11 +2242,12 @@ export const makeClaudeQueryRunner = (
                   }).pipe(
                     Effect.map(({ errors }) => {
                       const names = Object.keys(errors);
-                      // Only Claude's connection timeout counts. Pending, sign-in and immediate
-                      // failures don't tell us a command stalled.
+                      // Only Claude's connection timeout after the full wait counts. Pending, sign-in
+                      // and immediate failures don't tell us a command stalled.
                       timedOutMcpServers = names.filter(
                         (name) =>
                           name !== CLAUDE_T3_MCP_SERVER &&
+                          Object.hasOwn(foreground, name) &&
                           errors[name]?.includes("connection timed out"),
                       );
                       return names;

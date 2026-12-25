@@ -1356,7 +1356,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
                   subtype: "success",
                   request_id: frame.request_id,
                   response: setServers
-                    ? { added: [], removed: [], errors: {} }
+                    ? { added: [], removed: [], errors: { tracker: "connection timed out" } }
                     : { mcp_servers_applied: true },
                 },
               })}\n`,
@@ -1398,6 +1398,8 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
           spawnClaudeCodeProcess: spawn,
         },
       });
+      // Only a server that got the full wait counts as timed out.
+      assert.deepEqual(session.timedOutMcpServers, []);
       yield* session.close;
       assert.deepInclude(controlRequests, {
         subtype: "mcp_set_servers",
@@ -5671,7 +5673,8 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
       timedOut.push("docs");
       assert.isFalse(yield* launch("one", "failed", { clears: true }));
       assert.isFalse(yield* launch("two", "failed"));
-    }).pipe(Effect.provide(layerAdapterTest)),
+      // Windows keeps an entry per worktree.
+    }).pipe(Effect.provideService(HostProcess.Platform, "linux"), Effect.provide(layerAdapterTest)),
   );
 
   it.effect(
