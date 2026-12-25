@@ -1232,22 +1232,25 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             };
           }),
         ),
-      setLinkedThreadTitle: (ref, surfaceId, title) =>
-        set((state) => {
-          const threadKey = scopedThreadKey(rightPanelHostRef(ref));
-          const existing = state.byThreadKey[threadKey]?.surfaces.find(
-            (surface) => surface.id === surfaceId,
-          );
-          if (existing?.kind !== "linked-thread" || existing.title === title) return state;
-          return automaticUpdate(state, threadKey, (current) => ({
+      setLinkedThreadTitle: (ref, surfaceId, title) => {
+        const threadKey = scopedThreadKey(rightPanelHostRef(ref));
+        const existing = get().byThreadKey[threadKey]?.surfaces.find(
+          (surface) => surface.id === surfaceId,
+        );
+        // Called on each update of the linked thread. Any `set` compares every thread's saved
+        // panel, even one that returns the same state.
+        if (existing?.kind !== "linked-thread" || existing.title === title) return;
+        set((state) =>
+          automaticUpdate(state, threadKey, (current) => ({
             ...current,
             surfaces: current.surfaces.map((surface) =>
               surface.id === surfaceId && surface.kind === "linked-thread"
                 ? { ...surface, title }
                 : surface,
             ),
-          }));
-        }),
+          })),
+        );
+      },
       closeStoppedDevice: (environmentId, device) => {
         const closing = new Set([deviceSurfaceId(device)]);
         set((state) =>
