@@ -398,7 +398,7 @@ function BackgroundCompactionRow() {
   );
 }
 
-/** Shows only when every machine in scope is a Mac, since only macOS servers honor it. */
+/** Shows only when every machine in scope honors it; older Windows and Linux servers do not. */
 function FastWorktreeCheckoutRow() {
   const searchableSetting = useSearchableSetting();
   const { scope, connectedEnvironments } = useSettingsScope();
