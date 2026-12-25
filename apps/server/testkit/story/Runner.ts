@@ -429,6 +429,15 @@ const run = Effect.fn("Story.run")(function* (
         );
         return yield* settle;
       }
+      case "FailWrites": {
+        yield* (
+          step.failing
+            ? sql`CREATE TRIGGER story_fail_writes BEFORE INSERT ON orchestration_events
+                BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`
+            : sql`DROP TRIGGER story_fail_writes`
+        ).pipe(Effect.orDie);
+        return;
+      }
       case "Advance": {
         yield* TestClock.adjust(step.by);
         return yield* settle;

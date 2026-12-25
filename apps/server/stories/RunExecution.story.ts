@@ -710,6 +710,32 @@ describe("Regressions: Run Execution", () => {
   );
 
   it.effect(
+    "[#65778] a native child that outlived its root still settles after one failed write",
+    () => {
+      const parent = Thread.ref("failed-write-parent");
+      const child = Thread.ref("failed-write-child");
+      return story(
+        Story.runningTurn(parent, "spawn and finish"),
+        Story.emit(Provider.nativeChild(parent, { child, status: "running" })),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.failWrites(true),
+        Story.emit(
+          Provider.noWait(
+            Provider.nativeChildTurn(parent, { child, ordinal: 1, status: "running" }),
+          ),
+        ),
+        Story.failWrites(false),
+
+        Story.emit(Provider.noWait(Provider.nativeChild(parent, { child, status: "completed" }))),
+        Story.runs(parent, ["completed"]),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[0]?.status, "completed");
+        }),
+      );
+    },
+  );
+
+  it.effect(
     "[PR #21615] a superseded attempt's late terminal cannot overwrite its replacement or cascade into its children",
     () => {
       const t1 = Thread.ref("stale-attempt");
