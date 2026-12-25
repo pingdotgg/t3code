@@ -1988,11 +1988,10 @@ export const layer = Layer.effect(
         const schedule = yield* Effect.option(decodeScheduleJson(row.schedule_json));
         const saved = DateTime.make(row.next_run_at);
         if (Option.isNone(schedule) || Option.isNone(saved)) continue;
-        const savedAt = DateTime.make(row.saved_at);
+        const savedAt = Option.getOrUndefined(DateTime.make(row.saved_at));
         const slot =
-          (Option.isSome(savedAt)
-            ? slotSavedAhead(schedule.value, saved.value, savedAt.value, now)
-            : null) ?? rezonedFixedTimeSlot(schedule.value, saved.value, now);
+          slotSavedAhead(schedule.value, saved.value, savedAt, now) ??
+          rezonedFixedTimeSlot(schedule.value, saved.value, now);
         if (slot === null) continue;
         yield* sql`
           UPDATE scheduled_tasks SET next_run_at = ${iso(slot)}, updated_at = ${iso(now)}

@@ -467,10 +467,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         let nextAfter: DateTime.DateTime = now;
         if (due !== undefined) {
           const dueAt = DateTime.makeUnsafe(due);
-          const corrected =
-            schedulesSweptAt === undefined
-              ? null
-              : slotSavedAhead(trigger.schedule, dueAt, schedulesSweptAt, now);
+          const corrected = slotSavedAhead(trigger.schedule, dueAt, schedulesSweptAt, now);
           if (corrected !== null) {
             yield* store.triggerSet(id, DateTime.formatIso(corrected));
             continue;

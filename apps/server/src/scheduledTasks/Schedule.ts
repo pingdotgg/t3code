@@ -131,17 +131,23 @@ export function isMissedFixedTimeRun(
 
 /**
  * Where a slot belongs when the clock that saved it at `savedAt` turned out to be ahead of
- * `now`. Null when the slot stands.
+ * `now`. Null when the slot stands. An interval slot more than one interval away proves
+ * that by itself; a fixed time further away can also come from another time zone.
  */
 export function slotSavedAhead(
   schedule: ScheduledTaskSchedule,
   slot: DateTime.DateTime,
-  savedAt: DateTime.DateTime,
+  savedAt: DateTime.DateTime | undefined,
   now: DateTime.DateTime,
 ): DateTime.DateTime | null {
-  const aheadMs = DateTime.toEpochMillis(savedAt) - DateTime.toEpochMillis(now);
   // After a small step back, the next fixed time can be the one that just ran.
-  if (aheadMs <= (schedule.type === "fixed_time" ? MISSED_FIXED_TIME_GRACE_MS : 0)) return null;
+  if (
+    schedule.type !== "interval" &&
+    (savedAt === undefined ||
+      DateTime.toEpochMillis(savedAt) - DateTime.toEpochMillis(now) <= MISSED_FIXED_TIME_GRACE_MS)
+  ) {
+    return null;
+  }
   const next = nextScheduledRunAt(schedule, now);
   return next !== null && DateTime.toEpochMillis(next) < DateTime.toEpochMillis(slot) ? next : null;
 }
