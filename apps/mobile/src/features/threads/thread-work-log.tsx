@@ -857,7 +857,7 @@ function ThreadWorkGroupList(props: {
     loadedRef.current = true;
     setHeightsFixed(false);
     // Only the join can use these; the output may have another height when the group mounts again.
-    for (const id of initialHeights.keys()) props.expandedRowHeights.delete(id);
+    for (const row of props.activities) props.expandedRowHeights.delete(row.id);
     handleMetricsChange();
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the list these rows are measured now, or it drops their heights on the next change
