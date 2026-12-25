@@ -629,7 +629,12 @@ const openReaders = async (
   onOopifSession: (session: CDPSession) => void,
   hasChildChange: () => boolean,
   registerDocCleanup: (handle: ElementHandle) => void,
+  observedValues: Set<string>,
 ) => {
+  const recordObserved = (list: ReadonlyArray<string>) => {
+    for (const value of list) observedValues.add(value);
+    return list;
+  };
   const beforeFrames = page.frames();
   const beforeFramesSet = new Set(beforeFrames);
 
@@ -731,13 +736,16 @@ const openReaders = async (
   state.mainFrameId = main.frameId;
 
   const readMain = () =>
-    readIsolatedDotted(cdp, main.contextId).catch(() => Promise.reject(pageChanged()));
+    readIsolatedDotted(cdp, main.contextId).then(recordObserved, () =>
+      Promise.reject(pageChanged()),
+    );
 
   const initDesktopReader = async (frame: Frame) => {
-    const read = () => answered(frame.evaluate(DOTTED_SCRIPT) as Promise<Array<string>>);
+    const read = () =>
+      answered((frame.evaluate(DOTTED_SCRIPT) as Promise<Array<string>>).then(recordObserved));
     const beforeDocHandle = await grabDocHandle(frame, registerDocCleanup);
     const beforeOutcome = await racedWithFrameTimeout(
-      frame.evaluate(DOTTED_SCRIPT) as Promise<Array<string>>,
+      (frame.evaluate(DOTTED_SCRIPT) as Promise<Array<string>>).then(recordObserved),
     );
     desktopReadersByFrame.set(frame, {
       before: beforeOutcome.status === "ok" ? beforeOutcome.value : undefined,
@@ -802,9 +810,9 @@ const openReaders = async (
       return;
     }
     const contextId = worldOutcome.value.executionContextId;
-    const read = () => answered(readIsolatedDotted(session, contextId));
+    const read = () => answered(readIsolatedDotted(session, contextId).then(recordObserved));
     const [beforeOutcome] = await Promise.all([
-      racedWithFrameTimeout(readIsolatedDotted(session, contextId)),
+      racedWithFrameTimeout(readIsolatedDotted(session, contextId).then(recordObserved)),
       openSameProcessChildren(frame, session, frameTree),
     ]);
     const before = beforeOutcome.status === "ok" ? beforeOutcome.value : undefined;
@@ -870,8 +878,10 @@ const openReaders = async (
           return;
         }
         const contextId = worldOutcome.value.executionContextId;
-        const read = () => answered(readIsolatedDotted(session, contextId));
-        const beforeOutcome = await racedWithFrameTimeout(readIsolatedDotted(session, contextId));
+        const read = () => answered(readIsolatedDotted(session, contextId).then(recordObserved));
+        const beforeOutcome = await racedWithFrameTimeout(
+          readIsolatedDotted(session, contextId).then(recordObserved),
+        );
         readers.set(frameId, {
           before: beforeOutcome.status === "ok" ? beforeOutcome.value : undefined,
           failedReason:
@@ -1555,6 +1565,7 @@ const capture = async (
   stages: SnapshotStages,
   metadataOnly: boolean,
   signal: AbortSignal,
+  observedValues: Set<string>,
 ) => {
   const { running } = stages;
   const track = async <A>(stage: SnapshotStage, operation: () => Promise<A>) => {
@@ -1672,7 +1683,15 @@ const capture = async (
       registerCleanup(() => disposeDocHandle(handle));
     };
     const readers = await track("frames", () =>
-      openReaders(input.page, input.cdp, state, onOopifSession, hasChildChange, registerDocCleanup),
+      openReaders(
+        input.page,
+        input.cdp,
+        state,
+        onOopifSession,
+        hasChildChange,
+        registerDocCleanup,
+        observedValues,
+      ),
     );
     // Bracket the tree with value reads to detect changes; await tree completion before retrying failed captures.
     const pageAndScreenshot = Promise.all([
@@ -1725,7 +1744,7 @@ const capture = async (
       throw snapshotTimedOut(stages);
     }
     try {
-      const dotted = dottedPattern(values);
+      const dotted = dottedPattern([...new Set([...values, ...observedValues])]);
       const [page, { full, data }] = await pageAndScreenshot;
       if (
         await track("frames", () =>
@@ -1850,11 +1869,13 @@ const runSnapshot = async (input: SnapshotInput, metadataOnly: boolean) => {
     !(cause instanceof Error && cause.message === VALUE_TOO_LONG);
   // Retry only before the deadline and the next snapshot, whose refs a later retry would revoke.
   const captured = (async () => {
+    // Preserve values observed in earlier attempts of this snapshot so a password iframe detaching across retries cannot leave an echo unmasked.
+    const observedValues = new Set<string>();
     let pageChangedRetries = 0;
     let genericRetried = false;
     for (;;) {
       try {
-        return await capture(input, deadline, stages, metadataOnly, abort.signal);
+        return await capture(input, deadline, stages, metadataOnly, abort.signal, observedValues);
       } catch (cause) {
         if (!canRetry(cause)) throw cause;
         if (isPageChangedError(cause)) {

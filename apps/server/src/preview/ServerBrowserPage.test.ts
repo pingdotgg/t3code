@@ -1234,6 +1234,31 @@ describe("server browser element refs", () => {
     } finally {
       preNavSpy.mockRestore();
     }
+
+    // 11. Masking values observed on an earlier retry attempt remain masked if the password iframe detaches before a later retry succeeds.
+    await page.setContent(`
+      <p id="retry-echo">retry-secret-value</p>
+      <iframe id="retry-other" style="display:none" srcdoc="<p>other</p>"></iframe>
+      <iframe id="retry-pw" style="display:none" srcdoc="<input type=password value=retry-secret-value>"></iframe>`);
+    await page.frameLocator("#retry-pw").locator("input").waitFor({ state: "attached" });
+    let retryStep = 0;
+    const retryMaskSpy = vi.spyOn(page, "ariaSnapshot").mockImplementation(async (options) => {
+      retryStep += 1;
+      if (retryStep === 1) {
+        await page.evaluate(`document.getElementById("retry-other")?.remove()`);
+      } else if (retryStep === 2) {
+        await page.evaluate(`document.getElementById("retry-pw")?.remove()`);
+      }
+      return originalAriaSnapshot(options);
+    });
+    try {
+      const retryResult = await takeSnapshot();
+      expect(retryStep).toBe(3);
+      expect(retryResult.visibleText).not.toContain("retry-secret-value");
+      expect(String(retryResult.accessibilityTree)).not.toContain("retry-secret-value");
+    } finally {
+      retryMaskSpy.mockRestore();
+    }
   });
 
   it("scopes site-isolated OOPIF navigation to its root frame and revokes refs on process swap", async () => {
