@@ -63,6 +63,7 @@ export interface SettingsSearchItem {
   readonly scope?: SettingsSearchScope;
   readonly desktopOnly?: boolean;
   readonly macOnly?: boolean;
+  readonly nonMacOnly?: boolean;
   readonly windowsOnly?: boolean;
   readonly releaseChannelOnly?: boolean;
   readonly secretProvidersOnly?: boolean;
@@ -102,7 +103,7 @@ export interface SettingsSearchAvailability {
   readonly hasSecretProvidersEnvironment?: boolean;
 }
 
-export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
+export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg>> = {
   "/settings/diagnostics": msg("Diagnostics"),
   "/settings/projects": msg("Projects"),
   "/settings/general": msg("General"),
@@ -126,7 +127,9 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/labs": msg("Labs"),
   "/settings/about": msg("About"),
   "/settings/voice": msg("Voice"),
-  "/settings/archived": msg("Archive"),
+  "/settings/archived": msg({
+    context: "noun, settings page of archived threads",
+  })`Archive`,
 };
 
 /** Sidebar labels; an entry of its own lets a translator shorten one below its page title. */
@@ -824,6 +827,16 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Test model"),
     to: "/settings/voice",
     searchTerms: [msg("test voice speech model transcription recognition")],
+  },
+  {
+    id: "keep-running-in-tray",
+    title: msg("Keep running in tray"),
+    to: "/settings/labs",
+    searchTerms: [
+      msg("beta system tray background close window minimize hide server agents remote"),
+    ],
+    desktopOnly: true,
+    nonMacOnly: true,
   },
   {
     id: "auto-settle-inactive-threads",
@@ -1535,6 +1548,8 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Worktree branch naming"),
     to: "/settings/worktrees",
     searchTerms: [
+      msg("Branch prefix"),
+      msg("Branch naming instructions"),
       msg("Branches"),
       msg("static semantic prefix custom prompt instructions feat fix refactor chore"),
     ],
@@ -1974,6 +1989,7 @@ export function settingsForThisPlatform(
       (isElectron || item.desktopOnly !== true) &&
       (!item.releaseChannelOnly || isElectron || HOSTED_APP_CHANNEL !== null) &&
       (!item.macOnly || isMacPlatform(platform)) &&
+      (!item.nonMacOnly || !isMacPlatform(platform)) &&
       (!item.windowsOnly || isWindowsPlatform(platform)),
   );
 }
@@ -2003,7 +2019,7 @@ export function searchSettings(
       const displayedNavLabel = translate(navLabel);
       const fields = [
         title,
-        normalizeSearchText(SETTINGS_SECTION_LABELS[item.to]),
+        normalizeSearchText(mSource(SETTINGS_SECTION_LABELS[item.to])),
         displayedTitle,
         normalizeSearchText(translate(SETTINGS_SECTION_LABELS[item.to])),
         normalizeSearchText(displayedNavLabel),

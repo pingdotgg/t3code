@@ -116,6 +116,13 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import { OPENCODE_PROVIDER, openCodePermissionRequestKind } from "../adapter.ts";
 import {
+  appNotesText,
+  recordAppNotes,
+  unseenAppNotes,
+  type AppNotes,
+  type DeliveredAppNotes,
+} from "../appNotes.ts";
+import {
   openCodeCodeModeHtmlRenders,
   openCodeCodeModeSentMessages,
   openCodeCommandFailed,
@@ -202,6 +209,10 @@ interface ActiveTurn {
   interruptAttempts: number;
   interruptConfirmed: boolean;
   unsent: boolean;
+  /** T3's own prompt. Messages delivered before it make the turn start earlier in history. */
+  promptId: string | undefined;
+  /** Neither the prompt nor an earlier message of this turn is known to be in history yet. */
+  awaitingFirstMessage: boolean;
   /** `ThreadState.starts` when a bare `/goal` began on an idle session. */
   goalShowStarts: number | undefined;
   readonly steers: Map<string, SteerAdmission>;
@@ -362,6 +373,7 @@ interface ThreadState {
     };
   }>;
   instructions: string | undefined;
+  readonly deliveredAppNotes: DeliveredAppNotes;
 }
 
 type AskedRequest =
@@ -381,6 +393,8 @@ interface SteerAdmission {
   readonly event: Extract<ProviderAdapter.ProviderAdapterEvent, { type: "steer.updated" }>;
   readonly admitted: Deferred.Deferred<void, ProviderAdapter.ProviderAdapterProtocolError>;
   status: "preparing" | "sent" | "accepted";
+  /** The MCP app notes sent with it. A retry repeats them, since OpenCode knows the steer by its ID. */
+  appNotes: AppNotes | undefined;
 }
 
 type Rule = Permission.Rule;
@@ -821,6 +835,10 @@ const promptOf = (turn: OrchestrationV2ProviderTurn) => {
   return nativeId?.startsWith("msg_") === true ? nativeId : undefined;
 };
 
+// A dropped prompt left nothing in history, but its turn may have joined a wake or a steer.
+const isAbsentFromHistory = (turn: OrchestrationV2ProviderTurn) =>
+  turn.promptDropped === true && promptOf(turn)?.startsWith("msg_t3_turn_") !== false;
+
 const COMMAND_CURSOR = "command-cursor:";
 
 const isProviderAdapterError = Schema.is(ProviderAdapter.ProviderAdapterError);
@@ -1141,6 +1159,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       mcp: undefined,
       userMcp: [],
       instructions: undefined,
+      deliveredAppNotes: new Map(),
     });
 
     const rootOf = (state: ThreadState): ThreadState => {
@@ -1970,6 +1989,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       interruptAttempts: 0,
       interruptConfirmed: false,
       unsent: false,
+      promptId: undefined,
+      awaitingFirstMessage: false,
       goalShowStarts: undefined,
       steers: new Map(),
       settledInbox: new Set(),
@@ -2766,6 +2787,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       });
     });
 
+    // Fork and rollback cut at the first message delivered into the turn, which may not be its prompt.
+    const startHistoryAt = (turn: ActiveTurn, messageId: string) => {
+      if (!turn.awaitingFirstMessage || turn.missedEvents) return;
+      turn.awaitingFirstMessage = false;
+      turn.providerTurn = { ...turn.providerTurn, nativeTurnRef: ref(messageId, "weak") };
+    };
+
     const settleSteer = Effect.fnUntraced(function* (
       state: ThreadState,
       turn: ActiveTurn,
@@ -2777,8 +2805,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       turn.steers.delete(inboxID);
       state.strandedSteers.delete(inboxID);
       turn.settledInbox.add(inboxID);
-      if (delivered) yield* emit({ ...steer.event, status: "completed", atPromptStart: true });
-      else if (!turn.interrupted) yield* emit({ ...steer.event, status: "cancelled" });
+      if (delivered) {
+        recordAppNotes(state.deliveredAppNotes, steer.appNotes ?? []);
+        yield* emit({ ...steer.event, status: "completed", atPromptStart: true });
+      } else if (!turn.interrupted) yield* emit({ ...steer.event, status: "cancelled" });
       yield* Deferred.succeed(steer.admitted, undefined);
     });
 
@@ -4029,7 +4059,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const starts = state.starts;
       let steers = sentSteers(turn);
       if (steers.size === 0) return;
-      const boundary = turn.before !== undefined ? turn.before : promptOf(turn.providerTurn);
+      const boundary =
+        turn.before !== undefined ? turn.before : (turn.promptId ?? promptOf(turn.providerTurn));
       const current = () =>
         streamFailure === undefined &&
         state.active === turn &&
@@ -4224,6 +4255,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
         return;
       }
+      if (event.type === "session.compaction.ended") {
+        threads.get(event.data.sessionID)?.deliveredAppNotes.clear();
+      }
       const sessionId = sessionOfEvent(event);
       const cleared = sessionId === undefined ? undefined : clearing.get(sessionId);
       if (cleared !== undefined) {
@@ -4395,6 +4429,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const external = state.externalPrompts.get(event.data.inboxID);
         state.externalPrompts.delete(event.data.inboxID);
         const turn = state.active;
+        if (
+          event.type === "session.inbox.delivered" &&
+          turn !== undefined &&
+          (event.data.inboxID === turn.promptId ||
+            turn.steers.has(event.data.inboxID) ||
+            external !== undefined ||
+            report !== undefined)
+        ) {
+          startHistoryAt(turn, event.data.inboxID);
+        }
         if (turn?.steers.has(event.data.inboxID)) {
           if (
             turn.heldEnd === undefined ||
@@ -4490,7 +4534,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const backfill = Effect.fnUntraced(function* (sessionId: string, state: ThreadState) {
       const turn = state.active;
       if (turn === undefined) return undefined;
-      const promptId = promptOf(turn.providerTurn);
+      const promptId = turn.promptId ?? promptOf(turn.providerTurn);
       const { before } = turn;
       if (promptId === undefined && before === undefined) return undefined;
       const start = before !== undefined ? before : promptId;
@@ -4593,7 +4637,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 )
                   turn.tools.delete(part.id);
               } else if (part.state.status === "error") {
-                yield* emitTool(state, turn, part.id, "failed", {
+                const aborted = part.state.error.type === "aborted";
+                yield* emitTool(state, turn, part.id, aborted ? "interrupted" : "failed", {
                   output: part.state.error.message,
                   metadata: part.state.metadata,
                 });
@@ -4878,6 +4923,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       for (const state of threads.values()) {
         state.mcp = undefined;
         state.directoryInvalidation = Symbol();
+        // The gap may have hidden a compaction.
+        state.deliveredAppNotes.clear();
         state.goalFresh = false;
         state.goalRefreshing = false;
         state.goalRevision += 1;
@@ -5262,6 +5309,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       boundary: SessionMessage.ID,
     ) {
       const sessionID = Session.ID.make(sessionId);
+      threads.get(sessionId)?.deliveredAppNotes.clear();
       // Bound each step so unresponsive servers cannot hold the gate and block the next turn.
       yield* client.session.revert.stage({ sessionID, messageID: boundary, files: false }).pipe(
         Effect.timeout(REQUEST_REPLY_TIMEOUT),
@@ -5302,7 +5350,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           (turn) =>
             turn.providerThreadId === providerThreadId &&
             turn.ordinal > (kept?.ordinal ?? 0) &&
-            !turn.promptDropped &&
+            !isAbsentFromHistory(turn) &&
             !isWakeTurn(turn) &&
             !isGoalShowTurn(turn),
         )
@@ -5322,6 +5370,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
         const prompt = promptOf(turn);
         if (prompt !== undefined && (yield* isPrompt(sessionId, prompt))) return prompt;
+        // A dropped turn's messages can also have been cut from history since.
+        if (turn.promptDropped) continue;
         if (operation === "fork" || prompt === undefined) {
           return yield* new ProviderAdapter.ProviderAdapterProtocolError({
             driver: OPENCODE_PROVIDER,
@@ -5421,6 +5471,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         runtimeRequests: [],
       };
     });
+
+    const withAppNotes = (notes: AppNotes, text: string) =>
+      [appNotesText(notes), text].filter((part) => part.length > 0).join("\n\n");
+
+    /** What the session's history holds, plus what its unread steers will add to it. */
+    const seenAppNotes = (state: ThreadState, turn: ActiveTurn) => {
+      const seen: DeliveredAppNotes = new Map(state.deliveredAppNotes);
+      for (const [inboxID, steer] of turn.steers) {
+        if (!state.strandedSteers.has(inboxID)) recordAppNotes(seen, steer.appNotes ?? []);
+      }
+      return seen;
+    };
 
     const promptText = Effect.fnUntraced(function* (
       turnInput: ProviderAdapter.ProviderAdapterTurnInput,
@@ -5768,6 +5830,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         completedAt: null,
       };
       const turn = makeTurn(turnInput, providerTurn, { scope: "", awaitingStart });
+      if (!isContinuation(turnInput)) {
+        turn.promptId = nativeId;
+        turn.awaitingFirstMessage = true;
+      }
       if (streamFailure !== undefined) {
         return yield* new ProviderAdapter.ProviderAdapterEventStreamError({
           driver,
@@ -5839,10 +5905,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
 
     // User prompts join running autonomous executions, taking ownership and replacing their continuation.
-    const takeRunningWake = Effect.fnUntraced(function* (state: ThreadState) {
+    const takeRunningWake = Effect.fnUntraced(function* (state: ThreadState, turn: ActiveTurn) {
       const wake = state.wakes.at(-1);
       if (wake?.running !== true) return;
       state.wakes.pop();
+      if (wake.first !== undefined) startHistoryAt(turn, wake.first);
       yield* replay(wake);
       for (const session of sessionsOf(state).toReversed()) yield* syncRoster(session);
       yield* syncRosterAncestors(state);
@@ -6026,7 +6093,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const before = newest.data[0]?.id ?? null;
           if (!sending()) return;
           turn.before = before;
-          if (newest.cursor.previous !== undefined || before === null) {
+          turn.awaitingFirstMessage = false;
+          if (
+            promptOf(turn.providerTurn) === id &&
+            (newest.cursor.previous !== undefined || before === null)
+          ) {
             turn.providerTurn = {
               ...turn.providerTurn,
               nativeTurnRef: ref(COMMAND_CURSOR + (newest.cursor.previous ?? ""), "weak"),
@@ -6140,17 +6211,21 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const messageText = turnInput.resume ? "" : yield* promptText(turnInput);
       yield* turnInput.onPromptOffer ?? Effect.void;
       if (!sending()) return;
-      return yield* client.session
+      const appNotes = turnInput.resume
+        ? []
+        : unseenAppNotes(turnInput.appContext, state.deliveredAppNotes);
+      yield* client.session
         .prompt({
           sessionID,
           id,
-          text: messageText,
+          text: withAppNotes(appNotes, messageText),
           ...(files.length === 0 ? {} : { files }),
           ...(skills.length === 0
             ? {}
             : { skills: skills.map((id) => ({ id: Skill.ID.make(id) })) }),
         })
         .pipe(Effect.asVoid);
+      recordAppNotes(state.deliveredAppNotes, appNotes);
     });
 
     const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
@@ -6425,7 +6500,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               yield* prepareTurn(sessionId, state, turnInput, model.variant);
               const turn = yield* begin;
               turn.unsent = true;
-              yield* lock.withPermit(takeRunningWake(state));
+              yield* lock.withPermit(takeRunningWake(state, turn));
               return { state, sessionId, turn, promptId };
             }),
           );
@@ -6506,7 +6581,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             void,
             ProviderAdapter.ProviderAdapterProtocolError
           >();
-          const admission: SteerAdmission = { admitted, event: steer, status: "preparing" };
+          const admission: SteerAdmission = {
+            admitted,
+            event: steer,
+            status: "preparing",
+            appNotes: turn.steers.get(inboxID)?.appNotes,
+          };
           turn.steers.set(inboxID, admission);
           const previouslyUnconfirmed = state.strandedSteers.delete(inboxID);
           const releaseSubmission = (uncertain: boolean) => {
@@ -6561,6 +6641,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               }
               // OpenCode can deliver before session.prompt returns.
               if (!previouslyUnconfirmed) yield* emit(steer);
+              admission.appNotes ??= unseenAppNotes(
+                steerInput.appContext,
+                seenAppNotes(state, turn),
+              );
               admission.status = "sent";
               if (turn.heldEnd?.marker !== undefined && streamFailure === undefined) {
                 yield* reconcileSteers(state, turn, RECONNECT_DELAY);
@@ -6573,7 +6657,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             .prompt({
               sessionID: Session.ID.make(sessionId),
               id: inboxID,
-              text: messageText,
+              text: withAppNotes(admission.appNotes ?? [], messageText),
               ...(files.length === 0 ? {} : { files }),
               ...(skills.length === 0
                 ? {}

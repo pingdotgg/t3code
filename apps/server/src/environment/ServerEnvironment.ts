@@ -298,6 +298,7 @@ export const make = Effect.gen(function* () {
       newProjectParentDirectory: true,
       ignoredFileListing: true,
       ignoredFileSearch: true,
+      base64FileTransfer: true,
       windowsDrivePaths,
       triage: true,
       oneTimeSchedules: true,
