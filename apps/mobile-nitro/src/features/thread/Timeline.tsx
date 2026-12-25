@@ -7,7 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
-import { withTextDirectionMark } from "@t3tools/shared/textDirection";
+import { textDirection, withTextDirectionMark } from "@t3tools/shared/textDirection";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import {
@@ -71,6 +71,7 @@ import { msg, plural, part } from "gt-i18n";
 import { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
+import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 import type { View as NativeView } from "nitro-ui-renderer/hybrids";
 
@@ -1367,6 +1368,10 @@ function FetchedWorkRowDetail(props: { readonly row: ThreadFeedActivity }) {
   return <WorkRowDetail row={props.row} fetched={fetched} />;
 }
 
+// UILabel left-aligns right-to-left text in a left-to-right app; Android follows the text itself.
+const answerTextAlign = (text: string) =>
+  Platform.OS === "ios" && textDirection(text) === "rtl" ? "end" : undefined;
+
 /** A work row's expanded body: the call, then its full detail or fetched output (apps/mobile's). */
 function WorkRowDetail(props: {
   readonly row: ThreadFeedActivity;
@@ -1386,12 +1391,17 @@ function WorkRowDetail(props: {
         {entries.map(({ id, question, text, attachments }) => (
           <View key={id} layout={{ gap: 4 }}>
             {question ? (
-              <Text fontSize={14} color={theme.muted}>
+              <Text fontSize={14} color={theme.muted} textAlign={answerTextAlign(question)}>
                 {withTextDirectionMark(question)}
               </Text>
             ) : null}
             {text ? (
-              <Text fontSize={14} color={theme.foreground} layout={{ marginLeft: 12 }}>
+              <Text
+                fontSize={14}
+                color={theme.foreground}
+                layout={{ marginLeft: 12 }}
+                textAlign={answerTextAlign(text)}
+              >
                 {withTextDirectionMark(text)}
               </Text>
             ) : null}

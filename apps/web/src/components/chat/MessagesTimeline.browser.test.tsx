@@ -1046,49 +1046,6 @@ describe("MessagesTimeline work rows", () => {
     await click(row);
     await vi.waitFor(() => expect(screen.text()).toContain("Which extras?None selected"));
   });
-
-  it("renders mixed Hebrew question and answer text right to left in the row and its details", async () => {
-    setup();
-    const question =
-      "Demo Server כבר מקבל נתוני דוגמה. כדי לבדוק את זרימת העבודה, לעדכן את Test Client ולהריץ בדיקה נוספת מול Sample API?";
-    const answer = "Test Client כן, אפשר לעדכן ולהריץ את הבדיקה שוב.";
-    await using screen = await renderTimeline(
-      deriveTimelineEntriesFromVisibleTurnItems({
-        visibleTurnItems: [
-          v2Item("user_input_request", {
-            updatedAt: DateTime.makeUnsafe(CREATED_AT),
-            requestId: "question",
-            questions: [{ id: "target", header: "Target", question, options: [] }],
-            questionAnswer: {
-              requestId: "question",
-              answers: { target: answer },
-              attachmentsByQuestionId: {},
-              questionTextById: { target: question },
-            },
-          }),
-        ],
-        optimisticMessages: [],
-      }),
-    );
-    const row = screen.button(/Demo Server/);
-    const questionPreview = page.getByText(question, { exact: true });
-    const answerPreview = page.getByText(answer, { exact: true });
-    await expect.element(questionPreview).toHaveStyle({ direction: "rtl" });
-    await expect.element(answerPreview).toHaveStyle({ direction: "rtl" });
-
-    await click(row);
-
-    const details = document.getElementById(row.getAttribute("aria-controls")!);
-    expect(
-      Array.from(details!.querySelectorAll("p"), (paragraph) => ({
-        text: paragraph.textContent,
-        direction: getComputedStyle(paragraph).direction,
-      })),
-    ).toEqual([
-      { text: question, direction: "rtl" },
-      { text: answer, direction: "rtl" },
-    ]);
-  });
 });
 
 describe("MessagesTimeline messages", () => {

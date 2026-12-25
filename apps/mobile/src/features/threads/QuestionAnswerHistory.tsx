@@ -1,7 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { UserInputAttachments } from "@t3tools/contracts/providerPolicy";
 import { Image } from "expo-image";
-import { Pressable, View } from "react-native";
+import { I18nManager, Pressable, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import type { getQuestionAnswerHistory } from "@t3tools/client-runtime/work-log/user-input";
 import { textDirection, withTextDirectionMark } from "@t3tools/shared/textDirection";
@@ -17,7 +17,11 @@ export function QuestionAnswerText({
   return (
     <Text
       {...props}
-      style={{ writingDirection: direction, textAlign: direction === "rtl" ? "right" : undefined }}
+      style={{
+        writingDirection: direction,
+        // React Native swaps left and right in a right-to-left layout.
+        textAlign: direction === "rtl" ? (I18nManager.isRTL ? "left" : "right") : undefined,
+      }}
     >
       {withTextDirectionMark(children)}
     </Text>
