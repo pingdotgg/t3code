@@ -96,10 +96,10 @@ vi.mock(import("~/state/assets"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const Effect = await import("effect/Effect");
   // Like the real query family, a minted URL stays cached until the atom is refreshed.
-  const createUrl = Atom.family((_key: string) =>
+  const createUrl = Atom.family((path: string) =>
     Atom.make(
       Effect.sync(() => ({
-        relativeUrl: `/api/assets/mint-${++state.browserAssetMints}/page.html`,
+        relativeUrl: `/api/assets/mint-${++state.browserAssetMints}/${path}`,
         expiresAt: Number.MAX_SAFE_INTEGER,
       })),
     ).pipe(Atom.keepAlive),
@@ -1610,8 +1610,12 @@ it("saves every file selected in the explorer and carries on past one that fails
   localStorage.setItem("t3code.fileExplorerOpen", "true");
   state.file = { relativePath: "a.txt", contents: "a\n", byteLength: 2, truncated: false };
   await using screen = await render(filePreview("a.txt", null, null));
-  using fetchFile = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("x"));
-  fetchFile.mockResolvedValueOnce(new Response(null, { status: 404 }));
+  const realFetch = globalThis.fetch;
+  using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (!url.startsWith("http://environment.test/api/assets/")) return realFetch(input, init);
+    return url.endsWith("/a.txt") ? new Response(null, { status: 404 }) : new Response("x");
+  });
   const saved: string[] = [];
   using _click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
     this: HTMLAnchorElement,
