@@ -1143,9 +1143,9 @@ const withoutChecksAnswer = (
     ...rest,
     // A rerun on the same head still owes the checks seen at registration; a push is a new head.
     ...(pushedAt === undefined &&
-        watch.pendingGateChecksAtStart !== undefined && {
-      pendingGateChecksAtStart: watch.pendingGateChecksAtStart,
-    }),
+      watch.pendingGateChecksAtStart !== undefined && {
+        pendingGateChecksAtStart: watch.pendingGateChecksAtStart,
+      }),
     ...(pullRequestWatchChecksRunning(watch) && { checksExpected: true }),
     ...(pushedAt !== undefined && { pushedAt }),
   };
