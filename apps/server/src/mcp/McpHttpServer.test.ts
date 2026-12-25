@@ -572,12 +572,34 @@ it.effect("decodes null optional arguments the way it decodes omitted ones", () 
       prompt: "Inspect",
       schedule: { ...interval, timeOfDay: null, weekdays: null },
     });
+    yield* callTool("schedule_task", {
+      title: "Repro",
+      prompt: "Inspect",
+      schedule: JSON.stringify({ ...interval, timeOfDay: null, weekdays: null }),
+    });
+    const webhook = {
+      type: "webhook",
+      signature: null,
+      filters: [{ path: "body.id", op: "exists" }],
+    };
+    yield* callTool("schedule_task", {
+      title: "Repro",
+      prompt: "Inspect",
+      schedule: JSON.stringify({
+        type: "webhook",
+        signature: null,
+        timeOfDay: null,
+        filters: [{ path: "body.id", op: "exists", value: null }],
+      }),
+    });
 
-    expect(calls).toHaveLength(6);
+    expect(calls).toHaveLength(8);
     expect(calls[1]).toEqual(calls[0]);
     expect(calls[3]).toEqual(calls[2]);
     expect(calls[4]).toStrictEqual({ projectId: "project-1", projectIcon: null });
     expect(calls[5]).toMatchObject({ schedule: interval });
+    expect(calls[6]).toMatchObject({ schedule: interval });
+    expect(calls[7]).toMatchObject({ schedule: webhook });
   }).pipe(Effect.provide(layerRecordingTools(calls)));
 });
 
@@ -641,9 +663,18 @@ it.effect("rejects arguments a tool does not declare instead of dropping them", 
         schedule: { type: "webhook", signatures: signature },
       }),
     );
+    const scheduleJson = yield* Effect.flip(
+      callTool("schedule_task", {
+        title: "Repro",
+        prompt: "Inspect",
+        schedule: JSON.stringify({ type: "webhook", timeOfDay: null, signatures: signature }),
+      }),
+    );
 
     expect(calls).toEqual([]);
     expect(schedule.message).toContain('["schedule"]["signatures"]');
+    expect(scheduleJson.message).toContain('["schedule"]["signatures"]');
+    expect(scheduleJson.message).not.toContain('["timeOfDay"]');
     expect(launch.message).toContain('Unknown argument "prompt"');
     expect(wait.message).toContain('Unknown argument "timeout"');
   }).pipe(Effect.provide(layerRecordingTools(calls)));

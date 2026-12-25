@@ -755,38 +755,91 @@ const advertisedArgumentsOnly = (tool: Tool.Any) => {
   );
 };
 
-const unknownKeyPaths = (
-  issue: SchemaIssue.Issue,
-  path: ReadonlyArray<PropertyKey> = [],
-): ReadonlyArray<ReadonlyArray<PropertyKey>> => {
+interface NullRemovalNode {
+  remove: boolean;
+  readonly children: Map<PropertyKey, NullRemovalNode>;
+}
+
+const emptyNullRemovalNode = (): NullRemovalNode => ({
+  remove: false,
+  children: new Map(),
+});
+
+const childNullRemovalNode = (node: NullRemovalNode, key: PropertyKey): NullRemovalNode => {
+  let child = node.children.get(key);
+  if (child === undefined) {
+    child = emptyNullRemovalNode();
+    node.children.set(key, child);
+  }
+  return child;
+};
+
+const collectUnknownKeys = (issue: SchemaIssue.Issue, node: NullRemovalNode): void => {
   switch (issue._tag) {
     case "UnexpectedKey":
-      return [path];
-    case "Pointer":
-      return unknownKeyPaths(issue.issue, [...path, ...issue.path]);
+      node.remove = true;
+      return;
+    case "Pointer": {
+      const target = issue.path.reduce(childNullRemovalNode, node);
+      collectUnknownKeys(issue.issue, target);
+      return;
+    }
     case "Encoding":
     case "Filter":
-      return unknownKeyPaths(issue.issue, path);
+      collectUnknownKeys(issue.issue, node);
+      return;
     case "Composite":
     case "AnyOf":
-      return issue.issues.flatMap((inner) => unknownKeyPaths(inner, path));
+      for (const inner of issue.issues) {
+        collectUnknownKeys(inner, node);
+      }
+      return;
     default:
-      return [];
+      return;
   }
 };
 
-const withoutNullAt = (value: unknown, [key, ...rest]: ReadonlyArray<PropertyKey>): unknown => {
+const withoutNullsAt = (value: unknown, node: NullRemovalNode): unknown => {
+  if (node.children.size === 0) return value;
+  if (typeof value === "string") {
+    const parsed = decodeJsonText(value);
+    if (Option.isNone(parsed) || typeof parsed.value === "string") return value;
+    const next = withoutNullsAt(parsed.value, node);
+    return next === parsed.value ? value : encodeJsonText(next);
+  }
   if (Array.isArray(value)) {
-    return value.map((item, index) => (index === key ? withoutNullAt(item, rest) : item));
+    let next: Array<unknown> | undefined;
+    for (const [key, child] of node.children) {
+      if (typeof key !== "number" || key < 0 || key >= value.length || child.children.size === 0) {
+        continue;
+      }
+      const item = value[key];
+      const updated = withoutNullsAt(item, child);
+      if (updated !== item) {
+        next ??= [...value];
+        next[key] = updated;
+      }
+    }
+    return next ?? value;
   }
   if (!Predicate.isObject(value)) return value;
-  return Object.fromEntries(
-    Object.entries(value).flatMap(([name, item]) => {
-      if (name !== key) return [[name, item]];
-      if (rest.length > 0) return [[name, withoutNullAt(item, rest)]];
-      return item === null ? [] : [[name, item]];
-    }),
-  );
+  let changed = false;
+  const entries: Array<readonly [string, unknown]> = [];
+  for (const [name, item] of Object.entries(value)) {
+    const child = node.children.get(name);
+    if (child === undefined) {
+      entries.push([name, item]);
+      continue;
+    }
+    if (child.remove && item === null) {
+      changed = true;
+      continue;
+    }
+    const updated = child.children.size > 0 ? withoutNullsAt(item, child) : item;
+    if (updated !== item) changed = true;
+    entries.push([name, updated]);
+  }
+  return changed ? Object.fromEntries(entries) : value;
 };
 
 /**
@@ -803,8 +856,11 @@ const dropUnusedNulls = (codec: Schema.ConstraintDecoder<unknown>) => {
       decodeStrictly(input).pipe(
         Effect.match({
           onSuccess: () => input,
-          onFailure: (issue) =>
-            unknownKeyPaths(issue).reduce<unknown>(withoutNullAt, input) as typeof input,
+          onFailure: (issue) => {
+            const tree = emptyNullRemovalNode();
+            collectUnknownKeys(issue, tree);
+            return withoutNullsAt(input, tree) as typeof input;
+          },
         }),
       ),
     encode: Effect.succeed,
@@ -822,16 +878,19 @@ const decodeAsAdvertised = <Tools extends Record<string, Tool.Any>>(
   Toolkit.make(
     ...Object.values(toolkit.tools).map((tool) => {
       const codec = Schema.toCodecJson(tool.parametersSchema);
+      const strict = Tool.getStrictMode(tool) ?? true;
+      const base = advertisedArgumentsOnly(tool);
       // `Tool.Any` hides that tool parameters decode without services.
-      const unusedNulls = dropUnusedNulls(codec as unknown as Schema.ConstraintDecoder<unknown>);
-      return tool
-        .setParameters(
-          advertisedArgumentsOnly(tool).pipe(
-            Schema.decodeTo(Schema.Record(Schema.String, Schema.Unknown), unusedNulls),
+      const parameters = strict
+        ? base.pipe(
+            Schema.decodeTo(
+              Schema.Record(Schema.String, Schema.Unknown),
+              dropUnusedNulls(codec as unknown as Schema.ConstraintDecoder<unknown>),
+            ),
             Schema.decodeTo(codec),
-          ),
-        )
-        .annotate(Tool.Strict, Tool.getStrictMode(tool) ?? true);
+          )
+        : base.pipe(Schema.decodeTo(codec));
+      return tool.setParameters(parameters).annotate(Tool.Strict, strict);
     }),
   ) as unknown as Toolkit.Toolkit<Tools>;
 
