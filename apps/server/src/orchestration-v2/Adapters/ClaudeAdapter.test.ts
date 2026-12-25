@@ -10554,6 +10554,8 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
     "newer wake",
     "absorbed wake",
     "local rename",
+    "failed user turn",
+    "fresh 429",
   ] as const)("replays a buffered wake 429 after an intervening user turn (%s)", (scenario) =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness();
@@ -10595,6 +10597,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       if (scenario === "absorbed wake") yield* h.claude.emitAndWait(wakeAssistant);
 
       const rename = scenario === "local rename";
+      const failed = scenario === "failed user turn";
       yield* h.startTurn(rename ? "/rename Build" : "How is the build going?");
       yield* h.claude.emitAndWait(
         rename
@@ -10604,9 +10607,15 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
               localCommand: "rename",
               terminalReason: null,
             })
-          : F.result({ result: "The build passed.", modelUsage: { [model]: modelUsage(12, 7) } }),
+          : F.result({
+              result: failed ? "Bad gateway" : "The build passed.",
+              ...(failed
+                ? { isError: true, apiErrorStatus: 502, terminalReason: "api_error" as const }
+                : {}),
+              modelUsage: { [model]: modelUsage(12, 7) },
+            }),
       );
-      assert.equal((yield* h.awaitTerminal(2)).status, "completed");
+      assert.equal((yield* h.awaitTerminal(2)).status, failed ? "failed" : "completed");
 
       if (scenario === "query exited") {
         yield* h.claude.endStream;
@@ -10628,6 +10637,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           F.result({
             result: "",
             numTurns: 0,
+            usage: { input_tokens: 0, output_tokens: 0 },
             modelUsage: { [model]: modelUsage(12, 7) },
             origin: { kind: "task-notification" },
             terminalReason: null,
@@ -10635,6 +10645,25 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         );
       }
       if (scenario === "newer wake") yield* h.claude.emitAndWait(wakeAssistant);
+
+      const freshReset = Math.floor(DateTime.toEpochMillis(yield* DateTime.now) / 1_000) + 7_200;
+      if (scenario === "fresh 429") {
+        yield* h.claude.emitAll([
+          F.init(),
+          F.rateLimit({ status: "rejected", rateLimitType: "five_hour", resetsAt: freshReset }),
+          F.assistantError("rate_limit"),
+        ]);
+        yield* h.claude.emitAndWait(
+          F.result({
+            result: "You've hit your session limit",
+            isError: true,
+            apiErrorStatus: 429,
+            terminalReason: "api_error",
+            origin: { kind: "task-notification" },
+            modelUsage: { [model]: modelUsage(13, 8) },
+          }),
+        );
+      }
 
       const previous = h.harness.terminals().length;
       const prompts = h.claude.offers().length;
@@ -10650,11 +10679,21 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         );
       }
       const terminal = yield* h.awaitTerminal(previous + 1);
-      assert.equal(terminal.status, rename ? "failed" : "completed");
-      if (terminal.status === "failed") assert.equal(terminal.failure.class, "usage_limit");
+      const limited = rename || failed || scenario === "fresh 429";
+      assert.equal(terminal.status, limited ? "failed" : "completed");
+      if (terminal.status === "failed") {
+        assert.equal(terminal.failure.class, "usage_limit");
+        if (scenario === "fresh 429") {
+          assert.equal(
+            terminal.failure.resetAt,
+            DateTime.formatIso(DateTime.makeUnsafe(freshReset * 1_000)),
+          );
+        }
+      }
+      const extraTurn = scenario === "newer wake" || scenario === "fresh 429";
       assert.deepInclude(h.lastProviderTurn().turnTokenUsage, {
-        inputTokens: scenario === "newer wake" ? 8 : 7,
-        outputTokens: scenario === "newer wake" ? 4 : 3,
+        inputTokens: extraTurn ? 8 : 7,
+        outputTokens: extraTurn ? 4 : 3,
         otherUsage: { inputTokens: 3, outputTokens: 2 },
       });
       assert.lengthOf(h.claude.offers(), prompts);
