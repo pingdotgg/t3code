@@ -216,8 +216,9 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`unarchive`,
   ],
   SettingsProviderAccounts: [
-    msg("Usage access"),
+    msg("Show in Usage"),
     msg("Native sessions"),
+    msg({ context: "settings field, the program a provider runs" })`Command`,
     msg("Display name"),
     msg({ context: "settings search keyword" })`provider accounts`,
     "codex",

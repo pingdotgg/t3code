@@ -1289,9 +1289,9 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Providers"),
     to: "/settings/providers",
     searchTerms: [
-      msg("Usage access"),
+      msg("Show in Usage"),
       msg("Native sessions"),
-      msg("Binary path"),
+      msg({ context: "settings field, the program a provider runs" })`Command`,
       msg("Display name"),
       msg("ChatGPT account"),
       msg(
