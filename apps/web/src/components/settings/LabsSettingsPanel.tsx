@@ -25,6 +25,7 @@ import { Button } from "../ui/button";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
 import { Switch } from "../ui/switch";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
+import { formatWorkflowsMixedStatus } from "./labsSettings.logic";
 import { ScopedSwitch } from "./ScopedSwitch";
 import {
   SettingResetButton,
@@ -348,13 +349,25 @@ function WorkflowsRow() {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
+  const mixed = useScopedSettingsMixed(["workflowsEnabled"]);
+  const { connectedEnvironments } = useSettingsScope();
   const gt = useGT();
+  const status = mixed
+    ? formatWorkflowsMixedStatus(
+        connectedEnvironments.flatMap(({ label, serverConfig }) =>
+          serverConfig === null ? [] : [{ label, enabled: serverConfig.settings.workflowsEnabled }],
+        ),
+        (enabled, label) =>
+          enabled ? gt`On for ${{ environment: label }}` : gt`Off for ${{ environment: label }}`,
+      )
+    : undefined;
   return (
     <SettingsRow
       serverScoped
       {...searchableSetting("workflows-beta")}
       settingKeys={["workflowsEnabled"]}
       description={gt`Run multi-step workflows from files in the workflows folder of this server's T3 home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.`}
+      status={status}
       control={
         <ScopedSwitch
           settingKeys={["workflowsEnabled"]}
