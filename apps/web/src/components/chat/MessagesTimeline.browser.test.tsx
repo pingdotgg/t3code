@@ -1002,6 +1002,7 @@ describe("MessagesTimeline work rows", () => {
       }),
     );
     await click(screen.button(/Retrying provider/));
+    await act(() => vi.advanceTimersByTimeAsync(100));
     await click(screen.buttons(/Retrying provider/).at(-1)!);
     expect(screen.text()).toContain("Provider unreachable.");
 
