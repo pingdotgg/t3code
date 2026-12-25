@@ -513,6 +513,7 @@ interface ThreadWorkLogProps {
   readonly expandedRows: Readonly<Record<string, boolean>>;
   readonly rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
   readonly scrollPositions: Map<string, ThreadWorkGroupScrollPosition>;
+  readonly expandedRowHeights: Map<string, number>;
   readonly iconSubtleColor: ColorValue;
   readonly edgeFadeColor: string;
   readonly themeAppearance: "light" | "dark";
@@ -610,10 +611,20 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
           groupId={props.anchorKey}
           rowSizing={props.rowSizing}
           scrollPositions={props.scrollPositions}
+          expandedRowHeights={props.expandedRowHeights}
           renderRow={renderRow}
         />
       ) : (
-        <WorkLogRows>{props.activities.map(renderRow)}</WorkLogRows>
+        <WorkLogRows
+          onLayout={({ nativeEvent: { layout } }) => {
+            const [row] = props.activities;
+            if (row?.groupStandIn && props.expandedRows[row.id]) {
+              props.expandedRowHeights.set(row.id, layout.height);
+            }
+          }}
+        >
+          {props.activities.map(renderRow)}
+        </WorkLogRows>
       )}
     </WorkLogBlock>
   );
@@ -729,10 +740,11 @@ const WORK_GROUP_MAINTAIN_SCROLL_AT_END = {
 // Clip new output to the allocated space until the list moves the rows below it.
 function WorkGroupRow(props: {
   readonly expanded: boolean;
+  readonly initialHeight: number | undefined;
   readonly onGrow: (size: { width: number; height: number }) => void;
   readonly children: ReactNode;
 }) {
-  const [height, setHeight] = useState<number>();
+  const [height, setHeight] = useState(props.initialHeight);
   const clip = props.expanded && height !== undefined;
   return (
     <View style={clip ? { height, overflow: "hidden" } : undefined}>
@@ -757,11 +769,27 @@ function ThreadWorkGroupList(props: {
   readonly groupId: string;
   readonly rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
   readonly scrollPositions: Map<string, ThreadWorkGroupScrollPosition>;
+  readonly expandedRowHeights: Map<string, number>;
   readonly renderRow: (row: ThreadFeedActivity) => ReactNode;
 }) {
-  const estimatedRowsHeight = workLogRowsHeight(
-    props.activities,
-    props.rowSizing.estimatedRowHeight,
+  // A command opened on its own keeps its height when a second one turns it into a group.
+  const [initialHeights] = useState(
+    () =>
+      new Map(
+        props.activities.flatMap((row, index) => {
+          const height = props.expandedRows[row.id]
+            ? props.expandedRowHeights.get(row.id)
+            : undefined;
+          return height === undefined
+            ? []
+            : [
+                [
+                  row.id,
+                  height + (index < props.activities.length - 1 ? WORK_ROW_GAP : 0),
+                ] as const,
+              ];
+        }),
+      ),
   );
   const savedPosition = props.scrollPositions.get(props.groupId);
   const initialPosition = props.activities.some((row) => row.id === savedPosition?.rowId)
@@ -777,7 +805,19 @@ function ThreadWorkGroupList(props: {
     listRef.current?.clearCaches({ mode: "sizes" });
   }, [props.rowSizing.textSizeKey]);
   const loadedRef = useRef(false);
-  const [contentHeight, setContentHeight] = useState(estimatedRowsHeight);
+  // The list paints before effects run, so it needs the known heights in its first render. It
+  // ignores measurements of fixed rows, so they go back to being measured once it is ready.
+  const [heightsFixed, setHeightsFixed] = useState(initialHeights.size > 0);
+  const [contentHeight, setContentHeight] = useState(() =>
+    props.activities.reduce(
+      (total, row, index) =>
+        total +
+        (initialHeights.get(row.id) ??
+          props.rowSizing.estimatedRowHeight +
+            (index < props.activities.length - 1 ? WORK_ROW_GAP : 0)),
+      0,
+    ),
+  );
   const height = Math.min(contentHeight, WORK_GROUP_MAX_HEIGHT);
   const scrollOffset = useSharedValue(initialPosition?.scrollOffset ?? 0);
   const sharedValues = { scrollOffset };
@@ -805,8 +845,9 @@ function ThreadWorkGroupList(props: {
   };
   const handleMetricsChange = () => {
     const metrics = listRef.current?.getState();
-    if (!metrics) return;
-    const nextHeight = Math.max(1, metrics.contentLength);
+    // Before its first layout the list reports no content; collapsing to that would move the feed.
+    if (!metrics || metrics.contentLength <= 0) return;
+    const nextHeight = metrics.contentLength;
     const nextViewport = Math.min(nextHeight, WORK_GROUP_MAX_HEIGHT);
     if (nextViewport > height) props.onResize(nextViewport);
     setContentHeight(nextHeight);
@@ -814,8 +855,17 @@ function ThreadWorkGroupList(props: {
   };
   const handleReady = () => {
     loadedRef.current = true;
+    setHeightsFixed(false);
     handleMetricsChange();
   };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the list these rows are measured now, or it drops their heights on the next change
+  useLayoutEffect(() => {
+    if (heightsFixed) return;
+    for (const [id, height] of initialHeights) {
+      const known = listRef.current?.getState().sizes.get(id) ?? height;
+      listRef.current?.setItemSize(id, { width: 0, height: known });
+    }
+  }, [heightsFixed, initialHeights]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to LegendList's totalSize state to report content height in the same commit
   useLayoutEffect(() => {
     const state = listRef.current?.getState();
@@ -832,11 +882,14 @@ function ThreadWorkGroupList(props: {
   }, [handleMetricsChange]);
   const getFixedItemSize = (row: ThreadFeedActivity, index: number) =>
     props.expandedRows[row.id] || props.rowSizing.fixedRowHeight === undefined
-      ? undefined
+      ? heightsFixed
+        ? initialHeights.get(row.id)
+        : undefined
       : props.rowSizing.fixedRowHeight + (index < props.activities.length - 1 ? WORK_ROW_GAP : 0);
   const renderItem = ({ item, index }: { item: ThreadFeedActivity; index: number }) => (
     <WorkGroupRow
       expanded={!!props.expandedRows[item.id]}
+      initialHeight={initialHeights.get(item.id)}
       onGrow={(size) => listRef.current?.setItemSize(item.id, size)}
     >
       <View className={index < props.activities.length - 1 ? "pb-px" : undefined}>
@@ -858,7 +911,7 @@ function ThreadWorkGroupList(props: {
         showImmediately={
           initialScrollIndex === undefined &&
           props.rowSizing.fixedRowHeight !== undefined &&
-          !props.activities.some((row) => props.expandedRows[row.id])
+          !props.activities.some((row) => props.expandedRows[row.id] && !initialHeights.has(row.id))
         }
         getFixedItemSize={getFixedItemSize}
         initialScrollIndex={initialScrollIndex}
@@ -1081,6 +1134,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   props: Omit<
     ThreadWorkLogProps,
     | "onGroupResize"
+    | "expandedRowHeights"
     | "continuesWorkLog"
     | "activities"
     | "copiedRowId"
