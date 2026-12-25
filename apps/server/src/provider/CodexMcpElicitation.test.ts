@@ -6,6 +6,7 @@ import type * as EffectCodexSchema from "effect-codex-app-server/schema";
 import {
   describeMcpElicitation,
   mcpElicitationOffersSessionApproval,
+  mcpElicitationRequiresConfirmation,
   toMcpElicitationResponse,
 } from "./CodexMcpElicitation.ts";
 
@@ -120,6 +121,27 @@ describe("Codex MCP elicitation approvals", () => {
       NodeAssert.equal(mcpElicitationOffersSessionApproval(form(["once", denial])), false);
     }
     NodeAssert.equal(mcpElicitationOffersSessionApproval(form(["once"])), false);
+  });
+
+  it("requires confirmation when a choice can be refused, however the server spells it", () => {
+    const form = (values: ReadonlyArray<string>) => ({
+      mode: "form",
+      requestedSchema: {
+        type: "object",
+        properties: { approval: { type: "string", enum: values } },
+        required: ["approval"],
+      },
+    });
+    for (const values of [
+      ["allow_once", "deny_once"],
+      ["Allow once", "Deny once"],
+      ["approve", "reject"],
+      ["ALLOW_ONCE", "ALLOW_ALWAYS", "DENY"],
+      ["allow", "don't allow"],
+    ]) {
+      NodeAssert.equal(mcpElicitationRequiresConfirmation(form(values)), true, values.join());
+    }
+    NodeAssert.equal(mcpElicitationRequiresConfirmation(form(["once", "always"])), false);
   });
 
   it("does not approve URL elicitations without opening their requested URL", () => {

@@ -109,16 +109,6 @@ function mcpElicitationFieldOptions(field: typeof McpElicitationFormField.Type) 
   }));
 }
 
-// A server asking for an explicit allow/deny decision needs a person's answer,
-// even when Codex can run the tool without asking for local permission.
-export function mcpElicitationRequiresConfirmation(payload: McpElicitationResponseInput): boolean {
-  const form = mcpElicitationFormFields(payload);
-  return Object.values(form?.properties ?? {}).some((field) => {
-    const values = mcpElicitationFieldOptions(field).map((option) => option.value);
-    return values.includes("ALLOW_ONCE") && values.includes("DENY_ONCE");
-  });
-}
-
 function isMcpElicitationPersistenceField(
   key: string,
   field: typeof McpElicitationFormField.Type,
@@ -252,6 +242,7 @@ const APPROVING_CHOICE_WORDS = new Set([
 ]);
 
 const NEGATED_CHOICE_WORDS = new Set([
+  "abort",
   "ban",
   "banned",
   "block",
@@ -294,17 +285,23 @@ const NEGATED_CHOICE_WORDS = new Set([
 ]);
 
 // Whole words only, camelCase split first, so "unblock" is not read as a denial.
-function isApprovingSessionChoice(value: string): boolean {
-  if (mcpElicitationPersistenceDecision(value) !== "acceptForSession") return false;
-  const words = value
+function choiceWords(value: string): ReadonlyArray<string> {
+  return value
     .replace(/['’]/g, "")
     .replace(/([a-z])([A-Z])/g, "$1 $2")
     .toLowerCase()
     .split(/[^a-z]+/)
     .filter((word) => word.length > 0);
-  if (words.length === 0 || words.some((word) => NEGATED_CHOICE_WORDS.has(word))) {
-    return false;
-  }
+}
+
+function isRefusingChoice(value: string): boolean {
+  return choiceWords(value).some((word) => NEGATED_CHOICE_WORDS.has(word));
+}
+
+function isApprovingSessionChoice(value: string): boolean {
+  if (mcpElicitationPersistenceDecision(value) !== "acceptForSession") return false;
+  const words = choiceWords(value);
+  if (words.length === 0 || isRefusingChoice(value)) return false;
   return (
     words.every((word) => SESSION_SCOPE_WORDS.has(word)) ||
     words.some((word) => APPROVING_CHOICE_WORDS.has(word))
@@ -371,4 +368,22 @@ export function toMcpElicitationResponse(
     ...(persist ? { _meta: { persist } } : {}),
     ...(form ? { content } : {}),
   };
+}
+
+// A field that lists a refusal beside the grant T3 would send is the server asking a person
+// to decide, even when Codex can run the tool without asking for local permission.
+export function mcpElicitationRequiresConfirmation(payload: McpElicitationResponseInput): boolean {
+  const { content } = toMcpElicitationResponse(payload, "accept");
+  if (typeof content !== "object" || content === null) return false;
+  const answers = new Map(Object.entries(content));
+  return Object.entries(mcpElicitationFormFields(payload)?.properties ?? {}).some(
+    ([key, field]) => {
+      const answer = answers.get(key);
+      return (
+        typeof answer === "string" &&
+        !isRefusingChoice(answer) &&
+        mcpElicitationFieldOptions(field).some((option) => isRefusingChoice(option.value))
+      );
+    },
+  );
 }
