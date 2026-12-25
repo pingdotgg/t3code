@@ -10,18 +10,21 @@ import {
 } from "./SettingsPanels.logic";
 
 describe("mixed workflow setting status", () => {
-  it("uses each environment's resolved setting value once", () => {
+  it("preserves each resolved target's value, including same-environment targets", () => {
     const laptopId = EnvironmentId.make("laptop");
     const serverId = EnvironmentId.make("server");
     expect(
       workflowSettingStatusValues([
         { environmentId: laptopId, label: "Laptop", settings: { workflowsEnabled: true } },
         { environmentId: serverId, label: "Server", settings: { workflowsEnabled: false } },
-        { environmentId: laptopId, label: "Laptop project", settings: { workflowsEnabled: true } },
+        { environmentId: laptopId, label: "Laptop checkout A", settings: { workflowsEnabled: true } },
+        { environmentId: laptopId, label: "Laptop checkout B", settings: { workflowsEnabled: false } },
       ]),
     ).toEqual([
       { environmentId: laptopId, label: "Laptop", enabled: true },
       { environmentId: serverId, label: "Server", enabled: false },
+      { environmentId: laptopId, label: "Laptop checkout A", enabled: true },
+      { environmentId: laptopId, label: "Laptop checkout B", enabled: false },
     ]);
   });
 });

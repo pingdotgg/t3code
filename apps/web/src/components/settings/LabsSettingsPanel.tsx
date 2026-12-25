@@ -354,7 +354,7 @@ function WorkflowsRow() {
   const gt = useGT();
   const status = mixed
     ? workflowSettingStatusValues(targets).map(({ environmentId, label, enabled }, index) => (
-        <span key={environmentId}>
+        <span key={`${environmentId}-${index}`}>
           {index > 0 ? " · " : null}
           {enabled ? (
             <T>

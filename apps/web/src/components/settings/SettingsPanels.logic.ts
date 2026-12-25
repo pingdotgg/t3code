@@ -28,12 +28,11 @@ export function workflowSettingStatusValues(
     readonly settings: Pick<ServerSettings, "workflowsEnabled">;
   }[],
 ) {
-  const seen = new Set<EnvironmentId>();
-  return targets.flatMap(({ environmentId, label, settings }) => {
-    if (seen.has(environmentId)) return [];
-    seen.add(environmentId);
-    return [{ environmentId, label, enabled: settings.workflowsEnabled }];
-  });
+  return targets.map(({ environmentId, label, settings }) => ({
+    environmentId,
+    label,
+    enabled: settings.workflowsEnabled,
+  }));
 }
 
 export function isProjectGroupingEnabled(mode: SidebarProjectGroupingMode): boolean {
