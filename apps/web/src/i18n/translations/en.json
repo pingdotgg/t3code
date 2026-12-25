@@ -4604,6 +4604,7 @@
   "2a38ecc77815d9a8": "Agents keep waiting while the system frees up memory.",
   "b4d3e3d43fd03323": "Disk",
   "8ab1235557b08956": "Choose what to show",
+  "d22ff87215e7cd15": "Resolve all threads before merging",
   "f3e7ef7251a8e6f4": "Added to the composer",
   "14f9582ca9470f21": "The task is in the composer. Read it over, then send.",
   "3ea879ebf405b05e": [["term", "select", { "cr": "Change request", "mr": "Merge request", "other": "Pull request" }], " #", ["number"], ", ", ["state"], ": ", ["title"]],

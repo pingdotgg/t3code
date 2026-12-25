@@ -1167,6 +1167,7 @@
   "1a8f0bc03dd8f2cc": ["Your account cannot merge this ", ["term", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }], "."],
   "7fc0162beda1b257": "Mark this draft ready for review before merging.",
   "9d31e7cd446b847f": "Resolve the branch conflicts before merging.",
+  "99944d312e54b4b7": "Resolve all threads before merging.",
   "c89d8c9ab933775f": "This repository has no available merge methods.",
   "205d0815dc742152": "Your review requested",
   "5b773c314d28d6ea": "Couldn't load the stack.",

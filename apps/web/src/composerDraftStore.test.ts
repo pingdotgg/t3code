@@ -562,6 +562,19 @@ describe("composerDraftStore terminal contexts", () => {
   });
 });
 
+/** The saved drafts, with each picture read from the entry its draft names. */
+function readSavedDrafts(storage: ReturnType<typeof createMemoryStorage>) {
+  const { state } = JSON.parse(storage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
+  for (const draft of Object.values<{ attachments: Array<{ dataUrl: unknown }> }>(
+    state.draftsByThreadKey,
+  )) {
+    for (const attachment of draft.attachments) {
+      attachment.dataUrl = storage.getItem(attachment.dataUrl as string);
+    }
+  }
+  return state.draftsByThreadKey;
+}
+
 describe("composerDraftStore context persistence", () => {
   const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("context-persistence"));
   const annotation: PreviewAnnotationPayload = {
@@ -602,6 +615,33 @@ describe("composerDraftStore context persistence", () => {
       expect(draft?.prompt).toBe(prompt);
       expect(draft?.terminalContexts).toEqual([terminal]);
       expect(draft?.previewAnnotations).toEqual([annotation]);
+    }
+  });
+
+  // regression: #65349 a desktop crash brought back an older draft Chromium had already committed
+  it("asks the desktop app to commit a draft once it is saved", async () => {
+    const storage = createMemoryStorage();
+    const committed: unknown[] = [];
+    const flushLocalStorage = async () => {
+      committed.push(storage.getItem(COMPOSER_DRAFT_STORAGE_KEY));
+    };
+    vi.stubGlobal("localStorage", storage);
+    vi.stubGlobal(
+      "window",
+      Object.assign(new EventTarget(), { desktopBridge: { flushLocalStorage } }),
+    );
+    vi.useFakeTimers();
+    vi.resetModules();
+    try {
+      const { useComposerDraftStore: store } = await import("./composerDraftStore");
+      const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("crash-thread"));
+      store.getState().setPrompt(threadRef, "the new text");
+      await vi.advanceTimersByTimeAsync(300);
+      expect(committed.at(-1)).toContain("the new text");
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
     }
   });
 
@@ -672,9 +712,7 @@ describe("composerDraftStore context persistence", () => {
       vi.resetModules();
       return (await import("./composerDraftStore")).useComposerDraftStore;
     };
-    const savedDraft = () =>
-      JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string).state
-        .draftsByThreadKey[scopedThreadKey(threadRef)];
+    const savedDraft = () => readSavedDrafts(sharedStorage)[scopedThreadKey(threadRef)];
     const saveFirstImage = async (uploader: DraftActions) => {
       uploader.setPrompt(threadRef, "uploader draft");
       uploader.addImages(threadRef, hydrateImagesFromPersisted([image]));
@@ -768,6 +806,51 @@ describe("composerDraftStore context persistence", () => {
       expect(savedDraft()).toMatchObject({ prompt: "uploader draft", attachments: [image] });
     });
 
+    // regression: #65246 every pause in typing wrote the pictures of all unsent drafts again
+    it("moves pictures out of an older save once, then writes only text", async () => {
+      const key = scopedThreadKey(threadRef);
+      const otherRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("no-picture"));
+      const older = JSON.stringify({
+        version: 9,
+        state: {
+          draftsByThreadKey: { [key]: { prompt: "older", attachments: [image] } },
+          draftThreadsByThreadKey: {},
+          logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+        },
+      });
+      sharedStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, older);
+      const save = sharedStorage.setItem;
+      const write = vi.spyOn(sharedStorage, "setItem");
+      const pictureWrites = () =>
+        write.mock.calls.filter(([, value]) => value.includes(image.dataUrl));
+      const editor = (await openStore()).getState();
+
+      // A full storage refuses the picture's own entry: the older save must stay whole.
+      write.mockImplementation((name, value) => {
+        if (value === image.dataUrl) throw new Error("QuotaExceededError");
+        save(name, value);
+      });
+      editor.setPrompt(otherRef, "a");
+      await vi.advanceTimersByTimeAsync(300);
+      expect(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY)).toBe(older);
+
+      write.mockClear();
+      write.mockImplementation(save);
+      for (const prompt of ["ab", "abc", "abcd"]) {
+        editor.setPrompt(otherRef, prompt);
+        await vi.advanceTimersByTimeAsync(300);
+      }
+      expect(pictureWrites()).toHaveLength(1);
+      expect(savedDraft()).toMatchObject({ prompt: "older", attachments: [image] });
+
+      const [pictureKey] = pictureWrites()[0]!;
+      const reloaded = (await openStore()).getState();
+      expect(reloaded.getComposerDraft(threadRef)?.persistedAttachments).toEqual([image]);
+      reloaded.clearComposerContent(threadRef);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(sharedStorage.getItem(pictureKey)).toBeNull();
+    });
+
     it("leaves the other tab's draft alone after a send with no follow-up", async () => {
       const editor = await openEditorBeforeUpload(seedSettings);
       editor.setPrompt(threadRef, "sent message");
@@ -809,8 +892,7 @@ describe("composerDraftStore context persistence", () => {
       expect(draft()?.nonPersistedImageIds).toEqual([image.id]);
       window.dispatchEvent(new Event("beforeunload"));
       expect(draft()?.nonPersistedImageIds).toEqual([]);
-      const saved = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
-      expect(saved.state.draftsByThreadKey[scopedThreadKey(threadRef)]?.attachments).toEqual([
+      expect(readSavedDrafts(sharedStorage)[scopedThreadKey(threadRef)]?.attachments).toEqual([
         attachment,
       ]);
     } finally {

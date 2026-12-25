@@ -5607,6 +5607,7 @@
   "2a38ecc77815d9a8": "Agenci ciągle czekają, aż system zwolni pamięć.",
   "b4d3e3d43fd03323": "Dysk",
   "8ab1235557b08956": "Wybierz, co pokazywać",
+  "d22ff87215e7cd15": "Rozwiąż wszystkie dyskusje przed scaleniem",
   "f3e7ef7251a8e6f4": "Dodano do kompozytora",
   "14f9582ca9470f21": "Zadanie jest w kompozytorze. Przejrzyj je i wyślij.",
   "3ea879ebf405b05e": [["term", "select", { "cr": "Zgłoszenie zmian", "mr": "Merge request", "other": "Pull request" }], " #", ["number"], ", ", ["state"], ": ", ["title"]],

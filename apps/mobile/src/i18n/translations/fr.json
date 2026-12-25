@@ -1167,6 +1167,7 @@
   "1a8f0bc03dd8f2cc": ["Votre compte ne peut pas fusionner cette ", ["term", "select", { "cr": "demande de modification", "mr": "merge request", "other": "pull request" }], "."],
   "7fc0162beda1b257": "Marquez ce brouillon comme prêt pour la revue avant de le fusionner.",
   "9d31e7cd446b847f": "Résolvez les conflits de la branche avant de fusionner.",
+  "99944d312e54b4b7": "Résolvez toutes les discussions avant de fusionner.",
   "c89d8c9ab933775f": "Ce dépôt n’a aucune méthode de fusion disponible.",
   "205d0815dc742152": "Votre revue est demandée",
   "5b773c314d28d6ea": "Impossible de charger la pile.",

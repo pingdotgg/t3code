@@ -5268,6 +5268,7 @@
   "2a38ecc77815d9a8": "Agents warten immer wieder, während das System Arbeitsspeicher freigibt.",
   "b4d3e3d43fd03323": "Festplatte",
   "8ab1235557b08956": "Wähle, was angezeigt wird",
+  "d22ff87215e7cd15": "Löse alle Diskussionen vor dem Mergen",
   "f3e7ef7251a8e6f4": "Zum Eingabefeld hinzugefügt",
   "14f9582ca9470f21": "Die Aufgabe steht im Eingabefeld. Lies sie durch und sende sie dann.",
   "3ea879ebf405b05e": [["term", "select", { "cr": "Änderungsanfrage", "mr": "Merge Request", "other": "Pull Request" }], " #", ["number"], ", ", ["state"], ": ", ["title"]],
