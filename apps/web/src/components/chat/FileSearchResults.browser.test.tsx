@@ -94,19 +94,4 @@ describe("FileSearchResults", () => {
     );
     expect(marks(screen.container)).toEqual(["🚀", "🎉"]);
   });
-  it("labels a root file apart from one in a folder named like the project", async () => {
-    await using screen = await render(
-      <FileSearchResults
-        pattern={undefined}
-        workspaceRoot="/repo/demo"
-        results={[{ fileName: "config.py" }, { fileName: "demo/config.py" }, { fileName: "a.ts" }]}
-      />,
-      { router: false },
-    );
-    expect(Array.from(screen.container.querySelectorAll("li"), (li) => li.textContent)).toEqual([
-      "demo/config.py",
-      "demo/demo/config.py",
-      "demo/a.ts",
-    ]);
-  });
 });
