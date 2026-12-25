@@ -47,6 +47,10 @@ import { formatRelativeTimeLabel } from "./relativeTime.ts";
 import { environmentRequestFailure } from "./rpc/http.ts";
 import type { AtomCommandResult } from "./state/runtime.ts";
 
+// The server's `MCP_CLIENT_SUBJECT` and `LINK_CLIENT_NAME_PREFIX`.
+const MCP_CLIENT_SUBJECT = "mcp-client";
+const LINKED_MACHINE_PREFIX = "T3 Code · ";
+
 export interface AccessEnvironment extends MatrixEnvironment {
   /** "denied": this client may not see who has access. "pending" also while offline. */
   readonly read: "ready" | "pending" | "failed" | "denied";
@@ -336,7 +340,7 @@ export function clientPageNote(
     lines.push(msg("This may be the device you're using."));
   } else if (row.kind === "self") {
     lines.push(msg("You can't revoke the device you're using."));
-  } else if (row.kind === "sessions" && row.places.length > 1) {
+  } else if (row.kind === "sessions" && row.machine === null && row.places.length > 1) {
     lines.push(msg("They look the same, but may be different devices."));
   } else if (locked.length > 0) {
     lines.push(msg`You can't revoke clients on ${{ environments: labels(locked) }}.`);
@@ -385,6 +389,8 @@ export interface AccessClientRow extends MatrixRow {
    */
   readonly kind: "self" | "device" | "sessions" | "request" | "link";
   readonly deviceType: AuthClientMetadata["deviceType"];
+  /** The icon of a row that is another machine linked to these, see `linkedMachineName`. */
+  readonly machine: AccessEnvironment["machine"] | null;
   readonly proofKey: string | null;
   readonly places: ReadonlyArray<AccessPlace>;
   /** The second line where the row has no columns. */
@@ -463,6 +469,7 @@ export function buildAccessClientRows(
         link,
         count: null,
         deviceType: client?.deviceType ?? "unknown",
+        machine: null,
         proofKey: null,
         places: [{ environment, sessions: [], approved: null }],
         states: statesOf((column) => (column === environment ? { kind: "waiting" } : undefined)),
@@ -481,6 +488,7 @@ export function buildAccessClientRows(
         count: single ? left : environment.label,
         link,
         deviceType: "unknown",
+        machine: null,
         proofKey: null,
         places: [{ environment, sessions: [], approved: null }],
         states: statesOf((column) =>
@@ -493,11 +501,16 @@ export function buildAccessClientRows(
 
   const rows = [...groups.values()].map(({ key, kind, proofKey, places }): AccessClientRow => {
     const best = latestPlace(places);
+    const linked = linkedMachine(kind, places);
     const limited =
       places.some(({ sessions }) => sessions.length > 0) &&
       places.every(({ sessions }) => !sessions.some(canOperate));
     const marks = [
-      ...(kind === "sessions" && places.length > 1 ? [sessionCount(places.length, resolve)] : []),
+      ...(linked !== null
+        ? [resolve(msg("Linked machine"))]
+        : kind === "sessions" && places.length > 1
+          ? [sessionCount(places.length, resolve)]
+          : []),
       ...(limited ? [resolve(msg({ context: "a client with few permissions" })`Limited`)] : []),
     ];
     const has = new Set(places.map(({ environment }) => environment.environmentId));
@@ -505,7 +518,7 @@ export function buildAccessClientRows(
     return {
       key,
       kind,
-      name: reportedName(places, resolve),
+      name: linked ?? reportedName(places, resolve),
       ...(kind === "self"
         ? { detail: thisDevice }
         : marks.length > 0
@@ -521,6 +534,7 @@ export function buildAccessClientRows(
             : {
                 tone: "muted",
                 text: [
+                  ...(linked === null ? [] : [marks[0]!]),
                   activityLabel(best, nowMs, resolve),
                   ...(limited ? [marks.at(-1)!] : []),
                 ].join(" · "),
@@ -528,12 +542,16 @@ export function buildAccessClientRows(
       link: null,
       count: single
         ? accessPlaceState(best, nowMs, resolve).text
-        : kind === "sessions" && places.length > 1
+        : kind === "sessions" && places.length > 1 && linked === null
           ? sessionCount(places.length, resolve)
           : has.size === 1
             ? places[0]!.environment.label
             : msg`${{ count: has.size }} of ${{ total: columns.length }}`,
       deviceType: (best.sessions[0]?.client ?? best.approved?.client)?.deviceType ?? "unknown",
+      machine:
+        linked === null
+          ? null
+          : (environments.find(({ label }) => label === linked)?.machine ?? "server"),
       proofKey,
       places,
       states: statesOf((environment) => {
@@ -553,8 +571,25 @@ export function buildAccessClientRows(
   );
 }
 
+/**
+ * The machine a session says it is, for one signed in with the machine-to-machine flow. Only for
+ * display: outside agents use the same flow, and any of them can take such a name.
+ */
+function linkedMachineName(
+  session: Pick<AccessClientSession, "subject" | "client">,
+): string | null {
+  const label = session.client.label;
+  return session.subject === MCP_CLIENT_SUBJECT && label?.startsWith(LINKED_MACHINE_PREFIX)
+    ? label.slice(LINKED_MACHINE_PREFIX.length).trim() || null
+    : null;
+}
+
+const linkedMachine = (kind: AccessClientRow["kind"], places: ReadonlyArray<AccessPlace>) =>
+  kind === "sessions" ? linkedMachineName(places[0]!.sessions[0]!) : null;
+
 const lookAlikeKey = (session: AccessClientSession) =>
   JSON.stringify([
+    linkedMachineName(session) !== null,
     clientSessionName(session),
     session.client.deviceType,
     session.client.os ?? null,
@@ -924,7 +959,6 @@ export const permissionRows = (
     return {
       key: scope,
       name: resolve(title),
-      ...(states.length === 1 ? { count: matrixStateLabel(states[0]![1]) } : {}),
       states: new Map(states),
       added,
     };
@@ -960,25 +994,30 @@ export function grantedPermissionsLabel(scopes: ReadonlyArray<AuthEnvironmentSco
   }
 }
 
-/** The scopes a client was granted, listed once per set of environments that agree. */
-export function grantedScopes(row: Pick<AccessClientRow, "places" | "link">): ReadonlyArray<{
-  readonly environments: ReadonlyArray<AccessEnvironment>;
-  readonly scopes: AccessClientSession["scopes"];
-}> {
-  const groups = new Map<
-    string,
-    { environments: AccessEnvironment[]; scopes: AccessClientSession["scopes"] }
-  >();
+/**
+ * A client as the columns of a permission table: its environments with what it was granted there, or
+ * the first one alone when all of them agree.
+ */
+export function clientPermissions(
+  row: Pick<AccessClientRow, "places" | "link">,
+): ReadonlyArray<AccessEnvironment> {
+  const granted = new Map<EnvironmentId, AccessEnvironment>();
   for (const { environment, sessions } of row.places) {
-    const granted = row.link === null ? sessions.map(({ scopes }) => scopes) : [row.link.scopes];
-    if (granted.length === 0) continue;
-    const scopes = [...new Set(granted.flat())];
-    const key = JSON.stringify([...scopes].sort());
-    const group = groups.get(key) ?? { environments: [], scopes };
-    if (!group.environments.includes(environment)) group.environments.push(environment);
-    groups.set(key, group);
+    const scopes =
+      row.link === null ? sessions.flatMap((session) => session.scopes) : row.link.scopes;
+    if (scopes.length === 0) continue;
+    const known = granted.get(environment.environmentId)?.scopes ?? [];
+    const all = new Set([...known, ...scopes]);
+    granted.set(environment.environmentId, {
+      ...environment,
+      scopes: AUTH_SCOPE_OPTIONS.flatMap(({ scope }) => (all.has(scope) ? [scope] : [])),
+    });
   }
-  return [...groups.values()];
+  const columns = [...granted.values()];
+  const key = ({ scopes }: AccessEnvironment) => scopes?.join();
+  return columns.every((column) => key(column) === key(columns[0]!))
+    ? columns.slice(0, 1)
+    : columns;
 }
 
 /** The environments where "revoke others" has something to revoke and this client may do it. */
@@ -994,24 +1033,44 @@ export const otherClientsTargets = (
       (canRevokeOtherClients(lists, deviceKey) || (lists?.pairingLinks.length ?? 0) > 0),
   );
 
+/** Where "sign out all other clients" applies, for the line under it. */
+export const otherClientsScope = (environments: ReadonlyArray<AccessEnvironment>): string | Msg =>
+  environments.length === 1
+    ? msg`On ${{ environment: environments[0]!.label }}`
+    : msg`On ${{ count: environments.length }} environments`;
+
 /** Shown before every other client is revoked, which also cancels unused pairing links. */
 export function otherClientsRevocationCopy(
   environments: ReadonlyArray<AccessEnvironment>,
   resolve: M,
 ): { readonly title: string; readonly message: string } {
   const [first] = environments;
+  const machines = new Set(
+    environments.flatMap(({ lists }) =>
+      (lists?.clientSessions ?? []).flatMap((session) => linkedMachineName(session) ?? []),
+    ),
+  );
   const returns = environments.filter(
     ({ lists, approvalRequired }) => approvalRequired !== true && revokesConnectDevices(lists),
   );
   return {
     title:
       environments.length === 1 && first !== undefined
-        ? resolve(msg`Revoke all other clients on ${{ environment: first.label }}?`)
-        : resolve(msg`Revoke all other clients on ${{ count: environments.length }} environments?`),
+        ? resolve(msg`Sign out all other clients on ${{ environment: first.label }}?`)
+        : resolve(
+            msg`Sign out all other clients on ${{ count: environments.length }} environments?`,
+          ),
     message: [
       resolve(
         msg`This signs every other client out of ${{ environments: labels(environments) }} and ends unused pairing links.`,
       ),
+      ...(machines.size === 0
+        ? []
+        : [
+            resolve(
+              msg`Links from other machines stop working: ${{ machines: [...machines].join(", ") }}.`,
+            ),
+          ]),
       ...(returns.length === 0
         ? []
         : [
