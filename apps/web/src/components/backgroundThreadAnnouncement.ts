@@ -18,8 +18,10 @@ export interface BackgroundThreadSnapshot {
   readonly key: string;
   readonly title: string;
   readonly request: "approval" | "input" | null;
-  /** Null for a subagent's request, which the parent's shell only knows by kind. */
+  /** Null for a subagent's request, which the parent's shell knows by kind and time. */
   readonly requestId: string | null;
+  /** When the newest subagent request was made; null unless a subagent's request is the one shown. */
+  readonly subagentRequestAt: number | null;
   readonly runId: RunId | null;
   readonly runStatus: OrchestrationV2RunStatus | null;
   /** The run doing work now, which can be older than a queued run cancelled while it ran. */
@@ -32,17 +34,42 @@ export interface BackgroundThreadSnapshot {
 export function resolveBackgroundThreadRequest(
   thread: Pick<
     SidebarThreadSummary,
-    "hasPendingApprovals" | "hasPendingUserInput" | "pendingSubagentRequest"
+    | "hasPendingApprovals"
+    | "hasPendingUserInput"
+    | "pendingSubagentRequest"
+    | "pendingSubagentRequestAt"
   > & {
     readonly source: Pick<SidebarThreadSummary["source"], "pendingRuntimeRequest">;
   },
-): Pick<BackgroundThreadSnapshot, "request" | "requestId"> {
-  const ownRequestId = thread.source.pendingRuntimeRequest?.id ?? null;
-  if (thread.hasPendingApprovals) return { request: "approval", requestId: ownRequestId };
-  if (thread.pendingSubagentRequest === "approval") return { request: "approval", requestId: null };
-  if (thread.hasPendingUserInput) return { request: "input", requestId: ownRequestId };
-  if (thread.pendingSubagentRequest === "user_input") return { request: "input", requestId: null };
-  return { request: null, requestId: null };
+): Pick<BackgroundThreadSnapshot, "request" | "requestId" | "subagentRequestAt"> {
+  const own = {
+    requestId: thread.source.pendingRuntimeRequest?.id ?? null,
+    subagentRequestAt: null,
+  };
+  const subagent = {
+    requestId: null,
+    subagentRequestAt: thread.pendingSubagentRequestAt ?? null,
+  };
+  if (thread.hasPendingApprovals) return { request: "approval", ...own };
+  if (thread.pendingSubagentRequest === "approval") return { request: "approval", ...subagent };
+  if (thread.hasPendingUserInput) return { request: "input", ...own };
+  if (thread.pendingSubagentRequest === "user_input") return { request: "input", ...subagent };
+  return { request: null, requestId: null, subagentRequestAt: null };
+}
+
+/**
+ * Another subagent asked while an earlier request still waits. The time moves back when the
+ * newest request is answered, which is not a new request.
+ */
+export function isLaterSubagentRequest(
+  before: Pick<BackgroundThreadSnapshot, "subagentRequestAt"> | undefined,
+  next: Pick<BackgroundThreadSnapshot, "subagentRequestAt">,
+): boolean {
+  return (
+    next.subagentRequestAt !== null &&
+    before?.subagentRequestAt != null &&
+    next.subagentRequestAt > before.subagentRequestAt
+  );
 }
 
 /** Suppresses Done announcements for stopped or quiet runs, awaited background work, and monitor wakes. */
@@ -73,6 +100,7 @@ export function resolveBackgroundThreadRunStatus(thread: {
 interface BackgroundThreadMemoryEntry {
   readonly request: BackgroundThreadSnapshot["request"];
   readonly requestId: string | null;
+  readonly subagentRequestAt: number | null;
   /** The last run whose ending is known, so each run's ending is announced once. */
   readonly settledRunId: RunId | null;
 }
@@ -98,12 +126,15 @@ export function nextBackgroundThreadAnnouncement(
     memory.set(thread.key, {
       request: thread.request,
       requestId: thread.requestId,
+      subagentRequestAt: thread.subagentRequestAt,
       settledRunId: settled ? thread.runId : (before?.settledRunId ?? null),
     });
     if (before === undefined || thread.key === openThreadKey || thread.snoozed) continue;
     if (
       thread.request !== null &&
-      (thread.request !== before.request || thread.requestId !== before.requestId)
+      (thread.request !== before.request ||
+        thread.requestId !== before.requestId ||
+        isLaterSubagentRequest(before, thread))
     ) {
       announcements.push(
         resolve(

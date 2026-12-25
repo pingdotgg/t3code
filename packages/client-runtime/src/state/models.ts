@@ -237,6 +237,8 @@ export interface EnvironmentThreadShell {
   readonly hasPendingUserInput: boolean;
   readonly pendingUserInputAt?: string | null;
   readonly pendingSubagentRequest?: PendingSubagentRequest | null;
+  /** When the newest request behind `pendingSubagentRequest` was made, in epoch milliseconds. */
+  readonly pendingSubagentRequestAt?: number | null;
   /** Guest messages waiting for the owner to send or dismiss. */
   readonly pendingGuestMessageCount?: number;
   readonly hasActionableProposedPlan: boolean;
@@ -347,10 +349,17 @@ export function scopeProject(
 
 export type PendingSubagentRequest = "approval" | "user_input";
 
+/** What subagents ask of a thread's user: the strongest kind, and when the newest request was made. */
+export interface PendingSubagentRequestFlag {
+  readonly kind: PendingSubagentRequest;
+  readonly at: number;
+}
+
 export function presentThreadShell(
   environmentId: EnvironmentId,
   thread: OrchestrationV2ThreadShell,
   pendingSubagentRequest: PendingSubagentRequest | null = null,
+  pendingSubagentRequestAt: number | null = null,
 ): EnvironmentThreadShell {
   const updatedAt = iso(thread.updatedAt);
   const latestRun =
@@ -430,6 +439,7 @@ export function presentThreadShell(
     hasPendingUserInput: thread.pendingRuntimeRequest?.kind === "user_input" || waitsOnUserAction,
     pendingUserInputAt,
     pendingSubagentRequest,
+    pendingSubagentRequestAt,
     pendingGuestMessageCount: thread.pendingGuestMessageCount ?? 0,
     hasActionableProposedPlan: thread.hasActionableProposedPlan,
     pendingBackgroundTasks: thread.pendingBackgroundTasks ?? [],

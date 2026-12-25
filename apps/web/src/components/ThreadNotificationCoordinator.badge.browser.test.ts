@@ -108,7 +108,9 @@ import { startThreadNotifications } from "./ThreadNotificationCoordinator";
 let registry: AtomRegistry.AtomRegistry;
 const shellAtom = Atom.family((_id: string) => Atom.make<unknown>(null));
 const environmentIdsAtom = Atom.make<ReadonlyArray<string>>([]);
-const noRequestsAtom = Atom.make<ReadonlyMap<string, "approval" | "user_input">>(new Map());
+const noRequestsAtom = Atom.make<
+  ReadonlyMap<string, { readonly kind: "approval" | "user_input"; readonly at: number }>
+>(new Map());
 const noDelegatedAtom = Atom.make<ReadonlySet<string>>(new Set<string>());
 const projectsAtom = Atom.make(
   ["project", "other"].map((id) => ({
@@ -287,9 +289,15 @@ it("notifies for a request added while a cursor-only snapshot keeps the thread l
     ...initial,
     snapshot: Option.map(initial.snapshot, (value) => ({ ...value, snapshotSequence: 1 })),
   });
-  registry.set(noRequestsAtom, new Map([["thread", "approval"]]));
+  const ask = (at: number) =>
+    registry.set(noRequestsAtom, new Map([["thread", { kind: "approval" as const, at }]]));
+  ask(1);
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   expect(TestNotification.sent[0]?.title).toBe("Approval needed");
+
+  // A second subagent asks while the first still waits, so the kind stays the same.
+  ask(2);
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
 });
 
 it.each(["hasPendingApprovals"] as const)(

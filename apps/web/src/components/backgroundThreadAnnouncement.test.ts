@@ -20,6 +20,7 @@ function thread(
     title,
     request: null,
     requestId: null,
+    subagentRequestAt: null,
     runId: firstRun,
     runStatus: "running",
     activeRunId: null,
@@ -67,6 +68,19 @@ describe("nextBackgroundThreadAnnouncement", () => {
       "Failed: Fix login redirect",
       "Stopped: Fix login redirect",
     ]);
+  });
+
+  it("announces a subagent's request that arrives while another waits, but not its answer", () => {
+    const asked = (subagentRequestAt: number) => ({
+      threads: [login({ request: "approval", subagentRequestAt })],
+    });
+    const spoken = "Needs approval: Fix login redirect";
+    expect(speak([{ threads: [login()] }, asked(1), asked(2), asked(1), asked(1)])).toEqual([
+      spoken,
+      spoken,
+    ]);
+    // Seen first with both already waiting, like after a reload.
+    expect(speak([asked(2), asked(2)])).toEqual([]);
   });
 
   it("announces each run's ending once", () => {

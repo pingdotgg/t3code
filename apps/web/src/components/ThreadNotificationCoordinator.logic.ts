@@ -3,6 +3,8 @@ import {
   type ThreadSnoozeShell,
 } from "@t3tools/client-runtime/state/thread-settled";
 
+import { isLaterSubagentRequest } from "./backgroundThreadAnnouncement";
+
 export type ThreadNotificationKind = "input" | "completion";
 
 export interface ThreadNotificationObservation {
@@ -10,6 +12,8 @@ export interface ThreadNotificationObservation {
   readonly attention: string | null;
   /** The pending request's id, when it has one; null whenever attention is. */
   readonly requestId: string | null;
+  /** When the newest subagent request was made; null unless a subagent's request is the one shown. */
+  readonly subagentRequestAt: number | null;
   /** The thread is idle and its latest run completed. */
   readonly settled: boolean;
   /** When the latest run completed, if it did. */
@@ -72,7 +76,9 @@ export function createThreadNotificationGate<Key>(
       attended.delete(key);
       return false;
     }
-    if (next.requestId === null) return next.attention !== prior?.attention;
+    if (next.requestId === null) {
+      return next.attention !== prior?.attention || isLaterSubagentRequest(prior, next);
+    }
     const seen = attended.get(key);
     if (seen?.has(next.attention)) return false;
     if (seen) seen.add(next.attention);

@@ -2,7 +2,7 @@ import { getMessages, msg, mSource } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import {
   type EnvironmentThreadShell,
-  type PendingSubagentRequest,
+  type PendingSubagentRequestFlag,
   presentThreadShell,
 } from "@t3tools/client-runtime/state/models";
 import { resolveThreadAlertKinds } from "@t3tools/client-runtime/state/thread-alert-kinds";
@@ -61,7 +61,7 @@ import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 
 interface NotificationState extends ThreadNotificationObservation {
   readonly raw: OrchestrationV2ThreadShell;
-  readonly subagentRequest: PendingSubagentRequest | null;
+  readonly subagentRequest: PendingSubagentRequestFlag | null;
   readonly thread: EnvironmentThreadShell;
   readonly status: ThreadListStatus;
 }
@@ -394,12 +394,18 @@ export function startThreadNotifications(
       if (
         !entry.reconnecting &&
         prior?.raw === rawThread &&
-        prior.subagentRequest === subagentRequest
+        prior.subagentRequest?.kind === subagentRequest?.kind &&
+        prior.subagentRequest?.at === subagentRequest?.at
       ) {
         next.set(rawThread.id, prior);
         continue;
       }
-      const thread = presentThreadShell(environmentId, rawThread, subagentRequest);
+      const thread = presentThreadShell(
+        environmentId,
+        rawThread,
+        subagentRequest?.kind,
+        subagentRequest?.at,
+      );
       let status = resolveThreadListStatus(thread);
       if (status === "ready" && thread.latestRun?.status === "failed") status = "failed";
       // A side chat's requests notify through its parent.
@@ -411,7 +417,8 @@ export function startThreadNotifications(
             status === "action" ||
             status === "request" ||
             status === "approval"));
-      const requestId = needsAttention ? resolveBackgroundThreadRequest(thread).requestId : null;
+      const request = needsAttention ? resolveBackgroundThreadRequest(thread) : null;
+      const requestId = request?.requestId ?? null;
       // Queued messages become the latest run while a request stays pending, so a request
       // with an id is keyed by that id alone and announces once.
       const attention = !needsAttention
@@ -430,6 +437,7 @@ export function startThreadNotifications(
         status,
         attention,
         requestId,
+        subagentRequestAt: request?.subagentRequestAt ?? null,
         settled,
         completedAt: settled ? completedAt : null,
         backgroundWake: rawThread.latestRunBackgroundWake === true,

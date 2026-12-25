@@ -10,6 +10,7 @@ import {
 const working: ThreadNotificationObservation = {
   attention: null,
   requestId: null,
+  subagentRequestAt: null,
   settled: false,
   completedAt: null,
   backgroundWake: false,
@@ -17,6 +18,7 @@ const working: ThreadNotificationObservation = {
 const completed = (at: number): ThreadNotificationObservation => ({
   attention: null,
   requestId: null,
+  subagentRequestAt: null,
   settled: true,
   completedAt: at,
   backgroundWake: false,
@@ -110,6 +112,21 @@ describe("createThreadNotificationGate", () => {
       ["thread", "input"],
       ["thread", "completion"],
     ]);
+  });
+
+  it("notifies a subagent's request that arrives while another waits, but not its answer", () => {
+    const { notify, observe } = harness();
+    const asked = (subagentRequestAt: number) =>
+      observe({ ...working, attention: "run-1:approval", subagentRequestAt });
+    observe(working);
+    asked(1);
+    expect(notify).toHaveBeenCalledTimes(1);
+    asked(2);
+    expect(notify).toHaveBeenCalledTimes(2);
+    // The second is answered, so the first is the newest again.
+    asked(1);
+    asked(1);
+    expect(notify).toHaveBeenCalledTimes(2);
   });
 
   it("never notifies existing, archived or stopped completions, including when unarchived", () => {
