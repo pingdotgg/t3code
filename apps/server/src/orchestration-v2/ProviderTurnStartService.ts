@@ -1661,9 +1661,14 @@ export const layer: Layer.Layer<
       const initialNativeThreadId = brokenNativeThread
         ? undefined
         : providerThread.nativeThreadRef?.nativeId;
-      const hasDeliveredTurn = projection.providerTurns.some(
-        (turn) => turn.providerThreadId === providerThread.id && isDeliveredProviderTurn(turn),
+      const fullTurnRecords = yield* Effect.cached(
+        projection.omittedCompletedRuns
+          ? projectionStore.getThreadRecords(threadId, ["runs", "attempts", "providerTurns"])
+          : Effect.succeed(projection),
       );
+      const deliveredHere = (turn: OrchestrationV2ThreadProjection["providerTurns"][number]) =>
+        turn.providerThreadId === providerThread.id && isDeliveredProviderTurn(turn);
+      const hasDeliveredTurn = projection.providerTurns.some(deliveredHere);
       const importedProviderThreadId =
         initialNativeThreadId == null
           ? undefined
@@ -1684,7 +1689,9 @@ export const layer: Layer.Layer<
               projection.thread.id,
             )) &&
         projection.thread.historyOrigin !== "v1_import" &&
-        !hasDeliveredTurn;
+        !hasDeliveredTurn &&
+        // The start window holds only some completed runs, so it can leave out an older delivered turn.
+        !(yield* fullTurnRecords).providerTurns.some(deliveredHere);
       // Opened without the broken native id, a session that was not live starts fresh.
       const opensFreshSession =
         brokenNativeThread &&
@@ -1870,11 +1877,6 @@ export const layer: Layer.Layer<
         yield* baseline;
         return CUT_TURN_SETTLED;
       }
-      const fullTurnRecords = yield* Effect.cached(
-        projection.omittedCompletedRuns
-          ? projectionStore.getThreadRecords(threadId, ["runs", "attempts", "providerTurns"])
-          : Effect.succeed(projection),
-      );
       const preparedCompaction =
         session.applyPreparedCompaction === undefined ||
         cutTurn !== undefined ||
