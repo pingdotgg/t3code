@@ -12525,8 +12525,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const projection = yield* projectionStore
         .getThreadRecords(command.threadId, ["runs"], {
           runStatuses: ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
-          // Auto moves a thread only when its latest run is the one it stopped.
-          ...(command.handoff?.state === "departing" && command.handoff.autoPlaced === true
+          // Auto moves a working thread only when its latest run is the one it stopped.
+          ...(command.handoff?.state === "departing" &&
+          command.handoff.autoPlaced === true &&
+          command.handoff.idle !== true
             ? { includeLatestExecutedRun: true }
             : {}),
         })
