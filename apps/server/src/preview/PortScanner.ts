@@ -41,6 +41,7 @@ import * as WindowsTcpListeners from "../process/windowsTcpListeners.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { rawAsset } from "../rawAsset.ts";
 import { withoutParentSpan } from "../serverActivation.ts";
+import { isProcessAlive } from "../serverRuntimeState.ts";
 
 export const ProcessGroupSignaler = Context.Reference<
   (pgid: number, signal: "SIGTERM" | "SIGKILL") => void
@@ -306,6 +307,13 @@ const projectWebProbeSnapshot = (
   return [...visibleByServer.values()].toSorted((left, right) => left.port - right.port);
 };
 
+interface InheritedOwners extends Effect.Success<
+  ReturnType<typeof MacTcpListeners.inheritedListenerOwners>
+> {
+  readonly key: string;
+  readonly attempts: number;
+}
+
 interface TcpListener {
   readonly port: number;
   readonly pid: number | null;
@@ -341,7 +349,7 @@ const parseLsofOutput = (raw: string): ReadonlyArray<TcpListener> => {
 
 const parseMacNetstat = (raw: string) => {
   const listeners: Array<TcpListener> = [];
-  const inherited = new Map<string, number>();
+  const inherited = new Map<string, { readonly port: number; readonly exitedPid: number }>();
   for (const line of raw.split("\n")) {
     const [, host, portText, details] =
       /^\s*\d+\/\d+\/\d+\s+(\S+)\.(\d+)(?:\s+(.*))?$/.exec(line) ?? [];
@@ -351,36 +359,16 @@ const parseMacNetstat = (raw: string) => {
     // After byte counts and buffer sizes comes name:pid (just pid on older macOS).
     const [, name, pidText] = /^(?:\d+\s+){4}(?:(.*):)?(-?\d+)(?:\s|$)/.exec(details ?? "") ?? [];
     const pid = Number(pidText);
-    // Without a name, the pid has exited and another process holds the socket it left.
-    if (pid > 0 && name !== undefined && !name.trim()) {
-      inherited.set(MacTcpListeners.listenerEndpoint(host, port), port);
+    // An exited pid has an empty name, or no name at all on older macOS. Another process holds the
+    // socket it left.
+    if (pid > 0 && !name?.trim() && (name !== undefined || !isProcessAlive(pid))) {
+      inherited.set(MacTcpListeners.listenerEndpoint(host, port), { port, exitedPid: pid });
       continue;
     }
     listeners.push({ port, pid: pid > 0 ? pid : null, processName: name?.trim() || null });
   }
   return { listeners, inherited };
 };
-
-const macListeners = Effect.fnUntraced(function* (
-  raw: string,
-  terminalPids: Iterable<number>,
-  agentsPossible: boolean,
-) {
-  const { listeners, inherited } = parseMacNetstat(raw);
-  if (inherited.size === 0) return listeners;
-  const { owners, complete } = yield* MacTcpListeners.inheritedListenerOwners(
-    new Set(inherited.keys()),
-    terminalPids,
-    agentsPossible,
-  );
-  for (const [endpoint, port] of inherited) {
-    const holders = owners.get(endpoint);
-    for (const pid of holders ?? []) listeners.push({ port, pid });
-    // An unknown holder keeps the port unowned without hiding the holders that were found.
-    if (!holders || !complete) listeners.push({ port, pid: null });
-  }
-  return listeners;
-});
 
 const parsePortFromLsofName = (name: string): number | null => {
   const trimmed = name.split(" ", 1)[0]?.trim() ?? "";
@@ -749,6 +737,8 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   // environment, so a pid is read once while it listens. Cleared while no client retains the
   // scanner, since unscanned pids can be reused.
   const agentThreadsRef = yield* Ref.make<ReadonlyMap<number, AgentListener | null>>(new Map());
+  // The last walk for the owners of inherited macOS listeners, reused while `key` stays the same.
+  const inheritedOwnersRef = yield* Ref.make<InheritedOwners | null>(null);
   const agentCommandStopWatchers = new Set<AgentCommandStopWatcher>();
   let runningAgents = 0;
   // Servers can outlive their agent or a restart. Scans are serialized, and each covers
@@ -1351,9 +1341,66 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     readonly owners: ReadonlyMap<number, ServerOwner>;
   } => ({ listeners: [], owners: new Map() });
 
+  const readInheritedOwners = Effect.fnUntraced(function* (
+    inherited: ReturnType<typeof parseMacNetstat>["inherited"],
+    terminalPids: ReadonlyArray<number>,
+    agentsPossible: boolean,
+  ) {
+    const endpoints = new Set(inherited.keys());
+    // An exiting agent can leave launchd a holder, and raises `requestedAgentScan`.
+    const key = [
+      [...inherited].map(([endpoint, { exitedPid }]) => `${endpoint}:${exitedPid}`),
+      terminalPids,
+      agentsPossible && requestedAgentScan,
+    ].join(" ");
+    const last = yield* Ref.get(inheritedOwnersRef);
+    const reusable =
+      last?.key === key &&
+      [...last.owners.values()].every((pids) => [...pids].every(isProcessAlive))
+        ? last
+        : null;
+    // The walk blocks the event loop, so stop after repeated misses, as with Linux sockets.
+    if (
+      reusable !== null &&
+      ((reusable.complete && reusable.owners.size === endpoints.size) ||
+        reusable.attempts >= SOCKET_OWNER_ATTEMPTS)
+    ) {
+      return reusable;
+    }
+    const walk = yield* MacTcpListeners.inheritedListenerOwners(
+      endpoints,
+      terminalPids,
+      agentsPossible,
+    );
+    const next = { ...walk, key, attempts: (reusable?.attempts ?? 0) + 1 };
+    yield* Ref.set(inheritedOwnersRef, next);
+    return next;
+  });
+
+  const macListeners = Effect.fnUntraced(function* (
+    raw: string,
+    terminalPids: ReadonlyArray<number>,
+    agentsPossible: boolean,
+  ) {
+    const { listeners, inherited } = parseMacNetstat(raw);
+    if (inherited.size === 0) return listeners;
+    const { owners, complete } = yield* readInheritedOwners(
+      inherited,
+      terminalPids,
+      agentsPossible,
+    );
+    for (const [endpoint, { port }] of inherited) {
+      const holders = owners.get(endpoint);
+      for (const pid of holders ?? []) listeners.push({ port, pid });
+      // An unknown holder keeps the port unowned without hiding the holders that were found.
+      if (!holders || !complete) listeners.push({ port, pid: null });
+    }
+    return listeners;
+  });
+
   const scanUnixListeners = Effect.fnUntraced(function* (
     resolveOwners: (pids: ReadonlyArray<number>) => Effect.Effect<ReadonlyMap<number, ServerOwner>>,
-    terminalPids: Iterable<number>,
+    terminalPids: ReadonlyArray<number>,
     agentsPossible: boolean,
   ) {
     const fromProc = yield* scanProcListeners(resolveOwners);
@@ -1444,7 +1491,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     }
     const { listeners } = yield* scanUnixListeners(
       resolveOwners,
-      terminalOwners.keys(),
+      [...terminalOwners.keys()],
       agentsPossible,
     );
     return yield* probeWebServers(listeners, configuredUrls);
@@ -1453,6 +1500,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   const clearOwnerCaches = Effect.gen(function* () {
     yield* Ref.set(socketOwnersRef, new Map());
     yield* Ref.set(socketOwnerMissesRef, new Map());
+    yield* Ref.set(inheritedOwnersRef, null);
     const threads = yield* Ref.getAndSet(agentThreadsRef, new Map());
     if ([...threads.values()].some((listener) => listener !== null)) requestedAgentScan += 1;
   });
@@ -1487,7 +1535,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
                       ]),
                 ),
               )
-            : (yield* scanUnixListeners(resolveOwners, terminalOwners.keys(), true)).owners;
+            : (yield* scanUnixListeners(resolveOwners, [...terminalOwners.keys()], true)).owners;
         return [...owners.values()].some(
           (owner) =>
             owner.terminal === null && owner.agent != null && threadIds.has(owner.agent.threadId),
@@ -1744,7 +1792,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       Ref.update(
         socketOwnersRef,
         (owners) => new Map([...owners].filter(([, owner]) => owner.pid !== input.pid)),
-      ),
+      ).pipe(Effect.andThen(Ref.set(inheritedOwnersRef, null))),
     );
     // The pid comes from a client, so only a server this scan attributes to a thread is signaled,
     // from its environment as read now.

@@ -616,6 +616,12 @@ effectIt.effect("finds macOS listeners and their inherited owners without readin
     [4242, 43128],
   ]);
   let truncatedPid: number | null = null;
+  let walks = 0;
+  const live = new Set([1234, 1235, 4242, 4243]);
+  const kill = vi.spyOn(process, "kill").mockImplementation((pid) => {
+    if (live.has(pid)) return true;
+    throw Object.assign(new Error("kill ESRCH"), { code: "ESRCH" });
+  });
   const layer = layerScanner.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -640,7 +646,7 @@ effectIt.effect("finds macOS listeners and their inherited owners without readin
                   "0/0/128   127.0.0.1.43126  0 0 131072 131072 node:1234 00000 00000002\n" +
                   "0/0/128   ::1.43126        0 0 131072 131072 -\n" +
                   "0/0/128   127.0.0.1.43127  0 0 131072 131072 :9182 00000 00000002\n" +
-                  "0/0/128   127.0.0.1.43128  0 0 131072 131072 :1234 00000 00000002\n" +
+                  "0/0/128   127.0.0.1.43128  0 0 131072 131072 9183  0 00000 00000002\n" +
                   otherListener,
               ),
             );
@@ -677,16 +683,31 @@ effectIt.effect("finds macOS listeners and their inherited owners without readin
 
     // A walk that may have missed a holder attributes no inherited port.
     truncatedPid = 4243;
-    expect(yield* ports).toEqual([43123, 43124]);
     expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
+    expect(yield* ports).toEqual([43123, 43124]);
     truncatedPid = null;
     expect((yield* scanner.scan()).at(-1)).toMatchObject(agentServer);
+
+    // Polls reuse the walk until a holder exits, and stop repeating one that finds no holder.
+    const release = scanner.trackAgent();
+    walks = 0;
+    expect(yield* ports).toEqual([43123, 43124, 43127, 43128]);
+    expect(walks).toBe(0);
+    live.delete(4242);
+    held.delete(4242);
+    for (let poll = 0; poll < 5; poll++) {
+      expect(yield* ports).toEqual([43123, 43124, 43127]);
+    }
+    expect(walks).toBe(3);
+    release();
   }).pipe(
+    Effect.ensuring(Effect.sync(() => kill.mockRestore())),
     Effect.provide(layer),
     Effect.provideService(MacProcess.NativeBinding, {
       DataType: FfiRs.DataType,
       load: ((call: { funcName: string; paramsValue: ReadonlyArray<unknown> }) => {
         if (call.funcName === "proc_listchildpids") {
+          walks += 1;
           const pids = call.paramsValue[1] as Buffer;
           pids.writeInt32LE(4242);
           pids.writeInt32LE(4243, 4);
