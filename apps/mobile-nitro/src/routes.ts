@@ -160,6 +160,7 @@ export type DetailRoutes = AddProjectRoutes & {
   };
   /** An agent's HTML render full screen. */
   HtmlRender: {
+    readonly citeItemId?: TurnItemId;
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
     readonly attachmentId: string;
@@ -378,7 +379,7 @@ export type SettingsRoutes = {
   };
   /** One place quotas are read from, by its row's key. */
   UsageSource: { readonly sourceKey: string };
-  AddUsageSource: undefined;
+  UsageSourceForm: undefined;
   TextGenerator: { readonly generatorKey: string };
   TextGeneratorForm: undefined;
   TextGeneratorModels: { readonly generatorKey: string };

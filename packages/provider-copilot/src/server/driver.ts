@@ -27,6 +27,7 @@ import {
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -36,10 +37,16 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { CopilotSettings } from "../settings.ts";
 import type { CopilotAdapterDriverEnv } from "./adapter.ts";
+import { makeCopilotAuth } from "./auth.ts";
 import { CopilotProviderCapabilities } from "./capabilities.ts";
 import { CopilotMaintenanceResolver } from "./maintenance.ts";
 import { withCopilotAgents } from "./models.ts";
-import { COPILOT_PROVIDER, copilotInstanceEnvironment, type CopilotModel } from "./sdk.ts";
+import {
+  COPILOT_PROVIDER,
+  copilotInstanceEnvironment,
+  hasGitHubToken,
+  type CopilotModel,
+} from "./sdk.ts";
 import {
   checkCopilotProvider,
   discoverCopilotWorkspace,
@@ -54,7 +61,8 @@ export type CopilotDriverEnv =
   | CopilotAdapterDriverEnv
   | ChildProcessSpawner.ChildProcessSpawner
   | HttpClient.HttpClient
-  | ProviderLatestVersions.ProviderLatestVersions;
+  | ProviderLatestVersions.ProviderLatestVersions
+  | SecureRandom.SecureRandom;
 
 export const CopilotDriver: ProviderDriver<CopilotSettings, CopilotDriverEnv, Path.Path> = {
   usage: copilotUsageReader,
@@ -83,6 +91,7 @@ export const CopilotDriver: ProviderDriver<CopilotSettings, CopilotDriverEnv, Pa
     // Copilot scans its directory for skills; the server's own is $HOME on packaged desktop.
     const probeCwd = path.join(host.paths.providerStatusCacheDir, "copilot-status-probe");
     const processEnv = yield* copilotInstanceEnvironment(environment);
+    const usesOwnToken = hasGitHubToken(processEnv);
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: COPILOT_PROVIDER,
       instanceId,
@@ -93,6 +102,7 @@ export const CopilotDriver: ProviderDriver<CopilotSettings, CopilotDriverEnv, Pa
       driver: COPILOT_PROVIDER,
       ...(displayName ? { displayName } : {}),
       ...(accentColor ? { accentColor } : {}),
+      setup: { canAuthenticate: !usesOwnToken, canInstall: false },
       continuation: { groupKey: continuationIdentity.continuationKey },
     });
     const settings = {
@@ -113,20 +123,22 @@ export const CopilotDriver: ProviderDriver<CopilotSettings, CopilotDriverEnv, Pa
     );
 
     let models: ReadonlyArray<CopilotModel> = [];
-    const orchestrationAdapter = yield* makeLazyProviderAdapter({
-      instanceId,
-      driver: COPILOT_PROVIDER,
-      getCapabilities: () => Effect.succeed(CopilotProviderCapabilities),
-      planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
-      loadModule: () => import("./adapter.ts"),
-      create: ({ makeCopilotAdapter }) =>
-        makeCopilotAdapter({
-          instanceId,
-          binaryPath: settings.binaryPath,
-          environment: processEnv,
-          getModels: () => models,
-        }),
-    });
+    const orchestrationAdapter: ProviderInstance["orchestrationAdapter"] =
+      yield* makeLazyProviderAdapter({
+        instanceId,
+        driver: COPILOT_PROVIDER,
+        getCapabilities: () => Effect.succeed(CopilotProviderCapabilities),
+        planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+        loadModule: () => import("./adapter.ts"),
+        create: ({ makeCopilotAdapter }) =>
+          makeCopilotAdapter({
+            instanceId,
+            binaryPath: settings.binaryPath,
+            environment: processEnv,
+            getModels: () => models,
+            onUsageLimits: (update) => snapshot.applyUsageLimits(update),
+          }),
+      });
     const textGeneration = yield* makeLazyProviderTextGeneration({
       driver: COPILOT_PROVIDER,
       load: Effect.promise(() => import("./textGeneration.ts")).pipe(
@@ -140,7 +152,8 @@ export const CopilotDriver: ProviderDriver<CopilotSettings, CopilotDriverEnv, Pa
       Effect.ignore,
       Effect.andThen(checkCopilotProvider(settings, processEnv, probeCwd, host.compatibility)),
       Effect.map((result) => {
-        if (result.models !== undefined) models = result.models;
+        // An empty answer must not cut the context window of threads already running.
+        if (result.models?.length) models = result.models;
         return stampIdentity(result.provider);
       }),
       Effect.provideService(AgentScope, agentScope),
@@ -183,6 +196,15 @@ export const CopilotDriver: ProviderDriver<CopilotSettings, CopilotDriverEnv, Pa
           }),
       ),
     );
+
+    const auth = yield* makeCopilotAuth({
+      instanceId,
+      usesOwnToken,
+      binaryPath: settings.binaryPath,
+      environment: processEnv,
+      cwd: probeCwd,
+      onChanged: snapshot.refresh.pipe(Effect.ignore),
+    });
 
     return {
       instanceId,
@@ -230,6 +252,7 @@ export const CopilotDriver: ProviderDriver<CopilotSettings, CopilotDriverEnv, Pa
       listsWorkspaceModels: true,
       orchestrationAdapter,
       textGeneration,
+      auth,
     } satisfies ProviderInstance;
   }),
 };
