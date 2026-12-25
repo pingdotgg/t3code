@@ -47,7 +47,7 @@ const keyBoundOrigin = (
       TestSourceControlHost.layer({
         process: {
           run: (input) => {
-            if (input.cwd === "/deleted")
+            if (input.spawnCwd === "/deleted")
               return Effect.fail(
                 new VcsProcessSpawnError({
                   operation: input.operation,
