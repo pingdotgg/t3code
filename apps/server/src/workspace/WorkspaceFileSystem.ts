@@ -201,6 +201,94 @@ async function startsWithUtf8Bom(filePath: string): Promise<boolean> {
   }
 }
 
+async function readStart(handle: NodeFSP.FileHandle, length: number): Promise<Buffer> {
+  const buffer = Buffer.alloc(length);
+  let offset = 0;
+  while (offset < length) {
+    const { bytesRead } = await handle.read(buffer, offset, length - offset, offset);
+    if (bytesRead <= 0) break;
+    offset += bytesRead;
+  }
+  return buffer.subarray(0, offset);
+}
+
+async function restoreStart(
+  handle: NodeFSP.FileHandle,
+  size: number,
+  start: string | Buffer,
+): Promise<void> {
+  // First, so that the space the failed write took is free again.
+  await handle.truncate(size);
+  let bytes = Buffer.from(start);
+  // Reading a file as text decoded its BOM away.
+  if (typeof start === "string" && bytes.length < size) bytes = Buffer.from(UTF8_BOM + start);
+  let offset = 0;
+  while (offset < bytes.length) {
+    offset += (await handle.write(bytes, offset, bytes.length - offset, offset)).bytesWritten;
+  }
+}
+
+// Writes in place: a full disk still takes a save that does not grow the file, and hard links and
+// permissions stay. `compared` is the text just read from the file, which saves reading it again.
+async function replaceContents(
+  filePath: string,
+  contents: string,
+  compared: ProjectReadFileResult | null,
+): Promise<void> {
+  const handle = await NodeFSP.open(
+    filePath,
+    // No O_TRUNC: a write that fails partway has to leave the old text.
+    // A symlink swapped in after the check is not followed. Windows lacks O_NOFOLLOW.
+    NodeFS.constants.O_RDWR | NodeFS.constants.O_CREAT | (NodeFS.constants.O_NOFOLLOW ?? 0),
+  );
+  try {
+    const { size } = await handle.stat();
+    const length = Buffer.byteLength(contents);
+    const overwritten =
+      compared?.byteLength === size
+        ? compared.contents
+        : await readStart(handle, Math.min(size, length));
+    try {
+      await NodeFSP.writeFile(handle, contents);
+      if (size > length) await handle.truncate(length);
+    } catch (error) {
+      // A copy-on-write file system can need free space for this too.
+      await restoreStart(handle, size, overwritten).catch((restoreError) => {
+        throw new AggregateError(
+          [error, restoreError],
+          "The write failed and the old text could not be put back, so the file may hold part of the new text.",
+          { cause: error },
+        );
+      });
+      throw error;
+    }
+  } finally {
+    await handle.close();
+  }
+}
+
+/** Writes a file that is not there yet. False when one is, which stays as it is. */
+async function createContents(filePath: string, contents: string): Promise<boolean> {
+  let handle: NodeFSP.FileHandle;
+  try {
+    handle = await NodeFSP.open(filePath, "wx");
+  } catch (error) {
+    const exists = (error as NodeJS.ErrnoException).code === "EEXIST";
+    if (exists && (await NodeFSP.lstat(filePath)).isFile()) return false;
+    throw error;
+  }
+  try {
+    await NodeFSP.writeFile(handle, contents);
+  } catch (error) {
+    // A retry would keep the partial file as if it were the user's own.
+    await NodeFSP.rm(filePath, { force: true }).catch(() => {});
+    throw error;
+  } finally {
+    await handle.close();
+  }
+  return true;
+}
+
 /** @public */
 export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -688,23 +776,21 @@ export const make = Effect.gen(function* () {
       (yield* Effect.promise(() => startsWithUtf8Bom(realTargetPath)));
     const contents = keepsBom ? UTF8_BOM + input.contents : input.contents;
 
+    let compared: ProjectReadFileResult | null = null;
     if (input.ifRevisions !== undefined) {
       // The text to write is fine too: another client, or a save whose answer got lost, wrote it.
       const accepted = [...input.ifRevisions, fileContentRevision(input.contents)];
-      const expected = yield* readTarget(
+      compared = yield* readTarget(
         { ...input, allowMissing: true },
         { ...target, outsideRoot: false },
         SAVE_COMPARE_MAX_BYTES,
-      ).pipe(
-        Effect.map(
-          (disk: ProjectReadFileResult) =>
-            disk.exists !== false &&
-            !disk.truncated &&
-            accepted.includes(fileContentRevision(disk.contents)),
-        ),
-        Effect.catchTags({ WorkspaceBinaryFileError: () => Effect.succeed(false) }),
-      );
-      if (!expected) {
+      ).pipe(Effect.catchTags({ WorkspaceBinaryFileError: () => Effect.succeed(null) }));
+      if (
+        compared === null ||
+        compared.exists === false ||
+        compared.truncated ||
+        !accepted.includes(fileContentRevision(compared.contents))
+      ) {
         return yield* new WorkspaceFileChangedError({
           workspaceRoot: input.cwd,
           relativePath: input.relativePath,
@@ -727,30 +813,9 @@ export const make = Effect.gen(function* () {
       ),
     );
     const written = yield* Effect.tryPromise({
-      // A symlink swapped in after the check is not followed. Windows lacks O_NOFOLLOW.
       try: async () => {
-        const keepsExisting = input.overwrite === false;
-        const file = await NodeFSP.open(
-          realTargetPath,
-          NodeFS.constants.O_WRONLY |
-            NodeFS.constants.O_CREAT |
-            (keepsExisting ? NodeFS.constants.O_EXCL : NodeFS.constants.O_TRUNC) |
-            (NodeFS.constants.O_NOFOLLOW ?? 0),
-        ).catch(async (cause: NodeJS.ErrnoException) => {
-          if (!keepsExisting || cause.code !== "EEXIST") throw cause;
-          if (!(await NodeFSP.lstat(realTargetPath)).isFile()) throw cause;
-          return null;
-        });
-        if (file === null) return false;
-        try {
-          await NodeFSP.writeFile(file, contents);
-        } catch (cause) {
-          // A retry would keep the partial file as if it were the user's own.
-          if (keepsExisting) await NodeFSP.rm(realTargetPath, { force: true }).catch(() => {});
-          throw cause;
-        } finally {
-          await file.close();
-        }
+        if (input.overwrite === false) return createContents(realTargetPath, contents);
+        await replaceContents(realTargetPath, contents, compared);
         return true;
       },
       catch: (cause) =>

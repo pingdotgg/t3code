@@ -2312,8 +2312,9 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                   options: [
                     { id: "low", label: "Low", description: "Fast." },
                     { id: "high", label: "High", isDefault: true },
+                    { id: "ultrathink", label: "Ultrathink" },
                   ],
-                  promptInjectedValues: ["high"],
+                  promptInjectedValues: ["ultrathink"],
                 },
                 { id: "fastMode", label: "Fast", type: "boolean" },
                 {
@@ -4273,6 +4274,41 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               ],
             },
           },
+          {
+            name: "change provider to the user's default model takes that default's options",
+            settings: {
+              defaultModelSelection: {
+                instanceId: antigravityId,
+                model: "gemini-4-neon",
+                options: [{ id: "thought_level", value: "high" }],
+              },
+            },
+            target: { providerInstanceId: antigravityId, model: "gemini-4-neon" },
+            expected: {
+              instanceId: antigravityId,
+              model: "gemini-4-neon",
+              options: [{ id: "thought_level", value: "high" }],
+            },
+          },
+          {
+            name: "change provider to the user's fallback model takes its options, not an agent mode",
+            settings: {
+              fallbackModelSelection: {
+                instanceId: antigravityId,
+                model: "gemini-4-neon",
+                options: [
+                  { id: "thought_level", value: "high" },
+                  { id: "agent_mode", value: "yolo" },
+                ],
+              },
+            },
+            target: { providerInstanceId: antigravityId, model: "gemini-4-neon" },
+            expected: {
+              instanceId: antigravityId,
+              model: "gemini-4-neon",
+              options: [{ id: "thought_level", value: "high" }],
+            },
+          },
         ] as const;
         const providers: ReadonlyArray<ServerProvider> = [
           {
@@ -4341,6 +4377,13 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                         { id: "medium", label: "Medium" },
                         { id: "high", label: "High" },
                       ],
+                    },
+                    {
+                      id: "agent_mode",
+                      role: "mode",
+                      label: "Mode",
+                      type: "select",
+                      options: [{ id: "yolo", label: "YOLO" }],
                     },
                   ],
                 },
@@ -4749,8 +4792,8 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
       assert.deepStrictEqual(
         listed.threads.map((thread) => [thread.threadId, thread.projectId]),
         [
-          ["thread:a-snoozed", "project:a"],
-          ["thread:b-snoozed", "project:b"],
+          [ThreadId.make("thread:a-snoozed"), ProjectId.make("project:a")],
+          [ThreadId.make("thread:b-snoozed"), ProjectId.make("project:b")],
         ],
       );
       assert.deepStrictEqual(

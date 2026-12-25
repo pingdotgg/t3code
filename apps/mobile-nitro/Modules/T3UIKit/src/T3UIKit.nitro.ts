@@ -258,7 +258,8 @@ export declare class T3UIKit extends HybridObject {
 
   /**
    * Copies `file://` URLs (pasted or dropped images) into the cache like the photo picker's picks,
-   * fitting images to the options; the originals are left alone.
+   * fitting images to the options; the originals are left alone. A document the iOS composer
+   * staged for a paste is moved instead, and keeps its staged `<uuid>-<name>` as its name.
    */
   importAttachmentFiles(
     fileURLs: string[],

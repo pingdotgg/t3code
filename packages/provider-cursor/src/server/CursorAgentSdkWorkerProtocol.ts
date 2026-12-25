@@ -85,6 +85,13 @@ export type CursorWorkerRequest =
       readonly summarize?: boolean;
       readonly resume?: boolean;
       readonly listenBackgroundShells?: boolean;
+      /** Hold the prepared prompt until `confirmPrompt` answers `promptReady`. */
+      readonly confirmPrompt?: boolean;
+    }
+  | {
+      readonly id: number;
+      readonly type: "confirmPrompt";
+      readonly sendId: number;
     }
   | {
       readonly id: number;
@@ -172,6 +179,10 @@ export type CursorWorkerMessage =
       readonly type: "delta";
       readonly sendId: number;
       readonly update: InteractionUpdate;
+    }
+  | {
+      readonly type: "promptReady";
+      readonly sendId: number;
     }
   | {
       readonly type: "startupPhase";

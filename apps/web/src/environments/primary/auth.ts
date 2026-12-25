@@ -3,15 +3,7 @@ import {
   type MarkedText,
   thrownErrorMessage,
 } from "@t3tools/client-runtime/errors";
-import type {
-  AuthBrowserSessionResult,
-  AuthClientMetadata,
-  AuthConnectDeviceRequest,
-  AuthEnvironmentScope,
-  ServerAuthSessionMethod,
-  AuthSessionState,
-} from "@t3tools/contracts/auth";
-import type { AuthSessionId } from "@t3tools/contracts/baseSchemas";
+import type { AuthBrowserSessionResult, AuthSessionState } from "@t3tools/contracts/auth";
 import {
   EnvironmentHttpCommonError,
   type EnvironmentHttpCommonError as EnvironmentHttpCommonErrorType,
@@ -130,29 +122,6 @@ export class PrimaryEnvironmentPairingCredentialRequiredError extends Schema.Tag
 }
 
 const isEnvironmentHttpCommonError = Schema.is(EnvironmentHttpCommonError);
-
-export interface ServerPairingLinkRecord {
-  readonly id: string;
-  readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
-  readonly subject: string;
-  readonly label?: string;
-  readonly createdAt: string;
-  readonly expiresAt: string;
-  readonly connectDeviceRequest?: AuthConnectDeviceRequest;
-}
-
-export interface ServerClientSessionRecord {
-  readonly sessionId: AuthSessionId;
-  readonly subject: string;
-  readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
-  readonly method: ServerAuthSessionMethod;
-  readonly client: AuthClientMetadata;
-  readonly issuedAt: string;
-  readonly expiresAt: string;
-  readonly lastConnectedAt: string | null;
-  readonly connected: boolean;
-  readonly current: boolean;
-}
 
 type ServerAuthGateState =
   | { status: "authenticated" }
