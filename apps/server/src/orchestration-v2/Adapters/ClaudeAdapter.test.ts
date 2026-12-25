@@ -5840,6 +5840,9 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
             assert.deepEqual(yield* sessions.startupFailures, []);
 
             yield* h.startTurn("Second turn on same process");
+            yield* h.claude.emitAndWait(
+              F.init({ mcp_servers: [{ name: "removed", status: "failed" }] }),
+            );
             yield* h.finishTurn();
             assert.deepEqual(yield* sessions.startupFailures, []);
           }),
