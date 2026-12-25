@@ -46,7 +46,20 @@ it("copies signed numbers as numbers unless their text could run as a formula", 
     "+1.5e+3",
     "-1.E5",
     "-5 kg",
+    "-1'234.50",
+    "-1٬234٫50",
   ];
-  const formulas = ["=1+1", "+1+1", "-A1", "-$E1", "+Budget", "- Budget", "-1-SUM(1)", "-1!A1"];
+  const formulas = [
+    "=1+1",
+    "+1+1",
+    "-A1",
+    "-$E1",
+    "+Budget",
+    "- Budget",
+    "-1-SUM(1)",
+    "-1!A1",
+    "-1'2'!A1",
+    "-1'A",
+  ];
   expect([...numbers, ...formulas].filter(isSignedNumberDisplay)).toEqual(numbers);
 });
