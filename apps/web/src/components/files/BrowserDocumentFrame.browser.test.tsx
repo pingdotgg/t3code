@@ -213,6 +213,62 @@ describe("HtmlRenderDocument", () => {
     expect(reported.mock.calls.filter(([data]) => data === "Preview loaded")).toHaveLength(1);
   });
 
+  it("fits the inline row to height changes made in a full screen of the same width", async () => {
+    await page.viewport(1400, 900);
+    asset.html = injectHtmlRenderBootstrap(`<!doctype html><html style="height:200px"><body>
+      <script>
+        const box = document.documentElement;
+        addEventListener("message", ({ data }) => {
+          if (data === "flip") {
+            let step = 0;
+            const timer = setInterval(() => {
+              box.style.height = step % 2 ? "300px" : "600px";
+              if (++step === 8) clearInterval(timer);
+            }, 30);
+          } else if (typeof data === "number") box.style.height = data + "px";
+        });
+      </script></body></html>`);
+    await using screen = await render(
+      // Wide previews are laid out at 1144px, as is full screen at 100% zoom.
+      <div data-testid="row" style={{ width: 1144 }}>
+        <HtmlRenderFrame
+          environmentId={EnvironmentId.make("local")}
+          htmlRender={{ attachmentId: "wide-report", title: "Report", height: 400 }}
+          threadRef={undefined}
+        />
+      </div>,
+    );
+    const frame = screen.getByTitle("Report").element() as HTMLIFrameElement;
+    const rowHeight = () => screen.getByTestId("row").element().clientHeight;
+    await vi.waitFor(() => expect(rowHeight()).toBe(200));
+
+    // Alternating heights must not trip the inline row's loop detection, so the last one still fits.
+    for (const [change, height] of [
+      [700, 700],
+      ["flip", 300],
+      [150, 150],
+    ] as const) {
+      const before = rowHeight();
+      await screen.getByRole("button", { name: "Open full screen" }).click();
+      expect(frame.clientWidth).toBe(1144);
+      const settled = new Promise<void>((resolve) => {
+        const heights: number[] = [];
+        const onMessage = ({ data }: MessageEvent) => {
+          heights.push(data?.params?.height);
+          if (heights.length < (change === "flip" ? 8 : 1)) return;
+          window.removeEventListener("message", onMessage);
+          resolve();
+        };
+        window.addEventListener("message", onMessage);
+      });
+      frame.contentWindow?.postMessage(change, "*");
+      await settled;
+      expect(rowHeight()).toBe(before);
+      await page.getByRole("button", { name: "Close", exact: true }).click();
+      await vi.waitFor(() => expect(rowHeight()).toBe(height));
+    }
+  });
+
   it("reports the rounded-up height at each frame width and ignores other windows", async () => {
     using pageUrl = (() => {
       const page = injectHtmlRenderBootstrap(

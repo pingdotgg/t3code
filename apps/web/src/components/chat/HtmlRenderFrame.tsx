@@ -169,7 +169,8 @@ export function HtmlRenderFrame(props: {
     if (
       expanded &&
       event.currentTarget.matches(":popover-open") &&
-      next instanceof Node &&
+      // Not `instanceof Node`: a thread pop-out's own nodes belong to its window.
+      next !== null &&
       !event.currentTarget.contains(next)
     ) {
       setExpanded(false);
@@ -185,13 +186,15 @@ export function HtmlRenderFrame(props: {
             // Promote the frame's own parent: moving an iframe reloads its page and drops what the reader entered.
             {...(popoverSupported
               ? { popover: "auto" as const, onToggle: onBoxToggle, onBlur: onBoxBlur }
-              : { role: "presentation", onClose: onBoxClose })}
+              : // Without a role, every inline page would read as a dialog.
+                { role: "presentation", onClose: onBoxClose })}
             {...(expanded
               ? {
                   role: "dialog",
                   "aria-modal": true,
                   "aria-label": gt`Expanded ${{ title }} preview`,
-                  tabIndex: -1,
+                  // HTML does not allow tabindex on a <dialog>.
+                  tabIndex: popoverSupported ? -1 : undefined,
                   onKeyDown: onBoxKeyDown,
                   onClick: (event: MouseEvent<HTMLElement>) => {
                     if (event.target === event.currentTarget) setExpanded(false);
@@ -262,6 +265,7 @@ export function HtmlRenderFrame(props: {
                         onComplete={() => setCompleteSrc(src)}
                         // Full screen heights skip the inline row, so the timeline does not jump, and
                         // skip its loop detection, which would otherwise hold a full screen height.
+                        // On exit, the document hands over the last one if the width is the same.
                         {...(expanded
                           ? {}
                           : {
