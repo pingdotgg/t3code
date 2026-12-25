@@ -460,6 +460,17 @@ it.effect("starts a named project in a chosen folder without touching what is al
               .pipe(Effect.flip);
             assert.equal(error._tag, "NamedProjectParentError", invalid);
           }
+          // Windows refuses a WSL share before looking at it; elsewhere this is just a missing folder.
+          for (const platform of ["win32", "linux"] as const) {
+            const error = yield* folders
+              .createNamedProject({
+                name: "Nowhere",
+                parentDirectory: "//wsl.localhost/Ubuntu/code",
+              })
+              .pipe(Effect.provideService(HostProcess.Platform, platform), Effect.flip);
+            assert.equal(error._tag, "NamedProjectParentError");
+            assert.equal("cause" in error && error.cause !== undefined, platform === "linux");
+          }
           assert.isFalse(yield* fileSystem.exists(path.join(baseDir, "missing")));
           assert.isFalse(yield* fileSystem.exists(folders.namedProjectsRoot));
           assert.sameMembers(yield* fileSystem.readDirectory(parentDirectory), [

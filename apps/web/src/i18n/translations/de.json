@@ -745,6 +745,7 @@
   "0511908e0194c518": [["provider"], " ist nicht authentifiziert. Öffne die Einstellungen zur Versionskontrolle für eine Einrichtungsanleitung."],
   "34edf13e0fbde802": "Gib einen Projektpfad ein.",
   "4959f93cc44b0b17": "Windows-Pfade werden nur in Windows-Umgebungen unterstützt.",
+  "5fdab392dd813124": "Dieser Ordner liegt in WSL. Erstelle das Projekt stattdessen in der WSL-Umgebung.",
   "f1d1686e9329c118": "Relative Pfade erfordern ein aktives Projekt in dieser Umgebung.",
   "52e0f2acd8eefc92": "Angehängtes Bild",
   "a9406cb603a18154": "Angehängte Bilder",

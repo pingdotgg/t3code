@@ -34,6 +34,10 @@ const state = vi.hoisted(() => ({
   lookupRepository: vi.fn(),
   connectionStates: {} as Record<string, EnvironmentConnectionPhase>,
   newProjectsRoot: null as string | null,
+  browsed: [] as string[],
+  savePreferences: vi.fn(),
+  isFocused: true,
+  goBack: vi.fn(),
   waitForProject: vi.fn(),
   dispatch: vi.fn(),
   alert: vi.fn(),
@@ -79,6 +83,8 @@ vi.mock("@react-navigation/native", () => ({
   useRoute: () => state.navigationState?.routes[state.navigationState.index],
   useNavigation: () => ({
     dispatch: state.dispatch,
+    isFocused: () => state.isFocused,
+    goBack: state.goBack,
     getState: () =>
       state.navigationState ?? {
         index: 4,
@@ -145,14 +151,14 @@ vi.mock("../../state/preferences", async () => {
   const AsyncResult = await import("effect/reactivity/AsyncResult");
   return {
     mobilePreferencesAtom: Atom.make(AsyncResult.success({})),
-    saveMobilePreferences: {},
+    saveMobilePreferences: state.savePreferences,
   };
 });
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: (command: unknown) => command }));
 vi.mock("../../state/projectClones", () => ({ waitForHandoffClone: vi.fn() }));
 vi.mock("../../state/threadHandoff", () => ({ threadHandoffEnvironment: { start: vi.fn() } }));
 vi.mock("../../state/use-thread-outbox", () => ({ threadHasQueuedMessages: () => false }));
-// Only filesystem.browse of `~` answers, with the host's home as its parentPath.
+// filesystem.browse answers for `~`, with the host's home as its parentPath, and for `/srv/`.
 vi.mock("../../state/use-atom-query-runner", () => ({
   useAtomQueryRunner:
     () =>
@@ -160,9 +166,12 @@ vi.mock("../../state/use-atom-query-runner", () => ({
       input?.repository
         ? state.lookupRepository(input.repository)
         : Promise.resolve(
-            input?.partialPath === "~"
-              ? AsyncResult.success({ parentPath: "/home/tester", entries: [] })
-              : undefined,
+            input?.partialPath?.startsWith("/srv/")
+              ? (state.browsed.push(input.partialPath),
+                AsyncResult.success({ parentPath: input.partialPath.slice(0, -1), entries: [] }))
+              : input?.partialPath === "~"
+                ? AsyncResult.success({ parentPath: "/home/tester", entries: [] })
+                : undefined,
           ),
 }));
 vi.mock("../../state/query", () => ({ useEnvironmentQuery: () => ({ data: null }) }));
@@ -498,4 +507,77 @@ describe("local project navigation", () => {
       expect(navigation.getState().routes).toEqual([navigation.home]);
     },
   );
+});
+
+function findPathInput(node: ReactNode): ((path: string) => void) | null {
+  if (Array.isArray(node)) {
+    return node.reduce((found, child) => found ?? findPathInput(child), null);
+  }
+  if (!isValidElement<{ onChangeText?: (path: string) => void; children?: ReactNode }>(node)) {
+    return null;
+  }
+  return node.props.onChangeText ?? findPathInput(node.props.children);
+}
+
+describe("project location", () => {
+  const useFolder = async (path: string) => {
+    let screen: ReactNode;
+    renderScreen(() => {
+      screen = AddProjectLocalFolderScreen({ environmentId: "environment", newProjectParent: "" });
+      return screen;
+    });
+    const type = findPathInput(screen);
+    if (!type) throw new Error("Path input missing");
+    act(() => type(path));
+    const submit = findAction(screen, "Use folder");
+    if (!submit) throw new Error("Use folder action missing");
+    await act(async () => submit());
+  };
+  const savedParents = () => {
+    const [update] = state.savePreferences.mock.calls.at(-1)!;
+    return update.transform({ newProjectParents: { other: "/other" } }).newProjectParents;
+  };
+
+  beforeEach(() => {
+    state.navigationState = undefined;
+    state.scopes = new Set([AuthOrchestrationOperateScope]);
+    state.baseDirectory = "";
+    state.newProjectsRoot = "/srv/default";
+    state.browsed = [];
+    state.isFocused = true;
+    state.goBack.mockReset();
+    state.savePreferences.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  });
+  afterEach(() => {
+    state.newProjectsRoot = null;
+  });
+
+  it("remembers the exact folder for this environment, then goes back", async () => {
+    await useFolder("/srv/demo\\");
+    expect(state.browsed.at(-1)).toBe("/srv/demo\\/");
+    expect(savedParents()).toEqual({ other: "/other", environment: "/srv/demo\\" });
+    expect(state.goBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("forgets the folder when the default is chosen", async () => {
+    await useFolder("/srv/default");
+    expect(savedParents()).toEqual({ other: "/other" });
+  });
+
+  it("saves nothing for a relative path or after leaving the screen", async () => {
+    await useFolder("code");
+    expect(state.browsed).toEqual([]);
+    state.isFocused = false;
+    await useFolder("/srv/code");
+    expect(state.savePreferences).not.toHaveBeenCalled();
+    expect(state.goBack).not.toHaveBeenCalled();
+  });
+
+  it("stays open when the choice cannot be saved", async () => {
+    state.savePreferences.mockResolvedValue(
+      AsyncResult.failure(Cause.fail(new Error("Disk full"))),
+    );
+    await useFolder("/srv/code");
+    expect(state.goBack).not.toHaveBeenCalled();
+  });
 });

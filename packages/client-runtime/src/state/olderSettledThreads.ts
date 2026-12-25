@@ -520,3 +520,27 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       searchAtom(JSON.stringify([environmentId, search])),
   };
 }
+
+/**
+ * Whether a project has any thread, loaded or only counted as older settled.
+ * A per-project boolean, so readers re-render when it flips, not on every
+ * thread-shell change (which is frequent while agents work).
+ */
+export function makeProjectHasThreadsAtom(sources: {
+  readonly threadRefsByProject: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<ReadonlyMap<ProjectId, ReadonlyArray<unknown>>>;
+  readonly olderSettled: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<{ readonly counts: ReadonlyMap<ProjectId, number> } | null>;
+}) {
+  return Atom.family((environmentId: EnvironmentId) =>
+    Atom.family((projectId: ProjectId) =>
+      Atom.make(
+        (get) =>
+          (get(sources.olderSettled(environmentId))?.counts.get(projectId) ?? 0) > 0 ||
+          (get(sources.threadRefsByProject(environmentId)).get(projectId)?.length ?? 0) > 0,
+      ).pipe(Atom.withLabel(`project-has-threads:${environmentId}:${projectId}`)),
+    ),
+  );
+}

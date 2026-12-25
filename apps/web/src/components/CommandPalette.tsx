@@ -20,6 +20,7 @@ import {
   getDefaultCloneUrl,
   getNewProjectPathPreview,
   rememberNewProjectParent,
+  resolveNewProjectParent,
   getNewProjectPublishTarget,
   getNewProjectPublishTargets,
   getNewProjectRepository,
@@ -2567,6 +2568,14 @@ function OpenCommandPaletteDialog(props: {
   };
 
   const pickNewProjectParent = (environmentId: EnvironmentId, parentDirectory: string) => {
+    const resolved = resolveNewProjectParent(
+      { rawPath: parentDirectory, platform: browseEnvironmentPlatform },
+      messages,
+    );
+    if (!resolved.ok) {
+      toastManager.add(stackedThreadToast({ type: "error", title: resolved.error }));
+      return;
+    }
     setNewProjectParents((parents) =>
       rememberNewProjectParent(
         parents,

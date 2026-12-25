@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import * as Cause from "effect/Cause";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import {
   findExistingAddProject,
@@ -10,7 +12,9 @@ import {
   getCloneDirectoryPath,
   getNewProjectPathPreview,
   normalizePastedCloneUrl,
+  pickNewProjectParent,
   rememberNewProjectParent,
+  resolveNewProjectParent,
   resolveAddProjectEnvironment,
 } from "./projects.ts";
 import type { EnvironmentProject } from "../state/models.ts";
@@ -300,6 +304,50 @@ describe("New project location", () => {
     expect(rememberNewProjectParent({}, environmentId, "/t3/projects\\", "/t3/projects")).toEqual({
       env: "/t3/projects\\",
     });
+  });
+
+  it("browses the exact folder typed and refuses one the server would guess at", () => {
+    const parent = (rawPath: string, platform = "Linux") => {
+      const resolved = resolveNewProjectParent({ rawPath, platform });
+      return resolved.ok ? resolved.path : null;
+    };
+    expect(parent("~")).toBe("~/");
+    expect(parent(" /srv/code ")).toBe("/srv/code/");
+    expect(parent("~/demo\\/")).toBe("~/demo\\/");
+    expect(parent("~/demo /")).toBe("~/demo /");
+    expect(parent("C:\\code", "Win32")).toBe("C:\\code\\");
+    for (const refused of ["", "code", "./code", "../code", "C:\\code"]) {
+      expect(parent(refused), refused).toBeNull();
+    }
+    expect(parent("\\\\wsl.localhost\\Ubuntu\\home\\me", "Win32")).toBeNull();
+    expect(parent("\\\\server\\share", "Win32")).toBe("\\\\server\\share\\");
+  });
+
+  it("saves the folder its host names, and only while the picker is open", async () => {
+    const saved: string[] = [];
+    const pick = (rawPath: string, overrides: { isOpen?: boolean; diskFull?: boolean } = {}) =>
+      pickNewProjectParent({
+        rawPath,
+        platform: "Linux",
+        browse: async (path) =>
+          path === "/missing/"
+            ? AsyncResult.failure(Cause.fail("Folder not found"))
+            : AsyncResult.success({ parentPath: path.replace("~", "/home/me").slice(0, -1) }),
+        describeFailure: (cause) => String(Cause.squash(cause)),
+        isCurrent: () => overrides.isOpen ?? true,
+        save: async (parentDirectory) => {
+          if (overrides.diskFull) return "Disk full";
+          saved.push(parentDirectory);
+          return null;
+        },
+      });
+    expect(await pick("~/demo\\/")).toBeNull();
+    expect(saved).toEqual(["/home/me/demo\\"]);
+    expect(await pick("code")).toContain("Relative paths");
+    expect(await pick("/missing")).toBe("Folder not found");
+    expect(await pick("/srv/code", { isOpen: false })).toBeNull();
+    expect(await pick("/srv/code", { diskFull: true })).toBe("Disk full");
+    expect(saved).toHaveLength(1);
   });
 });
 

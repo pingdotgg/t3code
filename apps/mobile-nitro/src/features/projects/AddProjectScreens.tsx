@@ -15,6 +15,7 @@ import {
   getCloneDirectoryPath,
   getDefaultCloneUrl,
   getNewProjectPathPreview,
+  pickNewProjectParent,
   rememberNewProjectParent,
   getNewProjectPublishTarget,
   getNewProjectPublishTargets,
@@ -556,12 +557,10 @@ function LocalFolderScreen(props: {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const pickNewProjectParent = async (
+  const saveParent = async (
     { environmentId, newProjectsRoot }: AddProjectEnvironment,
     parentDirectory: string,
   ) => {
-    setError(null);
-    setSubmitting(true);
     try {
       await savePreferences({
         newProjectParents: rememberNewProjectParent(
@@ -571,12 +570,18 @@ function LocalFolderScreen(props: {
           newProjectsRoot,
         ),
       });
-      if (navigation.isFocused()) navigation.goBack();
+      return null;
     } catch (cause) {
-      setError(formatQueryError(Cause.fail(cause)));
-    } finally {
-      setSubmitting(false);
+      return formatQueryError(Cause.fail(cause));
     }
+  };
+  const pickParent = async (pick: () => Promise<string | null>) => {
+    setError(null);
+    setSubmitting(true);
+    const failure = await pick();
+    setSubmitting(false);
+    if (failure !== null) setError(failure);
+    else if (navigation.isFocused()) navigation.goBack();
   };
 
   const submit = async () => {
@@ -585,6 +590,28 @@ function LocalFolderScreen(props: {
       return;
     }
     dismissKeyboard();
+    if (newProjectParent !== undefined) {
+      const { environmentId, platform } = environment;
+      await pickParent(() =>
+        pickNewProjectParent(
+          {
+            rawPath: path,
+            platform,
+            browse: (partialPath) =>
+              executeAtomQuery(
+                appAtomRegistry,
+                filesystemEnvironment.browse({ environmentId, input: { partialPath } }),
+                { reportFailure: false },
+              ),
+            describeFailure: formatQueryError,
+            isCurrent: () => navigation.isFocused(),
+            save: (parentDirectory) => saveParent(environment, parentDirectory),
+          },
+          mNow,
+        ),
+      );
+      return;
+    }
     setError(null);
     const resolved = resolveAddProjectPath(
       {
@@ -609,23 +636,6 @@ function LocalFolderScreen(props: {
       return;
     }
     setSubmitting(true);
-    if (newProjectParent !== undefined) {
-      const folder = await executeAtomQuery(
-        appAtomRegistry,
-        filesystemEnvironment.browse({
-          environmentId: environment.environmentId,
-          input: { partialPath: withTrailingPathSeparator(resolved.path) },
-        }),
-        { reportFailure: false },
-      );
-      setSubmitting(false);
-      if (folder._tag === "Failure") {
-        setError(formatQueryError(folder.cause));
-      } else if (navigation.isFocused()) {
-        await pickNewProjectParent(environment, folder.value.parentPath);
-      }
-      return;
-    }
     if (workspace !== undefined) {
       const result = await runAtomCommand(
         appAtomRegistry,
@@ -741,7 +751,8 @@ function LocalFolderScreen(props: {
             ? {
                 defaultPath: environment.newProjectsRoot,
                 onUseDefault: (path: string) => {
-                  if (!submitting) void pickNewProjectParent(environment, path);
+                  if (submitting) return;
+                  void pickParent(() => saveParent(environment, path));
                 },
               }
             : {})}

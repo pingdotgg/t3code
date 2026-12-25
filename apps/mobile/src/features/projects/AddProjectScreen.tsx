@@ -22,6 +22,7 @@ import {
   getCloneDirectoryName,
   getDefaultCloneUrl,
   getNewProjectPathPreview,
+  pickNewProjectParent,
   rememberNewProjectParent,
   getNewProjectPublishTarget,
   getNewProjectPublishTargets,
@@ -1610,12 +1611,10 @@ export function AddProjectLocalFolderScreen(props: {
   const gt = useGT();
   const m = useMessages();
 
-  const pickNewProjectParent = async (
+  const saveParent = async (
     { environmentId, newProjectsRoot }: EnvironmentOption,
     parentDirectory: string,
   ) => {
-    setError(null);
-    setIsSubmitting(true);
     const saved = await savePreferences({
       transform: (current) => ({
         newProjectParents: rememberNewProjectParent(
@@ -1626,17 +1625,37 @@ export function AddProjectLocalFolderScreen(props: {
         ),
       }),
     });
+    return AsyncResult.isFailure(saved) ? errorMessage(Cause.squash(saved.cause), m) : null;
+  };
+  const pickParent = async (pick: () => Promise<string | null>) => {
+    setError(null);
+    setIsSubmitting(true);
+    const failure = await pick();
     setIsSubmitting(false);
-    if (AsyncResult.isFailure(saved)) {
-      setError(errorMessage(Cause.squash(saved.cause), m));
-    } else if (navigation.isFocused()) {
-      navigation.goBack();
-    }
+    if (failure !== null) setError(failure);
+    else if (navigation.isFocused()) navigation.goBack();
   };
 
   const submitPath = async () => {
     if (!environment || !canCreateProject || isBrowseNavigating || isSubmitting) return;
     if (workspace && !canCreateProjectInEnvironment(environment.connectionState)) return;
+    if (newProjectParent !== null) {
+      const { environmentId, platform } = environment;
+      await pickParent(() =>
+        pickNewProjectParent(
+          {
+            rawPath: pathInput,
+            platform,
+            browse: (partialPath) => loadBrowsePath({ environmentId, input: { partialPath } }),
+            describeFailure: (cause) => errorMessage(Cause.squash(cause), m),
+            isCurrent: () => navigation.isFocused(),
+            save: (parentDirectory) => saveParent(environment, parentDirectory),
+          },
+          m,
+        ),
+      );
+      return;
+    }
     setError(null);
     const resolved = resolveAddProjectPath(
       {
@@ -1652,19 +1671,6 @@ export function AddProjectLocalFolderScreen(props: {
     }
 
     setIsSubmitting(true);
-    if (newProjectParent !== null) {
-      const folder = await loadBrowsePath({
-        environmentId: environment.environmentId,
-        input: { partialPath: withTrailingPathSeparator(resolved.path) },
-      });
-      setIsSubmitting(false);
-      if (AsyncResult.isFailure(folder)) {
-        setError(errorMessage(Cause.squash(folder.cause), m));
-      } else if (navigation.isFocused()) {
-        await pickNewProjectParent(environment, folder.value.parentPath);
-      }
-      return;
-    }
     if (workspace !== undefined) {
       const result = await moveWorkspace({
         environmentId: workspace.environmentId,
@@ -1741,7 +1747,8 @@ export function AddProjectLocalFolderScreen(props: {
               ? {
                   defaultPath: environment.newProjectsRoot,
                   onUseDefault: (path: string) => {
-                    if (!isSubmitting) void pickNewProjectParent(environment, path);
+                    if (isSubmitting) return;
+                    void pickParent(() => saveParent(environment, path));
                   },
                 }
               : {})}

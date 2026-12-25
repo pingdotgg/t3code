@@ -4,7 +4,7 @@ import type { ProjectScript } from "@t3tools/contracts/project";
 import { VcsProcessSpawnError } from "@t3tools/contracts/vcs";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { foldLatinDiacritics, newProjectFolderName } from "@t3tools/shared/path";
+import { foldLatinDiacritics, isWslSharePath, newProjectFolderName } from "@t3tools/shared/path";
 import { namedProjectId } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -438,6 +438,10 @@ const make = Effect.gen(function* () {
     function* (parentDirectory: string) {
       // A relative path would resolve against the server's working directory.
       if (!path.isAbsolute(expandHomePath(parentDirectory, yield* HostProcess.HomeDirectory))) {
+        return yield* new NamedProjectParentError({ parentDirectory });
+      }
+      // Registering the project would refuse it, but only after its folder and repository exist.
+      if (isWslSharePath(parentDirectory) && (yield* HostProcess.isWindows)) {
         return yield* new NamedProjectParentError({ parentDirectory });
       }
       return yield* workspacePaths
