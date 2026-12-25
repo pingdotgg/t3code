@@ -840,16 +840,15 @@ function BrowserSearchEngineSetting() {
   );
 }
 
-function PullRequestLinksOpenInAppSetting() {
+export function PullRequestLinksOpenInAppSetting() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const openInApp = useClientSettings((settings) => settings.pullRequestLinksOpenInApp);
-  const updateSettings = useUpdateScopedSettings();
+  const updateSettings = useUpdatePrimarySettings();
 
   return (
     <SettingsRow
       {...searchableSetting("pull-request-links-open-in-app")}
-      devicePreference
       description={gt`Clicking a pull request or issue link opens it in T3 Code. Turn off to open these links like any other link.`}
       resetAction={
         openInApp ? null : (
@@ -1705,6 +1704,7 @@ export function BrowserSettingsPanel() {
       <SettingsSection id="browser" title={gt`Browsing`}>
         <SettingsUnavailableGroup message={desktopOnlyMessage}>
           <BrowserProfilesSetting disabled={desktopOnly} />
+          <BrowserLinkTargetSetting disabled={desktopOnly} />
           <BrowserAutoShowFloatingPreviewSetting disabled={desktopOnly} />
         </SettingsUnavailableGroup>
         {/* Not desktop-only: web clients search from server-run browser tabs too. */}
@@ -1722,12 +1722,6 @@ export function BrowserSettingsPanel() {
             <BrowserAppearanceSetting disabled={desktopOnly} />
           </SettingsUnavailableGroup>
         </AdvancedSettings>
-      </SettingsSection>
-      <SettingsSection id="browser-links" title={gt`Links`}>
-        <SettingsUnavailableGroup message={desktopOnlyMessage}>
-          <BrowserLinkTargetSetting disabled={desktopOnly} />
-        </SettingsUnavailableGroup>
-        <PullRequestLinksOpenInAppSetting />
       </SettingsSection>
       <SettingsSection id="browser-recordings" title={gt`Recordings`}>
         <SettingsUnavailableGroup message={desktopOnlyMessage}>

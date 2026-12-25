@@ -1444,7 +1444,7 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "pull-request-links-open-in-app",
     title: msg("Open pull requests and issues in T3 Code"),
-    to: "/settings/browser",
+    to: "/settings/diffs",
     searchTerms: [
       `pr commit issue links ${SOURCE_CONTROL_HOST_LABELS} linear jira browser external click default pull request view panel`,
     ],

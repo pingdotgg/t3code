@@ -17,8 +17,7 @@ Configure defaults in **Settings → Browser**:
 
 - **Browser profiles**: Maintain separate cookie/storage profiles and set a **Default browser profile**. Desktop users can copy signed-in cookies from Chrome, Safari, Firefox, Zen, or Helium ([Import browser sessions](./browser-import.md)).
 - **Viewport, zoom & appearance**: Set **Default browser viewport** (fill, freeform, or phone/tablet presets with portrait/landscape rotation), **Default browser zoom**, and **Default browser appearance** (system/light/dark).
-- **Search engine**: Choose what the address bar searches.
-- **Links**: **Open links in** sets where links open. Turn off **Open pull requests and issues in T3 Code** to open pull request, issue, and local commit links like any other link (`Cmd/Ctrl+Click` opens in your default browser either way).
+- **Links & search**: Configure **Open links in** and **Search engine**.
 
 ## Pick elements, annotate, and record
 
