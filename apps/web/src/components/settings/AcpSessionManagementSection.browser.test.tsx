@@ -176,6 +176,10 @@ it("keeps Delete off and Import retryable after a failed history copy", async ()
   await screen.click("Import");
   await expect.element(screen.getByRole("button", { name: "Delete", exact: true })).toBeDisabled();
   await expect.element(screen.getByRole("button", { name: "Import", exact: true })).toBeEnabled();
+  await screen.click("Import");
+  await expect
+    .element(screen.getByRole("link", { name: "Open thread" }))
+    .toHaveAttribute("href", "/remote-device/thread-imported");
 });
 
 it.each([true, false])(
