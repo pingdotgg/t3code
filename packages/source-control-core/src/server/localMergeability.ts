@@ -1,4 +1,4 @@
-import type { PullRequestMergeability } from "@t3tools/contracts";
+import type { PullRequestMergeability } from "@t3tools/contracts/pullRequest";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 
