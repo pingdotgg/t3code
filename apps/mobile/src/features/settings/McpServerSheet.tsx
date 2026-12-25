@@ -48,6 +48,7 @@ import { Sheet } from "../../components/ui/Sheet";
 import { type SheetFormHandle, SheetFormScrollView } from "../../components/ui/SheetFormScrollView";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
+import { ArgumentsSection } from "./ArgumentsSection";
 import { toolCommands, useAllToolsEnvironments } from "./tools";
 
 type FormSection = ReturnType<typeof draftProblemSection> | "environments";
@@ -73,7 +74,7 @@ export function McpServerSheet(props: {
   const [draft, setDraft] = useState(() => toolFormDraft(mode, environments, environmentIds));
   const saving = choice.saving.size > 0;
   const targets = toolFormTargets(mode, environments, environmentIds, draft, choice);
-  const { listed, chosen, waiting, startup, fixed } = targets;
+  const { listed, chosen, waiting, canSetStartup, fixed } = targets;
   const fixedNote = environmentFormFixedNote(targets);
   const [attempted, setAttempted] = useState(false);
   const environmentProblem = environmentFormProblem(targets, attempted && !saving, m);
@@ -333,16 +334,11 @@ export function McpServerSheet(props: {
           </View>
         ) : null}
         {http ? null : (
-          <ListSection title={gt`Arguments`} footer={gt`One per line`}>
-            <ListInputRow
-              accessibilityLabel={gt`Arguments`}
-              value={draft.args}
-              keyboard="verbatim"
-              disabled={fixed}
-              multiline
-              onChangeText={(args) => update({ args })}
-            />
-          </ListSection>
+          <ArgumentsSection
+            rows={draft.args}
+            locked={fixed}
+            onChange={(args) => update({ args })}
+          />
         )}
         <View
           onLayout={({ nativeEvent }) => {
@@ -379,12 +375,12 @@ export function McpServerSheet(props: {
             />
           </ListSection>
         </View>
-        {http || startup === null ? null : (
+        {http ? null : (
           <ListSection footer={m(STARTUP_HINT)}>
             <ListToggleRow
               label={m(STARTUP_LABEL)}
               value={draft.eager}
-              disabled={fixed || startup === "locked"}
+              disabled={fixed || !canSetStartup}
               onValueChange={(eager) => update({ eager })}
             />
           </ListSection>

@@ -1,5 +1,4 @@
 import {
-  environmentFormFixedNote,
   environmentFormProblem,
   settleFormSave,
   startFormSave,
@@ -50,12 +49,10 @@ import { useGT, useMessages } from "gt-react-native";
 import { Fragment, useState } from "react";
 import { Keyboard, View } from "react-native";
 
-import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { ListActionRow } from "../../components/ui/ListActionRow";
-import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListInputRow } from "../../components/ui/ListInputRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { ListSection } from "../../components/ui/ListSection";
@@ -67,6 +64,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { uuidv4 } from "../../lib/uuid";
 import { serverEnvironment } from "../../state/server";
 import { MatrixListRow } from "./components/EnvironmentMatrix";
+import { FormEnvironments } from "./FormEnvironments";
 import { ProviderConfigSections } from "./ProviderFields";
 import { ProviderVariableSections, SecretValueSections } from "./ProviderSecretSheets";
 import { ProviderAccount } from "./ProviderAccount";
@@ -394,18 +392,23 @@ export function AddProviderSheet(props: {
       ? undefined
       : () => {
           closing.asked();
-          Dialog.alert(m(question.title), m(question.message), [
-            { text: m(question.stay), style: "cancel" },
-            {
-              text: m(question.leave),
-              style: "destructive",
-              onPress: () => {
-                const missed = closing.close();
-                setDiscarded(true);
-                if (missed !== null && view !== null) reportFailure(missed, view.title);
+          Dialog.alert(
+            m(question.title),
+            m(question.message),
+            [
+              { text: m(question.stay), style: "cancel" },
+              {
+                text: m(question.leave),
+                style: "destructive",
+                onPress: () => {
+                  const missed = closing.close();
+                  setDiscarded(true);
+                  if (missed !== null && view !== null) reportFailure(missed, view.title);
+                },
               },
-            },
-          ]);
+            ],
+            { cancelable: true },
+          );
         };
   const { featured, more, agents } = newProviderOptions(environments);
 
@@ -545,48 +548,17 @@ function EnvironmentChoices(props: {
   readonly form: NewProviderForm;
   readonly onChange: UpdateForm;
 }) {
-  const gt = useGT();
-  const m = useMessages();
   const { view, form, onChange } = props;
-  const { targets } = view;
-  const saving = form.choice.saving.size > 0;
-  const fixedNote = environmentFormFixedNote(targets);
   return (
-    <ListSection
-      separated
-      title={gt`Environments`}
-      problem={environmentFormProblem(targets, form.attempted && !saving, m)}
-      footer={fixedNote === null ? undefined : m(fixedNote)}
-    >
-      {targets.listed.map((entry) => {
-        const { environment, picked, saved, blocked } = entry;
-        const note = newProviderEnvironmentNote(view, entry);
-        return (
-          <ListChoiceRow
-            key={environment.environmentId}
-            multiple
-            label={environment.label}
-            leading={
-              <EnvironmentMachineSymbol
-                kind={environment.machine}
-                size={22}
-                tintColorClassName="accent-icon-muted"
-              />
-            }
-            {...(note === null ? {} : { description: m(note) })}
-            {...(blocked === null ? {} : { dimmed: true })}
-            selected={saved || picked}
-            // One that can't take it can still be let go of.
-            disabled={saving || saved || (blocked !== null && !picked)}
-            onPress={() =>
-              onChange((current) =>
-                toggleNewProviderEnvironment(current, environment.environmentId),
-              )
-            }
-          />
-        );
-      })}
-    </ListSection>
+    <FormEnvironments
+      targets={view.targets}
+      attempted={form.attempted}
+      saving={form.choice.saving.size > 0}
+      note={(entry) => newProviderEnvironmentNote(view, entry)}
+      onToggle={(environmentId) =>
+        onChange((current) => toggleNewProviderEnvironment(current, environmentId))
+      }
+    />
   );
 }
 
@@ -709,7 +681,7 @@ function ProviderDetails(props: {
           <View onLayout={({ nativeEvent }) => scroller.place("id", nativeEvent.layout.y)}>
             <ListSection
               problem={problems.has("id") ? (view.idProblem ?? undefined) : undefined}
-              footer={gt`Letters, digits, '-', or '_'.`}
+              footer={gt`How settings files refer to this provider. It can't be changed later.`}
             >
               <ListInputRow
                 label={gt`Instance ID`}
@@ -774,12 +746,7 @@ function VariableRows(props: {
   const [problem] = props.attempted ? variableProblems.values() : [];
   return (
     <View onLayout={({ nativeEvent }) => props.onPlace("variables", nativeEvent.layout.y)}>
-      <ListSection
-        separated
-        title={gt`Environment variables`}
-        problem={problem}
-        footer={gt`Sensitive values are stored separately and never returned to the app.`}
-      >
+      <ListSection separated title={gt`Environment variables`} problem={problem}>
         {listedVariables.map((variable) => (
           <ListRow
             key={variable.id}
@@ -827,6 +794,7 @@ function SignInPage({ view }: { readonly view: NewProviderView }) {
               <ProviderAccount
                 environment={environment}
                 provider={account}
+                always
                 title={status === null ? title : undefined}
               />
             )}
