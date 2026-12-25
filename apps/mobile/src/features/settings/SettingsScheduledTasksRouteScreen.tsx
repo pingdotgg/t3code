@@ -1838,7 +1838,7 @@ function ScheduledTaskTemplates({
               {m(template.description)}
             </Text>
             <Text className="text-sm text-foreground-muted" numberOfLines={1}>
-              {m(template.badge)}
+              {m(template.badge(formatTime))}
             </Text>
           </View>
           <Button
