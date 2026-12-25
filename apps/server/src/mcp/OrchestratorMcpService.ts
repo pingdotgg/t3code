@@ -26,10 +26,13 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import {
+  ORCHESTRATOR_MCP_PROMPT_MAX_BYTES,
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
   OrchestratorMcpFailure,
+  orchestratorMcpPromptTooLargeMessage,
   orchestratorMcpThreadMovedTo,
   orchestratorMcpThreadReadOnly,
+  utf8ByteLength,
   type OrchestratorMcpCapabilitiesInput,
   type OrchestratorMcpCapabilitiesResult,
   type OrchestratorMcpModelOption,
@@ -4479,6 +4482,13 @@ const make = Effect.gen(function* () {
       } satisfies OrchestratorMcpThreadReadResult;
     }),
     sendToThread: Effect.fn("OrchestratorMcpService.sendToThread")(function* (scope, input) {
+      const messageBytes = utf8ByteLength(input.message);
+      if (messageBytes > ORCHESTRATOR_MCP_PROMPT_MAX_BYTES) {
+        return yield* failure(
+          "invalid_request",
+          orchestratorMcpPromptTooLargeMessage(messageBytes),
+        );
+      }
       const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
       yield* assertLiveCallerForOtherThread(scope, parent, target);
       yield* assertTargetWithinLimits(limits, target.thread, scope.client);
