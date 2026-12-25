@@ -13,6 +13,7 @@ type ToolComplete = CopilotEventOf<"tool.execution_complete">["data"];
 export interface CopilotToolCall {
   readonly start: ToolStart;
   readonly complete?: ToolComplete | undefined;
+  readonly proposedDiff?: string | undefined;
   /** Output streamed before the tool finished. */
   readonly streamedOutput: string;
 }
@@ -161,7 +162,13 @@ export function copilotToolItem(
     };
   }
   if (EDIT_TOOLS.has(start.toolName) || edits.length > 0) {
-    const diff = complete?.success === true ? complete.result?.detailedContent?.trim() : undefined;
+    const diff = (
+      complete === undefined
+        ? tool.proposedDiff
+        : complete.success
+          ? complete.result?.detailedContent
+          : undefined
+    )?.trim();
     const operation =
       edits.length === 1
         ? edits[0]?.kind

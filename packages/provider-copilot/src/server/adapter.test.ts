@@ -56,7 +56,7 @@ const askToWrite = (session: FakeCopilotSession, file: string, humanOnly = false
         ...(humanOnly ? { requiresHumanApproval: true } : {}),
       } as never,
     ),
-  );
+  ).then((answer) => (answer?.kind === "attributed" ? answer.result : answer));
 };
 
 const launchBackgroundAgent = (session: FakeCopilotSession, message: CopilotMessageOptions) => {
@@ -388,7 +388,8 @@ describe("CopilotAdapter", () => {
             onSend: (session, message) => {
               session.readPrompt(message);
               void askToWrite(session, `${CWD}/a.ts`, humanOnly).then((answer) => {
-                result = answer?.kind;
+                // Copilot abandons the turn after a refusal that carries no feedback.
+                result = answer?.kind === "reject" && answer.feedback ? "refused" : answer?.kind;
                 session.idle();
               });
             },
@@ -397,7 +398,7 @@ describe("CopilotAdapter", () => {
           const pending = yield* turn.awaitRequest();
           yield* turn.respond({ requestId: pending.id, decision: "decline" });
           yield* turn.awaitTerminal();
-          assert.equal(result, "reject");
+          assert.equal(result, "refused");
         }),
       ),
     );

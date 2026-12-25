@@ -47,6 +47,7 @@ interface ActiveTool {
   readonly ordinal: number;
   readonly startedAt: DateTime.Utc;
   readonly start: CopilotToolCall["start"];
+  proposedDiff?: string;
   streamedOutput: string;
 }
 
@@ -330,6 +331,7 @@ export function makeCopilotProjection(options: {
       copilotToolItem(itemBase({ ...tool, lane, nodeId, status, now }), {
         start: tool.start,
         complete,
+        proposedDiff: tool.proposedDiff,
         streamedOutput: tool.streamedOutput,
       }),
     );
@@ -350,6 +352,18 @@ export function makeCopilotProjection(options: {
       streamedOutput: "",
     };
     lane.tools.set(start.toolCallId, tool);
+    yield* writeTool(lane, tool, "running");
+  });
+
+  /** Shows an edit while the user decides whether to allow it. */
+  const proposeEdit = Effect.fnUntraced(function* (
+    lane: CopilotLane,
+    toolCallId: string,
+    diff: string,
+  ) {
+    const tool = lane.tools.get(toolCallId);
+    if (tool === undefined) return;
+    tool.proposedDiff = diff;
     yield* writeTool(lane, tool, "running");
   });
 
@@ -748,6 +762,7 @@ export function makeCopilotProjection(options: {
     appendText,
     completeText,
     startTool,
+    proposeEdit,
     completeTool,
     appendToolOutput,
     settleLane,

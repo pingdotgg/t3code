@@ -66,6 +66,7 @@ import {
   copilotQuestionAnswer,
   describeCopilotApproval,
   T3_MCP_SERVER,
+  USER_ANSWER,
 } from "./requests.ts";
 import {
   acceptAssistedApproval,
@@ -136,6 +137,8 @@ interface CopilotRequest {
   /** The MCP server asking, when Copilot names that instead of the tool call. */
   readonly mcpServer?: string | undefined;
   readonly item: RequestItem;
+  /** The edit an approval is about, shown on the tool call it belongs to. */
+  readonly diff?: string | undefined;
   /** False when the response lacks what this request needs. */
   readonly answer: (
     response: Omit<ProviderAdapter.ProviderAdapterRuntimeRequestResponseInput, "requestId">,
@@ -503,6 +506,12 @@ const WORK_EVENTS: ReadonlySet<CopilotEvent["type"]> = new Set([
   "assistant.message_delta",
   "assistant.reasoning_delta",
   "tool.execution_start",
+]);
+
+const SETTLED_REQUEST_EVENTS: ReadonlySet<CopilotEvent["type"]> = new Set([
+  "permission.completed",
+  "user_input.completed",
+  "elicitation.completed",
 ]);
 
 const MODEL_OUTPUT_EVENTS: ReadonlySet<CopilotEvent["type"]> = new Set(
@@ -1465,6 +1474,16 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         );
       });
 
+      /** Copilot settled a request without T3's answer, so nobody waits for one any more. */
+      const dismissRequest = Effect.fnUntraced(function* (state: ThreadState, nativeId: string) {
+        yield* cancelRequests(({ request }) => request.nativeRequestId === nativeId);
+        const held = state.wake?.held ?? [];
+        const index = held.findIndex(
+          (entry) => entry.type === "request" && entry.request.nativeRequestId === nativeId,
+        );
+        if (index !== -1) held.splice(index, 1);
+      });
+
       const handleThreadInput = Effect.fnUntraced(function* (
         state: ThreadState,
         input: ThreadInput,
@@ -1480,6 +1499,10 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
               ? undefined
               : [...state.agents.values()].find(({ lane }) => asked(lane));
           const lane = agent?.parent ?? state.turn?.lane;
+          if (request.diff && request.toolCallId !== undefined) {
+            const caller = agent?.lane ?? state.turn?.lane;
+            if (caller) yield* projection.proposeEdit(caller, request.toolCallId, request.diff);
+          }
           if (lane !== undefined) {
             return yield* openRequest(
               lane,
@@ -1492,6 +1515,9 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           return yield* holdForWake(state, input);
         }
         const { event } = input;
+        if (SETTLED_REQUEST_EVENTS.has(event.type) && "requestId" in event.data) {
+          return yield* dismissRequest(state, `${state.nativeId}:${event.data.requestId}`);
+        }
         if (event.agentId !== undefined) {
           return yield* handleAgentEvent(state, event.agentId, event);
         }
@@ -1726,6 +1752,8 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           }
         };
 
+        /** What the user allowed for a running call: Copilot asks for a path, then for the call itself. */
+        const approved = new Map<string, string>();
         const autoTier = copilotAutoTier(selection);
         return {
           model: copilotModel(selection),
@@ -1738,25 +1766,39 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           events: {
             streaming: true,
             includeSubAgentStreamingEvents: true,
-            onEvent: (event) => push({ type: "event", event }),
+            onEvent: (event) => {
+              if (event.type === "tool.execution_complete") approved.delete(event.data.toolCallId);
+              push({ type: "event", event });
+            },
           },
           permissions: {
             mode: copilotPermissionMode(state.policy.runtimeMode),
             ...(config.user.sandbox === undefined ? {} : { sandbox: config.user.sandbox }),
-            onRequest: async (_request, invocation) => {
+            onRequest: async (request, invocation) => {
               if (autoApproves(invocation)) return { kind: "approve-once" };
+              const { toolCallId } = request;
+              const operation = JSON.stringify(request);
+              if (
+                toolCallId !== undefined &&
+                invocation.requiresHumanApproval !== true &&
+                approved.get(toolCallId) === operation
+              ) {
+                approved.delete(toolCallId);
+                return { kind: "approve-once" };
+              }
               if (
                 invocation.requiresHumanApproval !== true &&
                 invocation.canAcceptAssistedApproval === true
               )
                 return acceptAssistedApproval();
               const { promptRequest } = invocation;
-              const approval = describeCopilotApproval(promptRequest);
+              const approval = describeCopilotApproval(request, invocation);
               return ask<CopilotPermissionResult>(
                 invocation.requestId,
                 { kind: "user-not-available" },
                 (resolve) => ({
                   toolCallId: promptRequest?.toolCallId,
+                  ...(request.kind === "write" ? { diff: request.diff } : {}),
                   item: {
                     type: "approval_request",
                     requestKind: approval.requestKind,
@@ -1774,7 +1816,15 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                   },
                   answer: ({ decision, feedback }) => {
                     if (decision === undefined) return false;
-                    resolve(copilotPermissionResult(approval, decision, feedback));
+                    const result = copilotPermissionResult(approval, decision, feedback);
+                    if (
+                      promptRequest?.kind === "path" &&
+                      toolCallId !== undefined &&
+                      result.kind !== "reject"
+                    ) {
+                      approved.set(toolCallId, operation);
+                    }
+                    resolve({ kind: "attributed", result, decisionContext: USER_ANSWER });
                     return true;
                   },
                 }),
@@ -1783,13 +1833,18 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           },
           interaction: {
             onUserInputRequest: (request: CopilotUserInputRequest) =>
-              ask<{ answer: string; wasFreeform: boolean }>(
+              ask<
+                ReturnType<typeof copilotQuestionAnswer> & { decisionContext?: typeof USER_ANSWER }
+              >(
                 request.requestId,
                 { answer: "The user did not answer.", wasFreeform: true },
                 (resolve) => ({
                   item: { type: "user_input_request", questions: [copilotQuestion(request)] },
                   answer: ({ answers }) => {
-                    resolve(copilotQuestionAnswer(request, answers ?? {}));
+                    resolve({
+                      ...copilotQuestionAnswer(request, answers ?? {}),
+                      decisionContext: USER_ANSWER,
+                    });
                     return true;
                   },
                 }),
@@ -1841,7 +1896,10 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                     answer: ({ decision }) => {
                       if (decision === undefined) return false;
                       const accepted = decision !== "decline" && decision !== "cancel";
-                      resolve(accepted ? { action: "accept", content: {} } : { action: "decline" });
+                      resolve({
+                        ...(accepted ? { action: "accept", content: {} } : { action: "decline" }),
+                        decisionContext: USER_ANSWER,
+                      });
                       return true;
                     },
                   }),
@@ -1865,8 +1923,8 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                   item: { type: "user_input_request", questions: form.questions },
                   answer: ({ answers }) => {
                     const content = answers === undefined ? undefined : form.content(answers);
-                    resolve(
-                      content === undefined
+                    resolve({
+                      ...(content === undefined
                         ? { action: "decline" }
                         : {
                             action: "accept",
@@ -1876,8 +1934,9 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                                 typeof value === "object" ? [...value] : value,
                               ]),
                             ),
-                          },
-                    );
+                          }),
+                      decisionContext: USER_ANSWER,
+                    });
                     return true;
                   },
                 }),

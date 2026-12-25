@@ -62,6 +62,7 @@ export type CopilotTask = Awaited<ReturnType<SdkSession["rpc"]["tasks"]["list"]>
 export type CopilotPermissionHandler = NonNullable<
   NonNullable<CopilotSessionOptions["permissions"]>["onRequest"]
 >;
+export type CopilotPermissionRequest = Parameters<CopilotPermissionHandler>[0];
 export type CopilotPermissionInvocation = Parameters<CopilotPermissionHandler>[1];
 export type CopilotPermissionResult = Awaited<ReturnType<CopilotPermissionHandler>>;
 export type CopilotPermissionMode = NonNullable<
