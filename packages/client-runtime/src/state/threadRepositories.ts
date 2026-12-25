@@ -812,8 +812,10 @@ function patchInFolder(patch: string, folder: string): string {
       }
       if (!paths || !line.startsWith("Binary files ")) return line;
       // A filename can contain " and ". Use the paths from this file's diff header.
-      const before = line.startsWith("Binary files /dev/null and ") ? "/dev/null" : paths[0];
-      const after = line.endsWith(" and /dev/null differ") ? "/dev/null" : paths[1];
+      const before =
+        line === `Binary files /dev/null and ${paths[1]} differ` ? "/dev/null" : paths[0];
+      const after =
+        line === `Binary files ${paths[0]} and /dev/null differ` ? "/dev/null" : paths[1];
       return line === `Binary files ${before} and ${after} differ`
         ? // oxlint-disable-next-line t3code/no-untranslated-copy -- a line of Git patch text, parsed as a diff
           `Binary files ${pathInFolder(before, folder, "a/")} and ${pathInFolder(after, folder, "b/")} differ`
