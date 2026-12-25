@@ -48,10 +48,7 @@ class T3NativeControlsModule : Module() {
       controller.isAppearanceLightNavigationBars = light
     }.runOnQueue(Queues.MAIN)
 
-    Function("is24HourFormat") {
-      val context = appContext.reactContext ?: error("The app is not active.")
-      DateFormat.is24HourFormat(context)
-    }
+    Function("is24HourFormat", ::is24HourFormat)
 
     AsyncFunction("consumeLaunchIntent", ::consumeLaunchIntent).runOnQueue(Queues.MAIN)
 
@@ -148,6 +145,9 @@ class T3NativeControlsModule : Module() {
 
   private fun decompressText(data: ByteArray): String =
     GZIPInputStream(data.inputStream()).bufferedReader().use { it.readText() }
+
+  private fun is24HourFormat(): Boolean =
+    DateFormat.is24HourFormat(appContext.reactContext ?: error("The app is not active."))
 
   // React Native's WebSocket builds on this client and takes an idle HTTP/1.1 connection from its
   // pool.
