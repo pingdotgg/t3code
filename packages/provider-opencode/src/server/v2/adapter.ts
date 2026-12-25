@@ -708,15 +708,33 @@ const usageLimitResetAt = (body: string | undefined) =>
     Option.getOrNull,
   );
 
+// A refusal inside a response stream has no retryAfterMs; its body repeats the headers instead.
+const decodeStreamRetryAfter = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({ headers: Schema.Struct({ "retry-after": Schema.FiniteFromString }) }),
+  ),
+);
+
 // OpenCode counts the wait on its own Go and free limits from when it recorded the failure.
-const openCodeLimitResetAt = (event: OpenCode2Client.OpenCode2ExecutionFailed) =>
-  event.retryAfterMs !== undefined &&
-  (event.data.error.type === "provider.go-limit" || event.data.error.type === "provider.free-limit")
-    ? DateTime.make(event.created + event.retryAfterMs).pipe(
-        Option.map(DateTime.formatIso),
-        Option.getOrNull,
-      )
-    : null;
+const openCodeLimitResetAt = ({
+  created,
+  data,
+  retryAfterMs,
+}: OpenCode2Client.OpenCode2ExecutionFailed) => {
+  const { type, response } = data.error;
+  if (type !== "provider.go-limit" && type !== "provider.free-limit") return null;
+  return Option.fromUndefinedOr(retryAfterMs).pipe(
+    Option.orElse(() =>
+      Option.map(
+        decodeStreamRetryAfter(response?.body),
+        ({ headers }) => headers["retry-after"] * 1000,
+      ),
+    ),
+    Option.flatMap((wait) => DateTime.make(created + wait)),
+    Option.map(DateTime.formatIso),
+    Option.getOrNull,
+  );
+};
 
 // The free limit covers only OpenCode's free models, which share a launch queue with its paid ones.
 const freeLimitCooldown = ({ code, resetAt }: OrchestrationV2ProviderFailure) =>

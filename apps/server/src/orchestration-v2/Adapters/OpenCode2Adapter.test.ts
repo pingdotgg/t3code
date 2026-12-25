@@ -996,6 +996,22 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     [
       "usage_limit",
       {
+        type: "provider.go-limit",
+        message: "OpenCode Go monthly usage limit reached.",
+        response: {
+          body: JSON.stringify({
+            type: "error",
+            status: 429,
+            error: { type: "GoUsageLimitError", code: "GoUsageLimitError" },
+            headers: { "retry-after": "12625" },
+          }),
+        },
+      },
+      "1970-01-01T03:30:25.001Z",
+    ],
+    [
+      "usage_limit",
+      {
         type: "provider.free-limit",
         message: "Free usage exceeded.",
         status: 429,
