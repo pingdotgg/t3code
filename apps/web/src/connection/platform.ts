@@ -36,11 +36,12 @@ import {
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
-import * as Ref from "effect/Ref";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
@@ -626,6 +627,8 @@ interface CachedPlatformRegistration {
   readonly expiresAtEpochMs?: number;
   readonly refreshAtEpochMs?: number;
   readonly bootstrapToken?: string;
+  /** Came from an automatic re-exchange, so a refusal of it waits for a person or a rotation. */
+  readonly recovered?: true;
 }
 
 export type PrimaryEnvironmentTargetRead =
@@ -665,6 +668,26 @@ export function canReuseCachedPlatformRegistration(
     cached.signature === signature &&
     (cached.refreshAtEpochMs === undefined || nowEpochMs < cached.refreshAtEpochMs)
   );
+}
+
+/**
+ * Whether to exchange the bootstrap token again for a bearer the host refused. A revoked session
+ * may have been revoked on purpose, and a refused recovery would repeat, so only a person asking
+ * to reconnect signs in again after either.
+ */
+export function refusedPlatformBearerRecovery(
+  cached: CachedPlatformRegistration,
+  refused: PlatformConnectionSource.RefusedPlatformBearer | undefined,
+): "automatic" | "requested" | undefined {
+  if (
+    refused === undefined ||
+    cached.registration._tag !== "BearerConnectionRegistration" ||
+    !Equal.equals(cached.registration.credential, refused.credential)
+  ) {
+    return undefined;
+  }
+  if (refused.requested) return "requested";
+  return refused.revoked || cached.recovered === true ? undefined : "automatic";
 }
 
 export function canRetainCachedPlatformRegistrationAfterRefreshFailure(
@@ -732,19 +755,29 @@ export function secondaryRegistrationsToRetainAfterTopologyRead(
   );
 }
 
-const layerPlatformConnectionSource = Layer.effect(
+// One per page, not per connection runtime: the host replaces a desktop session on every
+// bootstrap exchange, so a second runtime exchanging for itself would sign the first one out.
+let platformRegistrationCache: ReadonlyMap<string, CachedPlatformRegistration> = new Map();
+let rejectedSecondaryBootstraps: ReadonlyMap<string, RejectedSecondaryBootstrap> = new Map();
+const refusedSecondaryBearers = new Map<string, PlatformConnectionSource.RefusedPlatformBearer>();
+const platformRegistrationLock = Semaphore.makeUnsafe(1);
+
+export function __resetPlatformRegistrationsForTests(): void {
+  platformRegistrationCache = new Map();
+  rejectedSecondaryBootstraps = new Map();
+  refusedSecondaryBearers.clear();
+}
+
+const layerPlatformConnectionSource = Layer.sync(
   PlatformConnectionSource.PlatformConnectionSource,
-  Effect.gen(function* () {
+  () => {
     if (isHostedStaticApp() || isLocalEnvironmentDisabled()) {
       return PlatformConnectionSource.PlatformConnectionSource.of({
         registrations: Stream.empty,
       });
     }
-    const cacheRef = yield* Ref.make(new Map<string, CachedPlatformRegistration>());
-    const rejectedRef = yield* Ref.make(new Map<string, RejectedSecondaryBootstrap>());
-
     const buildPlatformRegistrations = Effect.gen(function* () {
-      const previous = yield* Ref.get(cacheRef);
+      const previous = platformRegistrationCache;
       const nowEpochMs = yield* Clock.currentTimeMillis;
       const next = new Map<string, CachedPlatformRegistration>();
       const registrations: Array<PlatformConnectionRegistration> = [];
@@ -803,16 +836,25 @@ const layerPlatformConnectionSource = Layer.effect(
           cause: topologyRead.cause,
         });
       } else {
-        const rejected = yield* Ref.get(rejectedRef);
+        const rejected = rejectedSecondaryBootstraps;
         const nextRejected = new Map<string, RejectedSecondaryBootstrap>();
         for (const bootstrap of topologyRead.secondaries) {
           // Token rotation only controls exchange retries; dropping endpoint bearers also clears drafts.
           const endpointSignature = `${bootstrap.httpBaseUrl}|${bootstrap.wsBaseUrl}`;
           const signature = `${endpointSignature}|${bootstrap.bootstrapToken ?? ""}`;
           const cached = previous.get(bootstrap.id);
+          const refusedConnectionId = desktopLocalConnectionId(bootstrap.id);
+          const recovery =
+            cached === undefined
+              ? undefined
+              : refusedPlatformBearerRecovery(
+                  cached,
+                  refusedSecondaryBearers.get(refusedConnectionId),
+                );
           // Rotation may mean a restart; retain the old bearer if the new exchange fails.
           if (
             cached !== undefined &&
+            recovery === undefined &&
             cached.bootstrapToken === bootstrap.bootstrapToken &&
             canReuseCachedPlatformRegistration(cached, endpointSignature, nowEpochMs)
           ) {
@@ -868,8 +910,10 @@ const layerPlatformConnectionSource = Layer.effect(
               ...(bootstrap.bootstrapToken === undefined
                 ? {}
                 : { bootstrapToken: bootstrap.bootstrapToken }),
+              ...(recovery === "automatic" ? { recovered: true as const } : {}),
               ...built.value,
             };
+            refusedSecondaryBearers.delete(refusedConnectionId);
             next.set(bootstrap.id, cacheEntry);
             registrations.push(built.value.registration);
           } else if (
@@ -884,19 +928,32 @@ const layerPlatformConnectionSource = Layer.effect(
             registrations.push(cached.registration);
           }
         }
-        yield* Ref.set(rejectedRef, nextRejected);
+        rejectedSecondaryBootstraps = nextRejected;
       }
 
-      yield* Ref.set(cacheRef, next);
+      platformRegistrationCache = next;
       return registrations as ReadonlyArray<PlatformConnectionRegistration>;
-    }).pipe(Effect.provide(FetchHttpClient.layer));
+    }).pipe(Effect.provide(FetchHttpClient.layer), platformRegistrationLock.withPermits(1));
 
     return PlatformConnectionSource.PlatformConnectionSource.of({
       registrations: Stream.tick(PLATFORM_POLL_INTERVAL).pipe(
         Stream.mapEffect(() => buildPlatformRegistrations),
       ),
+      // Not under the poll's lock: a person reconnecting must not wait for an exchange in flight.
+      bearerRefused: Effect.fn("web.connectionPlatform.bearerRefused")((refused) =>
+        Effect.sync(() => {
+          const pending = refusedSecondaryBearers.get(refused.connectionId);
+          if (
+            refused.requested ||
+            pending?.requested !== true ||
+            !Equal.equals(pending.credential, refused.credential)
+          ) {
+            refusedSecondaryBearers.set(refused.connectionId, refused);
+          }
+        }),
+      ),
     });
-  }),
+  },
 );
 
 const layerEnvironmentOwnedDataCleanup = Layer.succeed(

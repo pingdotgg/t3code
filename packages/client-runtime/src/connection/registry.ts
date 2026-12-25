@@ -38,6 +38,7 @@ import type {
 } from "./model.ts";
 import { ConnectionBlockedError } from "./model.ts";
 import * as Persistence from "../platform/persistence.ts";
+import * as PlatformConnectionSource from "../platform/source.ts";
 import * as EnvironmentSupervisor from "./supervisor.ts";
 import * as ConnectionDriver from "./driver.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
@@ -181,7 +182,11 @@ export class EnvironmentRegistry extends Context.Service<
       | ConnectionAttemptError
       | PlatformEnvironmentRemovalError
     >;
-    readonly retryNow: (environmentId: EnvironmentId) => Effect.Effect<void>;
+    /** `byUser` also lets a platform environment sign in again after its host revoked it. */
+    readonly retryNow: (
+      environmentId: EnvironmentId,
+      options?: { readonly byUser?: boolean },
+    ) => Effect.Effect<void>;
     readonly setEnabled: (
       environmentId: EnvironmentId,
       enabled: boolean,
@@ -258,6 +263,7 @@ export const make = Effect.gen(function* () {
   const driver = yield* ConnectionDriver.ConnectionDriver;
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
   const ssh = yield* ClientCapabilities.SshEnvironmentGateway;
+  const platformSource = yield* PlatformConnectionSource.PlatformConnectionSource;
   const persistedTargets = yield* storage.list;
   const disabledEnvironmentIds = new Set(yield* storage.listDisabled);
   const initialPinnedEnvironmentIds = new Set(yield* storage.listPinned);
@@ -432,6 +438,45 @@ export const make = Effect.gen(function* () {
       return next;
     });
 
+  // A blocked state from before a platform bearer was replaced says nothing about the new one.
+  const blocksBeforeBearerReplaced = new Map<EnvironmentId, SupervisorConnectionState>();
+
+  // The platform keeps supplying a bearer until told its host refused it.
+  const reportRefusedPlatformBearer = Effect.fnUntraced(function* (
+    entry: ConnectionCatalogEntry,
+    state: SupervisorConnectionState,
+    requested: boolean,
+  ) {
+    const bearerRefused = platformSource.bearerRefused;
+    const failure = state.lastFailure;
+    if (
+      bearerRefused === undefined ||
+      state.phase !== "blocked" ||
+      failure?._tag !== "ConnectionBlockedError" ||
+      failure.reason !== "authentication" ||
+      entry.target._tag !== "BearerConnectionTarget" ||
+      !(yield* Ref.get(platformEnvironmentIds)).has(entry.target.environmentId)
+    ) {
+      return;
+    }
+    const connectionId = entry.target.connectionId;
+    const credential = yield* credentials
+      .get(connectionId)
+      .pipe(Effect.orElseSucceed(() => Option.none<ConnectionCredential>()));
+    if (
+      Option.isNone(credential) ||
+      blocksBeforeBearerReplaced.get(entry.target.environmentId) === state
+    ) {
+      return;
+    }
+    yield* bearerRefused({
+      connectionId,
+      credential: credential.value,
+      revoked: failure.failureCause === "session_revoked",
+      requested,
+    });
+  });
+
   const createServiceScope = Effect.fn("EnvironmentRegistry.createServiceScope")(
     (entry: ConnectionCatalogEntry) =>
       Effect.uninterruptible(
@@ -465,7 +510,7 @@ export const make = Effect.gen(function* () {
             Stream.runForEach((state) =>
               state.phase === "blocked" && state.lastFailure?.reason === "unsupported"
                 ? setCompatibility(environmentId, state.lastFailure)
-                : Effect.void,
+                : reportRefusedPlatformBearer(entry, state, false),
             ),
             Effect.forkIn(scope),
           );
@@ -865,6 +910,14 @@ export const make = Effect.gen(function* () {
 
           let bearerReplaced = false;
           if (registration._tag === "BearerConnectionRegistration") {
+            const scope = (yield* SubscriptionRef.get(serviceScopes)).get(target.environmentId);
+            if (bearerChanged && scope !== undefined) {
+              // Recorded before the write, so a report never pairs the old refusal with the new bearer.
+              blocksBeforeBearerReplaced.set(
+                target.environmentId,
+                yield* SubscriptionRef.get(scope.supervisor.state),
+              );
+            }
             const written = yield* credentials
               .put(registration.target.connectionId, registration.credential)
               .pipe(
@@ -879,6 +932,7 @@ export const make = Effect.gen(function* () {
             // Only a bearer that was actually stored can be retried with; a
             // failed write leaves the rejected one in place.
             bearerReplaced = written && bearerChanged;
+            if (!written) blocksBeforeBearerReplaced.delete(target.environmentId);
             applied &&= written;
           }
 
@@ -951,6 +1005,7 @@ export const make = Effect.gen(function* () {
             return next;
           });
           yield* closeServiceScope(environmentId);
+          blocksBeforeBearerReplaced.delete(environmentId);
           yield* SubscriptionRef.update(entries, (current) => {
             const next = new Map(current);
             next.delete(environmentId);
@@ -1275,8 +1330,15 @@ export const make = Effect.gen(function* () {
     (cleanup) => relayAdoptionLock.withPermits(1)(cleanup),
   );
 
-  const retryNow = (environmentId: EnvironmentId) =>
+  const retryNow: EnvironmentRegistry["Service"]["retryNow"] = (environmentId, options) =>
     acquireSupervisor(environmentId).pipe(
+      Effect.tap((supervisor) =>
+        options?.byUser === true
+          ? Effect.all([getEntry(environmentId), SubscriptionRef.get(supervisor.state)]).pipe(
+              Effect.flatMap(([entry, state]) => reportRefusedPlatformBearer(entry, state, true)),
+            )
+          : Effect.void,
+      ),
       Effect.flatMap((supervisor) => supervisor.retryNow),
       Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }),
       Effect.withSpan("EnvironmentRegistry.retryNow"),

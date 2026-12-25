@@ -220,8 +220,18 @@ export function createEnvironmentCatalogAtoms<R, E>(
         Effect.flatMap((registry) => registry.reorderRoutes(input.environmentId, input.routeIds)),
       ),
   });
+  /** For a person asking to reconnect; code that retries on its own uses `nudgeRetry`. */
   const retryNow = createRuntimeCommand(runtime, {
     label: "environment-catalog:retry-now",
+    scheduler: commandScheduler,
+    concurrency: serial,
+    execute: (environmentId: EnvironmentIdType) =>
+      EnvironmentRegistry.EnvironmentRegistry.pipe(
+        Effect.flatMap((registry) => registry.retryNow(environmentId, { byUser: true })),
+      ),
+  });
+  const nudgeRetry = createRuntimeCommand(runtime, {
+    label: "environment-catalog:nudge-retry",
     scheduler: commandScheduler,
     concurrency: serial,
     execute: (environmentId: EnvironmentIdType) =>
@@ -246,6 +256,7 @@ export function createEnvironmentCatalogAtoms<R, E>(
     reorderRoutes,
     removeRelayEnvironments,
     retryNow,
+    nudgeRetry,
     checkHttpOrigin,
     setEnabled,
     setPinned,
