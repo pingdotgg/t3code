@@ -3,12 +3,8 @@ import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
-import {
-  type EnvironmentId,
-  type OrchestrationV2PendingBackgroundTask,
-  type ThreadId,
-  type TurnItemId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2PendingBackgroundTask } from "@t3tools/contracts/orchestrationV2";
 import {
   backgroundWorkHoldsCompletion,
   isPullRequestWatchTask,
@@ -128,7 +124,7 @@ function BackgroundWorkBranchRow({
         aria-hidden
         className="pointer-events-none absolute start-2.5 -top-px bottom-0 w-3 text-muted-foreground opacity-45"
       >
-        {isLast ? null : <span className="absolute inset-y-0 start-0 w-px bg-current" />}
+        {isLast ? null : <span className="absolute inset-y-0 start-0 border-s border-current" />}
         <span className="absolute start-0 top-0 h-[calc(50%+1px)] w-full rounded-es-md border-s border-b border-current" />
       </span>
       {children}

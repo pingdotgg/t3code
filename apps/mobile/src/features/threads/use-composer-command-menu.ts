@@ -1,12 +1,16 @@
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
+import {
+  composerSearchQuery,
+  type ComposerTriggerSnapshot,
+  continueComposerTrigger,
+  sameComposerTrigger,
+  settleComposerSearch,
+} from "@t3tools/client-runtime/composer-editor/trigger-continuation";
 import * as Dialog from "../../components/ui/Dialog";
-import type {
-  EnvironmentId,
-  ProjectId,
-  ServerProvider,
-  ThreadId,
-  ThreadPullRequestLink,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { COMPOSER_CONTEXT_MAX_RECORDS } from "@t3tools/contracts/composerContext";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   type ComposerEnvironmentCandidate,
   type ComposerProjectCandidate,
@@ -14,6 +18,7 @@ import {
   matchComposerProjectItems,
   matchComposerThreadItems,
 } from "@t3tools/client-runtime/composerThreadItems";
+import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import type { ForkLatest } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 
@@ -21,7 +26,6 @@ const EMPTY_THREAD_SHELLS: ReadonlyArray<EnvironmentThreadShell> = [];
 const EMPTY_ENVIRONMENTS: ReadonlyArray<ComposerEnvironmentCandidate> = [];
 const EMPTY_PROJECTS: ReadonlyArray<ComposerProjectCandidate> = [];
 const NO_LINKED_ENVIRONMENTS: ReadonlyMap<EnvironmentId, string> = new Map();
-import { COMPOSER_CONTEXT_MAX_RECORDS } from "@t3tools/contracts";
 import {
   formatComposerContextReference,
   isInsideMarkdownCode,
@@ -41,6 +45,7 @@ import {
   setComposerDraftContext,
   useComposerDraftSelection,
 } from "../../state/use-composer-drafts";
+import { foldSearchText } from "@t3tools/shared/path";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import {
   detectComposerTrigger,
@@ -71,7 +76,7 @@ import {
   rankComposerModelMentions,
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { useAtomRefresh } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { mSource, msg, useGT, useMessages } from "gt-react-native";
 import { useEffect, useState } from "react";
 
@@ -107,8 +112,15 @@ function composerSelectionAtEnd(draftMessage: string): ComposerEditorSelection {
  * still has the text it was placed in. Otherwise the composer's own caret is
  * clamped to the draft, and a caret from another owner starts at the end.
  */
-export function detectComposerMenuTrigger(text: string, cursor: number) {
-  const trigger = detectComposerTrigger(text, cursor);
+export function detectComposerMenuTrigger(
+  text: string,
+  cursor: number,
+  previous?: ComposerTriggerSnapshot | null,
+) {
+  const trigger =
+    previous === undefined
+      ? detectComposerTrigger(text, cursor)
+      : continueComposerTrigger({ previous, text, cursor });
   return trigger && !isInsideMarkdownCode(text, cursor) ? trigger : null;
 }
 
@@ -150,8 +162,7 @@ export function buildComposerSlashCommandItems(
   },
   resolve: MessageResolver = mSource,
 ): ComposerCommandItem[] {
-  const query = input.query.toLowerCase();
-  const nfcQuery = query.normalize("NFC");
+  const query = foldSearchText(input.query);
   const items: ComposerCommandItem[] = "model".includes(query)
     ? [
         {
@@ -210,9 +221,8 @@ export function buildComposerSlashCommandItems(
     });
   }
   for (const command of input.selectedProviderStatus?.slashCommands ?? []) {
-    const name = command.name.toLowerCase();
-    if (!name.includes(query) && !name.normalize("NFC").includes(nfcQuery)) continue;
-    if (name === "fork") continue;
+    if (!foldSearchText(command.name).includes(query)) continue;
+    if (command.name.toLowerCase() === "fork") continue;
     if (command.name === "clear" && input.offersFreshSession) continue;
     if (command.name === "compact" && !input.hasCompactableConversation) continue;
     if (command.name === USAGE_LIMITS_COMMAND.name && input.offersUsageLimits && !input.hasThread) {
@@ -405,22 +415,57 @@ export function useComposerCommandMenu({
     setSelection(nextSelection);
   };
 
-  const trigger = (() => {
-    if (!enabled || selection.start !== selection.end) {
-      return null;
-    }
-    return detectComposerMenuTrigger(draftMessage, selection.end);
+  // Held only while an `@` search is open, so other typing never renders again to store it.
+  const [previousMenu, setPreviousMenu] = useState<{
+    readonly ownerKey: string | null;
+    readonly selectionEnd: number;
+    readonly snapshot: ComposerTriggerSnapshot;
+  } | null>(null);
+  const previous = previousMenu?.ownerKey === ownerKey ? previousMenu : null;
+  // React Native reports `onChangeText` before `onSelectionChange`; move the caret with edits made
+  // at it and hold it until selection catches up, so a typed space keeps `@` open.
+  const triggerCursor = (() => {
+    if (previous === null || selection.end !== previous.selectionEnd) return selection.end;
+    const { text, cursor, trigger: active } = previous.snapshot;
+    if (text === draftMessage) return cursor;
+    return text !== null && active !== null && draftMessage.endsWith(text.slice(cursor))
+      ? cursor + draftMessage.length - text.length
+      : selection.end;
   })();
+  const detectedTrigger =
+    !enabled || selection.start !== selection.end
+      ? null
+      : detectComposerMenuTrigger(draftMessage, triggerCursor, previous?.snapshot ?? null);
+  const trigger =
+    previous !== null && sameComposerTrigger(previous.snapshot.trigger, detectedTrigger)
+      ? previous.snapshot.trigger
+      : detectedTrigger;
+  if (trigger?.kind !== "path") {
+    if (previousMenu !== null) setPreviousMenu(null);
+  } else if (
+    previous === null ||
+    previous.selectionEnd !== selection.end ||
+    previous.snapshot.text !== draftMessage ||
+    previous.snapshot.cursor !== triggerCursor ||
+    previous.snapshot.trigger !== trigger
+  ) {
+    setPreviousMenu({
+      ownerKey,
+      selectionEnd: selection.end,
+      snapshot: { text: draftMessage, cursor: triggerCursor, trigger },
+    });
+  }
+  const pathQuery = trigger?.kind === "path" ? composerSearchQuery(trigger) : "";
   const pathSearch = useComposerPathSearch({
     environmentId,
     cwd: trigger?.kind === "path" ? projectCwd : null,
-    query: trigger?.kind === "path" ? trigger.query : null,
+    query: trigger?.kind === "path" ? pathQuery : null,
   });
   // Mounts older settled threads matching the mention, here and on linked machines, which shells
   // may leave out.
-  useThreadSearch(
+  const threadSearch = useThreadSearch(
     trigger?.kind === "path" && environmentId ? [environmentId, ...linkedEnvironments.keys()] : [],
-    trigger?.kind === "path" ? trigger.query : "",
+    pathQuery,
     { titlesOnly: true },
   );
   const pullRequestSearch = useComposerPullRequestSearch({
@@ -431,7 +476,7 @@ export function useComposerCommandMenu({
     query: trigger?.kind === "pull-request" ? trigger.query : null,
   });
 
-  const items = ((): ComposerCommandItem[] => {
+  const results = ((): ComposerCommandItem[] => {
     if (!trigger) return [];
 
     if (trigger.kind === "pull-request") {
@@ -594,7 +639,7 @@ export function useComposerCommandMenu({
               environmentId,
               linkedEnvironments,
               excludeThreadId: currentThreadId,
-              query: trigger.query,
+              query: pathQuery,
               now,
               threadOpens,
             },
@@ -603,20 +648,20 @@ export function useComposerCommandMenu({
         : [];
       const environmentItems = environmentId
         ? matchComposerEnvironmentItems(
-            { environments, linkedEnvironments, environmentId, query: trigger.query },
+            { environments, linkedEnvironments, environmentId, query: pathQuery },
             messages,
           )
         : [];
       const modelItems =
         modelOptions && modelProviders
-          ? buildComposerModelItems(modelOptions, trigger.query, modelProviders)
+          ? buildComposerModelItems(modelOptions, pathQuery, modelProviders)
           : [];
       return [
         ...threadItems,
         ...environmentItems,
         ...modelItems,
         ...(environmentId
-          ? matchComposerProjectItems({ projects, environmentId, query: trigger.query }).map(
+          ? matchComposerProjectItems({ projects, environmentId, query: pathQuery }).map(
               (item) => ({ ...item, kind: "directory" as const }),
             )
           : []),
@@ -625,7 +670,7 @@ export function useComposerCommandMenu({
           return {
             id: `path:${entry.path}`,
             type: "path" as const,
-            path: entry.path,
+            path: projectPanelPath(entry.path),
             kind: entry.kind,
             label: parts[parts.length - 1] ?? entry.path,
             description: parts.length > 1 ? parts.slice(0, -1).join("/") : "",
@@ -636,6 +681,24 @@ export function useComposerCommandMenu({
 
     return [];
   })();
+  const { items, trigger: settledTrigger } = settleComposerSearch({
+    trigger,
+    results,
+    // Found threads reach `threadShells` only by the time their search has settled.
+    isPending:
+      pathSearch.isPending ||
+      threadSearch.isPending ||
+      (threadSearch.query !== "" && !threadSearch.isSettled),
+  });
+  if (settledTrigger !== trigger) {
+    setPreviousMenu(
+      settledTrigger && {
+        ownerKey,
+        selectionEnd: selection.end,
+        snapshot: { text: draftMessage, cursor: triggerCursor, trigger: settledTrigger },
+      },
+    );
+  }
 
   const insertSkillText = useStableCallback(
     (input: {
@@ -691,7 +754,11 @@ export function useComposerCommandMenu({
       const end = rangeEnd + offset;
       const extended = /\S/u.test(text[end] ?? "") && text[end] !== draftMessage[rangeEnd];
       if (extended && live.end <= end) return;
-      const mapped = detectComposerMenuTrigger(text, extended ? live.end : end);
+      const mapped = detectComposerMenuTrigger(text, extended ? live.end : end, {
+        text: null,
+        cursor: end,
+        trigger: { ...trigger, rangeStart: rangeStart + offset, rangeEnd: end },
+      });
       if (!mapped || mapped.kind !== trigger.kind || mapped.rangeStart !== rangeStart + offset)
         return;
       active = mapped;

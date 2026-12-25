@@ -7,15 +7,15 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  PreviewTabId,
-  ProviderInstanceId,
-  ThreadId,
-  type PreviewAutomationResizeResult,
-  type PreviewAutomationSnapshot,
-  type PreviewAutomationStatus,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PreviewTabId } from "@t3tools/contracts/preview";
+import type {
+  PreviewAutomationResizeResult,
+  PreviewAutomationSnapshot,
+  PreviewAutomationSnapshotMetadata,
+  PreviewAutomationStatus,
+} from "@t3tools/contracts/previewAutomation";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -458,6 +458,7 @@ const dependencies = Layer.mergeAll(
     ),
     isAttached: (key) => Effect.sync(() => desktopRenders(key.tabId)),
     isShown: (key) => shownDesktopTabs.has(key.tabId),
+    isRecording: () => false,
     awaitShown: (key, timeout) =>
       shownDesktopTabs.has(key.tabId)
         ? Effect.succeed(true)
@@ -3147,6 +3148,33 @@ it.live("a click on a native select offers its options to the viewer and takes i
   ).pipe(Effect.provide(layer)),
 );
 
+it.live("a select in a same-origin frame is offered where the viewer sees it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const frame = `<body style='margin: 0'><select style='position: absolute; left: 10px; top: 20px; width: 100px; height: 20px'><option>One</option><option selected>Two</option></select>`;
+      const { viewer, click, output, evaluate } = yield* realSelectPage(
+        `<iframe style="position: absolute; left: 20px; top: 30px; width: 300px; height: 200px; border: 5px solid; padding: 0; transform: scale(2); transform-origin: 0 0" srcdoc="${frame}"></iframe>
+        <iframe sandbox style="position: absolute; left: 20px; top: 500px; width: 300px; height: 200px; border: 0" srcdoc="${frame}"></iframe>`,
+      );
+      yield* click(100, 100);
+      const offers = yield* output("selectMenu");
+      expect(offers, "the frame's select is mapped into the streamed viewport").toEqual([
+        expect.objectContaining({ selectedIndex: 1, x: 50, y: 80, width: 200, height: 40 }),
+      ]);
+      yield* viewer.input({ type: "selectMenu", id: offers[0]!.id, index: 0 });
+      expect(
+        yield* evaluate(
+          `document.querySelector("iframe").contentDocument.querySelector("select").value`,
+        ),
+      ).toBe("One");
+      yield* click(80, 535);
+      expect(yield* output("selectMenu"), "an opaque-origin frame keeps the native press").toEqual(
+        [],
+      );
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.live("a select that page handlers leave empty or unopenable offers no menu", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -3168,6 +3196,38 @@ it.live("a select that page handlers leave empty or unopenable offers no menu", 
       expect(yield* output("selectMenu"), "every option was hidden").toEqual([]);
       yield* click(140, 175);
       expect(yield* output("selectMenu"), "the select was disabled").toEqual([]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("a snapshot's console entries include what the page threw and never caught", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const chromiumBrowser = yield* Effect.acquireRelease(
+        Effect.promise(() => chromium.launch({ headless: true })),
+        (launched) => Effect.promise(() => launched.close()),
+      );
+      const context = yield* Effect.promise(() => chromiumBrowser.newContext());
+      realContextOverride = context;
+      const { broker, tabId } = yield* ready;
+      const page = context.pages()[0]!;
+      yield* Effect.promise(() =>
+        page.setContent(`<button onclick="cart.total()">Total</button>
+          <script>console.error("Cart failed to load")</script>`),
+      );
+      yield* Effect.promise(() =>
+        Promise.all([page.waitForEvent("pageerror"), page.click("button")]),
+      );
+      const { consoleEntries } = yield* broker.invoke<PreviewAutomationSnapshotMetadata>({
+        scope,
+        tabId,
+        operation: "snapshot",
+        input: { pixelsRequired: false },
+      });
+      expect(consoleEntries.map(({ level, text }) => ({ level, text }))).toEqual([
+        { level: "error", text: "Cart failed to load" },
+        { level: "error", text: "Uncaught ReferenceError: cart is not defined" },
+      ]);
     }),
   ).pipe(Effect.provide(layer)),
 );

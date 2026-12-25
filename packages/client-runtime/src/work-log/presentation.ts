@@ -1,14 +1,16 @@
+import type { AssetImageDimensions, AssetResource } from "@t3tools/contracts/assets";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isOrchestrationV2WorkActive,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import {
   isToolLifecycleItemType,
-  type AssetResource,
   type RuntimeItemStatus,
   type ToolActivitySource,
   type ToolActivitySurface,
   type ToolActivityIcon,
-  type OrchestrationV2TurnItem,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerRuntime";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import {
   resolveT3McpSummaryAction,
@@ -20,6 +22,7 @@ import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-im
 import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
 import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { viewedImageMarkdownSource } from "@t3tools/shared/markdownLinks";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import {
@@ -168,7 +171,7 @@ export function providerErrorPresentation(
 }
 
 export interface WorkLogPresentationEntry {
-  readonly questionAnswer?: import("@t3tools/contracts").UserInputAttachmentAnswerPayload;
+  readonly questionAnswer?: import("@t3tools/contracts/providerPolicy").UserInputAttachmentAnswerPayload;
   readonly id: string;
   readonly createdAt: string;
   readonly label: string;
@@ -574,6 +577,32 @@ export function toolGroupAction(entry: WorkLogPresentationEntry): ToolGroupActio
   return (checksFor(entry).action ??= computeToolGroupAction(entry));
 }
 
+/**
+ * The entry a live row names: the latest running one. A provider can mark a whole batch of calls
+ * running at once, and a file read or search ends almost as soon as it starts, so one that still
+ * looks running beside another running tool is waiting for it and gives way.
+ */
+export function latestRunningWork<T>(
+  items: ReadonlyArray<T>,
+  runningEntryOf: (item: T) => WorkLogPresentationEntry | null,
+): T | undefined {
+  let latest: T | undefined;
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index]!;
+    const entry = runningEntryOf(item);
+    if (entry === null) continue;
+    const action = toolGroupAction(entry);
+    const lookup = action === "read" || action === "file-search" || action === "code-search";
+    if (latest === undefined) {
+      if (!lookup) return item;
+      latest = item;
+    } else if (!lookup && action !== "update") {
+      return item;
+    }
+  }
+  return latest;
+}
+
 function computeToolGroupAction(entry: WorkLogPresentationEntry): ToolGroupAction {
   if (entry.itemType === "thread_created") return "thread-create";
   const presentation = resolveWorkEntryToolPresentation(entry);
@@ -637,6 +666,14 @@ export function workEntryViewedImagePath(entry: WorkLogPresentationEntry): strin
     : viewedImagePathOf(entry);
 }
 
+/** The size the image's tool call recorded, used until the asset URL brings the file's own. */
+export function workEntryViewedImageDimensions(
+  entry: WorkLogPresentationEntry,
+): AssetImageDimensions | undefined {
+  const item = entry.structuredPayload;
+  return item?.type === "dynamic_tool" ? item.viewedImageDimensions : undefined;
+}
+
 function viewedImagePathOf(entry: WorkLogPresentationEntry): string | null {
   return (
     viewedImagePreviewPath(entry.viewedImagePath) ??
@@ -656,35 +693,34 @@ export interface ViewedImage {
   readonly path: string;
   /** Only running Reads opened it, so its file may not exist yet; show a placeholder, not a request. */
   readonly pending: boolean;
+  readonly dimensions?: AssetImageDimensions;
 }
 
 /** {@link workEntriesViewedImagePaths}, plus the images a running Read is opening. */
 export function workEntriesViewedImages(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
 ): ViewedImage[] {
-  const pendingByPath = new Map<string, boolean>();
+  const imagesByPath = new Map<string, ViewedImage>();
   for (const entry of entries) {
     if (entry.toolLifecycleStatus === "failed") continue;
     const path = viewedImagePathOf(entry);
     if (path === null) continue;
     const pending = entry.toolLifecycleStatus === "inProgress";
-    pendingByPath.set(path, (pendingByPath.get(path) ?? true) && pending);
+    const earlier = imagesByPath.get(path);
+    const dimensions = workEntryViewedImageDimensions(entry) ?? earlier?.dimensions;
+    imagesByPath.set(path, {
+      path,
+      pending: (earlier?.pending ?? true) && pending,
+      ...(dimensions ? { dimensions } : {}),
+    });
   }
-  return [...pendingByPath].map(([path, pending]) => ({ path, pending }));
+  return [...imagesByPath.values()];
 }
 
 export interface ViewedImageAsset {
   readonly resource: Extract<AssetResource, { readonly _tag: "media-file" }>;
   readonly alt: string;
   readonly srcFragment: string;
-}
-
-/**
- * A tool reports the literal path it read, not a markdown destination. Escape what markdown
- * resolution would decode or split off, so a name like Grok's `sessions/%2FUsers...` survives.
- */
-export function viewedImageMarkdownSource(path: string): string {
-  return /^file:/i.test(path) ? path : path.replace(/[%#?]/g, encodeURIComponent);
 }
 
 export function resolveViewedImageAsset(
@@ -1205,9 +1241,14 @@ function stripBoldMarkers(text: string): string {
   return stripped + text.slice(from);
 }
 
+// Every `[` before the same `]` fails alike, so brackets that are no link are matched and kept whole:
+// retrying from each one is quadratic.
 const unlinkedText = (markdown: string) =>
   markdown
-    .replace(/!?\[([^\]]*)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g, "$1")
+    .replace(
+      /!?\[([^\]]*)(?:$|\](\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\))?)/g,
+      (match, label: string, destination?: string) => (destination === undefined ? match : label),
+    )
     .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, "");
 
 const plainText = (unlinked: string) =>
@@ -1225,9 +1266,48 @@ function firstSentence(text: string): string | undefined {
   return end ? text.slice(0, end.index + end[0].length) : undefined;
 }
 
-export function liveThoughtLine(markdown: string): string {
-  const heading = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/.exec(markdown)?.[1];
-  if (heading !== undefined) return plainText(unlinkedText(heading)).trim();
+const leadingHeadingPattern = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/;
+const headingLinePattern = /^ {0,3}\*\*([^*\r\n]+)\*\*[ \t]*\r?$/;
+const fenceLinePattern = /^( {0,3}(?:(?:[-+*]|\d{1,9}[.)])[ \t]{1,4})+)? {0,3}(`{3,}|~{3,})/;
+
+// Some providers concatenate every `**Heading**` section of a thought into one reasoning item;
+// track the newest completed heading outside fenced code blocks.
+function latestThoughtHeading(markdown: string): string | undefined {
+  let heading = leadingHeadingPattern.exec(markdown)?.[1];
+  if (heading === undefined) return undefined;
+  let fence: { marker: string; indent: number } | undefined;
+  let lineStart = 0;
+  let lineEnd = markdown.indexOf("\n");
+  // Skip the final unterminated line: it may still be streaming (`**Note:**` before ` more text`).
+  while (lineEnd !== -1) {
+    const line = markdown.slice(lineStart, lineEnd);
+    // A list item's fence ends when a nonblank line leaves the item.
+    if (fence?.indent && line.slice(0, fence.indent).trim()) fence = undefined;
+    const content = line.slice(fence?.indent ?? 0);
+    const match = fenceLinePattern.exec(content);
+    if (match) {
+      const marker = match[2]!;
+      const indent = match[1]?.length ?? 0;
+      const info = content.slice(match[0].length);
+      if (!fence) {
+        if (marker[0] === "~" || !info.includes("`")) fence = { marker, indent };
+      } else if (!indent && marker.startsWith(fence.marker) && info.trim() === "") {
+        fence = undefined;
+      }
+    } else if (!fence) {
+      heading = headingLinePattern.exec(line)?.[1] ?? heading;
+    }
+    lineStart = lineEnd + 1;
+    lineEnd = markdown.indexOf("\n", lineStart);
+  }
+  return heading;
+}
+
+export function liveThoughtLine(detail: string, sliceSource?: (text: string) => string): string {
+  const heading = latestThoughtHeading(detail);
+  const source = heading ?? detail;
+  const markdown = sliceSource ? sliceSource(source) : source;
+  if (heading !== undefined) return plainText(unlinkedText(markdown)).trim();
   // Streaming thoughts grow without bound, so read prefixes ending at a blank line, doubling in
   // length, until one shows the first sentence. Only links and code spans reach across a blank
   // line, so a prefix with none left open reads the same as the whole text up to its end. A prefix

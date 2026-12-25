@@ -168,13 +168,22 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         const clock = yield* Clock.Clock;
         const restarted = yield* Deferred.make<void>();
         const restart = Deferred.succeed(restarted, undefined).pipe(Effect.asVoid);
-        const shutdown = (file: FileSystem.File.Info, requestedAt: number) =>
+        const shutdown = (
+          file: FileSystem.File.Info,
+          requestedAt: number,
+          expectedAutoVacuum = 0,
+        ) =>
           DatabaseMaintenance.withReclaimOnExit(
             paths,
             Effect.gen(function* () {
               const pending = yield* DatabaseMaintenance.ReclaimOnExit;
               if (!pending) return yield* Effect.die("Missing restart handler");
-              yield* Deferred.succeed(pending, { file, requestedAt, restart });
+              yield* Deferred.succeed(pending, {
+                file,
+                autoVacuum: expectedAutoVacuum,
+                requestedAt,
+                restart,
+              });
               return yield* Effect.never;
             }),
           ).pipe(Effect.provideService(Clock.Clock, { ...clock, sleep: () => Effect.void }));
@@ -248,6 +257,11 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         // Same file, but someone already enabled incremental vacuum before shutdown.
         yield* shutdown(file, requestedAt);
         assert.equal(yield* fs.readFileString(failure), changed);
+
+        // A request made for a database that already shrinks on its own still repairs it.
+        yield* shutdown(file, requestedAt, 2);
+        assert.isFalse(yield* fs.exists(failure));
+        assert.equal(yield* autoVacuum, 2);
       }),
     );
 

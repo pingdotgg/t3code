@@ -1,7 +1,7 @@
-import type { DesktopBridge, DesktopDiscoveredSshHost } from "@t3tools/contracts";
+import type { DesktopBridge, DesktopDiscoveredSshHost } from "@t3tools/contracts/ipc";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-react";
 
 import { markedTextEnglish, type MarkedText } from "@t3tools/client-runtime/errors";

@@ -1,4 +1,5 @@
 import { fileLinkLabel } from "@t3tools/shared/fileLinks";
+import { markdownMathRanges, mayContainMath } from "@t3tools/shared/markdownMath";
 import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
 import {
   decodeMarkdownString,
@@ -69,6 +70,43 @@ function cached<T>(compute: (markdown: string) => T) {
     }
     return value;
   };
+}
+
+function androidFormulas(ranges: ReturnType<typeof markdownMathRanges>, offset: number) {
+  return ranges.map(({ start, end, tex, display }) => ({
+    start: start + offset,
+    end: end + offset,
+    tex,
+    display,
+  }));
+}
+
+const mathBlocks = createMarkdownBlockFold(
+  (text) => ({ length: text.length, ranges: markdownMathRanges(text) }),
+  (blocks) => {
+    let offset = 0;
+    const ranges = blocks.flatMap((block) => {
+      const shifted = androidFormulas(block.ranges, offset);
+      offset += block.length;
+      return shifted;
+    });
+    return { ranges, offset };
+  },
+);
+
+const formulaRangesJson = cached((text) => {
+  const blocks = mathBlocks(text);
+  const ranges = blocks
+    ? [
+        ...blocks.finished.ranges,
+        ...androidFormulas(markdownMathRanges(blocks.tail), blocks.finished.offset),
+      ]
+    : androidFormulas(markdownMathRanges(text), 0);
+  return ranges.length === 0 ? "" : JSON.stringify(ranges);
+});
+
+export function androidMathJson(markdown: string): string {
+  return mayContainMath(markdown) ? formulaRangesJson(markdown) : "";
 }
 
 // Start only at the beginning of a backtick run; matches multiline code spans including blockquote `>`.
@@ -736,7 +774,22 @@ function splitParagraphLineImages(
   };
 }
 
-const mediaScanSource = cached(maskMultilineCodeSpans);
+const mediaScanSource = cached((markdown) => {
+  const scan = maskMultilineCodeSpans(markdown);
+  if (!/!\[|<img\b/i.test(scan)) return scan;
+  // A factorial followed by coefficient notation, n![x^n](f), looks like a Markdown image.
+  // Hide image openers in formulas without shifting offsets into the original source.
+  let masked = "";
+  let cursor = 0;
+  for (const { start, end } of markdownMathRanges(markdown)) {
+    const formula = scan.slice(start, end);
+    const hidden = formula.replace(/!(?=\[)|<(?=img\b)/gi, "x");
+    if (hidden === formula) continue;
+    masked += scan.slice(cursor, start) + hidden;
+    cursor = end;
+  }
+  return cursor === 0 ? scan : masked + scan.slice(cursor);
+});
 
 export function markdownWithReadOnlyTasks(markdown: string): string {
   if (!/\[[ xX]\]/.test(markdown)) return markdown;
@@ -1018,16 +1071,9 @@ export const markdownWithHtmlImages = cached((markdown: string): string =>
 
 const HTML_IMAGE = /<img\b/i;
 
-function wholePreparedMarkdown(
-  text: string,
-  nativeAutolinks: boolean,
-  windowsDrivePaths?: boolean,
-) {
+export function markdownWithoutFileLinks(text: string, nativeAutolinks: boolean) {
   const markdown = markdownWithHtmlImages(text);
-  return markdownWithMultilineFileLinks(
-    nativeAutolinks ? markdownWithNativeAutolinks(markdown) : markdown,
-    windowsDrivePaths,
-  );
+  return nativeAutolinks ? markdownWithNativeAutolinks(markdown) : markdown;
 }
 
 function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: boolean) {
@@ -1058,7 +1104,10 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
       HTML_IMAGE.test(blocks.tail) ||
       (blocks.finished.opensTag && mayShareUnfinishedHtmlTag.later(blocks.tail))
     ) {
-      return wholePreparedMarkdown(text, nativeAutolinks, windowsDrivePaths);
+      return markdownWithMultilineFileLinks(
+        markdownWithoutFileLinks(text, nativeAutolinks),
+        windowsDrivePaths,
+      );
     }
     return blocks.finished.markdown + prepared(blocks.tail).markdown;
   });
