@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { AuthRelayReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts/environmentHttp";
+import { type CloudLinkTarget, createCloudLinkStateAtom } from "@t3tools/client-runtime/cloud-link";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import * as Cause from "effect/Cause";
 import { useGT, useMessages } from "gt-react";
@@ -12,18 +13,9 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
-import { readCloudLinkState, type CloudLinkTarget } from "./linkEnvironment";
 import { hasCloudPublicConfig } from "./publicConfig";
 
-const cloudLinkStateAtom = Atom.family((environmentId: EnvironmentId) =>
-  connectionAtomRuntime
-    .atom(readCloudLinkState({ target: { environmentId } }))
-    .pipe(
-      Atom.swr({ staleTime: 5_000, revalidateOnMount: true }),
-      Atom.setIdleTTL(5 * 60_000),
-      Atom.withLabel(`cloud-link:${environmentId}`),
-    ),
-);
+export const cloudLinkStateAtom = createCloudLinkStateAtom(connectionAtomRuntime);
 
 const EMPTY_CLOUD_LINK_STATE_ATOM = Atom.make(
   AsyncResult.success<EnvironmentCloudLinkStateResult | null>(null),
@@ -46,7 +38,7 @@ export function useCloudLinkState(environmentId: EnvironmentId | null) {
   const resolve = useMessages();
   const canReadRelay = useEnvironmentScope(environmentId, AuthRelayReadScope);
   const target: CloudLinkTarget | null = environmentId === null ? null : { environmentId };
-  const atom =
+  const atom: Atom.Atom<AsyncResult.AsyncResult<EnvironmentCloudLinkStateResult | null, unknown>> =
     environmentId !== null && hasCloudPublicConfig() && canReadRelay
       ? cloudLinkStateAtom(environmentId)
       : EMPTY_CLOUD_LINK_STATE_ATOM;
