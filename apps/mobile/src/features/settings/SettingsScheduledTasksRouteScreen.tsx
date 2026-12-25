@@ -566,18 +566,23 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
       Dialog.alert(gt`Saving task`, gt`Wait for the task to finish saving before leaving.`);
       return;
     }
-    Dialog.alert(gt`Discard changes?`, gt`Your unsaved changes will be lost.`, [
-      { text: gt`Keep editing`, style: "cancel" },
-      {
-        text: gt`Discard changes`,
-        style: "destructive",
-        onPress: () => {
-          discardDictation();
-          discardScheduledTaskEditor();
-          navigation.dispatch(data.action);
+    Dialog.alert(
+      gt`Discard changes?`,
+      gt`Your unsaved changes will be lost.`,
+      [
+        { text: gt`Keep editing`, style: "cancel" },
+        {
+          text: gt`Discard changes`,
+          style: "destructive",
+          onPress: () => {
+            discardDictation();
+            discardScheduledTaskEditor();
+            navigation.dispatch(data.action);
+          },
         },
-      },
-    ]);
+      ],
+      { cancelable: true },
+    );
   });
   return (
     <SettingsScreen
@@ -732,7 +737,14 @@ function TaskForm({
   // Bound runs use the thread's current model, so the locked row shows that one.
   const shownSelection =
     draft.threadId === null ? draft.modelSelection : (boundThread?.modelSelection ?? null);
-  const modelOptions = buildModelOptions(config, null, undefined, draft.projectId);
+  // Includes hidden models so the row can name a task's model that was hidden later.
+  const modelOptions = buildModelOptions(
+    config,
+    null,
+    undefined,
+    draft.projectId,
+    shownSelection !== null,
+  );
   // Existing webhook tasks keep the option so they can still switch to a timer.
   const webhookDenial = managedCapabilityDenial(config?.managedPolicy, "webhookTasks", m);
   const canOperate = useAtomValue(

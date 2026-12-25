@@ -2150,6 +2150,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               turnInput.runtimePolicy.workspace?.extraRoots ?? [],
               (root) => museCanonicalPath(root).pipe(Effect.flatMap(museWorkspaceRoot)),
             );
+            yield* turnInput.onPromptOffer ?? Effect.void;
             const result = yield* request(
               "turn/start",
               {

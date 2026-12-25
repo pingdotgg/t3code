@@ -141,8 +141,13 @@ export interface IssueTrackerApi {
     input: IssueScopeTarget & { readonly keys: ReadonlyArray<string> },
   ) => Effect.Effect<ReadonlyArray<TrackerIssueSummary>, IssueTrackerError>;
 
-  /** The issue with its first page of conversation, in one read where the tracker allows. */
-  readonly getIssue: (input: IssueTarget) => Effect.Effect<TrackerIssueDetail, IssueTrackerError>;
+  /**
+   * The issue with its first page of conversation, in one read where the tracker allows. A `brief`
+   * read may leave out reactions, events and permissions, which only the issue page uses.
+   */
+  readonly getIssue: (
+    input: IssueTarget & { readonly brief?: boolean },
+  ) => Effect.Effect<TrackerIssueDetail, IssueTrackerError>;
 
   /** Confirms an issue exists and names it for a thread link. */
   readonly getIssueLink?: (

@@ -356,6 +356,7 @@ export function AttachmentFileCard(props: {
       {props.download ? (
         <Pressable
           onPress={share}
+          accessibilityTitle={m(msg`Download ${{ name: attachment.name }}`)}
           layout={{
             width: 44,
             minHeight: 44,

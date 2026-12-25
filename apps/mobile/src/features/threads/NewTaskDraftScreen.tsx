@@ -58,6 +58,7 @@ import { makeTurnCommandMetadata } from "../../lib/commandMetadata";
 
 import {
   clearComposerDraftContent,
+  flushComposerDrafts,
   getComposerDraftSnapshot,
   updateComposerDraftSettings,
   scheduleUnusedComposerAttachmentCleanup,
@@ -341,6 +342,15 @@ export function NewTaskDraftScreen(props: {
     ) {
       return null;
     }
+    // A handed share that another project reserved stays in the inbox and resumes there.
+    if (
+      !requireInitialProject &&
+      share.destination &&
+      (selectedProject.environmentId !== share.destination.environmentId ||
+        selectedProject.id !== share.destination.projectId)
+    ) {
+      return null;
+    }
     return {
       flowKey,
       routeKey: currentRoute.key,
@@ -492,7 +502,8 @@ export function NewTaskDraftScreen(props: {
         return;
       }
 
-      if (projects.length > 0 && !hasExplicitProject) {
+      // The route screen already waited for a share's environment, so its project is gone.
+      if ((projects.length > 0 || props.incomingShareId) && !hasExplicitProject) {
         // oxlint-disable-next-line react/set-state-in-effect -- A missing initial project needs a picker only until the draft has its own selection.
         setIsReturningToProjectPicker(true);
       }
@@ -732,6 +743,10 @@ export function NewTaskDraftScreen(props: {
       clearModelSelection: true,
       clearWorkspaceSelection: true,
       deferAttachmentCleanup: true,
+    });
+    // The outbox already holds the task; a kill before the debounced save would bring the draft back.
+    void flushComposerDrafts().catch((error) => {
+      console.warn("[composer-drafts] failed to persist a sent draft", error);
     });
     scheduleUnusedComposerAttachmentCleanup(draftSnapshot.attachments);
     return message.messageId;
