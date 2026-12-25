@@ -10,6 +10,10 @@ import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/re
 import { useWorktreeSetup } from "./use-worktree-setup";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { AppBar, type AppBarMenu, type AppBarMenuItem } from "../../components/ui/AppBar";
+import {
+  backgroundWorkRefusedRunId,
+  isBackgroundWorkRefusal,
+} from "@t3tools/client-runtime/state/thread-execution";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
 import {
@@ -115,6 +119,7 @@ import { useSelectedThreadGitState } from "../../state/use-selected-thread-git-s
 import { useSelectedThreadRequests } from "../../state/use-selected-thread-requests";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
 import { useMissingWorkspace } from "./useThreadWorkspace";
+import { threadComposerErrorsAtom } from "../../state/thread-composer-error";
 import { useThreadComposerState } from "../../state/use-thread-composer-state";
 import type {
   ThreadStructure,
@@ -1166,6 +1171,9 @@ function ThreadRouteContent(
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
+        if (isBackgroundWorkRefusal(error)) {
+          setBackgroundThread(routeThreadIdentity);
+        }
         Dialog.alert(gt`Could not resume thread`, errorDisplayMessage(error, m) ?? gt`Try again.`);
       }
       return;
@@ -1556,6 +1564,18 @@ function ThreadRouteContent(
   const showBackground =
     backgroundThread !== null && backgroundThread === routeThreadIdentity && canShowBackground;
   if (backgroundThread !== null && !showBackground) setBackgroundThread(null);
+  // A refused message says to press Stop, which only the background line has.
+  const composerError = useAtomValue(threadComposerErrorsAtom)[routeThreadIdentity ?? ""];
+  const refusal = !canShowBackground
+    ? null
+    : composerError?.blockedByBackgroundWork
+      ? composerError.messageId
+      : backgroundWorkRefusedRunId(selectedThread);
+  const [seenRefusal, setSeenRefusal] = useState<string | null>(null);
+  if (refusal !== seenRefusal) {
+    setSeenRefusal(refusal);
+    if (refusal !== null) setBackgroundThread(routeThreadIdentity);
+  }
   const showSideChats =
     canShowActivity && sideChats.length > 0 && sideChatsExpanded && !showBackground;
   const hasSubagents = useThreadHasSubagents(
