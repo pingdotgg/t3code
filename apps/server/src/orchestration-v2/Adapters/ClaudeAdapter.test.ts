@@ -973,6 +973,8 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
         "mcp__t3-code__unwatch_pull_request",
         "mcp__t3-code__device_open",
         "mcp__t3-code__device_close",
+        "mcp__t3-code__delegate_task",
+        "mcp__t3-code__task_cancel",
         "mcp__t3-code__tool_call",
       ]) {
         assert.isFalse(
@@ -1104,6 +1106,8 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       "mcp__t3-code__t3_feedback",
       "mcp__t3-code__device_open",
       "mcp__t3-code__device_close",
+      "mcp__t3-code__delegate_task",
+      "mcp__t3-code__task_cancel",
     ];
     // Verify T3_MCP_SERVER_REFUSED_BELOW_FULL_ACCESS_TOOLS matches every writesEnvironment handler
     // and directly wrapped cross-thread/external handlers stay out of the below-Full-access list

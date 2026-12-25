@@ -2181,6 +2181,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           "unwatch_pull_request",
           "device_open",
           "device_close",
+          "delegate_task",
+          "task_cancel",
         ]) {
           const action = `t3-code-c26f2f1fb6fbbcc2_${gatedTool}`;
           assert.isFalse(
@@ -2192,11 +2194,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             gatedTool,
           );
         }
-        for (const readOnlyDeviceTool of ["device_list", "device_screenshot"]) {
-          const action = `t3-code-c26f2f1fb6fbbcc2_${readOnlyDeviceTool}`;
+        for (const readOnlyTool of ["device_list", "device_screenshot", "task_status"]) {
+          const action = `t3-code-c26f2f1fb6fbbcc2_${readOnlyTool}`;
           assert.isTrue(
             supervisedRules.some((entry) => entry.action === action && entry.effect === "allow"),
-            readOnlyDeviceTool,
+            readOnlyTool,
           );
         }
 

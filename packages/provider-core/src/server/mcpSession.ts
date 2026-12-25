@@ -60,16 +60,14 @@ export const T3_MCP_SERVER_REFUSED_BELOW_FULL_ACCESS_TOOLS = [
 ] as const;
 
 // Read-only plus caller-scoped thread/preview tools and read-only device tools allowed below
-// Full access. Excludes external-acting, cross-thread writing, device lifecycle, and
-// `writesEnvironment` tools (safe when bypass is disabled on Full-access Claude).
+// Full access. Excludes external-acting, cross-thread/remote writing, delegation, device
+// lifecycle, and `writesEnvironment` tools (safe when bypass is disabled on Full-access Claude).
 // Keep in sync with McpHttpServer toolkits; ClaudeAdapter.test.ts enforces full coverage.
 export const T3_MCP_BELOW_FULL_ACCESS_ALLOWED_TOOLS = [
   ...T3_MCP_READ_ONLY_TOOLS,
   "tool_search",
   "t3_thread_read",
-  "delegate_task",
   "task_status",
-  "task_cancel",
   "request_secret",
   "t3_attachment_prepare_upload",
   "t3_attachment_discard",
