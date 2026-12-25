@@ -1,8 +1,12 @@
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { type ProviderConsumeResetCreditResult } from "@t3tools/contracts/providerUsageLimits";
+import {
+  type ProviderConsumeResetCreditInput,
+  type ProviderConsumeResetCreditResult,
+} from "@t3tools/contracts/providerUsageLimits";
 import { type UsageAccessRequest, type UsageSummary } from "@t3tools/contracts/usage";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { answer } from "@t3tools/client-runtime/testkit/Wire";
+import * as Effect from "effect/Effect";
 
 import { USAGE_SUMMARY } from "../fixtures/Usage.ts";
 import type { ServerContext } from "./Context.ts";
@@ -12,6 +16,8 @@ import { usageInstanceEntries } from "@t3tools/shared/usageLimits";
 export interface UsageOptions {
   /** The scan's buckets and sources; a month of Claude Code and Codex unless set. */
   readonly summary?: UsageSummary;
+  /** Spending a reset credit answers only once this completes, for a story that reads it in flight. */
+  readonly resetCreditHeld?: Effect.Effect<void>;
 }
 
 // The built-in drivers whose usage the fake reads; the server has more.
@@ -50,36 +56,38 @@ export const install = (ctx: ServerContext, options: UsageOptions = {}) => {
     WS_METHODS.serverRefreshUsageRates,
     () => (options.summary ?? USAGE_SUMMARY).pricing,
   );
-  const resetCredits = answer(
-    host,
-    WS_METHODS.providerConsumeResetCredit,
-    (input): ProviderConsumeResetCreditResult => {
-      if ("sourceId" in input) {
-        ctx.miss(`a reset credit from usage limit source ${input.sourceId}`);
-        return { outcome: "noCredit" };
+  const resetCredits = answer(host, WS_METHODS.providerConsumeResetCredit, (input) => {
+    const result = Effect.sync(() => spend(input));
+    return options.resetCreditHeld === undefined
+      ? result
+      : Effect.andThen(options.resetCreditHeld, result);
+  });
+  function spend(input: ProviderConsumeResetCreditInput): ProviderConsumeResetCreditResult {
+    if ("sourceId" in input) {
+      ctx.miss(`a reset credit from usage limit source ${input.sourceId}`);
+      return { outcome: "noCredit" };
+    }
+    let outcome: ProviderConsumeResetCreditResult["outcome"] = "noCredit";
+    const providers = host.serverConfig.providers.map((provider) => {
+      const limits = provider.usageLimits;
+      const left = limits?.resetCredits?.availableCount ?? 0;
+      if (provider.instanceId !== input.instanceId || limits === undefined || left === 0) {
+        return provider;
       }
-      let outcome: ProviderConsumeResetCreditResult["outcome"] = "noCredit";
-      const providers = host.serverConfig.providers.map((provider) => {
-        const limits = provider.usageLimits;
-        const left = limits?.resetCredits?.availableCount ?? 0;
-        if (provider.instanceId !== input.instanceId || limits === undefined || left === 0) {
-          return provider;
-        }
-        outcome = "reset";
-        return {
-          ...provider,
-          usageLimits: {
-            ...limits,
-            windows: limits.windows.map((window) => ({ ...window, usedPercent: 0 })),
-            resetCredits: { ...limits.resetCredits, availableCount: left - 1 },
-          },
-        };
-      });
-      host.serverConfig = { ...host.serverConfig, providers };
-      host.pushServerConfig({ version: 1, type: "providerStatuses", payload: { providers } });
-      return { outcome };
-    },
-  );
+      outcome = "reset";
+      return {
+        ...provider,
+        usageLimits: {
+          ...limits,
+          windows: limits.windows.map((window) => ({ ...window, usedPercent: 0 })),
+          resetCredits: { ...limits.resetCredits, availableCount: left - 1 },
+        },
+      };
+    });
+    host.serverConfig = { ...host.serverConfig, providers };
+    host.pushServerConfig({ version: 1, type: "providerStatuses", payload: { providers } });
+    return { outcome };
+  }
   return { summaries, rateRefreshes, resetCredits };
 };
 

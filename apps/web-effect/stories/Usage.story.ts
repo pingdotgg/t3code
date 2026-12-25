@@ -8,6 +8,7 @@ import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
 import * as TestGlobalEvents from "effect/ui/html/testing/TestGlobalEvents";
 import * as Locator from "effect/ui/testing/Locator";
 import { assert, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -121,6 +122,67 @@ it.effect(
       yield* play.expect(HtmlLocator.role("button", { name: "Use reset" })).toBeAbsent();
       yield* play.expect(Locator.text("35%")).toBeAbsent();
     }).pipe(Effect.provide(usageApp(answered))),
+);
+
+const resetHeld = Deferred.makeUnsafe<void>();
+
+it.effect("Usage reads Using… only on the reset being spent, as apps/web (#64708)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const weekly = HtmlLocator.role("button", { name: /Weekly|35% left/ });
+    yield* play.click(weekly);
+    const use = HtmlLocator.role("button", { name: "Use" });
+    yield* play.click(Locator.make("the first Use", (root) => use.all(root).slice(0, 1)));
+    yield* play.click(HtmlLocator.role("button", { name: "Use credit" }));
+    yield* play.click(weekly);
+    yield* play.expect(HtmlLocator.role("button", { name: "Using…" })).toHaveCount(1);
+    yield* play.expect(use).toHaveCount(1);
+    yield* play.expect(use).toBeDisabled();
+    yield* Deferred.succeed(resetHeld, undefined);
+    yield* play.expect(Locator.text("Reset applied. Your windows have cleared.")).toExist();
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        makePlayApp({
+          url: "/usage",
+          primary: {
+            serverConfig: {
+              providers: [
+                replay,
+                codex,
+                {
+                  ...claude,
+                  usageLimits: {
+                    ...claude.usageLimits!,
+                    resetCredits: {
+                      availableCount: 2,
+                      options: [
+                        {
+                          creditId: "weekly",
+                          label: "Weekly reset",
+                          description: "Clears the weekly window.",
+                          availableCount: 1,
+                        },
+                        {
+                          creditId: "fable",
+                          label: "Fable reset",
+                          description: "Clears the Fable window.",
+                          availableCount: 1,
+                        },
+                      ],
+                    },
+                  },
+                },
+              ],
+              settings: answered,
+            },
+            usage: { resetCreditHeld: Deferred.await(resetHeld) },
+          },
+        }),
+        TestGlobalEvents.layer,
+      ),
+    ),
+  ),
 );
 
 it.effect("Usage lists a hub's quota accounts under Limits, as apps/web (#49716)", () =>

@@ -38,7 +38,8 @@ export interface UsageLimitsBanner {
   readonly revealed: ReadonlyArray<string>;
   /** apps/web's canManageProviders: whether "Use" can spend a reset credit here. */
   readonly canRedeem: boolean;
-  readonly redeeming: boolean;
+  /** The reset being spent, while its redemption runs. */
+  readonly redeeming: { readonly account: string; readonly key: string } | null;
   /** The last redemption's outcome, under the account it was for. */
   readonly creditStatus: { readonly account: string; readonly text: string } | null;
   readonly confirmingCredit: ResetCreditChoiceView | null;
@@ -282,7 +283,7 @@ const ResetCredits = (h: H, m: M, account: Account, now: number, banner: UsageLi
             Button(h, {
               size: "xs",
               variant: "outline",
-              disabled: banner.redeeming || !banner.canRedeem,
+              disabled: banner.redeeming !== null || !banner.canRedeem,
               onPress: ComposerMessage.PressedUseCredit({
                 account: account.id,
                 choice: {
@@ -294,7 +295,11 @@ const ResetCredits = (h: H, m: M, account: Account, now: number, banner: UsageLi
                   input: choice.input,
                 },
               }),
-            }).children(banner.redeeming ? m(msg("Using…")) : choice.actionLabel),
+            }).children(
+              banner.redeeming?.account === account.id && banner.redeeming.key === choice.key
+                ? m(msg("Using…"))
+                : choice.actionLabel,
+            ),
         ),
     ),
     status !== null && h.span.class("text-foreground").children(status),

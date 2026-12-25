@@ -163,6 +163,8 @@ export const UsageModel = Schema.Struct({
     }),
   ),
   creditStatus: Schema.NullOr(Schema.Struct({ account: Schema.String, text: Schema.String })),
+  /** The reset last confirmed, which alone reads "Using…" while it runs. */
+  redeemingCredit: Schema.NullOr(Schema.Struct({ account: Schema.String, key: Schema.String })),
   revealedEmails: Schema.Array(Schema.String),
   /** Agents switched off in the usage access question, by prompt key. */
   accessDeclined: Schema.Array(Schema.String),

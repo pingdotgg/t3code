@@ -628,6 +628,7 @@ const UsageViewBase = Html.component({
         priceDialog: null,
         confirmingCredit: null,
         creditStatus: null,
+        redeemingCredit: null,
         revealedEmails: [],
         accessDeclined: [],
       });
@@ -1014,6 +1015,7 @@ const UsageViewBase = Html.component({
           ? $.model
           : $.evolve({
               confirmingCredit: null,
+              redeemingCredit: { account: confirming.account, key: confirming.choice.key },
               creditStatus: {
                 account: confirming.account,
                 text: messagesFor($.reads.i18n.locale)(msg("Using reset credit…")),
@@ -1500,7 +1502,7 @@ const UsageViewBase = Html.component({
                       showUsed: data.showUsed,
                       openSegment: model.openSegment,
                       primaryEnvironmentId: data.environment?.environmentId ?? null,
-                      redeeming: h.isRunning(RedeemResetCredit),
+                      redeeming: h.isRunning(RedeemResetCredit) ? model.redeemingCredit : null,
                       creditStatus: model.creditStatus,
                       revealedEmails: model.revealedEmails,
                     },

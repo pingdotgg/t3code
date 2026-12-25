@@ -76,7 +76,8 @@ export interface LimitsContext {
   readonly openSegment: string | null;
   /** The primary environment's id: its accounts are the ones a reset credit can be used on. */
   readonly primaryEnvironmentId: EnvironmentId | null;
-  readonly redeeming: boolean;
+  /** The reset being spent, while its redemption runs. */
+  readonly redeeming: { readonly account: string; readonly key: string } | null;
   readonly creditStatus: { readonly account: string; readonly text: string } | null;
   /** Accounts whose email the reader revealed; apps/web blurs it until clicked. */
   readonly revealedEmails: ReadonlyArray<string>;
@@ -287,7 +288,7 @@ const SegmentDetails = (h: H, context: LimitsContext, segment: Segment) => {
                     ? Button(h, {
                         variant: "outline",
                         size: "xs",
-                        disabled: context.redeeming,
+                        disabled: context.redeeming !== null,
                         onPress: UsageMessage.PressedUseCredit({
                           account: account.key,
                           environmentId: redeemEnvironment,
@@ -295,7 +296,12 @@ const SegmentDetails = (h: H, context: LimitsContext, segment: Segment) => {
                         }),
                       })
                         .class("ms-auto")
-                        .children(context.redeeming ? m(msg("Using…")) : choice.actionLabel)
+                        .children(
+                          context.redeeming?.account === account.key &&
+                            context.redeeming.key === choice.key
+                            ? m(msg("Using…"))
+                            : choice.actionLabel,
+                        )
                     : null,
                 ),
             ),

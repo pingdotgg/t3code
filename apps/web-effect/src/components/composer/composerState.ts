@@ -890,6 +890,8 @@ export const ComposerModel = Schema.Struct({
       ),
       /** The last redemption's outcome, under the account it was for. */
       creditStatus: Schema.NullOr(Schema.Struct({ account: Schema.String, text: Schema.String })),
+      /** The reset last confirmed, which alone reads "Using…" while it runs. */
+      redeemingCredit: Schema.NullOr(Schema.Struct({ account: Schema.String, key: Schema.String })),
     }),
   ),
 });

@@ -5639,7 +5639,7 @@ const usageLimitsBanner = (
         report,
         revealed: panel.revealed,
         canRedeem: panel.canRedeem,
-        redeeming,
+        redeeming: redeeming ? panel.redeemingCredit : null,
         creditStatus: panel.creditStatus,
         confirmingCredit: panel.confirmingCredit?.choice ?? null,
       };
@@ -10698,6 +10698,7 @@ export const ComposerNoDeps = ComposerDef.make({
           canRedeem: false,
           confirmingCredit: null,
           creditStatus: null,
+          redeemingCredit: null,
         },
       }).run(ReadUsageLimitsGrant.make({ key }));
     },
@@ -10725,7 +10726,12 @@ export const ComposerNoDeps = ComposerDef.make({
       return panel === null || confirming === null
         ? $.model
         : $.evolve({
-            usageLimits: { ...panel, confirmingCredit: null, creditStatus: null },
+            usageLimits: {
+              ...panel,
+              confirmingCredit: null,
+              creditStatus: null,
+              redeemingCredit: { account: confirming.account, key: confirming.choice.key },
+            },
           }).run(
             RedeemResetCredit.make({
               account: confirming.account,
