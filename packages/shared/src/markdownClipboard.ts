@@ -628,7 +628,7 @@ function inlineRunMarker(node: Node): string | null {
   const marker = INLINE_RUN_MARKERS.get(element.tagName) ?? null;
   // Doubled `~~` shows as literal text, so a tag inside one with the same marker adds none.
   for (let outer = marker && element.parentElement; outer; outer = outer.parentElement) {
-    if (outer.tagName === "LI" || outer.tagName === "TABLE") break;
+    if (outer.matches("li, table, [data-markdown-details]")) break;
     if (INLINE_RUN_MARKERS.get(outer.tagName) === marker) return null;
   }
   return marker;
