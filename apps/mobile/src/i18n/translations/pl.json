@@ -3006,6 +3006,7 @@
   "d9d985895fec59a3": "Twoje ustawienia Claude wyłączają tryb automatyczny.",
   "ee9ff58cbf4e181d": "Ustawienia Claude tego projektu wyłączają tryb automatyczny.",
   "4066a6fa46581d96": "Ustawienia Claude wyłączają tryb automatyczny.",
+  "24437940ff24f3c7": "Ten agent zmienił pliki bez pytania o zgodę.",
   "38a44e5419e8155a": ["Polityka ", ["organization"], " nie zezwala na łączenie z innych urządzeń."],
   "9f63780fba436eaf": ["Polityka ", ["organization"], " nie zezwala na T3 Connect."],
   "ce3cd163937e0408": ["Polityka ", ["organization"], " nie zezwala na zadania webhooków."],

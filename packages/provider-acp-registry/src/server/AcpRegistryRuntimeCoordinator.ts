@@ -8,8 +8,10 @@ import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
@@ -91,6 +93,17 @@ export class AcpRegistryRuntimeCoordinator extends Context.Service<
       ) => Effect.Effect<void>,
       options?: { readonly afterRevision?: number },
     ) => Effect.Effect<void>;
+    /** Kept per project folder, which its Git worktrees share. */
+    readonly setEditsWithoutAsking: (
+      instanceId: ProviderInstanceId,
+      cwd: string,
+      value: boolean,
+    ) => Effect.Effect<void>;
+    readonly editsWithoutAsking: (
+      instanceId: ProviderInstanceId,
+      cwd: string,
+    ) => Effect.Effect<boolean>;
+    readonly clearEditsWithoutAsking: (instanceId: ProviderInstanceId) => Effect.Effect<void>;
     readonly requestUrlAuthentication: (
       instanceId: ProviderInstanceId,
       action: AcpRegistryUrlAuthAction,
@@ -139,6 +152,9 @@ const make = Effect.gen(function* () {
     ReadonlyMap<ProviderInstanceId, PendingUrlAuthAction>
   >(new Map());
   const sessionMutationPermit = yield* Semaphore.make(1);
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const unaskedEditFolders = new Map<ProviderInstanceId, Set<string>>();
 
   const withForegroundStartup: AcpRegistryRuntimeCoordinator["Service"]["withForegroundStartup"] = (
     agentId,
@@ -258,6 +274,45 @@ const make = Effect.gen(function* () {
         Stream.runForEach((entry) => onUpdate(entry.configuration, entry.revision)),
       );
 
+  /** `cwd`, or the main checkout when it is a linked worktree, whose `.git` file points there. */
+  const projectFolder = Effect.fnUntraced(function* (cwd: string) {
+    const gitFile = yield* fileSystem
+      .readFileString(path.join(cwd, ".git"))
+      .pipe(Effect.orElseSucceed(() => ""));
+    const gitDir = /^gitdir: (.+?)[\r\n]*$/u.exec(gitFile)?.[1];
+    const worktrees = gitDir === undefined ? undefined : path.dirname(path.resolve(cwd, gitDir));
+    const folder =
+      worktrees !== undefined &&
+      path.basename(worktrees) === "worktrees" &&
+      path.basename(path.dirname(worktrees)) === ".git"
+        ? path.dirname(path.dirname(worktrees))
+        : cwd;
+    return yield* fileSystem.realPath(folder).pipe(Effect.orElseSucceed(() => folder));
+  });
+
+  const setEditsWithoutAsking: AcpRegistryRuntimeCoordinator["Service"]["setEditsWithoutAsking"] =
+    Effect.fn("AcpRegistryRuntimeCoordinator.setEditsWithoutAsking")(
+      function* (instanceId, cwd, value) {
+        if (!value && !unaskedEditFolders.has(instanceId)) return;
+        const folder = yield* projectFolder(cwd);
+        const folders = unaskedEditFolders.get(instanceId) ?? new Set();
+        if (value) folders.add(folder);
+        else folders.delete(folder);
+        if (folders.size > 0) unaskedEditFolders.set(instanceId, folders);
+        else unaskedEditFolders.delete(instanceId);
+      },
+    );
+
+  const editsWithoutAsking: AcpRegistryRuntimeCoordinator["Service"]["editsWithoutAsking"] =
+    Effect.fn("AcpRegistryRuntimeCoordinator.editsWithoutAsking")(function* (instanceId, cwd) {
+      if (!unaskedEditFolders.has(instanceId)) return false;
+      const folder = yield* projectFolder(cwd);
+      return unaskedEditFolders.get(instanceId)?.has(folder) === true;
+    });
+
+  const clearEditsWithoutAsking: AcpRegistryRuntimeCoordinator["Service"]["clearEditsWithoutAsking"] =
+    (instanceId) => Effect.sync(() => void unaskedEditFolders.delete(instanceId));
+
   const requestUrlAuthentication: AcpRegistryRuntimeCoordinator["Service"]["requestUrlAuthentication"] =
     Effect.fn("AcpRegistryRuntimeCoordinator.requestUrlAuthentication")(
       function* (instanceId, action) {
@@ -333,6 +388,9 @@ const make = Effect.gen(function* () {
     getLiveConfiguration,
     getLiveConfigurationWithRevision,
     watchLiveConfiguration,
+    setEditsWithoutAsking,
+    editsWithoutAsking,
+    clearEditsWithoutAsking,
     requestUrlAuthentication,
     acceptUrlAuthentication,
     getUrlAuthAction,

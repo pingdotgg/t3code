@@ -310,10 +310,14 @@ const openRegistryHarness = Effect.fn("openRegistryHarness")(function* (
   };
 
   let published: AcpRegistryLiveConfiguration | undefined;
+  let coordinator:
+    | AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator["Service"]
+    | undefined;
   const coordinatorLayer = Layer.effect(
     AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
     Effect.gen(function* () {
       const base = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
+      coordinator = base;
       if (options.liveConfiguration !== undefined) {
         yield* base.publishLiveConfiguration(instanceId, options.liveConfiguration);
       }
@@ -407,6 +411,7 @@ const openRegistryHarness = Effect.fn("openRegistryHarness")(function* (
     offers,
     offered,
     latestPublished: () => published,
+    editsWithoutAsking: () => coordinator!.editsWithoutAsking(instanceId, cwd),
     awaitMarker,
     continuation: { createdBy: "agent" as const, creationSource: "provider" as const },
   };
@@ -474,6 +479,133 @@ describe("AcpRegistryAdapter", () => {
       assert.equal((yield* cont.awaitTerminal()).status, "completed");
     }).pipe(Effect.provide(layerTest)),
   );
+
+  describe("an agent that edits without asking", () => {
+    const LOCAL_AGENT = {
+      source: "local",
+      commandPath: "/opt/bin/some-agent",
+      commandArgs: ["acp"],
+    };
+    const modeOption = (current: string) =>
+      selectOpt("permission-mode", "mode", current, ["ask", "loose"]);
+    const editDone = (id: string) =>
+      u.tool(id, { title: "Edit a.ts", kind: "edit", status: "completed" });
+    const always = [{ optionId: "always", name: "Always", kind: "allow_always" as const }];
+    const warnings = (reg: { harness: { turnItems: () => ReadonlyArray<{ type: string }> } }) =>
+      reg.harness.turnItems().filter((item) => item.type === "system_notice").length;
+
+    it.effect("warns once and limits Supervised until the agent asks for an edit", () =>
+      Effect.gen(function* () {
+        const turns = [
+          (ctrl: FakeAcpRuntimeController) =>
+            emit(ctrl, u.tool("open", { title: "Edit", kind: "edit", status: "pending" })),
+          (ctrl: FakeAcpRuntimeController) =>
+            emit(ctrl, editDone("silent-1"), editDone("silent-2")),
+          (ctrl: FakeAcpRuntimeController) =>
+            ctrl
+              .requestPermission({
+                sessionId: ROOT,
+                toolCall: { toolCallId: "asked", title: "Edit a.ts", kind: "edit" },
+                options: always,
+              })
+              .pipe(Effect.andThen(emit(ctrl, editDone("asked"), editDone("covered")))),
+        ];
+        let prompt = 0;
+        const reg = yield* openRegistryHarness({
+          settings: LOCAL_AGENT,
+          runtime: {
+            initializeResult: defaultAcpInitializeResult(),
+            onPrompt: (_p, _o, ctrl) => turns[prompt++]!(ctrl).pipe(Effect.as(END_TURN)),
+          },
+        });
+
+        assert.equal((yield* reg.thread.turn("start an edit")).terminal.status, "completed");
+        assert.equal(warnings(reg), 0, "an edit that never finished is not an unasked edit");
+
+        assert.equal((yield* reg.thread.turn("edit")).terminal.status, "completed");
+        assert.equal(warnings(reg), 1);
+        assert.isTrue(yield* reg.editsWithoutAsking());
+
+        const asking = yield* reg.thread.startTurn("edit again");
+        const request = yield* asking.awaitRequest();
+        yield* asking.respond({ requestId: request.id, decision: "acceptForSession" });
+        assert.equal((yield* asking.awaitTerminal()).status, "completed");
+        assert.equal(warnings(reg), 1);
+        assert.isFalse(yield* reg.editsWithoutAsking());
+      }).pipe(Effect.provide(layerTest)),
+    );
+
+    it.effect.each([
+      {
+        name: "the user approved a mode switch",
+        stored: undefined,
+        before: (ctrl: FakeAcpRuntimeController) =>
+          ctrl.requestPermission({
+            sessionId: ROOT,
+            toolCall: { toolCallId: "exit-plan", title: "Ready to code?", kind: "switch_mode" },
+            options: always,
+          }),
+      },
+      {
+        name: "the agent left its starting mode",
+        stored: undefined,
+        before: (ctrl: FakeAcpRuntimeController) =>
+          ctrl.emitSessionUpdate({
+            sessionUpdate: "config_option_update",
+            configOptions: [modeOption("loose")],
+          }),
+      },
+      { name: "the user picked the mode", stored: "loose", before: () => Effect.void },
+    ])("says nothing about an edit after $name", ({ stored, before }) =>
+      Effect.gen(function* () {
+        const reg = yield* openRegistryHarness({
+          settings: LOCAL_AGENT,
+          ...(stored === undefined
+            ? {}
+            : { storedOptions: [{ id: "permission-mode", value: stored }] }),
+          runtime: {
+            initializeResult: defaultAcpInitializeResult(),
+            configOptions: [modeOption("ask")],
+            onPrompt: (_p, _o, ctrl) =>
+              Effect.gen(function* () {
+                yield* before(ctrl);
+                yield* emit(ctrl, editDone("edit"));
+                return END_TURN;
+              }),
+          },
+        });
+        const turn = yield* reg.thread.startTurn("edit");
+        if (stored === undefined) {
+          const outcome = yield* Effect.raceFirst(
+            turn.awaitRequest().pipe(Effect.map((request) => request.id)),
+            turn.awaitTerminal().pipe(Effect.as(undefined)),
+          );
+          if (outcome !== undefined) {
+            yield* turn.respond({ requestId: outcome, decision: "acceptForSession" });
+          }
+        }
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        assert.equal(warnings(reg), 0);
+        assert.isFalse(yield* reg.editsWithoutAsking());
+      }).pipe(Effect.provide(layerTest)),
+    );
+
+    it.effect("says nothing in Full access", () =>
+      Effect.gen(function* () {
+        const reg = yield* openRegistryHarness({
+          settings: LOCAL_AGENT,
+          runtimeMode: "full-access",
+          runtime: {
+            initializeResult: defaultAcpInitializeResult(),
+            onPrompt: emitPrompt(editDone("edit")),
+          },
+        });
+        assert.equal((yield* reg.thread.turn("edit")).terminal.status, "completed");
+        assert.equal(warnings(reg), 0);
+        assert.isFalse(yield* reg.editsWithoutAsking());
+      }).pipe(Effect.provide(layerTest)),
+    );
+  });
 
   describe("the agent's own pickers", () => {
     const modelOpt = (

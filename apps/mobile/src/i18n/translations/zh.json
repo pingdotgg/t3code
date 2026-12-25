@@ -2991,6 +2991,7 @@
   "d9d985895fec59a3": "你的 Claude 设置关闭了自动模式。",
   "ee9ff58cbf4e181d": "此项目的 Claude 设置关闭了自动模式。",
   "4066a6fa46581d96": "Claude 的设置关闭了自动模式。",
+  "24437940ff24f3c7": "此智能体未请求批准就更改了文件。",
   "38a44e5419e8155a": [["organization"], " 的策略不允许其他设备连接。"],
   "9f63780fba436eaf": [["organization"], " 的策略不允许使用 T3 Connect。"],
   "ce3cd163937e0408": [["organization"], " 的策略不允许使用 webhook 任务。"],

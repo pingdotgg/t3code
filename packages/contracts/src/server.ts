@@ -201,7 +201,8 @@ export type ProviderRuntimeModeLimitReason = typeof ProviderRuntimeModeLimitReas
  */
 export const ProviderRuntimeModeLimit = Schema.Struct({
   mode: RuntimeMode,
-  reason: ProviderRuntimeModeLimitReason,
+  /** "never-asks" is an agent seen editing files without the approval the mode promises. */
+  reason: Schema.Literals([...ProviderRuntimeModeLimitReason.literals, "never-asks"]),
 });
 export type ProviderRuntimeModeLimit = typeof ProviderRuntimeModeLimit.Type;
 

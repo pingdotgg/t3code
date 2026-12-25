@@ -136,6 +136,8 @@ import {
   acpMcpToolApprovalElicitationDisposition,
   acpChangedPathsOfToolCall,
   acpPermissionDisposition,
+  acpPermissionMayCoverEdits,
+  isAcpMutationKind,
   mergeAcpChangedPaths,
   type AcpPermissionDisposition,
   makeAcpClientPolicyGrants,
@@ -631,6 +633,12 @@ export interface AcpAdapterFlavor {
     policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
     request: EffectAcpSchema.RequestPermissionRequest,
   ) => AcpPermissionDisposition;
+  /**
+   * Whether the agent asks before it changes files in `cwd`, reported when a session shows it. ACP
+   * leaves asking to the agent, so T3 learns that one does not only from an edit it never asked
+   * about. Setting this also puts a warning in a Supervised thread when that happens.
+   */
+  readonly onEditApprovalObserved?: (asks: boolean, cwd: string) => Effect.Effect<void>;
   readonly approvalOptions?: (
     request: EffectAcpSchema.RequestPermissionRequest,
   ) => ReadonlyArray<ProviderApprovalOption>;
@@ -3137,6 +3145,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           rootForegroundWork = undefined;
           agentRequests.clear();
           nativeChildren.clear();
+          unaskedEditBaseline = null;
           yield* Ref.set(activeSessionSetup, setup);
           yield* resetPublishedCatalogKey;
         });
@@ -3163,6 +3172,32 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             modes.set(ACP_SESSION_MODE_OPTION_ID, modeId);
           }
           return modes;
+        });
+        // The modes the agent started this adapter's own new session in, while an edit there can show
+        // that it does not ask. Null after a request that may have covered edits, on a resumed or
+        // replaced session (earlier answers are unknown) and after the one report. Changed modes, by
+        // the user's pick or the agent's own switch, say nothing about the agent's default either.
+        let unaskedEditBaseline: ReadonlyMap<string, string> | null = null;
+        const reportUnaskedEdit = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          baseline: ReadonlyMap<string, string>,
+        ) {
+          const live = yield* readModes;
+          if (live.size !== baseline.size) return;
+          for (const [id, value] of live) if (baseline.get(id) !== value) return;
+          unaskedEditBaseline = null;
+          yield* (
+            flavor.onEditApprovalObserved?.(
+              false,
+              context.input.runtimePolicy.cwd ?? process.cwd(),
+            ) ?? Effect.void
+          );
+          yield* emitNotice(context, {
+            severity: "warning",
+            title: "This agent changed files without asking",
+            description:
+              "Supervised shows the approvals an agent asks for, and this one did not ask. T3 Code cannot stop such an edit. Turn on approvals in the agent's own settings or mode picker, or review its changes in the diff.",
+          });
         });
         const configuredRuntimeMode = yield* Ref.make<
           ProviderAdapter.ProviderAdapterRuntimePolicy["runtimeMode"] | null
@@ -6742,6 +6777,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ? stoppedToolStatus(context, toolCall)
               : undefined) ??
             toolStatus(toolCall.status);
+          if (
+            unaskedEditBaseline !== null &&
+            toolCall.status === "completed" &&
+            toolCall.kind !== undefined &&
+            isAcpMutationKind(toolCall.kind) &&
+            context.input.runtimePolicy.runtimeMode === "approval-required"
+          ) {
+            yield* reportUnaskedEdit(context, unaskedEditBaseline);
+          }
           const now = yield* DateTime.now;
           const nativeItemId = `${context.nativeThreadId}:tool:${toolCall.toolCallId}`;
           if (!context.itemOrdinals.has(nativeItemId)) {
@@ -9245,6 +9289,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     )
                   : nativeParams;
               const transportRequestId = requestContext.requestId;
+              if (acpPermissionMayCoverEdits(params)) {
+                unaskedEditBaseline = null;
+                if (
+                  flavor.onEditApprovalObserved !== undefined &&
+                  params.toolCall.kind != null &&
+                  isAcpMutationKind(params.toolCall.kind)
+                ) {
+                  yield* flavor.onEditApprovalObserved(
+                    true,
+                    latestRuntimePolicy.cwd ?? process.cwd(),
+                  );
+                }
+              }
               const permissionQuestion = flavor.extractPermissionQuestion?.(params);
               if (permissionQuestion !== undefined) {
                 const userInput = yield* requestUserInputWithAdmission(
@@ -10299,6 +10356,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* publishSessionConfiguration(runtime);
         });
 
+        if (
+          flavor.onEditApprovalObserved !== undefined &&
+          started.sessionId !== input.initialNativeThreadId
+        ) {
+          unaskedEditBaseline = yield* readModes;
+        }
         yield* configureSession(
           started,
           input.modelSelection,

@@ -3031,6 +3031,7 @@
   "d9d985895fec59a3": "Deine Claude-Einstellungen schalten den Auto-Modus ab.",
   "ee9ff58cbf4e181d": "Die Claude-Einstellungen dieses Projekts schalten den Auto-Modus ab.",
   "4066a6fa46581d96": "Die Claude-Einstellungen schalten den Auto-Modus ab.",
+  "24437940ff24f3c7": "Dieser Agent hat Dateien geändert, ohne um Freigabe zu bitten.",
   "38a44e5419e8155a": ["Die Richtlinie von ", ["organization"], " erlaubt keine Verbindungen von anderen Geräten."],
   "9f63780fba436eaf": ["Die Richtlinie von ", ["organization"], " erlaubt T3 Connect nicht."],
   "ce3cd163937e0408": ["Die Richtlinie von ", ["organization"], " erlaubt keine Webhook-Aufgaben."],

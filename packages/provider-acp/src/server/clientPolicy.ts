@@ -302,8 +302,20 @@ function acpOperationDisposition(
   }
 }
 
-function isAcpMutationKind(toolKind: string): boolean {
+export function isAcpMutationKind(toolKind: string): boolean {
   return toolKind === "edit" || toolKind === "delete" || toolKind === "move";
+}
+
+/**
+ * Whether answering a permission request of this kind could have let the agent change files.
+ * Only a command, a fetch or a read cannot: a mode switch or a request that names no kind may.
+ */
+export function acpPermissionMayCoverEdits(
+  request: EffectAcpSchema.RequestPermissionRequest,
+): boolean {
+  if (request.subject?.type === "command") return false;
+  const kind = request.toolCall.kind;
+  return kind == null || !(kind === "execute" || kind === "fetch" || isAcpReadKind(kind));
 }
 
 export function acpPermissionDisposition(
