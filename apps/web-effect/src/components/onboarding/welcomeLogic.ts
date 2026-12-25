@@ -62,17 +62,26 @@ export const firstClassAgents = (providers: ReadonlyArray<ServerProvider>) =>
     return pick === undefined ? [] : [pick];
   });
 
+/** Welcome cannot install Copilot, so it guides Copilot's sign-in only once the CLI is there. */
+export const welcomeGuidesSignIn = (provider: ServerProvider) =>
+  provider.driver === "githubCopilot" &&
+  provider.installed &&
+  provider.auth.status === "unauthenticated" &&
+  provider.setup?.canAuthenticate === true;
+
 /**
- * Whether the Welcome page guides this instance's setup. It guides only the first-class rows, so
- * a second account of the same agent, such as `codex-work`, is set up in Settings instead.
+ * Whether the Welcome page guides this instance's setup. It guides the first-class rows and a
+ * signed-out Copilot, so a second account of a first-class agent, such as `codex-work`, is set up
+ * in Settings instead.
  */
 export const welcomeGuidesInstance = (
   providers: ReadonlyArray<ServerProvider>,
   instanceId: ProviderInstanceId,
-) => firstClassAgents(providers).some((provider) => provider.instanceId === instanceId);
+) => groupWelcomeAgents(providers).guided.some((provider) => provider.instanceId === instanceId);
 
 /**
- * First-class agents, other agents already on the computer, and agents to add. Ready ones first.
+ * Guided agents (the first-class ones, then a signed-out Copilot), other agents already on the
+ * computer, and agents to add. Ready ones first.
  * `readyCount` leaves out the dev-only replay agent, which goes with the ones to add.
  */
 export function groupWelcomeAgents(providers: ReadonlyArray<ServerProvider> | null) {
@@ -97,7 +106,17 @@ export function groupWelcomeAgents(providers: ReadonlyArray<ServerProvider> | nu
       (FOUND_ORDER[a.state] ?? 0) - (FOUND_ORDER[b.state] ?? 0) || byName(a.provider, b.provider),
   );
   available.sort((a, b) => byName(a.provider, b.provider));
-  return { checking, readyCount, firstClass, found, available };
+  const guided = [
+    ...firstClass,
+    ...found.flatMap(({ provider }) => (welcomeGuidesSignIn(provider) ? [provider] : [])),
+  ];
+  return {
+    checking,
+    readyCount,
+    guided,
+    found: found.filter(({ provider }) => !welcomeGuidesSignIn(provider)),
+    available,
+  };
 }
 
 const SAFE_SHELL_BINARY_PATTERN = /^[A-Za-z0-9_./:\\-]+$/;

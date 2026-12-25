@@ -12,6 +12,8 @@ import {
   type ProviderInstallState,
 } from "@t3tools/contracts/providerSetup";
 import { type ServerProvider } from "@t3tools/contracts/server";
+import { plaintextStorageQuestion } from "@t3tools/client-runtime/provider-sign-in";
+import { textDirection } from "@t3tools/shared/textDirection";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { Copy } from "lucide";
@@ -35,6 +37,7 @@ import {
 import { Icons } from "../Icons.ts";
 import { TerminalDrawer } from "../TerminalDrawer.ts";
 import { ProviderIcon } from "../composer/providerIcons.ts";
+import { PlaintextStorageChoice } from "../settings/AgentsProviderEditor.ts";
 import {
   agentName,
   groupWelcomeAgents,
@@ -512,6 +515,16 @@ export const WelcomeAgents = Html.component({
             }),
           });
         }
+        case "ChosePlaintextStorage": {
+          const { instanceId, allow } = message;
+          const interaction = $.model.auth[instanceId]?.interaction;
+          if (interaction?.type !== "plaintextStorage") return $.model;
+          return send(instanceId, {
+            _tag: "Respond",
+            interactionId: interaction.id,
+            response: Redacted.make({ type: "plaintextStorage", allow }),
+          });
+        }
         case "SucceededSendSignIn":
           return $.evolve({
             sending: (ids) => without(ids, message.instanceId),
@@ -547,12 +560,12 @@ export const WelcomeAgents = Html.component({
       const open =
         derived.openId === null
           ? undefined
-          : derived.firstClass.find((provider) => provider.instanceId === derived.openId);
+          : derived.guided.find((provider) => provider.instanceId === derived.openId);
       const openAuth = open === undefined ? undefined : model.auth[open.instanceId];
       const finished = model.queue.filter((id) => !derived.needsWork(id));
       const banner = props.setupInstanceId;
       return [
-        ...derived.firstClass.flatMap((provider) => {
+        ...derived.guided.flatMap((provider) => {
           const id = provider.instanceId;
           return [
             provider.setup?.canInstall === true &&
@@ -586,7 +599,7 @@ export const WelcomeAgents = Html.component({
         banner !== null &&
           !model.bannerStarted &&
           derived.canSetUp &&
-          derived.firstClass.some((provider) => provider.instanceId === banner) &&
+          derived.guided.some((provider) => provider.instanceId === banner) &&
           Subscription.make("banner-setup", banner, (instanceId) =>
             Stream.make(WelcomeAgentsMessage.RequestedBannerSetUp({ instanceId })),
           ),
@@ -600,10 +613,10 @@ export const WelcomeAgents = Html.component({
       const canManage = environment?.canManageProviders === true;
       const canOperateTerminal = environment?.canOperateTerminal === true;
       const busy = h.isRunning(TurnOnAgent) || h.isRunning(RunSetupTerminal);
-      const listsAgents = groups.firstClass.length > 0 || groups.found.length > 0;
+      const listsAgents = groups.guided.length > 0 || groups.found.length > 0;
       const showMore = model.moreOpen ?? defaultMoreOpen(environment);
       const everyAgent = [
-        ...groups.firstClass,
+        ...groups.guided,
         ...groups.found.map((entry) => entry.provider),
         ...groups.available.map((entry) => entry.provider),
       ];
@@ -730,7 +743,7 @@ export const WelcomeAgents = Html.component({
             .children(
               h.h2.class("text-sm leading-10 text-muted-foreground").children(m(msg("Agents"))),
               h.div.class("min-w-0").children(
-                ...groups.firstClass.map((provider) =>
+                ...groups.guided.map((provider) =>
                   SetupAgentRow(h, m, {
                     provider,
                     model,
@@ -749,7 +762,7 @@ export const WelcomeAgents = Html.component({
                   }),
                 ),
                 ...groups.found.map((entry) => AgentRow(entry, false)),
-                groups.checking && groups.firstClass.length === 0 && groups.found.length === 0
+                groups.checking && groups.guided.length === 0 && groups.found.length === 0
                   ? h.p
                       .class("text-sm leading-10 text-muted-foreground")
                       .children(
@@ -884,7 +897,7 @@ const mark = (
 const defaultMoreOpen = (environment: WelcomeAgentsEnvironment | null) => {
   if (environment === null) return false;
   const groups = groupWelcomeAgents(environment.providers);
-  return !groups.checking && groups.found.length === 0 && groups.firstClass.length === 0;
+  return !groups.checking && groups.found.length === 0 && groups.guided.length === 0;
 };
 
 const isBroken = (provider: ServerProvider) =>
@@ -1473,6 +1486,23 @@ const StepBody = (
         title,
         CredentialsForm(h, m, { instanceId, fields: step.fields, model, disabled }),
         StepActions(h).children(otherWays),
+        errorLine,
+      ];
+    }
+    case "plaintextStorage": {
+      const title = StepTitle(h, done).children(m(msg("Save your sign-in")));
+      if (!current || auth?.flowId == null) return title;
+      const question = m(
+        plaintextStorageQuestion(name, options.environment?.label ?? m(msg("this computer"))),
+      );
+      return [
+        title,
+        StepText(h).attr("dir", textDirection(question)).children(question),
+        StepActions(h).children(
+          PlaintextStorageChoice(h, m, "xs", disabled, (allow) =>
+            WelcomeAgentsMessage.ChosePlaintextStorage({ instanceId, allow }),
+          ),
+        ),
         errorLine,
       ];
     }

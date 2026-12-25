@@ -297,3 +297,37 @@ it.effect("the usage data notice says what locks this computer's telemetry off, 
     ),
   ),
 );
+
+const signedOutCopilot = provider({
+  instanceId: "githubCopilot",
+  displayName: "GitHub Copilot",
+  status: "error",
+  auth: { status: "unauthenticated" },
+  setup: { canInstall: false, canAuthenticate: true },
+});
+
+it.effect(
+  "welcome guides a signed-out GitHub Copilot's sign-in and asks before saving it unencrypted, as apps/web (#65087)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(HtmlLocator.role("button", { name: "Set up GitHub Copilot" }));
+      yield* play
+        .expect(Locator.text("GitHub Copilot found no system keychain on", { exact: false }))
+        .toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Save without encryption" }));
+      yield* play.expect(Locator.text("You're set.")).toExist();
+      assert.deepStrictEqual(
+        (yield* PlayServers).primary.providerAuth.responses.map(({ response }) => response),
+        [{ type: "plaintextStorage", allow: true }],
+      );
+    }).pipe(
+      Effect.provide(
+        welcomeApp("/welcome", [signedOutCopilot], {
+          providerAuth: {
+            interactions: { githubCopilot: { type: "plaintextStorage", id: "copilot-storage" } },
+          },
+        }),
+      ),
+    ),
+);

@@ -18,7 +18,7 @@ import * as Component from "effect/ui/Component";
 import * as UiSchema from "effect/ui/UiSchema";
 
 import * as OnboardingApi from "../../services/OnboardingApi.ts";
-import { firstClassAgents, setupCommand, welcomeAgentState } from "./welcomeLogic.ts";
+import { groupWelcomeAgents, setupCommand, welcomeAgentState } from "./welcomeLogic.ts";
 import {
   isInstallRunning,
   openSetupAgent,
@@ -142,6 +142,8 @@ export const WelcomeAgentsMessage = UiSchema.TaggedEnum({
     value: Schema.Redacted(Schema.String),
   },
   SubmittedCredentials: { instanceId: ProviderInstanceId },
+  /** No keychain on the computer: whether the provider may save the sign-in in a plain file. */
+  ChosePlaintextStorage: { instanceId: ProviderInstanceId, allow: Schema.Boolean },
   SucceededSendSignIn: { instanceId: ProviderInstanceId },
   FailedSendSignIn: { instanceId: ProviderInstanceId, message: Schema.String },
   StoppedSignIn: { instanceId: ProviderInstanceId, openTerminal: Schema.Boolean },
@@ -559,7 +561,7 @@ export function deriveAgents(
     // With no sign-in command to type, such as Antigravity on an older server, Settings signs in.
     return step === "terminalSignIn" && terminalCommand(provider) === null ? "done" : step;
   };
-  // Other rows keep their instance's mode; only a first-class row's Set up changes it.
+  // Other rows keep their instance's mode; only a guided row's Set up changes it.
   const terminalStepOf = (provider: ServerProvider) => {
     const step = welcomeSetupStep(provider, codexModes[provider.instanceId], true);
     return (step === "terminalInstall" || step === "terminalSignIn") &&
@@ -567,13 +569,13 @@ export function deriveAgents(
       ? step
       : null;
   };
-  const firstClass = firstClassAgents(providers);
-  const toSetUp = firstClass.filter((provider) => stepOf(provider) !== "done");
+  const guided = groupWelcomeAgents(providers).guided;
+  const toSetUp = guided.filter((provider) => stepOf(provider) !== "done");
   const needsWork = (instanceId: ProviderInstanceId) =>
     toSetUp.some((provider) => provider.instanceId === instanceId);
   const openId = openSetupAgent(queue, needsWork);
   return {
-    firstClass,
+    guided,
     toSetUp,
     openId,
     stepOf,
