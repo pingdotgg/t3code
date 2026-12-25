@@ -468,6 +468,7 @@ export function HtmlRenderTimelineRow({
         {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
         request={ctx.citationRequest}
         listRef={ctx.listRef}
+        quotable
         textInFrame
       >
         <HtmlRenderFrame
