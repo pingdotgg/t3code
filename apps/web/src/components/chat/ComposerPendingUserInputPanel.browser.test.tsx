@@ -240,3 +240,34 @@ it("shows the next question from the top after the previous one was scrolled", a
   const current = document.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
   expect(current.scrollTop).toBe(0);
 });
+
+it("shows the options without scrolling when the question text is long", async () => {
+  const longPrompt: PendingUserInput = {
+    ...prompt,
+    questions: [
+      {
+        ...prompt.questions[0]!,
+        question: Array.from(
+          { length: 20 },
+          (_, index) => `Paragraph ${index + 1} of the question.`,
+        ).join("\n\n"),
+      },
+    ],
+  };
+  await using screen = await render(
+    <ComposerPendingUserInputPanel
+      pendingUserInputs={[longPrompt]}
+      cwd={undefined}
+      threadRef={threadRef}
+      respondingRequestIds={[]}
+      answers={{}}
+      questionIndex={0}
+      onToggleOption={vi.fn(() => true)}
+      onAdvance={vi.fn()}
+      onDismiss={vi.fn()}
+    />,
+  );
+  await expect.element(screen.getByText("Paragraph 1 of the question.")).toBeInViewport();
+
+  await expect.element(screen.getByRole("button", { name: /Incremental/ })).toBeInViewport();
+});
