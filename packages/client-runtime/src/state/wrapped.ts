@@ -222,7 +222,8 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
         );
         if (result._tag === "Initial" || result.waiting) isCounting = true;
         if (result._tag !== "Success") return null;
-        if (result.value.sources.some(({ refreshing }) => refreshing)) isCounting = true;
+        const isScanning = result.value.sources.some(({ refreshing }) => refreshing);
+        if (isScanning) isCounting = true;
         for (const { instanceId, driver } of unansweredUsageAccessRequests({
           canAnswer: sessionGrantsScope(session.value, AuthProvidersManageScope),
           summary: result.value,
@@ -230,7 +231,8 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
         })) {
           accessPrompts.push({ environmentId, environmentLabel: label, instanceId, driver });
         }
-        return result.value;
+        // Half a scan would make T3 Code's share look too large.
+        return isScanning ? null : result.value;
       };
       const counted =
         since === null
