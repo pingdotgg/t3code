@@ -1227,11 +1227,15 @@ export const FilePreviewNoDeps = Html.component({
         $.reads.reviewComments,
         true,
       );
-      return comment === null
-        ? $
-        : $.evolve({ commentDraft: null }).run(
-            AddReviewComment.make({ key: reviewKeyOf($.props), comment }),
-          );
+      if (comment === null) return $;
+      const step = $.evolve({ commentDraft: null }).run(
+        AddReviewComment.make({ key: reviewKeyOf($.props), comment }),
+      );
+      // apps/web's quoteAnnotationEntry: written text comments in place; a bare quote goes to
+      // the composer like a selection's.
+      return comment.text.trim().length === 0
+        ? step.emit(FilePreviewEvents.QuotedSelection())
+        : step;
     },
     PressedRemoveComment: ($, { id }) =>
       $.run(RemoveReviewComment.make({ key: reviewKeyOf($.props), id })),

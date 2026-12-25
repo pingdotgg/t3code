@@ -242,6 +242,8 @@ it.effect(
         text: "",
         diff: "const b = 2;\nconst c = 3;",
       });
+      // A file opened over the chat closes, so the quote is not typed behind it (apps/web).
+      s.emitted(FilePreviewEvents.QuotedSelection());
       s.resolve(AddReviewComment, Component.noop);
       s.expect(HtmlLocator.label("Comment on lines L2 to L3")).toBeAbsent();
     }),
