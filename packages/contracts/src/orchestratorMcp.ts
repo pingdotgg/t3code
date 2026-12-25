@@ -1261,6 +1261,10 @@ export const OrchestratorMcpDeleteScheduledTaskResult = Schema.Struct({
 export type OrchestratorMcpDeleteScheduledTaskResult =
   typeof OrchestratorMcpDeleteScheduledTaskResult.Type;
 
+/** `t3 thread start` matches this refusal to name its own flags, so an older CLI needs it unchanged. */
+export const NO_DEFAULT_MODEL_REFUSAL =
+  "Pass modelSelection: the project has no default model. orchestrator_capabilities lists providers and models.";
+
 export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFailure>()(
   "OrchestratorMcpFailure",
   {

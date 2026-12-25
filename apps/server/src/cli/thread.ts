@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
+  NO_DEFAULT_MODEL_REFUSAL,
   OrchestratorMcpFailure,
   OrchestratorMcpThreadListResult,
   OrchestratorMcpThreadPullRequest,
@@ -1215,7 +1216,17 @@ const threadStartCommand = Command.make("start", {
           yield* flags.json ? printJson(launched) : Console.log(launched.threadId);
         }),
       );
-    }).pipe(reportThreadErrors),
+    }).pipe(
+      Effect.mapError((error) =>
+        error._tag === "ThreadToolFailedError" && error.detail === NO_DEFAULT_MODEL_REFUSAL
+          ? new ThreadUsageError({
+              detail:
+                "This project has no default model. Pass --provider and --model, or set a default model in Settings.",
+            })
+          : error,
+      ),
+      reportThreadErrors,
+    ),
   ),
 );
 

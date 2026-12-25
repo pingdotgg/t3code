@@ -12,7 +12,10 @@ import {
   linkOriginIsFenced,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
 } from "@t3tools/contracts/orchestrationV2";
-import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import {
+  NO_DEFAULT_MODEL_REFUSAL,
+  OrchestratorMcpFailure,
+} from "@t3tools/contracts/orchestratorMcp";
 import type { Project as ProjectRecord } from "@t3tools/contracts/project";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
@@ -654,8 +657,7 @@ const launchesThread = McpToolAccess.startsThreads(
       if (modelSelection === undefined)
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
-          message:
-            "Pass modelSelection: the project has no default model. orchestrator_capabilities lists providers and models.",
+          message: NO_DEFAULT_MODEL_REFUSAL,
         });
       let startedRuntimeMode =
         projectDefaults !== undefined && input.runtimeMode === undefined
