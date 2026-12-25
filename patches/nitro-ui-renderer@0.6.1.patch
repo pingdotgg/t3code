@@ -3046,7 +3046,7 @@ index 00e7b1a433b80bb968d4a06f94c48466a3f9d0bc..87274cd5febad2e55415d29ad109416a
    }
  }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
-index 945081000bda76cb86de3c93b04c544d1a8550e6..8d7ee2f553e13adbe884ca9727b56edce67d2761 100644
+index 945081000bda76cb86de3c93b04c544d1a8550e6..0ed02a4a28f5fb875e91f58e80e5f86998b1bc4f 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 @@ -1,24 +1,64 @@
@@ -3293,7 +3293,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..8d7ee2f553e13adbe884ca9727b56edc
 +          return
 +        }
 +        // The list rested at the anchor, not at its end.
-+        if (anchorPosition != RecyclerView.NO_POSITION) aboveEndPx = Int.MAX_VALUE / 2
++        if (anchorPosition != RecyclerView.NO_POSITION) pinnedToEnd = false
          anchorId = null
          anchorPosition = RecyclerView.NO_POSITION
        }
