@@ -37,6 +37,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
+import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
@@ -77,6 +78,7 @@ import {
   CopilotSdkError,
   errorText,
   isCopilotSdkError,
+  needsExperimentalMode,
   type CopilotElicitation,
   type CopilotElicitationResult,
   type CopilotEvent,
@@ -102,6 +104,7 @@ const TEXT_FLUSH_INTERVAL = "50 millis";
 const LIVENESS_INTERVAL = "4 seconds";
 // An error usually ends the turn, but Copilot retries some and keeps working.
 const ERROR_SETTLE_DELAY = "5 seconds";
+const COMPANY_RULES_TIMEOUT = "3 seconds";
 const STEER_SETTLE_DELAY = "10 seconds";
 const MAX_HELD_NOTICES = 10;
 
@@ -258,6 +261,8 @@ interface ThreadState {
   sessionKey: symbol;
   configKey: string;
   rules: CopilotUserSettings["rules"];
+  /** Done once the session has read what the company allows. */
+  companyRules: Deferred.Deferred<void>;
   applied: {
     model: string;
     permissionMode: string;
@@ -277,7 +282,7 @@ interface ThreadState {
   /** The turn each agent reports under, which for a background agent may be over. */
   readonly agentTurns: Map<string, ActiveTurn>;
   /** Problems reported while no turn ran, such as a session start hook that failed. */
-  readonly notices: Array<CopilotEvent>;
+  readonly notices: Array<SideProblem>;
   taskRevision: number;
   readonly shells: Map<string, BackgroundShell>;
   context: { readonly usedTokens: number; readonly maxTokens: number } | undefined;
@@ -323,6 +328,11 @@ const withGuidance = ({
     .filter((line) => line !== undefined)
     .join("\n");
 
+interface SideProblem {
+  readonly id: string;
+  readonly message: string;
+}
+
 /** What went wrong without ending the turn, or undefined for an event that reports no problem. */
 function sideProblem(
   event: CopilotEvent,
@@ -361,6 +371,20 @@ const CUT_OFF: Partial<Record<string, string>> = {
   length: "This reply was cut off because it reached the model's output limit.",
   content_filter: "GitHub Copilot's content filter stopped this reply.",
 };
+
+const MODEL_CHANGE_REASONS: Partial<Record<string, string>> = {
+  rate_limit_auto_switch: "the chosen model is rate limited",
+  refusal_fallback: "the chosen model declined this request",
+};
+
+const SESSION_OPEN_ELSEWHERE =
+  "This conversation is open in another GitHub Copilot client, such as the Copilot CLI. Close it there, then send your message again.";
+
+/** Company policy can forbid the sandbox settings a user chose for themselves. */
+const refusesSandbox = ({ cause }: CopilotSdkError) =>
+  /sandbox configuration update violates managed policy|managed_sandbox_policy_conflict/iu.test(
+    `${errorText(cause)} ${JSON.stringify(typeof cause === "object" && cause !== null && "data" in cause ? cause.data : "")}`,
+  );
 
 function turnFailure(
   data: CopilotEventOf<"session.error">["data"],
@@ -1055,12 +1079,13 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
 
       /** Output every agent produces the same way, the root one and its subagents. */
       const handleOutput = Effect.fnUntraced(function* (lane: CopilotLane, event: CopilotEvent) {
-        // Copilot's Fusion model can still discard a draft; the one it picks arrives whole.
+        // Fusion can still discard a draft; the one it picks arrives whole. Its tools ran either way.
         if (
           event.ephemeral === true &&
           "fusion" in event.data &&
           event.data.fusion !== undefined &&
-          event.data.fusion.commitId === undefined
+          event.data.fusion.commitId == null &&
+          !event.type.startsWith("tool.")
         ) {
           return;
         }
@@ -1228,6 +1253,34 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         yield* projection.emitNotice(turn.lane, event.id, message);
       });
 
+      /** Copilot can leave the chosen model by itself, and then stays on the one it moved to. */
+      const handleModelChange = Effect.fnUntraced(function* (
+        state: ThreadState,
+        turn: ActiveTurn,
+        { id, data }: CopilotEventOf<"session.model_change">,
+      ) {
+        const reason = MODEL_CHANGE_REASONS[data.cause ?? ""];
+        const { modelSelection, threadId } = turn.input;
+        const from = copilotModel(modelSelection);
+        if (reason === undefined || data.newModel === from) return;
+        state.applied.model = "";
+        yield* emit({
+          type: "thread_model_selection.updated",
+          driver: COPILOT_PROVIDER,
+          threadId,
+          instanceId: modelSelection.instanceId,
+          modelChange: { from: modelSelection.model, to: data.newModel },
+          changes: [],
+        });
+        const name = (model: string) =>
+          (options.getModels?.() ?? []).find((known) => known.id === model)?.name ?? model;
+        yield* projection.emitNotice(
+          turn.lane,
+          id,
+          `GitHub Copilot switched from ${name(from)} to ${name(data.newModel)} because ${reason}.`,
+        );
+      });
+
       const handleTurnEvent = Effect.fnUntraced(function* (
         state: ThreadState,
         turn: ActiveTurn,
@@ -1317,6 +1370,8 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
               () => turn.failure === failure,
             );
           }
+          case "session.model_change":
+            return yield* handleModelChange(state, turn, event);
           case "session.usage_info":
             return yield* publishTurn(state, turn, "running");
           case "assistant.usage": {
@@ -1547,8 +1602,9 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           if (!ownPrompt) return;
         }
         if (state.turn !== null) return yield* handleTurnEvent(state, state.turn, event);
-        if (state.wake === null && sideProblem(event) !== undefined) {
-          if (state.notices.length < MAX_HELD_NOTICES) state.notices.push(event);
+        const problem = state.wake === null ? sideProblem(event) : undefined;
+        if (problem !== undefined) {
+          if (state.notices.length < MAX_HELD_NOTICES) state.notices.push(problem);
           return;
         }
         yield* holdForWake(state, input);
@@ -1757,6 +1813,11 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         const autoTier = copilotAutoTier(selection);
         return {
           model: copilotModel(selection),
+          ...(needsExperimentalMode(autoTier)
+            ? { experiments: { enableExperimentalMode: true } }
+            : {}),
+          // Experimental mode runs a repository's own Copilot extensions without asking.
+          extensions: { requireRepositoryTrust: true },
           ...(autoTier === undefined ? {} : { github: { capi: { autoTier } } }),
           clientName: "t3-code",
           workingDirectory: config.cwd,
@@ -1768,6 +1829,9 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             includeSubAgentStreamingEvents: true,
             onEvent: (event) => {
               if (event.type === "tool.execution_complete") approved.delete(event.data.toolCallId);
+              if (event.type === "session.managed_settings_resolved") {
+                Deferred.doneUnsafe(state.companyRules, Effect.void);
+              }
               push({ type: "event", event });
             },
           },
@@ -1992,6 +2056,30 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         };
       };
 
+      const isOpenElsewhere = ({ nativeId }: ThreadState) =>
+        copilotCall("sessions.checkInUse", () => client.isOpenElsewhere(nativeId)).pipe(
+          Effect.orElseSucceed(() => false),
+        );
+
+      /** The runtime lets two processes write one session, and each then misses the other's turns. */
+      const awaitClosedElsewhere = Effect.fnUntraced(function* (state: ThreadState) {
+        // T3's own previous process for this thread can still be closing.
+        const open = yield* isOpenElsewhere(state).pipe(
+          Effect.repeat({
+            while: (inUse) => inUse,
+            times: 6,
+            schedule: Schedule.spaced("500 millis"),
+          }),
+        );
+        if (!open) return;
+        return yield* new ProviderAdapter.ProviderAdapterThreadInUseError({
+          driver: COPILOT_PROVIDER,
+          providerThreadId: state.providerThread.id,
+          detail: SESSION_OPEN_ELSEWHERE,
+          cause: new Error(SESSION_OPEN_ELSEWHERE),
+        });
+      });
+
       /** The thread's native session under the current settings, loading it when it is not. */
       const load = Effect.fn("CopilotAdapter.load")(function* (
         state: ThreadState,
@@ -2035,12 +2123,11 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         const configKey = sessionConfigKey(config);
         if (state.session !== null) {
           // Reloading ends the agent's background work, so new settings wait for that.
-          if (
-            state.configKey === configKey ||
-            state.shells.size > 0 ||
-            state.wake !== null ||
-            hasRunningAgents(state)
-          ) {
+          if (state.shells.size > 0 || state.wake !== null || hasRunningAgents(state)) {
+            return state.session;
+          }
+          // A session does not see what another process adds to it, so that needs a reload as well.
+          if (state.configKey === configKey && !(yield* isOpenElsewhere(state))) {
             return state.session;
           }
           const previous = state.session;
@@ -2049,29 +2136,32 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             Effect.ignore({ log: true }),
           );
         }
+        if (state.created) yield* awaitClosedElsewhere(state);
         const sessionKey = Symbol(state.nativeId);
         // A resumed session starts its last agent's servers at once, before its trust can be read.
         const withheld = config.trusted
           ? []
           : yield* copilotCall("agents.discover", () => client.projectAgentServers(config.cwd));
-        const nativeOptions = sessionOptions(
-          state,
-          sessionKey,
-          selection,
-          config,
-          withheld,
-          yield* readModels,
-        );
-        const create = copilotCall("session.create", () =>
-          client.createSession({ ...nativeOptions, sessionId: state.nativeId }),
-        );
+        const models = yield* readModels;
         const neverRan =
           state.providerThread.firstRunOrdinal === null && state.providerThread.forkedFrom === null;
         // Events can arrive before the call that opens the session returns.
         state.sessionKey = sessionKey;
+        state.companyRules = Deferred.makeUnsafe();
         yield* reportStartupPhase(state.created ? "resume" : "launch");
-        const session = yield* (
-          state.created
+        const openNative = (user: CopilotUserSettings) => {
+          const nativeOptions = sessionOptions(
+            state,
+            sessionKey,
+            selection,
+            { ...config, user },
+            withheld,
+            models,
+          );
+          const create = copilotCall("session.create", () =>
+            client.createSession({ ...nativeOptions, sessionId: state.nativeId }),
+          );
+          return state.created
             ? copilotCall("session.resume", () =>
                 client.resumeSession(state.nativeId, {
                   ...nativeOptions,
@@ -2083,8 +2173,15 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                   () => create,
                 ),
               )
-            : create
-        ).pipe(Effect.ensuring(Effect.suspend(() => reportStartupPhase(undefined))));
+            : create;
+        };
+        const session = yield* openNative(config.user).pipe(
+          Effect.catchIf(
+            (error) => config.user.sandbox !== undefined && refusesSandbox(error),
+            () => openNative({ ...config.user, sandbox: undefined }),
+          ),
+          Effect.ensuring(Effect.suspend(() => reportStartupPhase(undefined))),
+        );
         state.rules = config.user.rules;
         const agent = state.created ? null : undefined;
         state.created = true;
@@ -2106,7 +2203,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         state.session = session;
         state.configKey = configKey;
         state.applied = {
-          model: modelKey(selection, nativeOptions.inference),
+          model: modelKey(selection, copilotInference(selection, models)),
           permissionMode: "",
           agentMode: "",
           agent,
@@ -2149,15 +2246,32 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         if (state.applied.permissionMode !== policy.runtimeMode) {
           state.applied.permissionMode = "";
           const requested = copilotPermissionMode(policy.runtimeMode);
-          const effective = yield* copilotCall("permissions.setMode", () =>
+          const setMode = copilotCall("permissions.setMode", () =>
             session.setPermissionMode(requested, state.rules, {
               autoAcceptEdits: policy.runtimeMode === "auto-accept-edits",
               extraRoots: policy.workspace?.extraRoots ?? [],
               attachmentsDir: host.paths.attachmentsDir,
             }),
           );
+          let effective = yield* setMode;
+          if (effective !== requested) {
+            // Copilot also refuses a mode while it is still reading the company's rules.
+            yield* Deferred.await(state.companyRules).pipe(
+              Effect.timeoutOption(COMPANY_RULES_TIMEOUT),
+              // An account without a company never hears back, and needs to wait only once.
+              Effect.andThen(Deferred.succeed(state.companyRules, undefined)),
+            );
+            effective = yield* setMode;
+          }
           state.applied.permissionMode =
             effective === requested ? policy.runtimeMode : "approval-required";
+          if (effective !== requested) {
+            state.notices.push({
+              id: "permission-mode",
+              message:
+                "GitHub Copilot does not allow this access mode, usually because of a company policy. It asks before each action instead.",
+            });
+          }
         }
         const agentMode = copilotAgentMode(policy.interactionMode);
         if (state.applied.agentMode !== agentMode) {
@@ -2197,6 +2311,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             sessionKey: Symbol(nativeId),
             configKey: "",
             rules: undefined,
+            companyRules: Deferred.makeUnsafe(),
             applied: { model: "", permissionMode: "", agentMode: "", agent: null },
             policy: input.runtimePolicy,
             turn: null,
@@ -2386,7 +2501,9 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           status: "active",
         };
         yield* publishThread(state);
-        for (const event of state.notices.splice(0)) yield* handleTurnEvent(state, turn, event);
+        for (const { id, message } of state.notices.splice(0)) {
+          yield* projection.emitNotice(turn.lane, id, message);
+        }
         if (compacting) {
           yield* copilotCall("history.compact", () => session.compact()).pipe(
             Effect.match({
@@ -2570,13 +2687,14 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           },
           (effect, threadInput) =>
             effect.pipe(
-              Effect.mapError(
-                (cause) =>
-                  new ProviderAdapter.ProviderAdapterEnsureThreadError({
-                    driver: COPILOT_PROVIDER,
-                    threadId: threadInput.threadId,
-                    cause,
-                  }),
+              Effect.mapError((cause) =>
+                cause._tag === "ProviderAdapterThreadInUseError"
+                  ? cause
+                  : new ProviderAdapter.ProviderAdapterEnsureThreadError({
+                      driver: COPILOT_PROVIDER,
+                      threadId: threadInput.threadId,
+                      cause,
+                    }),
               ),
             ),
         ),
@@ -2599,14 +2717,15 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           },
           (effect, threadInput) =>
             effect.pipe(
-              Effect.mapError(
-                (cause) =>
-                  new ProviderAdapter.ProviderAdapterResumeThreadError({
-                    driver: COPILOT_PROVIDER,
-                    providerSessionId: input.providerSessionId,
-                    providerThreadId: threadInput.providerThread.id,
-                    cause,
-                  }),
+              Effect.mapError((cause) =>
+                cause._tag === "ProviderAdapterThreadInUseError"
+                  ? cause
+                  : new ProviderAdapter.ProviderAdapterResumeThreadError({
+                      driver: COPILOT_PROVIDER,
+                      providerSessionId: input.providerSessionId,
+                      providerThreadId: threadInput.providerThread.id,
+                      cause,
+                    }),
               ),
             ),
         ),

@@ -3,7 +3,12 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
 import { createModelCapabilities, getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 
-import type { CopilotAgent, CopilotAutoTier, CopilotModel } from "./sdk.ts";
+import {
+  needsExperimentalMode,
+  type CopilotAgent,
+  type CopilotAutoTier,
+  type CopilotModel,
+} from "./sdk.ts";
 
 const COPILOT_AUTO_MODEL = "auto";
 const AGENT_OPTION_ID = "agent";
@@ -147,6 +152,7 @@ const autoTierDescriptors = (
   tiers: ReadonlyArray<CopilotAutoTier>,
 ): ReadonlyArray<ProviderOptionDescriptor> => {
   const usable = tiers.filter(({ status }) => status?.enabled === true);
+  const preferred = usable.find(({ isDefault }) => isDefault) ?? usable[0];
   return usable.length < (isFusion(tiers) ? 1 : 2)
     ? []
     : [
@@ -154,11 +160,11 @@ const autoTierDescriptors = (
           id: AUTO_TIER_OPTION_ID,
           label: isFusion(tiers) ? "Effort Level" : "Tier",
           type: "select",
-          options: usable.map(({ id, displayName, description, isDefault }) => ({
+          options: usable.map(({ id, displayName, description }) => ({
             id,
-            label: displayName,
+            label: displayName.trim() || id,
             ...(description?.trim() ? { description: description.trim() } : {}),
-            ...(isDefault ? { isDefault } : {}),
+            ...(id === preferred?.id ? { isDefault: true } : {}),
           })),
         },
       ];
@@ -203,7 +209,8 @@ export function copilotProviderModels(
   autoTiers: ReadonlyArray<CopilotAutoTier>,
 ): ReadonlyArray<ServerProviderModel> {
   return models.flatMap((model) =>
-    model.policy?.state === "disabled"
+    // Copilot lists Fusion's higher levels as models too, but runs them as levels of Auto.
+    model.policy?.state === "disabled" || needsExperimentalMode(model.id)
       ? []
       : [
           {

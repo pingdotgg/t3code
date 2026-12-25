@@ -207,6 +207,8 @@ export interface CopilotClientHandle {
     sessionId: string,
     options: CopilotSessionOptions,
   ) => Promise<CopilotSessionHandle>;
+  /** Whether another process, such as Copilot's own CLI, has the session open. */
+  readonly isOpenElsewhere: (sessionId: string) => Promise<boolean>;
   /** Copies a session up to, but not including, `toEventId`; all of it without one. */
   readonly forkSession: (sessionId: string, toEventId?: string) => Promise<string>;
   /** One answer from a session that is deleted again. */
@@ -240,7 +242,7 @@ export class CopilotSdkError extends Schema.TaggedError<CopilotSdkError>()("Copi
   }
 }
 
-export function copilotFailureMessage({ reason, operation }: CopilotSdkError): string {
+export function copilotFailureMessage({ reason, operation, cause }: CopilotSdkError): string {
   switch (reason) {
     case "not_installed":
       return "GitHub Copilot CLI (`copilot`) was not found. Install it, or set its binary path in Settings > Providers.";
@@ -250,8 +252,10 @@ export function copilotFailureMessage({ reason, operation }: CopilotSdkError): s
       return "GitHub Copilot is not signed in. Sign in from Settings > Providers, then try again.";
     case "session_missing":
       return "GitHub Copilot no longer has this conversation.";
-    case "request_failed":
-      return `GitHub Copilot request failed (${operation}).`;
+    case "request_failed": {
+      const detail = errorText(cause).trim();
+      return `GitHub Copilot request failed (${operation}).${detail ? ` ${detail}` : ""}`;
+    }
   }
 }
 export const isCopilotSdkError = Schema.is(CopilotSdkError);
@@ -349,13 +353,18 @@ export const copilotInstanceEnvironment = Effect.fn("CopilotSdk.instanceEnvironm
   return yield* mergeProviderInstanceEnvironment(environment, baseEnv);
 });
 
+const WITHHELD_VARIABLES: ReadonlySet<string> = new Set([
+  // Copilot refuses to start when this is set outside its own prompt mode.
+  "COPILOT_ASSISTED_APPROVAL",
+  // The desktop app runs the server through Electron. An Electron app the agent starts would
+  // inherit this, run as plain Node and exit.
+  "ELECTRON_RUN_AS_NODE",
+]);
+
 function runtimeEnvironment(environment: NodeJS.ProcessEnv): Record<string, string> {
   return Object.fromEntries(
     Object.entries(environment).flatMap(([name, value]) =>
-      // Copilot refuses to start when this is set outside its own prompt mode.
-      value === undefined || name.toUpperCase() === "COPILOT_ASSISTED_APPROVAL"
-        ? []
-        : [[name, value]],
+      value === undefined || WITHHELD_VARIABLES.has(name.toUpperCase()) ? [] : [[name, value]],
     ),
   );
 }
@@ -370,6 +379,10 @@ const projectAgentServers = (agents: SdkAgents): ReadonlyArray<string> => [
     ),
   ),
 ];
+
+/** Copilot runs the higher Fusion tiers only in its experimental mode. */
+export const needsExperimentalMode = (autoTier: string | undefined) =>
+  autoTier?.startsWith("hydrafusion") === true;
 
 type EndProcessTree = (pid: number) => Promise<void>;
 
@@ -412,6 +425,9 @@ function sessionHandle(
       await session.rpc.interruptMainTurn({});
     },
     switchModel: async (model, options) => {
+      if (needsExperimentalMode(options.autoTier)) {
+        await session.rpc.options.update({ experiments: { enableExperimentalMode: true } });
+      }
       const { status } = await session.rpc.model.switchTo({
         modelId: model,
         ...options,
@@ -548,7 +564,7 @@ export const COPILOT_ISOLATED_SESSION: CopilotSessionOptions = {
   tools: { availableTools: [] },
   mcp: { disabledServers: ["github-mcp-server"] },
   skills: { enabled: false },
-  hooks: { enableRepositoryHooks: false },
+  hooks: { enableRepositoryHooks: false, enableHostHooks: false },
   instructions: { skipCustomInstructions: true },
   state: {
     memory: { enabled: false },
@@ -639,6 +655,24 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
             )
             .pipe(Effect.ignore({ log: true }), runPromise)
       : undefined;
+  /** The user's own MCP servers start in every session that does not name them as disabled. */
+  const createIsolatedSession = async (options: CopilotSessionOptions) => {
+    const { servers } = await client.rpc.mcp.discover(
+      options.workingDirectory === undefined ? {} : { workingDirectory: options.workingDirectory },
+    );
+    return client.createSession(
+      underCompanyPolicy({
+        ...options,
+        mcp: {
+          ...options.mcp,
+          disabledServers: [
+            ...(options.mcp?.disabledServers ?? []),
+            ...servers.map(({ name }) => name),
+          ],
+        },
+      }),
+    );
+  };
   const handle: CopilotClientHandle = {
     ping: async () => {
       await client.ping();
@@ -663,7 +697,7 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
     },
     useAccount: async (accountId) => {
       // Only a session can select an account, and Copilot remembers the choice.
-      const session = await client.createSession(COPILOT_ISOLATED_SESSION);
+      const session = await createIsolatedSession(COPILOT_ISOLATED_SESSION);
       try {
         await session.rpc.account.setActive({ accountId });
       } finally {
@@ -705,6 +739,8 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
         await client.resumeSession(sessionId, underCompanyPolicy(options)),
         endProcessTree,
       ),
+    isOpenElsewhere: async (sessionId) =>
+      (await client.rpc.sessions.checkInUse({ sessionIds: [sessionId] })).inUse.includes(sessionId),
     forkSession: async (sessionId, toEventId) =>
       (
         await client.rpc.sessions.fork({
@@ -713,7 +749,7 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
         })
       ).sessionId,
     complete: async (options, message) => {
-      const session = await client.createSession(underCompanyPolicy(options));
+      const session = await createIsolatedSession(options);
       try {
         return (await session.sendAndWait(message, COMPLETE_TIMEOUT_MS))?.data.content ?? "";
       } finally {

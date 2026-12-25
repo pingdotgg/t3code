@@ -523,6 +523,23 @@ describe("CopilotAdapter", () => {
       ),
     );
 
+    it.effect("does not continue a conversation that another Copilot process has open", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, thread } = yield* open({});
+          yield* thread.turn("Hello");
+          copilot.openElsewhere = true;
+          const refused = yield* thread.turn("Lost").pipe(Effect.flip, Effect.forkScoped);
+          yield* TestClock.adjust("5 seconds");
+          assert.include(String(Reflect.get(yield* Fiber.join(refused), "cause")), "another");
+
+          copilot.openElsewhere = false;
+          assert.equal((yield* thread.turn("Again")).terminal.status, "completed");
+          assert.lengthOf(copilot.sessions, 2);
+        }),
+      ),
+    );
+
     it.effect("does not rewind while Copilot keeps background work running", () =>
       Effect.scoped(
         Effect.gen(function* () {

@@ -167,6 +167,7 @@ export class FakeCopilotRuntime {
   eventCount = 0;
   dead = false;
   trustsProject = false;
+  openElsewhere = false;
   readonly sessions: Array<FakeCopilotSession> = [];
   agents: ReadonlyArray<string> = [];
   agentServers: ReadonlyArray<string> = [];
@@ -241,6 +242,7 @@ export class FakeCopilotRuntime {
       }
       return this.open(id, options, known.history);
     },
+    isOpenElsewhere: async () => this.openElsewhere,
     forkSession: async (id, toEventId) => {
       const source = this.sessions.findLast((session) => session.sessionId === id);
       if (source === undefined) throw new Error("Session not found");
