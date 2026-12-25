@@ -781,7 +781,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         const copied = yield* snapshotViewedImage({
           threadId,
           viewedPath,
-          output: null,
+          output: [{ type: "image", mimeType: "image/png", data: btoa("private picture") }],
           startedAt: null,
           workspaceRoot: root,
         });

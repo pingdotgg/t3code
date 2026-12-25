@@ -21,24 +21,20 @@ import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import * as ServerConfig from "../config.ts";
 import { inferImageExtension, SAFE_IMAGE_FILE_EXTENSIONS } from "../imageMime.ts";
 import { toHostDrivePath } from "../workspace/hostDrivePath.ts";
-import { openMediaFile, readMediaFile } from "./MediaFile.ts";
+import { openMediaFile, readUnchangedMediaFile } from "./MediaFile.ts";
 
-const readHostImage = Effect.fn("ViewedImageSnapshot.readHostImage")(function* (filePath: string) {
-  const fileSystem = yield* FileSystem.FileSystem;
+const readHostImage = Effect.fn("ViewedImageSnapshot.readHostImage")(function* (
+  canonicalPath: string,
+) {
   const path = yield* Path.Path;
-  const canonicalPath = yield* fileSystem.realPath(yield* toHostDrivePath(filePath));
-  // A copy must not expose what the live asset route refuses to serve.
   const extension = path.extname(canonicalPath).toLowerCase();
-  const isServerInternalPath = yield* makeIsServerInternalPath;
-  if (!SAFE_IMAGE_FILE_EXTENSIONS.has(extension) || (yield* isServerInternalPath(canonicalPath))) {
-    return null;
-  }
+  if (!SAFE_IMAGE_FILE_EXTENSIONS.has(extension)) return null;
   return yield* Effect.scoped(
     Effect.gen(function* () {
       const file = yield* openMediaFile(canonicalPath);
       if (file === null || file.info.size > BigInt(PROVIDER_SEND_TURN_MAX_IMAGE_BYTES)) return null;
-      const bytes = yield* readMediaFile(canonicalPath, file);
-      return { bytes, extension, modifiedAtMs: Number(file.info.mtimeMs) };
+      const bytes = yield* readUnchangedMediaFile(canonicalPath, file);
+      return bytes && { bytes, extension, modifiedAtMs: Number(file.info.mtimeMs) };
     }),
   );
 });
@@ -70,8 +66,17 @@ export const snapshotViewedImage = Effect.fn("ViewedImageSnapshot.snapshot")(fun
     input.workspaceRoot,
   );
   if (source._tag !== "WorkspaceFile") return undefined;
-  const file = yield* readHostImage(source.path).pipe(Effect.orElseSucceed(() => null));
-  const received = receivedImage(input.output);
+  const fileSystem = yield* FileSystem.FileSystem;
+  const hostPath = yield* toHostDrivePath(source.path);
+  const canonicalPath = yield* fileSystem
+    .realPath(hostPath)
+    .pipe(Effect.orElseSucceed(() => hostPath));
+  // The live asset route refuses these files, so neither they nor the provider's copy is kept.
+  const isServerInternalPath = yield* makeIsServerInternalPath;
+  if (yield* isServerInternalPath(canonicalPath)) return undefined;
+  const file = yield* readHostImage(canonicalPath).pipe(Effect.orElseSucceed(() => null));
+  // Clients draw a .svg path as SVG, which a provider's raster copy is not.
+  const received = /\.svg$/i.test(source.path) ? null : receivedImage(input.output);
   // Providers shrink what they send the model, so prefer the file while it is surely the one read.
   const fileIsUnchanged =
     file !== null &&
@@ -95,7 +100,6 @@ export const snapshotViewedImage = Effect.fn("ViewedImageSnapshot.snapshot")(fun
     relativePath: `${fileName}.${yield* random.uuidV4()}.part`,
   });
   if (finalPath === null || partPath === null) return undefined;
-  const fileSystem = yield* FileSystem.FileSystem;
   yield* fileSystem.writeFile(partPath, image.bytes).pipe(
     Effect.andThen(fileSystem.rename(partPath, finalPath)),
     Effect.onError(() => fileSystem.remove(partPath, { force: true }).pipe(Effect.ignore)),

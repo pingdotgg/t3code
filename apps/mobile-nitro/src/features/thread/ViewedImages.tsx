@@ -158,7 +158,7 @@ export function ViewedImages(props: {
         paddingBottom: 8,
       }}
     >
-      {resolved.map(({ key, path, pending, asset, dimensions }) => {
+      {resolved.map(({ key, path, snapshotId, pending, asset, dimensions }) => {
         const galleryIndex =
           asset === null
             ? -1
@@ -171,7 +171,20 @@ export function ViewedImages(props: {
               <Pressable
                 onPress={() => {
                   if (/\.svg$/i.test(path)) {
-                    navigation.push("ThreadFile", { environmentId, threadId, path });
+                    if (snapshotId === undefined) {
+                      navigation.push("ThreadFile", { environmentId, threadId, path });
+                      return;
+                    }
+                    navigation.push("ThreadAttachment", {
+                      environmentId,
+                      threadId,
+                      attachment: {
+                        id: snapshotId,
+                        name: fileBasename(path),
+                        mimeType: "image/svg+xml",
+                        sizeBytes: 0,
+                      },
+                    });
                   } else if (galleryItems.length > 1 && galleryIndex >= 0) {
                     openImagePreview(navigation, {
                       environmentId,

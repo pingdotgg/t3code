@@ -35,14 +35,28 @@ function solidPng(rgb: readonly [number, number, number]): Buffer {
   ]);
 }
 
-// Like an agent that takes a screenshot to the same path after each change and reads it.
-const acp = (path: string) => `
-import { writeFileSync } from "node:fs";
+// Like an agent that takes a screenshot to the same path after each change and reads it. It
+// rewrites the file only once the test has seen its message about the last picture, which the
+// server handles after that picture's Read.
+const acp = (path: string, signals: string) => `
+import { existsSync, watch, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { setTimeout } from "node:timers/promises";
 
 const sessionId = "reread-image";
 const path = ${JSON.stringify(path)};
+const signals = ${JSON.stringify(signals)};
+const waitFor = (signal) =>
+  new Promise((resolve) => {
+    const watcher = watch(signals, (_event, name) => {
+      if (name !== signal) return;
+      watcher.close();
+      resolve();
+    });
+    if (existsSync(signals + "/" + signal)) {
+      watcher.close();
+      resolve();
+    }
+  });
 const pictures = ${JSON.stringify(PICTURES.map(({ name, rgb }) => ({ name, png: solidPng(rgb).toString("base64") })))};
 const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\\n");
 const update = (value) => send({ method: "session/update", params: { sessionId, update: value } });
@@ -58,9 +72,8 @@ for await (const line of createInterface({ input: process.stdin })) {
       writeFileSync(path, Buffer.from(png, "base64"));
       update({ sessionUpdate: "tool_call", toolCallId: name, kind: "read", title: "Read", status: "in_progress", rawInput: { path } });
       update({ sessionUpdate: "tool_call_update", toolCallId: name, status: "completed", content: [{ type: "content", content: { type: "text", text: "Read image" } }] });
-      // A model takes far longer than this to look at a picture and change something.
-      await setTimeout(1_000);
       update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "This one is " + name + "." } });
+      await waitFor(name);
     }
     send({ id, result: { stopReason: "end_turn" } });
   } else {
@@ -78,7 +91,8 @@ test(
     const settingsPath = NodePath.join(T3_HOME, "userdata/settings.json");
     const originalSettings = await NodeFSP.readFile(settingsPath, "utf8");
     const settings = JSON.parse(originalSettings);
-    await NodeFSP.writeFile(script, acp(NodePath.join(project, "shot.png")));
+    const signals = await NodeFSP.mkdtemp(NodePath.join(T3_HOME, "reread-"));
+    await NodeFSP.writeFile(script, acp(NodePath.join(project, "shot.png"), signals));
     settings.providerInstances["reread-agent"] = {
       driver: "acpRegistry",
       displayName: "Reread agent",
@@ -117,14 +131,23 @@ test(
           "reread-agent",
           "--model",
           "default",
-          "--wait",
           "--json",
         ]),
       );
       const { threadId } = JSON.parse(started.stdout) as { threadId: string };
 
       await t3.open({ threadId });
-      await screen.getByRole("button", "Worked for", { exact: false }).tap();
+      for (const { name } of PICTURES) {
+        await screen
+          .getByText(`This one is ${name}.`, { exact: true })
+          .waitFor({ timeout: 60_000 });
+        await NodeFSP.writeFile(NodePath.join(signals, name), "");
+      }
+      const worked = screen.getByRole("button", "Worked for", { exact: false });
+      await worked.waitFor({ timeout: 30_000 });
+      // Pictures already on the page would hide a rewritten file, so look at the thread afresh.
+      await t3.open({ threadId });
+      await worked.tap();
       const pictures = browser.locator("[data-image-gallery] img");
       await expect(pictures).toHaveCount(PICTURES.length);
       const colors = await browser.evaluate(async () => {
