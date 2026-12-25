@@ -647,6 +647,16 @@ it.effect("recovers only recorded follow-up results with SQLite projections", ()
       payload: { ...task, status: "completed", result: "Follow-up result.", completedAt: now },
     });
     assert.deepEqual(yield* projections.getRecoveryThreadIds("subagent-results"), []);
+    // Retrying a failed worktree setup reopens the original task after its failure was sent.
+    yield* createRun(child, "interrupted", { ordinal: 5 });
+    yield* projections.apply({
+      id: EventId.make("event:original-reopened"),
+      type: "subagent.updated",
+      threadId: parent,
+      occurredAt: now,
+      payload: { ...task, id: NodeId.make("node:original") },
+    });
+    assert.deepEqual(yield* projections.getRecoveryThreadIds("subagent-results"), [child]);
   }).pipe(Effect.provide(layerTest)),
 );
 

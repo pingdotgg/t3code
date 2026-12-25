@@ -7833,12 +7833,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       AND json_extract(task.payload_json, '$.result') IS NULL
                   ) OR (
                     -- Check the transfer first so delivered tasks need no latest-run lookup.
-                    NOT EXISTS (
+                    -- A retried setup reopens its task after the failure was sent.
+                    (NOT EXISTS (
                       SELECT 1 FROM orchestration_v2_projection_context_transfers
                       WHERE source_thread_id = child.thread_id
                         AND target_thread_id = json_extract(child.payload_json, '$.lineage.parentThreadId')
                         AND type = 'subagent_result'
-                    )
+                    ) OR EXISTS (
+                      SELECT 1 FROM orchestration_v2_projection_subagents
+                      WHERE subagent_id = json_extract(child.payload_json, '$.forkedFrom.nodeId')
+                        AND status = 'running'
+                    ))
                     AND (SELECT status FROM orchestration_v2_projection_runs
                          WHERE thread_id = child.thread_id
                            AND NOT (status = 'queued' AND json_extract(payload_json, '$.queueHeld') IS 1)
