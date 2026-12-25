@@ -15,6 +15,7 @@ import {
   contentSearchFileCount,
   groupContentMatches,
 } from "@t3tools/client-runtime/project-content-search";
+import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { readEnvironmentScope } from "~/state/session";
 
 import { PierreEntryIcon } from "../chat/PierreEntryIcon";
@@ -149,7 +150,9 @@ function OpenContentSearchDialog(props: {
       return;
     }
     props.onOpenChange(false);
-    useRightPanelStore.getState().openFile(target.threadRef, match.path, match.lineNumber);
+    useRightPanelStore
+      .getState()
+      .openFile(target.threadRef, projectPanelPath(match.path), match.lineNumber);
   };
   const fileCount = contentSearchFileCount(matches);
   const showSearchStatus =
