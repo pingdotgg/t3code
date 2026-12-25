@@ -3123,6 +3123,27 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         } | null>(null);
         const activeSessionSetup =
           yield* Ref.make<AcpSessionRuntime.AcpSessionRuntimeStartResult | null>(null);
+        const recordSessionModel = (model: string) =>
+          Ref.update(activeSessionSetup, (setup) => {
+            const models = setup?.sessionSetupResult.models;
+            if (setup === null || models == null || models.currentModelId === model) {
+              return setup;
+            }
+            return {
+              ...setup,
+              sessionSetupResult: {
+                ...setup.sessionSetupResult,
+                models: { ...models, currentModelId: model },
+              },
+            };
+          });
+        // An agent can withdraw its model picker; the session model must outlive it.
+        const recordPickerModel = (
+          configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
+        ) => {
+          const picker = findModelConfigOption(configOptions);
+          return picker?.type === "select" ? recordSessionModel(picker.currentValue) : Effect.void;
+        };
         const lastPublishedCatalogKey = yield* Ref.make<{
           readonly epoch: number;
           readonly key: string | null;
@@ -10014,6 +10035,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 yield* flavor.onAvailableCommandsUpdate?.(advertisedCommands) ?? Effect.void;
               }
               if (
+                notification.update.sessionUpdate === "config_option_update" &&
+                notification.sessionId === (yield* Ref.get(activeSessionSetup))?.sessionId
+              ) {
+                yield* recordPickerModel(notification.update.configOptions);
+              }
+              if (
                 notification.update.sessionUpdate === "config_option_update" ||
                 notification.update.sessionUpdate === "current_mode_update"
               ) {
@@ -11113,6 +11140,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             return;
           const option = findModelConfigOption(yield* runtime.getConfigOptions);
           const models = (yield* Ref.get(activeSessionSetup))?.sessionSetupResult.models;
+          // A picker can omit the model the session is already running.
+          const current = option?.type === "select" ? option.currentValue : models?.currentModelId;
+          if (current === model) return;
           const available =
             option?.type === "select"
               ? flattenSelectChoices(option.options).some((choice) => choice.value === model)
@@ -11184,25 +11214,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               appliedModel = requestedModel;
             }
           }
-          if (appliedModel !== undefined) {
-            const applied = appliedModel;
-            yield* Ref.update(activeSessionSetup, (setup) => {
-              if (setup === null) {
-                return setup;
-              }
-              const models = setup.sessionSetupResult.models;
-              if (models == null || models.currentModelId === applied) {
-                return setup;
-              }
-              return {
-                ...setup,
-                sessionSetupResult: {
-                  ...setup.sessionSetupResult,
-                  models: { ...models, currentModelId: applied },
-                },
-              };
-            });
-          }
+          if (appliedModel !== undefined) yield* recordSessionModel(appliedModel);
           const configOptions = yield* runtime.getConfigOptions;
           // A picked mode applies only when the flavor places it within the bound; an unknown mode
           // could be the agent's own skip-approval mode. Modes known to be permission levels are
@@ -13205,6 +13217,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 providerThreadId: turnInput.providerThread.id,
               });
             }
+            yield* recordPickerModel(yield* runtime.getConfigOptions);
             yield* validateModelSelection(turnInput.modelSelection);
             yield* Ref.set(lastTurnRoute, {
               threadId: turnInput.threadId,

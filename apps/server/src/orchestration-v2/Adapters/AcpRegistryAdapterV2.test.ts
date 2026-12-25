@@ -1246,17 +1246,57 @@ describe("AcpRegistryAdapterV2", () => {
       },
     );
 
+    it.effect.each(["config", "legacy"] as const)(
+      "keeps the current model when a %s catalog omits it",
+      (catalog) => {
+        const model = "current";
+        const offering = (values: ReadonlyArray<string>) => ({
+          ...modelOption("model", model),
+          options: values.map((value) => ({ value, name: value })),
+        });
+        return openWithStoredPicks({
+          setup:
+            catalog === "legacy"
+              ? { models: { currentModelId: model, availableModels: [] } }
+              : { configOptions: [offering([model])] },
+          storedModel: model,
+          turnModels: [model, model],
+          pickFrames: [
+            ...(catalog === "legacy" ? prompt() : prompt(configOptionUpdate([offering([])]))),
+            ...prompt(),
+          ],
+        }).pipe(Effect.provide(layerTest));
+      },
+    );
+
+    it.effect.each(["initial", "changed"] as const)(
+      "checks %s against the last picker model after the agent withdraws the picker",
+      (next) =>
+        openWithStoredPicks({
+          setup: { models: { currentModelId: "initial", availableModels: [] } },
+          storedModel: "initial",
+          turnModels: ["initial", next],
+          ...(next === "initial" ? { rejectedModel: next } : {}),
+          pickFrames: [
+            ...prompt(
+              configOptionUpdate([modelOption("model", "changed")]),
+              configOptionUpdate([]),
+            ),
+            ...(next === "initial" ? [] : prompt()),
+          ],
+        }).pipe(Effect.provide(layerTest)),
+    );
+
     it.effect.each([
       "config",
       "legacy",
       "updated-config",
-      "removed-config",
       "configuration-update",
       "unavailable-before-configuration",
     ] as const)(
       "rejects an unavailable explicit model in a %s catalog before inference",
       (catalog) => {
-        const duringTurn = catalog === "updated-config" || catalog === "removed-config";
+        const duringTurn = catalog === "updated-config";
         const duringConfiguration = catalog === "configuration-update";
         const changesOptions =
           duringConfiguration || catalog === "unavailable-before-configuration";
@@ -1267,7 +1307,7 @@ describe("AcpRegistryAdapterV2", () => {
         };
         return openWithStoredPicks({
           setup: {
-            ...(catalog === "legacy" || catalog === "removed-config"
+            ...(catalog === "legacy"
               ? {
                   models: {
                     currentModelId: "other",
@@ -1291,7 +1331,7 @@ describe("AcpRegistryAdapterV2", () => {
           ...(changesOptions ? { storedModePick: "auto" } : {}),
           rejectedModel: model,
           pickFrames: duringTurn
-            ? prompt(configOptionUpdate(catalog === "removed-config" ? [] : [restrictedOption]))
+            ? prompt(configOptionUpdate([restrictedOption]))
             : duringConfiguration
               ? [
                   outbound("session/set_config_option", {
