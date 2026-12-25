@@ -46,6 +46,7 @@ import { ReplaceStep } from "@tiptap/pm/transform";
 import { splitPromptIntoComposerSegments } from "./mentions.ts";
 import { contentColumn, indentWidth, nextOrderedMarkerText } from "./listContinuation.ts";
 import {
+  inlineMarkdownUnitMarks,
   MARKDOWN_SOURCE_MARK,
   parseInlineMarkdown,
   RICH_TEXT_DELIMITERS,
@@ -627,6 +628,36 @@ function parseTaskPrefix(head: string): { prefix: TaskLinePrefix; markerLength: 
   };
 }
 
+const HORIZONTAL_RULE = /^([-*_])(?:[ \t]*\1){2,}[ \t]*\r?$/;
+
+// The owner may be offscreen or edited since recording started. Use the Markdown that will be rebuilt.
+export function richTextAppendBoundary(
+  text: string,
+  transcript: string,
+): "line" | "mark" | "space" | undefined {
+  const start = text.lastIndexOf("\n") + 1;
+  const line = text.slice(start);
+  const block = parseOpeningFence(line) || HORIZONTAL_RULE.test(line);
+  const bareMarker = parseListPrefix(line)?.markerLength === line.length && !/[ \t]$/.test(line);
+  if (!block && !bareMarker && !/[*_~`]$/.test(line)) return;
+
+  // Match the editor's column-zero fences. Markdown also accepts indented openers.
+  let fence: string | undefined;
+  for (const previous of text.slice(0, start).split("\n")) {
+    if (!fence) fence = parseOpeningFence(previous)?.fence;
+    else if (isClosingFence(previous, fence)) fence = undefined;
+  }
+  if (fence) return isClosingFence(line, fence) ? "line" : undefined;
+  if (block) return "line";
+  if (bareMarker) return "space";
+
+  // The sent message also recognizes underscore emphasis. Only force a space if the mark would break.
+  const underscores = line.endsWith("_");
+  if (inlineMarkdownUnitMarks(line, underscores).at(-1) !== null) return;
+  const joined = inlineMarkdownUnitMarks(line + transcript.slice(0, 2), underscores);
+  return joined[line.length - 1] === null ? "mark" : "space";
+}
+
 export function parseOpeningFence(line: string): { fence: string; language: string } | null {
   // Unlike `.`, `[^\n]` accepts the stored \r in CRLF lines.
   const match = /^(`{3,}|~{3,})([^\n]*)$/.exec(line);
@@ -1053,7 +1084,7 @@ export function buildTiptapContent(
     }
     const opening = blockSyntax ? parseOpeningFence(line) : null;
     if (!opening) {
-      if (blockSyntax && /^([-*_])(?:[ \t]*\1){2,}[ \t]*\r?$/.test(line)) {
+      if (blockSyntax && HORIZONTAL_RULE.test(line)) {
         entries.push({ rule: line });
         continue;
       }

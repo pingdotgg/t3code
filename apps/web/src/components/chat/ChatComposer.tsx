@@ -7,6 +7,7 @@ import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
 import type { ComposerAttachmentInsertion } from "@t3tools/client-runtime/composer-editor/attachment-insertion";
+import { richTextAppendBoundary } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 import { DESKTOP_PASTE_AS_TEXT_EVENT } from "../../lib/desktopPasteAsText";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { isPreviewFocused } from "../../lib/previewFocus";
@@ -2453,11 +2454,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         },
     waitForSubmission: (signal) => pendingDraftWork.wait(attachmentTargetKey, signal),
     waitForDraft: (signal) => composerEditorRef.current?.waitForComposition(signal),
+    appendBoundary:
+      settings.composerRichTextEnabled && !isLiteralPendingAnswer
+        ? richTextAppendBoundary
+        : undefined,
     readDraft: () => {
       const snapshot = readComposerSnapshot();
       return {
         text: snapshot.value,
-        selection: composerEditorRef.current?.readSelectionRange() ?? {
+        selection: composerEditorRef.current?.readSelectionRange("dictation") ?? {
           start: snapshot.expandedCursor,
           end: snapshot.expandedCursor,
         },

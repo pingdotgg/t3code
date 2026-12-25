@@ -256,11 +256,14 @@ export const MARKDOWN_SOURCE_MARK = "markdownSource";
 
 /**
  * Marks for each UTF-16 unit of composer `text`, or null for a delimiter that parsing drops.
- * The composer writes emphasis with `*`, so `_` stays text.
+ * The composer writes emphasis with `*`, so `_` stays text by default.
  */
-export function inlineMarkdownUnitMarks(text: string): Array<RichTextMark[] | null> {
+export function inlineMarkdownUnitMarks(
+  text: string,
+  underscores = false,
+): Array<RichTextMark[] | null> {
   const result: Array<RichTextMark[] | null> = Array.from({ length: text.length }, () => null);
-  for (const { start, end, marks } of parseInlineMarkdownPieces(text, false)) {
+  for (const { start, end, marks } of parseInlineMarkdownPieces(text, underscores)) {
     result.fill(marks, start, end);
   }
   return result;
