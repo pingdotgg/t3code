@@ -2122,6 +2122,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             return {
               ...latest,
               data: Option.some(next.data),
+              error: Option.isNone(latest.data) ? Option.none() : latest.error,
               history: next.history,
               sequence: snapshot.snapshotSequence,
             };

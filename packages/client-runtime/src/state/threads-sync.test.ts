@@ -217,6 +217,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   const prepared = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
     Option.some(PREPARED),
   );
+  const connecting = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(Option.none());
   const snapshotLoader = ThreadSnapshotLoader.ThreadSnapshotLoader.of({
     load: (_prepared, threadId) =>
       Ref.updateAndGet(loaderCalls, (count) => count + 1).pipe(
@@ -234,6 +235,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     state: supervisorState,
     session: supervisorSession,
     prepared,
+    connecting,
     connect: Effect.void,
     disconnect: Effect.void,
     retryNow: Ref.update(retryCount, (count) => count + 1),
@@ -371,6 +373,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     lastAcceptCompactTurnItems,
     supervisorState,
     supervisorSession,
+    connecting,
     savedThreads,
     removedThreads,
     wakeups,
@@ -2615,6 +2618,35 @@ describe("EnvironmentThreads", () => {
         Option.isSome(value.data),
       );
       expect(loaded.status).toBe("live");
+      expect(Option.isNone(loaded.error)).toBe(true);
+    }),
+  );
+
+  it.effect("a page read while connecting ends the error of a failed first load", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        httpSnapshots: [
+          { _tag: "unavailable" },
+          {
+            _tag: "present",
+            snapshot: { snapshotSequence: 9, projection: BASE_PROJECTION },
+            history: { historyCursor: null, hasMoreHistory: false },
+          },
+        ],
+      });
+      yield* Queue.offer(
+        harness.inputs,
+        new OrchestrationV2GetThreadProjectionError({
+          threadId: BASE_PROJECTION.thread.id,
+          message: "stream failed",
+        }),
+      );
+      yield* awaitThreadState(harness.observed, (value) => Option.isSome(value.error));
+
+      yield* SubscriptionRef.set(harness.connecting, Option.some(PREPARED));
+      const loaded = yield* awaitThreadState(harness.observed, (value) =>
+        Option.isSome(value.data),
+      );
       expect(Option.isNone(loaded.error)).toBe(true);
     }),
   );
