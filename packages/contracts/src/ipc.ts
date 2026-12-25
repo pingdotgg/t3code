@@ -1186,8 +1186,7 @@ export interface DesktopBridge {
   threadNotifications?: {
     /** Resolves to false when Windows did not show it. */
     show: (notification: DesktopThreadNotification) => Promise<boolean>;
-    /** `null` closes every one. */
-    close: (id: string | null) => Promise<void>;
+    close: (id: string) => Promise<void>;
     setReady: (ready: boolean) => Promise<void>;
     onActivated: (listener: (target: DesktopThreadNotificationTarget) => void) => () => void;
   };

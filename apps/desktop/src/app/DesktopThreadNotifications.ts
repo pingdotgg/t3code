@@ -56,7 +56,7 @@ export class DesktopThreadNotifications extends Context.Service<
   {
     readonly register: Effect.Effect<void, never, Scope.Scope>;
     readonly show: (input: DesktopThreadNotification) => Effect.Effect<boolean>;
-    readonly close: (id: string | null) => Effect.Effect<void>;
+    readonly close: (id: string) => Effect.Effect<void>;
     readonly setRendererReady: (ready: boolean) => Effect.Effect<void>;
   }
 >()("@t3tools/desktop/app/DesktopThreadNotifications") {}
@@ -195,11 +195,9 @@ const make = Effect.gen(function* () {
         notification.show();
       });
     }),
-    close: Effect.fn("DesktopThreadNotifications.close")((id: string | null) =>
+    close: Effect.fn("DesktopThreadNotifications.close")((id: string) =>
       Effect.sync(() => {
-        if (quitting) return;
-        if (id !== null) close(id);
-        else for (const entry of pending.values()) close(entry.target.id);
+        if (!quitting) close(id);
       }),
     ),
     setRendererReady: Effect.fn("DesktopThreadNotifications.setRendererReady")(function* (ready) {

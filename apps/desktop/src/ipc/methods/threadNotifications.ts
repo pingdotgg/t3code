@@ -17,7 +17,7 @@ export const show = DesktopIpc.makeIpcMethod({
 
 export const close = DesktopIpc.makeIpcMethod({
   channel: Channels.CLOSE_THREAD_NOTIFICATION_CHANNEL,
-  payload: Schema.NullOr(Schema.String.check(Schema.isUUID(4))),
+  payload: Schema.String.check(Schema.isUUID(4)),
   result: Schema.Void,
   handler: Effect.fn("desktop.ipc.threadNotifications.close")(function* (id) {
     yield* (yield* DesktopThreadNotifications.DesktopThreadNotifications).close(id);

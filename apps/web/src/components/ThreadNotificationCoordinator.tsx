@@ -244,7 +244,6 @@ export function startThreadNotifications(
   const clearPending = () => {
     for (const { notification } of pending.values()) notification.close();
     pending.clear();
-    void nativeNotifications?.close(null).catch(() => undefined);
     clearBadge();
   };
   // macOS can focus T3 before Notification Center finishes delivery. Withdrawing then
