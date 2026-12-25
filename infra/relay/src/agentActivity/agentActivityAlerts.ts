@@ -133,34 +133,22 @@ export function attentionTransitionRows(input: TransitionInput) {
   );
 }
 
-function newlyTerminalRows(
-  previousAggregate: TransitionInput["previousAggregate"],
-  nextAggregate: RelayAgentActivityAggregateState,
-  includeUnobserved = false,
-): ReadonlyArray<RelayAgentActivityAggregateRow> {
-  if (previousAggregate === null) return [];
-  const previousPhases = new Map(
-    previousAggregate.activities.map((row) => [rowKey(row), row.phase]),
-  );
-  return nextAggregate.activities.filter((row) => {
-    if (row.phase !== "completed" && row.phase !== "failed") return false;
-    const previousPhase = previousPhases.get(rowKey(row));
-    return (
-      (includeUnobserved || previousPhase !== undefined) &&
-      previousPhase !== "completed" &&
-      previousPhase !== "failed"
-    );
-  });
-}
-
 export function terminalTransitionRows(
-  input: TransitionInput & { readonly nowMs: number; readonly includeUnobserved?: boolean },
+  input: TransitionInput & {
+    readonly nowMs: number;
+    readonly includeUnobserved?: boolean;
+    readonly includeNewerResults?: boolean;
+  },
 ) {
-  return newlyTerminalRows(
-    input.previousAggregate,
-    input.nextAggregate,
-    input.includeUnobserved,
-  ).filter((row) => {
+  if (input.previousAggregate === null) return [];
+  const previousRows = new Map(input.previousAggregate.activities.map((row) => [rowKey(row), row]));
+  return input.nextAggregate.activities.filter((row) => {
+    if (row.phase !== "completed" && row.phase !== "failed") return false;
+    const previous = previousRows.get(rowKey(row));
+    if (!previous && !input.includeUnobserved) return false;
+    if (previous?.phase === "completed" || previous?.phase === "failed") {
+      if (!input.includeNewerResults || row.updatedAt <= previous.updatedAt) return false;
+    }
     return (
       alertAllowedForPhase(input.preferences, row.phase) &&
       isFreshTerminalNotification(row.updatedAt, input.nowMs)
@@ -177,7 +165,13 @@ export function androidAlertDelivery(
   const allowed = (row: RelayAgentActivityAggregateRow) =>
     input.allowedEnvironments.has(row.environmentId);
   const attention = attentionTransitionRows(input).filter(allowed);
-  const results = terminalTransitionRows({ ...input, includeUnobserved: true }).filter(allowed);
+  // A full card can hide a restart before a late acknowledgement lands.
+  // Android alert IDs include the result time, so a newer result can still alert.
+  const results = terminalTransitionRows({
+    ...input,
+    includeUnobserved: true,
+    includeNewerResults: true,
+  }).filter(allowed);
   if (attention.length === 0) return { rows: results, baseline: input.nextAggregate };
 
   // One push carries one alert. An approval or question takes priority, so

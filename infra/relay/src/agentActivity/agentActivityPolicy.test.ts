@@ -113,6 +113,37 @@ describe("shared agent activity policy", () => {
     expect(reconcileAndroidAlerts(restarted, sent)).toEqual(restarted);
   });
 
+  it("alerts once for a new Android result after a hidden restart and a late acknowledgement", () => {
+    const waiting = Array.from({ length: 5 }, (_, i) => ({
+      ...state,
+      threadId: ThreadId.make(`waiting-${i}`),
+      phase: "waiting_for_input" as const,
+    }));
+    const first = { ...state, phase: "completed" as const };
+    const restarted = { ...state, updatedAt: "1970-01-01T00:00:01.000Z" };
+    const second = { ...first, updatedAt: "1970-01-01T00:00:02.000Z" };
+    const baseline = (thread: RelayAgentActivityState) => {
+      const states = [...waiting, thread];
+      return androidAlertBaseline(aggregate(states), states, 2000);
+    };
+    const current = baseline(restarted);
+    expect(current.activities).toHaveLength(5);
+    const reconciled = reconcileAndroidAlerts(current, aggregate([first]).activities);
+    const deliver = (previousAggregate: typeof current, result: RelayAgentActivityState) =>
+      androidAlertDelivery({
+        previousAggregate,
+        nextAggregate: baseline(result),
+        preferences,
+        nowMs: 2000,
+        allowedEnvironments: new Set([state.environmentId]),
+      });
+    expect(deliver(reconciled, first).rows).toEqual([]);
+    const next = deliver(reconciled, second);
+    expect(next.rows).toMatchObject([{ threadId: state.threadId, updatedAt: second.updatedAt }]);
+    expect(deliver(next.baseline, second).rows).toEqual([]);
+    expect(deliver(next.baseline, first).rows).toEqual([]);
+  });
+
   it("allows fresh unobserved completions for events, but not reconciliation or repeats", () => {
     const previousAggregate = aggregate([
       { ...state, threadId: ThreadId.make("old"), phase: "completed" },
