@@ -223,4 +223,17 @@ it("moves only drafts without their own workspace onto a changed default", async
     (id) => store.getDraftSession(id)?.envMode,
   );
   expect(envModes).toEqual(["worktree", "local", "local", "local", "local"]);
+
+  publish(environments({ ...settings, defaultThreadEnvMode: null }));
+  const sentIn = readPendingWorkspaceDefault(untouched)?.then(
+    () => store.getDraftSession(untouched)?.envMode,
+  );
+  const newest = Promise.withResolvers<{ envMode?: "local" | "worktree" }>();
+  destinationWorkspace.read = newest.promise;
+  publish(environments(settings));
+  vi.useFakeTimers();
+  await vi.advanceTimersByTimeAsync(0);
+  vi.useRealTimers();
+  newest.resolve({ envMode: "local" });
+  expect(await sentIn).toBe("local");
 });
