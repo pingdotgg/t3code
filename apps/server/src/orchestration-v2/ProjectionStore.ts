@@ -10419,7 +10419,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         from <= -1
           ? sql`${hasRenderMarker} AND ${itemInRuns}`
           : sql`CASE WHEN ${itemInRuns} THEN ${hasRenderMarker} ELSE 0 END`;
-      const [messages, renders, answerFiles] = yield* Effect.all([
+      const [messages, renderKeys, answerFiles] = yield* Effect.all([
         sql<{ id: string }>`
       SELECT DISTINCT json_extract(attachment.value, '$.id') AS id
       FROM orchestration_v2_projection_messages AS message,
@@ -10427,8 +10427,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       WHERE message.thread_id = ${threadId}
         AND ${runOrdinalBetween("message.run_id", from, through)}
     `,
-        sql<{ payload_json: string }>`
-      SELECT item.payload_json
+        sql<{ rowid: number; bytes: number }>`
+      SELECT item.rowid, octet_length(item.payload_json) AS bytes
       FROM orchestration_v2_projection_turn_items AS item
       WHERE item.thread_id = ${threadId}
         AND item.type = 'dynamic_tool'
@@ -10444,20 +10444,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND ${runOrdinalBetween("item.run_id", from, through)}
     `,
       ]);
-      return [
-        ...messages.map((row) => row.id),
-        ...answerFiles.map((row) => row.id),
-        ...threadHtmlRenderAttachmentIds(
-          threadId,
-          renders.map((row) => {
-            const item = parseEncodedPayload(row.payload_json);
-            return {
-              toolName: typeof item.toolName === "string" ? item.toolName : null,
-              output: item.output,
-            };
-          }),
-        ),
-      ];
+      // The marker can match large tool inputs. Keep only the ids across payload pages.
+      const renderIds = new Set<string>();
+      yield* visitPayloadPages(renderKeys, (_key, payload) =>
+        Effect.try({
+          try: () => {
+            if (payload === undefined) throw new Error("Render item disappeared during snapshot");
+            const item = parseEncodedPayload(payload);
+            const toolName = typeof item.toolName === "string" ? item.toolName : null;
+            for (const id of threadHtmlRenderAttachmentIds(threadId, [
+              { toolName, output: item.output },
+            ])) {
+              renderIds.add(id);
+            }
+          },
+          catch: (cause) => new ProjectionStoreReadError({ threadId, cause }),
+        }),
+      );
+      return [...messages.map((row) => row.id), ...answerFiles.map((row) => row.id), ...renderIds];
     });
 
     const unshownRunAttachmentIds = Effect.fn("ProjectionStore.unshownRunAttachmentIds")(function* (
@@ -10531,7 +10535,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ];
       },
       (effect, threadId) =>
-        effect.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause }))),
+        // Rowids and the fork windows they belong to must stay stable across pages.
+        sql
+          .withTransaction(effect)
+          .pipe(
+            Effect.mapError((cause) =>
+              isProjectionStoreReadError(cause)
+                ? cause
+                : new ProjectionStoreReadError({ threadId, cause }),
+            ),
+          ),
     );
 
     const getMessagesById = Effect.fn("ProjectionStore.getMessagesById")(

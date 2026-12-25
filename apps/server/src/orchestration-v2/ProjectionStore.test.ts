@@ -278,6 +278,35 @@ const addSideChatCommands = Effect.fn("addSideChatCommands")(function* (
   return source;
 });
 
+it.effect("pages render payloads in one snapshot when planning thread attachment cleanup", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("render-pages");
+    const first = "render-pages-00000000-0000-4000-8000-000000000001-html";
+    const last = "render-pages-00000000-0000-4000-8000-000000000002-html";
+    // Two rows exceed a page together. The oversized row must still be read on its own.
+    yield* sql`WITH renders(id, file, bytes) AS (VALUES
+      (1, ${first}, 2200000), (2, ${first}, 2200000), (3, ${last}, 4300000))
+      INSERT INTO orchestration_v2_projection_turn_items
+        (turn_item_id, thread_id, ordinal, type, status, updated_at, inline_work_output, payload_json)
+      SELECT 'render-' || id, ${threadId}, id, 'dynamic_tool', 'completed', '2026-01-01', 1,
+        json_object('toolName', 'mcp__t3-code__html_render', 'input', printf('%.*c', bytes, 'x'),
+          'output', json_object('htmlRender', json_object('attachmentId', file, 'title', 'x', 'height', 300)))
+      FROM renders`;
+
+    const trace = traceSqlStatements();
+    const ids = yield* store.getThreadAttachmentIds(threadId).pipe(Effect.withTracer(trace.tracer));
+    assert.deepEqual(ids.toSorted(), [first, last]);
+    const pages = trace.statements.filter((query) =>
+      /SELECT rowid, payload_json FROM orchestration_v2_projection_turn_items/i.test(query),
+    );
+    assert.lengthOf(pages, 3);
+    assert.isTrue(trace.queryTransactions.every((id) => id !== null));
+    assert.equal(new Set(trace.queryTransactions).size, 1);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("reads the side chat digest without loading parent history past the cap", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
