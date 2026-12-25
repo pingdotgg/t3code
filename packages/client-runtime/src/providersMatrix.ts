@@ -1,9 +1,11 @@
 import {
   AuthProvidersManageScope,
   type AuthSessionState,
+  AuthSettingsWriteScope,
   sessionGrantsScope,
 } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import {
   defaultInstanceIdForDriver,
   type ProviderInstanceId,
@@ -51,6 +53,8 @@ export interface ProvidersEnvironment extends MatrixEnvironment {
   readonly config: EnvironmentServerConfig | null;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly canManage: boolean;
+  /** For settings that belong to no provider, such as how often they are checked. */
+  readonly canWriteSettings: boolean;
 }
 
 /** Reads what Settings → Providers shows about the environments whose ids are given as a JSON array. */
@@ -81,6 +85,7 @@ export function createProvidersEnvironmentsAtom(input: {
         config: online ? presentation.serverConfig : null,
         providers: (online ? get(input.providersValueAtom(environmentId)) : null) ?? [],
         canManage: grant !== null && sessionGrantsScope(grant, AuthProvidersManageScope),
+        canWriteSettings: grant !== null && sessionGrantsScope(grant, AuthSettingsWriteScope),
       };
     }).pipe(Atom.withLabel(`providers-environment:${environmentId}`)),
   );
@@ -596,6 +601,15 @@ export function providerRowNote(
           )}`,
     ),
   };
+}
+
+/** Why a session can't change a setting of an environment's providers, in one short line, or null. */
+export function providerSettingLock({ canManage, config }: ProvidersEnvironment, path: string) {
+  if (!canManage) return msg("View only");
+  const policy = config?.managedPolicy;
+  return policy !== undefined && isManagedSettingPath(policy, path)
+    ? msg`Managed by ${{ organization: policy.organization }}.`
+    : null;
 }
 
 /** Says which environments this session can only look at. */

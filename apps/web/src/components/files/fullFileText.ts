@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import { createLegacyTextEncodingDetector } from "@t3tools/shared/filePreview";
-import { splitMarkdown, type SplitMarkdown } from "@t3tools/shared/markdownChunks";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -8,11 +7,13 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import { useState } from "react";
 
 import { connectionAtomRuntime } from "~/connection/runtime";
 import { useClientSettings } from "~/hooks/useSettings";
 
 import { FULL_TEXT_MAX_BYTES, RENDERED_MAX_LINES } from "./largeTextProtocol";
+import { markdownPieces, type MarkdownPiece } from "./markdownPieces";
 
 // A slow download swaps in what has arrived this often, so the reader is not left at 1 MB.
 const SWAP_INTERVAL = "1 second";
@@ -128,13 +129,13 @@ export function useFullFileText(src: string, preview: string): FullFileText {
   return { text: text.length >= preview.length ? text : preview, done: false };
 }
 
-/** The finished text's Markdown pieces, kept as long as its text; splitting 12 MB takes 0.5 s. */
+/** The finished text's Markdown pieces, kept as long as its text; parsing 12 MB takes over 100 ms. */
 const makeFullFileMarkdownAtom = (math: boolean) =>
   Atom.family((src: string) =>
     Atom.make((get) => {
       const result = get(fullFileTextAtom(src));
       return AsyncResult.isSuccess(result) && !result.waiting && !tooLarge(result.value)
-        ? splitMarkdown(result.value.text, undefined, { math, mathHtmlBlocks: true })
+        ? markdownPieces(result.value.text, math)
         : null;
     }).pipe(Atom.setIdleTTL(RECENT_FILE_TTL_MS), Atom.withLabel(`full-file-markdown:${src}`)),
   );
@@ -143,9 +144,13 @@ const fullFileMarkdownAtoms = {
   text: makeFullFileMarkdownAtom(false),
 };
 
-/** Markdown pieces of the text so far; a finished file's are split once and kept. */
-export function useFullFileMarkdown(src: string, text: string): SplitMarkdown {
+/** Markdown pieces of the text so far; a finished file is parsed once and kept. */
+export function useFullFileMarkdown(src: string, text: string): readonly MarkdownPiece[] {
   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
-  const atom = fullFileMarkdownAtoms[math ? "math" : "text"](src);
-  return useAtomValue(atom) ?? splitMarkdown(text, undefined, { math, mathHtmlBlocks: true });
+  const finished = useAtomValue(fullFileMarkdownAtoms[math ? "math" : "text"](src));
+  // A parse reads all the text so far, so a download shows more only once it has doubled.
+  const [parsed, setParsed] = useState(text);
+  const next = text.length >= 2 * parsed.length ? text : parsed;
+  if (next !== parsed) setParsed(next);
+  return finished ?? markdownPieces(next, math);
 }

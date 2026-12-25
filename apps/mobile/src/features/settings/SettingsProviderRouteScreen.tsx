@@ -58,6 +58,7 @@ import { useEnvironments } from "../../state/environments";
 import { environmentSession } from "../../state/session";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
 import { useReasonAlert } from "./components/ProblemRow";
+import { SettingsRow } from "./components/SettingsRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
@@ -69,7 +70,7 @@ import {
 import { ProviderModelsRow } from "./ProviderModelsRow";
 import { ProviderSecretSheet, ProviderVariableSheet } from "./ProviderSecretSheets";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
-import { leaveSettingsPage } from "./settings-navigation";
+import { leaveSettingsPage, pushSettingsPage } from "./settings-navigation";
 import { ProviderAccount } from "./ProviderAccount";
 import { ProviderProgramSection, ProviderVersionSection } from "./ProviderProgram";
 import { ProviderUsageAccess } from "./ProviderUsageAccess";
@@ -467,6 +468,21 @@ function ProviderDetail(props: {
           disabled={disabled}
           onApply={(next) => void saveNow(next)}
         />
+        {provider?.nativeSessions?.canList === true ? (
+          <SettingsSection>
+            <SettingsRow
+              icon="bubble.left.and.bubble.right"
+              label={gt`Native sessions`}
+              onPress={() =>
+                pushSettingsPage(navigation, "SettingsProviderSessions", {
+                  environmentId: environment.environmentId,
+                  instanceId,
+                  ...(projectIds?.[0] === undefined ? {} : { projectId: projectIds[0] }),
+                })
+              }
+            />
+          </SettingsSection>
+        ) : null}
         {managedCodex ? null : (
           <ProviderProgramSection
             environment={environment}
