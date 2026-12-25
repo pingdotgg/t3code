@@ -613,6 +613,7 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
   const resetState = () => {
     setPublishRemoteName("origin");
     setPublishRepositoryOverride(null);
+    setPublishVisibility("private");
     setPublishWizardStep(0);
     setPublishAdvancedOpen(false);
     setPublishError(null);
