@@ -1,10 +1,13 @@
 import { assert, it } from "@effect/vitest";
 import {
   CheckpointScopeId,
+  ContextHandoffId,
+  ContextTransferId,
   NodeId,
   EventId,
   MessageId,
   ProjectId,
+  ProviderThreadId,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -14,13 +17,17 @@ import type {
   OrchestrationV2AppThread,
   OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import { limitCommandOutput } from "@t3tools/provider-core/server/handoffBudget";
+import {
+  makeProviderThread,
+  providerThreadUpdatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -542,6 +549,122 @@ it.effect.each(["sqlite"] as const)(
         "message-file",
         recordingId,
       ]);
+
+      // Omitted IDs reach the start only from a handoff it can deliver, count as covered or write back.
+      const here = ProviderThreadId.make("provider-thread:here");
+      const elsewhere = ProviderThreadId.make("provider-thread:elsewhere");
+      yield* store.apply(
+        providerThreadUpdatedEvent(
+          "event:provider-thread:here",
+          makeProviderThread(threadId, here, now, {
+            nativeThreadRef: {
+              driver: ProviderDriverKind.make("codex"),
+              nativeId: "native:here",
+              strength: "strong",
+            },
+          }),
+        ),
+      );
+      const completedRunId = RunId.make("run:completed");
+      const failedRunId = RunId.make("run:failed");
+      const rewoundRunId = RunId.make("run:rewound");
+      yield* putRun({ ...run, id: completedRunId, ordinal: 97, status: "completed" });
+      yield* putRun({ ...run, id: failedRunId, ordinal: 98, status: "failed" });
+      yield* putRun({ ...run, id: rewoundRunId, ordinal: 99, status: "rolled_back" });
+      const forkTransferId = ContextTransferId.make("transfer:fork");
+      yield* store.apply({
+        id: EventId.make("event:transfer:fork"),
+        type: "context-transfer.created",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: forkTransferId,
+          type: "fork",
+          sourceThreadId: other,
+          targetThreadId: threadId,
+          sourcePoint: { threadId: other },
+          basePoint: null,
+          sourceProviderInstanceId: instanceId,
+          targetProviderInstanceId: instanceId,
+          targetRunId: rewoundRunId,
+          status: "resolved_portable",
+          resolution: null,
+          createdBy: "user",
+          error: null,
+          createdAt: now,
+          updatedAt: now,
+          consumedAt: null,
+        },
+      });
+      const omitted = [TurnItemId.make("item:omitted")];
+      const taken = (
+        status: "pending" | "injected" | "inline",
+        nativeThreadId = "native:earlier",
+      ) => ({ nativeThreadId, status, itemIds: [item.id], omittedItemIds: omitted });
+      const handoffCases = [
+        ["settled elsewhere", completedRunId, elsewhere, taken("inline")],
+        ["failed elsewhere", failedRunId, elsewhere, taken("injected")],
+        ["settled here", completedRunId, here, taken("injected")],
+        ["failed here", failedRunId, here, taken("inline")],
+        ["uncertain here", completedRunId, here, taken("pending")],
+        ["for this run", runId, elsewhere, taken("inline")],
+        ["undelivered", completedRunId, elsewhere, undefined],
+        ["fork history", rewoundRunId, elsewhere, taken("inline"), forkTransferId],
+        ["in this session", failedRunId, elsewhere, taken("inline", "native:here")],
+      ] as const;
+      for (const [name, targetRunId, toProviderThreadId, delivery, transferId] of handoffCases) {
+        yield* store.apply({
+          id: EventId.make(`event:handoff:${name}`),
+          type: "context-handoff.updated",
+          threadId,
+          runId: targetRunId,
+          occurredAt: now,
+          payload: {
+            id: ContextHandoffId.make(name),
+            transferId,
+            threadId,
+            targetRunId,
+            fromProviderThreadIds: [],
+            toProviderThreadId,
+            coveredRunOrdinals: { from: 1, to: 1 },
+            strategy: "full_thread_summary",
+            status: "ready",
+            summaryMessageId: null,
+            summaryText: "Earlier work",
+            history: { messages: [], coverage: "", omittedItems: 1, omittedItemIds: omitted },
+            delivery,
+            createdByProviderInstanceId: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        });
+      }
+      const assertListsKept = Effect.fn("assertListsKept")(function* (
+        providerThreadId: ProviderThreadId | null,
+        kept: ReadonlyArray<(typeof handoffCases)[number][0]>,
+      ) {
+        yield* putRun({ ...run, ordinal: 3, providerThreadId });
+        const { contextHandoffs } = yield* store.getTurnStartContext(threadId, runId);
+        for (const [name, , , delivery] of handoffCases) {
+          const read = contextHandoffs.find((handoff) => handoff.id === name)!;
+          const ids = kept.includes(name) ? omitted : undefined;
+          assert.equal(read.summaryText, "Earlier work", name);
+          assert.equal(read.history?.omittedItems, 1, name);
+          assert.deepEqual(read.history?.omittedItemIds, ids, name);
+          assert.deepEqual(read.delivery?.omittedItemIds, delivery && ids, name);
+          assert.deepEqual(read.delivery?.itemIds, delivery && [item.id], name);
+        }
+      });
+      yield* assertListsKept(here, [
+        "settled here",
+        "failed here",
+        "uncertain here",
+        "for this run",
+        "undelivered",
+        "fork history",
+        "in this session",
+      ]);
+      yield* assertListsKept(null, ["for this run", "undelivered", "fork history"]);
     }).pipe(Effect.provide(layerDatabase)),
 );
 
