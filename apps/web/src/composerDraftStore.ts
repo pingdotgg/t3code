@@ -124,8 +124,9 @@ import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 import { useShallow } from "zustand/react/shallow";
 import { draftModelSelectionApplies } from "./lib/chatThreadActions";
-import { createComposerDraftImageStorage } from "./lib/composerDraftImageStorage";
+import { createComposerDraftImageStorage } from "@t3tools/client-runtime/composer-draft-image-storage";
 import { createDeferredStorage, createMemoryStorage } from "./lib/storage";
+import { randomUUID } from "./lib/utils";
 import { mergeTabRecord } from "@t3tools/shared/tabRecordMerge";
 import { getDefaultServerModel } from "./providerModels";
 import {
@@ -162,7 +163,15 @@ type ComposerPersistState =
 
 const composerDraftBaseStorage =
   typeof localStorage !== "undefined" ? localStorage : createMemoryStorage();
-const composerDraftImages = createComposerDraftImageStorage(composerDraftBaseStorage);
+const composerDraftImages = createComposerDraftImageStorage(
+  {
+    getItem: (key) => composerDraftBaseStorage.getItem(key),
+    setItem: (key, value) => composerDraftBaseStorage.setItem(key, value),
+    removeItem: (key) => composerDraftBaseStorage.removeItem(key),
+    keys: () => Object.keys(composerDraftBaseStorage),
+  },
+  randomUUID,
+);
 
 interface ComposerDraftWrite {
   readonly text: string;

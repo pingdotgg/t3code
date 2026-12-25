@@ -49,6 +49,7 @@ import { I18n } from "../src/i18n/I18n.ts";
 import { PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
 import { thread } from "../testkit/FakeServer.ts";
 import { storedLocally } from "../testkit/FakeBrowser.ts";
+import { APPS_WEB_DRAFT_IMAGE_PREFIX } from "../testkit/fixtures/AppsWebDrafts.ts";
 import { COMPOSER_DRAFTS_KEY } from "../src/components/composer/composerDraftFile.ts";
 import * as Timeline from "../testkit/fixtures/Timeline.ts";
 import { threadApp } from "../testkit/ThreadHost.ts";
@@ -1253,12 +1254,15 @@ it.effect(
         yield* TestClock.adjust("1 second");
         return yield* storedLocally;
       }).pipe(Effect.provide(appAskingUploadsHang));
-      // apps/web's draft of the question's answer holds the image as bytes, not yet uploaded.
+      // apps/web's draft of the question's answer holds the image's bytes, not yet uploaded, in
+      // the picture entry it names.
       const drafts = decodeSavedImageDrafts(saved.local?.[COMPOSER_DRAFTS_KEY] ?? "");
       const images = Object.values(drafts.state.draftsByThreadKey).flatMap(
         (entry) => entry.attachments ?? [],
       );
-      assert.match(images.find((image) => image.name === "shot.png")?.dataUrl ?? "", /^data:image/);
+      const pictureKey = images.find((image) => image.name === "shot.png")?.dataUrl ?? "";
+      assert.isTrue(pictureKey.startsWith(APPS_WEB_DRAFT_IMAGE_PREFIX));
+      assert.match(saved.local?.[pictureKey] ?? "", /^data:image/);
 
       yield* Effect.gen(function* () {
         const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));

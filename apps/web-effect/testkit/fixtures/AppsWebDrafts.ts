@@ -231,3 +231,25 @@ export const memoryStorage = (entries: Record<string, string> = {}) => {
   };
   return { storage, values };
 };
+
+/** The prefix of apps/web's storage entry for one draft picture, which the draft names. */
+export const APPS_WEB_DRAFT_IMAGE_PREFIX = "t3code:composer-draft-image:v1:";
+
+/** A saved draft entry with each picture read from the entry it names, as apps/web reads it. */
+export const withSavedPictures = (
+  local: Readonly<Record<string, string>> | undefined,
+  entry: unknown,
+): unknown => {
+  if (typeof entry !== "object" || entry === null || !("attachments" in entry)) return entry;
+  const attachments = entry.attachments;
+  if (!Array.isArray(attachments)) return entry;
+  return {
+    ...entry,
+    attachments: attachments.map((attachment: { readonly dataUrl?: unknown }) =>
+      typeof attachment.dataUrl === "string" &&
+      attachment.dataUrl.startsWith(APPS_WEB_DRAFT_IMAGE_PREFIX)
+        ? { ...attachment, dataUrl: local?.[attachment.dataUrl] ?? null }
+        : attachment,
+    ),
+  };
+};

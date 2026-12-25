@@ -13,6 +13,8 @@ class MemoryStorage implements Storage {
   private readonly values: Map<string, string>;
   /** Reads throw while set, as a browser whose storage is blocked or full does. */
   unreadable = false;
+  /** The keys the page wrote, in order. */
+  readonly written: Array<string> = [];
   constructor(initial: Readonly<Record<string, string>> = {}) {
     this.values = new Map(Object.entries(initial));
   }
@@ -36,6 +38,7 @@ class MemoryStorage implements Storage {
     this.values.delete(key);
   }
   setItem(key: string, value: string) {
+    this.written.push(key);
     this.values.set(key, String(value));
   }
 }
@@ -138,6 +141,11 @@ const page = () => {
 export const storedLocally = Effect.sync((): PageStorage => ({
   local: page().localStorage.entries(),
 }));
+
+/** The local storage keys the page wrote, in order. */
+export const localStorageWrites = Effect.sync((): ReadonlyArray<string> => [
+  ...page().localStorage.written,
+]);
 
 /** Local and session storage, for a reload in the same tab, which keeps both. */
 export const storedInTab = Effect.sync((): PageStorage => ({

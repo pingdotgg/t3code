@@ -1,3 +1,4 @@
+import { createComposerDraftImageStorage } from "@t3tools/client-runtime/composer-draft-image-storage";
 import { parseScopedProjectKey } from "@t3tools/client-runtime/environment";
 import {
   EnvironmentContextRecord,
@@ -15,6 +16,7 @@ import {
   threadContextRecord,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -29,7 +31,7 @@ import {
   type StoredDraftFile,
   type ThreadMention,
 } from "../../domain/composer/composerSchemas.ts";
-import { readStoredText, writeStoredText } from "../../lib/storage.ts";
+import { readStoredText, storedKeys, writeStoredText } from "../../lib/storage.ts";
 import { UploadedAttachment } from "../../model.ts";
 import { ReviewCommentContext } from "../panel/reviewCommentContext.ts";
 import { previewAnnotationContextRecord } from "../preview/previewAnnotation.ts";
@@ -58,16 +60,44 @@ const decodeFile = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
 );
 
-let cached: { readonly raw: string; readonly file: Json } | null = null;
+/** Local storage as apps/web's picture entries need it: reads and writes throw when refused. */
+const localArea = () => (typeof window === "undefined" ? null : window.localStorage);
+const draftImages = createComposerDraftImageStorage(
+  {
+    getItem: (key) => localArea()?.getItem(key) ?? null,
+    setItem: (key, value) => localArea()?.setItem(key, value),
+    removeItem: (key) => localArea()?.removeItem(key),
+    keys: storedKeys,
+  },
+  () => SecureRandom.uuidV4Unsafe(),
+);
 
-/** The drafts file as saved: `{ state, version }`; empty when there is none or it is unreadable. */
+let cached: { readonly raw: string | null; readonly file: Json } | null = null;
+let prunedImages = false;
+
+/**
+ * The drafts file as saved: `{ state, version }`, each picture read from the entry its draft
+ * names; empty when there is none or it is unreadable.
+ */
 const readFile = (): Json => {
   const raw = readStoredText(COMPOSER_DRAFTS_KEY);
-  if (raw === null) return {};
-  if (cached?.raw !== raw) {
-    cached = { raw, file: Option.getOrElse(decodeFile(raw), () => ({})) };
+  if (cached !== null && cached.raw === raw) return cached.file;
+  const file = raw === null ? {} : Option.getOrElse(decodeFile(raw), () => ({}));
+  try {
+    draftImages.restore(file);
+  } catch {
+    return {};
   }
-  return cached.file;
+  cached = { raw, file };
+  if (raw !== null && !prunedImages) {
+    prunedImages = true;
+    try {
+      draftImages.removeUnused();
+    } catch {
+      // Unused pictures only take space; the next page load tries again.
+    }
+  }
+  return file;
 };
 
 /** The drafts file's `state`. */
@@ -75,26 +105,33 @@ export const readDraftsState = (): Json => recordOf(readFile().state);
 
 /**
  * Rewrites the drafts file with `change` applied to its `state` as saved now, every field it
- * doesn't name kept; answers whether storage took it.
+ * doesn't name kept, and each picture in an entry of its own as apps/web saves it; answers
+ * whether storage took it.
  */
 export const updateDraftsState = (change: (state: Json) => Json): boolean => {
   const file = readFile();
   const state = recordOf(file.state);
   const next = change(state);
   if (next === state) return true;
-  return writeStoredText(
-    COMPOSER_DRAFTS_KEY,
-    JSON.stringify({
-      ...file,
-      state: {
-        draftsByThreadKey: {},
-        draftThreadsByThreadKey: {},
-        logicalProjectDraftThreadKeyByLogicalProjectKey: {},
-        ...next,
-      },
-      version: file.version ?? COMPOSER_DRAFTS_VERSION,
-    }),
-  );
+  const nextFile = {
+    ...file,
+    state: {
+      draftsByThreadKey: {},
+      draftThreadsByThreadKey: {},
+      logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+      ...next,
+    },
+    version: file.version ?? COMPOSER_DRAFTS_VERSION,
+  };
+  const saved = draftImages.extract(nextFile.state);
+  const text = JSON.stringify({ ...nextFile, state: saved.state });
+  try {
+    draftImages.write(COMPOSER_DRAFTS_KEY, text, saved.images);
+  } catch {
+    return false;
+  }
+  cached = { raw: text, file: nextFile };
+  return true;
 };
 
 const DRAFT_PREFIX = "draft:";
