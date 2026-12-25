@@ -681,7 +681,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     if (Option.isSome(runtimeCoordinator)) {
       yield* runtimeCoordinator.value.clearAvailableCommands(instanceId);
       yield* runtimeCoordinator.value.clearLiveConfiguration(instanceId);
-      yield* runtimeCoordinator.value.setEditsWithoutAsking(instanceId, false);
+      yield* runtimeCoordinator.value.clearEditsWithoutAsking(instanceId);
       yield* Effect.addFinalizer(() =>
         runtimeCoordinator.value
           .clearAvailableCommands(instanceId)
@@ -1342,9 +1342,9 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           ),
         )
         .pipe(Effect.andThen(hasRegistryAgent ? catalog.invalidateIndex() : Effect.void)),
-      runtimeModeLimitsForCwd: () =>
+      runtimeModeLimitsForCwd: (cwd) =>
         (Option.isSome(runtimeCoordinator)
-          ? runtimeCoordinator.value.editsWithoutAsking(instanceId)
+          ? runtimeCoordinator.value.editsWithoutAsking(instanceId, cwd)
           : Effect.succeed(false)
         ).pipe(
           Effect.map((unasked) =>

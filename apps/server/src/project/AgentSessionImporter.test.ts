@@ -981,7 +981,12 @@ it.effect("releases the ACP import lock when a native session never answers", ()
     );
   }).pipe(
     Effect.scoped,
-    Effect.provide(Layer.merge(persistence, AcpRegistryRuntimeCoordinator.layer)),
+    Effect.provide(
+      Layer.merge(
+        persistence,
+        AcpRegistryRuntimeCoordinator.layer.pipe(Layer.provide(NodeServices.layer)),
+      ),
+    ),
   ),
 );
 

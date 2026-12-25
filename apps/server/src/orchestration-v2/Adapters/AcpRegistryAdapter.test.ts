@@ -411,8 +411,8 @@ const openRegistryHarness = Effect.fn("openRegistryHarness")(function* (
     offers,
     offered,
     latestPublished: () => published,
-    editsWithoutAsking: () => coordinator!.editsWithoutAsking(instanceId),
-    otherSessionEditsWithoutAsking: () => coordinator!.setEditsWithoutAsking(instanceId, true),
+    editsWithoutAsking: () => coordinator!.editsWithoutAsking(instanceId, cwd),
+    otherSessionEditsWithoutAsking: () => coordinator!.setEditsWithoutAsking(instanceId, cwd, true),
     awaitMarker,
     continuation: { createdBy: "agent" as const, creationSource: "provider" as const },
   };
@@ -581,11 +581,14 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("keeps an unasked edit in a mode the user picked to its own thread", () =>
+  it.effect.each([
+    { stored: "loose", kind: "a mode the user picked", limited: false },
+    { stored: "ask", kind: "the agent's default mode, stored with another option", limited: true },
+  ])("limits Supervised after an unasked edit in $kind: $limited", ({ stored, limited }) =>
     Effect.gen(function* () {
       const reg = yield* openRegistryHarness({
         settings: { source: "local", commandPath: "/opt/bin/some-agent", commandArgs: ["acp"] },
-        storedOptions: [{ id: "permission-mode", value: "loose" }],
+        storedOptions: [{ id: "permission-mode", value: stored }],
         runtime: {
           initializeResult: defaultAcpInitializeResult(),
           configOptions: [
@@ -608,7 +611,7 @@ describe("AcpRegistryAdapter", () => {
         reg.harness.turnItems().filter((item) => item.type === "system_notice"),
         1,
       );
-      assert.isFalse(yield* reg.editsWithoutAsking());
+      assert.equal(yield* reg.editsWithoutAsking(), limited);
     }).pipe(Effect.provide(layerTest)),
   );
 

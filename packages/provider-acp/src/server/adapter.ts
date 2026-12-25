@@ -637,9 +637,9 @@ export interface AcpAdapterFlavor {
    * Whether the agent asks before it edits, reported each time a session shows it. ACP leaves
    * asking to the agent, so T3 only learns that one does not after an edit it never asked about.
    * A session in a mode the user picked says nothing about the agent's own default, so an unasked
-   * edit there is not reported.
+   * edit there is not reported. `cwd` is the session's folder: agents keep approval rules per folder.
    */
-  readonly onEditApprovalObserved?: (asks: boolean) => Effect.Effect<void>;
+  readonly onEditApprovalObserved?: (asks: boolean, cwd: string) => Effect.Effect<void>;
   readonly approvalOptions?: (
     request: EffectAcpSchema.RequestPermissionRequest,
   ) => ReadonlyArray<ProviderApprovalOption>;
@@ -3159,6 +3159,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const activeInteractionMode = yield* Ref.make<ProviderInteractionMode | null>(null);
         // Mode values configureSession left the agent in; a later difference is the agent's own change.
         const configuredModes = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
+        // Mode values the agent itself starts a session in. Unknown when this adapter opened on a
+        // resumed session, whose modes can be an earlier pick.
+        let agentDefaultModes: ReadonlyMap<string, string> = new Map();
         const readModes = Effect.gen(function* () {
           const modes = new Map<string, string>();
           let hasNativeSessionModeOption = false;
@@ -6682,6 +6685,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           toolCall: AcpToolCallState,
         ) {
           const { runtimePolicy } = context.input;
+          const cwd = runtimePolicy.cwd ?? process.cwd();
           if (
             flavor.onEditApprovalObserved === undefined ||
             editApproval === "asked" ||
@@ -6697,7 +6701,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           // The request may have left the kind off, so the call is what shows it was for an edit.
           if (requested) {
             editApproval = "asked";
-            yield* flavor.onEditApprovalObserved(true);
+            yield* flavor.onEditApprovalObserved(true, cwd);
             return;
           }
           if (
@@ -6710,10 +6714,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
           editApproval = "skipped";
           const modes = yield* Ref.get(configuredModes);
+          // Clients store every option once one is changed, so a stored default is not a pick.
           const modePicked = (yield* Ref.get(activeSelection))?.options?.some(
-            (option) => modes.get(option.id) === option.value,
+            (option) =>
+              modes.get(option.id) === option.value &&
+              agentDefaultModes.get(option.id) !== option.value,
           );
-          if (modePicked !== true) yield* flavor.onEditApprovalObserved(false);
+          if (modePicked !== true) yield* flavor.onEditApprovalObserved(false, cwd);
           yield* emitNotice(context, {
             severity: "warning",
             title: "This agent changed files without asking",
@@ -9335,7 +9342,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               }
               if (params.toolCall.kind != null && isAcpMutationKind(params.toolCall.kind)) {
                 editApproval = "asked";
-                yield* flavor.onEditApprovalObserved?.(true) ?? Effect.void;
+                yield* (
+                  flavor.onEditApprovalObserved?.(true, latestRuntimePolicy.cwd ?? process.cwd()) ??
+                  Effect.void
+                );
               } else if (
                 params.toolCall.kind === "other" &&
                 params.toolCall.toolCallId === transportRequestId
@@ -10374,6 +10384,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* publishSessionConfiguration(runtime);
         });
 
+        if (started.sessionId !== input.initialNativeThreadId) agentDefaultModes = yield* readModes;
         yield* configureSession(
           started,
           input.modelSelection,

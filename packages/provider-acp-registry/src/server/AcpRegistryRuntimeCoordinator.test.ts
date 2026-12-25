@@ -1,14 +1,46 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import type { AcpRegistryAvailableCommands } from "./probe.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 
+const layerTest = AcpRegistryRuntimeCoordinator.layer.pipe(Layer.provideMerge(NodeServices.layer));
+
 describe("AcpRegistryRuntimeCoordinator", () => {
+  it.effect("keeps unasked edits to one project and its worktrees", () =>
+    Effect.gen(function* () {
+      const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-acp-unasked-" });
+      const [project, worktree, other] = [`${root}/a`, `${root}/a-wt`, `${root}/b`];
+      yield* fileSystem.makeDirectory(`${project}/.git/worktrees/a-wt`, { recursive: true });
+      yield* fileSystem.makeDirectory(worktree);
+      yield* fileSystem.makeDirectory(other);
+      yield* fileSystem.writeFileString(
+        `${worktree}/.git`,
+        `gitdir: ${project}/.git/worktrees/a-wt\n`,
+      );
+      const instanceId = ProviderInstanceId.make("agent");
+      const limited = Effect.forEach([project, worktree, other], (cwd) =>
+        coordinator.editsWithoutAsking(instanceId, cwd),
+      );
+
+      yield* coordinator.setEditsWithoutAsking(instanceId, worktree, true);
+      expect(yield* limited).toEqual([true, true, false]);
+      yield* coordinator.setEditsWithoutAsking(instanceId, other, false);
+      expect(yield* limited).toEqual([true, true, false]);
+      yield* coordinator.setEditsWithoutAsking(instanceId, project, false);
+      expect(yield* limited).toEqual([false, false, false]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("interrupts an active background probe when foreground startup begins", () =>
     Effect.gen(function* () {
       const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
@@ -34,7 +66,7 @@ describe("AcpRegistryRuntimeCoordinator", () => {
 
       yield* Deferred.succeed(releaseForeground, undefined);
       yield* Fiber.join(foreground);
-    }).pipe(Effect.provide(AcpRegistryRuntimeCoordinator.layer)),
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("replays and replaces late command advertisements per provider instance", () =>
@@ -82,7 +114,7 @@ describe("AcpRegistryRuntimeCoordinator", () => {
       );
       yield* coordinator.clearAvailableCommands(codex);
       expect(Option.isNone(yield* coordinator.getAvailableCommands(codex))).toBe(true);
-    }).pipe(Effect.provide(AcpRegistryRuntimeCoordinator.layer)),
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("requires matching user consent before accepting URL authentication", () =>
@@ -124,6 +156,6 @@ describe("AcpRegistryRuntimeCoordinator", () => {
       expect(yield* Fiber.join(request)).toBe(true);
       expect(Option.isNone(yield* coordinator.getUrlAuthAction(instanceId))).toBe(true);
       yield* Fiber.interrupt(consumer);
-    }).pipe(Effect.provide(AcpRegistryRuntimeCoordinator.layer)),
+    }).pipe(Effect.provide(layerTest)),
   );
 });
