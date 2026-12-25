@@ -40,6 +40,8 @@ interface ThreadBinding {
   readonly sessions: Map<string, Set<string>>;
   /** Routed servers T3 holds no usable grant for, as the relay last found. */
   readonly signInRequired: Set<string>;
+  /** Per routed server a relay has used, done once settings stop allowing it. */
+  readonly refused: Map<string, Deferred.Deferred<void>>;
   /** Done once the binding is replaced or revoked; open relays end with it. */
   readonly revoked: Deferred.Deferred<void>;
 }
@@ -57,7 +59,7 @@ export interface McpGatewayRouteInput {
 
 export interface McpGatewayRoute {
   readonly upstream: McpGatewayUpstream;
-  /** Completes when the route stops being authorized: revoked, replaced, or settings changed. */
+  /** Completes when the route stops being authorized: revoked, replaced, or refused by settings. */
   readonly ended: Effect.Effect<void>;
   /** False once `ended` has completed. */
   readonly active: Effect.Effect<boolean>;
@@ -98,7 +100,7 @@ export class McpGateway extends Context.Service<
     readonly routes: (threadId: ThreadId, name: string) => Effect.Effect<boolean>;
     readonly forgetThread: (threadId: ThreadId) => Effect.Effect<void>;
     readonly revokeCredential: (credentialId: string) => Effect.Effect<void>;
-    /** Ends open HTTP relays and stops commands the thread can no longer use. */
+    /** Ends HTTP relays and stops commands the thread can no longer use; others keep running. */
     readonly policyChanged: (
       settings: ServerSettings,
     ) => Effect.Effect<void, never, ProjectionStore.ProjectionStoreV2>;
@@ -129,7 +131,6 @@ const withoutConfiguredSecret = (server: ResolvedMcpServer): ResolvedMcpServer =
 const make = Effect.gen(function* () {
   const oauth = yield* McpClientOAuth.McpClientOAuth;
   const bindings = yield* Ref.make(new Map<ThreadId, ThreadBinding>());
-  const policyEpoch = yield* Ref.make(yield* Deferred.make<void>());
   const serverEpochs = yield* Ref.make(new Map<string, Deferred.Deferred<void>>());
   const serverEpoch = Effect.fnUntraced(function* (name: string) {
     const known = (yield* Ref.get(serverEpochs)).get(name);
@@ -210,6 +211,7 @@ const make = Effect.gen(function* () {
         stdio: sameSession ? previous.stdio : new StdioRoutes(),
         sessions: new Map(),
         signInRequired: new Set(),
+        refused: new Map(),
         revoked: freshRevoked,
       };
       return [{ previous, sameSession }, new Map(map).set(input.threadId, binding)] as const;
@@ -245,20 +247,22 @@ const make = Effect.gen(function* () {
     if (!binding.routed.has(name)) return undefined;
     const target = binding.candidates.get(name);
     if (target === undefined) return undefined;
-    const epoch = yield* Ref.get(policyEpoch);
     const serverEnded = yield* serverEpoch(name);
+    const fresh = yield* Deferred.make<void>();
+    const refused = binding.refused.get(name) ?? fresh;
+    binding.refused.set(name, refused);
     const sessions = binding.sessions.get(name) ?? new Set<string>();
     binding.sessions.set(name, sessions);
     return {
       upstream: target,
       ended: Effect.raceAll([
         Deferred.await(binding.revoked),
-        Deferred.await(epoch),
+        Deferred.await(refused),
         Deferred.await(serverEnded),
       ]),
       active: Effect.all([
         Deferred.isDone(binding.revoked),
-        Deferred.isDone(epoch),
+        Deferred.isDone(refused),
         Deferred.isDone(serverEnded),
       ]).pipe(Effect.map((done) => !done.some(Boolean))),
       ownsSession: (sessionId: string) => sessions.has(sessionId),
@@ -270,15 +274,18 @@ const make = Effect.gen(function* () {
   });
 
   const policyChanged = Effect.fn("McpGateway.policyChanged")(function* (settings: ServerSettings) {
-    const fresh = yield* Deferred.make<void>();
-    const ended = yield* Ref.getAndSet(policyEpoch, fresh);
-    yield* Deferred.succeed(ended, undefined);
     const projections = yield* ProjectionStore.ProjectionStoreV2;
-    for (const [threadId, { stdio }] of yield* Ref.get(bindings)) {
-      if (!stdio.size) continue;
+    for (const [threadId, { stdio, candidates, refused: relays }] of yield* Ref.get(bindings)) {
+      if (!stdio.size && !relays.size) continue;
       const thread = yield* projections
         .getThreadShell(threadId)
         .pipe(Effect.orElseSucceed(() => undefined));
+      for (const [name, ended] of relays) {
+        const server = candidates.get(name);
+        if (thread && server && gatewayStillAllows(settings, thread, server)) continue;
+        relays.delete(name);
+        yield* Deferred.succeed(ended, undefined);
+      }
       if (thread === undefined) {
         // Stop current work. Each new request checks the projection again.
         for (const route of stdio.values()) yield* route.reset;

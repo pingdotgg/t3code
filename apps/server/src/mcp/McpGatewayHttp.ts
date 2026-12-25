@@ -313,7 +313,7 @@ const makeHandler = Effect.gen(function* () {
       if (value !== undefined && isForwardedResponseHeader(header)) headers[header] = value;
     }
     return HttpServerResponse.stream(
-      // Revoking the credential or changing settings ends a stream already open.
+      // Revoking the credential or changing the server's settings ends a stream already open.
       response.stream.pipe(Stream.interruptWhen(route.ended)),
       {
         status: response.status,
@@ -333,7 +333,7 @@ const makeHandler = Effect.gen(function* () {
   );
 });
 
-/** Settings changes end open relays; their next request is checked against the new settings. */
+/** Settings changes end the relays they no longer allow; every request is checked again too. */
 const layerPolicyWatch = Layer.effectDiscard(
   Effect.gen(function* () {
     const settings = yield* ServerSettings.ServerSettingsService;
