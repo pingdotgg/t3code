@@ -1205,6 +1205,8 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Diagnostics"),
     to: "/settings/maintenance",
     searchTerms: [
+      msg("Trace Diagnostics"),
+      msg("Span Logs"),
       msg("logs traces processes resource history failures spans cpu memory"),
       msg("Live Processes"),
       msg("Latest Failures"),
