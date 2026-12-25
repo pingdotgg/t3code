@@ -640,13 +640,18 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     session?: { readonly resumed?: boolean },
   ) {
     if (!settings.enabled) return;
-    const authoritative = session?.resumed !== true;
+    const modelSlug = sessionModelSlug(started.sessionSetupResult);
+    const fresh = session?.resumed !== true;
+    // A new chat can start at a different level from the catalog. Only a probe
+    // replaces a known default while the live model still offers it.
+    const authoritative =
+      fresh &&
+      (session === undefined ||
+        !modelSlug ||
+        thinkingLevels.get(modelSlug)?.currentValue === undefined);
     const supportsAudioInput =
       started.initializeResult.agentCapabilities?.promptCapabilities?.audio === true;
-    if (authoritative) {
-      const modelSlug = sessionModelSlug(started.sessionSetupResult);
-      if (modelSlug) defaultModelSlug = modelSlug;
-    }
+    if (fresh && modelSlug) defaultModelSlug = modelSlug;
     observeThinkingLevels(started.sessionSetupResult.configOptions, authoritative);
     const before = yield* SubscriptionRef.get(metadata);
     const supportsTextGeneration = yield* options.supportsTextGeneration;
