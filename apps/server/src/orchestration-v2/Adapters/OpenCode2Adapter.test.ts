@@ -2680,6 +2680,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           { type: "runtime_exit", status: "success" },
           out("event.subscribe"),
           ...activeSeq(),
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
           ...promptSeq(),
           execOk(),
         ]);
@@ -2704,6 +2705,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           { type: "runtime_exit", status: "success" },
           out("event.subscribe"),
           ...activeSeq(),
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
           ...promptSeq(),
           execOk(),
         ],
@@ -3664,6 +3666,38 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("registers T3 MCP where the session moved while the event stream was down", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpProviderSessions.McpProviderSessions;
+      yield* Effect.addFinalizer(() => mcp.clear(threadId));
+      yield* setMcpSession(mcp);
+      const server = "t3-code-c26f2f1fb6fbbcc2";
+      const moved = "/work/opencode2-moved";
+      const addT3 = (directory: string) =>
+        req("mcp.add", { server, "location[directory]": directory, config: "<any>" });
+      const { thread } = yield* openResumed([
+        ...addT3(WORK),
+        ...promptSeq("<any>", PROMPT_ID),
+        ...reconnected({}, "succeeded"),
+        ...reqData(
+          "session.get",
+          { sessionID: SESSION },
+          sessionInfo({ location: { directory: moved } }),
+        ),
+        ...addT3(moved),
+        ...promptSeq(),
+        execOk(),
+        ...req("mcp.remove", { server, "location[directory]": moved }),
+      ]);
+      for (let index = 0; index < 2; index += 1) {
+        const started = yield* thread.startTurn("hi").pipe(Effect.forkScoped);
+        // Before 2.2.6, a turn that adds a server waits for OpenCode to load its tools.
+        yield* TestClock.adjust("250 millis");
+        assert.equal((yield* (yield* Fiber.join(started)).awaitTerminal()).status, "completed");
+      }
+    }),
+  );
+
   it.effect("keeps a thread's own MCP servers and skill switches in step with settings", () =>
     Effect.gen(function* () {
       const mcp = yield* McpProviderSessions.McpProviderSessions;
@@ -3736,6 +3770,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...listMcp(uMcp("docs"), "connected"),
           ...promptSeq("<any>", PROMPT_ID),
           ...reconnected({}, "succeeded"),
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
           ...rmMcp("docs_wiki"),
           // One lost answer to an add and one to a list do not leave the server disabled.
           ...addMcp("docs", { status: 500, body: { message: "busy" } }),
@@ -4061,6 +4096,12 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             { shellID },
           ),
           ...shellOut("", 0),
+          // The shell stays where it started when its session moves.
+          ev("session.moved", {
+            sessionID: SESSION,
+            location: { directory: "/work/opencode2-moved" },
+            projectID: "global",
+          }),
           ...shellOut("", 0),
           out("shell.remove", { id: shellID, "location[directory]": WORK }),
           ev("session.usage.updated", { sessionID: SESSION }, "removing"),

@@ -298,7 +298,10 @@ interface ThreadState {
   unsettledStarted: boolean;
   /** Execution starts seen; lets a check that awaited OpenCode notice a run that began meanwhile. */
   starts: number;
+  /** Where OpenCode runs the session. The agent can move it away from the thread's own cwd. */
   directory: string;
+  /** The event stream was down and may have missed a move. */
+  directoryStale: boolean;
   agent: string;
   title: string | undefined;
   rules: ReadonlyArray<Rule> | undefined;
@@ -1100,6 +1103,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       unsettledStarted: false,
       starts: 0,
       directory,
+      directoryStale: false,
       agent: "build",
       title: undefined,
       rules: undefined,
@@ -1170,11 +1174,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return state.active === undefined ? undefined : { state, turn: state.active };
     };
 
-    const shellInfo = new Map<string, Shell.Info>();
+    const shellInfo = new Map<string, Shell.Info & { readonly directory?: string | undefined }>();
     const shells = new Map<
       string,
       {
         state: ThreadState;
+        /** OpenCode finds a shell only where it started, even after its session moves. */
+        directory: string;
         turn?: ActiveTurn;
         toolId?: string;
         tool?: { name: string; input: Record<string, unknown> };
@@ -2171,7 +2177,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (shell === undefined) return "";
       const next = yield* fetchShellOutput(
         id,
-        { directory: shell.state.directory, cursor: shell.cursor, output: shell.output },
+        { directory: shell.directory, cursor: shell.cursor, output: shell.output },
         settled,
       );
       return commitShellOutput(shell, next);
@@ -2291,7 +2297,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* client.shell
         .remove({
           id: Shell.ID.make(id),
-          location: { directory: shell.state.directory },
+          location: { directory: shell.directory },
         })
         .pipe(
           Effect.timeout(INVENTORY_TIMEOUT),
@@ -2347,6 +2353,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             const held = wakeLaunchingShell(state, info.id);
             shells.set(info.id, {
               state: owner,
+              directory: owner.directory,
               ...(target === undefined
                 ? {
                     recoveredRunId:
@@ -2377,7 +2384,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (!shell.running || !sessionsOf(state).includes(shell.state)) continue;
           yield* Effect.gen(function* () {
             const found = yield* client.shell
-              .get({ id: Shell.ID.make(id), location: { directory: shell.state.directory } })
+              .get({ id: Shell.ID.make(id), location: { directory: shell.directory } })
               .pipe(
                 Effect.timeout(INVENTORY_TIMEOUT),
                 Effect.catchTags({ ShellNotFoundError: () => Effect.undefined }),
@@ -3433,8 +3440,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             event.data.metadata?.["signal"] === undefined &&
             event.data.metadata?.["timeout"] !== true
           ) {
+            const known = shellInfo.get(shellId);
             shells.set(shellId, {
               state,
+              directory: known?.directory ?? state.directory,
               turn,
               toolId: event.data.id,
               tool,
@@ -3447,7 +3456,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               output: "",
               cursor: 0,
             });
-            const known = shellInfo.get(shellId);
             const ended = replaying?.ended.get(shellId);
             const tracked = shells.get(shellId)!;
             tracked.running =
@@ -4068,7 +4076,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (event.type === "shell.created") {
         const sessionId = stringField(event.data.info.metadata, "sessionID");
         if (sessionId !== undefined && ownerOf(sessionId) !== undefined) {
-          shellInfo.set(event.data.info.id, event.data.info);
+          shellInfo.set(event.data.info.id, {
+            ...event.data.info,
+            directory: event.location?.directory,
+          });
           if (shellInfo.size > 128) shellInfo.delete(shellInfo.keys().next().value!);
         }
         return;
@@ -4098,6 +4109,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         shells.delete(event.data.id);
         shellInfo.delete(event.data.id);
         yield* syncRosterAncestors(shell.state);
+        return;
+      }
+      if (event.type === "session.moved") {
+        const state = threads.get(event.data.sessionID);
+        if (state !== undefined) {
+          state.directory = event.data.location.directory;
+          state.directoryStale = false;
+        }
         return;
       }
       const sessionId = sessionOfEvent(event);
@@ -4747,6 +4766,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // The gap may have started a pending prompt unseen, so none may set a later wake's boundary.
       for (const state of threads.values()) {
         state.mcp = undefined;
+        state.directoryStale = true;
         state.goalFresh = false;
         state.goalRefreshing = false;
         state.goalRevision += 1;
@@ -4866,7 +4886,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               shell,
               cursor: shell.cursor,
               output: shell.output,
-              directory: shell.state.directory,
+              directory: shell.directory,
             })),
         ),
       );
@@ -5028,6 +5048,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         existing.providerThread = providerThread;
         existing.model = native.model;
         existing.directory = directory;
+        existing.directoryStale = false;
         existing.agent = native.agent ?? existing.agent;
         existing.title = native.title;
         existing.rules = native.permissions;
@@ -5457,6 +5478,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
     });
 
+    const refreshDirectory = Effect.fnUntraced(function* (state: ThreadState) {
+      if (!state.directoryStale) return;
+      const native = yield* client.session.get({ sessionID: Session.ID.make(state.sessionId) });
+      // A move seen while this read was pending is newer than its answer.
+      if (!state.directoryStale) return;
+      state.directory = native.location.directory;
+      state.directoryStale = false;
+    });
+
     const prepareTurn = Effect.fnUntraced(function* (
       sessionId: string,
       state: ThreadState,
@@ -5464,7 +5494,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       variant: string | undefined,
     ) {
       const mcpSession = yield* mcpSessions.read(turnInput.threadId);
-      const directory = turnInput.runtimePolicy.cwd ?? host.paths.cwd;
+      // OpenCode offers a session only the MCP servers of the directory it is in.
+      const directory = state.directory;
       const name = yield* mcpServerNameFor(turnInput.threadId);
       // An external server may not reach T3's MCP endpoint, as with 1.x.
       const wanted =
@@ -6181,6 +6212,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   }),
                 });
               }
+              yield* refreshDirectory(state).pipe(
+                Effect.timeout(REQUEST_REPLY_TIMEOUT),
+                Effect.ignore({ log: true }),
+              );
               // Switch to the plan agent before writing rules to retain its own path allows.
               const agent = agentFor(turnInput);
               if (agent !== state.agent) {
