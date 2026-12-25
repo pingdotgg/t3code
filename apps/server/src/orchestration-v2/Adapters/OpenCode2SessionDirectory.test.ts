@@ -4,12 +4,15 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import {
   activeSeq,
+  bigPickle,
   dirResp,
   ev,
   execOk,
   instanceId,
+  listMcp,
   openResumed,
   out,
   PROMPT_ID,
@@ -49,8 +52,10 @@ const shellInfo = (id: string, cwd = WORK) => ({
 const shellOut = (output: string, cursor: number, query: unknown = "<any>") =>
   req("shell.output", query, dirResp({ output, cursor, size: cursor, truncated: false }));
 
-const addT3 = (directory: string) =>
-  req("mcp.add", { server: T3_SERVER, "location[directory]": directory, config: "<any>" });
+const addT3 = (directory: string) => [
+  ...req("mcp.add", { server: T3_SERVER, "location[directory]": directory, config: "<any>" }),
+  ...listMcp(T3_SERVER, "connected", directory),
+];
 
 const removeT3 = (directory: string) =>
   req("mcp.remove", { server: T3_SERVER, "location[directory]": directory });
@@ -86,7 +91,42 @@ const registerT3Mcp = Effect.gen(function* () {
   });
 });
 
-it.layer(McpProviderSessions.layer)("OpenCode2 session move", (it) => {
+it.layer(McpProviderSessions.layer)("OpenCode2 session directory and T3 MCP", (it) => {
+  it.effect("reconnects T3 MCP that OpenCode left failed before prompting", () =>
+    Effect.gen(function* () {
+      yield* registerT3Mcp;
+      const target = { server: T3_SERVER, "location[directory]": WORK };
+      const { thread } = yield* openResumed(
+        [
+          // OpenCode ignores an unchanged config, so the add succeeds and the server stays failed.
+          ...req("mcp.add", { ...target, config: "<any>" }),
+          ...listMcp(T3_SERVER, "failed"),
+          ...req("mcp.connect", target),
+          ...listMcp(T3_SERVER, "connected"),
+          ...promptSeq(),
+          ev("mcp.status.changed", { server: T3_SERVER }),
+          execOk(),
+          // Connecting succeeds even when the server fails again, so the agent is not told of its tools.
+          ...req("mcp.add", { ...target, config: "<any>" }),
+          ...listMcp(T3_SERVER, "failed"),
+          ...req("mcp.connect", target),
+          ...listMcp(T3_SERVER, "failed"),
+          ...req("session.instructions.entry.put", {
+            sessionID: SESSION,
+            key: "t3-code",
+            value: buildRuntimeInstructions({ harness: "OpenCode", model: bigPickle.model }),
+          }),
+          ...promptSeq(),
+          execOk(),
+          ...req("mcp.remove", target),
+        ],
+        { version: "2.2.6" },
+      );
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+    }),
+  );
+
   it.effect("registers T3 MCP where the agent moved its session", () =>
     Effect.gen(function* () {
       yield* registerT3Mcp;

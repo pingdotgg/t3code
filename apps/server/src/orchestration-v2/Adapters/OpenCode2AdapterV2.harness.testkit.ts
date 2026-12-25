@@ -32,7 +32,7 @@ export const STEER_ID = `msg_t3_steer_${SESSION}:${STEER_MSG_ID}`;
 
 const providerSessionId = ProviderSessionId.make("provider-session:opencode2-adapter");
 
-const bigPickle: ModelSelection = { instanceId, model: "opencode/big-pickle" };
+export const bigPickle: ModelSelection = { instanceId, model: "opencode/big-pickle" };
 
 export const defaultModel = { id: "big-pickle", providerID: "opencode", variant: "default" };
 
@@ -64,6 +64,16 @@ export const req = (op: string, input?: unknown, res: unknown = null) => [
 ];
 
 export const reqData = (op: string, input: unknown, data: unknown) => req(op, input, { data });
+
+export const listMcp = (name: string, status: string, directory = WORK) =>
+  req(
+    "mcp.list",
+    { "location[directory]": directory },
+    {
+      location: { directory },
+      data: [{ name, status: { status, ...(status === "failed" ? { error: "timed out" } : {}) } }],
+    },
+  );
 
 export const ev = (
   type: string,

@@ -430,7 +430,15 @@ interface ThreadState {
   /** Prompts other clients queued while no T3 turn ran, shown once delivered; `leads` the next wake if no report preceded it. */
   readonly externalPrompts: Map<string, { readonly text: string; leads: boolean }>;
   mcp:
-    | { readonly name: string; readonly directory: string; readonly credential: string }
+    | {
+        readonly name: string;
+        readonly directory: string;
+        readonly credential: string;
+        /** Undefined until OpenCode first lists it connected, false once its status changed since. */
+        connected?: boolean;
+        statusChanged?: Deferred.Deferred<void>;
+        start?: { readonly fiber: Fiber.Fiber<boolean> };
+      }
     | undefined;
   instructions: string | undefined;
 }
@@ -4166,6 +4174,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const handleEvent = Effect.fnUntraced(function* (event: OpenCode2Client.OpenCode2StreamEvent) {
+      if (event.type === "mcp.status.changed") {
+        for (const { mcp } of threads.values()) {
+          if (mcp?.name !== event.data.server) continue;
+          if (mcp.connected) mcp.connected = false;
+          if (mcp.statusChanged !== undefined)
+            yield* Deferred.succeed(mcp.statusChanged, undefined);
+        }
+        return;
+      }
       if (event.type === "model.updated") {
         const target = event.location?.directory;
         if (target === undefined) {
@@ -5423,10 +5440,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return files;
     });
 
-    const removeMcp = (mcp: { readonly name: string; readonly directory: string }) =>
-      Effect.suspend(() =>
-        client.mcp.remove({ server: mcp.name, location: { directory: mcp.directory } }),
-      ).pipe(Effect.timeout("5 seconds"), Effect.ignore({ log: true }));
+    // Gone counts as removed: OpenCode forgets runtime servers when it restarts or evicts a Location.
+    const removeMcp = (mcp: NonNullable<ThreadState["mcp"]>) =>
+      Effect.suspend(() => (mcp.start ? Fiber.interrupt(mcp.start.fiber) : Effect.void)).pipe(
+        Effect.andThen(() =>
+          client.mcp.remove({ server: mcp.name, location: { directory: mcp.directory } }),
+        ),
+        Effect.catchTags({ McpServerNotFoundError: () => Effect.void }),
+        Effect.timeout("5 seconds"),
+        Effect.ignore({ log: true }),
+      );
 
     yield* Effect.addFinalizer(() =>
       Effect.forEach(
@@ -5435,6 +5458,57 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         { concurrency: 8, discard: true },
       ),
     );
+
+    /** Adds AgentVela's own server and reconnects it if OpenCode left it failed. True once connected. */
+    const startT3Mcp = Effect.fnUntraced(function* (
+      mcp: NonNullable<ThreadState["mcp"]>,
+      endpoint: string,
+    ) {
+      const location = { directory: mcp.directory };
+      const target = { server: mcp.name, location };
+      const readStatus = Effect.gen(function* () {
+        while (true) {
+          const changed = yield* Deferred.make<void>();
+          mcp.statusChanged = changed;
+          const { data } = yield* client.mcp.list({ location });
+          const status = data.find(({ name }) => name === mcp.name)?.status.status;
+          if (status === "connected") mcp.connected = !(yield* Deferred.isDone(changed));
+          if (status !== "pending") return status;
+          yield* Deferred.await(changed);
+        }
+      });
+      let settle = mcp.connected === undefined;
+      // Idle Location eviction drops runtime MCP servers without clearing T3's cache.
+      // Re-adding an unchanged config keeps its existing connection, or its failure.
+      yield* client.mcp.add({
+        ...target,
+        config: new Mcp.RemoteConfig({
+          type: "remote",
+          url: endpoint,
+          headers: { Authorization: mcp.credential },
+          oauth: false,
+        }),
+      });
+      if (mcp.connected) return true;
+      // An add or connect cut short leaves the server pending for good on OpenCode 2.4.0.
+      let status = yield* readStatus.pipe(
+        Effect.timeoutOrElse({
+          duration: "2 seconds",
+          orElse: () => Effect.succeed("pending" as const),
+        }),
+      );
+      if (status !== "connected") {
+        settle = true;
+        // Succeeds even when the server fails again.
+        yield* client.mcp.connect(target);
+        status = yield* readStatus;
+      }
+      // Before 2.2.6, OpenCode loads a new server's tools 100 ms after it connects, and a prompt sent sooner lacks them.
+      if (settle && compareSemverVersions(connection.version, "2.2.6") < 0) {
+        yield* Effect.sleep(MCP_TOOL_RELOAD_SETTLE);
+      }
+      return status === "connected";
+    });
 
     const prepareTurn = Effect.fnUntraced(function* (
       sessionId: string,
@@ -5460,36 +5534,33 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         yield* removeMcp(state.mcp);
         state.mcp = undefined;
       }
-      // Idle Location eviction drops runtime MCP servers without clearing T3's cache.
-      // Re-adding an unchanged config keeps its existing connection.
       let mcpAvailable = false;
       if (wanted !== undefined) {
-        const fresh = state.mcp === undefined;
-        mcpAvailable = yield* client.mcp
-          .add({
-            server: name,
-            location: { directory },
-            config: new Mcp.RemoteConfig({
-              type: "remote",
-              url: mcpSession!.endpoint,
-              headers: { Authorization: wanted.credential },
-              oauth: false,
-            }),
-          })
-          .pipe(
-            Effect.timeout(INVENTORY_TIMEOUT),
-            Effect.as(true),
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Could not add AgentVela's MCP server to OpenCode.", cause).pipe(
+        const mcp: NonNullable<ThreadState["mcp"]> = (state.mcp ??= wanted);
+        if (mcp.start === undefined || mcp.start.fiber.pollUnsafe() !== undefined) {
+          mcp.start = {
+            fiber: yield* startT3Mcp(mcp, mcpSession!.endpoint).pipe(
+              // Longer than OpenCode tries, so that it is not cut short.
+              Effect.timeout("1 minute"),
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Could not add AgentVela's MCP server to OpenCode.", cause).pipe(
+                  Effect.as(false),
+                ),
+              ),
+              Effect.forkIn(sessionScope, { startImmediately: true }),
+            ),
+          };
+        }
+        mcpAvailable = yield* Fiber.await(mcp.start.fiber).pipe(
+          Effect.map((exit) => Exit.isSuccess(exit) && exit.value),
+          Effect.timeoutOrElse({
+            duration: INVENTORY_TIMEOUT,
+            orElse: () =>
+              Effect.logWarning("AgentVela's MCP server in OpenCode is still starting.").pipe(
                 Effect.as(false),
               ),
-            ),
-          );
-        if (mcpAvailable) state.mcp = wanted;
-        // Before 2.2.6, OpenCode loads a new server's tools 100 ms after it connects, and a prompt sent sooner lacks them.
-        if (mcpAvailable && fresh && compareSemverVersions(connection.version, "2.2.6") < 0) {
-          yield* Effect.sleep(MCP_TOOL_RELOAD_SETTLE);
-        }
+          }),
+        );
       }
       const instructions = [
         buildRuntimeInstructions({

@@ -70,6 +70,7 @@ import {
   execStart,
   goalEv,
   interruptSeq,
+  listMcp,
   openResumed,
   promptSeq,
   reasoningEv,
@@ -211,14 +212,14 @@ const withInstructions = (
         "rpc.call",
       ].includes(String(entry.frame.type)),
   );
-  const after = entries.findIndex(
+  const after = entries.findLastIndex(
     (entry, index) =>
       index < first &&
       entry.type === "emit_inbound" &&
       typeof entry.frame === "object" &&
       entry.frame !== null &&
       "operation" in entry.frame &&
-      entry.frame.operation === "mcp.add",
+      String(entry.frame.operation).startsWith("mcp."),
   );
   const at = after < 0 ? first : after + 1;
   return first < 0
@@ -7027,6 +7028,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         [
           add,
           reply("mcp.add", null),
+          ...listMcp(server, "connected"),
           ...turn,
           add,
           reply("mcp.add", { status: 500, body: { message: "MCP unavailable" } }),
@@ -7101,6 +7103,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           },
         }),
         reply("mcp.add", null),
+        ...listMcp(server, "connected"),
         out("session.prompt", { sessionID: SESSION, text: "<any>" }),
         promptAccepted,
         event("session.execution.succeeded", { sessionID: SESSION }),
