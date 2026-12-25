@@ -110,7 +110,6 @@ import {
   MCP_APP_OUTPUT_KEY,
   mcpAppToolResourceUri,
 } from "@t3tools/shared/mcpApp";
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { AgentScope, createScopeStopper } from "@t3tools/shared/AgentScope";
 import * as LaunchedChild from "../../process/launchedChild.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
@@ -19570,7 +19569,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   });
 });
 
-const CLAUDE_BASH_ENV_FILE_NAME = "claude-bash-env.sh";
+const CLAUDE_BASH_ENV_FILE_NAME = "t3-claude-bash-env.sh";
 const CLAUDE_BASH_ENV_SCRIPT = "exec 0</dev/null\n";
 
 // The SDK's stdin pipe stays open for the whole session, so a Bash command
@@ -19588,10 +19587,9 @@ const withClaudeBashStdinClosed = Effect.fn("withClaudeBashStdinClosed")(functio
     return environment;
   }
   const envFile = path.join(stateDir, CLAUDE_BASH_ENV_FILE_NAME);
-  return yield* writeFileStringAtomically({
-    filePath: envFile,
-    contents: CLAUDE_BASH_ENV_SCRIPT,
-  }).pipe(
+  const fileSystem = yield* FileSystem.FileSystem;
+  // Not atomic: the first send waits for this, and a torn read only leaves one command's stdin open.
+  return yield* fileSystem.writeFileString(envFile, CLAUDE_BASH_ENV_SCRIPT).pipe(
     Effect.as({ ...environment, CLAUDE_ENV_FILE: envFile }),
     Effect.catch((cause) =>
       Effect.logWarning("orchestration-v2.claude-bash-env-unwritable", { envFile, cause }).pipe(

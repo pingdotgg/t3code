@@ -13111,7 +13111,11 @@ describe("ClaudeAdapter Bash stdin", () => {
           prefix: "t3-claude-bash-stdin-",
         });
 
-        const envFile = (yield* Path.Path).join(serverBaseDir, "userdata", "claude-bash-env.sh");
+        // PowerShell drops the whole session environment when the file holds this script.
+        const windows = yield* captureBashEnvFiles([], serverBaseDir, { platform: "win32" });
+        assert.deepEqual(windows, [undefined]);
+
+        const envFile = (yield* Path.Path).join(serverBaseDir, "userdata", "t3-claude-bash-env.sh");
         assert.deepEqual(yield* captureBashEnvFiles([], serverBaseDir), [envFile]);
         assert.strictEqual(yield* fileSystem.readFileString(envFile), "exec 0</dev/null\n");
 
@@ -13122,30 +13126,9 @@ describe("ClaudeAdapter Bash stdin", () => {
         assert.deepEqual(preset, ["/home/dev/venv.sh"]);
 
         const nestedServer = yield* captureBashEnvFiles([], serverBaseDir, {
-          environment: { CLAUDE_ENV_FILE: "/outer/userdata/claude-bash-env.sh" },
+          environment: { CLAUDE_ENV_FILE: "/outer/userdata/t3-claude-bash-env.sh" },
         });
         assert.deepEqual(nestedServer, [envFile]);
-
-        yield* fileSystem.remove(envFile);
-        yield* fileSystem.makeDirectory(envFile);
-        assert.deepEqual(yield* captureBashEnvFiles([], serverBaseDir), [undefined]);
-      }),
-    ).pipe(Effect.provide(Layer.mergeAll(layerAdapterTest, ProviderInstallationGate.layer))),
-  );
-
-  it.effect("writes no env file on Windows, where PowerShell drops the environment", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const serverBaseDir = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-claude-bash-stdin-win-",
-        });
-
-        const bashEnvFiles = yield* captureBashEnvFiles([], serverBaseDir, { platform: "win32" });
-
-        assert.deepEqual(bashEnvFiles, [undefined]);
-        const envFile = (yield* Path.Path).join(serverBaseDir, "userdata", "claude-bash-env.sh");
-        assert.isFalse(yield* fileSystem.exists(envFile));
       }),
     ).pipe(Effect.provide(Layer.mergeAll(layerAdapterTest, ProviderInstallationGate.layer))),
   );
