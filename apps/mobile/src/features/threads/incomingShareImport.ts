@@ -344,8 +344,18 @@ export function makeIncomingShareImports(deps: ShareImportDeps) {
         // The sweep skips files a draft still holds.
         if (entry.consumed) deps.releaseUnusedAttachments(merged.attachments);
       }
-      if (entry.reservedFor) {
-        await deps.release(shareId, entry.reservedFor);
+      // A reservation an interrupted import left behind made this one fail; free it too,
+      // unless another import of this session holds it.
+      const heldByOther = Array.from(entries.values()).some(
+        (other) =>
+          other !== entry &&
+          other.target.shareId === shareId &&
+          (other.reservedFor !== null || isShareImportInFlight(other.phase)),
+      );
+      const reservedFor =
+        entry.reservedFor ?? (heldByOther ? undefined : deps.getShare(shareId)?.destination);
+      if (reservedFor) {
+        await deps.release(shareId, reservedFor);
         entry.reservedFor = null;
       }
       advance(entry, "cancelled");

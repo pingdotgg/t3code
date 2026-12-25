@@ -26,6 +26,9 @@ export type UnconfirmedSideChatFork = typeof UnconfirmedSideChatFork.Type;
 const decode = Schema.decodeOption(UnconfirmedSideChatFork);
 const encode = Schema.encodeSync(UnconfirmedSideChatFork);
 
+// Doubling from one second, so a storage outage of about 17 minutes is ridden out.
+const MAX_DELAYED_REMOVAL_RETRIES = 10;
+
 /** Key-value storage that outlives a reload or restart; any call may throw. */
 export interface UnconfirmedSideChatForkStorage {
   readonly getItem: (key: string) => string | null;
@@ -63,8 +66,20 @@ export function makeUnconfirmedSideChatForks(storage: () => UnconfirmedSideChatF
     return turnKey === undefined ? key : `${key}.${turnKey}`;
   };
 
-  const persist = (key: string): void => {
+  const persist = (key: string, removalRetries = 0): void => {
     const fork = written.get(key) ?? null;
+    // A cleared fork left in storage would come back after a restart.
+    const retryRemoval = () => {
+      if (removalRetries === 0) return persist(key, 1);
+      if (removalRetries > MAX_DELAYED_REMOVAL_RETRIES) return;
+      // oxlint-disable-next-line effecttsgo/global-timers -- Clients call this outside an Effect runtime.
+      setTimeout(
+        () => {
+          if (written.get(key) === null && !removing.has(key)) persist(key, removalRetries + 1);
+        },
+        1_000 * 2 ** (removalRetries - 1),
+      );
+    };
     try {
       if (fork !== null) return storage().setItem(key, encode(fork));
       const removal = storage().removeItem(key);
@@ -79,12 +94,15 @@ export function makeUnconfirmedSideChatForks(storage: () => UnconfirmedSideChatF
         removing.delete(key);
         if (written.get(key) !== null) persist(key);
         else if (removed) written.delete(key);
+        else retryRemoval();
       };
       removal.then(
         () => settle(true),
         () => settle(false),
       );
-    } catch {}
+    } catch {
+      if (fork === null) retryRemoval();
+    }
   };
 
   const write = (
