@@ -102,7 +102,7 @@ export interface SettingsSearchAvailability {
   readonly hasSecretProvidersEnvironment?: boolean;
 }
 
-export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
+export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg>> = {
   "/settings/diagnostics": msg("Diagnostics"),
   "/settings/projects": msg("Projects"),
   "/settings/general": msg("General"),
@@ -126,7 +126,9 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/labs": msg("Labs"),
   "/settings/about": msg("About"),
   "/settings/voice": msg("Voice"),
-  "/settings/archived": msg("Archive"),
+  "/settings/archived": msg({
+    context: "noun, settings page of archived threads",
+  })`Archive`,
 };
 
 /** Sidebar labels; an entry of its own lets a translator shorten one below its page title. */
@@ -2005,7 +2007,7 @@ export function searchSettings(
       const displayedNavLabel = translate(navLabel);
       const fields = [
         title,
-        normalizeSearchText(SETTINGS_SECTION_LABELS[item.to]),
+        normalizeSearchText(mSource(SETTINGS_SECTION_LABELS[item.to])),
         displayedTitle,
         normalizeSearchText(translate(SETTINGS_SECTION_LABELS[item.to])),
         normalizeSearchText(displayedNavLabel),
