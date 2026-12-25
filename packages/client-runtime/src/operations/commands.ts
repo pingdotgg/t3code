@@ -387,7 +387,7 @@ const nextSession = (
   supervisor: EnvironmentSupervisor.EnvironmentSupervisor["Service"],
   previous: Option.Option<RpcSession>,
 ) =>
-  Effect.raceFirst(
+  Effect.raceAllFirst([
     SubscriptionRef.changes(supervisor.session).pipe(
       Stream.filter(
         (session) =>
@@ -400,7 +400,8 @@ const nextSession = (
       Stream.runHead,
       Effect.as(Option.none()),
     ),
-  );
+    (supervisor.closed ?? Effect.never).pipe(Effect.as(Option.none())),
+  ]);
 
 const awaitSession = Effect.fn("EnvironmentCommands.awaitSession")(function* () {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
