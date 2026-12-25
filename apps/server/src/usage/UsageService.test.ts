@@ -3792,6 +3792,7 @@ describe("UsageService", () => {
         const archived = NodePath.join(codexHome, "archived_sessions");
         const copied = NodePath.join(sessions, "copied.jsonl");
         const subagent = NodePath.join(sessions, "subagent.jsonl");
+        const legacy = NodePath.join(sessions, "2026", "08", "01", "legacy.jsonl");
         const usageLine = (outputTokens: number, timestamp = "2026-08-01T10:00:00Z") =>
           encodeUnknownJsonString({
             type: "event_msg",
@@ -3801,36 +3802,37 @@ describe("UsageService", () => {
               info: { last_token_usage: { input_tokens: 0, output_tokens: outputTokens } },
             },
           }) + "\n";
-        const rollout = (sessionId: string, outputTokens: number) =>
+        const header = (sessionId: string) =>
           [
             { type: "session_meta", payload: { id: sessionId } },
             { type: "turn_context", payload: { model: "gpt-6-astra" } },
           ]
             .map((line) => encodeUnknownJsonString(line))
-            .join("\n") +
-          "\n" +
-          usageLine(outputTokens);
+            .join("\n") + "\n";
+        const rollout = (sessionId: string, outputTokens: number) =>
+          header(sessionId) + usageLine(outputTokens);
         yield* Effect.promise(async () => {
-          await NodeFSP.mkdir(sessions, { recursive: true });
+          await NodeFSP.mkdir(NodePath.dirname(legacy), { recursive: true });
           await NodeFSP.mkdir(archived, { recursive: true });
           await NodeFSP.writeFile(NodePath.join(sessions, "live.jsonl"), rollout("live", 10));
           await NodeFSP.writeFile(NodePath.join(archived, "old.jsonl"), rollout("old", 20));
           await NodeFSP.writeFile(copied, rollout("copy", 40));
           await NodeFSP.copyFile(copied, NodePath.join(archived, "copied.jsonl"));
           await NodeFSP.writeFile(subagent, rollout("subagent", 15));
+          await NodeFSP.writeFile(legacy, rollout("legacy", 30));
         });
         const realSessions = yield* Effect.promise(() => NodeFSP.realpath(sessions));
 
         yield* Effect.gen(function* () {
           const service = yield* UsageService.make;
           const first = yield* service.readSummary(WINDOW);
-          assert.strictEqual(totalOutputTokens(first), 85);
+          assert.strictEqual(totalOutputTokens(first), 115);
           const codexSources = first.sources.filter(
             (source) => source.fingerprint.provider === "codex",
           );
           assert.strictEqual(codexSources.length, 1);
           assert.strictEqual(codexSources[0]?.status, "ok");
-          assert.strictEqual(codexSources[0]?.distinctSessions, 4);
+          assert.strictEqual(codexSources[0]?.distinctSessions, 5);
           assert.strictEqual(codexSources[0]?.fingerprint.resolvedHomePath, realSessions);
           yield* service.awaitPersisted;
 
@@ -3839,693 +3841,51 @@ describe("UsageService", () => {
             await NodeFSP.appendFile(subagent, usageLine(25, "2026-08-01T10:05:00Z"));
             await NodeFSP.rename(subagent, NodePath.join(archived, "subagent.jsonl"));
             await NodeFSP.unlink(copied);
+            // The archived copy reports the same request by response ID, at its own earlier time.
+            await NodeFSP.unlink(legacy);
+            await NodeFSP.writeFile(
+              NodePath.join(archived, "legacy.jsonl.zst"),
+              NodeZlib.zstdCompressSync(
+                header("legacy") +
+                  encodeUnknownJsonString({
+                    type: "token_usage_record",
+                    timestamp: "2026-08-01T09:59:58Z",
+                    payload: {
+                      response_id: "resp_legacy",
+                      usage: { input_tokens: 0, output_tokens: 30 },
+                    },
+                  }) +
+                  "\n",
+              ),
+            );
           });
 
           const moved = yield* service.readSummary(WINDOW);
-          assert.strictEqual(totalOutputTokens(moved), 110);
+          assert.strictEqual(totalOutputTokens(moved), 140);
           assert.strictEqual(
             moved.sources.find((source) => source.fingerprint.provider === "codex")
               ?.distinctSessions,
-            4,
+            5,
           );
           yield* service.awaitPersisted;
 
           const restarted = yield* UsageService.make;
           const afterRestart = yield* restarted.readSummary(WINDOW);
-          assert.strictEqual(totalOutputTokens(afterRestart), 110);
+          assert.strictEqual(totalOutputTokens(afterRestart), 140);
           assert.strictEqual(
             afterRestart.sources.find((source) => source.fingerprint.provider === "codex")
               ?.distinctSessions,
-            4,
+            5,
           );
           yield* restarted.awaitPersisted;
 
           // Removing archived_sessions still retains cached archived rollouts within the retention window.
           yield* Effect.promise(() => NodeFSP.rm(archived, { recursive: true }));
           const retained = yield* restarted.readSummary(WINDOW);
-          assert.strictEqual(totalOutputTokens(retained), 110);
+          assert.strictEqual(totalOutputTokens(retained), 140);
         }).pipe(
           Effect.scoped,
           Effect.provide(layerService({ prefix: "usage-codex-archived", home, settings })),
-        );
-      }),
-  );
-
-  it.effect(
-    "evicts stale keyless sessions/ cache entries superseded by archived Codex rollouts without dropping sessions that only have sample receipts",
-    () =>
-      Effect.gen(function* () {
-        yield* TestClock.setTime(Date.parse("2026-08-02T12:00:00Z"));
-        const { home, settings } = yield* setup;
-        const codexHome = NodePath.join(home, "codex");
-        const dayDir = NodePath.join(codexHome, "sessions", "2026", "08", "01");
-        const archived = NodePath.join(codexHome, "archived_sessions");
-        const archivedName = "rollout-2026-08-01T10-00-00-legacy-archived.jsonl";
-        const oldArchivedPath = NodePath.join(dayDir, archivedName);
-        const liveArchivedPath = NodePath.join(archived, `${archivedName}.zst`);
-        const sampleOnlyPath = NodePath.join(
-          dayDir,
-          "rollout-2026-08-01T10-00-00-sample-only-live.jsonl",
-        );
-
-        const legacyRollout = (sessionId: string, outputTokens: number, timestamp: string) =>
-          [
-            { type: "session_meta", payload: { id: sessionId } },
-            { type: "turn_context", payload: { model: "gpt-6-astra" } },
-            {
-              type: "event_msg",
-              timestamp,
-              payload: {
-                type: "token_count",
-                info: { last_token_usage: { input_tokens: 100, output_tokens: outputTokens } },
-              },
-            },
-          ]
-            .map((line) => encodeUnknownJsonString(line))
-            .join("\n") + "\n";
-
-        const keyedRollout = (
-          sessionId: string,
-          turns: ReadonlyArray<{ readonly id: string; readonly ts: string; readonly out: number }>,
-        ) =>
-          [
-            { type: "session_meta", payload: { id: sessionId } },
-            { type: "turn_context", payload: { model: "gpt-6-astra" } },
-            ...turns.map((turn) => ({
-              type: "token_usage_record",
-              timestamp: turn.ts,
-              payload: {
-                response_id: turn.id,
-                usage: { input_tokens: 100, output_tokens: turn.out },
-              },
-            })),
-          ]
-            .map((line) => encodeUnknownJsonString(line))
-            .join("\n") + "\n";
-
-        yield* Effect.promise(async () => {
-          await NodeFSP.mkdir(dayDir, { recursive: true });
-          await NodeFSP.mkdir(archived, { recursive: true });
-          await NodeFSP.writeFile(
-            oldArchivedPath,
-            legacyRollout("legacy-archived", 30, "2026-08-01T10:00:11Z"),
-          );
-          await NodeFSP.writeFile(
-            sampleOnlyPath,
-            legacyRollout("sample-only-live", 25, "2026-08-01T10:00:11Z"),
-          );
-        });
-
-        yield* Effect.gen(function* () {
-          const { stateDir } = yield* ServerConfig.ServerConfig;
-          const receipts = yield* CodexSampleUsage.CodexSampleUsage.pipe(
-            Effect.provide(CodexSampleUsage.layer),
-          );
-          const firstService = yield* UsageService.make;
-          const initial = yield* firstService.readSummary(WINDOW);
-          assert.strictEqual(totalOutputTokens(initial), 55);
-          yield* firstService.awaitPersisted;
-
-          // Move & compress the first rollout with token_usage_record (different timestamp than token_count),
-          // delete the second rollout while adding a supplemental CodexSampleUsage receipt for it.
-          yield* Effect.promise(async () => {
-            await NodeFSP.rm(oldArchivedPath);
-            await NodeFSP.rm(sampleOnlyPath);
-            await NodeFSP.writeFile(
-              liveArchivedPath,
-              NodeZlib.zstdCompressSync(
-                keyedRollout("legacy-archived", [
-                  { id: "resp_1", ts: "2026-08-01T10:00:00Z", out: 30 },
-                  { id: "resp_2", ts: "2026-08-01T10:01:00Z", out: 12 },
-                ]),
-              ),
-            );
-          });
-          yield* receipts.record({
-            instanceId: ProviderInstanceId.make("codex"),
-            nativeThreadId: "sample-only-live",
-            nativeTurnId: "turn-1",
-            model: "gpt-6-astra",
-            serviceTier: undefined,
-            response: {
-              responseId: "resp_sample",
-              inputTokens: 100,
-              cachedInputTokens: 0,
-              outputTokens: 7,
-            },
-          });
-
-          const service = yield* UsageService.make;
-          const afterArchive = yield* service.readSummary(WINDOW);
-          // 42 (archived keyed rollout, replacing stale 30) + 25 (retained rollout) + 7 (sample receipt)
-          assert.strictEqual(totalOutputTokens(afterArchive), 74);
-          yield* service.awaitPersisted;
-
-          // Verify the superseded sessions/ entry was evicted from the persisted scan cache.
-          const cachePath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
-          const persisted = decodeUnknownJsonString(
-            yield* Effect.promise(() => NodeFSP.readFile(cachePath, "utf8")),
-          ) as { files: Record<string, unknown> };
-          const realOldArchivedPath = NodePath.join(
-            yield* Effect.promise(() => NodeFSP.realpath(dayDir)),
-            archivedName,
-          );
-          assert.isFalse(realOldArchivedPath in persisted.files);
-
-          // Even if archived_sessions is later removed, usage stays 74 with no stale duplicate.
-          yield* Effect.promise(() => NodeFSP.rm(archived, { recursive: true }));
-          const restarted = yield* UsageService.make;
-          assert.strictEqual(
-            totalOutputTokens(yield* restarted.readSummary({ ...WINDOW, provisional: true })),
-            74,
-          );
-          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 74);
-
-          // A different-totals keyed rollout in the same minute does not drop a deleted keyless rollout,
-          // an enclosing-span keyed rollout (day 1 + day 3) does not suppress a distinct day 2 keyless rollout,
-          // a partial-overlap keyed rollout reconciles matching keyless copies while retaining unmatched ones,
-          // and a rewritten same-stem keyed rollout does not evict a distinct cached response_id.
-          const sameStemRewritePath = NodePath.join(
-            dayDir,
-            "rollout-2026-08-01T15-00-00-rewrite-check.jsonl",
-          );
-          const sameStemArchivedPath = NodePath.join(
-            archived,
-            "rollout-2026-08-01T15-00-00-rewrite-check.jsonl.zst",
-          );
-          const day2KeylessPath = NodePath.join(
-            dayDir,
-            "rollout-2026-08-02T10-00-00-enclosing-span.jsonl",
-          );
-          const enclosingKeyedPath = NodePath.join(
-            archived,
-            "rollout-2026-08-01T10-00-00-enclosing-span.jsonl",
-          );
-          const partialKeylessPath = NodePath.join(
-            dayDir,
-            "rollout-2026-08-01T16-00-00-partial-overlap.jsonl",
-          );
-          const partialKeyedPath = NodePath.join(
-            archived,
-            "rollout-2026-08-01T16-00-00-partial-overlap.jsonl",
-          );
-          yield* Effect.promise(async () => {
-            await NodeFSP.mkdir(archived, { recursive: true });
-            // Same minute (10:00:40Z vs 10:00:11Z), different output tokens (9 vs 25): must keep both.
-            await NodeFSP.writeFile(
-              NodePath.join(archived, "rollout-2026-08-01T10-00-40-sample-only-live.jsonl"),
-              keyedRollout("sample-only-live", [
-                { id: "resp_same_min_other", ts: "2026-08-01T10:00:40Z", out: 9 },
-              ]),
-            );
-            // Later disjoint keyless rollout for legacy-archived.
-            await NodeFSP.writeFile(
-              NodePath.join(dayDir, "rollout-2026-08-01T14-00-00-legacy-archived.jsonl"),
-              legacyRollout("legacy-archived", 11, "2026-08-01T14:00:00Z"),
-            );
-            // Enclosing-span keyed rollout (Aug 1 + Aug 3) vs distinct Aug 2 keyless rollout.
-            await NodeFSP.writeFile(
-              enclosingKeyedPath,
-              keyedRollout("enclosing-span", [
-                { id: "resp_day1", ts: "2026-08-01T09:00:00Z", out: 4 },
-                { id: "resp_day3", ts: "2026-08-03T09:00:00Z", out: 6 },
-              ]),
-            );
-            await NodeFSP.writeFile(
-              day2KeylessPath,
-              legacyRollout("enclosing-span", 13, "2026-08-02T10:00:00Z"),
-            );
-            // Partial overlap: keyless [A(30), B(25)] + keyed [A(30)] => 55, not 85.
-            await NodeFSP.writeFile(
-              partialKeylessPath,
-              [
-                { type: "session_meta", payload: { id: "partial-overlap" } },
-                { type: "turn_context", payload: { model: "gpt-6-astra" } },
-                {
-                  type: "event_msg",
-                  timestamp: "2026-08-01T16:00:00Z",
-                  payload: {
-                    type: "token_count",
-                    info: { last_token_usage: { input_tokens: 100, output_tokens: 30 } },
-                  },
-                },
-                {
-                  type: "event_msg",
-                  timestamp: "2026-08-01T16:01:00Z",
-                  payload: {
-                    type: "token_count",
-                    info: { last_token_usage: { input_tokens: 100, output_tokens: 25 } },
-                  },
-                },
-              ]
-                .map((line) => encodeUnknownJsonString(line))
-                .join("\n") + "\n",
-            );
-            await NodeFSP.writeFile(
-              partialKeyedPath,
-              keyedRollout("partial-overlap", [
-                { id: "resp_overlap_a", ts: "2026-08-01T16:00:00Z", out: 30 },
-              ]),
-            );
-            // Seed a keyed rollout that will be deleted and replaced by a same-stem rollout with a different response_id.
-            await NodeFSP.writeFile(
-              sameStemRewritePath,
-              keyedRollout("rewrite-check", [
-                { id: "resp_orig_a", ts: "2026-08-01T15:00:00Z", out: 17 },
-              ]),
-            );
-          });
-          // 74 + 9 + 11 + (4 + 13) [Aug 3 is outside WINDOW] + 55 + 17 = 183
-          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 183);
-          // Day-2-only summary still sees the distinct Aug 2 keyless rollout (13) + Aug 2 sample receipt (7) = 20.
-          assert.strictEqual(
-            totalOutputTokens(
-              yield* restarted.readSummary({
-                timeZone: "UTC",
-                sinceDay: "2026-08-02" as UsageDay,
-                untilDay: "2026-08-02" as UsageDay,
-              }),
-            ),
-            20,
-          );
-          yield* restarted.awaitPersisted;
-
-          // Replace sameStemRewritePath (resp_orig_a=17) with a same-stem archive holding only resp_new_b=19:
-          // must retain resp_orig_a instead of evicting it by count alone.
-          yield* Effect.promise(async () => {
-            await NodeFSP.rm(sameStemRewritePath);
-            await NodeFSP.writeFile(
-              sameStemArchivedPath,
-              NodeZlib.zstdCompressSync(
-                keyedRollout("rewrite-check", [
-                  { id: "resp_new_b", ts: "2026-08-01T15:02:00Z", out: 19 },
-                ]),
-              ),
-            );
-          });
-          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 202);
-          yield* restarted.awaitPersisted;
-
-          // Mixed rollout [keyed resp_mix=14, keyless R=14] copied alongside keyed [resp_mix=14]:
-          // R must not be suppressed by resp_mix (even when both files own resp_mix), nor evicted by it.
-          const mixedPath = NodePath.join(dayDir, "rollout-2026-08-01T17-00-00-mixed-copy.jsonl");
-          const mixedCopyPath = NodePath.join(
-            archived,
-            "rollout-2026-08-01T17-00-00-mixed-copy.jsonl",
-          );
-          yield* Effect.promise(async () => {
-            await NodeFSP.writeFile(
-              mixedPath,
-              [
-                { type: "session_meta", payload: { id: "mixed-copy" } },
-                { type: "turn_context", payload: { model: "gpt-6-astra" } },
-                {
-                  type: "event_msg",
-                  timestamp: "2026-08-01T17:00:00Z",
-                  payload: {
-                    type: "token_count",
-                    info: {
-                      total_token_usage: { input_tokens: 100, output_tokens: 14 },
-                      last_token_usage: { input_tokens: 100, output_tokens: 14 },
-                    },
-                  },
-                },
-                {
-                  type: "token_usage_record",
-                  timestamp: "2026-08-01T17:00:02Z",
-                  payload: {
-                    response_id: "resp_mix",
-                    usage: { input_tokens: 100, output_tokens: 14 },
-                  },
-                },
-              ]
-                .map((line) => encodeUnknownJsonString(line))
-                .join("\n") + "\n",
-            );
-            await NodeFSP.writeFile(
-              mixedCopyPath,
-              keyedRollout("mixed-copy", [{ id: "resp_mix", ts: "2026-08-01T17:00:02Z", out: 14 }]),
-            );
-          });
-          // 202 + 14 (resp_mix) + 14 (distinct keyless R) = 230
-          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 230);
-          yield* restarted.awaitPersisted;
-
-          // Delete mixedPath while mixedCopyPath still holds only resp_mix:
-          // must NOT evict mixedPath (its keyless R is not covered once resp_mix is pre-claimed).
-          yield* Effect.promise(() => NodeFSP.rm(mixedPath));
-          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 230);
-
-          // EDF 1-to-1 assignment (not greedy): K_a@10:01:39Z and K_b@10:00:00Z across two keyed files
-          // must both pair with R1@10:01:40Z and R2@10:10:50Z in one keyless file (2 requests = 40, not 60).
-          const edfKeyedA = NodePath.join(archived, "rollout-2026-08-01T10-01-39-edf-assign.jsonl");
-          const edfKeyedB = NodePath.join(archived, "rollout-2026-08-01T10-00-00-edf-assign.jsonl");
-          const edfKeyless = NodePath.join(dayDir, "rollout-2026-08-01T10-01-40-edf-assign.jsonl");
-          yield* Effect.promise(async () => {
-            await NodeFSP.writeFile(
-              edfKeyedA,
-              keyedRollout("edf-assign", [
-                { id: "resp_edf_a", ts: "2026-08-01T10:01:39Z", out: 20 },
-              ]),
-            );
-            await NodeFSP.writeFile(
-              edfKeyedB,
-              keyedRollout("edf-assign", [
-                { id: "resp_edf_b", ts: "2026-08-01T10:00:00Z", out: 20 },
-              ]),
-            );
-            await NodeFSP.writeFile(
-              edfKeyless,
-              [
-                { type: "session_meta", payload: { id: "edf-assign" } },
-                { type: "turn_context", payload: { model: "gpt-6-astra" } },
-                {
-                  type: "event_msg",
-                  timestamp: "2026-08-01T10:01:40Z",
-                  payload: {
-                    type: "token_count",
-                    info: {
-                      total_token_usage: { input_tokens: 100, output_tokens: 20 },
-                      last_token_usage: { input_tokens: 100, output_tokens: 20 },
-                    },
-                  },
-                },
-                {
-                  type: "event_msg",
-                  timestamp: "2026-08-01T10:10:50Z",
-                  payload: {
-                    type: "token_count",
-                    info: {
-                      total_token_usage: { input_tokens: 200, output_tokens: 40 },
-                      last_token_usage: { input_tokens: 100, output_tokens: 20 },
-                    },
-                  },
-                },
-              ]
-                .map((line) => encodeUnknownJsonString(line))
-                .join("\n") + "\n",
-            );
-          });
-          // 230 + 40 = 270
-          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 270);
-
-          // A supplemental receipt with matching (session, model, totals) near a keyless retained transcript
-          // must NEVER suppress that keyless transcript (270 + 25 = 295, not 270).
-          yield* TestClock.setTime(Date.parse("2026-08-01T10:00:12Z"));
-          yield* receipts.record({
-            instanceId: ProviderInstanceId.make("codex"),
-            nativeThreadId: "sample-only-live",
-            nativeTurnId: "turn-2",
-            model: "gpt-6-astra",
-            serviceTier: undefined,
-            response: {
-              responseId: "resp_sample_same_totals",
-              inputTokens: 100,
-              cachedInputTokens: 0,
-              outputTokens: 25,
-            },
-          });
-          yield* TestClock.setTime(Date.parse("2026-08-02T12:00:00Z"));
-          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 295);
-
-          // Cross-midnight windowing: reconcile complete file before applying the date window so an
-          // Aug 1 23:59:00Z keyed record pairs with Aug 1 23:59:01Z (not Aug 2 00:04:00Z) on Aug 2 alone.
-          const midnightKeyed = NodePath.join(
-            archived,
-            "rollout-2026-08-01T23-59-00-midnight-win.jsonl",
-          );
-          const midnightKeyless = NodePath.join(
-            dayDir,
-            "rollout-2026-08-01T23-59-01-midnight-win.jsonl",
-          );
-          // Distinct deleted rollouts A (10:00:01Z) and B (10:00:02Z) sharing a session/model/totals
-          // must not both be evicted or suppressed by one live keyed record at 10:00:00Z.
-          const multiDelA = NodePath.join(dayDir, "rollout-2026-08-01T10-00-01-multi-del.jsonl");
-          const multiDelB = NodePath.join(dayDir, "rollout-2026-08-01T10-00-02-multi-del.jsonl");
-          const multiLive = NodePath.join(archived, "rollout-2026-08-01T10-00-00-multi-del.jsonl");
-          yield* Effect.promise(async () => {
-            await NodeFSP.writeFile(
-              midnightKeyed,
-              keyedRollout("midnight-win", [
-                { id: "resp_mid_1", ts: "2026-08-01T23:59:00Z", out: 20 },
-              ]),
-            );
-            await NodeFSP.writeFile(
-              midnightKeyless,
-              [
-                { type: "session_meta", payload: { id: "midnight-win" } },
-                { type: "turn_context", payload: { model: "gpt-6-astra" } },
-                {
-                  type: "event_msg",
-                  timestamp: "2026-08-01T23:59:01Z",
-                  payload: {
-                    type: "token_count",
-                    info: {
-                      total_token_usage: { input_tokens: 100, output_tokens: 20 },
-                      last_token_usage: { input_tokens: 100, output_tokens: 20 },
-                    },
-                  },
-                },
-                {
-                  type: "event_msg",
-                  timestamp: "2026-08-02T00:04:00Z",
-                  payload: {
-                    type: "token_count",
-                    info: {
-                      total_token_usage: { input_tokens: 200, output_tokens: 40 },
-                      last_token_usage: { input_tokens: 100, output_tokens: 20 },
-                    },
-                  },
-                },
-              ]
-                .map((line) => encodeUnknownJsonString(line))
-                .join("\n") + "\n",
-            );
-            await NodeFSP.writeFile(
-              multiDelA,
-              legacyRollout("multi-del", 16, "2026-08-01T10:00:01Z"),
-            );
-            await NodeFSP.writeFile(
-              multiDelB,
-              legacyRollout("multi-del", 16, "2026-08-01T10:00:02Z"),
-            );
-          });
-          // Both Aug 1 + Aug 2: 295 + 40 (midnight-win) + 32 (multiDelA + multiDelB) = 367
-          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 367);
-          // Aug 2 alone: 20 (existing Aug 2) + 20 (Aug 2 00:04:00Z midnight-win) = 40
-          assert.strictEqual(
-            totalOutputTokens(
-              yield* restarted.readSummary({
-                timeZone: "UTC",
-                sinceDay: "2026-08-02" as UsageDay,
-                untilDay: "2026-08-02" as UsageDay,
-              }),
-            ),
-            40,
-          );
-          yield* restarted.awaitPersisted;
-
-          // Delete both multiDelA and multiDelB while adding only ONE live keyed record (16):
-          // total must remain 367 (one keyed + one retained keyless = 32, NOT 16).
-          yield* Effect.promise(async () => {
-            await NodeFSP.rm(multiDelA);
-            await NodeFSP.rm(multiDelB);
-            await NodeFSP.writeFile(
-              multiLive,
-              keyedRollout("multi-del", [
-                { id: "resp_multi_1", ts: "2026-08-01T10:00:00Z", out: 16 },
-              ]),
-            );
-          });
-          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 367);
-          yield* restarted.awaitPersisted;
-
-          // (1) Owner-exclusion reassignment: K1(F3)@10:00:00, K2(F2)@10:00:01, R1(F1)@10:00:02, R2(F2)@10:00:03
-          // must pair R1->K2 and R2->K1 (2 requests = 24, not 36).
-          // (2) Live cross-stem keyless R0 claiming K prevents K from evicting deleted same-stem keyless R1.
-          // (3) Partial live native-keyed archive (20 < cached 30) must NOT evict the cached 30-token entry.
-          const ownF1 = NodePath.join(dayDir, "rollout-2026-08-01T10-00-02-owner-aug.jsonl");
-          const ownF2 = NodePath.join(dayDir, "rollout-2026-08-01T10-00-01-owner-aug.jsonl");
-          const ownF3 = NodePath.join(archived, "rollout-2026-08-01T10-00-00-owner-aug.jsonl");
-          const crossClaimDel = NodePath.join(
-            dayDir,
-            "rollout-2026-08-01T10-00-00-cross-claim.jsonl",
-          );
-          const crossClaimLiveKeyed = NodePath.join(
-            archived,
-            "rollout-2026-08-01T10-00-00-cross-claim.jsonl.zst",
-          );
-          const crossClaimLiveKeyless = NodePath.join(
-            dayDir,
-            "rollout-2026-08-01T10-00-01-cross-claim-other.jsonl",
-          );
-          const partialKeyedDel = NodePath.join(
-            dayDir,
-            "rollout-2026-08-01T18-00-00-partial-native.jsonl",
-          );
-          const partialKeyedLive = NodePath.join(
-            archived,
-            "rollout-2026-08-01T18-00-00-partial-native.jsonl.zst",
-          );
-          yield* Effect.promise(async () => {
-            await NodeFSP.writeFile(ownF1, legacyRollout("owner-aug", 12, "2026-08-01T10:00:02Z"));
-            await NodeFSP.writeFile(
-              ownF2,
-              [
-                { type: "session_meta", payload: { id: "owner-aug" } },
-                { type: "turn_context", payload: { model: "gpt-6-astra" } },
-                {
-                  type: "event_msg",
-                  timestamp: "2026-08-01T10:00:03Z",
-                  payload: {
-                    type: "token_count",
-                    info: {
-                      total_token_usage: { input_tokens: 100, output_tokens: 12 },
-                      last_token_usage: { input_tokens: 100, output_tokens: 12 },
-                    },
-                  },
-                },
-                {
-                  type: "token_usage_record",
-                  timestamp: "2026-08-01T10:00:01Z",
-                  payload: {
-                    response_id: "resp_own_k2",
-                    usage: { input_tokens: 100, output_tokens: 12 },
-                  },
-                },
-              ]
-                .map((line) => encodeUnknownJsonString(line))
-                .join("\n") + "\n",
-            );
-            await NodeFSP.writeFile(
-              ownF3,
-              keyedRollout("owner-aug", [
-                { id: "resp_own_k1", ts: "2026-08-01T10:00:00Z", out: 12 },
-              ]),
-            );
-            await NodeFSP.writeFile(
-              crossClaimDel,
-              legacyRollout("cross-claim", 15, "2026-08-01T10:00:02Z"),
-            );
-            await NodeFSP.writeFile(
-              partialKeyedDel,
-              keyedRollout("partial-native", [
-                { id: "resp_partial_max", ts: "2026-08-01T18:00:00Z", out: 30 },
-              ]),
-            );
-          });
-          // 367 + 24 (owner-aug: K1+K2, R1->K2, R2->K1) + 15 (crossClaimDel) + 30 (partialKeyedDel) = 436
-          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 436);
-          yield* restarted.awaitPersisted;
-
-          // Delete crossClaimDel + partialKeyedDel; add same-stem live keyed K + cross-stem live keyless R0
-          // and a lower-totals partial archive (20 < 30) for resp_partial_max.
-          yield* Effect.promise(async () => {
-            await NodeFSP.rm(crossClaimDel);
-            await NodeFSP.rm(partialKeyedDel);
-            await NodeFSP.writeFile(
-              crossClaimLiveKeyed,
-              NodeZlib.zstdCompressSync(
-                keyedRollout("cross-claim", [
-                  { id: "resp_cc_k", ts: "2026-08-01T10:00:00Z", out: 15 },
-                ]),
-              ),
-            );
-            await NodeFSP.writeFile(
-              crossClaimLiveKeyless,
-              legacyRollout("cross-claim", 15, "2026-08-01T10:00:01Z"),
-            );
-            await NodeFSP.writeFile(
-              partialKeyedLive,
-              NodeZlib.zstdCompressSync(
-                keyedRollout("partial-native", [
-                  { id: "resp_partial_max", ts: "2026-08-01T18:00:00Z", out: 20 },
-                ]),
-              ),
-            );
-          });
-          // cross-claim: K(15) + R1(15) retained (R0->K claimed) = 30 (+15 over previous 15);
-          // partial-native: max(30, 20) = 30 preserved (cached entry not evicted).
-          // 436 + 15 = 451
-          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 451);
-          yield* restarted.awaitPersisted;
-
-          // (1) One shared native response across two stems (sharedA.jsonl.zst & sharedB.jsonl.zst) must not
-          // evict TWO distinct deleted keyless occurrences (10:00:01Z in sharedA and 10:00:02Z in sharedB).
-          // (2) Two live copies of the same native response with different totals (20 read first, 30 read second)
-          // must index BOTH signatures so a keyless copy of the larger 30-token record reconciles regardless of order.
-          const sharedDelA = NodePath.join(
-            dayDir,
-            "rollout-2026-08-01T19-00-01-shared-stem-a.jsonl",
-          );
-          const sharedDelB = NodePath.join(
-            dayDir,
-            "rollout-2026-08-01T19-00-02-shared-stem-b.jsonl",
-          );
-          const sharedLiveA = NodePath.join(
-            archived,
-            "rollout-2026-08-01T19-00-01-shared-stem-a.jsonl.zst",
-          );
-          const sharedLiveB = NodePath.join(
-            archived,
-            "rollout-2026-08-01T19-00-02-shared-stem-b.jsonl.zst",
-          );
-          const multiSigSmall = NodePath.join(
-            archived,
-            "rollout-2026-08-01T20-00-00-01-small-sig.jsonl",
-          );
-          const multiSigLarge = NodePath.join(
-            archived,
-            "rollout-2026-08-01T20-00-00-02-large-sig.jsonl",
-          );
-          const multiSigKeyless = NodePath.join(
-            dayDir,
-            "rollout-2026-08-01T20-00-01-keyless-sig.jsonl",
-          );
-          yield* Effect.promise(async () => {
-            await NodeFSP.writeFile(
-              sharedDelA,
-              legacyRollout("shared-native", 18, "2026-08-01T19:00:01Z"),
-            );
-            await NodeFSP.writeFile(
-              sharedDelB,
-              legacyRollout("shared-native", 18, "2026-08-01T19:00:02Z"),
-            );
-            await NodeFSP.writeFile(
-              multiSigSmall,
-              keyedRollout("multi-sig", [{ id: "resp_msig", ts: "2026-08-01T20:00:00Z", out: 20 }]),
-            );
-            await NodeFSP.writeFile(
-              multiSigLarge,
-              keyedRollout("multi-sig", [{ id: "resp_msig", ts: "2026-08-01T20:00:00Z", out: 30 }]),
-            );
-            await NodeFSP.writeFile(
-              multiSigKeyless,
-              legacyRollout("multi-sig", 30, "2026-08-01T20:00:01Z"),
-            );
-          });
-          // 451 + 36 (sharedDelA + sharedDelB) + 30 (multi-sig: max(20,30)=30, keyless 30 reconciled) = 517
-          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 517);
-          yield* restarted.awaitPersisted;
-
-          // Delete both sharedDelA & sharedDelB and archive one shared native response under both stems:
-          // must stay 517 across scans (18 keyed + 18 retained distinct keyless = 36, NOT 18).
-          yield* Effect.promise(async () => {
-            await NodeFSP.rm(sharedDelA);
-            await NodeFSP.rm(sharedDelB);
-            const sharedArchive = NodeZlib.zstdCompressSync(
-              keyedRollout("shared-native", [
-                { id: "resp_shared_k", ts: "2026-08-01T19:00:00Z", out: 18 },
-              ]),
-            );
-            await NodeFSP.writeFile(sharedLiveA, sharedArchive);
-            await NodeFSP.writeFile(sharedLiveB, sharedArchive);
-          });
-          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 517);
-          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 517);
-        }).pipe(
-          Effect.scoped,
-          Effect.provide(layerService({ prefix: "usage-codex-superseded", home, settings })),
         );
       }),
   );
