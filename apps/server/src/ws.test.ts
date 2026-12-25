@@ -3576,7 +3576,7 @@ it.effect.each(["thread", "shell"] as const)(
 // a snapshot. The shell cases are a client that just loaded the HTTP snapshot of a pruned
 // database: it gets the marker, and the project identities only when it does not name them.
 it.effect.each([
-  { scope: "thread", knowsIdentities: false, isRepository: true, kinds: [] },
+  { scope: "thread", knowsIdentities: false, isRepository: true, kinds: ["synchronized"] },
   {
     scope: "shell",
     knowsIdentities: false,
@@ -3632,10 +3632,24 @@ it.effect.each([
       });
       const subscription = Effect.gen(function* () {
         if (scope === "thread") {
-          return yield* subscribeOrchestrationV2Thread({
+          let statements = 0;
+          const stream = yield* subscribeOrchestrationV2Thread({
             threadId,
             afterSequence: last!.sequence,
-          }).pipe(Effect.as([]));
+            requestCompletionMarker: true,
+          }).pipe(
+            Effect.provideService(Statement.CurrentTransformer, (statement) =>
+              Effect.sync(() => {
+                statements++;
+                return statement;
+              }),
+            ),
+          );
+          assert.equal(statements, 1, "an idle thread resume reads only its high-water");
+          return yield* stream.pipe(
+            Stream.map((item) => item.kind),
+            Stream.runCollect,
+          );
         }
         const events = yield* OrchestrationEventStore.OrchestrationEventStore;
         const stream = yield* subscribeOrchestrationV2Shell({
@@ -3667,7 +3681,10 @@ it.effect.each([
           listActiveShellIndex: () => Effect.die("snapshot"),
           readShellSnapshot: () => Effect.die("snapshot"),
           listActiveSubagentThreadIds: () => Effect.succeed([]),
-          streamStoredEventsFrom: () => Stream.empty,
+          streamStoredEventsFrom: (input) => {
+            assert.equal(input?.afterSequence, last!.sequence);
+            return Stream.empty;
+          },
         }),
         provideServiceOverride(ProjectStore.ProjectStoreV2, {
           listShells: () => Effect.succeed([project]),
