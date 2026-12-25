@@ -252,7 +252,14 @@ async function replaceContents(
       await NodeFSP.writeFile(handle, contents);
       if (size > length) await handle.truncate(length);
     } catch (error) {
-      await restoreStart(handle, size, overwritten).catch(() => undefined);
+      // A copy-on-write file system can need free space for this too.
+      await restoreStart(handle, size, overwritten).catch((restoreError) => {
+        throw new AggregateError(
+          [error, restoreError],
+          "The write failed and the old text could not be put back, so the file may hold part of the new text.",
+          { cause: error },
+        );
+      });
       throw error;
     }
   } finally {
