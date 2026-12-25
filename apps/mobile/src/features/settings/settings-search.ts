@@ -118,6 +118,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg("access", { $context: "settings search keyword" }),
     msg("response streaming", { $context: "settings search keyword" }),
     msg("preview browser", { $context: "settings search keyword" }),
+    msg("Agent browser access"),
     msg("browser access", { $context: "settings search keyword" }),
     msg("auto-settle", { $context: "settings search keyword" }),
     msg("settle", { $context: "settings search keyword" }),
