@@ -705,8 +705,9 @@ function PullRequestCodeTab({
     }
   } else if (
     page !== null &&
-    // A later page that failed to refresh still carries its old patch.
-    (cursor === null || diffQuery.error === null) &&
+    // A later page still carries its old patch while a refresh reads it, and if that fails.
+    (cursor === null ||
+      (diffQuery.error === null && !(diffQuery.isPending && refreshedScopeKey === scopeKey))) &&
     (appliedPage?.data !== data ||
       appliedPage.cursor !== cursor ||
       appliedPage.scopeKey !== scopeKey)
