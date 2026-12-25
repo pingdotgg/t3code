@@ -1,6 +1,6 @@
 import { afterEach, assert, it, vi } from "@effect/vitest";
 
-import { audioPlayback } from "./playback.ts";
+import { audioPlayback, systemPlayback } from "./playback.ts";
 
 /** A media element as browsers load one: a new source resets the rate to its default. */
 class FakeAudio extends EventTarget {
@@ -65,4 +65,36 @@ it("keeps the chosen speed when a seek opens the audio again, as apps/web (#5024
   assert.isTrue(playback.seek?.(120));
   assert.strictEqual(audio?.src, "https://env.test/audio?token=t&at=30");
   assert.strictEqual(audio?.playbackRate, 1.5);
+});
+
+class FakeUtterance {
+  static spoken: FakeUtterance[] = [];
+  rate = 1;
+  lang = "";
+  voice: unknown = null;
+  onend: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  onboundary: ((event: { name: string; charIndex: number }) => void) | null = null;
+  constructor(readonly text: string) {}
+}
+
+it("a system voice that reports no words keeps its place for a speed change, as apps/web (#65325)", async () => {
+  FakeUtterance.spoken = [];
+  vi.stubGlobal("SpeechSynthesisUtterance", FakeUtterance);
+  const speechSynthesis = {
+    getVoices: () => [],
+    speak: (utterance: FakeUtterance) => FakeUtterance.spoken.push(utterance),
+    resume: () => {},
+    pause: () => {},
+    cancel: () => {},
+  };
+  vi.stubGlobal("speechSynthesis", speechSynthesis);
+  vi.stubGlobal("window", { speechSynthesis });
+  vi.stubGlobal("navigator", { userAgent: "Chrome" });
+  const playback = systemPlayback("First sentence. Second one.", "quiet-voice", 1, "auto");
+  await playback.play();
+  // Read a sentence at a time, the end of each says how far it got.
+  FakeUtterance.spoken[0]?.onend?.();
+  assert.strictEqual(playback.position?.(), "First sentence. ".length);
+  playback.stop();
 });
