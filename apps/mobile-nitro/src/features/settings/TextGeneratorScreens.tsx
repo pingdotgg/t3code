@@ -1,3 +1,4 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import { settleFormSave, startFormSave } from "@t3tools/client-runtime/environment-form";
 import {
@@ -61,7 +62,6 @@ import {
   StatusRow,
 } from "./controls.tsx";
 import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix.tsx";
-import { MACHINE_SYMBOLS } from "./EnvironmentRows.tsx";
 import { FormEnvironments } from "./FormEnvironments.tsx";
 import { ProblemRow, showReason } from "./ProblemRow.tsx";
 import { secretValueSections } from "./ProviderSecretScreens.tsx";
