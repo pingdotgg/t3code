@@ -1263,6 +1263,19 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       }),
     );
 
+  // A capture gives submodules their own refs only where this file exists.
+  const hasGitmodules = (cwd: string) =>
+    execute({
+      operation: "GitVcsDriver.checkpoints.hasGitmodules",
+      cwd,
+      args: ["rev-parse", "--show-toplevel"],
+    }).pipe(
+      Effect.flatMap((result) =>
+        fileSystem.exists(path.join(result.stdout.replace(/\n$/, ""), ".gitmodules")),
+      ),
+      Effect.orElseSucceed(() => true),
+    );
+
   // $displaypath is relative to cwd, so "../" marks submodules outside a nested workspace.
   const listSubmodules = Effect.fn("GitVcsDriver.listSubmodules")(function* (cwd: string) {
     const result = yield* execute({
@@ -1336,6 +1349,41 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       ),
       Effect.orElseSucceed(() => []),
     );
+
+  // Errs towards true, which costs a capture: a switch in the second `previous` was taken counts.
+  const mayHaveSwitchedBranches = Effect.fnUntraced(function* (input: {
+    readonly cwd: string;
+    readonly checkpointRef: string;
+    readonly previousCheckpointRef: string;
+  }) {
+    const refs = yield* execute({
+      operation: "GitVcsDriver.checkpoints.mayHaveSwitchedBranches",
+      cwd: input.cwd,
+      args: [
+        "for-each-ref",
+        "--format=%(refname) %(committerdate:unix) %(parent)",
+        input.checkpointRef,
+        input.previousCheckpointRef,
+      ],
+    });
+    const checkpoints = new Map(
+      refs.stdout.split("\n").map((line) => {
+        const [ref = "", capturedAt = "", ...parents] = line.trim().split(" ");
+        return [ref, { capturedAt: Number(capturedAt), parents }] as const;
+      }),
+    );
+    // A second parent is the turn start of the thread the checkpoint was captured for.
+    if ((checkpoints.get(input.checkpointRef)?.parents.length ?? 0) > 1) return true;
+    const previous = checkpoints.get(input.previousCheckpointRef);
+    if (previous === undefined) return false;
+    const moves = (yield* readHeadMoves(input.cwd)).filter(
+      (move) => Number(move.at) >= previous.capturedAt,
+    );
+    return (
+      moves.length === HEAD_MOVES_SCAN_LIMIT ||
+      moves.some((move) => move.reason.startsWith("checkout: moving from "))
+    );
+  });
 
   // A checkpoint taken after a branch switch has a second parent: the checkpoint before it with
   // the switch applied, which is where that turn started. Other ranges start at `from` itself.
@@ -2920,7 +2968,21 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
     copyCheckpointRef: Effect.fn("GitVcsDriver.checkpoints.copyCheckpointRef")(function* (input) {
       const commit = yield* resolveCheckpointCommit(input.cwd, input.fromCheckpointRef);
-      if (commit === null || (yield* listSubmodules(input.cwd)).length > 0) return false;
+      if (commit === null) return false;
+      // `git submodule` is a shell script. On Windows it can fail, or outlast the capture a copy saves.
+      if ((yield* hasGitmodules(input.cwd)) && (yield* listSubmodules(input.cwd)).length > 0) {
+        return false;
+      }
+      if (
+        input.previousCheckpointRef !== undefined &&
+        (yield* mayHaveSwitchedBranches({
+          cwd: input.cwd,
+          checkpointRef: input.fromCheckpointRef,
+          previousCheckpointRef: input.previousCheckpointRef,
+        }))
+      ) {
+        return false;
+      }
       return yield* execute({
         operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
         cwd: input.cwd,
