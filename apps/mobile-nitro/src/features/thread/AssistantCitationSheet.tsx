@@ -17,7 +17,7 @@ import {
 import { T3UIKit } from "app-t3uikit";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { useLayoutEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import {
   MaskedView,
@@ -80,7 +80,6 @@ type CitationSheetTarget =
       readonly canChangeComment?: (comment: string) => boolean;
       readonly onOpenThread?: (citation: AssistantCitation) => void;
       readonly focusComment?: boolean;
-      readonly onClosed?: () => void;
     }
   | {
       readonly kind: "pick";
@@ -93,14 +92,18 @@ type CitationSheetTarget =
     };
 
 const sheetTargetAtom = Atom.make<CitationSheetTarget | null>(null).pipe(Atom.keepAlive);
+/** The open quote's comment as typed, which the native Done button saves. */
+const commentAtom = Atom.make("").pipe(Atom.keepAlive);
 let sheet: ViewController | undefined;
 let native: T3UIKit | undefined;
 let sessions = 0;
-/** Saves the open quote's comment; Done calls it. False keeps the sheet open. */
-let saveCitationComment: (() => boolean) | undefined;
 const uikit = () => (native ??= new T3UIKit());
 
-function presentCitationSheet(target: CitationSheetTarget, title: string, onConfirm?: () => void) {
+function presentCitationSheet(
+  target: CitationSheetTarget,
+  title: string,
+  handlers?: { readonly onConfirm: (() => void) | undefined; readonly onClosed: () => void },
+) {
   appAtomRegistry.set(sheetTargetAtom, target);
   if (sheet === undefined) {
     sheet = new ViewController();
@@ -120,9 +123,9 @@ function presentCitationSheet(target: CitationSheetTarget, title: string, onConf
       if (appAtomRegistry.get(sheetTargetAtom)?.session === target.session) {
         appAtomRegistry.set(sheetTargetAtom, null);
       }
-      if (target.kind === "view") target.onClosed?.();
+      handlers?.onClosed();
     },
-    onConfirm,
+    handlers?.onConfirm,
   );
 }
 
@@ -144,24 +147,33 @@ export function openAssistantCitationSheet(input: {
   /** Runs once the sheet has closed, however it closed. */
   readonly onClosed?: () => void;
 }): void {
+  presentQuote(input, input.citation.comment ?? "");
+}
+
+function presentQuote(
+  input: Parameters<typeof openAssistantCitationSheet>[0],
+  initialComment: string,
+): void {
+  const { onClosed, ...target } = input;
+  const { citation, onCommentChange, canChangeComment } = input;
   const session = ++sessions;
+  let unsaved: string | null = null;
+  appAtomRegistry.set(commentAtom, initialComment);
   presentCitationSheet(
-    { kind: "view", session, ...input },
+    { kind: "view", session, ...target },
     mNow(msg({ context: "noun, a quoted passage" })`Quote`),
-    // Done saves the comment; Cancel leaves it as it was.
-    input.onCommentChange
-      ? () => {
-          if (saveCitationComment?.() !== false) return;
-          alert(
-            mNow(msg("Could not update quote")),
-            mNow(
-              msg(
-                "This comment would make the message too long to send. Shorten the comment or draft.",
-              ),
-            ),
-          );
-        }
-      : undefined,
+    {
+      onConfirm: onCommentChange
+        ? () => {
+            const comment = appAtomRegistry.get(commentAtom);
+            if (comment.trim() === (citation.comment ?? "")) return;
+            if (canChangeComment?.(comment) === false) unsaved = comment;
+            else onCommentChange(comment);
+          }
+        : undefined,
+      // Done always closes the native sheet, so a comment that did not fit comes back to shorten.
+      onClosed: () => (unsaved === null ? onClosed?.() : presentQuote(input, unsaved)),
+    },
   );
 }
 
@@ -391,27 +403,9 @@ function AssistantCitationSheetContent(props: {
   const theme = useTheme();
   const m = useMessages();
   const { citation } = props;
-  const [comment, setComment] = useState(citation.comment ?? "");
+  const comment = useAtomValue(commentAtom);
   const commentChanged = comment.trim() !== (citation.comment ?? "");
   const commentTooLong = commentChanged && props.canChangeComment?.(comment) === false;
-
-  const saveComment = () => {
-    if (commentTooLong) return false;
-    if (props.onCommentChange && commentChanged) {
-      props.onCommentChange(comment);
-    }
-    return true;
-  };
-  // The native Done button is set up before this content renders, so it reads the save from here.
-  useLayoutEffect(() => {
-    saveCitationComment = saveComment;
-    return () => {
-      if (saveCitationComment === saveComment) saveCitationComment = undefined;
-    };
-  });
-  const saveAndClose = () => {
-    if (saveComment()) props.onClose();
-  };
 
   return (
     <ScrollPage
@@ -453,7 +447,10 @@ function AssistantCitationSheetContent(props: {
               defaultValue={comment}
               placeholder={m(msg("Add an optional comment…"))}
               onTextChanged={(change) =>
-                setComment(change.text.slice(0, ASSISTANT_CITATION_MAX_COMMENT_LENGTH))
+                appAtomRegistry.set(
+                  commentAtom,
+                  change.text.slice(0, ASSISTANT_CITATION_MAX_COMMENT_LENGTH),
+                )
               }
               layout={{ minHeight: 84, height: undefined }}
             />
@@ -488,7 +485,8 @@ function AssistantCitationSheetContent(props: {
                   label={m(msg("Go to message"))}
                   onPress={() => {
                     if (commentTooLong) return;
-                    saveAndClose();
+                    if (commentChanged) props.onCommentChange?.(comment);
+                    props.onClose();
                     props.onOpenThread?.(citation);
                   }}
                 />,
