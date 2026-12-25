@@ -75,19 +75,30 @@ function sameElements<T>(left: readonly T[], right: readonly T[]) {
   return true;
 }
 
+const EMPTY_THREAD_CONTEXT: readonly never[] = [];
+
 /** Reuses the last sorted array while the input (and context) hold the same objects in order. */
-function reuseLastSort<T>(sort: (threads: readonly T[], context: readonly T[]) => readonly T[]) {
-  let last: { input: readonly T[]; context: readonly T[]; output: readonly T[] } | undefined;
-  return (threads: readonly T[], context: readonly T[] = threads): readonly T[] => {
+function reuseLastSort<T, Extra = undefined>(
+  sort: (threads: readonly T[], context: readonly T[], extra: Extra) => readonly T[],
+) {
+  let last:
+    | { input: readonly T[]; context: readonly T[]; extra: Extra; output: readonly T[] }
+    | undefined;
+  return (
+    threads: readonly T[],
+    context: readonly T[] = threads,
+    extra: Extra = undefined as Extra,
+  ): readonly T[] => {
     if (
       last !== undefined &&
+      extra === last.extra &&
       sameElements(threads, last.input) &&
       sameElements(context, last.context)
     ) {
       return last.output;
     }
-    const output = sort(threads, context);
-    last = { input: threads, context, output };
+    const output = sort(threads, context, extra);
+    last = { input: threads, context, extra, output };
     return output;
   };
 }
@@ -108,6 +119,10 @@ export function createMemoizedSectionThreadSorters<T extends PartitionableThread
     pinned: reuseLastSort<T>((threads) => sortPinnedThreadsByOrderKey(threads)),
     active: reuseLastSort<T>((threads, context) =>
       sortActiveThreadsByOrderKey(threads, undefined, context),
+    ),
+    inboxActive: reuseLastSort<T, ((thread: T) => number | undefined) | undefined>(
+      (threads, context, inboxReturnAt) =>
+        sortInboxThreadsByReturn(threads, inboxReturnAt, context),
     ),
   };
 }
@@ -289,14 +304,21 @@ export function partitionThreadList<T extends PartitionableThread>(
   const pinnedThreads = adjacentGroupMembers(
     input.sortSections?.pinned(pinned) ?? sortPinnedThreadsByOrderKey(pinned),
   );
+  // Active sort keys only consult `context` for group members, so ungrouped working/settled
+  // updates should not bust the active sorter's cache.
+  const activeHasGroup = active.some((thread) => thread.group != null);
+  const activeSortContext = activeHasGroup
+    ? visibleThreads.filter((thread) => thread.group != null)
+    : EMPTY_THREAD_CONTEXT;
   // Project folders show flat rows, so hidden groups must not change send order.
   const activeThreads = input.sortActiveBySend
     ? sortWorkingThreadsBySend(active)
     : adjacentGroupMembers(
         workingShelfEnabled
-          ? sortInboxThreadsByReturn(active, input.inboxReturnAt, visibleThreads)
-          : (input.sortSections?.active(active, visibleThreads) ??
-              sortActiveThreadsByOrderKey(active, undefined, visibleThreads)),
+          ? (input.sortSections?.inboxActive(active, activeSortContext, input.inboxReturnAt) ??
+              sortInboxThreadsByReturn(active, input.inboxReturnAt, activeSortContext))
+          : (input.sortSections?.active(active, activeSortContext) ??
+              sortActiveThreadsByOrderKey(active, undefined, activeSortContext)),
         true,
       );
   const workingThreads = adjacentGroupMembers(sortWorkingThreadsBySend(working), true);

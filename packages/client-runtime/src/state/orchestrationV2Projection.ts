@@ -32,12 +32,20 @@ const arrayReplacements = new WeakMap<
   ReadonlyArray<unknown>,
   WeakMap<ReadonlyArray<unknown>, number>
 >();
+const arrayAppends = new WeakMap<ReadonlyArray<unknown>, WeakMap<ReadonlyArray<unknown>, true>>();
 
 export function getProjectionArrayReplacementIndex(
   previous: ReadonlyArray<unknown>,
   next: ReadonlyArray<unknown>,
 ): number | undefined {
   return arrayReplacements.get(previous)?.get(next);
+}
+
+export function isProjectionArraySingleAppend(
+  previous: ReadonlyArray<unknown>,
+  next: ReadonlyArray<unknown>,
+): boolean {
+  return arrayAppends.get(previous)?.get(next) === true;
 }
 
 export function recordProjectionArrayReplacement(
@@ -54,6 +62,19 @@ export function recordProjectionArrayReplacement(
   replacements.set(next, index);
 }
 
+function recordProjectionArrayAppend(
+  previous: ReadonlyArray<unknown>,
+  next: ReadonlyArray<unknown>,
+): void {
+  if (previous === next) return;
+  let appends = arrayAppends.get(previous);
+  if (appends === undefined) {
+    appends = new WeakMap();
+    arrayAppends.set(previous, appends);
+  }
+  appends.set(next, true);
+}
+
 export function replaceProjectionArrayItem<T>(
   items: ReadonlyArray<T>,
   index: number,
@@ -62,6 +83,12 @@ export function replaceProjectionArrayItem<T>(
   const next = items.slice();
   next[index] = item;
   recordProjectionArrayReplacement(items, next, index);
+  return next;
+}
+
+export function appendProjectionArrayItem<T>(items: ReadonlyArray<T>, item: T): ReadonlyArray<T> {
+  const next = [...items, item];
+  recordProjectionArrayAppend(items, next);
   return next;
 }
 
@@ -130,7 +157,7 @@ function shareIdPrefixes(items: ReadonlyArray<Identified>, next: ReadonlyArray<I
 }
 
 function appendById<T extends Identified>(items: ReadonlyArray<T>, item: T): ReadonlyArray<T> {
-  const next = [...items, item];
+  const next = appendProjectionArrayItem(items, item);
   shareIdPrefixes(items, next);
   return next;
 }
@@ -168,10 +195,18 @@ function reasoningPreviewMatches(preview: string, text: string): boolean {
 // A deduped item repeats a record the stream just sent, so search newest first.
 function latestBodies(projection: OrchestrationV2ThreadProjection): DedupedBodySource {
   return {
-    messageText: (id) => projection.messages.findLast((message) => message.id === id)?.text,
-    checkpointFiles: (id) =>
-      projection.checkpoints.findLast((checkpoint) => checkpoint.id === id)?.files,
-    subagent: (id) => projection.subagents.findLast((subagent) => subagent.id === id),
+    messageText: (id) => {
+      const index = findLastIdIndex(projection.messages, id);
+      return index === -1 ? undefined : projection.messages[index]!.text;
+    },
+    checkpointFiles: (id) => {
+      const index = findLastIdIndex(projection.checkpoints, id);
+      return index === -1 ? undefined : projection.checkpoints[index]!.files;
+    },
+    subagent: (id) => {
+      const index = findLastIdIndex(projection.subagents, id);
+      return index === -1 ? undefined : projection.subagents[index];
+    },
   };
 }
 
@@ -333,6 +368,79 @@ function isBelowPartialWindow(
   return oldest !== null && item.ordinal < oldest;
 }
 
+type VisibleRows = OrchestrationV2ThreadProjection["visibleTurnItems"];
+type VisibleOrderMeta = { readonly monotonic: boolean; readonly maxLocalOrdinal: number };
+
+const visibleSourceIdPrefixes = new WeakMap<VisibleRows, IdPrefix>();
+const visibleOrderMetas = new WeakMap<VisibleRows, VisibleOrderMeta>();
+
+function visibleSourceIdPrefix(rows: VisibleRows): IdPrefix | undefined {
+  if (rows.length < MIN_INDEXED_LENGTH) return undefined;
+  const cached = visibleSourceIdPrefixes.get(rows);
+  if (cached !== undefined && rows.length - cached.length <= MAX_UNINDEXED_SUFFIX) return cached;
+  const indexes = new Map<unknown, number>();
+  for (let index = 0; index < rows.length; index += 1) {
+    indexes.set(rows[index]!.sourceItemId, index);
+  }
+  const prefix = { indexes, length: rows.length };
+  visibleSourceIdPrefixes.set(rows, prefix);
+  return prefix;
+}
+
+function findLastVisibleRowIndex(rows: VisibleRows, sourceItemId: unknown): number {
+  let index = rows.length - 1;
+  const tailEnd = Math.max(0, rows.length - STREAMED_TAIL);
+  for (; index >= tailEnd; index -= 1) {
+    if (rows[index]!.sourceItemId === sourceItemId) return index;
+  }
+  const prefix = visibleSourceIdPrefix(rows);
+  const end = prefix?.length ?? 0;
+  for (; index >= end; index -= 1) {
+    if (rows[index]!.sourceItemId === sourceItemId) return index;
+  }
+  return prefix?.indexes.get(sourceItemId) ?? -1;
+}
+
+function getVisibleOrderMeta(rows: VisibleRows): VisibleOrderMeta {
+  const cached = visibleOrderMetas.get(rows);
+  if (cached !== undefined) return cached;
+  let monotonic = true;
+  let maxLocalOrdinal = Number.NEGATIVE_INFINITY;
+  for (let index = 0; index < rows.length; index += 1) {
+    const row = rows[index]!;
+    if (row.position !== index) {
+      monotonic = false;
+    }
+    if (row.visibility === "local") {
+      if (row.item.ordinal > maxLocalOrdinal) {
+        maxLocalOrdinal = row.item.ordinal;
+      }
+    }
+  }
+  const meta = { monotonic, maxLocalOrdinal };
+  visibleOrderMetas.set(rows, meta);
+  return meta;
+}
+
+function shareVisibleMeta(
+  previous: VisibleRows,
+  next: VisibleRows,
+  nextMeta: VisibleOrderMeta | undefined,
+): void {
+  const prefix = visibleSourceIdPrefixes.get(previous);
+  if (prefix !== undefined) visibleSourceIdPrefixes.set(next, prefix);
+  if (nextMeta !== undefined) visibleOrderMetas.set(next, nextMeta);
+}
+
+function runAffectsVisibility(run: OrchestrationV2Run | undefined): boolean {
+  if (run === undefined) return false;
+  return (
+    run.status === "rolled_back" ||
+    run.status === "queued" ||
+    (run.status === "cancelled" && run.startedAt == null)
+  );
+}
+
 function upsertVisibleTurnItem(
   projection: OrchestrationV2ThreadProjection,
   item: OrchestrationV2TurnItem,
@@ -340,23 +448,7 @@ function upsertVisibleTurnItem(
   latestLocalTurnOrdinal: number | null | undefined,
 ): OrchestrationV2ThreadProjection["visibleTurnItems"] {
   const rows = projection.visibleTurnItems;
-  // Streamed updates land on the newest rows. Item ids are unique, so the
-  // search can start there.
-  let index = rows.length - 1;
-  // The same scan checks whether a new item can append without the ordering
-  // pass: it is later than every local row and no position needs renumbering.
-  let canAppend = true;
-  while (index >= 0) {
-    const row = rows[index]!;
-    if (row.sourceItemId === item.id) break;
-    if (
-      row.position !== index ||
-      (row.visibility === "local" && row.item.ordinal >= item.ordinal)
-    ) {
-      canAppend = false;
-    }
-    index -= 1;
-  }
+  const index = findLastVisibleRowIndex(rows, item.id);
   const next = {
     position: 0,
     visibility: "local" as const,
@@ -372,7 +464,12 @@ function upsertVisibleTurnItem(
   ) {
     if (previous.item === item) return rows;
     if (previous.item.ordinal === item.ordinal) {
-      return replaceProjectionArrayItem(rows, index, { ...next, position: previous.position });
+      const updated = replaceProjectionArrayItem(rows, index, {
+        ...next,
+        position: previous.position,
+      });
+      shareVisibleMeta(rows, updated, visibleOrderMetas.get(rows));
+      return updated;
     }
   }
   if (
@@ -382,7 +479,14 @@ function upsertVisibleTurnItem(
   ) {
     return rows;
   }
-  if (index === -1 && canAppend) return [...rows, { ...next, position: rows.length }];
+  if (index === -1) {
+    const meta = getVisibleOrderMeta(rows);
+    if (meta.monotonic && item.ordinal > meta.maxLocalOrdinal) {
+      const appended = appendProjectionArrayItem(rows, { ...next, position: rows.length });
+      shareVisibleMeta(rows, appended, { monotonic: true, maxLocalOrdinal: item.ordinal });
+      return appended;
+    }
+  }
   // The item goes before the first later local row, as if its old row were
   // removed first. Inserts, reorders, and inherited-to-local changes need
   // this ordering pass; replacements above preserve every other row.
@@ -485,6 +589,9 @@ export function applyOrchestrationV2ProjectionEvent(
           ? { ...event.payload, output: known.output }
           : event.payload;
       const next = { ...base, runs: upsertEntity(base.runs, run) };
+      if (!runAffectsVisibility(known) && !runAffectsVisibility(run)) {
+        return next;
+      }
       const leftQueue = known?.status === "queued" && run.status !== "queued";
       return {
         ...next,
@@ -512,7 +619,11 @@ export function applyOrchestrationV2ProjectionEvent(
       };
     case "run-attempt.created":
     case "run-attempt.updated": {
+      const known = findEntity(base.attempts, event.payload.id);
       const next = { ...base, attempts: upsertEntity(base.attempts, event.payload) };
+      if (known?.status !== "superseded" && event.payload.status !== "superseded") {
+        return next;
+      }
       return { ...next, visibleTurnItems: activeVisibleTurnItems(next) };
     }
     case "node.updated":

@@ -16,7 +16,9 @@ import type {
 import * as Atom from "effect/reactivity/Atom";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import {
+  appendProjectionArrayItem,
   getProjectionArrayReplacementIndex,
+  isProjectionArraySingleAppend,
   replaceProjectionArrayItem,
 } from "./orchestrationV2Projection.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
@@ -672,6 +674,23 @@ export function createQuestionHistoryProjector<
           : previousResult === previousRows && nextRow === row
             ? rows
             : replaceProjectionArrayItem(previousResult!, replacedIndex, nextRow);
+      previousRows = rows;
+      previousRequests = requests;
+      previousResult = result;
+      return result;
+    }
+    if (
+      sameRequests &&
+      previousRows !== undefined &&
+      previousResult !== undefined &&
+      isProjectionArraySingleAppend(previousRows, rows)
+    ) {
+      const row = rows[rows.length - 1]!;
+      const nextRow = projectRow(row);
+      const result =
+        previousResult === previousRows && nextRow === row
+          ? rows
+          : appendProjectionArrayItem(previousResult, nextRow);
       previousRows = rows;
       previousRequests = requests;
       previousResult = result;

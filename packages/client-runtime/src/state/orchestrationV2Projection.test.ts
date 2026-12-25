@@ -28,6 +28,7 @@ import {
   applyOrchestrationV2ProjectionEvent,
   applyOrchestrationV2ThreadTextDelta,
   getProjectionArrayReplacementIndex,
+  isProjectionArraySingleAppend,
   restoreCachedProjectionVisibility,
 } from "./orchestrationV2Projection.ts";
 
@@ -1510,5 +1511,91 @@ describe("compacted reasoning live settle", () => {
       textOmitted: true,
       streaming: false,
     });
+  });
+
+  it("marks monotonic single-item appends and skips visibility rescans on normal run lifecycle updates", () => {
+    const activeRun: OrchestrationV2Run = {
+      ...run,
+      id: RunId.make("run-lifecycle"),
+      status: "running",
+      startedAt: now,
+      completedAt: null,
+    };
+    const firstItem: OrchestrationV2TurnItem = {
+      id: TurnItemId.make("item-1"),
+      type: "command_execution",
+      threadId,
+      runId: activeRun.id,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed",
+      title: "First",
+      input: "echo 1",
+      exitCode: 0,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+    };
+    const secondItem: OrchestrationV2TurnItem = {
+      ...firstItem,
+      id: TurnItemId.make("item-2"),
+      ordinal: 2,
+      title: "Second",
+    };
+
+    const withRun = applyOrchestrationV2ProjectionEvent(emptyProjection, {
+      id: EventId.make("evt-run-1"),
+      type: "run.created",
+      threadId,
+      occurredAt: now,
+      payload: activeRun,
+    } as OrchestrationV2DomainEvent)!;
+    const withFirst = applyOrchestrationV2ProjectionEvent(withRun, {
+      id: EventId.make("evt-item-1"),
+      type: "turn-item.updated",
+      threadId,
+      occurredAt: now,
+      payload: firstItem,
+    } as OrchestrationV2DomainEvent)!;
+    expect(isProjectionArraySingleAppend(withRun.turnItems, withFirst.turnItems)).toBe(true);
+    expect(
+      isProjectionArraySingleAppend(withRun.visibleTurnItems, withFirst.visibleTurnItems),
+    ).toBe(true);
+
+    const withSecond = applyOrchestrationV2ProjectionEvent(withFirst, {
+      id: EventId.make("evt-item-2"),
+      type: "turn-item.updated",
+      threadId,
+      occurredAt: now,
+      payload: secondItem,
+    } as OrchestrationV2DomainEvent)!;
+    expect(isProjectionArraySingleAppend(withFirst.turnItems, withSecond.turnItems)).toBe(true);
+    expect(
+      isProjectionArraySingleAppend(withFirst.visibleTurnItems, withSecond.visibleTurnItems),
+    ).toBe(true);
+
+    // Normal status progression does not alter visibility and preserves visibleTurnItems reference.
+    const completedRun = applyOrchestrationV2ProjectionEvent(withSecond, {
+      id: EventId.make("evt-run-2"),
+      type: "run.updated",
+      threadId,
+      occurredAt: now,
+      payload: { ...activeRun, status: "completed", completedAt: now },
+    } as OrchestrationV2DomainEvent)!;
+    expect(completedRun.visibleTurnItems).toBe(withSecond.visibleTurnItems);
+
+    // Rolling back hides the run's items.
+    const rolledBack = applyOrchestrationV2ProjectionEvent(completedRun, {
+      id: EventId.make("evt-run-3"),
+      type: "run.updated",
+      threadId,
+      occurredAt: now,
+      payload: { ...activeRun, status: "rolled_back", completedAt: now },
+    } as OrchestrationV2DomainEvent)!;
+    expect(rolledBack.visibleTurnItems).toHaveLength(0);
   });
 });

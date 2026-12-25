@@ -49,7 +49,9 @@ import {
 } from "./threadRequests.ts";
 import { arrayElementsEqual, parseThreadKey, threadKey } from "./entities.ts";
 import {
+  appendProjectionArrayItem,
   getProjectionArrayReplacementIndex,
+  isProjectionArraySingleAppend,
   replaceProjectionArrayItem,
 } from "./orchestrationV2Projection.ts";
 
@@ -212,9 +214,13 @@ function toStructureArray<T, S>(
   if (previousSource === undefined || held === undefined) return source.map(convert);
   if (source === previousSource) return held;
   const index = getProjectionArrayReplacementIndex(previousSource, source);
-  return index === undefined
-    ? source.map(convert)
-    : replaceProjectionArrayItem(held, index, convert(source[index]!));
+  if (index !== undefined) {
+    return replaceProjectionArrayItem(held, index, convert(source[index]!));
+  }
+  if (isProjectionArraySingleAppend(previousSource, source)) {
+    return appendProjectionArrayItem(held, convert(source[source.length - 1]!));
+  }
+  return source.map(convert);
 }
 
 function toThreadStructure(
@@ -766,6 +772,14 @@ export function makePendingRequestsSelector() {
     const sameRequests = projection.runtimeRequests === previousSourceRequests;
     if (sameRequests && previous !== null) {
       if (pendingIds.size === 0 || projection.turnItems === previousSourceTurnItems) {
+        previousSourceTurnItems = projection.turnItems;
+        return value;
+      }
+      if (
+        previousSourceTurnItems !== null &&
+        isProjectionArraySingleAppend(previousSourceTurnItems, projection.turnItems) &&
+        !isPendingRequestItem(projection.turnItems[projection.turnItems.length - 1]!, pendingIds)
+      ) {
         previousSourceTurnItems = projection.turnItems;
         return value;
       }
