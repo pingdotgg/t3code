@@ -559,11 +559,12 @@ function indentListLine(
   value: string,
   start: number,
   selectedEnd = 0,
-  tokens = inlineTokenRanges(value),
+  knownTokens?: ReturnType<typeof inlineTokenRanges>,
 ): ComposerListEdit | null {
   const line = currentLine(value, start);
   const parsed = parseListMarker(line.text);
   if (!parsed) return null;
+  const tokens = knownTokens ?? inlineTokenRanges(value);
   if (isInsideInlineToken(tokens, start)) return null;
   const { marker } = parsed;
   const width = indentWidth(marker.indent);
@@ -629,11 +630,12 @@ function outdentListLine(
   value: string,
   start: number,
   selectedEnd = 0,
-  tokens = inlineTokenRanges(value),
+  knownTokens?: ReturnType<typeof inlineTokenRanges>,
 ): ComposerListEdit | null {
   const line = currentLine(value, start);
   const parsed = parseListMarker(line.text);
   if (!parsed?.marker.indent) return null;
+  const tokens = knownTokens ?? inlineTokenRanges(value);
   if (isInsideInlineToken(tokens, start)) return null;
   const { marker } = parsed;
   const parent = parentMarker(value, line.start, marker, tokens);
