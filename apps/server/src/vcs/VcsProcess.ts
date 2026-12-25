@@ -341,8 +341,9 @@ export const make = Effect.gen(function* () {
           ...(input.command === "git" ? { LANGUAGE: "C" } : {}),
           // glab can wait on gitlab.com for updates even on --version. Older releases
           // only read CHECK_UPDATE, while newer ones prefer GLAB_CHECK_UPDATE.
+          // Telemetry would add one request to the GitLab host per command.
           ...(input.command === "glab"
-            ? { CHECK_UPDATE: "false", GLAB_CHECK_UPDATE: "false" }
+            ? { CHECK_UPDATE: "false", GLAB_CHECK_UPDATE: "false", GLAB_SEND_TELEMETRY: "false" }
             : {}),
           ...input.env,
           ...serverGitConfigEnv({ ...process.env, ...input.env }, hostPlatform),
