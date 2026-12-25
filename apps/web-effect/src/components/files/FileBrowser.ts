@@ -62,7 +62,7 @@ import {
   copyFileOutcomeToast,
   copyFileStartedToast,
 } from "../../lib/copyFile.ts";
-import { DesktopWindow, isElectron } from "../../lib/desktop.ts";
+import { DesktopCopyFile, isElectron } from "../../lib/desktop.ts";
 import { nativeFileMenuItems } from "../desktop/menus/fileMenu.ts";
 import { nativeMenu, ShowNativeMenu } from "../desktop/menus/nativeMenu.ts";
 
@@ -322,7 +322,7 @@ const rowMenuItems = (
   model: Pick<FileBrowserModel, "editors" | "revealKind">,
   target: { readonly path: string; readonly kind: "file" | "directory" },
   canOpenPreview: boolean,
-  desktop: boolean,
+  canCopyFiles: boolean,
   m: M,
 ) => {
   const revealLabel =
@@ -347,7 +347,7 @@ const rowMenuItems = (
     ...(isFile
       ? [{ value: "download", label: m(msg({ context: "verb, saves a file" })`Download`) }]
       : []),
-    ...(isFile && desktop ? [{ value: "copy-file", label: m(msg("Copy file")) }] : []),
+    ...(isFile && canCopyFiles ? [{ value: "copy-file", label: m(msg("Copy file")) }] : []),
     { value: "copy-path", label: m(msg("Copy path")) },
     { value: "copy-mention", label: m(msg("Copy mention")) },
     { value: "add-to-chat", label: m(msg("Add to chat")) },
@@ -574,7 +574,7 @@ export const FileBrowserNoDeps = Html.component({
   model: FileBrowserModel,
   message: FileBrowserMessage,
   events: FileBrowserEvents,
-  reads: { i18n: I18n, desktop: DesktopWindow },
+  reads: { i18n: I18n, canCopyFiles: DesktopCopyFile },
   queries: {
     // The workspace root and every open folder. A refetch keeps the last listing showing.
     dirs: {
@@ -818,7 +818,7 @@ export const FileBrowserNoDeps = Html.component({
               $.model,
               menu,
               $.props.canOpenPreview === true,
-              $.reads.desktop,
+              $.reads.canCopyFiles,
               messagesFor($.reads.i18n.locale),
             ),
             $.model.editors,
@@ -1159,7 +1159,7 @@ export const FileBrowserNoDeps = Html.component({
     const menuItems =
       menu === null
         ? []
-        : rowMenuItems(model, menu, props.canOpenPreview === true, h.reads.desktop, m);
+        : rowMenuItems(model, menu, props.canOpenPreview === true, h.reads.canCopyFiles, m);
     const menuIcon = (value: string) =>
       value === "open"
         ? LucideIcon(h, Pencil, { size: 16 }).attr("class", "pointer-events-none size-4 opacity-80")

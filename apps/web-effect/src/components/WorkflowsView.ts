@@ -127,7 +127,7 @@ import {
   copyFileOutcomeToast,
   copyFileStartedToast,
 } from "../lib/copyFile.ts";
-import { DesktopWindow } from "../lib/desktop.ts";
+import { DesktopCopyFile } from "../lib/desktop.ts";
 
 const WORKFLOWS_GUIDE_URL = "https://github.com/pingdotgg/t3code/blob/main/docs/user/workflows.md";
 const EVERY_WORKFLOW = "";
@@ -1119,7 +1119,7 @@ const WorkflowsViewBase = Html.component({
   model: WorkflowsModel,
   message: WorkflowsMessage,
   events: WorkflowsEvents,
-  reads: { now: AppClock, i18n: I18n, desktop: DesktopWindow },
+  reads: { now: AppClock, i18n: I18n, canCopyFiles: DesktopCopyFile },
   queries: {
     runs: {
       query: LiveWorkflowRuns,
@@ -1489,7 +1489,7 @@ const WorkflowsViewBase = Html.component({
       if (menu === null || $.model.file === null) return $;
       const actions = fileTitleMenuActions(
         configOf($.queries, $.props.environmentId),
-        $.reads.desktop,
+        $.reads.canCopyFiles,
       );
       return $.evolve({ fileMenu: menu }).run(
         ...nativeMenu(
@@ -1510,7 +1510,7 @@ const WorkflowsViewBase = Html.component({
       const step = $.evolve({ fileMenu: null });
       const actions = fileTitleMenuActions(
         configOf($.queries, $.props.environmentId),
-        $.reads.desktop,
+        $.reads.canCopyFiles,
       );
       const action = fileTitleMenuAction(value, actions);
       if (action === null) return step;
@@ -1822,7 +1822,7 @@ const WorkflowsViewBase = Html.component({
                           items: pageFileTitleMenuItems(
                             fileTitleMenuActions(
                               configOf(h.queries, h.props.environmentId),
-                              h.reads.desktop,
+                              h.reads.canCopyFiles,
                             ),
                             m,
                           ),

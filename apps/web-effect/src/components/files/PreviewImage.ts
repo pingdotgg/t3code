@@ -26,7 +26,7 @@ import {
   type CopyFileSource,
   copyFileStartedToast,
 } from "../../lib/copyFile.ts";
-import { DesktopWindow, isElectron } from "../../lib/desktop.ts";
+import { DesktopCopyFile, isElectron } from "../../lib/desktop.ts";
 import { nativeMenu, ShowNativeMenu } from "../desktop/menus/nativeMenu.ts";
 import { CopyText } from "../panel/clipboard.ts";
 import { closedTooltip, IconButton, IconToggle, OpenTooltip, type Tips } from "../panel/chrome.ts";
@@ -222,7 +222,7 @@ const copyFileSource = (props: PreviewImageProps): CopyFileSource | null => {
 /** apps/web's MediaActions items for a workspace image. */
 const imageMenuItems = (
   props: PreviewImageProps,
-  desktop: boolean,
+  canCopyFiles: boolean,
   m: M,
 ): Array<ContextMenuItem> => {
   const reference =
@@ -234,7 +234,7 @@ const imageMenuItems = (
       : []),
     { id: "save", label: m(msg("Save image")) },
     { id: "copy-image", label: m(msg("Copy image")), disabled: !canCopyImage() },
-    ...(desktop && copyFileSource(props) !== null
+    ...(canCopyFiles && copyFileSource(props) !== null
       ? [{ id: "copy-file", label: m(msg("Copy file")) }]
       : []),
   ];
@@ -245,7 +245,7 @@ export const PreviewImageNoDeps = Html.component({
   props: PreviewImageProps,
   model: PreviewImageModel,
   message: PreviewImageMessage,
-  reads: { i18n: I18n, desktop: DesktopWindow },
+  reads: { i18n: I18n, canCopyFiles: DesktopCopyFile },
   restore: false,
 }).make({
   init: () => ({
@@ -280,7 +280,7 @@ export const PreviewImageNoDeps = Html.component({
     OpenedImageMenu: ($, menu) =>
       $.evolve({ menu, tooltip: null }).run(
         ...nativeMenu(
-          imageMenuItems($.props, $.reads.desktop, messagesFor($.reads.i18n.locale)),
+          imageMenuItems($.props, $.reads.canCopyFiles, messagesFor($.reads.i18n.locale)),
           menu,
           (value) => Msg.PickedImageMenuItem({ value }),
         ),
@@ -403,7 +403,7 @@ export const PreviewImageNoDeps = Html.component({
     const scale = scaleOf(model);
     const format = new Intl.NumberFormat(locale);
     const menu = model.menu;
-    const menuItems = menu === null ? [] : imageMenuItems(props, h.reads.desktop, m);
+    const menuItems = menu === null ? [] : imageMenuItems(props, h.reads.canCopyFiles, m);
     return (
       h.div
         .class("flex min-h-0 flex-1 flex-col overflow-hidden")

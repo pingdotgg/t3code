@@ -117,7 +117,7 @@ import {
   copyFileOutcomeToast,
   copyFileStartedToast,
 } from "../../lib/copyFile.ts";
-import { DesktopWindow, isElectron } from "../../lib/desktop.ts";
+import { DesktopCopyFile, isElectron } from "../../lib/desktop.ts";
 import { commentSendShortcut, isCommentSendKey } from "../../lib/keybindings.ts";
 import { nativeFileMenuItems } from "../desktop/menus/fileMenu.ts";
 import { nativeMenu, ShowNativeMenu } from "../desktop/menus/nativeMenu.ts";
@@ -752,7 +752,7 @@ const editorLabel = (id: EditorId) => EDITORS.find((editor) => editor.id === id)
 // apps/web's file context menu on a diff file's header.
 const headerMenuItemsFor = (
   model: { readonly editors: ReadonlyArray<EditorId>; readonly revealKind: string | null },
-  desktop: boolean,
+  canCopyFiles: boolean,
   m: Messages,
 ) => {
   const revealLabel =
@@ -769,7 +769,7 @@ const headerMenuItemsFor = (
     ...(model.editors.some((id) => id !== "file-manager")
       ? [{ value: "open-with", label: m(msg("Open with")) }]
       : []),
-    ...(desktop ? [{ value: "copy-file", label: m(msg("Copy file")) }] : []),
+    ...(canCopyFiles ? [{ value: "copy-file", label: m(msg("Copy file")) }] : []),
   ];
 };
 
@@ -1331,7 +1331,7 @@ export const DiffPanelNoDeps = Html.component({
   events: DiffPanelEvents,
   reads: {
     i18n: I18n,
-    desktop: DesktopWindow,
+    canCopyFiles: DesktopCopyFile,
     whitespace: DiffWhitespaceOverride,
     diffView: DiffViewSession,
     // The thread composer's draft comments, drawn under their lines.
@@ -1901,7 +1901,7 @@ export const DiffPanelNoDeps = Html.component({
       $.evolve({ headerMenu: menu, openWithOpen: false }).run(
         ...nativeMenu(
           nativeFileMenuItems(
-            headerMenuItemsFor($.model, $.reads.desktop, messagesFor($.reads.i18n.locale)),
+            headerMenuItemsFor($.model, $.reads.canCopyFiles, messagesFor($.reads.i18n.locale)),
             $.model.editors,
           ),
           menu,
@@ -3414,7 +3414,7 @@ export const DiffPanelNoDeps = Html.component({
 
     const headerMenu = model.headerMenu;
     const openWithEditors = model.editors.filter((id) => id !== "file-manager");
-    const headerMenuItems = headerMenuItemsFor(model, h.reads.desktop, m);
+    const headerMenuItems = headerMenuItemsFor(model, h.reads.canCopyFiles, m);
     const openWithMenu = (parent: Menu.MenuParts) =>
       Menu.Root(h, {
         key: "open-with",

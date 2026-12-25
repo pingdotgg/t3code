@@ -275,6 +275,38 @@ it.effect(
     ),
 );
 
+it.effect("a desktop that cannot copy files offers no Copy file, as apps/web's canCopyFiles", () =>
+  Effect.gen(function* () {
+    const play = yield* openPanel;
+    yield* play.click(HtmlLocator.role("button", { name: /^Files/ }));
+    yield* play.click(HtmlLocator.role("treeitem", { name: "src" }));
+    yield* play.fire(HtmlLocator.role("treeitem", { name: "math.ts" }), "contextmenu", pointer);
+    yield* play.expect(HtmlLocator.role("menuitem", { name: "Copy path" })).toExist();
+    yield* play.expect(HtmlLocator.role("menuitem", { name: "Copy file" })).toBeAbsent();
+    yield* play.click(HtmlLocator.role("treeitem", { name: "assets" }));
+    yield* play.click(HtmlLocator.role("treeitem", { name: "logo.png" }));
+    yield* play.fire(HtmlLocator.role("img", { name: "assets/logo.png" }), "contextmenu", pointer);
+    yield* play.expect(HtmlLocator.role("menuitem", { name: "Save image" })).toExist();
+    yield* play.expect(HtmlLocator.role("menuitem", { name: "Copy file" })).toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        makePlayApp({
+          url: "/local/thread-1",
+          desktop: {},
+          primary: {
+            shell: {
+              threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" })],
+            },
+            workspace: { files: FILES },
+          },
+        }),
+        TestGlobalEvents.layer,
+      ),
+    ),
+  ),
+);
+
 const pageFrame = (play: { readonly root: { readonly container: TestHost.TestElement } }) =>
   Locator.query(
     play.root.container,
