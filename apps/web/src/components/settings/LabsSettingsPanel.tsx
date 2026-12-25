@@ -353,26 +353,28 @@ function WorkflowsRow() {
   const { targets } = useSettingsScope();
   const gt = useGT();
   const status = mixed
-    ? workflowSettingStatusValues(targets).map(({ environmentId, projectId, label, enabled }) => (
-        <span key={JSON.stringify([environmentId, projectId])}>
-          {index > 0 ? " · " : null}
-          {enabled ? (
-            <T>
-              On for{" "}
-              <Var>
-                <bdi dir="auto">{label}</bdi>
-              </Var>
-            </T>
-          ) : (
-            <T>
-              Off for{" "}
-              <Var>
-                <bdi dir="auto">{label}</bdi>
-              </Var>
-            </T>
-          )}
-        </span>
-      ))
+    ? workflowSettingStatusValues(targets).map(
+        ({ environmentId, projectId, label, enabled }, index) => (
+          <span key={JSON.stringify([environmentId, projectId])}>
+            {index > 0 ? " · " : null}
+            {enabled ? (
+              <T>
+                On for{" "}
+                <Var>
+                  <bdi dir="auto">{label}</bdi>
+                </Var>
+              </T>
+            ) : (
+              <T>
+                Off for{" "}
+                <Var>
+                  <bdi dir="auto">{label}</bdi>
+                </Var>
+              </T>
+            )}
+          </span>
+        ),
+      )
     : undefined;
   return (
     <SettingsRow
