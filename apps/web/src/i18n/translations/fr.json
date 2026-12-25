@@ -8103,6 +8103,7 @@
   "327d060c2cf9c51c": "Lien d’appairage",
   "21a479a4e2ae9e93": ["Lien créé à ", ["time"]],
   "9e63ae73ea8df3f1": "Portées du lien d’appairage",
+  "d4d45994d85bd037": "Il a peut-être déjà été utilisé. Cette connexion ne peut pas le savoir.",
   "dbe183a9dbab32db": "Afficher le lien",
   "ed2bb78baf496744": "Lien d’appairage de l’app hébergée",
   "1beaf4a85c14844b": "Code d’appairage",

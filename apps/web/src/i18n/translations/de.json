@@ -8292,6 +8292,7 @@
   "327d060c2cf9c51c": "Kopplungslink",
   "21a479a4e2ae9e93": ["Link erstellt um ", ["time"]],
   "9e63ae73ea8df3f1": "Berechtigungen des Kopplungslinks",
+  "d4d45994d85bd037": "Vielleicht wurde er schon verwendet. Diese Verbindung kann das nicht erkennen.",
   "dbe183a9dbab32db": "Link anzeigen",
   "ed2bb78baf496744": "Kopplungslink der gehosteten App",
   "1beaf4a85c14844b": "Kopplungscode",
