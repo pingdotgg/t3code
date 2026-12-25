@@ -807,6 +807,19 @@ function ChatsContent() {
     () => new Map(projects.map((project) => [`${project.environmentId}:${project.id}`, project])),
     [projects],
   );
+  const projectDisplayNameByKey = useMemo(
+    () => homeProjectDisplayNamesByKey(projects, projectScopes),
+    [projects, projectScopes],
+  );
+  const connectedEnvironmentIds = useMemo(
+    () =>
+      new Set(
+        environments
+          .filter((environment) => environment.connectionState === "connected")
+          .map((environment) => environment.environmentId),
+      ),
+    [environments],
+  );
   const [readGroupDestinations] = useState(createThreadGroupDestinationsCache);
   const groupDestinationsOf = useMemo(
     () =>
@@ -816,9 +829,10 @@ function ChatsContent() {
           const project = projectByKey.get(`${environmentId}:${projectId}`);
           return project !== undefined &&
             project.archivedAt == null &&
+            connectedEnvironmentIds.has(environmentId) &&
             operateScopes.get(environmentId)?.canOperate === true &&
             serverConfigs.get(environmentId)?.settings.threadGroupsEnabled === true
-            ? project.title
+            ? (projectDisplayNameByKey.get(`${environmentId}:${projectId}`) ?? project.title)
             : null;
         },
         environmentLabel: (environmentId) => labelByEnvironmentId.get(environmentId) ?? null,
@@ -827,6 +841,8 @@ function ChatsContent() {
       readGroupDestinations,
       threads,
       projectByKey,
+      projectDisplayNameByKey,
+      connectedEnvironmentIds,
       operateScopes,
       serverConfigs,
       labelByEnvironmentId,
@@ -1236,10 +1252,6 @@ function ChatsContent() {
     };
   }, [listChips, chipsKey, hasVisibleThreads, m, selectionMode, cancelSelection, startMultiSelect]);
 
-  const projectDisplayNameByKey = useMemo(
-    () => homeProjectDisplayNamesByKey(projects, projectScopes),
-    [projects, projectScopes],
-  );
   const projectIconFallbacksByKey = useMemo(
     () => homeProjectIconFallbacksByKey(projectScopes),
     [projectScopes],

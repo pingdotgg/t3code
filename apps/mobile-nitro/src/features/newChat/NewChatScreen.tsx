@@ -375,6 +375,12 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     draft.group !== undefined && context.config?.settings.threadGroupsEnabled === true
       ? m(msg`In group ${{ name: draft.group.name }}`)
       : null;
+  const groupNote =
+    groupLabel === null ? null : (
+      <Text fontSize={15} color={theme.secondary} numberOfLines={1}>
+        {groupLabel}
+      </Text>
+    );
   const contextProjectLabel = isScratchDraft ? m(msg("No project")) : (projectLabel ?? "");
   const environmentLabel = target?.label ?? m(msg("Environment"));
   const machineIcon = MACHINE_SYMBOLS[resolveEnvironmentMachineKind(context.config)];
@@ -606,6 +612,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
               />
               {environmentControl}
             </View>
+            {groupNote}
           </View>
         ) : (
           <View layout={{ alignItems: "center", gap: 24 }}>
@@ -621,11 +628,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
                 </Pressable>
                 <Text {...headingText}>{headingAfter}</Text>
               </View>
-              {groupLabel === null ? null : (
-                <Text fontSize={15} color={theme.secondary} numberOfLines={1}>
-                  {groupLabel}
-                </Text>
-              )}
+              {groupNote}
             </View>
             {environmentControl}
           </View>

@@ -7,6 +7,7 @@ import {
   type ProjectFolderDot,
   type ThreadListGroupHeading,
 } from "@t3tools/client-runtime/state/thread-list";
+import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import {
   threadGroupPinnable,
   type ThreadGroupDestination,
@@ -218,14 +219,14 @@ export function ThreadGroupHeader(props: {
             id: GROUP_MENU_ACTION_IDS.newThread,
             title: newThreadTitle,
             systemImage: "square.and.pencil",
-            children: destinations.map(({ projectLabel, environmentLabel }, index) => ({
-              id: `${GROUP_MENU_ACTION_IDS.newThread}:${index}`,
+            children: destinations.map(({ projectRef, projectLabel, environmentLabel }) => ({
+              id: `${GROUP_MENU_ACTION_IDS.newThread}:${scopedProjectKey(projectRef)}`,
               title: projectLabel,
               ...(environmentLabel === null ? {} : { subtitle: environmentLabel }),
             })),
           }
         : {
-            id: `${GROUP_MENU_ACTION_IDS.newThread}:0`,
+            id: `${GROUP_MENU_ACTION_IDS.newThread}:${destinations[0] ? scopedProjectKey(destinations[0].projectRef) : ""}`,
             title: newThreadTitle,
             systemImage: "square.and.pencil",
             disabled: destinations.length === 0,
@@ -295,8 +296,11 @@ export function ThreadGroupHeader(props: {
       return;
     }
     if (id.startsWith(`${GROUP_MENU_ACTION_IDS.newThread}:`)) {
-      const index = Number(id.slice(GROUP_MENU_ACTION_IDS.newThread.length + 1));
-      const destination = props.newThreadDestinations[index];
+      // An open menu keeps its items while the destinations change: look the project up, not a row.
+      const key = id.slice(GROUP_MENU_ACTION_IDS.newThread.length + 1);
+      const destination = props.newThreadDestinations.find(
+        (entry) => scopedProjectKey(entry.projectRef) === key,
+      );
       if (destination) startNewThreadInGroup(heading.group, destination);
       return;
     }

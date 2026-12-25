@@ -528,6 +528,11 @@ export function HomeScreen(props: HomeScreenProps) {
       const project = projectByKey.get(key);
       return project &&
         project.archivedAt == null &&
+        props.environments.some(
+          (environment) =>
+            environment.environmentId === projectRef.environmentId &&
+            environment.connectionState === "connected",
+        ) &&
         rowPermissionsByEnvironmentId.get(projectRef.environmentId)?.canGroupThreads === true
         ? (projectDisplayNameByKey.get(key) ?? project.title)
         : null;

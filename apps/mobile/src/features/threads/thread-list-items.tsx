@@ -155,6 +155,7 @@ import {
   type ThreadListStatus,
   type ThreadSwipePreferences,
 } from "@t3tools/client-runtime/state/thread-list";
+import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import { threadGroupPinnable } from "@t3tools/client-runtime/state/thread-groups";
 import { threadCanArchive } from "../home/threadArchive";
 import {
@@ -832,14 +833,14 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
           id: GROUP_MENU_ACTION_IDS.newThread,
           title: newThreadTitle,
           image: "square.and.pencil",
-          subactions: destinations.map(({ projectLabel, environmentLabel }, index) => ({
-            id: `${GROUP_MENU_ACTION_IDS.newThread}:${index}`,
+          subactions: destinations.map(({ projectRef, projectLabel, environmentLabel }) => ({
+            id: `${GROUP_MENU_ACTION_IDS.newThread}:${scopedProjectKey(projectRef)}`,
             title: projectLabel,
             ...(environmentLabel ? { subtitle: environmentLabel } : {}),
           })),
         }
       : {
-          id: `${GROUP_MENU_ACTION_IDS.newThread}:0`,
+          id: `${GROUP_MENU_ACTION_IDS.newThread}:${destinations[0] ? scopedProjectKey(destinations[0].projectRef) : ""}`,
           title: newThreadTitle,
           image: "square.and.pencil",
           attributes: { disabled: destinations.length === 0 },
@@ -905,8 +906,9 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
   const onMenuAction = ({ nativeEvent }: { readonly nativeEvent: { readonly event: string } }) => {
     const { event } = nativeEvent;
     if (event.startsWith(`${GROUP_MENU_ACTION_IDS.newThread}:`)) {
-      const destination =
-        destinations[Number(event.slice(GROUP_MENU_ACTION_IDS.newThread.length + 1))];
+      // A queued selection can arrive after the destinations change: look the project up, not a row.
+      const key = event.slice(GROUP_MENU_ACTION_IDS.newThread.length + 1);
+      const destination = destinations.find((entry) => scopedProjectKey(entry.projectRef) === key);
       if (destination) props.onNewThreadInGroup(heading.group, destination.projectRef);
       return;
     }

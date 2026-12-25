@@ -371,6 +371,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       const project = projectByKey.get(key);
       return project &&
         project.archivedAt == null &&
+        environments.some(
+          (environment) =>
+            environment.environmentId === projectRef.environmentId &&
+            environment.connectionState === "connected",
+        ) &&
         rowPermissionsByEnvironmentId.get(projectRef.environmentId)?.canGroupThreads === true
         ? (projectDisplayNameByKey.get(key) ?? project.title)
         : null;
