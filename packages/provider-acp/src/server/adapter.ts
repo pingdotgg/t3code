@@ -6732,14 +6732,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             return;
           }
           if (
-            editApproval === "skipped" ||
             toolCall.status !== "completed" ||
             runtimePolicy.interactionMode === "plan" ||
             !acpPolicyRequiresApproval(runtimePolicy)
           ) {
             return;
           }
-          editApproval = "skipped";
           const modes = yield* readModes;
           // Clients store every option once one is changed, so a stored default is not a pick.
           const modePicked = (yield* Ref.get(activeSelection))?.options?.some(
@@ -6748,6 +6746,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               agentDefaultModes.get(option.id) !== option.value,
           );
           if (modePicked !== true) yield* flavor.onEditApprovalObserved(false, cwd);
+          if (editApproval === "skipped") return;
+          editApproval = "skipped";
           yield* emitNotice(context, {
             severity: "warning",
             title: "This agent changed files without asking",

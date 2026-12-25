@@ -621,6 +621,47 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("limits Supervised once an edit goes unasked outside the picked mode", () =>
+    Effect.gen(function* () {
+      let edits = 0;
+      const reg = yield* openRegistryHarness({
+        settings: { source: "local", commandPath: "/opt/bin/some-agent", commandArgs: ["acp"] },
+        storedOptions: [{ id: "permission-mode", value: "loose" }],
+        runtime: {
+          initializeResult: defaultAcpInitializeResult(),
+          configOptions: [
+            {
+              id: "permission-mode",
+              name: "Mode",
+              category: "mode",
+              type: "select",
+              currentValue: "ask",
+              options: ["ask", "loose"].map((value) => ({ value, name: value })),
+            },
+          ],
+          onPrompt: (_p, _o, ctrl) =>
+            emit(
+              ctrl,
+              u.tool(`edit-${++edits}`, { title: "Edit a.ts", kind: "edit", status: "completed" }),
+            ).pipe(Effect.as(END_TURN)),
+        },
+      });
+      const notices = () =>
+        reg.harness.turnItems().filter((item) => item.type === "system_notice").length;
+      yield* reg.thread.turn("edit");
+      assert.isFalse(yield* reg.editsWithoutAsking());
+      assert.equal(notices(), 1);
+      yield* reg.thread.turn("edit again", {
+        modelSelection: {
+          ...reg.modelSelection,
+          options: [{ id: "permission-mode", value: "ask" }],
+        },
+      });
+      assert.isTrue(yield* reg.editsWithoutAsking());
+      assert.equal(notices(), 1, "the thread already has its warning");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each([
     { decision: "accept", notices: 1 },
     { decision: "acceptForSession", notices: 0 },
