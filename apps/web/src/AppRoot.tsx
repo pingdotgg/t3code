@@ -12,6 +12,7 @@ import { startGuideRunNotifications } from "./components/pullRequest/guide/PullR
 import { installChatRouteCommands } from "./shortcuts/chatRouteCommands";
 import { installCommandPaletteCommands } from "./shortcuts/commandPaletteCommands";
 import { useStableCallback } from "./hooks/useStableCallback";
+import { forgetRenderedCopyOnCopy } from "./lib/renderedCopy";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 
 import { ElectronBrowserHost } from "./browser/ElectronBrowserHost";
@@ -32,6 +33,7 @@ function AppNotifications({ router }: { readonly router: AppRouter }) {
       startLegacyThreadMigrationToast(m),
       startPermissionUpdateNotices(router, m),
       startGuideRunNotifications(appAtomRegistry, router, m),
+      forgetRenderedCopyOnCopy(window),
     ];
     if (isElectron) stop.push(startDesktopUpdateLaunchNotice(m));
     return () => {

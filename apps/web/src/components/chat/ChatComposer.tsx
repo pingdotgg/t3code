@@ -25,6 +25,7 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import {
   importPastedComposerText,
   type PastedComposerClipboard,
+  readPasteAsText,
   readPastedComposerClipboard,
   readPastedPlainText,
 } from "../composerInlineTokenPaste";
@@ -4245,7 +4246,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const routeComposerPaste = (
     clipboardData: DataTransfer,
     bypassAutoAttachment: boolean,
-    readClipboard: (plainTextOnly: boolean) => PastedComposerClipboard,
+    readClipboard: (pasteAsText: boolean) => PastedComposerClipboard,
     options: { readonly appendAtEnd?: boolean; readonly trusted: boolean },
   ): { handled: true } | { handled: false; paste: PastedComposerClipboard } => {
     const appendAtEnd = options.appendAtEnd ?? false;
@@ -4340,7 +4341,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const onComposerPaste = (
     event: React.ClipboardEvent<HTMLElement>,
-    readClipboard: (plainTextOnly: boolean) => PastedComposerClipboard,
+    readClipboard: (pasteAsText: boolean) => PastedComposerClipboard,
   ) => {
     if (speechInput.freezesEditor) {
       event.preventDefault();
@@ -4670,14 +4671,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         const routed = routeComposerPasteStable(
           clipboardData,
           bypassAutoAttachment,
-          (plainTextOnly) =>
-            readPastedComposerClipboard(clipboardData, plainTextOnly || isLiteralPendingAnswer),
+          (pasteAsText) =>
+            pasteAsText
+              ? readPasteAsText(clipboardData)
+              : readPastedComposerClipboard(clipboardData, isLiteralPendingAnswer),
           { appendAtEnd: true, trusted: options.trusted },
         );
         if (routed.handled) return true;
         const paste = routed.paste;
-        if (composerEditorRef.current?.pasteAtCodeBlockEnd(readPastedPlainText(clipboardData)))
-          return true;
+        const codeText = bypassAutoAttachment ? paste.text : readPastedPlainText(clipboardData);
+        if (composerEditorRef.current?.pasteAtCodeBlockEnd(codeText)) return true;
         const promptLength = promptRef.current.length;
         if (
           !paste.hasCopiedContext &&
