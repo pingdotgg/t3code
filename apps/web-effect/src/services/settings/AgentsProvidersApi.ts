@@ -295,6 +295,7 @@ function projectInstallState(state: ProviderInstallState): AgentsInstallState {
     version: state.version,
     source: state.source ?? null,
     executablePath: state.executablePath ?? null,
+    canRemove: state.canRemove,
   };
 }
 

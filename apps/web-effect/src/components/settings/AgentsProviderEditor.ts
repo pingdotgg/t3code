@@ -1,3 +1,4 @@
+import { vendorInstallerNote } from "@t3tools/client-runtime/provider-install";
 import { plaintextStorageQuestion } from "@t3tools/client-runtime/provider-sign-in";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { bidiTitle } from "../../lib/bidi.ts";
@@ -7,7 +8,11 @@ import * as Redacted from "effect/Redacted";
 import type * as Html from "effect/ui/html/Html";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import type { M } from "gt-i18n";
-import { isProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  isProviderDriverKind,
+  ProviderDriverKind,
+  type ProviderInstanceId,
+} from "@t3tools/contracts/providerInstance";
 import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import { type ProjectId } from "@t3tools/contracts/baseSchemas";
 import { type SecretReference } from "@t3tools/contracts/secretReference";
@@ -1278,9 +1283,24 @@ export const InstallRow = (h: H, m: M, row: AgentsProviderRow, model: ProvidersS
                 ? m(msg`Managed by T3 Code · v${{ version: state.installedVersion }}.`)
                 : m(msg("Installed."))
               : m(msg`Install and manage ${{ name }}.`);
+  const note =
+    !canInstall || row.live?.managedRuntime === true
+      ? null
+      : vendorInstallerNote(
+          { driver: ProviderDriverKind.make(row.driver), installed },
+          state === undefined ? null : { canRemove: state.canRemove === true },
+        );
+  const installerNote = note === null ? null : m(note);
   return Settings.Row(h, {
     title: m(msg("Install")),
     description,
+    status:
+      installerNote === null
+        ? null
+        : h.span
+            .class("block text-muted-foreground")
+            .attr("dir", textDirection(installerNote))
+            .children(installerNote),
     control: running
       ? Button(h, {
           variant: "ghost-muted",

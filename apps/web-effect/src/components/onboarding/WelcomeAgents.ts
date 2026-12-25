@@ -12,6 +12,7 @@ import {
   type ProviderInstallState,
 } from "@t3tools/contracts/providerSetup";
 import { type ServerProvider } from "@t3tools/contracts/server";
+import { vendorInstallerNote } from "@t3tools/client-runtime/provider-install";
 import { plaintextStorageQuestion } from "@t3tools/client-runtime/provider-sign-in";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { msg, plural, part as gtPart } from "gt-i18n";
@@ -1257,6 +1258,8 @@ const StepBody = (
       const startError = model.installErrors[instanceId] ?? null;
       const failed = startError !== null || install?.phase === "failed";
       const command = installCommandFor(provider, options.environment?.os ?? "unknown");
+      const note = vendorInstallerNote(provider, install);
+      const installerNote = note === null ? null : m(note);
       const showCommand = model.showCommand.includes(instanceId);
       return [
         title,
@@ -1269,13 +1272,14 @@ const StepBody = (
           : null,
         failed
           ? StepAlert(h).children(startError ?? install?.message ?? m(msg("Could not install.")))
-          : StepText(h).children(
-              running
-                ? InstallProgressText(m, install)
-                : preparing
-                  ? m(msg("Starting the official installer…"))
-                  : m(msg("Installs with the official installer.")),
-            ),
+          : running
+            ? StepText(h).children(InstallProgressText(m, install))
+            : preparing
+              ? StepText(h).children(m(msg("Starting the official installer…")))
+              : null,
+        installerNote === null
+          ? null
+          : StepText(h).attr("dir", textDirection(installerNote)).children(installerNote),
         StepActions(h).children(
           !running && !preparing
             ? Button(h, {

@@ -292,6 +292,7 @@ function projectLiveProvider(provider: ServerProvider): AgentsLiveProvider {
     message: provider.message ?? null,
     checkedAt: provider.checkedAt,
     canInstall: provider.setup?.canInstall === true,
+    managedRuntime: provider.runtimePaths !== undefined,
     authStatus: provider.auth.status,
     authType: provider.auth.type ?? null,
     authLabel: provider.auth.label ?? null,

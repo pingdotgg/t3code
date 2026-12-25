@@ -34,6 +34,8 @@ export const AgentsInstallState = Schema.Struct({
   /** `local` when a found CLI is used instead of T3 Code's managed copy. */
   source: Schema.optionalKey(Schema.NullOr(Schema.Literals(["managed", "local"]))),
   executablePath: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** T3 Code downloaded this copy, so it can remove it. */
+  canRemove: Schema.optionalKey(Schema.Boolean),
 });
 export type AgentsInstallState = typeof AgentsInstallState.Type;
 

@@ -323,3 +323,38 @@ it.effect(
       ),
     ),
 );
+
+it.effect(
+  "a provider's install says it runs the vendor's own installer, as apps/web (#64332)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const select = HtmlLocator.role("button", { name: "Select Claude" });
+      yield* play.expect(select).toExist();
+      yield* play.click(select);
+      yield* play
+        .expect(
+          Locator.text("Runs Anthropic's installer, which may also change your shell profile."),
+        )
+        .toExist();
+    }).pipe(
+      Effect.provide(
+        providersApp("/settings/providers", {
+          serverConfig: {
+            providers: [
+              codex,
+              provider({
+                instanceId: "claudeAgent",
+                displayName: "Claude",
+                installed: false,
+                version: null,
+                status: "error",
+                auth: { status: "unknown" },
+                setup: { canInstall: true, canAuthenticate: true },
+              }),
+            ],
+          },
+        }),
+      ),
+    ),
+);

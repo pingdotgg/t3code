@@ -67,6 +67,8 @@ export const AgentsLiveProvider = Schema.Struct({
   message: Schema.NullOr(Schema.String),
   checkedAt: Schema.String,
   canInstall: Schema.optionalKey(Schema.Boolean),
+  /** T3 Code manages this CLI's own copy, so an install downloads it rather than run a script. */
+  managedRuntime: Schema.optionalKey(Schema.Boolean),
   authStatus: Schema.String,
   authType: Schema.NullOr(Schema.String),
   authLabel: Schema.NullOr(Schema.String),
