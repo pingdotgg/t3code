@@ -433,13 +433,20 @@ describe("ProjectSetupScriptRunner", () => {
     }),
   );
 
-  it.effect("pastes a one-line command so line-editor plugins cannot edit it", () =>
+  it.effect.each([
+    { shell: "/bin/zsh", command: "skillshare sync -p" },
+    // Invalid syntax in fish must not strand the completion marker on a separate input line.
+    { shell: "/usr/bin/fish", command: 'node "${HOME:-.}/x.mjs" setup' },
+  ])("submits the command and completion marker in one paste to $shell", ({ shell, command }) =>
     Effect.gen(function* () {
-      const { writes, emitOutput } = yield* setup({ command: "skillshare sync -p" });
+      const { writes, emitOutput } = yield* setup({ shell, command });
       yield* emitOutput("% \x1b[?2004h");
       const submitted = yield* Queue.take(writes);
-      expect(submitted).toContain("skillshare sync -p");
+      expect(submitted).toContain(command);
       expect(submitted.startsWith("\x1b[200~")).toBe(true);
+      expect(submitted.endsWith("\x1b[201~\r")).toBe(true);
+      expect(submitted).toContain("__T3_SETUP_DONE___");
+      expect(submitted.slice(0, -1)).not.toMatch(/[\r\n]/);
     }),
   );
 

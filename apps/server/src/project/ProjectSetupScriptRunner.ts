@@ -263,8 +263,12 @@ function wrapCommandForCompletion(
         `Write-Host "${sentinel}$__t3c"`,
       ].join("; ");
     }
-    case "fish":
-      return `begin\r${body}\rend; printf '\\n${sentinel}%s\\n' $status`;
+    case "fish": {
+      // A parse error leaves the input in fish's line editor, trapping the marker and the next
+      // retry. Parse the script inside eval so the submitted line itself is always valid.
+      const script = encodePosixScript(command.replace(/\r\n/g, "\n"));
+      return `eval (printf '%b' '${script}' | string collect -N); printf '\\n${sentinel}%s\\n' $status`;
+    }
     case "nushell": {
       const escaped = command.replace(/["\\\x00-\x1f]/g, (char) =>
         char === '"' || char === "\\" ? `\\${char}` : `\\u{${char.charCodeAt(0).toString(16)}}`,
@@ -671,7 +675,8 @@ export const make = Effect.gen(function* () {
             // A live line editor takes the whole line as one paste, so line-editor plugins
             // (zsh-autopair) cannot rewrite typed keys and macOS zsh cannot garble long multiline input.
             data:
-              shell === "ready" && completionShell === "posix"
+              shell === "ready" &&
+              (completionShell === "posix" || (completionShell === "fish" && observe))
                 ? `\x1b[200~ ${commandLine.replaceAll("\r", "\n")}\x1b[201~\r`
                 : projectScriptTerminalInput(commandLine),
           };
