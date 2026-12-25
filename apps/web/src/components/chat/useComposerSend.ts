@@ -129,6 +129,7 @@ import { useMultipleModelSend } from "./useMultipleModelSend";
 import type { SideChatMessage } from "./useSideChat";
 import {
   FORK_UNAVAILABLE,
+  type ActiveTurnComposerAction,
   type ComposerDispatchMode,
   type ForkLatest,
 } from "@t3tools/client-runtime/state/composer-dispatch";
@@ -278,6 +279,8 @@ interface ComposerSendInput {
   readonly activeEnvironmentUnavailable: boolean;
   readonly isSendBusy: boolean;
   readonly sendQueuesBehindSetup: boolean;
+  readonly canSteer: boolean;
+  readonly followUpBehavior: ActiveTurnComposerAction;
   readonly isDraftHeroState: boolean;
   readonly panelAnimationsActive: boolean;
   readonly panelAnimationDurationMs: number;
@@ -380,6 +383,8 @@ export function useComposerSend(input: ComposerSendInput) {
     activeEnvironmentUnavailable,
     isSendBusy,
     sendQueuesBehindSetup,
+    canSteer,
+    followUpBehavior,
     isDraftHeroState,
     panelAnimationsActive,
     panelAnimationDurationMs,
@@ -1153,6 +1158,8 @@ export function useComposerSend(input: ComposerSendInput) {
       keepFullHistory,
       phase,
       dispatchMode,
+      canSteer,
+      followUpBehavior,
       freshContext: freshArm !== undefined,
     });
     if (missingWorktreeBaseBranch) {

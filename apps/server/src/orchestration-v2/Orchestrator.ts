@@ -9299,6 +9299,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       }
     }
+    // A person's later message must not overtake their earlier one that has to wait. One they
+    // queued on purpose, or a steer parked until this turn is ready, holds nothing back.
+    if (
+      (command.deliveryIntent === "auto" || command.deliveryIntent === "steer") &&
+      command.createdBy === "user" &&
+      command.scheduledTaskId === undefined &&
+      (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
+    ) {
+      const waitingMessageIds = new Set(
+        projection.runs.flatMap((run) =>
+          run.status === "queued" &&
+          run.queueHeld !== true &&
+          run.explicitQueue !== true &&
+          run.steerWhenReadyRunId === undefined
+            ? [run.userMessageId]
+            : [],
+        ),
+      );
+      if (
+        waitingMessageIds.size > 0 &&
+        projection.messages.some(
+          (message) =>
+            waitingMessageIds.has(message.id) &&
+            message.createdBy === "user" &&
+            message.scheduledTaskId === undefined,
+        )
+      ) {
+        dispatchMode = { type: "queue_after_active" };
+      }
+    }
     // An explicit restart that Stop reached has only its start left, so it
     // queues behind the stopping run like any other start.
     if (
@@ -9970,6 +10000,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               .map((candidate) => candidate.queuePosition ?? candidate.ordinal),
           ) + 1;
       }
+      // Clients send a deliberate Queue as this mode with no delivery intent. Guest messages,
+      // question answers and declined steers use the mode too, but nobody chose to queue those.
+      const queuedOnPurpose =
+        command.explicitQueue === true ||
+        (command.createdBy === "user" &&
+          command.dispatchMode.type === "queue_after_active" &&
+          command.deliveryIntent === undefined &&
+          command.guestMessageId === undefined &&
+          command.steerFollowUpOfRunId === undefined &&
+          options?.preserveQueueHold !== true);
       const run: OrchestrationV2Run = {
         id: runId,
         threadId: command.threadId,
@@ -9981,7 +10021,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         rootNodeId,
         activeAttemptId: attemptId,
         status: "queued",
-        ...(command.explicitQueue === true ? { explicitQueue: true as const } : {}),
+        ...(queuedOnPurpose ? { explicitQueue: true as const } : {}),
         ...(steerWhenReadyRunId === undefined ? {} : { steerWhenReadyRunId }),
         // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
         ...(worktreeMissingRun !== undefined ||

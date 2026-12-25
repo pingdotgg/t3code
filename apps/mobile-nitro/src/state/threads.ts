@@ -1,5 +1,6 @@
 import {
   type ActiveTurnComposerAction,
+  composerSendDispatchMode,
   resolveComposerDispatchMode,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -442,7 +443,13 @@ export function sendMessage(
         ...(modelSelection ? { modelSelection } : {}),
         runtimeMode,
         interactionMode,
-        dispatchMode,
+        dispatchMode: input.compactFirst
+          ? dispatchMode
+          : composerSendDispatchMode({
+              dispatchMode,
+              canSteer: input.canSteer !== false,
+              activeTurnDefault: input.followUp ?? readPreferences().followUpBehavior,
+            }),
         ...(input.freshContext ? { freshContext: true } : {}),
         ...(input.onSent ? { waitForSession: true, onSent: input.onSent } : {}),
       },

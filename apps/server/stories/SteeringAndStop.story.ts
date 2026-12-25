@@ -199,11 +199,16 @@ describe("Spec: Steering & Completion Races", () => {
 
         // Still on turn 1 while running, with the declined steer queued behind it.
         Story.runs(t1, ["running", "queued"]),
+        // A later steer waits behind it.
+        Story.when(Thread.send(t1, "third", { deliveryIntent: "steer" })),
+        Story.runs(t1, ["running", "queued", "queued"]),
 
         // Once turn 1 finishes, the queued steer starts automatically.
         Story.emit(Provider.turnCompleted(t1)),
         Story.turnStarts(t1, "second"),
-        Story.runs(t1, ["completed", "running"]),
+        Story.runs(t1, ["completed", "running", "queued"]),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "third"),
       );
     },
   );
@@ -767,6 +772,31 @@ describe("Regressions: Steering & Stop Safety", () => {
       Story.turnStarts(target, /context/),
       Story.emit(Provider.turnCompleted(target)),
       Story.turnStarts(target, /plain follow-up/),
+    );
+  });
+
+  it.effect("[#65618] a user's steer passes their own Queue sends and parked steers", () => {
+    const target = Thread.ref("user-queue-passed");
+    const starting = Thread.ref("user-parked-steers");
+    const composer = { deliveryIntent: "steer" } as const;
+    return story(
+      Story.runningTurn(target, "first"),
+      Story.when(Thread.queue(target, "for later")),
+      Story.when(Thread.send(target, "right now", composer)),
+      Story.call(Provider.steerTurn, { threadId: target, text: "right now" }),
+      Story.succeed(Provider.steerTurn),
+      Story.runs(target, ["running", "queued"]),
+
+      Story.when(Thread.create(starting)),
+      Story.when(Thread.send(starting, "begin")),
+      Story.when(Thread.send(starting, "parked one", composer)),
+      Story.when(Thread.send(starting, "parked two", composer)),
+      Story.turnStarts(starting, "begin"),
+      Story.call(Provider.steerTurn, { threadId: starting, text: "parked one" }),
+      Story.succeed(Provider.steerTurn),
+      Story.call(Provider.steerTurn, { threadId: starting, text: "parked two" }),
+      Story.succeed(Provider.steerTurn),
+      Story.runs(starting, ["running", "cancelled", "cancelled"]),
     );
   });
 

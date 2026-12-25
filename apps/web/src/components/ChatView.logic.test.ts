@@ -677,6 +677,8 @@ describe("planComposerTurn", () => {
     keepFullHistory: false,
     phase: "ready" as const,
     dispatchMode: "auto" as const,
+    canSteer: true,
+    followUpBehavior: "steer" as const,
     freshContext: false,
   };
 
@@ -733,9 +735,15 @@ describe("planComposerTurn", () => {
       activeMessageCount: 3,
       phase: "running" as const,
     };
-    expect(planComposerTurn({ ...running, dispatchMode: "queue" }).shouldQueueBehindActiveRun).toBe(
-      true,
-    );
+    expect(planComposerTurn({ ...running, dispatchMode: "queue" })).toMatchObject({
+      turnDispatchMode: "queue",
+      shouldQueueBehindActiveRun: true,
+    });
+    // Steering was not on offer, so the message only waits; the user did not choose Queue.
+    expect(planComposerTurn({ ...running, dispatchMode: "queue", canSteer: false })).toMatchObject({
+      turnDispatchMode: "start",
+      shouldQueueBehindActiveRun: true,
+    });
     expect(
       planComposerTurn({ ...running, phase: "connecting", dispatchMode: "queue" })
         .shouldQueueBehindActiveRun,
@@ -760,7 +768,7 @@ describe("planComposerTurn", () => {
       }),
     ).toMatchObject({
       compactBeforeSend: false,
-      turnDispatchMode: "queue",
+      turnDispatchMode: "start",
       shouldQueueBehindActiveRun: true,
     });
   });

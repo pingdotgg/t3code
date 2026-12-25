@@ -969,9 +969,12 @@ export function useThreadComposerState(input: {
     const setupRunning = [selectedThreadActivityRun?.status, selectedThreadRuntime?.status].some(
       (status) => status === "preparing" || status === "starting",
     );
-    const followUpDispatchMode = setupRunning
+    // "queue" marks a wait the user chose, which later steers may pass. A message that only has
+    // to wait has no mode, so it keeps its place in the send order.
+    const choosesQueue = activeThreadBusy && (followUpOverride ?? activeTurnDefault) === "queue";
+    const followUpDispatchMode = choosesQueue
       ? "queue"
-      : followUpAction === "auto"
+      : setupRunning || followUpAction === "auto"
         ? null
         : followUpAction;
 
@@ -985,6 +988,7 @@ export function useThreadComposerState(input: {
       compactTokens !== null &&
       !freshContext &&
       followUpDispatchMode === null &&
+      !setupRunning &&
       !keptFullHistory &&
       resumeCompactionTokens(modelSelection, text, metadata.createdAt) !== null;
     const messageId = MessageId.make(metadata.messageId);

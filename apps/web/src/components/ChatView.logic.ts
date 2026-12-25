@@ -113,7 +113,11 @@ import {
   reviewCommentContextLabel,
   terminalContextReference,
 } from "../lib/composerContextRecords";
-import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
+import {
+  composerSendDispatchMode,
+  type ActiveTurnComposerAction,
+  type ComposerDispatchMode,
+} from "@t3tools/client-runtime/state/composer-dispatch";
 import type { DraftThreadEnvMode } from "../composerDraftStore";
 import { type ComposerSubmissionIntent } from "../composer-logic";
 import type { ReviewCommentContext } from "../reviewCommentContext";
@@ -1574,6 +1578,8 @@ export function planComposerTurn(input: {
   readonly keepFullHistory: boolean;
   readonly phase: SessionPhase;
   readonly dispatchMode: ComposerDispatchMode;
+  readonly canSteer: boolean;
+  readonly followUpBehavior: ActiveTurnComposerAction;
   /** The turn starts a new provider session, so it neither compacts first nor steers. */
   readonly freshContext: boolean;
 }) {
@@ -1589,10 +1595,12 @@ export function planComposerTurn(input: {
     input.resumeCompactionTokens !== null &&
     !input.keepFullHistory &&
     !COMPACT_COMMAND_PATTERN.test(input.messageText);
-  const dispatchMode =
-    input.freshContext && (input.dispatchMode === "steer" || input.dispatchMode === "restart")
-      ? "queue"
-      : input.dispatchMode;
+  const steersFreshContext =
+    input.freshContext && (input.dispatchMode === "steer" || input.dispatchMode === "restart");
+  const forcedToWait =
+    steersFreshContext ||
+    (input.sendQueuesBehindSetup &&
+      (input.dispatchMode === "auto" || input.dispatchMode === "restart"));
   return {
     // In worktree mode, require an explicit base branch so we don't silently
     // fall back to local execution when branch selection is missing.
@@ -1609,14 +1617,20 @@ export function planComposerTurn(input: {
         : (input.activeThreadBranch ??
           (input.projectIsGitRepo === undefined && !input.isScratchProject ? undefined : null)),
     compactBeforeSend,
-    turnDispatchMode:
-      compactBeforeSend || (input.sendQueuesBehindSetup && dispatchMode !== "steer")
-        ? ("queue" as const)
-        : dispatchMode,
+    turnDispatchMode: compactBeforeSend
+      ? ("queue" as const)
+      : forcedToWait
+        ? ("start" as const)
+        : composerSendDispatchMode({
+            dispatchMode: input.dispatchMode,
+            canSteer: input.canSteer,
+            activeTurnDefault: input.followUpBehavior,
+          }),
     shouldQueueBehindActiveRun:
       compactBeforeSend ||
       input.sendQueuesBehindSetup ||
-      ((input.phase === "running" || input.phase === "connecting") && dispatchMode === "queue"),
+      ((input.phase === "running" || input.phase === "connecting") &&
+        (steersFreshContext || input.dispatchMode === "queue")),
   };
 }
 
