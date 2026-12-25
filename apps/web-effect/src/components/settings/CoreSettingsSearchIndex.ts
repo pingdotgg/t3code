@@ -9,6 +9,14 @@ import { msg } from "gt-i18n";
 import { SUPPORTED_LOCALES } from "../../i18n/messages.ts";
 import type { CoreSettingsSearchEntry } from "./CoreSettingsSearch.ts";
 
+/** For settings that apply to every host. */
+const SOURCE_CONTROL_HOST_LABELS = sourceControlClients.definitions
+  .map((definition) => definition.label)
+  .join(" ");
+const SOURCE_CONTROL_HOST_TERMS = sourceControlClients.definitions
+  .flatMap((definition) => [definition.label, ...(definition.searchKeywords ?? [])])
+  .join(" ");
+
 export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> = [
   {
     id: "storage-worktree-keep-when",
@@ -1155,7 +1163,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     title: msg("Open pull requests in T3 Code"),
     to: "diffs",
     searchTerms: [
-      "pr commit links GitHub GitLab Bitbucket Azure DevOps browser external click default pull request view panel",
+      `pr commit links ${SOURCE_CONTROL_HOST_LABELS} browser external click default pull request view panel`,
     ],
   },
   {
@@ -1177,7 +1185,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     to: "source-control",
     scope: "project-defaults",
     searchTerms: [
-      "pull request GitHub GitLab Bitbucket Azure DevOps squash co-authored-by attribution claude codex generated",
+      `pull request ${SOURCE_CONTROL_HOST_LABELS} squash co-authored-by attribution claude codex generated`,
     ],
   },
   {
@@ -1203,7 +1211,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
       msg("Source control providers"),
       msg("Version Control"),
       msg("Server environment"),
-      "version control git GitHub GitLab Bitbucket Azure DevOps hosting integrations credentials scan server environment",
+      `version control git ${SOURCE_CONTROL_HOST_TERMS} hosting integrations credentials scan server environment`,
     ],
   },
   {
@@ -1456,7 +1464,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     title: msg("Pull request sharing"),
     to: "connections",
     searchTerms: [
-      "pull request routing trusted environments shared credentials permissions read actions source control GitHub GitLab Bitbucket Azure DevOps",
+      `pull request routing trusted environments shared credentials permissions read actions source control ${SOURCE_CONTROL_HOST_LABELS}`,
     ],
   },
   {

@@ -6,7 +6,10 @@ import { markdownProseDirection } from "@t3tools/shared/textDirection";
 import * as Html from "effect/ui/html/Html";
 import { canEditPullRequestComment } from "@t3tools/client-runtime/pull-request-editing";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
+import {
+  canReactPullRequestComment,
+  canReactPullRequestDescription,
+} from "@t3tools/client-runtime/pull-request-reactions";
 import {
   mergeReviewerCandidates,
   pullRequestReviewerEntries,
@@ -1204,7 +1207,7 @@ export function SummaryTab(
         ReactionBar(h, {
           reactions: activity?.reactions,
           m,
-          canReact: detail.capabilities.reactions === true,
+          canReact: canReactPullRequestDescription(detail),
           pickerOpen: model.reactionPickerFor === BODY_REACTION_SUBJECT,
           onToggle: (content, reacted) =>
             Msg.PressedToggleReaction({ subject: BODY_REACTION_SUBJECT, content, reacted }),

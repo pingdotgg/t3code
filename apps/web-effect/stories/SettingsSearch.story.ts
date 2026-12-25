@@ -163,3 +163,18 @@ it.effect("settings search finds Time format by its clock options, as apps/web (
     }
   }).pipe(Effect.provide(settingsApp("/settings/chat"))),
 );
+
+it.effect(
+  "settings search finds settings for every host by Bitbucket Data Center, as apps/web (#64339)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.type(
+        HtmlLocator.role("combobox", { name: "Search settings" }),
+        "bitbucket data center squash",
+      );
+      yield* play
+        .expect(HtmlLocator.role("option", { name: /^Remove agent credits when merging/ }))
+        .toExist();
+    }).pipe(Effect.provide(settingsApp("/settings/chat"))),
+);
