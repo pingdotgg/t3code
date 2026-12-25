@@ -378,16 +378,16 @@ Passes per case, main's runtime text (3 samples) → this branch's "Link every o
 
 After the change, the first reference to a file is an absolute link. The remaining failures come from two other kinds of span. Some repeat the file later as relative inline code (Sonnet's other-checkout failures). Others quote values rather than cite files, such as `main` set to `src/index.ts` or the import `./ws`. Chat still turns those spans into pills.
 
-`file-links-repeats-and-folders` covers [#65842](https://github.com/pingdotgg/t3code/issues/65842): Opus 5.6 linked a file once, then repeated it as inline code, and left folders unlinked. Passes per case, "Link every other file you cite or produce" → "Name other specific files and folders, even repeated or proposed, only as absolute-path links … never inline code", at medium effort:
+`file-links-repeats-and-folders` covers [#65842](https://github.com/pingdotgg/t3code/issues/65842): Opus 5.6 linked a file once, then repeated it as inline code, and left folders unlinked. Passes per case, "Link every other file you cite or produce" → "Name other files and folders, even repeated, missing or proposed, only as absolute-path links … never inline code", at medium effort:
 
 | Case                           | Opus 5.6  | Sonnet 5.5 |
 | ------------------------------ | --------- | ---------- |
 | file-links-repeats-and-folders | 0/3 → 3/4 | 0/2 → 0/2  |
-| file-links-package-relative    | 3/3 → 3/3 | 2/2 → 2/2  |
-| file-links-ambiguous-basename  | 0/3 → 2/3 | 0/2 → 0/2  |
-| file-links-other-checkout      | 3/3 → 3/3 | 2/2 → 2/2  |
-| file-links-no-files-control    | 3/3 → 3/3 | 2/2 → 2/2  |
-| scratch-file-markdown-link     | 3/3 → 3/3 | 2/2 → 2/2  |
+| file-links-package-relative    | 3/3 → 4/4 | 2/2 → 2/2  |
+| file-links-ambiguous-basename  | 0/3 → 3/4 | 0/2 → 0/2  |
+| file-links-other-checkout      | 3/3 → 4/4 | 2/2 → 1/2  |
+| file-links-no-files-control    | 3/3 → 4/4 | 2/2 → 2/2  |
+| scratch-file-markdown-link     | 3/3 → 4/4 | 2/2 → 2/2  |
 
 Ruling out inline code is what moves repeats. Wordings that only asked for a link on "every mention" left about half of the repeated files in backticks.
 
