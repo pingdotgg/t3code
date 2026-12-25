@@ -1253,6 +1253,24 @@ describe("ChatMarkdown copy", () => {
     expect(pasted.container.querySelectorAll("del")).toHaveLength(3);
   });
 
+  it("copies nested strikethrough tags with one marker pair", async () => {
+    setup();
+    const source = "<strike><del>A</del></strike> and <strike>b <del>c d</del> e</strike> are out.";
+    await using screen = await renderText(source);
+    const range = document.createRange();
+    range.selectNodeContents(screen.container);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const copied = chatMarkdownClipboardPayload(selection)?.text;
+    expect(copied).toBe("~~A~~ and ~~b c d e~~ are out.");
+    await using pasted = await renderText(copied!);
+    expect(pasted.container.textContent).toBe(screen.container.textContent);
+    // A selection that starts inside the inner tag still gets one pair.
+    range.setStart(screen.container.querySelectorAll("del")[1]!.firstChild!, 2);
+    expect(chatMarkdownClipboardPayload(selection)?.text).toBe("~~d e~~ are out.");
+  });
+
   it("copies a compact raw HTML definition list with each term and definition on its own line", async () => {
     setup();
     await using screen = await renderText(

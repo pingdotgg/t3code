@@ -625,7 +625,13 @@ function inlineRunMarker(node: Node): string | null {
   if (element.tagName === "CODE") {
     return isBlockCodeElement(element, element.textContent ?? "") ? null : "`";
   }
-  return INLINE_RUN_MARKERS.get(element.tagName) ?? null;
+  const marker = INLINE_RUN_MARKERS.get(element.tagName) ?? null;
+  // Doubled `~~` shows as literal text, so a tag inside one with the same marker adds none.
+  for (let outer = marker && element.parentElement; outer; outer = outer.parentElement) {
+    if (outer.tagName === "LI" || outer.tagName === "TABLE") break;
+    if (INLINE_RUN_MARKERS.get(outer.tagName) === marker) return null;
+  }
+  return marker;
 }
 
 function trailingTextOf(nodes: Iterable<Node>, inTableCell: boolean): string {
