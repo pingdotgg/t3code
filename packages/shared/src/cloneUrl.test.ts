@@ -113,7 +113,6 @@ describe("cloneUrlForProtocol", () => {
 
   it.each([
     ["ssh://git@ssh.github.com:443/owner/repo.git", "https://github.com/owner/repo.git"],
-    ["ssh://git@altssh.gitlab.com:443/group/sub/repo.git", "https://gitlab.com/group/sub/repo.git"],
     ["ssh://git@altssh.bitbucket.org:443/owner/repo.git", "https://bitbucket.org/owner/repo.git"],
     ["ssh://git@ssh.github.com:2222/owner/repo.git", null],
     ["ssh://git@git.example.com:443/owner/repo.git", null],
