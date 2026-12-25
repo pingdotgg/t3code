@@ -386,14 +386,14 @@ const withInstructions = (
         "rpc.call",
       ].includes(String(e.frame.type)),
   );
-  const after = entries.findIndex(
+  const after = entries.findLastIndex(
     (e, i) =>
       i < first &&
       e.type === "emit_inbound" &&
       typeof e.frame === "object" &&
       e.frame !== null &&
       "operation" in e.frame &&
-      e.frame.operation === "mcp.add",
+      String(e.frame.operation).startsWith("mcp."),
   );
   const at = after < 0 ? first : after + 1;
   return first < 0
@@ -3697,6 +3697,28 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         assert.equal(names[0], "t3-code-63abb5df2b188bdd");
         assert.equal(yield* t3McpServerName(threadId), server);
       }),
+  );
+
+  it.effect("reconnects T3 MCP that OpenCode left failed before prompting", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpProviderSessions.McpProviderSessions;
+      yield* Effect.addFinalizer(() => mcp.clear(threadId));
+      yield* setMcpSession(mcp);
+      const target = { server: "t3-code-c26f2f1fb6fbbcc2", "location[directory]": WORK };
+      const { thread } = yield* openResumed(
+        [
+          // OpenCode ignores an unchanged config, so the add succeeds and the server stays failed.
+          ...req("mcp.add", { ...target, config: "<any>" }),
+          ...listMcp(target.server, "failed"),
+          ...req("mcp.connect", target),
+          ...promptSeq(),
+          execOk(),
+          ...req("mcp.remove", target),
+        ],
+        { version: "2.2.6" },
+      );
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+    }),
   );
 
   it.effect("registers T3 MCP where the agent moved its session", () =>
