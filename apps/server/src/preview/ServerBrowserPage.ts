@@ -1744,7 +1744,6 @@ const capture = async (
       throw snapshotTimedOut(stages);
     }
     try {
-      const dotted = dottedPattern([...new Set([...values, ...observedValues])]);
       const [page, { full, data }] = await pageAndScreenshot;
       if (
         await track("frames", () =>
@@ -1756,6 +1755,8 @@ const capture = async (
       if (hasChildChange()) throw pageChanged();
       if (signal.aborted) throw snapshotTimedOut(stages);
       if (state.generation !== generation) throw pageChanged();
+      // Build the masking pattern after all awaits so any late-settling frame read from an earlier attempt is included.
+      const dotted = dottedPattern([...new Set([...values, ...observedValues])]);
       const mask = (text: string) => (dotted ? text.replace(dotted, MASKED_VALUE) : text);
       // Redacted before the cut, so a payload crossing it can't leave its start showing, and before
       // masking, which could hide the `data:` scheme behind a password value's dots.
