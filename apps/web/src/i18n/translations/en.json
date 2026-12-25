@@ -19,7 +19,7 @@
   "aeeabf2cdf4cabc9": "Start agent",
   "c3190af064a382a4": "Stopped by user",
   "0d152217ba893473": "Stopped by the provider",
-  "ae4b4f6bec070e48": "Checkpoint not saved: a project folder has more than 256 MB of new or changed files. Its changes in this turn can't be restored or shown as a diff. To save checkpoints again, add large build or cache folders to .gitignore.",
+  "fd793b0a8004397c": "Checkpoint skipped: over 256 MB of new data in a project folder. Its changes in this turn can't be restored or shown as a diff. To save checkpoints again, add large build or cache folders to .gitignore.",
   "85d9772349b69d25": "Connecting",
   "24356fad345e8d70": "Counting objects",
   "e737c118a8c08369": "Receiving objects",

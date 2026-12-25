@@ -214,12 +214,31 @@ export const make = Effect.gen(function* () {
     }
     const changed = yield* Effect.forEach(
       input.projection.checkpointScopes.filter((scope) => typeof scope.repositoryPath === "string"),
-      (scope) => {
+      Effect.fnUntraced(function* (scope) {
+        const recorded = input.projection.checkpoints.filter(
+          (checkpoint) => checkpoint.scopeId === scope.id,
+        );
+        // The turn after a failed snapshot can save its start under that ref; the record stays.
+        const failedStart = recorded.find(
+          (checkpoint) =>
+            checkpoint.status === "error" && checkpoint.ordinalWithinScope === input.fromTurnCount,
+        );
+        const startSaved =
+          failedStart !== undefined &&
+          (yield* checkpointStore
+            .hasCheckpointRef({ cwd: scope.cwd, checkpointRef: failedStart.ref })
+            .pipe(Effect.orElseSucceed(() => false)));
         const range = repositoryDiffRange(
-          input.projection.checkpoints.filter((checkpoint) => checkpoint.scopeId === scope.id),
+          startSaved
+            ? recorded.map((checkpoint) =>
+                checkpoint === failedStart
+                  ? { ...checkpoint, status: "ready" as const }
+                  : checkpoint,
+              )
+            : recorded,
           input,
         );
-        if (range === undefined) return Effect.succeed([]);
+        if (range === undefined) return [];
         const excludePaths = input.nested.get(scope.id);
         const comparison: Comparison = {
           cwd: scope.cwd,
@@ -229,7 +248,7 @@ export const make = Effect.gen(function* () {
           ignoreWhitespace: input.ignoreWhitespace,
           ...(excludePaths === undefined ? {} : { excludePaths }),
         };
-        return checkpointStore.diffCheckpoints({ ...comparison, format: "numstat" }).pipe(
+        return yield* checkpointStore.diffCheckpoints({ ...comparison, format: "numstat" }).pipe(
           Effect.map((numstat) => (numstat === "" ? [] : [{ scope, comparison }])),
           Effect.catch((cause) =>
             Effect.logWarning("checkpoint repository diff unavailable", {
@@ -238,7 +257,7 @@ export const make = Effect.gen(function* () {
             }).pipe(Effect.as([])),
           ),
         );
-      },
+      }),
       { concurrency: REPOSITORY_DIFF_CONCURRENCY },
     );
     for (const { scope, comparison } of changed.flat()) {

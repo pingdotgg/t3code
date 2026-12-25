@@ -25,6 +25,8 @@ export interface VcsCaptureCheckpointInput {
   readonly onStagingTimeout?: (prepare: Effect.Effect<void, VcsError>) => void;
   /** Saves the folder whatever it adds, for a snapshot that must not be lost. */
   readonly anySize?: true;
+  /** Created when the capture is refused for its size, so the refusal can be told after a restart. */
+  readonly refusedRef?: CheckpointRef;
 }
 
 /**

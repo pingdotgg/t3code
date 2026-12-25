@@ -166,11 +166,12 @@ it.effect(
               saveIndex: () => Effect.succeed(Effect.void),
               restoreCheckpoint: () => Effect.succeed(true),
               deleteCheckpointRefs: () => Effect.void,
-              captureCheckpoint: ({ cwd, checkpointRef, anySize }) =>
+              captureCheckpoint: ({ cwd, checkpointRef, anySize, refusedRef }) =>
                 Effect.gen(function* () {
                   const name = checkpointRef.slice(checkpointRef.lastIndexOf("/") + 1);
                   yield* Ref.update(captures, (seen) => [...seen, name]);
                   if ((yield* Ref.get(oversized)) && !anySize) {
+                    if (refusedRef !== undefined) headRefs.add(refusedRef);
                     return yield* new VcsCheckpointSizeLimitError({
                       operation: "test.capture",
                       cwd,

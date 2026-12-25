@@ -988,6 +988,7 @@ export function formatItemFullDetail(
       .filter(Boolean)
       .join("\n\n");
   }
+  if (item.type === "system_notice") return systemNoticeLabel(item.message, resolve);
   return JSON.stringify(
     {
       visibility: row.visibility,
@@ -1019,7 +1020,7 @@ export function formatItemCopyText(
       ? collectToolFilePaths(item).join("\n") || null
       : item.type === "notification"
         ? item.detail?.trim() || null
-        : formatItemFullDetail(row, item);
+        : formatItemFullDetail(row, item, resolve);
   return [summary, detail, fullDetail]
     .filter(
       (value, index, values): value is string => Boolean(value) && values.indexOf(value) === index,

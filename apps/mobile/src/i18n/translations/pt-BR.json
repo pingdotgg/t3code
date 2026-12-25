@@ -2985,7 +2985,7 @@
   "921d084f1108785b": "Máquina",
   "c3190af064a382a4": "Parado pelo usuário",
   "0d152217ba893473": "Parado pelo provedor",
-  "ae4b4f6bec070e48": "Checkpoint não salvo: uma pasta do projeto tem mais de 256 MB de arquivos novos ou alterados. As alterações dela neste turno não podem ser restauradas nem exibidas como diff. Para voltar a salvar checkpoints, adicione pastas grandes de build ou cache ao .gitignore.",
+  "fd793b0a8004397c": "Checkpoint ignorado: mais de 256 MB de dados novos em uma pasta do projeto. As alterações dela neste turno não podem ser restauradas nem exibidas como diff. Para voltar a salvar checkpoints, adicione pastas grandes de build ou cache ao .gitignore.",
   "85d9772349b69d25": "Conectando",
   "24356fad345e8d70": "Contando objetos",
   "e737c118a8c08369": "Recebendo objetos",

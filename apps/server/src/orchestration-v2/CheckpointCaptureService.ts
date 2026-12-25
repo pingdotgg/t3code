@@ -380,7 +380,7 @@ export const layer: Layer.Layer<
                         parentItemId: null,
                         ordinal: run.ordinal * 100 + 98,
                         status: "completed" as const,
-                        title: "Checkpoint not saved",
+                        title: "Checkpoint skipped",
                         startedAt: capturedAt,
                         completedAt: capturedAt,
                         updatedAt: capturedAt,

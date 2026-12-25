@@ -19,7 +19,7 @@
   "aeeabf2cdf4cabc9": "Iniciar agente",
   "c3190af064a382a4": "Detenido por el usuario",
   "0d152217ba893473": "Detenido por el proveedor",
-  "ae4b4f6bec070e48": "Punto de control no guardado: una carpeta del proyecto tiene más de 256 MB de archivos nuevos o modificados. Sus cambios de este turno no se pueden restaurar ni mostrar como diff. Para volver a guardar puntos de control, añade a .gitignore las carpetas grandes de compilación o caché.",
+  "fd793b0a8004397c": "Punto de control omitido: más de 256 MB de datos nuevos en una carpeta del proyecto. Sus cambios de este turno no se pueden restaurar ni mostrar como diff. Para volver a guardar puntos de control, añade a .gitignore las carpetas grandes de compilación o caché.",
   "85d9772349b69d25": "Conectando",
   "24356fad345e8d70": "Contando objetos",
   "e737c118a8c08369": "Recibiendo objetos",

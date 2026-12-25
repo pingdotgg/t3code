@@ -18,7 +18,11 @@ import {
   type OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { VcsCheckpointSizeLimitError } from "@t3tools/contracts/vcs";
+import {
+  VcsCheckpointSizeLimitError,
+  type VcsError,
+  VcsProcessTimeoutError,
+} from "@t3tools/contracts/vcs";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -672,8 +676,8 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       readonly threadId: ThreadId;
       readonly ids: IdAllocator.IdAllocatorV2["Service"];
       readonly diffs: CheckpointDiffQuery.CheckpointDiffQuery["Service"];
-      /** Folders whose captures are refused as over the size limit. */
-      readonly oversized: Set<string>;
+      /** Folders whose captures fail, with the error. */
+      readonly failures: Map<string, VcsError>;
       /** The git commands run since the last call, each as its subcommand and arguments. */
       readonly takeGitCommands: Effect.Effect<ReadonlyArray<ReadonlyArray<string>>>;
     }) => Effect.Effect<A, E, R>,
@@ -708,22 +712,15 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       );
       const realEventSink = yield* EventSink.EventSinkV2;
       const realThreads = yield* ThreadManagement.ThreadManagementService;
-      const oversized = new Set<string>();
-      const layerLimitedStore = Layer.effect(
+      const failures = new Map<string, VcsError>();
+      const layerFailingStore = Layer.effect(
         CheckpointStore.CheckpointStore,
         Effect.map(CheckpointStore.CheckpointStore, (inner) => ({
           ...inner,
-          captureCheckpoint: (input) =>
-            oversized.has(input.cwd)
-              ? Effect.fail(
-                  new VcsCheckpointSizeLimitError({
-                    operation: "test.capture",
-                    cwd: input.cwd,
-                    limit: 1,
-                    observed: 2,
-                  }),
-                )
-              : inner.captureCheckpoint(input),
+          captureCheckpoint: (input) => {
+            const failure = failures.get(input.cwd);
+            return failure === undefined ? inner.captureCheckpoint(input) : Effect.fail(failure);
+          },
         })),
       ).pipe(Layer.provide(layerCheckpointStore));
       const layerCheckpointService = Layer.fresh(CheckpointService.layer).pipe(
@@ -731,7 +728,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           Layer.mergeAll(
             IdAllocator.layer,
             layerNode,
-            layerLimitedStore,
+            layerFailingStore,
             workspaceFoldersTestLayer({
               forThread: () =>
                 Ref.get(folders).pipe(
@@ -909,7 +906,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           write,
           turn,
           capture: captureRun,
-          oversized,
+          failures,
           commits,
           threadId: repositoryThreadId,
           ids: yield* IdAllocator.IdAllocatorV2,
@@ -1123,6 +1120,12 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       Effect.gen(function* () {
         const { root } = thread;
         const api = `${root}/api`;
+        const tooLarge = new VcsCheckpointSizeLimitError({
+          operation: "test.capture",
+          cwd: root,
+          limit: 1,
+          observed: 2,
+        });
         yield* thread.initRepository(root);
         yield* thread.initRepository(api);
         yield* Ref.set(thread.folders, [{ name: "api", path: api, isGitRepository: true }]);
@@ -1151,7 +1154,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           saved: ["api ready", "root ready"],
           notices: [],
         });
-        thread.oversized.add(root);
+        thread.failures.set(root, tooLarge);
         assert.deepEqual(yield* outcome(2, "# two\n"), {
           saved: ["api ready", "root error"],
           notices: [CHECKPOINT_TOO_LARGE_NOTICE],
@@ -1164,12 +1167,36 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         );
 
         // The next turn is saved, but its start was not.
-        thread.oversized.clear();
+        thread.failures.clear();
         assert.deepEqual(yield* outcome(3, "# three\n"), {
           saved: ["api ready", "root ready"],
           notices: [],
         });
         assert.deepEqual(yield* turnDiff(3), { thread: "", repositories: ["api"] });
+
+        // A repository that was refused and then starts clean has its start under the failed
+        // record's ref. The root's failure is another one now, which the notice must not claim.
+        thread.failures.set(api, tooLarge);
+        assert.deepEqual(yield* outcome(4, "# four\n"), {
+          saved: ["api error", "root ready"],
+          notices: [CHECKPOINT_TOO_LARGE_NOTICE],
+        });
+        thread.failures.clear();
+        yield* thread.git(api, "commit", "-am", "four");
+        thread.failures.set(
+          root,
+          new VcsProcessTimeoutError({
+            operation: "test.capture",
+            command: "git",
+            cwd: root,
+            timeoutMs: 1,
+          }),
+        );
+        assert.deepEqual(yield* outcome(5, "# five\n"), {
+          saved: ["api ready", "root error"],
+          notices: [],
+        });
+        assert.deepEqual(yield* turnDiff(5), { thread: "", repositories: ["api"] });
       }),
     ),
   );

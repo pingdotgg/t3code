@@ -56,7 +56,7 @@ export function systemNoticeLabel(message: string, resolve: M = mSource): string
   return message === CHECKPOINT_TOO_LARGE_NOTICE
     ? resolve(
         msg(
-          "Checkpoint not saved: a project folder has more than 256 MB of new or changed files. Its changes in this turn can't be restored or shown as a diff. To save checkpoints again, add large build or cache folders to .gitignore.",
+          "Checkpoint skipped: over 256 MB of new data in a project folder. Its changes in this turn can't be restored or shown as a diff. To save checkpoints again, add large build or cache folders to .gitignore.",
         ),
       )
     : message;

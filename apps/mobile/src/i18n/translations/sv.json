@@ -2985,7 +2985,7 @@
   "921d084f1108785b": "Dator",
   "c3190af064a382a4": "Stoppad av användaren",
   "0d152217ba893473": "Stoppad av leverantören",
-  "ae4b4f6bec070e48": "Kontrollpunkten sparades inte: en projektmapp har mer än 256 MB nya eller ändrade filer. Mappens ändringar under den här turen kan inte återställas eller visas som diff. Lägg till stora bygg- eller cachemappar i .gitignore för att spara kontrollpunkter igen.",
+  "fd793b0a8004397c": "Kontrollpunkten hoppades över: mer än 256 MB nya data i en projektmapp. Mappens ändringar under den här turen kan inte återställas eller visas som diff. Lägg till stora bygg- eller cachemappar i .gitignore för att spara kontrollpunkter igen.",
   "85d9772349b69d25": "Ansluter",
   "24356fad345e8d70": "Räknar objekt",
   "e737c118a8c08369": "Tar emot objekt",
