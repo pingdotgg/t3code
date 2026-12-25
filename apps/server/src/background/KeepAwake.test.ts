@@ -7,7 +7,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -260,6 +260,41 @@ it.effect("a native subagent still running after its turn ended keeps the machin
     yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed'`;
     expect(yield* KeepAwake.hasActiveWork).toBe(true);
 
+    // After its turn, a nested subagent asks: the request has no run, and its parent waits too.
+    const insertSubagent = (id: string, parent: string, thread = "thread-1", childThread = "") =>
+      sql`INSERT INTO orchestration_v2_projection_subagents (
+        subagent_id, thread_id, parent_node_id, child_thread_id, provider, origin, status,
+        updated_at, payload_json
+      ) VALUES (${id}, ${thread}, ${parent}, ${childThread}, 'claudeAgent', 'provider_native',
+        'running', ${at}, ${childThread === "" ? "{}" : '{"workflow":{}}'})`;
+    const ask = (subagentId: string) =>
+      Effect.all([
+        sql`INSERT INTO orchestration_v2_projection_nodes (
+          node_id, thread_id, parent_node_id, root_node_id, kind, status, payload_json
+        ) VALUES (${`ask-${subagentId}`}, 'thread-1', ${subagentId}, 'node-1', 'approval_request',
+          'waiting', '{}')`,
+        sql`INSERT INTO orchestration_v2_projection_runtime_requests (
+          runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json
+        ) VALUES (${`request-${subagentId}`}, 'thread-1', ${`ask-${subagentId}`}, 'command',
+          'pending', ${at}, '{}')`,
+      ]);
+    yield* insertSubagent("nested", "subagent-1");
+    yield* ask("nested");
+    expect(yield* KeepAwake.hasActiveWork).toBe(false);
+    expect(yield* KeepAwake.hasProviderWork).toBe(true);
+    // A workflow's members are in its child thread, and its request does not name one of them.
+    yield* insertSubagent("workflow", "node-1", "thread-1", "workflow-thread");
+    yield* insertSubagent("member", "workflow-root", "workflow-thread");
+    expect(yield* KeepAwake.hasActiveWork).toBe(true);
+    yield* ask("workflow");
+    expect(yield* KeepAwake.hasActiveWork).toBe(false);
+    // A sibling that is still working keeps the hold.
+    yield* insertSubagent("sibling", "node-1");
+    expect(yield* KeepAwake.hasActiveWork).toBe(true);
+    yield* sql`DELETE FROM orchestration_v2_projection_subagents WHERE subagent_id <> 'subagent-1'`;
+    yield* sql`UPDATE orchestration_v2_projection_runtime_requests SET status = 'resolved'`;
+    expect(yield* KeepAwake.hasActiveWork).toBe(true);
+
     yield* sql`UPDATE orchestration_v2_projection_subagents SET status = 'completed',
       completed_at = ${at}, payload_json = '{"origin":"provider_native","status":"completed"}'`;
     expect(yield* KeepAwake.hasActiveWork).toBe(false);
@@ -395,6 +430,76 @@ it.effect("a large unrelated event between work changes does not overflow the wo
       Deferred.await(streamFailed).pipe(Effect.as("stream failed" as const)),
     );
     expect(next).toBe(true);
+  }).pipe(
+    Effect.provide(
+      OrchestrationEventStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
+    ),
+  ),
+);
+
+it.effect("work is read again when a subagent starts or ends, not on its progress", () =>
+  Effect.gen(function* () {
+    const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread-1");
+    const providerInstanceId = ProviderInstanceId.make("claudeAgent");
+    let reads = 0;
+    const signals = yield* Queue.unbounded<number>();
+    yield* (yield* KeepAwake.activeWork(Effect.sync(() => ++reads > 0))).pipe(
+      Stream.runForEach(() => Queue.offer(signals, reads)),
+      Effect.forkScoped,
+    );
+    expect(yield* Queue.take(signals)).toBe(1);
+
+    const publish = Effect.fnUntraced(function* (
+      id: string,
+      status: "running" | "completed",
+      progress?: string,
+    ) {
+      const nodeId = NodeId.make(id);
+      const events = yield* store.appendAgentEvents({
+        events: [
+          {
+            id: EventId.make(`event:${id}:${status}:${progress}`),
+            type: "subagent.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              id: nodeId,
+              threadId,
+              runId: null,
+              parentNodeId: NodeId.make("node-1"),
+              origin: "provider_native",
+              createdBy: "agent",
+              driver: ProviderDriverKind.make("claudeAgent"),
+              providerInstanceId,
+              providerThreadId: null,
+              childThreadId: null,
+              nativeTaskRef: null,
+              prompt: "",
+              title: null,
+              model: null,
+              status,
+              ...(progress === undefined ? {} : { progress }),
+              result: null,
+              startedAt: now,
+              completedAt: null,
+              updatedAt: now,
+            },
+          },
+        ],
+      });
+      yield* store.publishCommitted(events);
+    });
+    yield* publish("a", "running");
+    expect(yield* Queue.take(signals)).toBe(2);
+    yield* publish("a", "running", "Reading");
+    yield* publish("a", "running", "Writing");
+    yield* publish("a", "completed");
+    expect(yield* Queue.take(signals)).toBe(3);
+    // It started before this subscription, so only its end arrives.
+    yield* publish("b", "completed");
+    expect(yield* Queue.take(signals)).toBe(4);
   }).pipe(
     Effect.provide(
       OrchestrationEventStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),

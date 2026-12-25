@@ -31,6 +31,7 @@ const workEvents: ReadonlySet<OrchestrationV2DomainEvent["type"]> = new Set([
   "run.updated",
   "provider-thread.updated",
   "subagent.updated",
+  "runtime-request.updated",
   "thread.pull-request-synced",
   "thread.pull-request-link-updated",
   // Carries a pull request unlink made through `thread.metadata.update`.
@@ -159,8 +160,7 @@ class KeepAwakeInhibitorExited extends Schema.TaggedError<KeepAwakeInhibitorExit
   }
 }
 
-// Background work `backgroundWorkHoldsCompletion` holds a thread for. Claude's subagents are only in
-// the subagents projection, never in `pendingBackgroundTasks`.
+// Background work `backgroundWorkHoldsCompletion` holds a thread for.
 const pendingBackgroundWork = (sql: SqlClient.SqlClient) => sql`
       EXISTS (
         SELECT 1 FROM orchestration_v2_projection_provider_threads AS provider_thread
@@ -183,7 +183,11 @@ const pendingBackgroundWork = (sql: SqlClient.SqlClient) => sql`
               OR json_extract(task.value, '$.kind') IN ('subagent', 'background_task')
           )
       )
-      OR EXISTS (
+`;
+
+// Claude's subagents are only in the subagents projection, never in `pendingBackgroundTasks`.
+const runningNativeSubagent = (sql: SqlClient.SqlClient, condition = sql`1`) => sql`
+      EXISTS (
         SELECT 1 FROM orchestration_v2_projection_subagents AS subagent
           INDEXED BY orchestration_v2_projection_subagents_native_running_idx
         WHERE subagent.origin = 'provider_native' AND subagent.status IN ('pending', 'running')
@@ -196,7 +200,38 @@ const pendingBackgroundWork = (sql: SqlClient.SqlClient) => sql`
             SELECT 1 FROM orchestration_v2_projection_runs AS run
             WHERE run.run_id = subagent.run_id AND run.status IN ('waiting', 'rolled_back')
           )
+          AND ${condition}
       )
+`;
+
+// A background subagent's request belongs to no run, and the subagent still reads as running. It
+// also blocks the subagents above it. A workflow's request does not say which member asks.
+const notWaitingOnPerson = (sql: SqlClient.SqlClient) => sql`
+          subagent.subagent_id NOT IN (
+            WITH RECURSIVE asking(id) AS (
+              SELECT node.parent_node_id
+              FROM orchestration_v2_projection_runtime_requests AS request
+                INDEXED BY orchestration_v2_projection_requests_recovery_idx
+              CROSS JOIN orchestration_v2_projection_nodes AS node ON node.node_id = request.node_id
+              WHERE request.status = 'pending'
+              UNION
+              SELECT blocked.parent_node_id
+              FROM asking
+              CROSS JOIN orchestration_v2_projection_subagents AS blocked
+                ON blocked.subagent_id = asking.id
+            )
+            SELECT id FROM asking WHERE id IS NOT NULL
+            UNION ALL
+            SELECT member.subagent_id
+            FROM asking
+            CROSS JOIN orchestration_v2_projection_subagents AS workflow
+              ON workflow.subagent_id = asking.id
+            CROSS JOIN orchestration_v2_projection_subagents AS member
+              INDEXED BY orchestration_v2_projection_subagents_thread_idx
+              ON member.thread_id = workflow.child_thread_id
+            WHERE CASE WHEN json_valid(workflow.payload_json)
+              THEN json_type(workflow.payload_json, '$.workflow') END IS NOT NULL
+          )
 `;
 
 // An active run, background work `backgroundWorkHoldsCompletion` holds a thread for, or a pull
@@ -215,6 +250,7 @@ export const hasActiveWork = Effect.gen(function* () {
           AND status IN ('preparing', 'starting', 'running')
       )
       OR ${pendingBackgroundWork(sql)}
+      OR ${runningNativeSubagent(sql, notWaitingOnPerson(sql))}
       OR EXISTS (
         SELECT 1 FROM orchestration_v2_projection_threads AS thread
           INDEXED BY orchestration_v2_projection_threads_pull_request_watch_idx
@@ -253,6 +289,7 @@ export const hasProviderWork = Effect.gen(function* () {
             AND json_extract(payload_json, '$.queueHeld') IS 1)
       )
       OR ${pendingBackgroundWork(sql)}
+      OR ${runningNativeSubagent(sql)}
     ) AS active
   `.pipe(NodeSqliteClient.readOnly);
   return rows[0]?.active === 1;
@@ -272,17 +309,39 @@ export const activeWork = Effect.fn("KeepAwake.activeWork")(function* (
   return Stream.unwrap(
     events.latestApplicationSequence.pipe(
       retryWithBackoff("keep-awake could not read the event cursor"),
-      Effect.map((afterSequence) =>
-        Stream.concat(
+      Effect.map((afterSequence) => {
+        const openSubagents = new Set<string>();
+        return Stream.concat(
           Stream.succeed(undefined),
           // Filter before the live buffer so streaming message updates are never queued or sized.
-          events.streamProjectedApplicationEvents({
-            afterSequence,
-            filter: (stored) => "event" in stored && workEvents.has(stored.event.type),
-            project: ({ sequence }) => ({ sequence }),
-          }),
-        ),
-      ),
+          events
+            .streamProjectedApplicationEvents({
+              afterSequence,
+              filter: (stored) => "event" in stored && workEvents.has(stored.event.type),
+              project: (stored) => ({
+                sequence: stored.sequence,
+                subagent:
+                  "event" in stored && stored.event.type === "subagent.updated"
+                    ? { id: stored.event.payload.id, status: stored.event.payload.status }
+                    : undefined,
+              }),
+            })
+            .pipe(
+              // Progress on an open subagent changes nothing. Not in `filter` above: replay and the
+              // live buffer both call that for one event, so it must not depend on earlier calls.
+              Stream.filter(({ subagent }) => {
+                if (subagent === undefined) return true;
+                if (subagent.status !== "pending" && subagent.status !== "running") {
+                  openSubagents.delete(subagent.id);
+                  return true;
+                }
+                if (openSubagents.has(subagent.id)) return false;
+                openSubagents.add(subagent.id);
+                return true;
+              }),
+            ),
+        );
+      }),
     ),
   ).pipe(
     Stream.mapEffect(() => hasWork),
