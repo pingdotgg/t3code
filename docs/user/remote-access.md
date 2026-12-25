@@ -6,9 +6,13 @@ Drive AgentVela from your phone, browser, or another desktop app while your agen
 
 AgentVela Connect runs on your own [`agent-vela-relay`](../operations/02_connect-setup.md) server and links your host to your other devices without router port forwarding or third-party cloud accounts.
 
-- **Desktop host**: Open **Settings → Sharing & access**, enter your AgentVela Connect server URL (such as `https://relay.example.com`), sign in, and turn on AgentVela Connect for that environment (note: closing the desktop app's last window stops its local server—use the [background service](./background-service.md) for unattended access).
+- **Desktop host**: Open **Settings → Sharing & access**, enter your AgentVela Connect server URL (such as `https://relay.example.com`), sign in, and turn on AgentVela Connect for that environment (note: closing the desktop app's last window stops its local server unless you turn on **Settings → Labs → Keep running in tray** on Windows or Linux; then AgentVela keeps running in the system tray until you choose **Quit** from the tray icon. Use the [background service](./background-service.md) for unattended access).
 - **CLI / headless host**: Run `agentvela up` and choose AgentVela Connect (or `agentvela up --relay` non-interactively; `agentvela relay link --url <relay-url> --token <enroll-token>` links headlessly with a one-time enrollment token minted in Web or Desktop Settings). Check status with `agentvela relay status` or `agentvela status [--json]`.
 - **Other devices**: Configure the same server URL, sign in to the same AgentVela Connect account, and pick the environment. In a hosted web UI served by `agent-vela-relay`, signing in lists compatible machines linked to your account automatically.
+
+On Linux, **Keep running in tray** needs a desktop with a system tray. Without one, closing the window quits AgentVela.
+
+While AgentVela is hidden in the tray, it can still notify you when a thread finishes or needs you. If notifications are off, choose **Turn on notifications** next to the setting.
 
 ### Approve new devices
 
