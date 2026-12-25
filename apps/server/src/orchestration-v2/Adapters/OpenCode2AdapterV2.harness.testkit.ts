@@ -91,14 +91,15 @@ const externalMcpRules = [
   rule("t3-code-thread_opencode2-adapter_*", "*", "allow"),
 ];
 
-const automationRules = [
+const nativeToolRules = [
+  rule("browser", "*", "deny"),
   rule("automation_create", "*", "deny"),
   rule("automation_update", "*", "deny"),
   rule("automation_pause", "*", "deny"),
   rule("automation_resume", "*", "deny"),
   rule("automation_delete", "*", "deny"),
 ];
-const mcpRules = [...externalMcpRules, ...automationRules];
+const mcpRules = [...externalMcpRules, ...nativeToolRules];
 const externalT3Rules = [rule("*", "*", "allow"), ...externalMcpRules];
 const t3Rules = [rule("*", "*", "allow"), ...mcpRules];
 

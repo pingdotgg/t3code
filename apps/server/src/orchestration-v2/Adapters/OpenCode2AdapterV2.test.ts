@@ -122,12 +122,11 @@ const externalMcpRules = [
   { action: "t3-code-*", resource: "*", effect: "deny" },
   { action: "t3-code-thread_opencode2-adapter_*", resource: "*", effect: "allow" },
 ];
-const automationRules = ["create", "update", "pause", "resume", "delete"].map((tool) => ({
-  action: `automation_${tool}`,
-  resource: "*",
-  effect: "deny",
-}));
-const mcpRules = [...externalMcpRules, ...automationRules];
+const nativeToolRules = [
+  "browser",
+  ...["create", "update", "pause", "resume", "delete"].map((tool) => `automation_${tool}`),
+].map((action) => ({ action, resource: "*", effect: "deny" }));
+const mcpRules = [...externalMcpRules, ...nativeToolRules];
 const externalT3Rules = [{ action: "*", resource: "*", effect: "allow" }, ...externalMcpRules];
 const t3Rules = [{ action: "*", resource: "*", effect: "allow" }, ...mcpRules];
 const TITLE = "Prime check";
@@ -7080,7 +7079,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
               { action: "*", resource: "*", effect: "allow" },
               { action: "t3-code-*", resource: "*", effect: "deny" },
               { action: `${server}_*`, resource: "*", effect: "allow" },
-              ...automationRules,
+              ...nativeToolRules,
             ],
           }),
         ),
@@ -9021,7 +9020,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
             { action: "*", resource: "*", effect: "allow" },
             { action: "t3-code-*", resource: "*", effect: "deny" },
             { action: "t3-code-thread_opencode2-adapter_fork_*", resource: "*", effect: "allow" },
-            ...automationRules,
+            ...nativeToolRules,
           ],
         }),
         reply("session.update", null),

@@ -499,12 +499,18 @@ const nativeSchedulerDenials = ["create", "update", "pause", "resume", "delete"]
   rule(`automation_${tool}`, "deny"),
 );
 
+interface NativeToolRules {
+  /** OpenCode's `browser` tools need its desktop app, which a server AgentVela started never has. */
+  readonly denyBrowser: boolean;
+  readonly denyScheduler: boolean;
+}
+
 const sessionRules = (
   policy: RulesPolicy,
   paths: ReadonlyArray<Rule>,
   grants: ReadonlyArray<Rule>,
   mcpServerName: string | null,
-  denyNativeScheduler: boolean,
+  nativeTools: NativeToolRules,
 ): ReadonlyArray<Rule> => [
   ...(policy.runtimeMode === "full-access"
     ? [rule("*", "allow")]
@@ -527,7 +533,8 @@ const sessionRules = (
   ...(policy.interactionMode === "plan" ? [rule("edit", "deny")] : []),
   ...paths,
   ...mcpRules(mcpServerName),
-  ...(denyNativeScheduler ? nativeSchedulerDenials : []),
+  ...(nativeTools.denyBrowser ? [rule("browser", "deny")] : []),
+  ...(nativeTools.denyScheduler ? nativeSchedulerDenials : []),
 ];
 
 const sameRules = (left: ReadonlyArray<Rule> | undefined, right: ReadonlyArray<Rule>) =>
@@ -5007,9 +5014,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         paths,
         policy.runtimeMode === "full-access" ? [] : thread.grants,
         appThreadId === null ? null : yield* mcpServerNameFor(appThreadId),
-        // External servers never receive T3's scheduler. A temporary MCP failure on a managed
-        // server must not silently send a follow-up outside the thread.
-        appThreadId !== null && !connection.external,
+        {
+          // An external server may be that desktop app, so its browser stays.
+          denyBrowser: !connection.external,
+          // External servers never receive T3's scheduler. A temporary MCP failure on a managed
+          // server must not silently send a follow-up outside the thread.
+          denyScheduler: appThreadId !== null && !connection.external,
+        },
       );
     });
 
