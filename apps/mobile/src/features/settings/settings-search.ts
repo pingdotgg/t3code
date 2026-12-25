@@ -78,6 +78,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg("hardware keyboard", { $context: "settings search keyword" }),
   ],
   SettingsVoice: [
+    msg("Model memory"),
     msg("microphone", { $context: "settings search keyword" }),
     msg("dictation", { $context: "settings search keyword" }),
     msg("transcription", { $context: "settings search keyword" }),
@@ -162,6 +163,12 @@ const SETTINGS_SEARCH_TERMS = {
     msg("unarchive", { $context: "settings search keyword" }),
   ],
   SettingsProviderAccounts: [
+    msg("Native sessions"),
+    msg("Text generators"),
+    msg("Status checks"),
+    msg("Compact idle threads"),
+    msg("Display name"),
+    msg("Name"),
     msg("provider accounts", { $context: "settings search keyword" }),
     "codex",
     "claude",
