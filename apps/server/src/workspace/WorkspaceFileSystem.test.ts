@@ -607,30 +607,37 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           const cwd = yield* makeTempDir;
           const before = "// old line\n".repeat(250);
           const after = "// new line\n".repeat(550);
-          yield* writeTextFile(cwd, "a.ts", before);
-          const save = workspaceFileSystem.writeFile({
-            cwd,
-            relativePath: "a.ts",
-            contents: after,
-            ifRevisions: [fileContentRevision(before)],
-          });
+          const file = path.join(cwd, "a.ts");
+          // Unlike readFileString, this keeps the BOM.
+          const readText = Effect.map(fileSystem.readFile(file), (bytes) =>
+            Buffer.from(bytes).toString("utf8"),
+          );
           const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
           const limitFileSize = (soft: string) =>
             spawner
               .exitCode(ChildProcess.make("prlimit", [`--pid=${process.pid}`, `--fsize=${soft}:`]))
               .pipe(Effect.orDie);
 
-          const failed = yield* Effect.acquireUseRelease(
-            limitFileSize("4096"),
-            () => Effect.flip(save),
-            () => limitFileSize("unlimited"),
-          );
-          expect(failed).toMatchObject({ operation: "write-file", cause: { code: "EFBIG" } });
-          const file = path.join(cwd, "a.ts");
-          expect.soft(yield* fileSystem.readFileString(file)).toBe(before);
+          // An autosave names the text it replaces; "Save" over a changed file names none.
+          for (const ifRevisions of [[fileContentRevision(before)], undefined]) {
+            yield* writeTextFile(cwd, "a.ts", `\uFEFF${before}`);
+            const save = workspaceFileSystem.writeFile({
+              cwd,
+              relativePath: "a.ts",
+              contents: after,
+              ...(ifRevisions && { ifRevisions }),
+            });
+            const failed = yield* Effect.acquireUseRelease(
+              limitFileSize("4096"),
+              () => Effect.flip(save),
+              () => limitFileSize("unlimited"),
+            );
+            expect(failed).toMatchObject({ operation: "write-file", cause: { code: "EFBIG" } });
+            expect.soft(yield* readText).toBe(`\uFEFF${before}`);
 
-          expect.soft(Exit.isSuccess(yield* Effect.exit(save))).toBe(true);
-          expect.soft(yield* fileSystem.readFileString(file)).toBe(after);
+            expect.soft(Exit.isSuccess(yield* Effect.exit(save))).toBe(true);
+            expect.soft(yield* readText).toBe(`\uFEFF${after}`);
+          }
         }),
     );
 
