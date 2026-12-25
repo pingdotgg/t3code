@@ -5555,16 +5555,17 @@ type ClaudePermissionPromptOptions = Parameters<CanUseTool>[2] & {
   readonly requiresUserInteraction?: boolean;
 };
 
-/**
- * Claude ranks a permissions.ask rule above the session allow rule an approval returns, so T3 Code
- * must keep that approval itself. The prompt does not name its rule, so one approval could answer
- * for another rule: it is kept only for an MCP tool, and only while no ask rule that may cover it is
- * an administrator's or limited to some inputs, such as `mcp__tracker__create(env:prod)`.
- */
+// Claude ranks an ask rule above the session allow rule an approval returns, so T3 Code keeps it.
+// The prompt doesn't name its rule: keep nothing where another cause may hide behind it, such as an
+// administrator's rule, one limited to some inputs (`mcp__tracker__create(env:prod)`), or Plan mode,
+// which asks despite a session allow rule.
 const claudeAskRuleSessionGrant = Effect.fnUntraced(function* (
   toolName: string,
   options: ClaudePermissionPromptOptions,
-  query: Pick<ClaudeAgentSdkQuerySession, "listPermissionRules"> | undefined,
+  live: {
+    readonly query: Pick<ClaudeAgentSdkQuerySession, "listPermissionRules">;
+    readonly permissionMode: PermissionMode;
+  } | null,
 ) {
   if (
     options.serverPolicyAskOnly === true ||
@@ -5575,7 +5576,8 @@ const claudeAskRuleSessionGrant = Effect.fnUntraced(function* (
   const server = options.mcpServer?.name;
   const prefix = server === undefined ? undefined : claudeMcpToolPrefix(server);
   if (
-    query === undefined ||
+    live === null ||
+    live.permissionMode === "plan" ||
     server === undefined ||
     prefix === undefined ||
     !toolName.startsWith(prefix) ||
@@ -5584,7 +5586,7 @@ const claudeAskRuleSessionGrant = Effect.fnUntraced(function* (
   ) {
     return "unsupported" as const;
   }
-  return yield* query.listPermissionRules.pipe(
+  return yield* live.query.listPermissionRules.pipe(
     Effect.map((rules) =>
       claudeRulesMayCoverMcpTool({
         rules: rules.filter(
@@ -15965,11 +15967,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           } satisfies PermissionResult;
           if (!requiresClaudeApproval(context)) return allow;
           const askRuleSessionGrant = yield* Effect.raceFirst(
-            claudeAskRuleSessionGrant(
-              toolName,
-              callbackOptions,
-              (yield* Ref.get(queryContext))?.query,
-            ),
+            claudeAskRuleSessionGrant(toolName, callbackOptions, yield* Ref.get(queryContext)),
             awaitAbort(callbackOptions.signal).pipe(Effect.as(undefined)),
           );
           if (callbackOptions.signal.aborted) {

@@ -1823,13 +1823,19 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       rules: [{ ...ITEM_RULE, source: "policySettings" }],
     },
     { case: "unreadable rules", kept: false, rules: "unreadable" },
+    // Recorded from Claude Code 2.1.358: Plan mode asks despite a session allow rule.
+    { case: "Plan mode", kept: false, rules: [ITEM_RULE], interactionMode: "plan" },
   ] as const)("keeps a session approval of an ask-rule prompt with $case: $kept", (row) =>
     Effect.gen(function* () {
       const listPermissionRules =
         row.rules === "unreadable"
           ? Effect.fail(claudeRunnerError("listPermissionRules", "unsupported"))
           : Effect.succeed(row.rules);
-      const h = yield* makeClaudeHarness({ query: { mcp: { listPermissionRules } } });
+      const interactionMode = "interactionMode" in row ? row.interactionMode : "default";
+      const h = yield* makeClaudeHarness({
+        runtimePolicy: { interactionMode },
+        query: { mcp: { listPermissionRules } },
+      });
       yield* h.startTurn("Create two items.");
       /** The card's choices, or "not asked". */
       const ask = Effect.fn("ask")(function* (toolName: string, toolUseID: string) {
@@ -1869,7 +1875,10 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       assert.equal(yield* ask(item, "item-1"), row.kept ? "default choices" : once);
       assert.equal(yield* ask(item, "item-2"), row.kept ? "not asked" : once);
       const other = yield* ask("mcp__example__delete_item", "item-3");
-      assert.equal(other, row.rules === "unreadable" ? once : "default choices");
+      assert.equal(
+        other,
+        row.rules === "unreadable" || interactionMode === "plan" ? once : "default choices",
+      );
       for (const toolUseID of ["bash-1", "bash-2"]) {
         assert.equal(yield* ask("Bash", toolUseID), once);
       }
