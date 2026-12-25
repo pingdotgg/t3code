@@ -133,6 +133,7 @@ export function exhaustedUsageWindow(
       : accountUsageWindows(provider?.driver, provider?.usageLimits?.windows ?? []);
   const exhausted = windows.filter(
     (window) =>
+      window.overageAllowed !== true &&
       isUsageSpent(window.usedPercent) &&
       (!window.resetsAt ||
         !Number.isFinite(Date.parse(window.resetsAt)) ||

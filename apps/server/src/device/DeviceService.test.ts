@@ -243,7 +243,9 @@ const fixture = Effect.fn("fixture")(function* (
         );
       }
       if (request.url.endsWith("/grid/api/start")) {
-        return HttpClientResponse.fromWeb(request, Response.json({ ok: true }));
+        return devices.some((device) => device.platform === "ios")
+          ? HttpClientResponse.fromWeb(request, Response.json({ ok: true }))
+          : HttpClientResponse.fromWeb(request, Response.json({ ok: false }, { status: 500 }));
       }
       if (request.url.includes("/vendor/serve-emu/health")) {
         return HttpClientResponse.fromWeb(
@@ -520,6 +522,50 @@ describe("device setup consent", () => {
       const state = yield* service.state;
       expect(state.devices.map((device) => device.id)).toEqual(["emulator-5554"]);
       expect(state.bootingDevices).toEqual([]);
+    }),
+  );
+
+  it.effect("lists once to boot a simulator and names one that is gone", () =>
+    Effect.gen(function* () {
+      const { service, devices, listing, requests } = yield* fixture();
+      const simulator = {
+        id: DeviceId.make("iphone"),
+        name: "iPhone",
+        platform: "ios",
+        version: "iOS 26",
+        booted: false,
+        physical: false,
+      } as const;
+      devices.push(simulator);
+      yield* service.configure({ enabled: true });
+      const oldListingReady = yield* Deferred.make<void>();
+      const releaseOldListing = yield* Deferred.make<void>();
+      listing.afterNextResult = Deferred.succeed(oldListingReady, undefined).pipe(
+        Effect.andThen(Deferred.await(releaseOldListing)),
+      );
+      const oldList = yield* Effect.forkChild(service.list);
+      yield* Deferred.await(oldListingReady);
+      requests.length = 0;
+      const open = service.open({
+        threadId: ThreadId.make("listed-simulator"),
+        deviceId: simulator.id,
+        platform: "ios",
+      });
+      yield* open;
+      expect(requests.map((url) => new URL(url).pathname)).toEqual([
+        "/api/devices",
+        "/api/devices/boot",
+        "/vendor/serve-sim/grid/api/start",
+      ]);
+      // The listing under way saw the simulator off.
+      yield* Deferred.succeed(releaseOldListing, undefined);
+      yield* Fiber.join(oldList);
+      expect(
+        (yield* service.state).devices.find((device) => device.id === simulator.id)?.booted,
+      ).toBe(true);
+
+      devices.length = 0;
+      expect((yield* open.pipe(Effect.flip))._tag).toBe("DeviceNotFoundError");
     }),
   );
 
@@ -1625,6 +1671,51 @@ describe("closing a settled thread's devices", () => {
       yield* service.open({ threadId: opener, deviceId, platform: "android" });
       expect(shutdowns(requests)).toBe(0);
       expect((yield* service.state).sessions.map((session) => session.threadId)).toEqual([opener]);
+    }),
+  );
+
+  it.effect("shuts down a simulator it booted that the last listing still had on", () =>
+    Effect.gen(function* () {
+      const { service, requests, devices } = yield* fixture();
+      const simulator = {
+        id: DeviceId.make("iphone"),
+        name: "iPhone",
+        platform: "ios",
+        version: "iOS 26",
+        booted: true,
+        physical: false,
+      } as const;
+      devices.push(simulator);
+      yield* service.configure({ enabled: true });
+      yield* service.list;
+      devices[devices.length - 1] = { ...simulator, booted: false };
+      const threadId = ThreadId.make("later");
+      const opened = yield* service.open({ threadId, deviceId: simulator.id, platform: "ios" });
+      expect(opened.bootedByThread).toBe(true);
+      yield* service.close({ threadId, shutdown: "booted-by-thread" });
+      expect(shutdowns(requests)).toBe(1);
+    }),
+  );
+
+  it.effect("keeps a simulator someone else started since the last listing", () =>
+    Effect.gen(function* () {
+      const { service, requests, devices } = yield* fixture();
+      const simulator = {
+        id: DeviceId.make("iphone"),
+        name: "iPhone",
+        platform: "ios",
+        version: "iOS 26",
+        booted: false,
+        physical: false,
+      } as const;
+      devices.push(simulator);
+      yield* service.configure({ enabled: true });
+      yield* service.list;
+      devices[devices.length - 1] = { ...simulator, booted: true };
+      const threadId = ThreadId.make("later");
+      yield* service.open({ threadId, deviceId: simulator.id, platform: "ios" });
+      yield* service.close({ threadId, shutdown: "booted-by-thread" });
+      expect(shutdowns(requests)).toBe(0);
     }),
   );
 

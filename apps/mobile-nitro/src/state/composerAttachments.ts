@@ -675,7 +675,17 @@ async function saveWavRecording(buffer: ArrayBuffer, limit: number): Promise<Dra
   };
 }
 
-/** apps/mobile's onNativePasteImages: pasted or dropped images join the draft, fitted like picks. */
+const STAGED_PASTED_FILE_NAME = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}-(.+)$/is;
+
+/** The iOS editor stages a pasted document as `<uuid>-<name>` and a pasted image as `pasted-<uuid>.<extension>`. */
+function pastedFileName(stagedName: string): string | null {
+  return STAGED_PASTED_FILE_NAME.exec(stagedName)?.[1] ?? null;
+}
+
+/**
+ * apps/mobile's onNativePasteImages: pasted or dropped images join the draft, fitted like picks,
+ * and documents pasted from other iOS apps join it as files.
+ */
 export const addPastedImages = trackImport(importPastedImages);
 
 async function importPastedImages(
@@ -689,7 +699,12 @@ async function importPastedImages(
   },
   isCurrent: () => boolean,
 ): Promise<void> {
-  const title = mNow(msg("Could not paste images"));
+  const pastesFiles = input.fileURLs.some(
+    (url) => pastedFileName(url.slice(url.lastIndexOf("/") + 1)) !== null,
+  );
+  const title = pastesFiles
+    ? mNow(msg("Could not attach file"))
+    : mNow(msg("Could not paste images"));
   const fail = (message: string) => {
     // Cancel the held send before trackImport releases the draft.
     input.onFailure();
@@ -714,26 +729,36 @@ async function importPastedImages(
   const rejected: PickedAttachment[] = [];
   const problems: string[] = [];
   if (input.fileURLs.length > remaining) problems.push(mNow(ATTACHMENT_LIMIT_MESSAGE));
+  const failedFiles = result.failedNames.flatMap((name) => pastedFileName(name) ?? []);
   if (
     input.providerFailed ||
-    result.failedNames.length > 0 ||
-    result.attachments.length < files.length
+    result.failedNames.length > failedFiles.length ||
+    result.attachments.length + failedFiles.length < files.length
   ) {
     problems.push(mNow(unreadable));
   }
+  for (const name of failedFiles) problems.push(mNow(msg`Could not read '${{ name }}'.`));
+  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(input.environmentId));
+  const maxUploadBytes = config?.environment.capabilities.fileAttachments?.maxUploadBytes;
   for (const picked of result.attachments) {
     const kind = picked.kind === "image" ? "image" : "file";
-    if (kind === "image" && picked.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
+    const name = pastedFileName(picked.name) ?? picked.name;
+    const limit =
+      kind === "image"
+        ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
+        : clampFileAttachmentUploadBytes(maxUploadBytes ?? 0);
+    const problem =
+      kind === "file" && maxUploadBytes === undefined
+        ? mNow(msg("This server does not support file attachments."))
+        : picked.sizeBytes > limit
+          ? fileAttachmentTooLargeMessage(name, limit, mNow)
+          : null;
+    if (problem !== null) {
       rejected.push(picked);
-      const problem = fileAttachmentTooLargeMessage(
-        picked.name,
-        PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-        mNow,
-      );
       if (!problems.includes(problem)) problems.push(problem);
       continue;
     }
-    accepted.push({ ...picked, kind, id: randomUUID() });
+    accepted.push({ ...picked, name, kind, id: randomUUID() });
   }
   const current = readDraftAttachments(input.key);
   const available = Math.max(0, draftLimit - current.length);

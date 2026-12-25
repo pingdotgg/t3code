@@ -221,12 +221,14 @@ const SETTINGS_SEARCH_TERMS = {
     "claude",
     "cursor",
     "opencode",
+    "copilot",
     msg({ context: "settings search keyword" })`sign in`,
     msg({ context: "settings search keyword" })`login`,
     msg({ context: "settings search keyword" })`auth`,
     msg({ context: "settings search keyword" })`environment variables`,
     msg({ context: "settings search keyword" })`API key`,
     msg({ context: "settings search keyword" })`binary path`,
+    msg({ context: "settings search keyword" })`models`,
   ],
   SettingsProfileRules: [
     msg({ context: "settings search keyword" })`placement profile`,
@@ -236,6 +238,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`banked reset`,
   ],
   SettingsEnvironmentSourceControl: [
+    msg("Source control providers"),
     "git",
     msg({ context: "settings search keyword" })`pull requests`,
     msg({ context: "settings search keyword" })`co-authors`,

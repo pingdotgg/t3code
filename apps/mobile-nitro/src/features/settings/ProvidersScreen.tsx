@@ -4,11 +4,10 @@ import {
   CHATGPT_SIGN_OUT_HINT,
   chatGptSignInHint,
   chatGptSignOutWarning,
-  isChatGptMethod,
-  OTHER_CHATGPT_ACCOUNT_METHOD,
   savedChatGptAccounts,
   signInChoices,
 } from "@t3tools/client-runtime/chatgpt-accounts";
+import { canSignOutOfAcpAgent } from "@t3tools/client-runtime/acp-sessions";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import { newProviderEnvironments, newProviderOptions } from "@t3tools/client-runtime/new-provider";
@@ -24,6 +23,7 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import type { AcpRegistryUrlAuthAction } from "@t3tools/contracts/acpRegistry";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   providerInstallStep,
@@ -39,34 +39,40 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
-import { openUrl } from "../../platform/native.ts";
+import { openUrl, t3Platform } from "../../platform/native.ts";
 
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
+import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
+import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
-import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirm, showAlert } from "../../ui/uikit.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { startAddProvider } from "./addProviderEditor.ts";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
+import { EllipsisMenu, type EllipsisMenuItem } from "./EllipsisMenu.tsx";
 import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix.tsx";
-import { useSettingsEnvironmentMenu, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
+import { SettingsFilterBar, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
 import { ProblemRow } from "./ProblemRow.tsx";
+import { ProvidersAdvancedSection } from "./ProvidersAdvancedSection.tsx";
 import { useProviderAccounts } from "./providers.ts";
+import { TextGeneratorsSection } from "./TextGeneratorScreens.tsx";
+import { UpdateAllProviders } from "./UpdateAllProviders.tsx";
+import { UsageSourcesSection } from "./UsageSourceScreens.tsx";
 
 /** apps/mobile's Settings → Providers: every account once, with its state on each environment. */
 export function ProvidersScreen() {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
-  const environmentMenu = useSettingsEnvironmentMenu();
   const { scopeConfigPending } = useSettingsScopeFilter();
   const { environments, online, rows, projectSelected } = useProviderAccounts();
   const { featured, more, agents } = newProviderOptions(
@@ -97,12 +103,15 @@ export function ProvidersScreen() {
   };
   return (
     <>
-      <NavigationBar
-        itemStyle="standard"
-        title={{ text: m(msg("Providers")) }}
-        {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}
-      />
+      <SettingsFilterBar title={m(msg("Providers"))} />
       <SettingsPage lazy>
+        {online.length === 0 || projectSelected ? null : (
+          <UpdateAllProviders
+            // A failure belongs to the environments it ran on.
+            key={`update-all:${environments.map(({ environmentId }) => environmentId).join()}`}
+            environments={online}
+          />
+        )}
         {online.length === 0 ? (
           <Note key="none">
             {scopeConfigPending
@@ -147,6 +156,13 @@ export function ProvidersScreen() {
             ) : null}
           </EnvironmentMatrix>
         )}
+        {online.length === 0 || projectSelected ? null : (
+          <UsageSourcesSection key="usage" environments={environments} online={online} />
+        )}
+        {online.length === 0 || projectSelected ? null : (
+          <TextGeneratorsSection key="generators" environments={environments} online={online} />
+        )}
+        {projectSelected ? null : <ProvidersAdvancedSection key="advanced" online={online} />}
       </SettingsPage>
     </>
   );
@@ -217,7 +233,8 @@ export function ProviderAccount(props: {
   );
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [consented, setConsented] = useState<string | null>(null);
+  // The environment can't tell whether such an agent is signed in, so only this says it worked.
+  const [signedOutOfAgent, setSignedOutOfAgent] = useState(false);
   const [values, setValues] = useState<{
     readonly id: string;
     readonly fields: Record<string, string>;
@@ -251,16 +268,25 @@ export function ProviderAccount(props: {
     !signedIn &&
     (provider.setup?.canAuthenticate === false ||
       (provider.driver === "acpRegistry" && state?.methods?.length === 0));
-  const canSignIn = !active && !needsExternalSetup && provider.enabled && provider.installed;
+  // The status line says why a provider that is missing or turned off can't sign in.
+  const canSignIn =
+    !active &&
+    !needsExternalSetup &&
+    provider.setup?.canAuthenticate !== false &&
+    provider.enabled &&
+    provider.installed;
+  const signOutOfAgent = canSignOutOfAcpAgent(provider);
   const canSignOut =
-    !active && signedIn && (provider.auth.canLogout ?? provider.setup?.canAuthenticate) === true;
+    !active &&
+    (signOutOfAgent ||
+      (signedIn && (provider.auth.canLogout ?? provider.setup?.canAuthenticate) === true));
+  const agentAction = active ? undefined : provider.auth.action;
+  const documentationUrl = needsExternalSetup ? provider.setup?.documentationUrl : undefined;
   const disabled = pending || authError !== null || discovering || state === null;
   const url: string | null =
     (interaction?.type === "browser" || interaction?.type === "deviceCode"
       ? interaction.url
       : state?.authorizationUrl) ?? null;
-  const needsConsent =
-    interaction?.type === "browser" && interaction.requiresConsent && consented !== interaction.id;
   const showCallback =
     url !== null &&
     (interaction?.type === "browser" ? interaction.acceptsCallback === true : !interaction);
@@ -303,6 +329,16 @@ export function ProviderAccount(props: {
       }),
     ).then(clearFields);
   };
+  const openPage = async (page: string) => {
+    if (!(await t3Platform().openURL(page))) {
+      setError(m(msg("Could not open the sign-in page.")));
+    }
+  };
+  const openSignInPage = async (page: string) => {
+    const needsConsent = interaction?.type === "browser" && interaction.requiresConsent;
+    if (needsConsent && !(await send({ type: "browser", action: "accept" }))) return;
+    await openPage(page);
+  };
   const start = (methodId?: string) => {
     setRequestedMethod(methodId ?? null);
     void run(() =>
@@ -314,6 +350,9 @@ export function ProviderAccount(props: {
     );
   };
 
+  const usesCredentials =
+    provider.driver === "antigravity" &&
+    (provider.auth.type === "gemini-api-key" || provider.auth.type === "agent-platform");
   const signInHint = chatGptSignInHint(state, requestedMethod);
   const signInFailure = state?.phase === "failed" ? state.message : null;
   const failure =
@@ -333,15 +372,19 @@ export function ProviderAccount(props: {
           ? m(msg("Signed in"))
           : discovering
             ? m(msg("Discovering sign-in methods…"))
-            : needsExternalSetup
-              ? m(msg`Sign in outside ${{ product: "T3 Code" }}`)
-              : install !== null && install.kind !== "offer"
-                ? install.status
-                : isProviderCheckPending(provider)
-                  ? m(msg("Checking…"))
-                  : !provider.installed
-                    ? m(msg("Not installed"))
-                    : m(msg("Not signed in"));
+            : signedOutOfAgent
+              ? m(msg("Signed out"))
+              : needsExternalSetup
+                ? m(msg`Sign in outside ${{ product: "T3 Code" }}`)
+                : install !== null && install.kind !== "offer"
+                  ? install.status
+                  : isProviderCheckPending(provider)
+                    ? m(msg("Checking…"))
+                    : !provider.installed
+                      ? m(msg("Not installed"))
+                      : usesCredentials
+                        ? m(msg("Connect to load models"))
+                        : m(msg("Not signed in"));
   const methods = signInChoices(state?.methods ?? []);
   const footer =
     showCallback && !callbackIsCode
@@ -385,8 +428,179 @@ export function ProviderAccount(props: {
       ],
     );
     if (choice !== 1) return;
-    void run(() => runAtomCommand(appAtomRegistry, serverEnvironment.logoutProviderAuth, target));
+    const done = await run(() =>
+      signOutOfAgent
+        ? runAtomCommand(appAtomRegistry, serverEnvironment.logoutAcpRegistry, target)
+        : runAtomCommand(appAtomRegistry, serverEnvironment.logoutProviderAuth, target),
+    );
+    if (done && signOutOfAgent) setSignedOutOfAgent(true);
   };
+
+  const openAgentPage = async ({ elicitationId, message, url: page }: AcpRegistryUrlAuthAction) => {
+    // The agent chose the page, so its address is shown before it opens.
+    const choice = await showAlert(m(msg("Continue authentication")), `${message}\n\n${page}`, [
+      { title: m(msg("Cancel")), style: "cancel" },
+      { title: m(msg({ context: "verb, opens a link" })`Open`) },
+    ]);
+    if (choice !== 1) return;
+    let accepted = false;
+    const sent = await run(async () => {
+      const result = await runAtomCommand(
+        appAtomRegistry,
+        serverEnvironment.acceptAcpRegistryUrlAuth,
+        { environmentId, input: { instanceId, elicitationId } },
+      );
+      accepted = result._tag === "Success" && result.value.accepted;
+      return result;
+    });
+    if (!sent) return;
+    if (accepted) await openPage(page);
+    else setError(m(msg("The authentication request expired.")));
+  };
+  const removableMethods = canRemoveMethod ? methods.filter(({ canRemove }) => canRemove) : [];
+  const methodItems = (group: string): EllipsisMenuItem[] =>
+    methods.map(({ id, name: title }) => ({ id: `method:${id}`, title, group, disabled }));
+  const removeItems: EllipsisMenuItem[] = removableMethods.map(({ id, name: title }) => ({
+    id: `remove:${id}`,
+    title,
+    group: m(msg("Remove incomplete connection")),
+    destructive: true,
+    disabled,
+  }));
+  const accountItems: EllipsisMenuItem[] = [
+    ...removeItems,
+    ...(documentationUrl
+      ? [{ id: "docs", title: m(msg("Docs")), systemImage: "arrow.up.right" }]
+      : []),
+    ...(!canSignIn
+      ? []
+      : methods.length > 1
+        ? methodItems(m(msg("Change account")))
+        : [
+            {
+              id: "change",
+              title: m(msg("Change account")),
+              systemImage: "person.crop.circle",
+              disabled,
+            },
+          ]),
+    ...(canSignOut
+      ? [
+          {
+            id: "signOut",
+            title: m(msg("Sign out")),
+            systemImage: "rectangle.portrait.and.arrow.right",
+            destructive: true,
+            disabled: signOutOfAgent ? pending : disabled,
+          },
+        ]
+      : []),
+  ];
+  const selectItem = (id: string) => {
+    if (id === "signOut") void signOut();
+    else if (id === "docs") openUrl(documentationUrl!);
+    else if (id === "change") start();
+    else if (id.startsWith("method:")) start(id.slice("method:".length));
+    else {
+      const method = removableMethods.find((entry) => `remove:${entry.id}` === id);
+      if (method !== undefined) void removeMethod(method);
+    }
+  };
+  const trailing = pending ? (
+    <View layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
+      <ActivityIndicator />
+    </View>
+  ) : install?.kind === "offer" && !active ? (
+    <Button
+      compact
+      tone="primary"
+      label={
+        install.retry
+          ? m(msg({ context: "verb, installs again after it failed" })`Retry`)
+          : m(msg({ context: "verb, installs a provider's program" })`Install`)
+      }
+      disabled={installError !== null}
+      onPress={() =>
+        void run(() =>
+          runAtomCommand(appAtomRegistry, serverEnvironment.startProviderInstall, target),
+        )
+      }
+    />
+  ) : install?.kind === "running" && install.operationId !== null ? (
+    <Button
+      compact
+      label={m(msg("Cancel"))}
+      onPress={() => {
+        const operationId = install.operationId!;
+        void run(() =>
+          runAtomCommand(appAtomRegistry, serverEnvironment.cancelProviderInstall, {
+            environmentId,
+            input: { instanceId, operationId },
+          }),
+        );
+      }}
+    />
+  ) : documentationUrl && !signOutOfAgent ? (
+    <Button compact label={m(msg("Docs"))} onPress={() => openUrl(documentationUrl)} />
+  ) : active && state.flowId ? (
+    <Button
+      compact
+      label={m(msg("Cancel"))}
+      disabled={disabled}
+      onPress={() => {
+        const flowId = state.flowId!;
+        void run(() =>
+          runAtomCommand(appAtomRegistry, serverEnvironment.cancelProviderAuth, {
+            environmentId,
+            input: { instanceId, flowId },
+          }),
+        );
+      }}
+    />
+  ) : (signedIn || signOutOfAgent) && !active && accountItems.length > 0 ? (
+    <EllipsisMenu
+      pill
+      accessibilityTitle={m(msg`${{ provider: name }} account options`)}
+      items={accountItems}
+      onSelect={selectItem}
+    />
+  ) : canSignIn && !signedIn ? (
+    <View>
+      <Button
+        compact
+        tone="primary"
+        label={usesCredentials ? m(msg("Connect")) : m(msg("Sign in"))}
+        disabled={disabled}
+        onPress={() => start()}
+      />
+      {methods.length > 1 && !disabled ? (
+        <MenuOverlay
+          accessibilityTitle={m(msg`Sign in to ${{ provider: name }}`)}
+          items={[...methodItems(m(msg("Sign in with"))), ...removeItems].map((item) => ({
+            group: "",
+            ...item,
+            on: false,
+          }))}
+          onSelect={selectItem}
+        />
+      ) : null}
+    </View>
+  ) : null;
+  // The sign-in menu lists them itself, and so does the signed-in one.
+  const removeMenu =
+    pending ||
+    active ||
+    signedIn ||
+    signOutOfAgent ||
+    removeItems.length === 0 ||
+    (canSignIn && methods.length > 1) ? null : (
+      <EllipsisMenu
+        pill
+        accessibilityTitle={m(msg`${{ provider: name }} account options`)}
+        items={removeItems}
+        onSelect={selectItem}
+      />
+    );
 
   const fieldKey = (field: string) => `${draftId}:${answers}:${field}`;
 
@@ -406,6 +620,16 @@ export function ProviderAccount(props: {
             : [providerName, status].filter(Boolean).join(" · ")
         }
         email={email}
+        trailing={
+          removeMenu === null ? (
+            trailing
+          ) : (
+            <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              {trailing}
+              {removeMenu}
+            </View>
+          )
+        }
       />
       {failure === null ? null : (
         <ProblemRow
@@ -423,75 +647,28 @@ export function ProviderAccount(props: {
       {install?.kind === "running" && install.percent !== null ? (
         <InstallProgress key="progress" percent={install.percent} />
       ) : null}
-      {install?.kind === "offer" && !active ? (
+      {agentAction ? (
         <ActionRow
-          key="install"
-          icon="arrow.down.circle"
-          title={
-            install.retry
-              ? m(msg`Retry installing ${{ provider: providerName }}`)
-              : m(msg`Install ${{ provider: providerName }}`)
-          }
-          busy={pending}
-          disabled={installError !== null}
-          onPress={() =>
-            void run(() =>
-              runAtomCommand(appAtomRegistry, serverEnvironment.startProviderInstall, target),
-            )
-          }
-        />
-      ) : null}
-      {install?.kind === "running" && install.operationId !== null ? (
-        <ActionRow
-          key="cancel-install"
-          icon="xmark.circle"
-          title={m(msg`Cancel installing ${{ provider: providerName }}`)}
+          key="continue-agent"
+          icon="globe"
+          title={m(msg("Continue authentication"))}
           disabled={pending}
-          onPress={() => {
-            const operationId = install.operationId!;
-            void run(() =>
-              runAtomCommand(appAtomRegistry, serverEnvironment.cancelProviderInstall, {
-                environmentId,
-                input: { instanceId, operationId },
-              }),
-            );
-          }}
+          onPress={() => void openAgentPage(agentAction)}
         />
       ) : null}
-      {needsExternalSetup && provider.setup?.documentationUrl ? (
-        <ActionRow
-          key="docs"
-          icon="arrow.up.right"
-          title={m(msg("Docs"))}
-          onPress={() => openUrl(provider.setup!.documentationUrl!)}
-        />
-      ) : null}
-      {interaction?.type === "deviceCode" ? (
-        <TextBlock
-          key="device-code"
-          lines={[m(msg`Enter code ${{ code: interaction.userCode }} on the sign-in page.`)]}
-        />
-      ) : null}
-      {url !== null && !needsConsent ? (
+      {url === null ? null : (
         <ActionRow
           key="open"
           icon="globe"
           title={m(msg("Open sign-in page"))}
-          onPress={() => openUrl(url)}
-        />
-      ) : null}
-      {needsConsent ? (
-        <ActionRow
-          key="consent"
-          icon="globe"
-          title={m(msg("Allow and show the sign-in link"))}
           disabled={disabled}
-          onPress={() => {
-            const id = interaction.id;
-            void send({ type: "browser", action: "accept" }).then((sent) => {
-              if (sent) setConsented(id);
-            });
-          }}
+          onPress={() => void openSignInPage(url)}
+        />
+      )}
+      {interaction?.type === "deviceCode" ? (
+        <TextBlock
+          key="device-code"
+          lines={[m(msg`Enter code ${{ code: interaction.userCode }} on the sign-in page.`)]}
         />
       ) : null}
       {interaction?.type === "terminal"
@@ -563,71 +740,6 @@ export function ProviderAccount(props: {
             />,
           ]
         : null}
-      {active && state.flowId ? (
-        <ActionRow
-          icon="xmark.circle"
-          title={m(msg`Cancel ${{ provider: name }} sign-in`)}
-          disabled={pending}
-          onPress={() => {
-            const flowId = state.flowId!;
-            void run(() =>
-              runAtomCommand(appAtomRegistry, serverEnvironment.cancelProviderAuth, {
-                environmentId,
-                input: { instanceId, flowId },
-              }),
-            );
-          }}
-        />
-      ) : null}
-      {canSignIn && methods.length > 1 ? (
-        methods.map((method) => (
-          <ActionRow
-            key={method.id}
-            icon="person.crop.circle"
-            title={
-              signedIn && method.id !== OTHER_CHATGPT_ACCOUNT_METHOD
-                ? m(msg`Change account: ${{ method: method.name }}`)
-                : // ChatGPT's say what they do, such as "Use a different ChatGPT account".
-                  isChatGptMethod(method)
-                  ? method.name
-                  : m(msg`Sign in with ${{ method: method.name }}`)
-            }
-            disabled={disabled}
-            onPress={() => start(method.id)}
-          />
-        ))
-      ) : canSignIn ? (
-        <ActionRow
-          icon="person.crop.circle"
-          title={signedIn ? m(msg("Change account")) : m(msg("Sign in"))}
-          busy={pending}
-          disabled={disabled}
-          onPress={() => start()}
-        />
-      ) : null}
-      {canRemoveMethod && !active
-        ? methods
-            .filter((method) => method.canRemove)
-            .map((method) => (
-              <ActionRow
-                key={`remove:${method.id}`}
-                icon="trash"
-                title={m(msg`Remove incomplete connection: ${{ method: method.name }}`)}
-                destructive
-                disabled={disabled}
-                onPress={() => void removeMethod(method)}
-              />
-            ))
-        : null}
-      {canSignOut ? (
-        <ActionRow
-          icon="rectangle.portrait.and.arrow.right"
-          title={m(msg("Sign out"))}
-          destructive
-          disabled={disabled}
-          onPress={() => void signOut()}
-        />
-      ) : null}
     </GroupedSection>
   );
 }
@@ -649,27 +761,19 @@ export function InstallProgress({ percent }: { readonly percent: number }) {
   );
 }
 
-/** apps/mobile's ProviderAccountSummary: the account email stays masked until tapped. */
+/** apps/mobile's account row: what the account is, and the one button for what it needs next. */
 function ProviderAccountSummary(props: {
   readonly provider: ServerProvider;
   readonly name: string;
   readonly status: string | null | undefined;
+  /** Masked until tapped. */
   readonly email: string | undefined;
+  readonly trailing: ReactNode;
 }) {
   const theme = useTheme();
   const [revealed, setRevealed] = useState(false);
   const content = (
-    <View
-      layout={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 12,
-        paddingLeft: 18,
-        paddingRight: 18,
-        paddingTop: 14,
-        paddingBottom: 14,
-      }}
-    >
+    <>
       <ProviderIcon driver={props.provider.driver} iconUrl={props.provider.iconUrl} size={22} />
       <View layout={{ flex: 1, gap: 4 }}>
         <Text fontSize={17} color={theme.foreground} numberOfLines={1} iosRenderer="core-text">
@@ -681,8 +785,36 @@ function ProviderAccountSummary(props: {
             : (props.status ?? "")}
         </Text>
       </View>
+    </>
+  );
+  return (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 12,
+        minHeight: 64,
+        paddingLeft: 18,
+        paddingRight: 18,
+        paddingTop: 10,
+        paddingBottom: 10,
+      }}
+    >
+      {props.email ? (
+        <Pressable onPress={() => setRevealed((value) => !value)} layout={ACCOUNT_SUMMARY_LAYOUT}>
+          {content}
+        </Pressable>
+      ) : (
+        <View layout={ACCOUNT_SUMMARY_LAYOUT}>{content}</View>
+      )}
+      {props.trailing ? <View layout={{ flexShrink: 0 }}>{props.trailing}</View> : null}
     </View>
   );
-  if (!props.email) return content;
-  return <Pressable onPress={() => setRevealed((value) => !value)}>{content}</Pressable>;
 }
+
+const ACCOUNT_SUMMARY_LAYOUT = {
+  flex: 1,
+  flexDirection: "row",
+  alignItems: "center",
+  gap: 12,
+} as const;
