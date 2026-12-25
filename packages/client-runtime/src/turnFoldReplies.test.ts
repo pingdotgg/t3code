@@ -26,6 +26,45 @@ describe("turnFoldReplies", () => {
     expect([...selectRetainedTurnFoldAssistantIds(entries)]).toEqual(["context"]);
   });
 
+  it("folds a brief background update only once a newer reply replaces it", () => {
+    const wake = { kind: "background-wake" } as const;
+    const reply = (id: string, text = "Waiting on one more review."): TurnFoldReplyEntry => ({
+      kind: "assistant",
+      id,
+      text,
+    });
+    const retained = (...entries: TurnFoldReplyEntry[]) => [
+      ...selectRetainedTurnFoldAssistantIds(entries),
+    ];
+    const answer = reply("answer", "Do not deploy.");
+    const update = reply("update");
+    const final = reply("final", "Both reviews approved.");
+    expect(retained(answer, wake, update, wake, final)).toEqual(["answer"]);
+    // Findings and screenshots stay, even when a tool call ends their run.
+    const report = reply("report", "x".repeat(400));
+    const shot = reply("shot", "![After](/tmp/after.png)");
+    expect(retained(answer, wake, report, { kind: "work" }, wake, shot, wake, final)).toEqual([
+      "answer",
+      "report",
+      "shot",
+    ]);
+    // Nothing replaced it: the next wake never replied, or the user steered after reading it.
+    expect(retained(answer, wake, update, wake)).toEqual(["answer", "update"]);
+    const steer = { kind: "steer" } as const;
+    const progress = reply("progress", "Checking the logs now.");
+    expect(retained(answer, wake, update, wake, progress, { kind: "work" }, steer, final)).toEqual([
+      "answer",
+      "update",
+    ]);
+    // A steer turns the wake run into an answer to the user, even if another notice lands first.
+    expect(retained(answer, wake, steer, wake, reply("steered"), wake, final)).toEqual([
+      "answer",
+      "steered",
+    ]);
+    // The prompt's run said nothing, so the first update is its answer.
+    expect(retained({ kind: "work" }, wake, update, wake, final)).toEqual(["update"]);
+  });
+
   describe("a short sign-off after an answer", () => {
     const answer = {
       kind: "assistant",

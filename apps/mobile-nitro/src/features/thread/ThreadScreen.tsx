@@ -1588,6 +1588,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     error: historyError,
   } = useAtomValue(environmentThreadDetails.historyAtom(threadRef));
   const toolCallVisibility = useAtomValue(preferencesAtom, (p) => p.toolCallVisibility);
+  const foldBackgroundUpdates = useAtomValue(preferencesAtom, (p) => p.foldBackgroundUpdates);
   const openAtLastUserMessage = useAtomValue(
     preferencesAtom,
     (p) => p.openThreadsAtLastUserMessage,
@@ -1748,6 +1749,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       feedCache,
       {
         toolCallVisibility,
+        foldBackgroundUpdates,
         revealedMessageId,
         windowsHost,
         hasSubagents,
@@ -1888,7 +1890,13 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       setOpenAnchorKey(lastUserMessage.key);
     }
     if (jumpId !== null) {
-      const step = threadMessageJumpStep({ sourceId: jumpId, feed, presented, latestRun });
+      const step = threadMessageJumpStep({
+        sourceId: jumpId,
+        feed,
+        presented,
+        latestRun,
+        display: { toolCallVisibility, foldBackgroundUpdates, hasSubagents },
+      });
       if (step._tag === "show") {
         const { id: key } = step.entry;
         setOpenAnchorKey(null);
@@ -2065,6 +2073,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     threadId,
     threadKey,
     toolCallVisibility,
+    foldBackgroundUpdates,
     windowsDrivePaths,
     windowsHost,
     worktreeSetupProps,

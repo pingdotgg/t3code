@@ -1898,6 +1898,8 @@
   "c7b50f76847131da": "hide tab",
   "7ed2027465e3ed51": "issues tab",
   "009cca2f3dd7fb4d": "Chat",
+  "8d657deca274c0d6": "Fold short subagent and pull request updates once a newer reply replaces them. Expand the work duration to see them again.",
+  "344b046f45cf423f": "Fold background updates",
   "4089d455429d86eb": "follow-ups",
   "b20b211e83d282ce": "queue",
   "70e10e8240b25752": "steer",

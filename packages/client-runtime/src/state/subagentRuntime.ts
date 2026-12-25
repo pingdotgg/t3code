@@ -150,6 +150,11 @@ export function createSubagentWakeMatcher() {
   };
 }
 
+/** A pull request or monitor update. It names no launching turn, so it continues the one above. */
+export function isMonitorWake(item: OrchestrationV2TurnItem | undefined): boolean {
+  return item?.type === "notification" && item.source.kind === "monitor";
+}
+
 export function waitingOnSubagentsLabel(count: number, resolve: M = mSource): string {
   return resolve(
     msg`${plural(
