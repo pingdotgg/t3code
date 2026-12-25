@@ -767,7 +767,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     window: BrowserWindow,
     enabled: boolean,
   ) {
-    if (hostPlatform === "linux") {
+    if (
+      hostPlatform === "linux" &&
+      app.commandLine.getSwitchValue("ozone-platform") === "wayland"
+    ) {
       yield* attempt({ operation: "frameCapture.holdCaptureLock" }, () =>
         holdCaptureLock(window, !enabled),
       ).pipe(Effect.ignore({ log: "Warn" }));
