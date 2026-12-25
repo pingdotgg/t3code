@@ -66,6 +66,7 @@ function keepKnownLatestVersion(previous: ServerProvider, probed: ServerProvider
 }
 
 const FAILED_CHECK_RECHECK_DELAY = "30 seconds";
+const OVERDUE_DEMAND_RECHECK_DELAY = Duration.seconds(15);
 // Bounds `provider.refresh` so a stalled or long-lived enrichment cannot wedge callers indefinitely.
 const ENRICHMENT_REFRESH_TIMEOUT = Duration.seconds(25);
 
@@ -157,6 +158,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   });
   const settingsRef = yield* Ref.make(initialSettings);
   const recheckPendingRef = yield* Ref.make(false);
+  // An interval elapsed with no client in the foreground, and nothing has been checked since.
+  const overdueRef = yield* Ref.make(false);
   const refreshIntervalChanges = yield* Queue.sliding<void>(1);
   const firstCheck = yield* Deferred.make<void>();
   const enrichmentFiberRef = yield* Ref.make<Fiber.Fiber<void, unknown> | null>(null);
@@ -329,6 +332,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     const probedSnapshot = yield* input.checkProvider.pipe(
       Effect.provideService(DeferringFailedCheck, options?.deferFailure === true),
     );
+    yield* Ref.set(overdueRef, false);
     // One failed periodic check over a ready provider is often transient; recheck before showing it.
     if (
       options?.deferFailure === true &&
@@ -522,6 +526,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       yield* checkUsageLimits,
     );
     if (probed === undefined) return;
+    yield* Ref.set(overdueRef, false);
     const next = yield* Ref.modify(snapshotStateRef, (state) => {
       if (!state.snapshot.enabled || state.snapshot.auth.status === "unauthenticated") {
         return [null, state] as const;
@@ -656,7 +661,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     yield* usageRefreshSemaphore.withPermits(1)(applyUsageLimitsProbe(usageRead));
   });
 
-  const shouldRefreshOnInterval = Effect.gen(function* () {
+  const intervalDecision = Effect.gen(function* () {
     const state = yield* Ref.get(snapshotStateRef);
     // A disabled instance has nothing to probe; a periodic check would only
     // republish a snapshot that differs in checkedAt.
@@ -664,14 +669,14 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       !state.snapshot.enabled ||
       (!intervalUsageRead(state.snapshot) && !needsProviderRefresh(state.snapshot))
     ) {
-      return false;
+      return "nothingToRefresh" as const;
     }
     const instanceId = state.snapshot.instanceId;
     const [genericDemand, instanceDemand] = yield* Effect.all([
       host.shouldRunBackgroundWork({ type: "provider-status" }),
       host.shouldRunBackgroundWork({ type: "provider-status", instanceId }),
     ]);
-    return genericDemand || instanceDemand;
+    return genericDemand || instanceDemand ? ("refresh" as const) : ("noDemand" as const);
   });
 
   const getRefreshInterval =
@@ -706,40 +711,33 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   ).pipe(Effect.forkScoped);
 
   yield* Effect.forever(
-    Effect.all([getRefreshInterval, Ref.get(recheckPendingRef)]).pipe(
-      Effect.flatMap(([configuredInterval, recheckPending]) => {
-        const refreshInterval =
-          recheckPending && Duration.toMillis(Duration.fromInputUnsafe(configuredInterval)) > 0
+    Effect.gen(function* () {
+      const interval = Duration.fromInputUnsafe(yield* getRefreshInterval);
+      const enabled = Duration.toMillis(interval) > 0;
+      const recheckPending = yield* Ref.get(recheckPendingRef);
+      if (!enabled) yield* Ref.set(overdueRef, false);
+      const overdue = yield* Ref.get(overdueRef);
+      const delay = !enabled
+        ? "60 seconds"
+        : overdue
+          ? Duration.min(interval, OVERDUE_DEMAND_RECHECK_DELAY)
+          : recheckPending
             ? FAILED_CHECK_RECHECK_DELAY
-            : configuredInterval;
-        // oxlint-disable-next-line effecttsgo/race-first-with-sleep-to-timeout -- races the interval against a settings-change signal, not a timeout
-        return Effect.raceFirst(
-          Effect.sleep(
-            Duration.toMillis(Duration.fromInputUnsafe(refreshInterval)) <= 0
-              ? "60 seconds"
-              : refreshInterval,
-          ).pipe(Effect.as(true)),
-          Queue.take(refreshIntervalChanges).pipe(Effect.as(false)),
-        ).pipe(
-          Effect.flatMap((intervalElapsed) =>
-            intervalElapsed && Duration.toMillis(Duration.fromInputUnsafe(refreshInterval)) > 0
-              ? shouldRefreshOnInterval.pipe(
-                  Effect.flatMap((shouldRefresh) =>
-                    shouldRefresh
-                      ? Ref.set(recheckPendingRef, false).pipe(
-                          Effect.andThen(
-                            refreshSemaphore.withPermits(1)(refreshOnInterval(!recheckPending)),
-                          ),
-                        )
-                      : Effect.void,
-                  ),
-                )
-              : Effect.void,
-          ),
-        );
-      }),
-      Effect.ignoreCause({ log: true }),
-    ),
+            : interval;
+      // oxlint-disable-next-line effecttsgo/race-first-with-sleep-to-timeout -- races the interval against a settings-change signal, not a timeout
+      const elapsed = yield* Effect.raceFirst(
+        Effect.sleep(delay).pipe(Effect.as(true)),
+        Queue.take(refreshIntervalChanges).pipe(Effect.as(false)),
+      );
+      if (!elapsed || !enabled) return;
+      // Another check ran during the short wait, so the next one is a full interval away.
+      if (overdue && !(yield* Ref.get(overdueRef))) return;
+      const decision = yield* intervalDecision;
+      yield* Ref.set(overdueRef, decision === "noDemand");
+      if (decision !== "refresh") return;
+      yield* Ref.set(recheckPendingRef, false);
+      yield* refreshSemaphore.withPermits(1)(refreshOnInterval(!recheckPending));
+    }).pipe(Effect.ignoreCause({ log: true })),
   ).pipe(
     (loop) => (input.delayFirstInterval ? Effect.andThen(Deferred.await(firstCheck), loop) : loop),
     // Runs for the provider's lifetime; under this span every check would join one endless trace.
