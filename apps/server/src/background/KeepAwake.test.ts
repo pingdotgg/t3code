@@ -282,11 +282,17 @@ it.effect("a native subagent still running after its turn ended keeps the machin
     yield* ask("nested");
     expect(yield* KeepAwake.hasActiveWork).toBe(false);
     expect(yield* KeepAwake.hasProviderWork).toBe(true);
-    // A workflow's members are in its child thread, and its request does not name one of them.
+    // A workflow's members are in its child thread and count through the workflow.
     yield* insertSubagent("workflow", "node-1", "thread-1", "workflow-thread");
     yield* insertSubagent("member", "workflow-root", "workflow-thread");
     expect(yield* KeepAwake.hasActiveWork).toBe(true);
     yield* ask("workflow");
+    expect(yield* KeepAwake.hasActiveWork).toBe(false);
+    // A session release ends the workflow's row but not its members'.
+    yield* sql`UPDATE orchestration_v2_projection_subagents SET status = 'interrupted'
+      WHERE subagent_id = 'workflow'`;
+    yield* sql`UPDATE orchestration_v2_projection_runtime_requests SET status = 'cancelled'
+      WHERE runtime_request_id = 'request-workflow'`;
     expect(yield* KeepAwake.hasActiveWork).toBe(false);
     // A sibling that is still working keeps the hold.
     yield* insertSubagent("sibling", "node-1");
@@ -437,7 +443,7 @@ it.effect("a large unrelated event between work changes does not overflow the wo
   ),
 );
 
-it.effect("work is read again when a subagent starts or ends, not on its progress", () =>
+it.effect("work is read again when a subagent ends, not on its progress", () =>
   Effect.gen(function* () {
     const store = yield* OrchestrationEventStore.OrchestrationEventStore;
     const now = yield* DateTime.now;
@@ -492,14 +498,11 @@ it.effect("work is read again when a subagent starts or ends, not on its progres
       yield* store.publishCommitted(events);
     });
     yield* publish("a", "running");
-    expect(yield* Queue.take(signals)).toBe(2);
     yield* publish("a", "running", "Reading");
-    yield* publish("a", "running", "Writing");
     yield* publish("a", "completed");
-    expect(yield* Queue.take(signals)).toBe(3);
-    // It started before this subscription, so only its end arrives.
+    expect(yield* Queue.take(signals)).toBe(2);
     yield* publish("b", "completed");
-    expect(yield* Queue.take(signals)).toBe(4);
+    expect(yield* Queue.take(signals)).toBe(3);
   }).pipe(
     Effect.provide(
       OrchestrationEventStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),

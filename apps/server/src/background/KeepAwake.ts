@@ -30,7 +30,6 @@ const workEvents: ReadonlySet<OrchestrationV2DomainEvent["type"]> = new Set([
   "run.created",
   "run.updated",
   "provider-thread.updated",
-  "subagent.updated",
   "runtime-request.updated",
   "thread.pull-request-synced",
   "thread.pull-request-link-updated",
@@ -41,6 +40,15 @@ const workEvents: ReadonlySet<OrchestrationV2DomainEvent["type"]> = new Set([
   "thread.settled",
   "thread.deleted",
 ]);
+
+// A subagent starts during a run, whose own events read work again, so only its end matters here.
+// Skipping the rest keeps its frequent progress updates from reading the database.
+const canChangeWork = (event: OrchestrationV2DomainEvent) =>
+  event.type === "subagent.updated"
+    ? event.payload.origin === "provider_native" &&
+      event.payload.status !== "pending" &&
+      event.payload.status !== "running"
+    : workEvents.has(event.type);
 
 // ES_CONTINUOUS | ES_SYSTEM_REQUIRED, held by the calling thread until the script ends.
 const WINDOWS_HOLD_SCRIPT = `$t = Add-Type -Name Power -Namespace T3 -PassThru -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);'; [void]$t::SetThreadExecutionState([uint32]2147483649); [Console]::Out.WriteLine()`;
@@ -200,12 +208,19 @@ const runningNativeSubagent = (sql: SqlClient.SqlClient, condition = sql`1`) => 
             SELECT 1 FROM orchestration_v2_projection_runs AS run
             WHERE run.run_id = subagent.run_id AND run.status IN ('waiting', 'rolled_back')
           )
+          -- One in another subagent's own thread, such as a workflow member, counts through that
+          -- subagent: a session release ends only the outer row.
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_subagents AS outer_subagent
+            WHERE outer_subagent.child_thread_id = subagent.thread_id
+              AND outer_subagent.origin = 'provider_native'
+          )
           AND ${condition}
       )
 `;
 
 // A background subagent's request belongs to no run, and the subagent still reads as running. It
-// also blocks the subagents above it. A workflow's request does not say which member asks.
+// also blocks the subagents above it.
 const notWaitingOnPerson = (sql: SqlClient.SqlClient) => sql`
           subagent.subagent_id NOT IN (
             WITH RECURSIVE asking(id) AS (
@@ -221,16 +236,6 @@ const notWaitingOnPerson = (sql: SqlClient.SqlClient) => sql`
                 ON blocked.subagent_id = asking.id
             )
             SELECT id FROM asking WHERE id IS NOT NULL
-            UNION ALL
-            SELECT member.subagent_id
-            FROM asking
-            CROSS JOIN orchestration_v2_projection_subagents AS workflow
-              ON workflow.subagent_id = asking.id
-            CROSS JOIN orchestration_v2_projection_subagents AS member
-              INDEXED BY orchestration_v2_projection_subagents_thread_idx
-              ON member.thread_id = workflow.child_thread_id
-            WHERE CASE WHEN json_valid(workflow.payload_json)
-              THEN json_type(workflow.payload_json, '$.workflow') END IS NOT NULL
           )
 `;
 
@@ -309,39 +314,17 @@ export const activeWork = Effect.fn("KeepAwake.activeWork")(function* (
   return Stream.unwrap(
     events.latestApplicationSequence.pipe(
       retryWithBackoff("keep-awake could not read the event cursor"),
-      Effect.map((afterSequence) => {
-        const openSubagents = new Set<string>();
-        return Stream.concat(
+      Effect.map((afterSequence) =>
+        Stream.concat(
           Stream.succeed(undefined),
           // Filter before the live buffer so streaming message updates are never queued or sized.
-          events
-            .streamProjectedApplicationEvents({
-              afterSequence,
-              filter: (stored) => "event" in stored && workEvents.has(stored.event.type),
-              project: (stored) => ({
-                sequence: stored.sequence,
-                subagent:
-                  "event" in stored && stored.event.type === "subagent.updated"
-                    ? { id: stored.event.payload.id, status: stored.event.payload.status }
-                    : undefined,
-              }),
-            })
-            .pipe(
-              // Progress on an open subagent changes nothing. Not in `filter` above: replay and the
-              // live buffer both call that for one event, so it must not depend on earlier calls.
-              Stream.filter(({ subagent }) => {
-                if (subagent === undefined) return true;
-                if (subagent.status !== "pending" && subagent.status !== "running") {
-                  openSubagents.delete(subagent.id);
-                  return true;
-                }
-                if (openSubagents.has(subagent.id)) return false;
-                openSubagents.add(subagent.id);
-                return true;
-              }),
-            ),
-        );
-      }),
+          events.streamProjectedApplicationEvents({
+            afterSequence,
+            filter: (stored) => "event" in stored && canChangeWork(stored.event),
+            project: ({ sequence }) => ({ sequence }),
+          }),
+        ),
+      ),
     ),
   ).pipe(
     Stream.mapEffect(() => hasWork),
