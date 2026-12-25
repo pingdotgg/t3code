@@ -3106,6 +3106,46 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("stores long tool output as it grows and completes it when the turn ends", () =>
+    Effect.gen(function* () {
+      const chunks = Array.from(
+        { length: 256 },
+        (_, index) => `${String(index).padStart(4, "0")} ${"x".repeat(1018)}\n`,
+      );
+      const acp = yield* openAcpHarness({
+        runtime: {
+          onPrompt: Effect.fn("longToolOutput.onPrompt")(function* (_p, _o, ctrl) {
+            yield* emit(
+              ctrl,
+              u.tc("report", "Report", "other", "in_progress"),
+              ...chunks.map((chunk) => u.tcc("report", chunk)),
+              u.done("report"),
+              // This tool has ended, but the terminal it started prints until the turn does.
+              u.tc("server", "Start server", "other", "in_progress", {
+                content: [{ type: "terminal", terminalId: "server-terminal" }],
+              }),
+              u.done("server"),
+              ...chunks.map((chunk) => u.termChunk("server-terminal", chunk)),
+            );
+            return END_TURN;
+          }),
+        },
+      });
+      yield* acp.thread.turn("run");
+      for (const nativeId of ["report", "server"]) {
+        const rows = acp.items().filter((item) => item.nativeItemRef?.nativeId === nativeId);
+        const last = rows.at(-1);
+        assert.isBelow(rows.length, 60, nativeId);
+        assert.isTrue(last?.type === "dynamic_tool" && last.status === "completed", nativeId);
+        assert.include(
+          JSON.stringify(last),
+          JSON.stringify(chunks.join("")).slice(1, -1),
+          nativeId,
+        );
+      }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("stores streamed ACP command output when the turn fails", () =>
     Effect.gen(function* () {
       const acp = yield* openAcpHarness({
