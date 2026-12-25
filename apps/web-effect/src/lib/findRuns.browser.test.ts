@@ -5,7 +5,7 @@ import {
 import { expect, it } from "vite-plus/test";
 
 import { collectFindRuns, findRangesIn, findRunRange, splitMathRange } from "./findRuns.ts";
-import { markdownFindText } from "./wordsMarkdown.ts";
+import { markdownFindText, renderWordsHtml } from "./wordsMarkdown.ts";
 
 const scope = (html: string) => {
   const element = document.createElement("div");
@@ -48,13 +48,16 @@ it("finds a search snippet's phrase across a message's repeated spaces, as apps/
 
 it("counts an off-screen piece's phrase across repeated spaces, but not across two blocks, as apps/web (#51477)", () => {
   const count = (markdown: string, query: string) =>
-    countThreadSearchOccurrences(markdownFindText(markdown, undefined), query);
+    countThreadSearchOccurrences(markdownFindText(renderWordsHtml(markdown), undefined), query);
   expect(count("Please deploy  Café today", "deploy Café")).toBe(1);
   expect(count("deploy\n\nCafé", "deploy Café")).toBe(0);
 });
 
 it("counts an off-screen piece's code and image file chips by their labels, as apps/web (#51470)", () => {
-  const text = markdownFindText("Read `src/main.ts` and ![notes](docs/report.pdf).", "/repo");
+  const text = markdownFindText(
+    renderWordsHtml("Read `src/main.ts` and ![notes](docs/report.pdf)."),
+    "/repo",
+  );
   expect(countThreadSearchOccurrences(text, "main.ts")).toBe(1);
   expect(countThreadSearchOccurrences(text, "report.pdf")).toBe(1);
 });
@@ -72,7 +75,7 @@ it("reads collapsed spaces as shown for file find and highlights the original te
 
 it("finds a descriptive file link by its label, not its hidden filename, as apps/web (#53085)", () => {
   const text = markdownFindText(
-    "[Get the `notes.ts` packet](/repo/cases.zip) and [notes.ts](/repo/notes.ts)",
+    renderWordsHtml("[Get the `notes.ts` packet](/repo/cases.zip) and [notes.ts](/repo/notes.ts)"),
     "/repo",
   );
   expect(countThreadSearchOccurrences(text, "packet")).toBe(1);

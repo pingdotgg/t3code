@@ -1,7 +1,7 @@
 import { THREAD_FIND_BLOCK_TAGS } from "./threadFindBlockTags.ts";
 
 // About one screen of rendered Markdown.
-export const MARKDOWN_PIECE_TARGET_SIZE = 4 * 1024;
+const MARKDOWN_PIECE_TARGET_SIZE = 4 * 1024;
 // One block past this is too slow to render at once.
 export const MARKDOWN_PIECE_MAX_SIZE = 128 * 1024;
 /** Roughly how much an element adds to a block's size, in characters of text. */
