@@ -145,8 +145,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
     return clearAutoAdvance;
   }, [activeQuestion?.id, disabled]);
 
-  // Typing replaces the picked option, so its delayed advance must not carry off the draft.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stops the auto-advance timer once the answer draft has text
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- typing replaces the picked option, so it stops that option's auto-advance timer
   useEffect(() => {
     if (progress.customAnswer.length === 0 || autoAdvanceTimerRef.current === null) return;
     window.clearTimeout(autoAdvanceTimerRef.current);

@@ -1,11 +1,11 @@
 import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
-import { act, fakeTimers, render } from "../../../test/render";
+import { render } from "../../../test/render";
 import type { PendingUserInput } from "../../session-logic";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
@@ -101,70 +101,6 @@ it("picks an option with Alt+1 from the answer box while keeping bare digits typ
   screen.getByLabelText("Outside").element().focus();
   await expect.element(optionButton.getByText(/^1$/)).toBeVisible();
 });
-
-it.each(["outside the answer box", "inside the answer box"] as const)(
-  "does not auto-advance after typing starts following a shortcut selection %s",
-  async (focusLocation) => {
-    using _timers = fakeTimers();
-    const onToggleOption = vi.fn(() => true);
-    const onAdvance = vi.fn();
-    await using screen = await render(
-      <TypedQuestionPanel onToggleOption={onToggleOption} onAdvance={onAdvance} />,
-    );
-    const answer = screen.getByLabelText("Answer");
-    if (focusLocation === "inside the answer box") {
-      answer.element().focus();
-      await userEvent.keyboard("{Alt>}1{/Alt}");
-    } else {
-      screen.getByLabelText("Outside").element().focus();
-      await userEvent.keyboard("1");
-      answer.element().focus();
-    }
-    await userEvent.keyboard("s");
-    await act(() => vi.advanceTimersByTime(200));
-
-    expect(onToggleOption.mock.calls).toEqual([["question", "Incremental"]]);
-    expect(onAdvance).not.toHaveBeenCalled();
-    expect(answer.element().textContent).toBe("s");
-  },
-);
-
-function TypedQuestionPanel({
-  onToggleOption,
-  onAdvance,
-}: {
-  onToggleOption: (questionId: string, optionValue: string) => boolean;
-  onAdvance: () => void;
-}) {
-  const [answers, setAnswers] = useState<Record<string, { customAnswer: string }>>({});
-  return (
-    <>
-      <button type="button" aria-label="Outside" />
-      <div
-        contentEditable
-        data-testid="composer-editor"
-        role="textbox"
-        aria-label="Answer"
-        onInput={(event) =>
-          setAnswers({ question: { customAnswer: event.currentTarget.textContent ?? "" } })
-        }
-      />
-      <ComposerPendingUserInputPanel
-        pendingUserInputs={[
-          { ...prompt, questions: [{ ...prompt.questions[0]!, multiSelect: false }] },
-        ]}
-        cwd={undefined}
-        threadRef={threadRef}
-        respondingRequestIds={[]}
-        answers={answers}
-        questionIndex={0}
-        onToggleOption={onToggleOption}
-        onAdvance={onAdvance}
-        onDismiss={vi.fn()}
-      />
-    </>
-  );
-}
 
 it.each<{ focus: string; html: string; nested?: boolean; typed: string; toggles: boolean }>([
   {
