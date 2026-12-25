@@ -18,6 +18,7 @@ import {
   vi,
 } from "vite-plus/test";
 
+import * as NodeEvents from "node:events";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import { testChromiumLaunchOptions } from "./testChromium.testkit.ts";
 import { SessionControl } from "./SessionControl.ts";
@@ -203,7 +204,12 @@ describe("server browser capture deadlines", () => {
           outcome = cause;
         });
       const evaluation = control.agent("agent", () =>
-        ServerBrowserPage.evaluate(cdp, { expression: "document.title" }, 1_000),
+        ServerBrowserPage.evaluate(
+          new NodeEvents.EventEmitter() as unknown as Page,
+          cdp,
+          { expression: "document.title" },
+          1_000,
+        ),
       );
 
       await vi.advanceTimersByTimeAsync(3_000);
@@ -740,6 +746,7 @@ describe("server browser element refs", () => {
   it("evaluates top-level await and returns the last expression's value", async () => {
     await page.setContent("<title>Ready</title>");
     const result = await ServerBrowserPage.evaluate(
+      page,
       cdp,
       { expression: "await Promise.resolve(); document.title" },
       5_000,
@@ -752,12 +759,13 @@ describe("server browser element refs", () => {
       expression: "({ answer: 42, nested: { ready: true } })",
       returnByValue: false,
     });
-    const result = await ServerBrowserPage.evaluate(cdp, input, 5_000);
+    const result = await ServerBrowserPage.evaluate(page, cdp, input, 5_000);
     expect(result).toEqual({ answer: 42, nested: { ready: true } });
   });
 
   it("still awaits the promise an async function returns", async () => {
     const result = await ServerBrowserPage.evaluate(
+      page,
       cdp,
       { expression: "(async () => { await 0; return 1 })()" },
       5_000,
@@ -767,6 +775,7 @@ describe("server browser element refs", () => {
 
   it("does not rerun an expression whose SyntaxError is thrown at runtime", async () => {
     const evaluation = ServerBrowserPage.evaluate(
+      page,
       cdp,
       { expression: "window.runs = (window.runs ?? 0) + 1; new Function('await 0')" },
       5_000,
@@ -783,6 +792,7 @@ describe("server browser element refs", () => {
     });
     await page.goto("http://preview.test/");
     const evaluation = ServerBrowserPage.evaluate(
+      page,
       cdp,
       {
         expression:
@@ -800,6 +810,7 @@ describe("server browser element refs", () => {
     );
     await page.goto("http://preview.test/");
     const result = await ServerBrowserPage.evaluate(
+      page,
       cdp,
       { expression: "await 0; location.reload(); ({ clicked: true })" },
       5_000,
@@ -1145,7 +1156,12 @@ describe("server browser evaluate", () => {
         method === "Runtime.evaluate" ? classic.promise : Promise.resolve({}),
       );
       const cdp = { send } as unknown as CDPSession;
-      const evaluation = ServerBrowserPage.evaluate(cdp, { expression: "await 0; 1" }, 10);
+      const evaluation = ServerBrowserPage.evaluate(
+        new NodeEvents.EventEmitter() as unknown as Page,
+        cdp,
+        { expression: "await 0; 1" },
+        10,
+      );
       const rejected = expect(evaluation).rejects.toMatchObject({
         tag: "PreviewAutomationTimeoutError",
       });
