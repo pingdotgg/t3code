@@ -842,7 +842,7 @@ describe("mobile task permissions", () => {
   });
 });
 
-describe("mobile handoff preview and submission", () => {
+describe("mobile handoff submission", () => {
   it("follows project enablement and provider availability for the selected destination", async () => {
     state.grantedEnvironments.add("secondary");
     const instanceId = ProviderInstanceId.make("antigravity");
@@ -924,27 +924,20 @@ describe("mobile handoff preview and submission", () => {
     };
 
     const disabled = useThreadComposerState(NO_SIDE_CHATS);
-    expect(disabled.pendingHandoff).toBeNull();
     expect(await disabled.onSendMessage()).toBeNull();
     expect(state.enqueue).not.toHaveBeenCalled();
     expect(state.clearDraft).not.toHaveBeenCalled();
 
     projectOverride.enabled = true;
-    expect(useThreadComposerState(NO_SIDE_CHATS).pendingHandoff).toEqual({
-      from: [source],
-      to: selection,
-    });
 
     provider.availability = "unavailable";
     const unavailable = useThreadComposerState(NO_SIDE_CHATS);
-    expect(unavailable.pendingHandoff).toBeNull();
     expect(await unavailable.onSendMessage()).toBeNull();
     expect(state.enqueue).not.toHaveBeenCalled();
     expect(state.clearDraft).not.toHaveBeenCalled();
 
     provider.availability = "available";
     const available = useThreadComposerState(NO_SIDE_CHATS);
-    expect(available.pendingHandoff).toEqual({ from: [source], to: selection });
     expect(await available.onSendMessage()).toBe("message");
     expect(state.enqueue).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
