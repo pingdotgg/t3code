@@ -1151,8 +1151,10 @@ function ModelPickerContent() {
 let native: T3UIKit | undefined;
 const uikit = () => (native ??= new T3UIKit());
 let sheet: ViewController | undefined;
+let openings = 0;
 
 function presentModelSheet(target: PickerTarget): void {
+  const opening = ++openings;
   appAtomRegistry.set(targetAtom, target);
   appAtomRegistry.set(queryAtom, "");
   appAtomRegistry.set(railAtom, null);
@@ -1173,8 +1175,9 @@ function presentModelSheet(target: PickerTarget): void {
     (text) => appAtomRegistry.set(queryAtom, text),
     () => {
       appAtomRegistry.set(queryAtom, "");
-      // The root stays mounted, so this is what stops reading the closed target.
-      appAtomRegistry.set(targetAtom, null);
+      // The root stays mounted, so this stops reading a closed task's folder. Android reports a
+      // replaced sheet's dismissal after the next one opened.
+      if (opening === openings && isDraftTarget(target)) appAtomRegistry.set(targetAtom, null);
     },
   );
 }
