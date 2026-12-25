@@ -22,8 +22,8 @@ Run the [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-
 
 ## Models and context window
 
-- **Models**: Listed from your Copilot account. **Auto** lets Copilot choose, and offers a **Tier** when your plan has more than one. Models your organization has turned off are hidden.
-- **Context window**: Models with a larger window start on the standard one. The larger window costs more, so T3 Code uses it only when you pick it.
+- **Models**: Listed from your Copilot account. **Copilot Fusion** lets Copilot choose models for each task, at the **Effort Level** you pick from those in your plan. Accounts without Fusion see **Auto** instead. Models your organization has turned off are hidden. What GitHub says about a model, such as how long its maker keeps your data or when it retires, shows under its name.
+- **Context window**: Models use their larger window when it costs the same per token as the standard one. Where it costs more, T3 Code uses it only when you pick it.
 - **Custom agents**: Your own Copilot agents and those in the project's `.github/agents` appear under **Agent** in the model picker. The thread keeps the model you picked, even if the agent names another one.
 - **Usage** shows your allowances under **Limits**. Allow **Usage access** for GitHub Copilot to see **Tokens** and **Cost** from local Copilot sessions, including CLI sessions and subagents. Forked conversations count shared calls once. Cost estimates use API prices and can differ from the credits or premium requests charged to your plan.
 - T3 Code reads individual model calls from `~/.copilot/session-state` on the server, or from `session-state` under `COPILOT_HOME`. Sessions without those records and deleted sessions that were never scanned cannot be counted.
@@ -34,6 +34,8 @@ Run the [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-
 - **Auto-accept edits**: Accepts edits inside the thread's folders and asks for the rest.
 - **Auto**: Copilot reviews its own actions and asks about the ones it is unsure of.
 - **Full access**: Runs without approval prompts, except for the few actions Copilot still asks about.
+
+Declining an action does not end the turn. Copilot is told you declined and carries on without it. Use **Stop** to end the turn.
 
 ### Your Copilot settings
 
@@ -51,9 +53,11 @@ If your company manages Copilot, its [managed settings](https://docs.github.com/
 - **Steering**: A follow-up joins the running turn. If a command is running, Copilot moves it to the background and keeps it going.
 - **Background agents**: When an agent Copilot left running finishes, its result arrives as a new turn. **Stop** also ends those agents.
 - **Fork, rewind, and `/compact`** are supported.
+- **Background commands**: A command Copilot leaves running keeps updating its output in the thread after the turn ends.
 - **Stop and resume**: **Resume** continues a stopped turn where it left off. Interrupting with a new message leaves background commands and agents running.
 - **Skills and commands**: Copilot's own skills appear in the composer's `$` menu. `/review`, `/security-review`, `/research`, `/rubber-duck`, and `/init` work as they do in the Copilot CLI.
 - **MCP servers**: Copilot loads the servers from its own config. If one needs you to sign in, T3 Code shows a sign-in link.
+- **Copilot in the terminal**: If you continue the same conversation in the Copilot CLI, close it there before you send another message in T3 Code.
 - **Images**: Images Copilot generates appear in its reply.
 - **Text generation**: Copilot can write thread titles, commit messages, and PR descriptions. Each one counts against your Copilot plan.
 
