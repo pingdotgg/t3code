@@ -110,5 +110,21 @@ describe.each(["shiki-wasm", "highlights"] as const)(
         createIncrementalHighlightedDocument(highlighter, "cobol", "pierre-dark").dispose(),
       ).not.toThrow();
     });
+
+    it("reuses the last document after dispose without creating a new tokenizer", async () => {
+      const highlighter = await getSharedHighlighter({
+        ...highlighterOptions,
+        preferredHighlighter: engine,
+      });
+      const highlight = createIncrementalHighlightedDocument(
+        highlighter,
+        "typescript",
+        "pierre-dark",
+      );
+      highlight("const a = 1;\n");
+      const finalDoc = highlight("const a = 1;\nconst b = 2;\n");
+      highlight.dispose();
+      expect(highlight("const a = 1;\nconst b = 2;\n")).toBe(finalDoc);
+    });
   },
 );
