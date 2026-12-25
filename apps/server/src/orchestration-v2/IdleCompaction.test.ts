@@ -758,6 +758,33 @@ describe("IdleCompactionService", () => {
       dispatches: 0,
     },
     {
+      label: "after expiry and the completed one-time task has no next run",
+      nextRunInMs: 60 * MINUTE_MS,
+      once: "retained",
+      otherTaskNextRunInMs: 6 * 60 * MINUTE_MS,
+      dispatches: 1,
+    },
+    {
+      label: "after expiry and the completed one-time task was removed",
+      nextRunInMs: 60 * MINUTE_MS,
+      once: "removed",
+      otherTaskNextRunInMs: 6 * 60 * MINUTE_MS,
+      dispatches: 1,
+    },
+    {
+      label: "unknown because a webhook starts it, though another task runs after expiry",
+      nextRunInMs: 60 * MINUTE_MS,
+      webhook: true,
+      otherTaskNextRunInMs: 6 * 60 * MINUTE_MS,
+      dispatches: 0,
+    },
+    {
+      label: "absent after the only one-time task finishes",
+      nextRunInMs: 60 * MINUTE_MS,
+      once: "removed",
+      dispatches: 0,
+    },
+    {
       label: "after expiry, but its checkpoint is still capturing",
       nextRunInMs: 2 * 60 * MINUTE_MS,
       capturing: true,
@@ -822,13 +849,29 @@ describe("IdleCompactionService", () => {
         lastRunError: null,
         runCount: 1,
       };
-      const tasks = [task];
+      const tasks = new Map([[taskId, task]]);
       if ("otherTaskNextRunInMs" in test) {
-        tasks.push({
+        const otherTaskId = ScheduledTaskId.make("task-2");
+        tasks.set(otherTaskId, {
           ...task,
-          id: ScheduledTaskId.make("task-2"),
+          id: otherTaskId,
           schedule: { type: "interval", everyMs: test.otherTaskNextRunInMs },
           nextRunAt: DateTime.formatIso(at(test.otherTaskNextRunInMs)),
+        });
+      }
+      if ("once" in test) {
+        tasks.set(taskId, {
+          ...task,
+          schedule: { type: "once", runAt: DateTime.formatIso(at(-MINUTE_MS)) },
+          nextRunAt: null,
+        });
+        if (test.once === "removed") tasks.delete(taskId);
+      }
+      if ("webhook" in test) {
+        tasks.set(taskId, {
+          ...task,
+          schedule: { type: "webhook", signature: null },
+          nextRunAt: null,
         });
       }
       let dispatches = 0;
@@ -873,8 +916,8 @@ describe("IdleCompactionService", () => {
           getSettings: Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, idleCompaction: "onReturn" }),
         }),
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({
-          findSettled: () => Effect.succeed(task),
-          list: () => Effect.succeed({ tasks }),
+          findSettled: (id) => Effect.succeed(tasks.get(id) ?? null),
+          list: () => Effect.succeed({ tasks: [...tasks.values()] }),
         }),
         noProviderSessions,
       );
