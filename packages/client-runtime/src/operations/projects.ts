@@ -395,6 +395,9 @@ export function getNewProjectPathPreview(newProjectsRoot: string, name: string):
   return `${withTrailingPathSeparator(newProjectsRoot)}${newProjectFolderName(name)}`;
 }
 
+/** Asks `createNew`'s permission check whether projects may go in a picked folder. */
+export const PICKED_NEW_PROJECT_PARENT = { parentDirectory: "/" } as const;
+
 /** Parent folders picked for New project, by environment. Picking the default folder forgets one. */
 export function rememberNewProjectParent(
   parents: Readonly<Record<string, string>>,

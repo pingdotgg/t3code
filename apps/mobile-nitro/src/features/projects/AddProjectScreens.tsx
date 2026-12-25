@@ -15,6 +15,7 @@ import {
   getCloneDirectoryPath,
   getDefaultCloneUrl,
   getNewProjectPathPreview,
+  PICKED_NEW_PROJECT_PARENT,
   pickNewProjectParent,
   rememberNewProjectParent,
   getNewProjectPublishTarget,
@@ -41,8 +42,6 @@ import {
 } from "@t3tools/client-runtime/state/projects";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
-  AuthFilesystemReadScope,
-  AuthFilesystemWriteScope,
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
 } from "@t3tools/contracts/auth";
@@ -1002,23 +1001,13 @@ export function AddProjectNewScreen() {
     sortAddProjectEnvironmentsByLabel(environments),
     chosen,
   );
-  const canReadFiles = useEnvironmentScope(
-    environment?.environmentId ?? null,
-    AuthFilesystemReadScope,
+  const mayPickParent = useAtomValue(
+    projectEnvironment.createNew.permissionAtom(
+      environment?.environmentId ?? null,
+      PICKED_NEW_PROJECT_PARENT,
+    ),
   );
-  const canWriteFiles = useEnvironmentScope(
-    environment?.environmentId ?? null,
-    AuthFilesystemWriteScope,
-  );
-  const canWriteSourceControl = useEnvironmentScope(
-    environment?.environmentId ?? null,
-    AuthSourceControlWriteScope,
-  );
-  const canPickParent =
-    environment?.canSetNewProjectParent === true &&
-    canReadFiles &&
-    canWriteFiles &&
-    canWriteSourceControl;
+  const canPickParent = environment?.canSetNewProjectParent === true && mayPickParent;
   const newProjectParents = useAtomValue(preferencesAtom, (prefs) => prefs.newProjectParents);
   const parentDirectory = canPickParent
     ? (newProjectParents[environment.environmentId] ?? null)

@@ -22,6 +22,7 @@ import {
   getCloneDirectoryName,
   getDefaultCloneUrl,
   getNewProjectPathPreview,
+  PICKED_NEW_PROJECT_PARENT,
   pickNewProjectParent,
   rememberNewProjectParent,
   getNewProjectPublishTarget,
@@ -61,7 +62,6 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   AuthFilesystemReadScope,
-  AuthFilesystemWriteScope,
 } from "@t3tools/contracts/auth";
 import {
   CommandId,
@@ -1284,23 +1284,13 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
     () => stringParam(props.environmentId) as EnvironmentId | null,
   );
   const environment = resolveAddProjectEnvironment(environmentOptions, selectedEnvironmentId);
-  const canReadFiles = useEnvironmentScope(
-    environment?.environmentId ?? null,
-    AuthFilesystemReadScope,
+  const mayPickParent = useAtomValue(
+    projectEnvironment.createNew.permissionAtom(
+      environment?.environmentId ?? null,
+      PICKED_NEW_PROJECT_PARENT,
+    ),
   );
-  const canWriteFiles = useEnvironmentScope(
-    environment?.environmentId ?? null,
-    AuthFilesystemWriteScope,
-  );
-  const canWriteSourceControl = useEnvironmentScope(
-    environment?.environmentId ?? null,
-    AuthSourceControlWriteScope,
-  );
-  const canPickParent =
-    environment?.canSetNewProjectParent === true &&
-    canReadFiles &&
-    canWriteFiles &&
-    canWriteSourceControl;
+  const canPickParent = environment?.canSetNewProjectParent === true && mayPickParent;
   const preferences = useAtomValue(mobilePreferencesAtom);
   const parentDirectory =
     canPickParent && AsyncResult.isSuccess(preferences)

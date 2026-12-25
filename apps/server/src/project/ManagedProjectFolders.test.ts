@@ -59,6 +59,7 @@ interface HarnessOptions {
   readonly projects?: (
     real: ProjectService.ProjectService["Service"],
   ) => ProjectService.ProjectService["Service"];
+  readonly fileSystem?: (real: FileSystem.FileSystem) => FileSystem.FileSystem;
 }
 
 const layer = (baseDir: string, options?: HarnessOptions) =>
@@ -69,6 +70,14 @@ const layer = (baseDir: string, options?: HarnessOptions) =>
         : Layer.effect(
             ProjectService.ProjectService,
             ProjectService.ProjectService.pipe(Effect.map(options.projects)),
+          ),
+    ),
+    Layer.provide(
+      options?.fileSystem === undefined
+        ? Layer.empty
+        : Layer.effect(
+            FileSystem.FileSystem,
+            FileSystem.FileSystem.pipe(Effect.map(options.fileSystem)),
           ),
     ),
     Layer.provideMerge(RuntimeLayer.layerProjectService),
@@ -502,7 +511,12 @@ it.effect("keeps the folders T3 Code makes for itself free of named projects", (
 
         const named = yield* create("Scratch");
         assert.equal(path.basename(named.workspaceRoot), "scratch-2");
-        assert.equal(path.basename((yield* create("Projects")).workspaceRoot), "projects-2");
+        for (const [name, folder] of [
+          ["Projects", "projects-2"],
+          ["Workflows", "workflows-2"],
+        ] as const) {
+          assert.equal(path.basename((yield* create(name)).workspaceRoot), folder);
+        }
 
         const { projectId } = yield* folders.ensureScratchProject;
         assert.notEqual(projectId, named.projectId);
@@ -512,27 +526,99 @@ it.effect("keeps the folders T3 Code makes for itself free of named projects", (
   ),
 );
 
-it.effect("finds a project's owner through a link to its parent folder", () =>
+it.effect("finds a folder's owner however the owner's path reaches it", () =>
   withScratch(({ baseDir }) =>
     withGitEnv(
       TEST_IDENTITY,
       Effect.gen(function* () {
         const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+        const projects = yield* ProjectService.ProjectService;
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const code = path.join(yield* fileSystem.realPath(baseDir), "code");
-        const link = path.join(baseDir, "link");
+        // On macOS this is already the same folder in other letter case.
+        const alias = path.join(baseDir, "CODE");
         yield* fileSystem.makeDirectory(code);
-        yield* fileSystem.symlink(code, link);
+        yield* fileSystem.symlink(code, folders.namedProjectsRoot);
+        if (!(yield* fileSystem.exists(alias))) yield* fileSystem.symlink(code, alias);
 
-        const first = yield* folders.createNamedProject({ name: "App", parentDirectory: link });
-        assert.equal(first.workspaceRoot, path.join(code, "app"));
-        yield* fileSystem.remove(first.workspaceRoot, { recursive: true });
-        const second = yield* folders.createNamedProject({ name: "App", parentDirectory: code });
-        assert.equal(second.workspaceRoot, path.join(code, "app-2"));
+        const createIn = {
+          default: (name: string) => folders.createNamedProject({ name }),
+          picked: (name: string) =>
+            folders.createNamedProject({ name, parentDirectory: folders.namedProjectsRoot }),
+          byHand: (name: string) =>
+            projects.create({
+              commandId: CommandId.make(`command:${name}`),
+              projectId: ProjectId.make(`project:${name}`),
+              title: name,
+              workspaceRoot: path.join(alias, name),
+              createWorkspaceRootIfMissing: true,
+            }),
+        };
+        for (const [first, second] of [
+          ["default", "picked"],
+          ["picked", "default"],
+          ["byHand", "picked"],
+          ["byHand", "default"],
+        ] as const) {
+          const name = `${first}-${second}`.toLowerCase();
+          // Its project keeps the path after the folder is gone.
+          const owner = yield* createIn[first](name);
+          yield* fileSystem.remove(owner.workspaceRoot, { recursive: true });
+          const created = yield* createIn[second](name);
+          assert.equal(path.basename(created.workspaceRoot), `${name}-2`);
+        }
       }),
     ),
   ),
+);
+
+it.effect("does not write through a link that takes a new project's place", () =>
+  Effect.gen(function* () {
+    let swap: "folder" | "parent" = "folder";
+    yield* withScratch(
+      ({ baseDir }) =>
+        withGitEnv(
+          TEST_IDENTITY,
+          Effect.gen(function* () {
+            const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+            const fileSystem = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            for (swap of ["folder", "parent"] as const) {
+              const parentDirectory = path.join(baseDir, swap);
+              const other = path.join(baseDir, `other-${swap}`);
+              for (const folder of [parentDirectory, other]) {
+                yield* fileSystem.makeDirectory(folder);
+              }
+              const error = yield* folders
+                .createNamedProject({ name: "App", parentDirectory })
+                .pipe(Effect.flip);
+              assert.equal(error._tag, "NamedProjectFolderError");
+              assert.deepEqual(yield* fileSystem.readDirectory(other), []);
+            }
+          }),
+        ),
+      {
+        fileSystem: (real) => ({
+          ...real,
+          makeDirectory: (target, options) => {
+            const replace = (folder: string, name: string) =>
+              real
+                .remove(folder, { recursive: true })
+                .pipe(Effect.andThen(real.symlink(`${name}-${swap}`, folder)));
+            if (!target.endsWith("/app")) return real.makeDirectory(target, options);
+            return swap === "parent"
+              ? replace(target.slice(0, -"/app".length), "other").pipe(
+                  Effect.andThen(real.makeDirectory(target, options)),
+                )
+              : real
+                  .makeDirectory(target, options)
+                  .pipe(Effect.andThen(replace(target, "../other")));
+          },
+        }),
+      },
+    );
+  }),
 );
 
 it.effect("removes only the folder it made when a creation is cancelled", () =>
@@ -570,17 +656,21 @@ it.effect("removes only the folder it made when a creation is cancelled", () =>
                   ),
                 );
 
-            // The link the user picked now leads somewhere else.
-            yield* writeOther(other);
-            yield* cancelAfter(
-              fileSystem.remove(link).pipe(Effect.andThen(fileSystem.symlink(other, link))),
-            );
-            assert.isTrue(yield* fileSystem.exists(path.join(other, "app", "notes.txt")));
+            const pointLinkAt = (folder: string) =>
+              fileSystem.remove(link).pipe(Effect.andThen(fileSystem.symlink(folder, link)));
+
+            // The link the user picked now leads somewhere else: first an empty folder, then one
+            // with its own folder of that name.
+            yield* cancelAfter(pointLinkAt(other));
             assert.deepEqual(yield* fileSystem.readDirectory(code), []);
+            yield* pointLinkAt(code);
+            yield* writeOther(other);
+            yield* cancelAfter(pointLinkAt(other));
+            assert.deepEqual(yield* fileSystem.readDirectory(code), []);
+            assert.isTrue(yield* fileSystem.exists(path.join(other, "app", "notes.txt")));
 
             // Another folder now has the new project's path.
-            yield* fileSystem.remove(link);
-            yield* fileSystem.symlink(code, link);
+            yield* pointLinkAt(code);
             yield* cancelAfter(
               fileSystem
                 .rename(path.join(code, "app"), path.join(code, "moved"))

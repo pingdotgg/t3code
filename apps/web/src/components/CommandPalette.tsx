@@ -19,6 +19,7 @@ import {
   getCloneDirectoryPath,
   getDefaultCloneUrl,
   getNewProjectPathPreview,
+  PICKED_NEW_PROJECT_PARENT,
   rememberNewProjectParent,
   resolveNewProjectParent,
   getNewProjectPublishTarget,
@@ -52,7 +53,6 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   AuthFilesystemReadScope,
-  AuthFilesystemWriteScope,
 } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
@@ -2671,16 +2671,12 @@ function OpenCommandPaletteDialog(props: {
     newProjectPublishKind,
   );
   const newProjectName = query.trim();
-  const canWriteFiles = useEnvironmentScope(browseEnvironmentId, AuthFilesystemWriteScope);
-  const canCreateRepositories = useEnvironmentScope(
-    browseEnvironmentId,
-    AuthSourceControlWriteScope,
+  const mayPickNewProjectParent = useAtomValue(
+    projectEnvironment.createNew.permissionAtom(browseEnvironmentId, PICKED_NEW_PROJECT_PARENT),
   );
   const canSetNewProjectParent =
     browseEnvironment?.serverConfig?.environment.capabilities.newProjectParentDirectory === true &&
-    browseAccess.canReadFiles &&
-    canWriteFiles &&
-    canCreateRepositories;
+    mayPickNewProjectParent;
   const newProjectParentDirectory =
     newProjectFlow !== null && canSetNewProjectParent
       ? (newProjectParents[newProjectFlow.environmentId] ?? null)

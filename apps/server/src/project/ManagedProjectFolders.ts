@@ -9,6 +9,7 @@ import {
   isUncPath,
   isWslSharePath,
   newProjectFolderName,
+  normalizeProjectPathForComparison,
 } from "@t3tools/shared/path";
 import { namedProjectId } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
@@ -134,6 +135,14 @@ class FolderRealPathError extends Schema.TaggedError<FolderRealPathError>()("Fol
   }
 }
 
+class FolderReplacedError extends Schema.TaggedError<FolderReplacedError>()("FolderReplacedError", {
+  folder: Schema.String,
+}) {
+  override get message(): string {
+    return `${this.folder} was replaced by a link or another folder.`;
+  }
+}
+
 export type NamedProjectError =
   | NamedProjectFolderError
   | NamedProjectCreateError
@@ -199,6 +208,26 @@ const ICON_BACKGROUNDS = [
 ] as const;
 
 const MAX_NAMED_FOLDER_ATTEMPTS = 100;
+
+/**
+ * What T3 Code keeps in its data folder, some of it only once first used. A project there would be
+ * taken for the No project folder, hold later projects, or let its files be run as T3 Code's own.
+ */
+const DATA_FOLDER_NAMES = [
+  "bin",
+  "caches",
+  "dev",
+  "projects",
+  "runtime",
+  "scratch",
+  "source",
+  "ssh-launch",
+  "tools",
+  "usage-host-id",
+  "userdata",
+  "workflows",
+  "worktrees",
+];
 
 function escapeXml(value: string): string {
   return value
@@ -458,12 +487,10 @@ const make = Effect.gen(function* () {
       catch: (cause) => new FolderRealPathError({ folder, cause }),
     });
 
-  // The folder itself, however its path is spelled. Windows keeps a mapped drive's letter, because
-  // command prompts cannot start in the network path behind it.
-  const canonicalFolder = (folder: string) =>
-    realPath(folder).pipe(
-      Effect.map((target) => (isUncPath(target) && !isUncPath(folder) ? folder : target)),
-    );
+  // Windows keeps a mapped drive's letter, because command prompts cannot start in the network path
+  // behind it.
+  const withDriveLetter = (folder: string, target: string) =>
+    isUncPath(target) && !isUncPath(folder) ? folder : target;
 
   const resolveNamedProjectParent = Effect.fn("ManagedProjectFolders.resolveNamedProjectParent")(
     function* (parentDirectory: string) {
@@ -478,52 +505,73 @@ const make = Effect.gen(function* () {
       const chosen = yield* workspacePaths
         .normalizeWorkspaceRoot(parentDirectory)
         .pipe(Effect.mapError((cause) => new NamedProjectParentError({ parentDirectory, cause })));
-      const root = yield* canonicalFolder(chosen).pipe(
+      const target = yield* realPath(chosen).pipe(
         Effect.mapError((cause) => new NamedProjectParentError({ parentDirectory, cause })),
       );
-      return { root, chosen };
+      return { root: withDriveLetter(chosen, target), target };
     },
   );
 
-  // T3 Code makes these on first use, so a project there would become the No project folder or
-  // hold every later project.
-  const reservedFolders = canonicalFolder(config.baseDir).pipe(
+  const reservedFolders = realPath(config.baseDir).pipe(
+    Effect.map((target) => withDriveLetter(config.baseDir, target)),
     Effect.orElseSucceed(() => config.baseDir),
-    Effect.map((baseDir) => [
-      scratchFolderRoot(baseDir, path),
-      path.join(baseDir, path.basename(namedProjectsRoot)),
-    ]),
+    Effect.map(
+      (baseDir) =>
+        new Set(
+          DATA_FOLDER_NAMES.map((name) =>
+            normalizeProjectPathForComparison(path.join(baseDir, name)),
+          ),
+        ),
+    ),
   );
 
-  /** Changes when another folder, or a link, takes this path. */
+  /** Identifies the folder at this path, and fails once a link or another location is behind it. */
   const folderIdentity = Effect.fn("ManagedProjectFolders.folderIdentity")(function* (
     folder: string,
+    target: string,
   ) {
     const info = yield* fileSystem.lstat(folder);
-    return `${info.type}:${info.dev}:${Option.getOrNull(info.ino)}:${yield* realPath(folder)}`;
+    if (info.type !== "Directory" || (yield* realPath(folder)) !== target) {
+      return yield* new FolderReplacedError({ folder });
+    }
+    return `${info.dev}:${Option.getOrNull(info.ino)}`;
   });
 
-  // Projects added by hand keep the spelling they were added with, so look for each one.
-  const isOwned = (folders: ReadonlyArray<string>, options: { readonly includeDeleted: boolean }) =>
-    Effect.forEach(folders, (folder) => projects.getByWorkspaceRoot(folder, options)).pipe(
-      Effect.map((owners) => owners.some(Option.isSome)),
+  // Projects keep the path they were added with, which can reach a folder through another link or,
+  // on macOS, in other letter case. One that cannot be resolved does not lead to an existing folder.
+  const isOwned = Effect.fn("ManagedProjectFolders.isOwned")(function* (target: string) {
+    const owners = yield* Effect.forEach(
+      yield* projects.listShells(),
+      (project) =>
+        realPath(project.workspaceRoot).pipe(
+          Effect.map((root) => root === target),
+          // An offline network drive can take minutes to answer.
+          Effect.timeout("2 seconds"),
+          Effect.orElseSucceed(() => false),
+        ),
+      { concurrency: 8 },
     );
+    return owners.includes(true);
+  });
 
   const claimNamedFolder = Effect.fn("ManagedProjectFolders.claimNamedFolder")(function* (
     name: string,
     parentDirectory: string | undefined,
   ) {
-    const { root, chosen } =
+    const { root, target: rootTarget } =
       parentDirectory === undefined
-        ? { root: namedProjectsRoot, chosen: namedProjectsRoot }
+        ? yield* fileSystem.makeDirectory(namedProjectsRoot, { recursive: true }).pipe(
+            Effect.andThen(realPath(namedProjectsRoot)),
+            Effect.map((target) => ({ root: namedProjectsRoot, target })),
+            Effect.mapError(
+              (cause) => new NamedProjectFolderError({ folder: namedProjectsRoot, cause }),
+            ),
+          )
         : yield* resolveNamedProjectParent(parentDirectory);
-    if (parentDirectory === undefined) {
-      yield* fileSystem
-        .makeDirectory(root, { recursive: true })
-        .pipe(Effect.mapError((cause) => new NamedProjectFolderError({ folder: root, cause })));
-    }
     const folderName = newProjectFolderName(name);
-    const isReserved = (yield* reservedFolders).includes(path.join(root, folderName));
+    const isReserved = (yield* reservedFolders).has(
+      normalizeProjectPathForComparison(path.join(root, folderName)),
+    );
     const claimed = yield* claimFreeFolder(
       (attempt) => {
         const number = isReserved ? attempt + 1 : attempt;
@@ -535,16 +583,14 @@ const make = Effect.gen(function* () {
       },
       (folder, cause) => new NamedProjectFolderError({ folder, cause }),
       // A project whose folder was removed from disk still owns its path. Checked after the claim
-      // because getByWorkspaceRoot fails on a missing folder.
+      // because only an existing folder can be compared.
       (workspaceRoot) =>
         Effect.gen(function* () {
-          const identity = yield* folderIdentity(workspaceRoot);
-          const spellings = [
-            ...new Set([workspaceRoot, path.join(chosen, path.basename(workspaceRoot))]),
-          ];
-          return (yield* isOwned(spellings, { includeDeleted: false }))
+          const target = path.join(rootTarget, path.basename(workspaceRoot));
+          const identity = yield* folderIdentity(workspaceRoot, target);
+          return (yield* isOwned(target))
             ? Option.none()
-            : Option.some({ workspaceRoot, identity, spellings });
+            : Option.some({ workspaceRoot, target, identity });
         }).pipe(
           Effect.mapError((cause) => new NamedProjectFolderError({ folder: workspaceRoot, cause })),
         ),
@@ -603,19 +649,16 @@ const make = Effect.gen(function* () {
   const createNamedProject: ManagedProjectFolders["Service"]["createNamedProject"] = Effect.fn(
     "ManagedProjectFolders.createNamedProject",
   )(function* (input) {
-    const { workspaceRoot, identity, spellings } = yield* claimNamedFolder(
+    const { workspaceRoot, target, identity } = yield* claimNamedFolder(
       input.name,
       input.parentDirectory,
     );
     // Only the folder claimed above: by now a project can own it, or something else be at its path.
-    const removeFolder = Effect.fn("ManagedProjectFolders.removeFolder")(
-      function* (options: { readonly includeDeleted: boolean }) {
-        if (yield* isOwned(spellings, options)) return;
-        if ((yield* folderIdentity(workspaceRoot)) !== identity) return;
-        yield* fileSystem.remove(workspaceRoot, { recursive: true });
-      },
-      (removal) => Effect.ignoreCause(removal),
-    );
+    const removeFolder = Effect.gen(function* () {
+      if (yield* isOwned(target)) return;
+      if ((yield* folderIdentity(workspaceRoot, target)) !== identity) return;
+      yield* fileSystem.remove(workspaceRoot, { recursive: true });
+    }).pipe(Effect.ignoreCause);
     const prepared = yield* Effect.all([
       scaffoldRepository(workspaceRoot, input.name).pipe(
         Effect.mapError((cause) => new NamedProjectFolderError({ folder: workspaceRoot, cause })),
@@ -623,18 +666,19 @@ const make = Effect.gen(function* () {
       random
         .uuidV4()
         .pipe(Effect.mapError((cause) => new NamedProjectCreateError({ workspaceRoot, cause }))),
-    ]).pipe(Effect.onError(() => removeFolder({ includeDeleted: false })));
+    ]).pipe(Effect.onError(() => removeFolder));
     const [commitError, id] = prepared;
+    const projectId = namedProjectId(id);
     const project = yield* projects
       .create({
         commandId: CommandId.make(`named-project:${id}`),
-        projectId: namedProjectId(id),
+        projectId,
         title: input.name,
         workspaceRoot,
         ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
       })
       .pipe(
-        // Re-check ownership (deleted projects included) before removing the folder; interruption after commit can leave an owner.
+        // Interruption after commit can leave this project, deleted or not, owning the folder.
         Effect.onExit((exit) =>
           Exit.isSuccess(exit) ||
           Option.exists(
@@ -642,7 +686,10 @@ const make = Effect.gen(function* () {
             (error) => error._tag === "ProjectConflictError",
           )
             ? Effect.void
-            : removeFolder({ includeDeleted: true }),
+            : projects.getById(projectId, { includeDeleted: true }).pipe(
+                Effect.flatMap((created) => (Option.isNone(created) ? removeFolder : Effect.void)),
+                Effect.ignoreCause,
+              ),
         ),
         Effect.mapError((cause) => new NamedProjectCreateError({ workspaceRoot, cause })),
       );
