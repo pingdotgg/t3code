@@ -76,7 +76,7 @@ export function SourceControlWritingSettingsSection() {
   const updateSettings = useUpdateScopedSettings();
   const mixedReviewGuidesEnabled = useScopedSettingsMixed(["reviewGuidesEnabled"]);
   const navigate = useNavigate();
-  const { environment, connectedEnvironments, targets, target } = useSettingsScope();
+  const { environment, connectedEnvironments, targets, target, configPending } = useSettingsScope();
   const environmentId = environment?.environmentId ?? null;
   const hasServerTargets = connectedEnvironments.length > 0;
   const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
@@ -559,7 +559,11 @@ export function SourceControlWritingSettingsSection() {
           control={
             !hasServerTargets ? (
               <span className="text-sm text-muted-foreground">
-                <T>Connect an environment to choose its source control writer model.</T>
+                {configPending ? (
+                  <T>Loading…</T>
+                ) : (
+                  <T>Connect an environment to choose its source control writer model.</T>
+                )}
               </span>
             ) : (
               <div className="flex flex-wrap items-center justify-end gap-2">

@@ -95,6 +95,7 @@ import { AgentRequestCard, isAgentRequestActivityGroup } from "./AgentRequestCar
 import { VoiceMessage } from "./AttachmentStrip.tsx";
 import {
   FileQuoteCard,
+  goToCitedMessage,
   openAssistantCitationSheet,
   citeSelection,
   openQuoteAssistantMessageSheet,
@@ -140,6 +141,7 @@ export interface TimelineActions {
   readonly threadRef: ScopedThreadRef;
   readonly workspaceRoot: string | null;
   readonly canQuote: boolean;
+  readonly canQuoteBase: boolean;
   readonly onQuote: (citation: AssistantCitation) => void;
   readonly copyWorkRow: (
     request: Omit<WorkRowCopyRequest, "fetchTurnItem">,
@@ -513,7 +515,8 @@ function UserMessageBubbleContent(props: {
   /** Inherited history (a side chat's parent) resolves its links in the thread it was sent in. */
   readonly reply: OrchestrationV2ProjectedTurnItem | undefined;
 }) {
-  const { workspaceRoot } = useActions();
+  const { workspaceRoot, threadRef } = useActions();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const theme = useTheme();
   const bubbleImages = props.bubbleAttachments.filter(isImageAttachment);
   return (
@@ -523,7 +526,12 @@ function UserMessageBubbleContent(props: {
           {props.citations.map((match) => (
             <Pressable
               key={`${match.start}:${match.end}`}
-              onPress={() => openAssistantCitationSheet({ citation: match.citation })}
+              onPress={() =>
+                openAssistantCitationSheet({
+                  citation: match.citation,
+                  onOpenThread: (target) => goToCitedMessage(navigation, threadRef, target),
+                })
+              }
               layout={{
                 flexDirection: "row",
                 alignItems: "center",
@@ -2200,9 +2208,11 @@ function ViewedImagesEntry(props: {
 function HtmlRenderEntry(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "html-render" }>;
 }) {
-  const { threadRef } = useActions();
+  const { threadRef, canQuoteBase, canQuote } = useActions();
   return (
     <TimelineHtmlRender
+      canQuote={canQuote}
+      citeItemId={canQuoteBase ? props.entry.itemId : undefined}
       key={props.entry.render.attachmentId}
       environmentId={threadRef.environmentId}
       threadId={threadRef.threadId}
