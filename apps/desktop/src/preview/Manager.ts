@@ -54,7 +54,7 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 import { msg } from "gt-i18n";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
-import { writeClipboard } from "../electron/ElectronClipboard.ts";
+import { writeClipboardPng } from "../electron/ElectronClipboard.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import { m } from "../i18n/messages.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
@@ -3710,11 +3710,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     if (image.isEmpty()) {
       return yield* new PreviewArtifactImageLoadError({ artifactPath: resolvedPath });
     }
-    yield* writeClipboard({
-      "image/png": new Blob([Uint8Array.from(image.toPNG())], { type: "image/png" }),
-    }).pipe(
+    yield* writeClipboardPng(image.toPNG()).pipe(
       Effect.mapError(
-        ({ cause }) =>
+        (cause) =>
           new PreviewOperationError({
             operation: "copyArtifactToClipboard.write",
             artifactPath: resolvedPath,

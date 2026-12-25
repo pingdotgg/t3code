@@ -6,16 +6,24 @@ import * as Electron from "electron";
 
 import { isWaylandSession } from "../snapShot/snapShot.ts";
 
-export class ClipboardWriteError extends Schema.TaggedError<ClipboardWriteError>()(
-  "ClipboardWriteError",
-  { cause: Schema.Defect() },
-) {
+class ClipboardWriteError extends Schema.TaggedError<ClipboardWriteError>()("ClipboardWriteError", {
+  cause: Schema.Defect(),
+}) {
   override get message(): string {
     return "Could not write to the clipboard.";
   }
 }
 
-export type ClipboardFormats = ConstructorParameters<typeof Electron.ClipboardItem>[0];
+class ClipboardUnfocusedError extends Schema.TaggedError<ClipboardUnfocusedError>()(
+  "ClipboardUnfocusedError",
+  {},
+) {
+  override get message(): string {
+    return "T3 Code lost focus before the image was copied. Copy it again.";
+  }
+}
+
+type ClipboardFormats = ConstructorParameters<typeof Electron.ClipboardItem>[0];
 
 const OWN_COPY_FORMAT = 'electron application/osclipboard;format="application/x-t3code-copy"';
 
@@ -33,44 +41,72 @@ const windowBlurred = Effect.callback<void>((resume) => {
   return Effect.sync(() => Electron.app.removeListener("browser-window-blur", onBlur));
 });
 
-const write = (formats: ClipboardFormats) =>
-  Effect.tryPromise({
-    try: () => Electron.clipboard.write([new Electron.ClipboardItem(formats)]),
-    catch: (cause) => new ClipboardWriteError({ cause }),
-  });
+const attempt = <A>(evaluate: () => PromiseLike<A>) =>
+  Effect.tryPromise({ try: evaluate, catch: (cause) => new ClipboardWriteError({ cause }) });
 
-// The clipboard is shared, so a write that waits for focus must not replace a newer one.
+const write = (formats: ClipboardFormats) =>
+  attempt(() => Electron.clipboard.write([new Electron.ClipboardItem(formats)]));
+
+const isWayland = Effect.gen(function* () {
+  return isWaylandSession(yield* HostProcess.Platform, yield* HostProcess.Environment);
+});
+
 let latestWrite = 0;
+
+/**
+ * Electron learns late that the focus is gone, and encoding an image takes long enough to lose it,
+ * so a write that started focused can still be dropped. Chromium then answers every paste with it.
+ */
+const releaseDroppedWrite = Effect.fn("ElectronClipboard.releaseDroppedWrite")(function* (
+  formats: ClipboardFormats,
+  current: number,
+) {
+  if (Option.isNone(yield* windowBlurred.pipe(Effect.timeoutOption("1 second")))) return;
+  yield* windowFocused;
+  const hasOwnCopy = attempt(() => Electron.clipboard.has(OWN_COPY_FORMAT));
+  if (current !== latestWrite || !(yield* hasOwnCopy)) return;
+  // Only after Chromium gives up its claim does it show what the compositor holds. If that is not
+  // this copy, the write was dropped and another app's copy must stay. X11 has no such second view,
+  // but there another app's copy ends the claim by itself.
+  if (Electron.app.commandLine.getSwitchValue("ozone-platform") === "wayland") {
+    Electron.clipboard.clear();
+    if (!(yield* hasOwnCopy)) return;
+  }
+  if (current === latestWrite) yield* write(formats);
+});
 
 /**
  * Wayland compositors silently drop a clipboard write from an app without the keyboard focus, and
  * wlroots ones also drop it from XWayland. Chromium still believes it owns the clipboard, so T3 Code
  * then pastes the dropped copy over anything copied later in another app.
  */
-export const writeClipboard = Effect.fn("ElectronClipboard.write")(function* (
+const writeFocused = Effect.fn("ElectronClipboard.writeFocused")(function* (
   formats: ClipboardFormats,
 ) {
   const current = ++latestWrite;
-  if (!isWaylandSession(yield* HostProcess.Platform, yield* HostProcess.Environment)) {
-    return yield* write(formats);
-  }
-  yield* windowFocused;
-  if (current !== latestWrite) return;
   const ownCopy = { ...formats, [OWN_COPY_FORMAT]: "1" };
   yield* write(ownCopy);
-  // Electron learns late that the focus is gone, and encoding an image takes long enough to lose it.
-  // An accepted copy that another app replaced is no longer Chromium's; a dropped one still is.
-  yield* Effect.gen(function* () {
-    if (Option.isNone(yield* windowBlurred.pipe(Effect.timeoutOption("1 second")))) return;
-    yield* windowFocused;
-    if (current !== latestWrite) return;
-    const stillOwned = yield* Effect.tryPromise({
-      try: () => Electron.clipboard.has(OWN_COPY_FORMAT),
-      catch: (cause) => new ClipboardWriteError({ cause }),
-    });
-    if (stillOwned && current === latestWrite) yield* write(ownCopy);
-  }).pipe(
-    Effect.catch((error) => Effect.logWarning("Could not repeat a clipboard write.", error)),
+  yield* releaseDroppedWrite(ownCopy, current).pipe(
+    Effect.catch((error) => Effect.logWarning("Could not check a clipboard write.", error)),
     Effect.forkDetach,
   );
+});
+
+/** Waits for the focus on Wayland, since a file can take minutes to download. */
+export const writeClipboardFile = Effect.fn("ElectronClipboard.writeFile")(function* (
+  formats: ClipboardFormats,
+) {
+  if (!(yield* isWayland)) return yield* write(formats);
+  yield* windowFocused;
+  yield* writeFocused(formats);
+});
+
+/** Fails without the focus on Wayland: a late write would replace what was copied since. */
+export const writeClipboardPng = Effect.fn("ElectronClipboard.writePng")(function* (
+  png: Uint8Array,
+) {
+  const formats = { "image/png": new Blob([Uint8Array.from(png)], { type: "image/png" }) };
+  if (!(yield* isWayland)) return yield* write(formats);
+  if (!Electron.BrowserWindow.getFocusedWindow()) return yield* new ClipboardUnfocusedError();
+  yield* writeFocused(formats);
 });
