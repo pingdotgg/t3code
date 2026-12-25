@@ -11,7 +11,13 @@ import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
-import { makePlayApp, type PlayHost, PlayServers } from "../testkit/PlayApp.ts";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import {
+  DEFAULT_CAPABILITIES,
+  makePlayApp,
+  type PlayHost,
+  PlayServers,
+} from "../testkit/PlayApp.ts";
 import { clientSession, connectDevice, connectRequest } from "../testkit/server/Access.ts";
 import * as DateTime from "effect/DateTime";
 
@@ -430,6 +436,138 @@ it.effect("a pairing link's expiry is read against the server's clock", () =>
         }),
         TestGlobalEvents.layer,
       ),
+    ),
+  ),
+);
+
+const withPreviewTunnel = (enabled: boolean) => ({
+  capabilities: { ...DEFAULT_CAPABILITIES, previewTunnelSetting: true },
+  serverConfig: { settings: { ...DEFAULT_SERVER_SETTINGS, enablePreviewTunnel: enabled } },
+});
+
+/** The local machine and a build box, each with the preview tunnel on or off. */
+const previewTunnelApp = (local: boolean, buildBox: boolean) =>
+  Layer.mergeAll(
+    makePlayApp({
+      url: "/settings/access",
+      primary: withPreviewTunnel(local),
+      saved: [{ environmentId: BUILD_BOX, label: "Build box", ...withPreviewTunnel(buildBox) }],
+    }),
+    TestGlobalEvents.layer,
+  );
+
+const settingsSection = Locator.attr("id", "access-settings");
+const previewSwitch = (checked: boolean) =>
+  Locator.inside(settingsSection, HtmlLocator.role("switch", { name: "Preview tunnel", checked }));
+
+it.effect("a Sharing & access switch changes every environment in scope, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* openClients(play);
+    yield* play.click(previewSwitch(true));
+    yield* play.expect(previewSwitch(false)).toExist();
+    const servers = yield* PlayServers;
+    assert.isFalse(servers.primary.host.serverConfig.settings.enablePreviewTunnel);
+    assert.isFalse(servers.get(BUILD_BOX).host.serverConfig.settings.enablePreviewTunnel);
+  }).pipe(Effect.provide(previewTunnelApp(true, true))),
+);
+
+it.effect("a switch whose environments differ says which, and turns it on everywhere", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* openClients(play);
+    yield* play.expect(Locator.text("Mixed · off on Build box")).toExist();
+    // Off while they differ, so the first tap turns it on everywhere.
+    yield* play.click(previewSwitch(false));
+    yield* play.expect(previewSwitch(true)).toExist();
+    yield* play.expect(Locator.text("Mixed · off on Build box")).toHaveCount(0);
+    const servers = yield* PlayServers;
+    assert.isTrue(servers.primary.host.serverConfig.settings.enablePreviewTunnel);
+    assert.isTrue(servers.get(BUILD_BOX).host.serverConfig.settings.enablePreviewTunnel);
+  }).pipe(Effect.provide(previewTunnelApp(true, false))),
+);
+
+const tunnelOn = {
+  linked: true,
+  cloudUserId: "user_owner",
+  relayUrl: "https://relay.example.test",
+  relayIssuer: null,
+  managedTunnelActive: true,
+  publishAgentActivity: false,
+} as const;
+
+/** Signed in to T3 Connect, with the managed tunnel on for the local machine and a build box. */
+const tunnelsApp = (buildBox: typeof tunnelOn & Record<string, unknown> = tunnelOn) =>
+  Layer.mergeAll(
+    makePlayApp({
+      url: "/settings/access",
+      connectAccountId: "user_owner",
+      primary: { connect: { link: tunnelOn } },
+      saved: [{ environmentId: BUILD_BOX, label: "Build box", connect: { link: buildBox } }],
+    }),
+    TestGlobalEvents.layer,
+  );
+
+const tunnelSwitch = (checked: boolean) =>
+  Locator.inside(settingsSection, HtmlLocator.role("switch", { name: "T3 Connect", checked }));
+
+it.effect(
+  "turning the tunnel off asks first where it can't be turned on again here, and Cancel keeps it",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const servers = yield* PlayServers;
+      yield* openClients(play);
+      const confirm = HtmlLocator.role("alertdialog", { name: "Turn off the managed tunnel?" });
+      yield* play.click(tunnelSwitch(true));
+      yield* play
+        .expect(
+          Locator.inside(
+            confirm,
+            Locator.text("You can't turn it back on from here for Local, Build box."),
+          ),
+        )
+        .toExist();
+      yield* play.click(Locator.inside(confirm, HtmlLocator.role("button", { name: "Cancel" })));
+      yield* play.expect(tunnelSwitch(true)).toExist();
+      assert.lengthOf(servers.primary.connect.unlinks, 0);
+      assert.lengthOf(servers.get(BUILD_BOX).connect.unlinks, 0);
+
+      yield* play.click(tunnelSwitch(true));
+      yield* play.click(Locator.inside(confirm, HtmlLocator.role("button", { name: "Turn off" })));
+      yield* play.expect(tunnelSwitch(false)).toExist();
+      assert.lengthOf(servers.primary.connect.unlinks, 1);
+      assert.lengthOf(servers.get(BUILD_BOX).connect.unlinks, 1);
+    }).pipe(Effect.provide(tunnelsApp())),
+);
+
+it.effect("a tunnel other devices can't get through gets its own row saying how to fix it", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* openClients(play);
+    const row = Locator.inside(settingsSection, Locator.text("Tunnel not working"));
+    yield* play.expect(row).toHaveCount(1);
+    yield* play
+      .expect(
+        Locator.inside(
+          settingsSection,
+          Locator.text("Fix: Restart T3 Code on the build box.", { exact: false }),
+        ),
+      )
+      .toExist();
+  }).pipe(
+    Effect.provide(
+      tunnelsApp({
+        ...tunnelOn,
+        reachability: {
+          status: "unreachable",
+          checkedAt: "2026-11-28T00:00:00.000Z",
+          cause: "connector_not_running",
+          reason: "The tunnel connector is not running.",
+          hint: null,
+          fix: "Restart T3 Code on the build box.",
+        },
+      }),
     ),
   ),
 );

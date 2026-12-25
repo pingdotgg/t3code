@@ -167,6 +167,7 @@ const PUBLISH_ONLY_PROVIDER_KIND = "manual" satisfies RelayManagedEndpointProvid
 
 // Linking can install the relay client and start a managed tunnel before it answers.
 const CLOUD_LINK_REQUEST_TIMEOUT_MS = 60_000;
+const TUNNEL_UNLINK_TIMEOUT_MS = 15_000;
 
 type ConnectedEnvironmentHttpRequest<A, E, R> = Parameters<
   typeof executeConnectedEnvironmentHttpRequest<"connect", A, E, R>
@@ -177,6 +178,7 @@ const connectRequest = <A, E, R>(
   environmentId: EnvironmentId,
   input: Omit<ConnectedEnvironmentHttpRequest<A, E, R>, "group" | "timeoutMs">,
   failure: FailureCopy,
+  timeoutMs = CLOUD_LINK_REQUEST_TIMEOUT_MS,
 ) =>
   Effect.flatMap(EnvironmentRegistry.EnvironmentRegistry, (registry) =>
     registry.run(
@@ -184,7 +186,7 @@ const connectRequest = <A, E, R>(
       executeConnectedEnvironmentHttpRequest({
         ...input,
         group: "connect",
-        timeoutMs: CLOUD_LINK_REQUEST_TIMEOUT_MS,
+        timeoutMs,
       }),
     ),
   ).pipe(Effect.mapError(environmentApiError(failure)));
@@ -282,8 +284,13 @@ export const updateCloudPreferences = Effect.fn("linkEnvironment.updateCloudPref
 );
 
 export const unlinkEnvironmentFromCloud = Effect.fn("linkEnvironment.unlinkEnvironmentFromCloud")(
-  function* (environmentId: EnvironmentId, clerkToken: string | null) {
-    yield* connectRequest(
+  function* (
+    environmentId: EnvironmentId,
+    clerkToken: string | null,
+    /** This client reaches the environment through the tunnel that goes away. */
+    throughTunnel = false,
+  ) {
+    const local = connectRequest(
       environmentId,
       {
         method: "POST",
@@ -294,7 +301,18 @@ export const unlinkEnvironmentFromCloud = Effect.fn("linkEnvironment.unlinkEnvir
         msg("Could not unlink the environment from cloud."),
         (detail) => msg`Could not unlink the environment from cloud: ${{ detail }}`,
       ),
+      throughTunnel ? TUNNEL_UNLINK_TIMEOUT_MS : CLOUD_LINK_REQUEST_TIMEOUT_MS,
     );
+    // The tunnel closes before the environment can answer through it. Removing the link from
+    // T3 Connect below ends the tunnel either way, so only an answer counts as a refusal here.
+    yield* throughTunnel && clerkToken !== null
+      ? local.pipe(
+          Effect.catchIf(
+            (error) => findEnvironmentCloudApiError(error.cause) === null,
+            () => Effect.void,
+          ),
+        )
+      : local;
     if (clerkToken === null) return;
     const relayClient = yield* ManagedRelay.ManagedRelayClient;
     yield* relayClient

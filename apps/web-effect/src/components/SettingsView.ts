@@ -109,6 +109,10 @@ import {
 } from "./settings/CoreScopeNotice.ts";
 import { AccessEnvironmentPicker } from "./settings/AccessEnvironmentPicker.ts";
 import { AccessClientsSettings, ALL_CLIENTS_SECTION_ID } from "./settings/AccessClientsSettings.ts";
+import {
+  ACCESS_SETTINGS_SECTION_ID,
+  AccessSettingsSection,
+} from "./settings/AccessSettingsSection.ts";
 import * as ProjectFavicons from "../services/ProjectFavicons.ts";
 import { faviconTargetsKey } from "./settings/DataProjectFavicon.ts";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
@@ -175,7 +179,11 @@ const accessViewFor = (
   targetId: string,
   view: SettingsModel["accessView"],
 ): SettingsModel["accessView"] =>
-  targetId === "" ? view : targetId === ALL_CLIENTS_SECTION_ID ? "clients" : "environments";
+  targetId === ""
+    ? view
+    : targetId === ALL_CLIENTS_SECTION_ID || targetId === ACCESS_SETTINGS_SECTION_ID
+      ? "clients"
+      : "environments";
 
 const PRIMARY_SCOPE = "\u0000primary";
 type ScopeKey = "" | typeof PRIMARY_SCOPE | EnvironmentId;
@@ -1888,6 +1896,7 @@ const SettingsViewBase = SettingsDef.make({
                         onEmit: ({ environmentId }) =>
                           SettingsMessage.OpenedAccessRequest({ environmentId }),
                       }),
+                      AccessSettingsSection(h, { props: {} }),
                     )
                   : section,
               model.restoreConfirmOpen
