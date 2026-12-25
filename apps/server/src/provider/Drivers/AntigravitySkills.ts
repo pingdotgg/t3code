@@ -301,9 +301,13 @@ export const antigravityAgentsSkillsEntry = Effect.fn("antigravityAgentsSkillsEn
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const directory = path.resolve(userHome, ".agents", "skills");
-  const configDirectory = path.join(userHome, ".gemini", "config");
   const list = (folder: string) =>
     fileSystem.readDirectory(folder).pipe(Effect.orElseSucceed((): string[] => []));
+  const names = yield* list(directory);
+  if (names.length === 0) return undefined;
+
+  const geminiHome = path.join(userHome, ".gemini");
+  const configDirectory = path.join(geminiHome, "config");
   const userConfig = yield* fileSystem
     .readFileString(path.join(configDirectory, "skills.json"))
     .pipe(Effect.map(decodeSkillsConfig), Effect.orElseSucceed(Option.none));
@@ -314,10 +318,20 @@ export const antigravityAgentsSkillsEntry = Effect.fn("antigravityAgentsSkillsEn
     // An entry may name a folder of skills, one skill's folder, or its SKILL.md.
     return { ...entry, path: path.basename(target) === "SKILL.md" ? path.dirname(target) : target };
   });
-  const names = yield* list(directory);
-  const isInside = (folder: string) => `${folder}${path.sep}`.startsWith(`${directory}${path.sep}`);
-  if (names.length === 0 || listed.some((entry) => isInside(entry.path))) return undefined;
-  const geminiSkills = antigravityUserSkillDirectories(path, path.dirname(configDirectory));
+  if (listed.length > 0) {
+    // Dotfile setups link ~/.agents/skills, and the user's entry may name either side of the link.
+    const realPath = (target: string) =>
+      fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
+    const isInside = (folder: string, parent: string) =>
+      `${folder}${path.sep}`.startsWith(`${parent}${path.sep}`);
+    const realDirectory = yield* realPath(directory);
+    for (const entry of listed) {
+      if (isInside(entry.path, directory)) return undefined;
+      if (isInside(yield* realPath(entry.path), realDirectory)) return undefined;
+    }
+  }
+
+  const geminiSkills = antigravityUserSkillDirectories(path, geminiHome);
   const winnersByEntry = yield* Effect.forEach(
     [...geminiSkills.map((folder) => ({ path: folder })), ...listed],
     Effect.fnUntraced(function* (entry) {
