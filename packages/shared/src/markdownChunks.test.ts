@@ -150,9 +150,26 @@ describe("splitMarkdown", () => {
     expect(definitions(true)).toBe("[dollar]: /a\n[bracket]: /b\n[quoted]: /c");
     expect(definitions(false)).toBe("");
     // The renderer still has math open at these definitions.
-    for (const unpaired of ["$$$\nx\n$$", "$$\nx\n\\$$\n$$\n$$", "$$\nx\n$$ tail\n$$\n$$"]) {
+    for (const unpaired of [
+      "$$$\nx\n$$",
+      "$$\nx\n\\$$\n$$\n$$",
+      "$$\nx\n$$ tail\n$$\n$$",
+      "- item\n  $$\n  x\n$$",
+      "$$\n> # Heading",
+    ]) {
       const { definitions } = splitMarkdown(`${unpaired}\n[a]: /a`, 1, { mathHtmlBlocks: true });
       expect(definitions).toBe("");
+    }
+    for (const sample of [
+      "  $$\ny\n  $$\n\n# Next\n\n$$\nx\n$$\n[a]: /a",
+      "- $$\n  y + z$$\n\n# Next\n\n$$\nx\n$$\n[a]: /a",
+      // An opener without a closer in its own list item is text.
+      "- $$\n  x\n\n# Next\n\n$$\ny\n$$\n[a]: /a",
+      "$$$\nx\n$$\n\n[no]: /no\n$$$\n\n# Next\n\n[a]: /a",
+    ]) {
+      const { chunks, definitions } = splitMarkdown(sample, 1, { mathHtmlBlocks: true });
+      expect(chunks.length).toBeGreaterThan(1);
+      expect(definitions).toBe("[a]: /a");
     }
   });
 
@@ -732,6 +749,15 @@ describe("chunked Markdown footnotes", () => {
       "- a\n\n  <div>\n  [^2]\n  </div>\n\n  b [^1]",
       ["1"],
     ],
+    ["quoted code with a blank line", "> ```md\n> a\n>\n> b [^2]\n> ```\n> c [^1]", ["1"]],
+    ["quoted tilde code with a `>` line", "> ~~~md\n> > a [^2]\n> ~~~\n> b [^1]", ["1"]],
+    [
+      "quoted indented code between fences",
+      "> ~~~md\n> ```\n> ~~~\n>     [^2]\n> ```js\n> log()\n> ```\n\nReal [^1]",
+      ["1"],
+    ],
+    ["code opened on a quoted list marker", "> - ```md\n>   a\n>   ```\n> b [^1]", ["1"]],
+    ["quoted code opened on a list marker", "- > ~~~\n  > code\n  > ~~~\n  > real [^1]", ["1"]],
   ])("matches inline footnote boundaries: %s", (_name, body, refs) => {
     const filler = "filler paragraph text.\n\n".repeat(10);
     const text = `${filler}${body}\n\n${filler}[^1]: note\n[^2]: hidden\n`;

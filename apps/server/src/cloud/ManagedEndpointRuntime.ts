@@ -1116,6 +1116,9 @@ export const make = Effect.gen(function* () {
                   // user's own value wins; reading it finds any spelling on Windows, where a second
                   // spelling of the name would lose to this one.
                   ...(env.TUNNEL_POST_QUANTUM?.trim() ? {} : { TUNNEL_POST_QUANTUM: "true" }),
+                  // cloudflared exits at startup when GODEBUG names a setting its Go version removed.
+                  // Empty rather than absent: on Windows it also replaces any other spelling.
+                  GODEBUG: "",
                   TUNNEL_TOKEN: config.connectorToken,
                 },
                 shell: false,
