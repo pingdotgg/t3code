@@ -107,6 +107,7 @@ export const turnMessage = (
   ...(overrides.carriedSteerMessageIds === undefined
     ? {}
     : { carriedSteerMessageIds: overrides.carriedSteerMessageIds }),
+  ...(overrides.agentMessages === undefined ? {} : { agentMessages: overrides.agentMessages }),
 });
 
 export const appThread = (input: {
@@ -217,6 +218,7 @@ export interface StartTurnOptions {
   readonly nativeThreadHasTurns?: boolean;
   readonly restartContinuationOfRunId?: RunId;
   readonly carriedSteerMessageIds?: ReadonlyArray<MessageId>;
+  readonly agentMessages?: ProviderAdapter.ProviderAdapterTurnMessage["agentMessages"];
 }
 
 export interface TurnHandle {
@@ -246,6 +248,7 @@ export interface TurnHandle {
       readonly providerTurnId?: ProviderTurnId;
       readonly modelSelection?: ModelSelection;
       readonly appContext?: ProviderAdapter.ProviderAdapterTurnInput["appContext"];
+      readonly agentMessages?: ProviderAdapter.ProviderAdapterTurnMessage["agentMessages"];
     },
   ) => Effect.Effect<MessageId, ProviderAdapter.ProviderAdapterError | AdapterHarnessWaitError>;
   readonly awaitRequest: (
@@ -760,6 +763,9 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
             ...(turnOptions.carriedSteerMessageIds === undefined
               ? {}
               : { carriedSteerMessageIds: turnOptions.carriedSteerMessageIds }),
+            ...(turnOptions.agentMessages === undefined
+              ? {}
+              : { agentMessages: turnOptions.agentMessages }),
           }),
           modelSelection: turnModel,
           runtimePolicy: turnPolicy,
@@ -873,7 +879,12 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
                     runId: input.runId,
                     providerThread: refreshProviderThread(),
                     providerTurnId,
-                    message: turnMessage(steerText, { messageId }),
+                    message: turnMessage(steerText, {
+                      messageId,
+                      ...(steerOptions.agentMessages === undefined
+                        ? {}
+                        : { agentMessages: steerOptions.agentMessages }),
+                    }),
                     ...(steerOptions.requeuedIfUnread === undefined
                       ? {}
                       : { requeuedIfUnread: steerOptions.requeuedIfUnread }),

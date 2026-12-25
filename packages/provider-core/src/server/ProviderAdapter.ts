@@ -139,6 +139,14 @@ export const ProviderAdapterTurnMessage = Schema.Struct({
   senderThreadId: OrchestrationV2ConversationMessage.fields.senderThreadId,
   /** Pending steers included in this prompt, in delivery order. */
   carriedSteerMessageIds: Schema.optional(Schema.Array(MessageId)),
+  /**
+   * Other agents' messages in delivery order, for a session that `takesAgentMessagesAsContext`.
+   * `reference` tells the agent how to read a longer message with a tool, and is the text itself
+   * for a short one. It is for a running provider that cannot take the text outside user input.
+   */
+  agentMessages: Schema.optional(
+    Schema.Array(Schema.Struct({ text: Schema.String, reference: Schema.String })),
+  ),
 });
 export type ProviderAdapterTurnMessage = typeof ProviderAdapterTurnMessage.Type;
 
@@ -1043,9 +1051,9 @@ export interface ProviderAdapterSessionRuntime {
   ) => Effect.Effect<void>;
   /**
    * Compaction retains user input verbatim, so delegated results and other threads' messages
-   * arrive as references the agent reads with a tool.
+   * arrive in `message.agentMessages` instead of `message.text`, which can then be empty.
    */
-  readonly prefersMessageReferences?: boolean;
+  readonly takesAgentMessagesAsContext?: boolean;
   /** Whether the running provider can confirm which restart prompt it recorded. */
   readonly supportsRestartSteerReceipts?: () => boolean;
   /** Native steers stay pending from submission until this session reports a receipt. */

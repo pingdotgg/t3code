@@ -545,7 +545,7 @@ describe("Regressions: Provider turn startup", () => {
     const body = `MARKER_UPDATE_BODY ${"recognizable update text ".repeat(80)}`;
     return Story.make({
       name: "inter-thread-receiver",
-      providers: { codex: { prefersMessageReferences: true } },
+      providers: { codex: { takesAgentMessagesAsContext: true } },
     })(
       Story.runningTurn(thread, "Baseline"),
       Story.emit(Provider.turnCompleted(thread)),
@@ -557,10 +557,18 @@ describe("Regressions: Provider turn startup", () => {
         }),
       ),
       // Codex keeps every user message verbatim across compactions, so the body must not be one.
-      Story.turnStarts(
-        thread,
-        /^(?![\s\S]*MARKER_UPDATE_BODY)[\s\S]*t3_thread_read .*"itemId":"turn-item:message:/,
-      ),
+      Story.call(Provider.startTurn, {
+        threadId: thread,
+        text: "",
+        agentMessages: [
+          {
+            text: /inter-thread-sender[^\n]*\n\nMARKER_UPDATE_BODY/,
+            reference:
+              /inter-thread-sender[^\n]*\n\n[^\n]*t3_thread_read .*"itemId":"turn-item:message:/,
+          },
+        ],
+      }),
+      Story.succeed(Provider.startTurn),
     );
   });
 });

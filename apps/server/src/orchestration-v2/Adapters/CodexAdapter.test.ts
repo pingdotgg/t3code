@@ -34,6 +34,7 @@ import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
 import { CodexSettings, ServerSettingsError } from "@t3tools/contracts/settings";
 import { assert, describe, it } from "@effect/vitest";
+import type * as CodexClient from "effect-codex-app-server/client";
 import * as CodexError from "effect-codex-app-server/errors";
 import * as CodexSchema from "effect-codex-app-server/schema";
 import * as Cause from "effect/Cause";
@@ -1612,6 +1613,94 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
             : []),
         ],
       );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("[#65516] sends other agents' messages whole, outside the user input Codex keeps", () =>
+    Effect.gen(function* () {
+      const deliver = Effect.fn("deliverAgentMessages")(function* (version: string) {
+        const release = yield* Deferred.make<void>();
+        const { thread, controller } = yield* openCodexHarness({
+          scenario: `agent-message-context-${version}`,
+          client: {
+            userAgent: `T3 Code/${version}`,
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Deferred.await(release).pipe(
+                Effect.andThen(controller.completeTurn({ threadId, turnId, status: "completed" })),
+              ),
+          },
+        });
+        const agentMessages = [{ text: report, reference: "READ_REPORT" }];
+        const turn = yield* thread.startTurn("", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          agentMessages,
+        });
+        yield* turn.awaitStarted();
+        yield* turn.steer("Typed by the user.", { appContext: [{ key: "app_note", text: note }] });
+        yield* turn.steer("", { agentMessages: [{ text: "Stop.", reference: "Stop." }] });
+        yield* Deferred.succeed(release, undefined);
+        yield* turn.awaitTerminal();
+        yield* (yield* thread.startTurn("", { agentMessages })).awaitTerminal();
+        yield* (yield* thread.startTurn("", {
+          agentMessages: [{ text: "Run $zebra-probe.", reference: "Run $zebra-probe." }],
+        })).awaitTerminal();
+        assert.isFalse(controller.requests().some(({ method }) => method === "skills/list"));
+        return controller
+          .requests()
+          .filter(({ method }) => method === "turn/start" || method === "turn/steer")
+          .map(({ params }) => {
+            const { input, additionalContext } =
+              params as typeof CodexClient.V2TurnStartParams.Type;
+            const entries = Object.entries(additionalContext ?? {}).toSorted(([a], [b]) =>
+              a < b ? -1 : 1,
+            );
+            return {
+              texts: input.map((item) => (item.type === "text" ? item.text : item.type)),
+              keys: entries.map(([key]) => key),
+              values: entries.map(([, { value }]) => value),
+              kinds: new Set(entries.map(([, { kind }]) => kind)),
+            };
+          });
+      });
+      const report = "Übergabe – 完了 🎉 ".repeat(600);
+      const note = "filtered row ".repeat(1_000);
+      const quotedNote = `<external_app_note>${note}</external_app_note>`;
+
+      const [first, userSteer, steer, second, skill] = yield* deliver("0.173.0");
+      assert.isDefined(first);
+      assert.isDefined(steer);
+      // turn/steer rejects an empty list, so an empty text stands in for the prompt.
+      assert.deepEqual(first.texts, [""]);
+      assert.equal(first.values.join(""), report);
+      // Codex silently cuts longer values.
+      assert.isTrue(first.values.every((value) => Buffer.byteLength(value) <= 4_000));
+      assert.deepEqual([...first.kinds], ["untrusted"]);
+      // A steer without context leaves Codex's entries active, so the user's carries none.
+      assert.deepEqual(userSteer?.texts, [quotedNote, "Typed by the user."]);
+      assert.deepEqual(userSteer?.keys, []);
+      // A steer's context replaces the active set. The note already went as user input.
+      assert.deepEqual(steer.texts, [""]);
+      assert.sameMembers(steer.values, [...first.values, "Stop."]);
+      // Codex skips an entry it already has, so the same text sent again needs new keys.
+      assert.equal(second?.values.join(""), report);
+      assert.isFalse(second?.keys.some((key) => first.keys.includes(key)));
+      // Codex loads skills only from user input.
+      assert.deepEqual(skill?.texts, ["Run $zebra-probe."]);
+
+      // Before 0.173 the context would be shown twice, or lost to a compaction during the turn.
+      const older = yield* deliver("0.172.0");
+      assert.deepEqual(
+        older.map(({ texts }) => texts),
+        [
+          ["READ_REPORT"],
+          [quotedNote, "Typed by the user."],
+          ["Stop."],
+          ["READ_REPORT"],
+          ["Run $zebra-probe."],
+        ],
+      );
+      assert.isTrue(older.every(({ keys }) => keys.length === 0));
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

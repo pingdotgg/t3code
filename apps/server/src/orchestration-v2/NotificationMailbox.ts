@@ -19,6 +19,26 @@ type PromptMessage =
   | OrchestrationV2ConversationMessage
   | Extract<OrchestrationV2TurnItem, { type: "user_message" }>;
 
+/**
+ * Whether the provider gets this message beside the prompt: a delegated result, or another thread's
+ * message unless it opens this thread, where it is the thread's task. Commands and skill mentions
+ * at the start get no sender note and must reach the provider as sent.
+ */
+export function isAgentContextMessage(
+  message: PromptMessage,
+  session: ProviderAdapterSessionRuntime,
+  opensThread: boolean,
+): boolean {
+  if (session.takesAgentMessagesAsContext !== true) return false;
+  if ("delegatedCompletion" in message && message.delegatedCompletion !== undefined) return true;
+  return (
+    !opensThread &&
+    message.createdBy === "agent" &&
+    (message.senderThreadId !== undefined || message.linkedSender !== undefined) &&
+    withMessageSenderNote(message, message.text) !== message.text
+  );
+}
+
 function threadMessageReference(message: PromptMessage): string {
   const read = {
     threadId: message.threadId,
@@ -31,33 +51,16 @@ function threadMessageReference(message: PromptMessage): string {
   return `Read the message with t3_thread_read ${JSON.stringify(read)}`;
 }
 
-/**
- * Another thread's message, unless it opens this thread: that one is the thread's task. Commands
- * and skill mentions get no sender note and must reach the provider as sent.
- */
-function isThreadMessage(message: PromptMessage, opensThread: boolean) {
-  return (
-    !opensThread &&
-    // t3_thread_read returns the stored text without attached composer records.
-    !message.context?.records.length &&
-    message.createdBy === "agent" &&
-    (message.senderThreadId !== undefined || message.linkedSender !== undefined) &&
-    withMessageSenderNote(message, message.text) !== message.text
-  );
-}
-
-export function withMessageReferences<Message extends PromptMessage>(
-  message: Message,
-  session: ProviderAdapterSessionRuntime,
-  opensThread: boolean,
-): Message {
-  if (session.prefersMessageReferences !== true) return message;
+/** `text` is the message as the provider would read it in a prompt. */
+export function agentContextMessage(message: PromptMessage, text: string) {
   if ("delegatedCompletion" in message && message.delegatedCompletion !== undefined) {
-    return { ...message, text: delegatedCompletionText(message.delegatedCompletion.taskIds) };
+    return { text, reference: delegatedCompletionText(message.delegatedCompletion.taskIds) };
   }
-  if (!isThreadMessage(message, opensThread)) return message;
-  const text = threadMessageReference(message);
-  return text.length < message.text.length ? { ...message, text } : message;
+  const reference = threadMessageReference(message);
+  // t3_thread_read returns the stored text without attached composer records.
+  return message.context?.records.length || reference.length >= message.text.length
+    ? { text, reference: text }
+    : { text, reference: withMessageSenderNote(message, reference) };
 }
 
 export function isLaunchCompletion(

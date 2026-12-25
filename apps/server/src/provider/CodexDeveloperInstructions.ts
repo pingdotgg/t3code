@@ -1,3 +1,6 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto digest is effectful; a sync hash keeps buildCodexAgentMessageContext pure.
+import * as NodeCrypto from "node:crypto";
+
 import type { AgentFeedbackMode } from "@t3tools/contracts/settings";
 import type { V2AdditionalContextEntry } from "effect-codex-app-server/schema";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
@@ -10,6 +13,39 @@ import {
 
 /** Codex silently truncates additionalContext values over 1,000 tokens, counted as UTF-8 bytes / 4. */
 export const CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES = 4_000;
+
+/**
+ * Other agents' messages, whole, for one delivery. Codex sends an entry only when its key or value
+ * changed since the last turn, so `deliveryId` must differ between deliveries of the same text.
+ */
+export function buildCodexAgentMessageContext(
+  deliveryId: string,
+  messages: ReadonlyArray<string>,
+): Record<string, V2AdditionalContextEntry> {
+  const values = messages.flatMap((message) => {
+    const bytes = Buffer.from(message);
+    const parts: Array<string> = [];
+    for (let start = 0; start < bytes.length;) {
+      let end = Math.min(start + CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES, bytes.length);
+      if (end < bytes.length) {
+        const lineEnd = bytes.subarray(start, end).lastIndexOf("\n") + 1;
+        if (lineEnd > CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES / 2) end = start + lineEnd;
+        // Never cut inside a UTF-8 character.
+        else while ((bytes[end]! & 0xc0) === 0x80) end -= 1;
+      }
+      parts.push(bytes.toString("utf8", start, end));
+      start = end;
+    }
+    return parts;
+  });
+  const delivery = NodeCrypto.createHash("sha256").update(deliveryId).digest("hex").slice(0, 16);
+  return Object.fromEntries(
+    values.map((value, index) => [
+      `agent_message_${delivery}_${String(index + 1).padStart(4, "0")}`,
+      { kind: "untrusted" as const, value },
+    ]),
+  );
+}
 
 export interface T3CodeToolAvailability {
   readonly browser: boolean;
