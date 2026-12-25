@@ -781,8 +781,33 @@ function contextRow(m: M, locale: string | undefined, usage: ContextWindow): Row
       ? (threshold / maxTokens) * 100
       : null;
   const usedTokens = formatContextWindowTokens(usage.usedTokens, localeOf(m));
+  const tokens = (count: number) => formatContextWindowTokens(count, localeOf(m));
+  const { inputTokens, cachedInputTokens, outputTokens } = usage;
+  // NVDA splits browse mode lines at 100 characters, so the spoken details stay shorter than the tooltip.
+  const description = [
+    maxTokens !== null
+      ? m(msg`${{ used: usedTokens }} of ${{ max: tokens(maxTokens) }} tokens`)
+      : null,
+    inputTokens !== null ? m(msg`Input: ${{ tokens: tokens(inputTokens) }}`) : null,
+    inputTokens !== null && cachedInputTokens !== null && cachedInputTokens > 0
+      ? m(
+          msg({
+            context: "input tokens read from the cache",
+          })`Cached: ${{ tokens: tokens(cachedInputTokens) }}`,
+        )
+      : null,
+    outputTokens !== null ? m(msg`Output: ${{ tokens: tokens(outputTokens) }}`) : null,
+    threshold !== null && threshold > 0
+      ? m(
+          msg({
+            context: "token count at which the context is compacted automatically",
+          })`Compacts at ${{ tokens: tokens(threshold) }}`,
+        )
+      : null,
+  ].filter((detail) => detail !== null);
   return {
     key: "context",
+    description,
     label: m(msg({ context: "context window row label" })`Context`),
     fill: used,
     tone: used === null ? null : used >= 90 ? "error" : used >= 80 ? "warning" : null,
