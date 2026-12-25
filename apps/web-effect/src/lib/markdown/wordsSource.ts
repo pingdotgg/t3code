@@ -2,6 +2,7 @@ import {
   GITHUB_ALERT_MARKER,
   GITHUB_ALERT_MARKER_PREFIX,
 } from "@t3tools/shared/markdownGithubAlerts";
+import { ascendingRangeLookup, type MarkdownRange } from "@t3tools/shared/markdownRanges";
 
 /** UTF-16 offsets for the UTF-8 byte offsets in Words' `data-sourcepos`, as apps/web's wordsHast. */
 export function utf16Offsets(source: string): (byte: number) => number {
@@ -42,9 +43,10 @@ export interface InsightSource {
 export function insightSource(text: string, render: RenderWords): InsightSource | null {
   if (!text.includes("★ Insight")) return null;
   const textOffset = utf16Offsets(text);
-  const code = [...render(text).matchAll(/<pre[^>]* data-sourcepos="(\d+)-(\d+)"/g)].map(
-    (match) => [textOffset(Number(match[1])), textOffset(Number(match[2]))] as const,
-  );
+  const code = [...render(text).matchAll(/<pre[^>]* data-sourcepos="(\d+)-(\d+)"/g)]
+    .map((match): MarkdownRange => [textOffset(Number(match[1])), textOffset(Number(match[2]))])
+    // Footnotes are the last elements, wherever the message defines them.
+    .sort((a, b) => a[0] - b[0]);
   const nonce = Math.random().toString(36).slice(2);
   const marker = new RegExp(String.raw`^\[!T3-INSIGHT-${nonce}-(\d+)\](?:\r?\n)?`);
   const anywhere = new RegExp(String.raw`\[!T3-INSIGHT-${nonce}-(\d+)\]`, "g");
@@ -57,11 +59,12 @@ export function insightSource(text: string, render: RenderWords): InsightSource 
     let rewritten = 0;
     let opened = 0;
     let indent: string | undefined;
+    const isCode = ascendingRangeLookup(code);
     const source = lines
       .map((line, lineIndex) => {
         const value = line.replace(/[\r\n]+$/u, "");
         const ending = line.slice(value.length);
-        const inCode = code.some(([start, end]) => original >= start && original < end);
+        const inCode = isCode(original);
         let output = line;
         if (indent === undefined) {
           const opening = inCode
