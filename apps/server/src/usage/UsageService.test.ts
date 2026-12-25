@@ -2553,6 +2553,45 @@ describe("UsageService", () => {
       }),
   );
 
+  it.effect(
+    "keeps Claude fork sessions distinct when the original is replaced and the cache restarts",
+    () =>
+      Effect.gen(function* () {
+        const { transcript, settings, home } = yield* setup;
+        const fork = NodePath.join(NodePath.dirname(transcript), "fork.jsonl");
+        const line = (id: number, session: string) => claudeLine(id, id, "claude-fable-5", session);
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(transcript, line(1, "original") + line(2, "original")),
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          yield* service.readSummary(WINDOW);
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(fork, line(1, "fork") + line(2, "fork") + line(3, "fork")),
+          );
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 6);
+          yield* service.awaitPersisted;
+          yield* Effect.promise(() => NodeFSP.writeFile(transcript, line(4, "replacement")));
+          const summary = yield* service.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(summary), 10);
+          assert.strictEqual(summary.buckets[0]?.sessions, 2);
+          assert.strictEqual(
+            summary.sources.find((s) => s.fingerprint.provider === "claude")?.distinctSessions,
+            2,
+          );
+          assert.closeTo(summary.buckets[0]?.costUsd ?? 0, 40 * 1e-5 + 10 * 5e-5, 1e-12);
+          assert.strictEqual((yield* service.readSummary(HOURLY)).buckets[0]?.sessions, 2);
+          yield* service.awaitPersisted;
+          const restored = yield* UsageService.make;
+          assert.deepStrictEqual((yield* restored.readSummary(WINDOW)).buckets, summary.buckets);
+        }).pipe(
+          Effect.provide(
+            layerService({ prefix: "usage-fork", home, settings, ratesDocument: COPY_RATES }),
+          ),
+        );
+      }),
+  );
+
   it.effect.each([4, 14])(
     "upgrades a v%s cache: reparses live Codex usage, keeps deleted rollouts, removes the old file",
     (version) =>
@@ -3149,7 +3188,7 @@ describe("UsageService", () => {
   );
 
   it.effect.each(["readable", "malformed", "unreadable"] as const)(
-    "merges deleted history from v21 and v20 caches and their %s changes files",
+    "merges deleted history from v22, v21 and v20 caches and their %s changes files",
     (changesFile) =>
       Effect.gen(function* () {
         const { transcript, settings, home } = yield* setup;
@@ -3166,7 +3205,7 @@ describe("UsageService", () => {
           const cachePath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
           const cacheFiles = Effect.promise(async () =>
             (await NodeFSP.readdir(stateDir))
-              .filter((name) => /^usage-scan-cache-v2[01]\./.test(name))
+              .filter((name) => /^usage-scan-cache-v2[012]\./.test(name))
               .toSorted(),
           );
           const service = yield* UsageService.make;
@@ -3187,12 +3226,15 @@ describe("UsageService", () => {
               const document = decodeUnknownJsonString(
                 await NodeFSP.readFile(`${cachePath}${suffix}`, "utf8"),
               ) as { files: Record<string, unknown> };
-              for (const version of [21, 20]) {
+              for (const version of [22, 21, 20]) {
                 const files = Object.fromEntries(
-                  Object.entries(document.files).filter(
-                    ([path]) =>
-                      (NodePath.basename(path) === "session-0.jsonl") === (version === 21),
-                  ),
+                  Object.entries(document.files).filter(([path]) => {
+                    const name = NodePath.basename(path);
+                    return (
+                      version ===
+                      (name === "session-0.jsonl" ? 22 : name === "session-1.jsonl" ? 21 : 20)
+                    );
+                  }),
                 );
                 const text = encodeUnknownJsonString({
                   ...document,
@@ -3226,6 +3268,8 @@ describe("UsageService", () => {
               "usage-scan-cache-v20.json.changes",
               "usage-scan-cache-v21.json",
               "usage-scan-cache-v21.json.changes",
+              "usage-scan-cache-v22.json",
+              "usage-scan-cache-v22.json.changes",
             ]);
             yield* Effect.promise(async () => {
               for (const [path, text] of patches) {
