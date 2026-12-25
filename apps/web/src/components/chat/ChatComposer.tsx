@@ -1448,6 +1448,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const [isComposerPrimaryActionsCompact, setIsComposerPrimaryActionsCompact] = useState(false);
   const [isComposerModelPickerOpen, setIsComposerModelPickerOpen] = useState(false);
   const isMobileViewport = useMediaQuery("max-sm");
+  // A tablet in split view can be narrower than a phone breakpoint; its screen still is not one.
+  const isTabletScreen = useMediaQuery("(min-device-width: 600px)");
   const isSoftwareKeyboardOpen = useSoftwareKeyboardOpen();
   const hasSoftwareKeyboard = useHasSoftwareKeyboard();
   const [isComposerFocused, setIsComposerFocused] = useState(false);
@@ -2940,7 +2942,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const shouldBlurMobileComposerOnSubmit = () => {
     // Only the phone composer collapses after a send; a tablet keeps its keyboard for the next message.
-    if (!isSoftwareKeyboardOpen || !isMobileViewport) return false;
+    if (!isSoftwareKeyboardOpen || !isMobileViewport || isTabletScreen) return false;
     if (isSendBusy || submissionBlocked || environmentUnavailable !== null || phase === "running") {
       return false;
     }
