@@ -266,6 +266,80 @@ describe("CopilotAdapter", () => {
       ),
     );
 
+    it.effect("shows a background command's output and exit code after the turn has ended", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({
+            onSend: (session, message) => {
+              session.readPrompt(message);
+              session.emit("tool.execution_start", {
+                toolCallId: "shell-1",
+                toolName: "bash",
+                arguments: { command: "make test", mode: "async" },
+              });
+              session.tasks = [
+                {
+                  id: "tests",
+                  type: "shell",
+                  status: "running",
+                  executionMode: "background",
+                  command: "make test",
+                  description: "Run tests",
+                } as never,
+              ];
+              session.emit("session.background_tasks_changed");
+              session.emit("tool.execution_complete", {
+                toolCallId: "shell-1",
+                success: true,
+                result: {
+                  content: "<command started in background with shellId: tests>",
+                  structuredContent: { shellId: "tests" },
+                },
+              });
+              session.say("Started");
+              session.idle();
+            },
+          });
+          yield* thread.turn("Run the tests");
+          const command = () =>
+            harness
+              .events()
+              .flatMap((event) =>
+                event.type === "turn_item.updated" && event.turnItem.type === "command_execution"
+                  ? [event.turnItem]
+                  : [],
+              )
+              .at(-1);
+          assert.equal(command()?.status, "running");
+          const itemId = command()?.nativeItemRef?.nativeId;
+          assert.isDefined(itemId);
+          yield* harness.awaitEventOf(
+            "provider_thread.updated",
+            ({ providerThread }) =>
+              providerThread.pendingBackgroundTasks?.[0]?.nativeItemId === itemId,
+          );
+
+          const { session } = copilot;
+          session.emit(
+            "tool.shell_output",
+            { toolCallId: "shell-1", text: "1 failed\n" },
+            { ephemeral: true },
+          );
+          session.emit("system.notification", {
+            content: "done",
+            kind: { type: "shell_completed", shellId: "tests", exitCode: 1 },
+          });
+          yield* harness.awaitEventOf(
+            "turn_item.updated",
+            ({ turnItem }) => turnItem.type === "command_execution" && turnItem.status === "failed",
+          );
+          const ended = command();
+          assert.isTrue(ended?.type === "command_execution");
+          assert.include(ended, { output: "1 failed\n", exitCode: 1 });
+        }),
+      ),
+    );
+
     it.effect("keeps track of a finished agent that is given more work", () =>
       Effect.scoped(
         Effect.gen(function* () {

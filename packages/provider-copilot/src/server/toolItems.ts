@@ -43,7 +43,7 @@ const isTodoQuery = (start: ToolStart) =>
 /** Drops the shell bookkeeping Copilot appends for the model. */
 const withoutShellMarkers = (output: string) =>
   output.replace(
-    /\n?<(?:shellId: \S+ completed with exit code -?\d+|command with [^>]*)>\s*$/u,
+    /\n?<(?:shellId: \S+ completed with exit code -?\d+|command (?:with|started) [^>]*)>\s*$/u,
     "",
   );
 
@@ -52,6 +52,20 @@ export const copilotSavedImages = ({ result }: ToolComplete): ReadonlyArray<stri
   return Array.isArray(images)
     ? images.flatMap((image) => nonBlank(record(image).savedPath) ?? [])
     : [];
+};
+
+/** The shell a command goes on running in after its call has returned. */
+export const copilotBackgroundShell = (complete: ToolComplete): string | undefined =>
+  complete.success && complete.shellExecution === undefined
+    ? nonBlank(record(complete.result?.structuredContent).shellId)
+    : undefined;
+
+/** Copilot saves long output to a file and answers with only its start. */
+const truncatedOutput = ({ complete, streamedOutput }: CopilotToolCall) => {
+  const exit = complete?.result?.contents?.find((block) => block.type === "shell_exit");
+  return exit?.type === "shell_exit" && exit.outputTruncated === true
+    ? { output: streamedOutput || (exit.outputPreview ?? ""), path: exit.outputFilePath ?? null }
+    : undefined;
 };
 
 export function copilotToolFailed({ complete }: CopilotToolCall): boolean {
@@ -148,7 +162,8 @@ export function copilotToolItem(
     };
   }
   if (isShellTool(start.toolName)) {
-    const output = withoutShellMarkers(text);
+    const truncated = truncatedOutput(tool);
+    const output = truncated?.output ?? withoutShellMarkers(text);
     const description = nonBlank(args.description);
     return {
       ...base,
@@ -156,6 +171,7 @@ export function copilotToolItem(
       input: typeof args.command === "string" ? args.command : "",
       ...(description === undefined ? {} : { description }),
       ...(output.length === 0 ? {} : { output }),
+      ...(truncated === undefined ? {} : { savedOutputPath: truncated.path }),
       ...(complete?.shellExecution?.exitCode === undefined
         ? {}
         : { exitCode: complete.shellExecution.exitCode }),

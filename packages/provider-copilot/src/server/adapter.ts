@@ -93,7 +93,7 @@ import {
   type CopilotTodo,
   type CopilotUserInputRequest,
 } from "./sdk.ts";
-import { copilotTodoSteps, isHiddenTool } from "./toolItems.ts";
+import { copilotBackgroundShell, copilotTodoSteps, isHiddenTool } from "./toolItems.ts";
 import { copilotUserSettings, type CopilotUserSettings } from "./userSettings.ts";
 
 const OPEN_TIMEOUT = "30 seconds";
@@ -105,6 +105,7 @@ const LIVENESS_INTERVAL = "4 seconds";
 // An error usually ends the turn, but Copilot retries some and keeps working.
 const ERROR_SETTLE_DELAY = "5 seconds";
 const COMPANY_RULES_TIMEOUT = "3 seconds";
+const COMMAND_SETTLE_DELAY = "2 seconds";
 const STEER_SETTLE_DELAY = "10 seconds";
 const MAX_HELD_NOTICES = 10;
 
@@ -652,11 +653,17 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         });
       });
 
+      const pendingItem = (shell: string) => {
+        const nativeItemId = projection.backgroundCommandItem(shell);
+        return nativeItemId === undefined ? {} : { nativeItemId };
+      };
+
       const publishThread = Effect.fnUntraced(function* (state: ThreadState) {
         state.providerThread = {
           ...state.providerThread,
           pendingBackgroundTasks: [...state.shells].map(([taskId, shell]) => ({
             taskId,
+            ...pendingItem(taskId),
             kind: "command" as const,
             command: shell.command,
             ...(shell.description.trim().length === 0 ? {} : { description: shell.description }),
@@ -1130,6 +1137,64 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             return;
         }
       });
+
+      const interruptCommands = (state: ThreadState) =>
+        Effect.forEach(
+          [...state.shells.keys()],
+          (shell) => projection.settleBackgroundCommand(shell, { interrupted: true }),
+          { discard: true },
+        );
+
+      /** Keeps a command's item live after the turn, or the agent, that started it. */
+      const followBackgroundCommand = Effect.fnUntraced(function* (
+        state: ThreadState,
+        event: CopilotEvent,
+      ) {
+        if (event.type === "system.notification") {
+          const { kind } = event.data;
+          if (kind.type === "shell_completed") {
+            yield* projection.settleBackgroundCommand(kind.shellId, { exitCode: kind.exitCode });
+          } else if (kind.type === "shell_detached_completed") {
+            yield* projection.settleBackgroundCommand(kind.shellId, {});
+          }
+        } else if (event.type === "tool.shell_output") {
+          const { toolCallId, text } = event.data;
+          const running =
+            event.agentId === undefined ? state.turn !== null : state.agents.has(event.agentId);
+          if (!running) yield* projection.appendBackgroundOutput(toolCallId, text);
+        } else if (event.type === "tool.execution_complete") {
+          const shell = copilotBackgroundShell(event.data);
+          if (shell === undefined) return;
+          // The task list came first and lacks the item, or the command has already ended.
+          if (state.shells.has(shell)) yield* publishThread(state);
+          else yield* readTasks(state);
+        }
+      });
+
+      /** A shell's own end event names its exit code but can arrive after the task list. */
+      const settleEndedCommands = (
+        tasks: ReadonlyArray<CopilotTask>,
+        known: ReadonlyMap<string, unknown>,
+      ) => {
+        const running = new Set(
+          tasks.flatMap(({ id, status }) => (status === "running" ? id : [])),
+        );
+        const cancelled = new Set(
+          tasks.flatMap(({ id, status }) => (status === "cancelled" ? id : [])),
+        );
+        return Effect.forEach(
+          new Set([...known.keys(), ...tasks.map(({ id }) => id)]),
+          (id) =>
+            running.has(id) || projection.backgroundCommandItem(id) === undefined
+              ? Effect.void
+              : permit
+                  .withPermit(
+                    projection.settleBackgroundCommand(id, { interrupted: cancelled.has(id) }),
+                  )
+                  .pipe(Effect.delay(COMMAND_SETTLE_DELAY), Effect.forkIn(scope), Effect.asVoid),
+          { discard: true },
+        );
+      };
 
       const handleAgentEvent = Effect.fnUntraced(function* (
         state: ThreadState,
@@ -1620,6 +1685,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         for (const state of threads.values()) {
           state.session = null;
           state.wake = null;
+          yield* interruptCommands(state);
           state.shells.clear();
           if (state.turn !== null) yield* finalizeTurn(state, state.turn, "failed", failure);
           yield* settleAgents(state, "interrupted");
@@ -1639,7 +1705,11 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           case "thread":
             // A closed native session can still deliver what it had queued.
             if (next.state.sessionKey === next.session) {
-              return yield* handleThreadInput(next.state, next.input);
+              yield* handleThreadInput(next.state, next.input);
+              if (next.input.type === "event") {
+                yield* followBackgroundCommand(next.state, next.input.event);
+              }
+              return;
             }
             if (next.input.type === "request") next.input.request.cancel();
             return;
@@ -1658,6 +1728,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                 task.error,
               );
             }
+            yield* settleEndedCommands(next.tasks, state.shells);
             const running = new Map<string, BackgroundShell>();
             for (const task of next.tasks) {
               if (task.type !== "shell" || task.status !== "running") continue;
@@ -2602,6 +2673,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
       const stopBackgroundWork = Effect.fnUntraced(function* (state: ThreadState) {
         yield* endShells(state);
         yield* settleAgents(state, "interrupted");
+        yield* interruptCommands(state);
         yield* cancelTasks(state, [...state.shells.keys()]);
         yield* dropWake(state);
       });
