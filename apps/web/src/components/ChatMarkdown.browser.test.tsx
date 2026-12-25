@@ -979,6 +979,22 @@ describe("ChatMarkdown workspace file opens", () => {
     ]);
     expect(workspaceSearch).not.toHaveBeenCalled();
   });
+
+  // regression: #65887 an agent wrote the line in the link's label but not in its destination
+  it("opens a file link at the line only its label names", async () => {
+    setup();
+    filesystemMetadata.mockResolvedValue(AsyncResult.success({ entries: [{ kind: "file" }] }));
+    using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile");
+    await using screen = await renderText("[example.ts:141](/repo/src/example.ts)", {
+      cwd: "/repo",
+      threadRef,
+    });
+    await act(async () => screen.container.querySelector("a")!.click());
+
+    await vi.waitFor(() => expect(openFile).toHaveBeenCalledOnce());
+    expect(openFile.mock.lastCall?.slice(1)).toEqual(["src/example.ts", 141]);
+  });
+
   // regression: #63956 a Windows host finds a file under any case, in a folder `git -C` named too
   it("opens the workspace's file under another case before one where git -C ran", async () => {
     setup();
