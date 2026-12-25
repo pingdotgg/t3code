@@ -460,6 +460,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       binaryPath: effectiveConfig.binaryPath,
       environment: yield* makeClaudeEnvironment(effectiveConfig, processEnv),
       onChanged: Cache.invalidateAll(capabilitiesProbeCache).pipe(
+        Effect.andThen(resetCredits.forget),
         Effect.andThen(snapshot.refresh),
         Effect.ignore,
       ),

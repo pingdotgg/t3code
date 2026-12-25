@@ -248,6 +248,7 @@ const requestCreditBlock = Effect.fn("claudeResetCredits.requestCreditBlock")(fu
 }, Effect.timeout("10 seconds"));
 
 interface KnownCredits {
+  readonly token: string | undefined;
   readonly account: string | undefined;
   /** Claude's raw answer, so grants still expire while it is reused. */
   readonly block: unknown;
@@ -259,7 +260,12 @@ interface KnownCredits {
  * answer for the same account stands until Claude gives a new one.
  */
 export const makeClaudeResetCreditsReader = Effect.gen(function* () {
-  const nothingKnown: KnownCredits = { account: undefined, block: undefined, retryAtMs: 0 };
+  const nothingKnown: KnownCredits = {
+    token: undefined,
+    account: undefined,
+    block: undefined,
+    retryAtMs: 0,
+  };
   const known = yield* Ref.make(nothingKnown);
   const lock = yield* Semaphore.make(1);
 
@@ -274,31 +280,37 @@ export const makeClaudeResetCreditsReader = Effect.gen(function* () {
         yield* Ref.set(known, nothingKnown);
         return undefined;
       }
-      const { oauthAccount } = yield* readJson(Config, input.accountConfigPath);
-      const account = oauthAccount?.organizationUuid
-        ? `${oauthAccount.organizationUuid}:${oauthAccount.accountUuid}`
-        : token;
+      const login = yield* readClaudeOauthAccount(input.accountConfigPath);
       const previous = yield* Ref.get(known);
-      let current = previous.account === account ? previous : { ...nothingKnown, account };
+      const account = login?.organizationUuid
+        ? `${login.organizationUuid}:${login.accountUuid}`
+        : undefined;
+      // Tokens rotate within an account, so they only stand in while its file is unreadable.
+      const sameLogin = account ? account === previous.account : token === previous.token;
+      const base = sameLogin ? previous : nothingKnown;
+      let current = { ...base, token, account: account ?? base.account };
       if ((yield* Clock.currentTimeMillis) >= current.retryAtMs) {
         const answer = yield* requestCreditBlock(token, input.version).pipe(
           Effect.orElseSucceed(() => undefined),
         );
         if (answer?._tag === "read") {
-          current = { account, block: answer.block, retryAtMs: 0 };
+          current = { ...current, block: answer.block, retryAtMs: 0 };
         } else if (answer?._tag === "rateLimited") {
           const nowMs = yield* Clock.currentTimeMillis;
           current = { ...current, retryAtMs: nowMs + rateLimitWaitMs(answer.retryAfter, nowMs) };
         }
-        yield* Ref.set(known, current);
       }
+      yield* Ref.set(known, current);
       return claudeResetCreditsToContract(current.block, yield* Clock.currentTimeMillis);
     },
+    // Longer than the request's own timeout, which keeps the last credits; this one only frees the
+    // lock from a stalled file read.
+    Effect.timeout("15 seconds"),
     lock.withPermits(1),
     Effect.orElseSucceed(() => undefined),
   );
 
-  /** After a redemption the last answer is out of date; the next read asks Claude at once. */
+  /** After a redemption or a sign-in change, the next read asks Claude at once. */
   const forget = lock.withPermits(1)(Ref.set(known, nothingKnown));
 
   return { read, forget };

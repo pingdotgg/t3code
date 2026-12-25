@@ -149,6 +149,11 @@ effectIt.layer(NodeServices.layer)("readClaudeResetCredits", (it) => {
       expect(yield* read).toBe("grant_a");
       expect(requests).toBe(4);
 
+      // Claude Code rewrites the account file while it runs.
+      yield* fs.writeFileString(login.accountConfigPath, "{");
+      expect(yield* read).toBe("grant_a");
+      expect(requests).toBe(4);
+
       // Another account neither sees these credits nor waits for this account's limit.
       yield* fs.writeFileString(
         login.accountConfigPath,
