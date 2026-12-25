@@ -743,7 +743,7 @@ function itemSummary(
   locale?: string,
 ): string {
   if (item.type === "notification") return item.summary;
-  if (item.type === "system_notice") return item.message;
+  if (item.type === "system_notice") return runStopReasonLabel(item.message, resolve);
   if (item.type === "compaction") return contextCompactionLabel(item, resolve, locale);
   if (item.type === "error") return providerErrorPresentation(item, resolve, locale).label;
   const title =
@@ -863,7 +863,7 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: M, locale?: string)
     case "run_interrupt_result":
       return item.message ? runStopReasonLabel(item.message, resolve) : null;
     case "system_notice":
-      return item.message || null;
+      return item.message ? runStopReasonLabel(item.message, resolve) : null;
     case "error":
       return providerErrorPresentation(item, resolve, locale).detail;
     case "compaction":
@@ -1874,10 +1874,7 @@ function deriveThreadFeedRunFolds(
       return total === null || spanMs === null ? null : total + spanMs;
     }, 0);
     const duration = elapsedMs === null ? null : formatDuration(elapsedMs, resolve);
-    const interrupted =
-      stopped ||
-      (latestRunMatches &&
-        (latestRun.status === "interrupted" || latestRun.status === "cancelled"));
+    const interrupted = stopped || (latestRunMatches && latestRun.status === "interrupted");
     const label = interrupted
       ? duration
         ? resolve(msg`You stopped after ${{ duration }}`)
