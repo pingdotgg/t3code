@@ -299,7 +299,7 @@ it.effect("a failed background preparation can retry only after a checkpoint suc
       observed: 2,
     });
     const prepare = Ref.updateAndGet(attempts, (n) => n + 1).pipe(
-      Effect.flatMap((attempt) => Effect.fail(attempt === 1 ? timeout : tooLarge)),
+      Effect.flatMap((attempt) => Effect.fail(attempt === 2 ? tooLarge : timeout)),
     );
     let canStage = false;
     const layerTest = CheckpointService.layer.pipe(
@@ -331,9 +331,9 @@ it.effect("a failed background preparation can retry only after a checkpoint suc
         cwd,
         createdAt: yield* DateTime.now,
       });
-      const capture = (ordinal: number) =>
+      const capture = (ordinal: number, from = scope) =>
         checkpoints.capture({
-          scope,
+          scope: from,
           runId: scope.runId,
           nodeId: rootNodeId,
           ordinalWithinScope: ordinal,
@@ -359,6 +359,13 @@ it.effect("a failed background preparation can retry only after a checkpoint suc
       // Only the preparation got to measure the folder, so its refusal explains the next timeout.
       assert.strictEqual((yield* capture(5)).status, "error");
       assert.isTrue(yield* checkpoints.isOversized(scope.id));
+      assert.strictEqual(yield* Ref.get(attempts), 2);
+      // Another thread in the folder may save its first checkpoint at any size, so it tries itself.
+      const other = scopeFor("slow-other", cwd);
+      assert.strictEqual((yield* capture(1, other)).status, "error");
+      yield* TestClock.adjust(0);
+      assert.isFalse(yield* checkpoints.isOversized(other.id));
+      assert.strictEqual(yield* Ref.get(attempts), 3);
       canStage = true;
       assert.strictEqual((yield* capture(6)).status, "ready");
       assert.isFalse(yield* checkpoints.isOversized(scope.id));

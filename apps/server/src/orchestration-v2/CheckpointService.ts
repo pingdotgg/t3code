@@ -433,24 +433,29 @@ export const layer: Layer.Layer<
     const preparations = yield* FiberMap.make<string>();
     const writers = yield* Semaphore.make(2);
     // If even the long add fails, or hashing alone exceeds the deadline, repeating it
-    // just rewrites the same data. Only a real capture earns another attempt. The value says
-    // whether the attempt was over the size limit, which a capture that times out never measures.
-    const preparationAttempts = yield* Cache.make<string, boolean>({
+    // just rewrites the same data. Only a real capture earns another attempt. Per
+    // scope, whether it was over the size limit, which a capture that times out never measures:
+    // that ends the scope's attempts only, as another may save its first checkpoint at any size.
+    const preparationAttempts = yield* Cache.make<string, ReadonlyMap<string, boolean>>({
       capacity: 128,
-      lookup: () => Effect.succeed(false),
+      lookup: () => Effect.succeed(new Map()),
     });
+    const refScope = (checkpointRef: CheckpointRef) =>
+      checkpointRef.slice(0, checkpointRef.lastIndexOf("/"));
     const prepareObjects = Effect.fn("CheckpointService.prepareObjects")(function* (
       cwd: string,
+      scope: string,
       prepare: Effect.Effect<void, CheckpointStoreError>,
     ) {
-      if (yield* Cache.has(preparationAttempts, cwd)) return;
+      const attempts = yield* Cache.get(preparationAttempts, cwd);
+      if (attempts.has(scope) || [...attempts.values()].includes(false)) return;
       yield* FiberMap.run(
         preparations,
         cwd,
-        Cache.set(preparationAttempts, cwd, false).pipe(
+        Cache.set(preparationAttempts, cwd, new Map(attempts).set(scope, false)).pipe(
           Effect.andThen(prepare),
           Effect.tapErrorTag("VcsCheckpointSizeLimitError", () =>
-            Cache.set(preparationAttempts, cwd, true),
+            Cache.set(preparationAttempts, cwd, new Map(attempts).set(scope, true)),
           ),
           // Also bound waits for process permits and publication after the five-minute add.
           Effect.timeout("6 minutes"),
@@ -497,7 +502,8 @@ export const layer: Layer.Layer<
                   const previous = yield* Cache.get(captureTimeouts, input.cwd);
                   yield* Cache.set(captureTimeouts, input.cwd, previous + 1);
                   yield* noteCapture(input.cwd, !baseline);
-                  if (prepare) yield* prepareObjects(input.cwd, prepare);
+                  if (prepare)
+                    yield* prepareObjects(input.cwd, refScope(input.checkpointRef), prepare);
                 })
               : Effect.andThen(
                   Cache.invalidate(captureTimeouts, input.cwd),
@@ -667,6 +673,8 @@ export const layer: Layer.Layer<
                 checkpointStore.markCheckpointScope({ cwd, checkpointRef, markRef }),
               ),
               Effect.ignore({ log: true }),
+              // The baseline's time can run out just after the refusal.
+              Effect.uninterruptible,
             );
             if (oversizedScopes.has(id)) return yield* markRefusedStart;
             if (yield* FiberMap.has(preparations, cwd)) return;
@@ -837,11 +845,11 @@ export const layer: Layer.Layer<
             : yield* snapshot.pipe(
                 Effect.tapError((error) =>
                   Effect.gen(function* () {
-                    const attempt = yield* Cache.getOption(preparationAttempts, input.scope.cwd);
+                    const attempts = yield* Cache.get(preparationAttempts, input.scope.cwd);
                     if (
                       error._tag === "VcsCheckpointSizeLimitError" ||
                       (error._tag === "VcsProcessTimeoutError" &&
-                        Option.getOrElse(attempt, () => false))
+                        attempts.get(refScope(checkpointRef)) === true)
                     ) {
                       oversizedScopes.add(input.scope.id);
                     }
