@@ -389,10 +389,32 @@ export const make = Effect.gen(function* () {
   const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const changesPubSub = yield* Effect.acquireRelease(
-    PubSub.unbounded<VcsStatusChange>(),
-    (pubsub) => PubSub.shutdown(pubsub),
-  );
+  const changesPubSubs = new Map<
+    string,
+    { readonly pubsub: PubSub.PubSub<VcsStatusChange>; subscribers: number }
+  >();
+  const subscribeChangesForCwd = (cwd: string) =>
+    Effect.acquireRelease(
+      Effect.gen(function* () {
+        let entry = changesPubSubs.get(cwd);
+        if (entry === undefined) {
+          entry = { pubsub: yield* PubSub.unbounded<VcsStatusChange>(), subscribers: 0 };
+          changesPubSubs.set(cwd, entry);
+        }
+        entry.subscribers += 1;
+        const subscription = yield* PubSub.subscribe(entry.pubsub);
+        return { entry, subscription };
+      }),
+      ({ entry }) =>
+        Effect.suspend(() => {
+          entry.subscribers -= 1;
+          if (entry.subscribers === 0) {
+            changesPubSubs.delete(cwd);
+            return PubSub.shutdown(entry.pubsub);
+          }
+          return Effect.void;
+        }),
+    ).pipe(Effect.map(({ subscription }) => subscription));
   let statusRevision = 0;
   // Per polled cwd, bumped on every published change so an idle poller can tell nothing moved.
   const pollerActivity = new Map<string, { changes: number }>();
@@ -403,19 +425,66 @@ export const make = Effect.gen(function* () {
   const publishChange = (cwd: string, event: VcsStatusStreamEvent) =>
     Effect.suspend(() => {
       noteActivity(cwd);
-      return PubSub.publish(changesPubSub, { cwd, revision: ++statusRevision, event });
+      const revision = ++statusRevision;
+      const entry = changesPubSubs.get(cwd);
+      if (entry === undefined) return Effect.void;
+      return PubSub.publish(entry.pubsub, { cwd, revision, event });
     });
+  type BranchChangeEvent = {
+    readonly cwd: string;
+    readonly refName: string | null;
+    readonly isRepo: boolean;
+    readonly revision: number;
+  };
   const branchChangesPubSub = yield* Effect.acquireRelease(
-    PubSub.unbounded<{
-      readonly cwd: string;
-      readonly refName: string | null;
-      readonly isRepo: boolean;
-      readonly revision: number;
-    }>(),
+    PubSub.unbounded<BranchChangeEvent>(),
     (pubsub) => PubSub.shutdown(pubsub),
   );
+  const branchChangesByCwd = new Map<
+    string,
+    { readonly pubsub: PubSub.PubSub<BranchChangeEvent>; subscribers: number }
+  >();
+  const subscribeBranchChangesForCwd = (cwd: string) =>
+    Effect.acquireRelease(
+      Effect.gen(function* () {
+        let entry = branchChangesByCwd.get(cwd);
+        if (entry === undefined) {
+          entry = { pubsub: yield* PubSub.unbounded<BranchChangeEvent>(), subscribers: 0 };
+          branchChangesByCwd.set(cwd, entry);
+        }
+        entry.subscribers += 1;
+        const subscription = yield* PubSub.subscribe(entry.pubsub);
+        return { entry, subscription };
+      }),
+      ({ entry }) =>
+        Effect.suspend(() => {
+          entry.subscribers -= 1;
+          if (entry.subscribers === 0) {
+            branchChangesByCwd.delete(cwd);
+            return PubSub.shutdown(entry.pubsub);
+          }
+          return Effect.void;
+        }),
+    ).pipe(Effect.map(({ subscription }) => subscription));
   const broadcasterScope = yield* Effect.acquireRelease(Scope.make(), (scope) =>
     Scope.close(scope, Exit.void),
+  );
+  yield* Effect.addFinalizer(() =>
+    Effect.forEach([...changesPubSubs.values()], ({ pubsub }) => PubSub.shutdown(pubsub), {
+      discard: true,
+    }).pipe(
+      Effect.andThen(
+        Effect.forEach([...branchChangesByCwd.values()], ({ pubsub }) => PubSub.shutdown(pubsub), {
+          discard: true,
+        }),
+      ),
+      Effect.ensuring(
+        Effect.sync(() => {
+          changesPubSubs.clear();
+          branchChangesByCwd.clear();
+        }),
+      ),
+    ),
   );
   const detailedSubscribers = new Map<string, number>();
   const branches = new Map<
@@ -444,7 +513,12 @@ export const make = Effect.gen(function* () {
     const revision = ++branchRevision;
     branches.set(cwd, { refName, isRepo, revision, observation });
     noteActivity(cwd);
-    yield* PubSub.publish(branchChangesPubSub, { cwd, refName, isRepo, revision });
+    const branchEvent: BranchChangeEvent = { cwd, refName, isRepo, revision };
+    yield* PubSub.publish(branchChangesPubSub, branchEvent);
+    const scopedBranchPubSub = branchChangesByCwd.get(cwd);
+    if (scopedBranchPubSub !== undefined) {
+      yield* PubSub.publish(scopedBranchPubSub.pubsub, branchEvent);
+    }
   });
   const localRefreshLocks = yield* KeyedLock.make<string>();
   const cacheRef = yield* Ref.make(new Map<string, CachedVcsStatus>());
@@ -1627,7 +1701,7 @@ export const make = Effect.gen(function* () {
             }).pipe(Effect.andThen(trimCachedStatuses)),
         );
         if (input.includeRemote !== false) yield* acquireBranchChangesDemand(cwd);
-        const subscription = yield* PubSub.subscribe(changesPubSub);
+        const subscription = yield* subscribeChangesForCwd(cwd);
         // Watch before reading so a checkout in between still publishes.
         yield* Effect.acquireRelease(retainHeadWatcher(cwd), () => releaseHeadWatcher(cwd));
         // Nothing reconciled index or worktree edits while no subscriber was open, so totals
@@ -1660,7 +1734,7 @@ export const make = Effect.gen(function* () {
         const initial = { local: initialLocal, remote: initialRemote };
         return withBoundedBacklog(
           Stream.fromSubscription(subscription).pipe(
-            Stream.filter((change) => change.cwd === cwd && change.revision > snapshotRevision),
+            Stream.filter((change) => change.revision > snapshotRevision),
           ),
           {
             first: [{ _tag: "snapshot", ...initial } satisfies VcsStatusStreamEvent],
@@ -1714,13 +1788,13 @@ export const make = Effect.gen(function* () {
     Stream.unwrap(
       Effect.gen(function* () {
         const cwd = yield* withFileSystem(normalizeCwd(input.cwd));
-        const subscription = yield* PubSub.subscribe(branchChangesPubSub);
+        const subscription = yield* subscribeBranchChangesForCwd(cwd);
         yield* Effect.acquireRelease(retainHeadWatcher(cwd), () => releaseHeadWatcher(cwd));
         const branch = yield* refreshBranchStatusCore(cwd);
         const initial = { refName: branch.refName, isRepo: branch.isRepo };
         return withBoundedBacklog(
           Stream.fromSubscription(subscription).pipe(
-            Stream.filter((event) => event.cwd === cwd && event.revision > branch.revision),
+            Stream.filter((event) => event.revision > branch.revision),
           ),
           {
             first: [initial],
