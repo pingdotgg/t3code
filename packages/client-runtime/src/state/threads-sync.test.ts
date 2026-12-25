@@ -2578,6 +2578,47 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
+  it.effect("a failed first load keeps its error through retries until the thread loads", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ httpSnapshot: { _tag: "unavailable" } });
+      yield* Queue.offer(
+        harness.inputs,
+        new OrchestrationV2GetThreadProjectionError({
+          threadId: BASE_PROJECTION.thread.id,
+          message: "stream failed",
+        }),
+      );
+      yield* awaitThreadState(harness.observed, (value) => Option.isSome(value.error));
+
+      yield* TestClock.adjust("250 millis");
+      yield* awaitSubscriptionCount(harness, 2);
+      expect(Option.isSome((yield* SubscriptionRef.get(harness.threadState)).error)).toBe(true);
+
+      yield* harness.replaceSession;
+      yield* awaitSubscriptionCount(harness, 3);
+      const reconnected = yield* SubscriptionRef.get(harness.threadState);
+      expect(reconnected.status).toBe("synchronizing");
+      expect(Option.isNone(reconnected.error)).toBe(true);
+
+      yield* Queue.offer(
+        harness.inputs,
+        new OrchestrationV2GetThreadProjectionError({
+          threadId: BASE_PROJECTION.thread.id,
+          message: "stream failed again",
+        }),
+      );
+      yield* awaitThreadState(harness.observed, (value) => Option.isSome(value.error));
+      yield* TestClock.adjust("250 millis");
+      yield* awaitSubscriptionCount(harness, 4);
+      yield* Queue.offer(harness.inputs, snapshot(BASE_PROJECTION));
+      const loaded = yield* awaitThreadState(harness.observed, (value) =>
+        Option.isSome(value.data),
+      );
+      expect(loaded.status).toBe("live");
+      expect(Option.isNone(loaded.error)).toBe(true);
+    }),
+  );
+
   it.effect("publishes a 20-event catch-up as one state change at its marker", () =>
     Effect.gen(function* () {
       // Replayed events can predate a backward host clock correction, so only live ones

@@ -1587,6 +1587,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     loading: historyLoading,
     error: historyError,
   } = useAtomValue(environmentThreadDetails.historyAtom(threadRef));
+  const threadError = useAtomValue(environmentThreadDetails.errorAtom(threadRef));
   const toolCallVisibility = useAtomValue(preferencesAtom, (p) => p.toolCallVisibility);
   const openAtLastUserMessage = useAtomValue(
     preferencesAtom,
@@ -2164,20 +2165,41 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     !historyLoading &&
     !hasMoreHistory;
 
+  const showLoadError = projection === null && threadError !== null && pendingEntry === null;
+
   return (
     <TimelineContext.Provider value={actions}>
       {timeline}
+      {showLoadError ? (
+        <ThreadPlaceholder
+          title={m(msg("Could not load conversation"))}
+          detail={threadErrorText(threadError, m)}
+          left={contentSidesLeft}
+          right={contentSidesRight}
+        />
+      ) : null}
       {showEmptyPlaceholder ? (
-        <EmptyThreadPlaceholder left={contentSidesLeft} right={contentSidesRight} />
+        <ThreadPlaceholder
+          title={m(msg("No conversation yet"))}
+          detail={m(
+            msg("Ask the agent to inspect the repo, run a command, or continue the active thread."),
+          )}
+          left={contentSidesLeft}
+          right={contentSidesRight}
+        />
       ) : null}
     </TimelineContext.Provider>
   );
 });
 
-/** Mounted only when the thread is empty, so reading top safe area never runs during timeline scroll. */
-function EmptyThreadPlaceholder(props: { readonly left: number; readonly right: number }) {
+/** Mounted only when the thread has no messages to show, so reading top safe area never runs during timeline scroll. */
+function ThreadPlaceholder(props: {
+  readonly title: string;
+  readonly detail: string;
+  readonly left: number;
+  readonly right: number;
+}) {
   const theme = useTheme();
-  const m = useMessages();
   const vertical = useSafeArea("top");
   const bottomInset = useBottomInset();
   return (
@@ -2200,7 +2222,7 @@ function EmptyThreadPlaceholder(props: { readonly left: number; readonly right: 
         textAlign="center"
         numberOfLines={0}
       >
-        {m(msg("No conversation yet"))}
+        {props.title}
       </Text>
       <Text
         fontSize={14}
@@ -2209,7 +2231,7 @@ function EmptyThreadPlaceholder(props: { readonly left: number; readonly right: 
         numberOfLines={0}
         layout={{ maxWidth: 320 }}
       >
-        {m(msg("Ask the agent to inspect the repo, run a command, or continue the active thread."))}
+        {props.detail}
       </Text>
     </View>
   );
