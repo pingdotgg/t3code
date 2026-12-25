@@ -113,12 +113,18 @@ function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceD
   const m = useMessages();
   const { thread, mode } = request;
   const gt = useGT();
-  const shell = useAtomValue(environmentThreadShells.threadWorkspaceAtom(thread));
+  const shell = useAtomValue(environmentThreadShells.threadShellAtom(thread));
   const current = useProject(shell ? scopeProjectRef(thread.environmentId, shell.projectId) : null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState("");
   const query = foldSearchText(search.trim());
-  const projects = useProjects().filter(
+  const pendingMove = shell?.pendingProjectMove;
+  const pendingProjectId = pendingMove?.projectId;
+  const allProjects = useProjects();
+  const pendingProject = allProjects.find(
+    (project) => project.environmentId === thread.environmentId && project.id === pendingProjectId,
+  );
+  const projects = allProjects.filter(
     (project) =>
       project.environmentId === thread.environmentId &&
       !project.archivedAt &&
@@ -134,8 +140,9 @@ function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceD
   );
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const running = shell?.runtime?.activeRunId != null;
   const source = shell?.worktreePath ?? current?.workspaceRoot;
-  const showScratch = query === "" && !current?.isScratch;
+  const showScratch = !running && query === "" && !current?.isScratch;
   const selectedProject = projects.find((project) => project.id === selection);
   const target =
     mode === "scratch" || (showScratch && selection === "scratch")
@@ -145,13 +152,17 @@ function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceD
         : null;
   const searchLabel = gt`Search projects`;
   const close = () => closeThreadWorkspaceDialog(request);
-  const submit = async () => {
-    if (!target || pending) return;
+  const submit = async (cancel = false) => {
+    const destination =
+      cancel && pendingProjectId
+        ? { type: "cancel" as const, projectId: pendingProjectId }
+        : target;
+    if (!destination || pending) return;
     setPending(true);
     setError(null);
     const result = await move({
       environmentId: thread.environmentId,
-      input: { threadId: thread.threadId, target },
+      input: { threadId: thread.threadId, target: destination },
     });
     setPending(false);
     if (result._tag === "Failure") {
@@ -161,10 +172,9 @@ function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceD
       );
       return;
     }
-    toastManager.add({
-      type: "success",
-      title: gt`Thread workspace updated`,
-    });
+    if (!result.value.deferred && !cancel) {
+      toastManager.add({ type: "success", title: gt`Thread workspace updated` });
+    }
     close();
   };
 
@@ -232,6 +242,22 @@ function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceD
             }}
             className="space-y-4"
           >
+            {mode === "project" && pendingProjectId ? (
+              <div className="flex items-center justify-between gap-2 text-sm">
+                <span className="min-w-0 break-words">
+                  {pendingMove?.failed
+                    ? gt`Could not move to ${{ machine: pendingProject?.title ?? pendingProjectId }}`
+                    : gt`Moving to ${{ machine: pendingProject?.title ?? pendingProjectId }} when this turn ends`}
+                </span>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  disabled={pending}
+                  onClick={() => void submit(true)}
+                >{gt`Keep it here`}</Button>
+              </div>
+            ) : null}
             {mode === "project" && source ? (
               <div className="space-y-1 text-sm">
                 <div className="font-medium">
@@ -295,7 +321,15 @@ function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceD
             <T>Cancel</T>
           </Button>
           <Button type="submit" form="thread-workspace-form" disabled={pending || target === null}>
-            {pending ? <T>Saving…</T> : mode === "scratch" ? <T>Continue</T> : <T>Move thread</T>}
+            {pending ? (
+              <T>Saving…</T>
+            ) : mode === "scratch" ? (
+              <T>Continue</T>
+            ) : running ? (
+              gt`Move after this turn`
+            ) : (
+              <T>Move thread</T>
+            )}
           </Button>
         </DialogFooter>
       </DialogPopup>

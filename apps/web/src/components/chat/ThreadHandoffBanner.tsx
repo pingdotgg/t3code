@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { environmentTurnedOff } from "@t3tools/client-runtime/state/connections";
 import {
   threadAwaitsAdoption,
@@ -12,7 +12,7 @@ import {
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { Navigate, useNavigate } from "@tanstack/react-router";
 import { mSource, msg, useGT } from "gt-react";
-import { ArrowUpRightIcon, MonitorUpIcon, TriangleAlertIcon } from "lucide-react";
+import { FolderInputIcon, ArrowUpRightIcon, MonitorUpIcon, TriangleAlertIcon } from "lucide-react";
 import { useState } from "react";
 
 import { environmentCatalog } from "~/connection/catalog";
@@ -25,6 +25,8 @@ import {
   openThreadHandoffDialog,
   threadHandoffEnvironment,
 } from "~/state/threadHandoff";
+import { useProject } from "~/state/entities";
+import { canMoveThreadWorkspaceAtom, openThreadWorkspaceDialog } from "~/state/threadWorkspace";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { linkedThreadRouteParams } from "../../linkedThreadSurface";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -33,6 +35,7 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 
 type HandoffShell = Pick<EnvironmentThreadShell, "environmentId" | "id" | "handoff"> & {
+  readonly pendingProjectMove?: EnvironmentThreadShell["pendingProjectMove"];
   readonly linkOrigin?: EnvironmentThreadShell["linkOrigin"];
 };
 
@@ -98,6 +101,33 @@ export function useThreadHandoffBannerItem(
   const canAdopt = useAtomValue(
     threadHandoffEnvironment.adopt.permissionAtom(shell?.environmentId ?? null),
   );
+  const move = shell?.pendingProjectMove;
+  const project = useProject(
+    shell && move ? scopeProjectRef(shell.environmentId, move.projectId) : null,
+  );
+  const canChangeProject = useAtomValue(
+    canMoveThreadWorkspaceAtom(shell?.environmentId ?? ("" as HandoffShell["environmentId"])),
+  );
+  if (shell && move) {
+    const machine = project?.title ?? move.projectId;
+    return {
+      id: `project-move:${shell.id}`,
+      variant: move.failed ? "error" : "info",
+      icon: <FolderInputIcon />,
+      title: move.failed
+        ? gt`Could not move to ${{ machine }}`
+        : gt`Moving to ${{ machine }} when this turn ends`,
+      actions: canChangeProject ? (
+        <Button
+          size="xs"
+          variant="ghost"
+          onClick={() =>
+            openThreadWorkspaceDialog(scopeThreadRef(shell.environmentId, shell.id), "project")
+          }
+        >{gt`Move to project…`}</Button>
+      ) : null,
+    };
+  }
   const handoff = shell?.handoff ?? null;
   if (shell != null && handoff === null && threadAwaitsAdoption(shell)) {
     const origin = shell.linkOrigin?.label ?? "";

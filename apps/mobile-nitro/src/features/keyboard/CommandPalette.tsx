@@ -1,5 +1,4 @@
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
-import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
 import { homeProjectGroupOrder } from "@t3tools/client-runtime/state/home-project-scopes";
 import {
@@ -583,12 +582,7 @@ function OpenCommandPaletteContent() {
           run: () => openTabDetail("Chats", "ThreadGuestShare", activeThreadRef),
         });
       }
-      if (
-        canMoveWorkspace &&
-        activeThread != null &&
-        threadCanChangeProject(activeThread) &&
-        threadRuntimeCanArchive(activeThread.runtime)
-      ) {
+      if (canMoveWorkspace && activeThread != null && threadCanChangeProject(activeThread)) {
         actions.push({
           key: "moveWorkspace",
           kind: "action",

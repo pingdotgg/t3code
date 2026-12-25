@@ -1,3 +1,4 @@
+import { PendingProjectMoveCard } from "./ThreadWorkspaceSheet.tsx";
 import { useAtomValue } from "@effect/atom-react";
 import { environmentTurnedOff } from "@t3tools/client-runtime/state/connections";
 import { threadAwaitsAdoption } from "@t3tools/client-runtime/state/peerLinks";
@@ -87,6 +88,8 @@ function AdoptMovedThread(props: {
  * departed, failed) or an adoption prompt for threads moved here over a limited link.
  */
 export function ThreadHandoffCard(props: { readonly thread: EnvironmentThreadShell }) {
+  if (props.thread.pendingProjectMove)
+    return <PendingProjectMoveCard thread={props.thread} move={props.thread.pendingProjectMove} />;
   if (props.thread.handoff === null && !threadAwaitsAdoption(props.thread)) return null;
   return <ThreadHandoffCardContent thread={props.thread} />;
 }

@@ -1,3 +1,4 @@
+import { PendingProjectMoveCard } from "./ThreadWorkspaceSheet";
 import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useIsFocused, useNavigation } from "@react-navigation/native";
 import {
@@ -126,6 +127,8 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
   useEffect(() => {
     if (movedId !== undefined) follow(connectedThere, screenFocused, turnedOff);
   }, [movedId, connectedThere, screenFocused, turnedOff]);
+  if (thread.pendingProjectMove)
+    return <PendingProjectMoveCard thread={thread} move={thread.pendingProjectMove} />;
   if (handoff === null && threadAwaitsAdoption(thread)) {
     return <AdoptMovedThread thread={thread} canAdopt={canAdopt} />;
   }

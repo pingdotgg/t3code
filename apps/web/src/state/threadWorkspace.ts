@@ -56,7 +56,7 @@ let nextRequestId = 0;
 
 export function openThreadWorkspaceDialog(
   thread: ScopedThreadRef,
-  mode: ThreadWorkspaceDestination["type"],
+  mode: Exclude<ThreadWorkspaceDestination["type"], "cancel">,
   projectId?: ProjectId,
 ) {
   if (mode === "directory" || mode === "project-directory") {

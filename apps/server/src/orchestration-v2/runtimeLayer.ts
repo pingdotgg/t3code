@@ -344,6 +344,8 @@ const layerThreadWorkspaceServiceProvided = ThreadWorkspaceService.layer.pipe(
       layerManagedProjectFoldersProvided,
       layerThreadManagementProvided,
       layerScheduledTaskProvided,
+      EffectOutbox.layer,
+      layerEventSink,
     ).pipe(Layer.provideMerge(layerProjectService)),
   ),
 );

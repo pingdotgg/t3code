@@ -4800,6 +4800,7 @@
   "e5898d81e5421df5": "This MCP server no longer exists.",
   "c372405c9b02c6d2": ["It's removed from: ", ["environments"]],
   "16a8dea865f34121": "Destination project",
+  "aa2eea0be2befa46": "Move after this turn",
   "0ee67c40e79362f8": "Workspace folder missing",
   "32cfc1bf9dd250a7": "Change project folder",
   "23e7449cfd05fb45": "Choose folder",

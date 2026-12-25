@@ -242,6 +242,7 @@ export const ProjectionStoreV2Error = Schema.Union([
 export type ProjectionStoreV2Error = typeof ProjectionStoreV2Error.Type;
 
 export type ProjectionRecoveryKind =
+  | "workspace-moves"
   | "queued-runs"
   | "runtime"
   | "restart-continuations"
@@ -2780,6 +2781,7 @@ export function threadShellFromProjection(
     opens: projection.thread.opens ?? null,
     titleRegeneration: projection.thread.titleRegeneration ?? null,
     lastTitleRegeneration: projection.thread.lastTitleRegeneration ?? null,
+    pendingProjectMove: projection.thread.pendingProjectMove,
     limitRecovery: projection.thread.limitRecovery ?? null,
     deletedAt: projection.thread.deletedAt,
   };
@@ -3063,6 +3065,7 @@ function shellFromState(input: {
     opens: input.state.thread.opens ?? null,
     titleRegeneration: input.state.thread.titleRegeneration ?? null,
     lastTitleRegeneration: input.state.thread.lastTitleRegeneration ?? null,
+    pendingProjectMove: input.state.thread.pendingProjectMove,
     limitRecovery: input.state.thread.limitRecovery ?? null,
     deletedAt: input.state.thread.deletedAt,
   };
@@ -7817,6 +7820,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         // The outer IN deduplicates candidates before ordering threads for recovery.
         const candidates = (() => {
           switch (kind) {
+            case "workspace-moves":
+              return sql`
+                SELECT t.thread_id FROM orchestration_v2_projection_threads t
+                  INDEXED BY orchestration_v2_projection_threads_pending_project_move_idx
+                WHERE t.deleted_at IS NULL AND t.archived_at IS NULL
+                  AND ${indexedField("$.pendingProjectMove.projectId")} IS NOT NULL
+                  AND ${indexedField("$.pendingProjectMove.failed")} IS NULL
+              `;
             case "queued-runs":
               return sql`
                 SELECT thread_id FROM (${recoveryRuns}) AS queued

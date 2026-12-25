@@ -1999,7 +1999,6 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
               id: "move-workspace",
               title: gt`Move to project…`,
               image: "folder",
-              attributes: { disabled: !threadCanArchive(thread.runtime) },
             } satisfies MenuAction,
           ]
         : []),
