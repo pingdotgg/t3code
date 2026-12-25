@@ -3338,16 +3338,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (!canSuggestPrompt(source) || !(yield* promptSuggestionsEnabled)) {
               return;
             }
-            const sampleState = sampleStateByThread.get(nativeThreadId);
-            const inputTokens = context.latestContextUsage?.inputTokens ?? 0;
-            // A main-turn cache hit can coexist with a sample miss. Wait for a smaller context.
-            if (
-              sampleState === "pending" ||
-              (sampleState === "paused" &&
-                (inputTokens <= 0 || inputTokens >= CODEX_SAMPLE_UNCACHED_INPUT_LIMIT))
-            ) {
-              return;
-            }
+            if (sampleStateByThread.has(nativeThreadId)) return;
             sampleStateByThread.set(nativeThreadId, "pending");
             const response = yield* client.raw
               .request("thread/sample", {
@@ -6546,6 +6537,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               DateTime.formatIso(yield* DateTime.now),
             );
             context.latestContextUsage = tokenUsage;
+            // A main-turn cache hit can coexist with a sample miss, so only a smaller context resumes
+            // sampling. Turns that never sample count too.
+            if (
+              sampleStateByThread.get(payload.threadId) === "paused" &&
+              tokenUsage.inputTokens > 0 &&
+              tokenUsage.inputTokens < CODEX_SAMPLE_UNCACHED_INPUT_LIMIT
+            ) {
+              sampleStateByThread.delete(payload.threadId);
+            }
             yield* emitProviderEvent({
               type: "provider_turn.updated",
               driver: CODEX_PROVIDER,

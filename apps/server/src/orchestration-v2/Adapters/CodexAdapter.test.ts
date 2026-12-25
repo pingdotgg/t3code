@@ -2267,7 +2267,8 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
 
   it.effect("pauses Codex sampling after an expensive miss until the context shrinks", () =>
     Effect.gen(function* () {
-      const contextSizes = [150_000, 153_900, 160_820, undefined, 42_000];
+      // The last turn compacts, then grows past the limit again before it ends.
+      const contextSizes = [[150_000], [153_900], [160_820], [], [42_000, 120_000]];
       const completedTurns: string[] = [];
       const { harness, thread, controller } = yield* openCodexHarness({
         scenario: "suggestion-cache-miss",
@@ -2275,9 +2276,9 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         client: {
           onTurnStart: ({ threadId, turnId, controller }) =>
             Effect.gen(function* () {
-              const inputTokens = contextSizes[completedTurns.length];
+              const sizes = contextSizes[completedTurns.length] ?? [];
               completedTurns.push(turnId);
-              if (inputTokens !== undefined) {
+              for (const inputTokens of sizes) {
                 const usage = {
                   totalTokens: inputTokens + 15,
                   inputTokens,
