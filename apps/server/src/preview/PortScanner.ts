@@ -121,12 +121,15 @@ const PORT_DISCOVERY_ENV = "T3CODE_PORT_DISCOVERY";
 
 const POLL_INTERVAL = Duration.seconds(3);
 const LISTENER_PROBE_TIMEOUT_MS = 5_000;
-// On macOS inspecting inherited descriptors with lsof can truncate an agent's stdio
-// while its child redirects them. Read the kernel's TCP listen queues instead.
+// lsof reads every descriptor. On macOS, reading a socket while a process replaces that descriptor
+// can shut the socket down for all its holders, which cuts off agents that share theirs with
+// children. netstat reads the kernel's TCP listen queues instead.
 const MAC_LISTENER_PROBE = {
   command: "/usr/sbin/netstat",
   args: ["-Lanv", "-p", "tcp"],
 } as const;
+// Node raises RLIMIT_NOFILE to the hard limit and children inherit it; without the lower limit
+// lsof can try to close every fd up to it.
 const LSOF_PROBE = {
   command: "/bin/sh",
   args: [
@@ -336,57 +339,45 @@ const parseLsofOutput = (raw: string): ReadonlyArray<TcpListener> => {
   return listeners;
 };
 
-type ListenerScan = "terminals" | "discovery" | "lifecycle";
-
-const macListeners = Effect.fnUntraced(function* (
-  raw: string,
-  pids: Iterable<number>,
-  scan: ListenerScan,
-) {
+const parseMacNetstat = (raw: string) => {
   const listeners: Array<TcpListener> = [];
-  const inherited = new Map<number, Set<string>>();
+  const inherited = new Map<string, number>();
   for (const line of raw.split("\n")) {
     const [, host, portText, details] =
       /^\s*\d+\/\d+\/\d+\s+(\S+)\.(\d+)(?:\s+(.*))?$/.exec(line) ?? [];
-    if (!host || (host !== "::" && !LSOF_LOCAL_HOST_TOKENS.has(host))) continue;
+    if (!host || !LSOF_LOCAL_HOST_TOKENS.has(host)) continue;
     const port = Number(portText);
     if (port <= 0 || port >= 65536) continue;
     // After byte counts and buffer sizes comes name:pid (just pid on older macOS).
-    // Keep unknown owners so a shared port can't be attributed to just one app.
     const [, name, pidText] = /^(?:\d+\s+){4}(?:(.*):)?(-?\d+)(?:\s|$)/.exec(details ?? "") ?? [];
     const pid = Number(pidText);
-    // An empty name before ':' leaves the exited creator's PID on an inherited socket.
+    // Without a name, the pid has exited and another process holds the socket it left.
     if (pid > 0 && name !== undefined && !name.trim()) {
-      const hosts = inherited.get(port);
-      if (hosts) {
-        hosts.add(host);
-        listeners.push({ port, pid: null });
-      } else inherited.set(port, new Set([host]));
+      inherited.set(MacTcpListeners.listenerEndpoint(host, port), port);
       continue;
     }
     listeners.push({ port, pid: pid > 0 ? pid : null, processName: name?.trim() || null });
   }
-  const lifecycle = scan === "lifecycle";
-  if (inherited.size > 0 && !lifecycle) {
-    // A preview needs an unambiguous owner. Idle release needs every live agent on the port.
-    const seen = new Set(listeners.map(({ port }) => port));
-    for (const port of seen) {
-      if (inherited.delete(port)) listeners.push({ port, pid: null });
-    }
-  }
+  return { listeners, inherited };
+};
+
+const macListeners = Effect.fnUntraced(function* (
+  raw: string,
+  terminalPids: Iterable<number>,
+  agentsPossible: boolean,
+) {
+  const { listeners, inherited } = parseMacNetstat(raw);
   if (inherited.size === 0) return listeners;
-  const owners = yield* MacTcpListeners.inheritedListenerOwners(
-    inherited,
-    lifecycle ? [] : pids,
-    scan !== "terminals",
+  const { owners, complete } = yield* MacTcpListeners.inheritedListenerOwners(
+    new Set(inherited.keys()),
+    terminalPids,
+    agentsPossible,
   );
-  for (const port of inherited.keys()) {
-    const holders = owners.get(port);
-    if (!holders || (!lifecycle && holders.size > 1)) {
-      listeners.push({ port, pid: null });
-      continue;
-    }
-    for (const pid of holders) listeners.push({ port, pid });
+  for (const [endpoint, port] of inherited) {
+    const holders = owners.get(endpoint);
+    for (const pid of holders ?? []) listeners.push({ port, pid });
+    // An unknown holder keeps the port unowned without hiding the holders that were found.
+    if (!holders || !complete) listeners.push({ port, pid: null });
   }
   return listeners;
 });
@@ -1363,7 +1354,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   const scanUnixListeners = Effect.fnUntraced(function* (
     resolveOwners: (pids: ReadonlyArray<number>) => Effect.Effect<ReadonlyMap<number, ServerOwner>>,
     terminalPids: Iterable<number>,
-    scan: ListenerScan,
+    agentsPossible: boolean,
   ) {
     const fromProc = yield* scanProcListeners(resolveOwners);
     if (fromProc !== null) return fromProc;
@@ -1394,7 +1385,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       if (mac && result.code !== 0) return emptyUnixScanResult();
       if (result.code !== SHELL_COMMAND_NOT_FOUND) {
         const rows = mac
-          ? yield* macListeners(result.stdout, terminalPids, scan)
+          ? yield* macListeners(result.stdout, terminalPids, agentsPossible)
           : parseLsofOutput(result.stdout);
         const owners = yield* resolveOwners([
           ...new Set(rows.flatMap(({ pid }) => (pid === null ? [] : [pid]))),
@@ -1454,7 +1445,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     const { listeners } = yield* scanUnixListeners(
       resolveOwners,
       terminalOwners.keys(),
-      agentsPossible ? "discovery" : "terminals",
+      agentsPossible,
     );
     return yield* probeWebServers(listeners, configuredUrls);
   });
@@ -1496,7 +1487,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
                       ]),
                 ),
               )
-            : (yield* scanUnixListeners(resolveOwners, terminalOwners.keys(), "lifecycle")).owners;
+            : (yield* scanUnixListeners(resolveOwners, terminalOwners.keys(), true)).owners;
         return [...owners.values()].some(
           (owner) =>
             owner.terminal === null && owner.agent != null && threadIds.has(owner.agent.threadId),

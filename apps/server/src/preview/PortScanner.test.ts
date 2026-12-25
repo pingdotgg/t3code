@@ -606,11 +606,16 @@ effectIt.effect.each([
   }).pipe(Effect.provide(layer));
 });
 
-effectIt.effect("discovers macOS listeners without inspecting agents' inherited stdio", () => {
-  const inspected: number[] = [];
-  const thread = ThreadId.make("worker-4242");
-  const siblingThread = ThreadId.make("worker-4243");
-  let sibling = "";
+effectIt.effect("finds macOS listeners and their inherited owners without reading stdio", () => {
+  const thread = ThreadId.make("thread-agent");
+  const readFds = new Set<number>();
+  let otherListener = "";
+  // Every process holds sockets on fds 0-2 and 4; this is the listener on fd 4.
+  const held = new Map([
+    [1235, 43127],
+    [4242, 43128],
+  ]);
+  let truncatedPid: number | null = null;
   const layer = layerScanner.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -618,20 +623,14 @@ effectIt.effect("discovers macOS listeners without inspecting agents' inherited 
         Layer.succeed(ProcessRunner.ProcessRunner, {
           run: (input) => {
             if (input.command === "ps") {
-              const pids = input.args.at(-1)!.split(",");
               return Effect.succeed(
                 processOutput(
-                  pids
-                    .map(
-                      (pid) =>
-                        `${pid} 1 ${pid} node dev.js ${PortScanner.AGENT_THREAD_ENV}=worker-${pid}\n`,
-                    )
-                    .join(""),
+                  `4242 1 4242 node dev.js ${PortScanner.AGENT_THREAD_ENV}=${thread}\n` +
+                    "4243 1 4243 node other.js\n",
                 ),
               );
             }
             expect(input.command).toBe("/usr/sbin/netstat");
-            expect(input.args).toEqual(["-Lanv", "-p", "tcp"]);
             return Effect.succeed(
               processOutput(
                 "Current listen queue sizes (qlen/incqlen/maxqlen)\nListen       Local Address\n" +
@@ -642,7 +641,7 @@ effectIt.effect("discovers macOS listeners without inspecting agents' inherited 
                   "0/0/128   ::1.43126        0 0 131072 131072 -\n" +
                   "0/0/128   127.0.0.1.43127  0 0 131072 131072 :9182 00000 00000002\n" +
                   "0/0/128   127.0.0.1.43128  0 0 131072 131072 :1234 00000 00000002\n" +
-                  sibling,
+                  otherListener,
               ),
             );
           },
@@ -655,50 +654,61 @@ effectIt.effect("discovers macOS listeners without inspecting agents' inherited 
   );
   return Effect.gen(function* () {
     const scanner = yield* ownedScanner([1234, 1235]);
+    const ports = scanner.scan().pipe(Effect.map((servers) => servers.map(({ port }) => port)));
+    const agentServer = { port: 43128, pid: 4242, agent: { threadId: thread } };
     expect(yield* scanner.scan()).toMatchObject([
       { port: 43123, pid: 1234, processName: "Code Helper" },
       { port: 43124, pid: 1235, processName: null },
       { port: 43127, pid: 1235, processName: null },
-      { port: 43128, pid: 4242, agent: { threadId: thread } },
+      agentServer,
     ]);
-    expect(inspected).toEqual([4, 4, 4]);
-    const release = scanner.trackAgent();
-    for (const name of ["node", ""]) {
-      sibling = listenerRow("darwin", 1234, name, 43128, "::1");
-      expect((yield* scanner.scan()).some(({ port }) => port === 43128)).toBe(false);
-      expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
-      expect(yield* scanner.hasAgentServerForThreads(new Set([siblingThread]))).toBe(name === "");
-    }
-    release();
+    expect([...readFds]).toEqual([4]);
+
+    // Another app on the agent's port hides the port, not the agent's server.
+    otherListener = listenerRow("darwin", 5000, "postgres", 43128, "::1");
+    expect(yield* ports).toEqual([43123, 43124, 43127]);
+    expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
+    otherListener = "";
+
+    // An unrelated process inherited the terminal's listener too.
+    held.set(4243, 43127);
+    expect(yield* ports).toEqual([43123, 43124, 43128]);
+    held.delete(4243);
+
+    // A walk that may have missed a holder attributes no inherited port.
+    truncatedPid = 4243;
+    expect(yield* ports).toEqual([43123, 43124]);
+    expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
+    truncatedPid = null;
+    expect((yield* scanner.scan()).at(-1)).toMatchObject(agentServer);
   }).pipe(
     Effect.provide(layer),
     Effect.provideService(MacProcess.NativeBinding, {
       DataType: FfiRs.DataType,
-      load: ((call: {
-        funcName: string;
-        paramsValue: [number, number | Buffer, unknown, Buffer];
-      }) => {
-        const [pid, fd, , output] = call.paramsValue;
-        if (Buffer.isBuffer(fd)) {
-          fd.writeInt32LE(4242);
-          fd.writeInt32LE(4243, 4);
+      load: ((call: { funcName: string; paramsValue: ReadonlyArray<unknown> }) => {
+        if (call.funcName === "proc_listchildpids") {
+          const pids = call.paramsValue[1] as Buffer;
+          pids.writeInt32LE(4242);
+          pids.writeInt32LE(4243, 4);
           return 2;
         }
-        if (pid !== 1235 && pid !== 4242 && pid !== 4243) return 0;
+        // `ps` output carries the environments in this test.
+        if (call.funcName === "sysctl") return -1;
+        const [pid, fd, , output] = call.paramsValue as [number, number, unknown, Buffer];
         if (call.funcName === "proc_pidinfo") {
-          // Socket-backed stdio, one file, then the inherited TCP listener.
           for (let i = 0; i < 5; i++) {
             output.writeInt32LE(i, i * 8);
             output.writeUInt32LE(i === 3 ? 1 : 2, i * 8 + 4);
           }
-          return 40;
+          output.fill(0, 40);
+          return pid === truncatedPid ? output.length : 40;
         }
-        inspected.push(fd);
+        readFds.add(fd);
         output.fill(0);
-        output.writeInt32LE(pid === 4243 ? 30 : 2, 184);
+        output.writeInt32LE(2, 184);
         output.writeInt32LE(2, 256);
-        output.writeUInt16BE(pid === 1235 ? 43127 : 43128, 268);
-        output.writeUInt32BE(pid === 4243 ? 1 : 0x7f000001, 324);
+        output.writeUInt16BE(held.get(pid) ?? 0, 268);
+        output.writeUInt32BE(0x7f000001, 324);
         output.writeInt32LE(1, 344);
         return output.length;
       }) as unknown as typeof FfiRs.load,
