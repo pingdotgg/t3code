@@ -51,6 +51,7 @@ import {
   type OrchestrationV2SearchThreadResult,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2AppThread,
+  type OrchestrationV2ArchivedThreadsCursor,
   type OrchestrationV2Checkpoint,
   type OrchestrationV2CheckpointScope,
   type OrchestrationV2ExecutionNode,
@@ -833,6 +834,11 @@ export interface ShellSnapshotOptions {
   readonly worktreePath?: string;
   readonly threadIds?: ReadonlyArray<ThreadId>;
   readonly groupId?: string;
+  /** Only this page of the archive, newest archive first. Applied before the other filters. */
+  readonly archivedPage?: {
+    readonly limit: number;
+    readonly before?: OrchestrationV2ArchivedThreadsCursor | undefined;
+  };
 }
 
 /** What a shell subscriber's trims read from an active thread, without building its shell. */
@@ -13220,6 +13226,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         worktreePath,
         threadIds,
         groupId,
+        archivedPage,
         listedOnly = false,
         awarenessOnly = false,
       }: ShellSnapshotOptions & {
@@ -13438,6 +13445,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   END = lower(rtrim(replace(trim(${worktreePath}), '\\', '/'), '/'))`
             }${threadIds === undefined ? sql`` : sql` AND t.thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))`}${
               groupId === undefined ? sql`` : sql` AND ${indexedField("$.group.id")} = ${groupId}`
+            }${
+              archivedPage === undefined
+                ? sql``
+                : // Picks the page first, so the columns above are computed for its threads only.
+                  sql` AND t.thread_id IN (
+                    SELECT page.thread_id FROM orchestration_v2_projection_threads page
+                    WHERE page.deleted_at IS NULL AND page.archived_at IS NOT NULL${
+                      archivedPage.before === undefined
+                        ? sql``
+                        : sql` AND (page.archived_at, page.thread_id)
+                            < (${archivedPage.before.archivedAt}, ${archivedPage.before.threadId})`
+                    }
+                    ORDER BY page.archived_at DESC, page.thread_id DESC
+                    LIMIT ${archivedPage.limit}
+                  )`
             }
             ORDER BY t.updated_at ASC, t.thread_id ASC
           `;

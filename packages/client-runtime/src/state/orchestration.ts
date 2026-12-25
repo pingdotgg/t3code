@@ -19,6 +19,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import type * as HttpClient from "effect/http/HttpClient";
 import * as Atom from "effect/reactivity/Atom";
 
+import { loadArchivedThreads } from "./archivedThreads.ts";
 import {
   applyCommandOutputFrame,
   EMPTY_COMMAND_OUTPUT,
@@ -297,12 +298,18 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
     archivedShellSnapshot: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:archived-shell-snapshot",
       tag: ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot,
-      execute: (input) =>
-        request(ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot, {
-          compactShell: true,
-          compactIds: true,
-          ...input,
-        }),
+      execute: (input, emit, previous) =>
+        loadArchivedThreads(
+          (page) =>
+            request(ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot, {
+              compactShell: true,
+              compactIds: true,
+              ...input,
+              ...page,
+            }),
+          emit,
+          previous,
+        ),
       // The shell reports archiving a thread, and deleting or changing an archived one, as a removal,
       // and replaces `removedAt` on each one.
       refreshTrigger: ({ environmentId }) => {

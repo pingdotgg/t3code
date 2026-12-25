@@ -5,6 +5,7 @@ import {
   OrchestrationProjectShell as ProjectShellSchema,
 } from "@t3tools/contracts/orchestrationProject";
 import {
+  type OrchestrationV2ArchivedThreadsCursor,
   type OrchestrationV2OlderSettledCount,
   type OrchestrationV2OlderSettledThreads,
   type OrchestrationV2ShellSnapshot,
@@ -552,6 +553,27 @@ export const loadShellSnapshotParts = Effect.fn("ShellStream.loadShellSnapshotPa
     snapshotSequence: read.snapshotSequence,
   };
 });
+
+/** Where the archive continues after a page. A page below its limit is the last one. */
+export function olderArchivedCursor(
+  page: ReadonlyArray<Pick<OrchestrationV2ThreadShell, "id" | "archivedAt">>,
+  limit: number | undefined,
+): OrchestrationV2ArchivedThreadsCursor | undefined {
+  if (limit === undefined || page.length < limit) return undefined;
+  let oldest: OrchestrationV2ArchivedThreadsCursor | undefined;
+  for (const { id, archivedAt: at } of page) {
+    if (at === null) continue;
+    const archivedAt = DateTime.formatIso(at);
+    if (
+      oldest === undefined ||
+      archivedAt < oldest.archivedAt ||
+      (archivedAt === oldest.archivedAt && id < oldest.threadId)
+    ) {
+      oldest = { archivedAt, threadId: id };
+    }
+  }
+  return oldest;
+}
 
 /** A page of older settled threads, read and decoded like `loadShellSnapshotParts`. */
 export const loadOlderSettledThreadsPage = Effect.fn("ShellStream.loadOlderSettledThreadsPage")(

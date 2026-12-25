@@ -206,6 +206,7 @@ import {
   dedupeShellEnrichment,
   loadOlderSettledThreadsPage,
   loadShellSnapshotParts,
+  olderArchivedCursor,
   guardShellChains,
   shellStreamItemFromEnrichmentRefresh,
   shellStreamItemFromThreadShell,
@@ -3707,16 +3708,27 @@ const layerWsRpc = (
           function* (input: OrchestrationV2GetArchivedShellSnapshotInput) {
             const { threads, projects, snapshotSequence } = yield* loadShellSnapshotParts({
               sql,
-              readThreads: threadManagement.readShellSnapshot({ location: "archive" }),
-              listProjects: projectStore.listShells(),
+              readThreads: threadManagement.readShellSnapshot({
+                location: "archive",
+                ...(input.limit === undefined
+                  ? {}
+                  : { archivedPage: { limit: input.limit, before: input.before } }),
+              }),
+              // The first page already named the projects.
+              listProjects:
+                input.limit !== undefined && input.before !== undefined
+                  ? Effect.succeed([])
+                  : projectStore.listShells(),
               latestSequence: applicationEvents.latestApplicationSequence,
             });
             const enriched = yield* enrichProjectShells(projects);
+            const older = olderArchivedCursor(threads.archivedThreads, input.limit);
             return {
               schemaVersion: threads.schemaVersion,
               snapshotSequence,
               projects: enriched.projects,
               threads: threads.archivedThreads,
+              ...(older === undefined ? {} : { older }),
               ...(input.compactShell === true ? { compactShell: true as const } : {}),
               ...(input.compactIds === true ? { idTable: true as const } : {}),
             } as const;

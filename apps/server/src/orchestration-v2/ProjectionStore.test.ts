@@ -26,10 +26,12 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
+  type OrchestrationV2ArchivedThreadsCursor,
   type OrchestrationV2DelegatedFrom,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2TurnItem,
   type OrchestrationV2ThreadHistoryPage,
+  type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadShellSnapshot,
   isLiveSubagentShell,
   isListedThreadLineage,
@@ -40,6 +42,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -69,6 +72,7 @@ import {
   THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT,
 } from "./threadHistoryPaging.ts";
 import { buildBoundedThreadStreamSnapshot } from "./ThreadStream.ts";
+import { olderArchivedCursor } from "./ShellStream.ts";
 import { PULL_REQUEST_WATCH_CANDIDATE_CONDITION } from "./pullRequestWatch.ts";
 
 import { layerReaderDatabase, traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
@@ -3762,6 +3766,76 @@ it.effect("SQL list older settled threads below a cursor", () =>
     assert.isTrue(step?.lineage.workflowStep);
     assert.deepEqual(yield* list(before, 0, [ProjectId.make("project:b")]), scoped);
     assert.notInclude((yield* list(before, 10)).threadIds, id("step"));
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("reads one page of the archive without computing or decoding older threads", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const at = (day: number) => DateTime.makeUnsafe(Date.UTC(2026, 9, day));
+    const id = (name: string) => ThreadId.make(`thread:archive-page:${name}`);
+    // `b` and `c` tie. Updates run against the archive order, so only the archive time decides.
+    const archivedDays = { a: 9, b: 7, c: 7, d: 5, e: 3 };
+    const create = (
+      name: string,
+      archivedAt: DateTime.Utc | null,
+      deletedAt: DateTime.Utc | null,
+    ) =>
+      store.apply(
+        threadCreatedEvent(
+          `event:archive-page:${name}`,
+          makeThread(id(name), at(1), {
+            updatedAt: at(archivedAt === null ? 20 : 20 - DateTime.getPartUtc(archivedAt, "day")),
+            archivedAt,
+            deletedAt,
+          }),
+        ),
+      );
+    for (const [name, day] of Object.entries(archivedDays)) yield* create(name, at(day), null);
+    yield* create("active", null, null);
+    yield* create("deleted", at(10), at(11));
+
+    const read = Effect.fnUntraced(function* (
+      limit: number,
+      before?: OrchestrationV2ArchivedThreadsCursor,
+    ) {
+      const decode = yield* store.readShellSnapshot({
+        location: "archive",
+        archivedPage: { limit, before },
+      });
+      const { threads, archivedThreads } = yield* decode;
+      assert.deepEqual(threads, []);
+      return archivedThreads;
+    });
+    const whole = (yield* yield* store.readShellSnapshot({ location: "archive" })).archivedThreads;
+    const pages: Array<OrchestrationV2ThreadShell> = [];
+    const sizes: Array<number> = [];
+    let before: OrchestrationV2ArchivedThreadsCursor | undefined;
+    do {
+      const page = yield* read(2, before);
+      pages.push(...page);
+      sizes.push(page.length);
+      before = olderArchivedCursor(page, 2);
+    } while (before !== undefined);
+    assert.deepEqual(sizes, [2, 2, 1]);
+    assert.sameDeepMembers(pages, [...whole]);
+    // A client that sends no limit gets no cursor, and a full last page still ends the read.
+    assert.isUndefined(olderArchivedCursor(whole, undefined));
+    assert.deepEqual(
+      yield* read(5, { archivedAt: DateTime.formatIso(at(3)), threadId: id("e") }),
+      [],
+    );
+
+    // Decoding this row fails, so the first page must not reach it.
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{}'
+      WHERE thread_id = ${id("d")}`;
+    const first = yield* read(3);
+    assert.sameMembers(
+      first.map((thread) => thread.id),
+      [id("a"), id("b"), id("c")],
+    );
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(read(4))));
   }).pipe(Effect.provide(layerTest)),
 );
 

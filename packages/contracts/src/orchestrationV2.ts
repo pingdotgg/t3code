@@ -4608,7 +4608,18 @@ export const OrchestrationV2PromptSuggestion = Schema.NullOr(
 );
 export type OrchestrationV2PromptSuggestion = typeof OrchestrationV2PromptSuggestion.Type;
 
+/** Where a page of archived threads starts: below this archive time, then below this id. */
+export const OrchestrationV2ArchivedThreadsCursor = Schema.Struct({
+  archivedAt: IsoDateTime,
+  threadId: ThreadId,
+});
+export type OrchestrationV2ArchivedThreadsCursor = typeof OrchestrationV2ArchivedThreadsCursor.Type;
+
 export const OrchestrationV2GetArchivedShellSnapshotInput = Schema.Struct({
+  /** Reads only this many threads, newest archive first. The whole archive when absent. */
+  limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 }))),
+  /** Continues a paged read. Needs `limit`, and the page leaves `projects` empty. */
+  before: Schema.optionalKey(OrchestrationV2ArchivedThreadsCursor),
   compactShell: Schema.optionalKey(Schema.Boolean),
   compactIds: Schema.optionalKey(Schema.Boolean),
 });
@@ -4621,6 +4632,8 @@ export const OrchestrationV2ArchivedShellSnapshot = withCompactShellWire(
     snapshotSequence: NonNegativeInt,
     projects: Schema.Array(OrchestrationProjectShell),
     threads: Schema.Array(OrchestrationV2ThreadShell),
+    /** Set while older archived threads are missing from `threads`. */
+    older: Schema.optionalKey(OrchestrationV2ArchivedThreadsCursor),
     compactShell: CompactShellMarker,
     idTable: IdTableMarker,
   }),

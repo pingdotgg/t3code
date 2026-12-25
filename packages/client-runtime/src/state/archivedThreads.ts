@@ -1,9 +1,16 @@
 import { EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { OrchestrationV2ArchivedShellSnapshot } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2ArchivedShellSnapshot,
+  OrchestrationV2ArchivedThreadsCursor,
+  OrchestrationV2GetArchivedShellSnapshotInput,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Arr from "effect/Array";
+import * as Effect from "effect/Effect";
 import * as Function from "effect/Function";
+import * as Option from "effect/Option";
 import * as Order from "effect/Order";
+import * as Struct from "effect/Struct";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
@@ -20,6 +27,35 @@ export interface ArchivedThreadSnapshotsState {
   readonly error: string | null;
   readonly isLoading: boolean;
 }
+
+const FIRST_ARCHIVE_PAGE = 50;
+const ARCHIVE_PAGE = 500;
+
+/**
+ * Reads the archive newest first and emits the first page, so an archive of thousands opens at once.
+ * The result is always complete: search and worktree deletion read every archived thread. A server
+ * without paging answers the first read with the whole archive.
+ */
+export const loadArchivedThreads = Effect.fn("orchestration.loadArchivedThreads")(function* <E, R>(
+  read: (
+    page: Pick<OrchestrationV2GetArchivedShellSnapshotInput, "limit" | "before">,
+  ) => Effect.Effect<OrchestrationV2ArchivedShellSnapshot, E, R>,
+  emit: (firstPage: OrchestrationV2ArchivedShellSnapshot) => Effect.Effect<void>,
+  previous: Option.Option<OrchestrationV2ArchivedShellSnapshot>,
+) {
+  const first = yield* read({ limit: FIRST_ARCHIVE_PAGE });
+  if (first.older === undefined) return first;
+  // A refresh keeps the longer list it replaces on screen.
+  if (Option.isNone(previous)) yield* emit(first);
+  const threads = [...first.threads];
+  let before: OrchestrationV2ArchivedThreadsCursor | undefined = first.older;
+  while (before !== undefined) {
+    const page: OrchestrationV2ArchivedShellSnapshot = yield* read({ limit: ARCHIVE_PAGE, before });
+    threads.push(...page.threads);
+    before = page.older;
+  }
+  return { ...Struct.omit(first, ["older"]), threads };
+});
 
 const ARCHIVED_THREADS_ENVIRONMENT_KEY_SEPARATOR = "\u001f";
 const environmentIdOrder = Order.String as Order.Order<EnvironmentId>;
