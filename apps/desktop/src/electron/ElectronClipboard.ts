@@ -27,7 +27,7 @@ type ClipboardFormats = ConstructorParameters<typeof Electron.ClipboardItem>[0];
 
 const OWN_COPY_FORMAT = 'electron application/osclipboard;format="application/x-t3code-copy"';
 
-const windowFocused = Effect.callback<void>((resume) => {
+export const windowFocused = Effect.callback<void>((resume) => {
   if (Electron.BrowserWindow.getFocusedWindow()) return resume(Effect.void);
   const onFocus = () => resume(Effect.void);
   Electron.app.once("browser-window-focus", onFocus);
@@ -90,6 +90,15 @@ const writeFocused = Effect.fn("ElectronClipboard.writeFocused")(function* (
     Effect.catch((error) => Effect.logWarning("Could not check a clipboard write.", error)),
     Effect.forkDetach,
   );
+});
+
+/** Waits for the focus on Wayland, since a file can take minutes to download. */
+export const writeClipboardFile = Effect.fn("ElectronClipboard.writeFile")(function* (
+  formats: ClipboardFormats,
+) {
+  if (!(yield* isWayland)) return yield* write(formats);
+  yield* windowFocused;
+  yield* writeFocused(formats);
 });
 
 /** Fails without the focus on Wayland: a late write would replace what was copied since. */
