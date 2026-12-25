@@ -255,7 +255,11 @@ it.effect(
         return {
           added: ["tracker", "offline", "t3-code"],
           removed: [],
-          errors: { offline: "connection timed out", tracker: "HTTP 502" },
+          errors: {
+            offline: "connection timed out",
+            tracker: "HTTP 502",
+            "t3-code": "connection timed out",
+          },
         };
       };
       const runner = yield* ClaudeAgentSdkQueryRunner.pipe(
