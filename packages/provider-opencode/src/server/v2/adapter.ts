@@ -1928,8 +1928,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         Effect.gen(function* () {
           const retry = turn.retry;
           if (state.active !== turn || retry?.startedAt !== startedAt) return "settled" as const;
-          // A reconnect may still reveal output, and a pending Stop keeps its interrupted outcome.
-          if (streamFailure !== undefined || turn.interrupted) return "undecided" as const;
           // Honor a wait the provider announced before the budget ended, but no retry after it:
           // failing hosts announce the next wait at once, so waiting on each would never end.
           const now = DateTime.toEpochMillis(yield* DateTime.now);
@@ -1938,6 +1936,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             deadline:
               retry.nextAttemptAt > now ? retry.nextAttemptAt + PROVIDER_RETRY_BUDGET_MS : now,
           };
+          // A reconnect may still reveal output, and a pending Stop keeps its interrupted outcome.
+          if (streamFailure !== undefined || turn.interrupted) return "undecided" as const;
           if (retry.retry.attempt === lastAttempt.attempt && now < lastAttempt.deadline)
             return "undecided" as const;
           // Stop the run before settling, or a queued message would find the session still busy.
