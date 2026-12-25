@@ -2011,14 +2011,17 @@ export const layer = Layer.effect(
         const now = DateTime.setZone(DateTime.makeUnsafe(nowMs), DateTime.zoneMakeLocal());
         const zone = DateTime.zoneToString(now.zone);
         const latestMs = yield* Ref.getAndUpdate(latestPollMs, (latest) => Math.max(latest, nowMs));
+        const previousZone = yield* Ref.get(slotsZone);
         // Until the time catches up, a run started while the clock was ahead can still save its slot.
-        if (nowMs < latestMs || (yield* Ref.get(slotsZone)) !== zone) {
+        if (nowMs < latestMs || previousZone !== zone) {
           yield* correctSlots(now).pipe(
             Effect.mapError((cause) =>
               taskError("Could not correct the next run of schedule tasks.", { cause }),
             ),
           );
           yield* Ref.set(slotsZone, zone);
+          // Lists carry the zone's name, also when no slot moved.
+          if (previousZone !== null && previousZone !== zone) yield* notifyChanged;
         }
         if (yield* dueTasks.isIdle(nowMs)) return;
         const readVersion = yield* dueTasks.version;
