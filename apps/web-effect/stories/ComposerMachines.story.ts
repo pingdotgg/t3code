@@ -59,6 +59,7 @@ import {
   onThisComputer,
   pastedFrom,
   playComposer,
+  pngFile,
   scanLog,
   surface,
   threadComposerProps,
@@ -581,6 +582,58 @@ it.effect(
       // The window details go out on the image record, so the sent message keeps them.
       assert.deepInclude(sent?.context?.records[0], { kind: "image", source: CAPTURE_SOURCE });
     }).pipe(Effect.provide(composerApp({ url: "/threads/thread-1", desktop: captures.desktop })));
+  },
+);
+
+it.effect(
+  "a desktop capture taken while an earlier image uploads lands behind it, as apps/web (#65365)",
+  () => {
+    const captures = desktopCaptures();
+    const firstUpload = Deferred.makeUnsafe<void>();
+    return Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
+      yield* core.updateClientSettings({
+        snapShotEnabled: true,
+        snapShotAnimations: false,
+        snapShotPlaySound: false,
+      });
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.drop(surface, { files: [pngFile("first.png")] });
+      yield* TestClock.adjust("1 second");
+      captures.capture("c0ffee02");
+      yield* play.expect(HtmlLocator.role("button", { name: "Preview shot.png" })).toExist();
+      yield* TestClock.adjust("1 second");
+      // The capture has uploaded while the image before it still uploads.
+      assert.lengthOf((yield* PlayServers).primary.attachments.uploads, 2);
+      yield* Deferred.succeed(firstUpload, undefined);
+      yield* play.expect(HtmlLocator.role("button", { name: "Preview first.png" })).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "Preview shot.png" })).toExist();
+      const saved = Option.getOrThrow(
+        yield* api.loadDraft(
+          threadKey({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") }),
+        ),
+      );
+      assert.deepStrictEqual(
+        saved.attachments.map((attachment) => attachment.name),
+        ["first.png", "shot.png"],
+      );
+    }).pipe(
+      Effect.provide(
+        composerApp({
+          url: "/threads/thread-1",
+          desktop: captures.desktop,
+          primary: {
+            attachments: {
+              upload: (id) =>
+                id.endsWith("-1")
+                  ? Effect.as(Deferred.await(firstUpload), 200)
+                  : Effect.succeed(200),
+            },
+          },
+        }),
+      ),
+    );
   },
 );
 

@@ -504,6 +504,8 @@ export const PendingAttachment = Schema.Struct({
   dataUrl: Schema.NullOr(Schema.String),
   /** Whether storage refused those bytes, so a reload would lose the image. */
   notSaved: Schema.Boolean,
+  /** Attachments added after it that landed first: it lands ahead of them, in added order. */
+  later: Schema.optional(Schema.Array(Schema.String)),
 });
 export type PendingAttachment = typeof PendingAttachment.Type;
 
@@ -611,6 +613,8 @@ export const ComposerModel = Schema.Struct({
       id: Schema.String,
       previewUrl: Schema.NullOr(Schema.String),
       source: Schema.optional(SnapShotSource),
+      /** Staged tiles still uploading when it was captured, which keep their place ahead of it. */
+      earlier: Schema.optional(Schema.Array(Schema.String)),
     }),
   ),
   /** Desktop captures' window details, by attachment id, which their tiles show. */
