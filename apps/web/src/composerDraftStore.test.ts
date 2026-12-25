@@ -1318,6 +1318,18 @@ describe("composerDraftStore project draft thread mapping", () => {
     );
   });
 
+  it("drops an in-flight sending draft when the draft or thread is deleted before upload finishes", () => {
+    const store = useComposerDraftStore.getState();
+    const serverRef = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
+    store.setPrompt(serverRef, "deleted while uploading");
+    const upload = Promise.withResolvers<void>();
+    store.clearComposerContent(serverRef, { keepSavedUntil: upload.promise });
+    store.clearDraftThread(serverRef);
+
+    const persisted = partializeComposerDraftStoreState(useComposerDraftStore.getState());
+    expect(persisted.draftsByThreadKey[scopedThreadKey(serverRef)]).toBeUndefined();
+  });
+
   it("clears branch and worktree but keeps env mode when remapping a draft to another environment", () => {
     const store = useComposerDraftStore.getState();
     store.setProjectDraftThreadId(projectRef, draftId, {

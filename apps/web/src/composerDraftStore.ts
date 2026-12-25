@@ -1917,6 +1917,7 @@ function removeDraftThreadReferences(
     | "draftThreadsByThreadKey"
     | "draftsByThreadKey"
     | "logicalProjectDraftThreadKeyByLogicalProjectKey"
+    | "sendingDraftsByThreadKey"
   >,
   threadKey: string,
   composerDestination?: ScopedThreadRef,
@@ -1925,6 +1926,7 @@ function removeDraftThreadReferences(
   | "draftThreadsByThreadKey"
   | "draftsByThreadKey"
   | "logicalProjectDraftThreadKeyByLogicalProjectKey"
+  | "sendingDraftsByThreadKey"
 > {
   const nextLogicalMappings = Object.fromEntries(
     Object.entries(state.logicalProjectDraftThreadKeyByLogicalProjectKey).filter(
@@ -1934,6 +1936,7 @@ function removeDraftThreadReferences(
   const { [threadKey]: _removedDraftThread, ...restDraftThreadsByThreadKey } =
     state.draftThreadsByThreadKey;
   const { [threadKey]: removedComposerDraft, ...restDraftsByThreadKey } = state.draftsByThreadKey;
+  let nextSendingDraftsByThreadKey = state.sendingDraftsByThreadKey;
   if (composerDestination && removedComposerDraft) {
     const destinationKey = composerTargetKey(composerDestination);
     const existingDestination = restDraftsByThreadKey[destinationKey];
@@ -1951,11 +1954,19 @@ function removeDraftThreadReferences(
     );
   } else {
     revokeDraftThreadPreviewUrls(removedComposerDraft);
+    if (!composerDestination && state.sendingDraftsByThreadKey[threadKey] !== undefined) {
+      const { [threadKey]: removedSendingDraft, ...restSending } = state.sendingDraftsByThreadKey;
+      nextSendingDraftsByThreadKey = restSending;
+      if (!removedComposerDraft) {
+        revokeDraftThreadPreviewUrls(removedSendingDraft);
+      }
+    }
   }
   return {
     draftsByThreadKey: restDraftsByThreadKey,
     draftThreadsByThreadKey: restDraftThreadsByThreadKey,
     logicalProjectDraftThreadKeyByLogicalProjectKey: nextLogicalMappings,
+    sendingDraftsByThreadKey: nextSendingDraftsByThreadKey,
   };
 }
 
@@ -3256,6 +3267,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               draftThreadsByThreadKey: state.draftThreadsByThreadKey,
               logicalProjectDraftThreadKeyByLogicalProjectKey:
                 state.logicalProjectDraftThreadKeyByLogicalProjectKey,
+              sendingDraftsByThreadKey: state.sendingDraftsByThreadKey,
             };
             for (const threadKey of matchingThreadKeys) {
               nextState = removeDraftThreadReferences(nextState, threadKey);
@@ -3336,7 +3348,13 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               state.logicalProjectDraftThreadKeyByLogicalProjectKey,
             ).includes(threadKey);
             const hasComposerDraft = state.draftsByThreadKey[threadKey] !== undefined;
-            if (!hasDraftThread && !hasLogicalProjectMapping && !hasComposerDraft) {
+            const hasSendingDraft = state.sendingDraftsByThreadKey[threadKey] !== undefined;
+            if (
+              !hasDraftThread &&
+              !hasLogicalProjectMapping &&
+              !hasComposerDraft &&
+              !hasSendingDraft
+            ) {
               return state;
             }
             return removeDraftThreadReferences(state, threadKey);

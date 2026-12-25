@@ -501,3 +501,57 @@ it.effect("portable fork history keeps history past a restarted scheduled fresh 
     ]);
   }),
 );
+
+it.layer(layerTest)("ContextHandoffService command output truncation", (it) => {
+  it.effect(
+    "caps oversized command output with [truncated] and strips split leading surrogates",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+        const now = DateTime.makeUnsafe("2026-01-02T00:00:00.000Z");
+        const runId = RunId.make("run:source");
+        // Put a surrogate pair right across the -2000 cut boundary (`🚀` = \uD83D\uDE80).
+        const tailBody = "a".repeat(1_999);
+        const oversizedOutput = `prefix-that-gets-dropped-🚀${tailBody}`;
+        const cmdItem: OrchestrationV2TurnItem = {
+          id: TurnItemId.make("turn-item:cmd-1"),
+          threadId: ThreadId.make("thread:handoff"),
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          type: "command_execution",
+          status: "completed",
+          title: "run tests",
+          input: "vp test run",
+          output: oversizedOutput,
+          exitCode: 1,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+        };
+
+        const handoff = yield* service.prepareProviderHandoff({
+          threadId: ThreadId.make("thread:handoff"),
+          targetRunId: RunId.make("run:target"),
+          transferId: ContextTransferId.make("transfer:1"),
+          fromProviderThreadIds: [ProviderThreadId.make("pt:from")],
+          toProviderThreadId: ProviderThreadId.make("pt:to"),
+          fromProviderInstanceId: ProviderInstanceId.make("claude"),
+          toProviderInstanceId: ProviderInstanceId.make("codex"),
+          coveredRunOrdinals: { from: 1, to: 1 },
+          strategy: "full_thread_summary",
+          items: [cmdItem],
+          createdAt: now,
+        });
+
+        const body = handoff.history?.messages[0]?.text ?? "";
+        assert.include(body, "[truncated]\n" + tailBody);
+        assert.notInclude(body, "prefix-that-gets-dropped");
+        assert.notMatch(body, /[\uDC00-\uDFFF]/u);
+      }),
+  );
+});
