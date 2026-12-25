@@ -635,7 +635,7 @@ export function ComposerFilePreviewDialog({
     >
       <DialogPopup
         {...composerFloatingLayerProps}
-        className="h-[min(85vh,52rem)] max-w-4xl overflow-hidden"
+        className="h-[min(85vh,52rem)] max-w-4xl overflow-hidden sm:**:data-[slot=scroll-area-scrollbar]:data-[orientation=vertical]:mb-3"
         showCloseButton={false}
       >
         <DialogTitle className="sr-only">{file.name}</DialogTitle>
