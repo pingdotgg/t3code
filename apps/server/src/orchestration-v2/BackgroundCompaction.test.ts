@@ -295,6 +295,16 @@ describe("backgroundCompactionApplyReason", () => {
     expect(reason("normal", [usage(66_000, 2)])).toBeNull();
   });
 
+  it("applies a ready copy after a small run, before a larger one can pass the point", () => {
+    // Recorded from a Claude thread whose next run read two files and compacted in the foreground.
+    const usageByRun = [31_734, 39_891, 48_072, 56_281, 56_353].map((used, index) =>
+      usage(used, index),
+    );
+    expect(backgroundCompactionApplyReason({ compaction, message: "normal", usageByRun })).toBe(
+      "compaction_due",
+    );
+  });
+
   it("counts the whole tail from the cut, including tool calls already in flight", () => {
     const reason = (afterTokenCount: number, tokensAtCut = compaction.usedTokensAtCut) =>
       backgroundCompactionApplyReason({
