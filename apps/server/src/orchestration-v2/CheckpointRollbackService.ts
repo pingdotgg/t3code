@@ -494,8 +494,17 @@ export const layer: Layer.Layer<
       // A first prompt stopped before the provider started left no native conversation to rewind.
       const providerNeverStarted =
         providerThread.nativeThreadRef?.nativeId == null && providerThreadTurns.length === 0;
+      const nothingToDiscard = runsToRollback.length === 0;
+      const endsKeptWork =
+        nothingToDiscard &&
+        restoreFiles &&
+        session.rollbackCanKeepBackgroundWork === true &&
+        session.hasPendingBackgroundWorkForThread !== undefined &&
+        (yield* session.hasPendingBackgroundWorkForThread(providerThread, {
+          includeSubagents: true,
+        }));
       const snapshot =
-        runsToRollback.length === 0 || providerNeverStarted
+        (nothingToDiscard && !endsKeptWork) || providerNeverStarted
           ? { providerThread }
           : yield* session.rollbackThread({
               providerThread,

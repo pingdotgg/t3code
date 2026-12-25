@@ -4932,7 +4932,6 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
 
     it.effect.each([
       { name: "files are restored next", restoreFiles: true },
-      { name: "the background work has ended", ended: true },
       { name: "Claude received a later message it has not written yet", delivered: true },
       {
         name: "Claude's transcript goes past the kept turn",
@@ -4941,11 +4940,9 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
           transcriptLine("user", "later-1", "Build done") +
           transcriptLine("assistant", "later-2", "Ok."),
       },
-      { name: "Claude's transcript does not hold the kept turn", transcript: "" },
-    ])("replaces the process when $name", ({ restoreFiles, ended, delivered, transcript }) =>
+    ])("replaces the process when $name", ({ restoreFiles, delivered, transcript }) =>
       Effect.gen(function* () {
         const { h, turn } = yield* setup(transcript);
-        if (ended) yield* h.claude.emitAndWait(wakeNotification);
         if (delivered) {
           yield* h.startTurn("Two");
           yield* h.finishTurn();
