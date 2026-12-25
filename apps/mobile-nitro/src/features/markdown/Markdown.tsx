@@ -1,3 +1,7 @@
+import {
+  isNativeMarkdownTooLarge,
+  nativeMarkdownSnippetAsMarkdown,
+} from "@t3tools/shared/markdownNativeSize";
 import { msg } from "gt-i18n";
 import { T3MarkdownView } from "app-t3markdown";
 import { memo, type ReactNode, useCallback, useLayoutEffect, useState } from "react";
@@ -12,6 +16,7 @@ import {
   androidMathJson,
   joinLinksJson,
   type MarkdownImage,
+  type MarkdownPart,
   markdownLinksJson,
   markdownCitationRange,
   markdownParts,
@@ -110,7 +115,7 @@ export function prewarmMarkdown(
     readonly windowsDrivePaths?: boolean;
   },
 ): void {
-  if (text.trim().length === 0) return;
+  if (text.trim().length === 0 || isNativeMarkdownTooLarge(text)) return;
   const host = (prewarmHost ??= new T3MarkdownView());
   const typography = appAtomRegistry.get(appearanceTypographyAtom);
   const { variant, windowsDrivePaths, width = 0, splitImages } = options ?? {};
@@ -170,6 +175,20 @@ export interface MarkdownProps {
 const PARTS_LAYOUT = { gap: 8, alignItems: "stretch" } as const;
 const IMAGE_PART_LAYOUT = { alignItems: "flex-start" } as const;
 
+function markdownImageIndexes(parts: ReadonlyArray<MarkdownPart>): ReadonlyArray<number> {
+  const indexes: number[] = [];
+  let imageIndex = 0;
+  for (const part of parts) {
+    if (part.kind === "image") {
+      indexes.push(imageIndex);
+      imageIndex += 1;
+    } else {
+      indexes.push(-1);
+    }
+  }
+  return indexes;
+}
+
 /** Markdown drawn by the enriched-markdown renderer, the one the React Native app uses. */
 /**
  * What the text parts of one split message share for Cite. One object for the
@@ -184,13 +203,25 @@ interface CitationGroup {
 
 export const Markdown = memo(function Markdown(props: MarkdownProps) {
   const [group] = useState<CitationGroup>(() => ({ views: new Map(), parts: [], cite: undefined }));
-  const parts = props.renderImage ? markdownParts(props.text) : null;
-  const cite = props.onCite;
+  const oversized = isNativeMarkdownTooLarge(props.text);
+  const parts = !oversized && props.renderImage ? markdownParts(props.text) : null;
+  const cite = oversized ? undefined : props.onCite;
   // A render that never commits must not change what the committed text views cite.
   useLayoutEffect(() => {
     group.parts = parts ?? [];
     group.cite = cite;
   }, [group, parts, cite]);
+  if (oversized) {
+    // Literal escaped source does not match rendered citation offsets, so omit Cite on oversized fallbacks.
+    return (
+      <MarkdownText
+        text={nativeMarkdownSnippetAsMarkdown(props.text)}
+        variant={props.variant}
+        windowsDrivePaths={props.windowsDrivePaths}
+        preserveSoftBreaks
+      />
+    );
+  }
   if (parts === null || parts.length === 1) {
     const only = parts?.[0];
     return only?.kind === "image" ? (
@@ -215,13 +246,13 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
     );
   }
   const citationGroup = props.onCite ? group : undefined;
-  let imageIndex = 0;
+  const imageIndexes = markdownImageIndexes(parts);
   return (
     <View layout={PARTS_LAYOUT}>
       {parts.map((part, index) =>
         part.kind === "image" ? (
           <View key={`img:${part.line}:${part.slot ?? 0}`} layout={IMAGE_PART_LAYOUT}>
-            {props.renderImage!(part.image, imageIndex++)}
+            {props.renderImage!(part.image, imageIndexes[index]!)}
           </View>
         ) : (
           <MarkdownText
@@ -262,6 +293,7 @@ const MarkdownText = memo(function MarkdownText(props: {
   readonly linksJson?: string | undefined;
   readonly variant?: MarkdownStyleVariant | undefined;
   readonly windowsDrivePaths?: boolean | undefined;
+  readonly preserveSoftBreaks?: boolean | undefined;
   readonly onImagePress?: ((url: string) => void) | undefined;
   readonly onTaskListItemPress?:
     | ((index: number, checked: boolean, text: string) => void)
@@ -352,7 +384,7 @@ const MarkdownText = memo(function MarkdownText(props: {
       linkMenusJson={props.linkMenusJson ?? ""}
       hugsContent={props.variant === "userBubble"}
       // apps/mobile's `preserveSoftBreaks`: a line break the user typed stays a line break.
-      preserveSoftBreaks={props.variant === "userBubble"}
+      preserveSoftBreaks={props.preserveSoftBreaks ?? props.variant === "userBubble"}
       mathJson={mathJson}
       mathScrollKey={mathJson && props.mathScrollKey ? `${props.mathScrollKey}:${partIndex}` : ""}
       literalMath={props.variant === "userBubble"}

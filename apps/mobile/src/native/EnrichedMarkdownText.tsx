@@ -1,3 +1,7 @@
+import {
+  isNativeMarkdownTooLarge,
+  nativeMarkdownSnippetAsMarkdown,
+} from "@t3tools/shared/markdownNativeSize";
 import { decodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import { nativeMarkdown } from "../lib/nativeMarkdownStream";
 import { useGT } from "gt-react-native";
@@ -225,7 +229,7 @@ function codeBlockElement(
   return undefined;
 }
 
-export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
+function RenderedEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const { renderImage, resolveImageSource, fileEmbedLabel } = props;
   const gt = useGT();
   const { themeAppearance, mathRenderingEnabled } = useAppearancePreferences();
@@ -535,6 +539,19 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     </Menu>
   ) : (
     renderMarkdown()
+  );
+}
+
+export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
+  const oversized = isNativeMarkdownTooLarge(props.markdown);
+  // Literal escaped source does not match rendered citation offsets, so omit Cite on oversized fallbacks.
+  return (
+    <RenderedEnrichedMarkdownText
+      {...props}
+      markdown={oversized ? nativeMarkdownSnippetAsMarkdown(props.markdown) : props.markdown}
+      preserveSoftBreaks={oversized ? true : props.preserveSoftBreaks}
+      onCiteText={oversized ? undefined : props.onCiteText}
+    />
   );
 }
 
