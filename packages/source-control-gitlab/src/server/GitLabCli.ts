@@ -531,7 +531,7 @@ export const hostOf = (value: string) =>
     .replace(/\/.*$/, "");
 
 /** glab rejects ports and IPv6 in --hostname but accepts them in GITLAB_HOST. */
-function moveHostToEnvironment(input: {
+export function moveHostToEnvironment(input: {
   readonly args: ReadonlyArray<string>;
   readonly host?: string | undefined;
 }) {
