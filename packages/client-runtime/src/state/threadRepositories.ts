@@ -771,7 +771,11 @@ function pathInFolder(token: string, folder: string, side: "a/" | "b/" | ""): st
   return quoteGitPatchPath(`${side}${folder}/${path.slice(side.length)}`);
 }
 
-function gitHeaderPaths(paths: string): readonly [string, string] | null {
+function gitHeaderPaths(
+  paths: string,
+  lines: readonly string[],
+  index: number,
+): readonly [string, string] | null {
   // An unchanged name is repeated, which settles where a name holding " b/" ends.
   const middle = (paths.length - 1) / 2;
   if (
@@ -782,6 +786,19 @@ function gitHeaderPaths(paths: string): readonly [string, string] | null {
   ) {
     return [paths.slice(0, middle), paths.slice(middle + 1)];
   }
+  // A renamed source may itself contain " b/". Its metadata gives the exact boundary.
+  if (paths.startsWith("a/") && paths.includes(" b/")) {
+    for (let i = index + 1; i < lines.length; i++) {
+      const line = lines[i]!;
+      if (line.startsWith("diff --git ") || line.startsWith("@@") || line === "GIT binary patch")
+        break;
+      const from = /^(?:rename|copy) from (.+)$/.exec(line);
+      if (!from) continue;
+      const source = `a/${from[1]}`;
+      if (paths.startsWith(`${source} `)) return [source, paths.slice(source.length + 1)];
+      break;
+    }
+  }
   const match = GIT_HEADER_PATHS.exec(paths);
   return match ? [match[1]!, match[2]!] : null;
 }
@@ -791,10 +808,10 @@ function patchInFolder(patch: string, folder: string): string {
   let paths: readonly [string, string] | null = null;
   return patch
     .split("\n")
-    .map((line) => {
+    .map((line, index, lines) => {
       if (line.startsWith("diff --git ")) {
         inHeader = true;
-        paths = gitHeaderPaths(line.slice("diff --git ".length));
+        paths = gitHeaderPaths(line.slice("diff --git ".length), lines, index);
         return paths === null
           ? line
           : `diff --git ${pathInFolder(paths[0], folder, "a/")} ${pathInFolder(paths[1], folder, "b/")}`;
