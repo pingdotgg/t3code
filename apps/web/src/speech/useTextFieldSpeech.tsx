@@ -16,6 +16,12 @@ import {
   type VoiceInputPersistentDraft,
 } from "./useEnvironmentSpeechInput";
 
+/** A recorder elsewhere that takes over this field's mic, for fields that cannot hold audio. */
+export type AudioRecorderHandoff = {
+  start(): Promise<void>;
+  bindRecording(): { stop(): Promise<void>; cancel(): void };
+};
+
 /** Binds dictation to a plain textarea draft; the shortcut targets it only while it has focus. */
 export function useTextFieldSpeech(input: {
   readonly environmentId: EnvironmentId;
@@ -27,6 +33,7 @@ export function useTextFieldSpeech(input: {
   readonly textareaRef: RefObject<HTMLTextAreaElement | null>;
   readonly onTextChange: (text: string) => void;
   readonly disabled?: boolean | undefined;
+  readonly audioHandoff?: AudioRecorderHandoff | undefined;
 }) {
   const latest = useRef(input);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed field callbacks to the asynchronous recording controller
@@ -61,15 +68,30 @@ export function useTextFieldSpeech(input: {
       });
     },
   });
+  // A recording already under way here still belongs to this field.
+  const handoff =
+    speech.state.phase === "idle" || speech.state.phase === "error"
+      ? input.audioHandoff
+      : undefined;
+  const controls = handoff
+    ? {
+        ...speech,
+        available: true,
+        rawAudio: true,
+        start: handoff.start,
+        bindRecording: handoff.bindRecording,
+        prewarm: undefined,
+      }
+    : speech;
   const shortcutLabel = useDictationShortcut({
     keybindings,
-    speech,
+    speech: controls,
     disabled: input.disabled ?? false,
     terminalOpen: false,
     modelPickerOpen: false,
     targetRef: input.textareaRef,
   });
-  return { ...speech, ownerKey: input.ownerKey, shortcutLabel };
+  return { ...controls, ownerKey: input.ownerKey, shortcutLabel };
 }
 
 export type TextFieldSpeech = ReturnType<typeof useTextFieldSpeech>;
@@ -87,6 +109,7 @@ export function TextFieldSpeechControls({
         <ComposerSpeechControls
           size="compact"
           state={speech.state}
+          rawAudio={speech.rawAudio}
           shortcutLabel={speech.shortcutLabel}
           disabled={disabled}
           onStart={() => void speech.start()}

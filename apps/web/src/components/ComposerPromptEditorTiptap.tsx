@@ -155,6 +155,7 @@ import { FileTagChipContent } from "./chat/FileTagChip";
 import { SkillChipPopover, skillPopoverDescription } from "./chat/SkillInlineText";
 import { AssistantCitationChip } from "./chat/AssistantCitationChip";
 import type { AssistantCitationSpeechTarget } from "./chat/AssistantCitationCommentEditor";
+import type { AudioRecorderHandoff } from "~/speech/useTextFieldSpeech";
 import { HiddenThreadContext } from "./chat/backgroundThread";
 import {
   restoreComposerDraftEditorState,
@@ -261,6 +262,8 @@ export interface ComposerPromptEditorProps {
   onPageScrollKeyUp?: (key: string) => void;
   onPageScrollRelease?: () => void;
   onCitationSubmitAndSend?: () => boolean;
+  /** Set while the composer records raw audio; citation comments hand their mic to it. */
+  citationAudioHandoff?: AudioRecorderHandoff | undefined;
   /** Saves unsaved citation text into draftKey's replacedValue when a rewrite or draft switch replaces the document. */
   onCitationDraftSave?: (replacedValue: string, savedValue: string, draftKey: string) => void;
   /** Stored draft accessors so citation-comment dictation survives switching threads. */
@@ -308,6 +311,7 @@ const ComposerCitationCommentContext = createContext<{
   ) => void;
   onDraftChange: (citeKey: string, comment: string) => void;
   onSubmitAndSend: () => boolean;
+  audioHandoff?: AudioRecorderHandoff | undefined;
 }>({
   draftKey: "",
   openComment: null,
@@ -756,6 +760,7 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
           open: commentTarget !== null,
           sourceAnchor: commentTarget?.sourceAnchor,
           speechTarget,
+          audioHandoff: commentContext.audioHandoff,
           onOpenChange: (open) => {
             if (open && !editor.isEditable) return;
             commentContext.onOpenChange(
@@ -1391,6 +1396,7 @@ function ComposerPromptEditorTiptapInner(
     onPageScrollKeyUp,
     onPageScrollRelease,
     onCitationSubmitAndSend,
+    citationAudioHandoff,
     onCitationDraftSave,
     citationVoiceDraft,
     onPaste,
@@ -1476,6 +1482,7 @@ function ComposerPromptEditorTiptapInner(
       citationDraftRef.current = { key: nodeKey, comment };
     },
     onSubmitAndSend: onCitationSubmitAndSend ?? (() => false),
+    audioHandoff: citationAudioHandoff,
   };
 
   const handleEditorChange = (updated: TiptapEditor, transaction: Transaction) => {
