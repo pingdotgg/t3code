@@ -1,6 +1,10 @@
 import { threadErrorText } from "@t2code/client-runtime/state/threads";
 import { useAtomValue } from "@effect/atom-react";
-import { downloadError, downloadWithRetry, filePreviewResponseSize } from "@t2code/client-runtime/file-preview";
+import {
+  downloadError,
+  downloadWithRetry,
+  filePreviewResponseSize,
+} from "@t2code/client-runtime/file-preview";
 import { scopedThreadKey } from "@t2code/client-runtime/environment";
 import { formatAttachmentSize } from "@t2code/client-runtime/state/attachments";
 import { voiceMessageDuration } from "@t2code/shared/speech";

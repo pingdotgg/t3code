@@ -1,27 +1,27 @@
-import type { ArgumentRow } from "@t3tools/client-runtime/argument-rows";
+import type { ArgumentRow } from "@t2code/client-runtime/argument-rows";
 import {
   type ProviderInstanceDescription,
   withProviderConfig,
-} from "@t3tools/client-runtime/provider-instance-settings";
+} from "@t2code/client-runtime/provider-instance-settings";
 import {
   type ProviderInstanceDraft,
   providerArgumentRows,
   type ProviderTextId,
   savedProviderText,
-} from "@t3tools/client-runtime/provider-instance-draft";
+} from "@t2code/client-runtime/provider-instance-draft";
 import {
   providerConfigSecret,
   type ProviderSecretSetting,
   providerSetupSecrets,
-} from "@t3tools/client-runtime/provider-secret-forms";
+} from "@t2code/client-runtime/provider-secret-forms";
 import {
   nextProviderConfigWithFieldValue,
   type ProviderSettingsFieldModel,
   readProviderConfigBoolean,
   readSelectValue,
-} from "@t3tools/client-runtime/provider-settings-form";
-import type { ProviderInstanceConfig } from "@t3tools/contracts/providerInstance";
-import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
+} from "@t2code/client-runtime/provider-settings-form";
+import type { ProviderInstanceConfig } from "@t2code/contracts/providerInstance";
+import { isSecretReference } from "@t2code/contracts/settingsSecretValue";
 import { useGT } from "gt-react-native";
 import { View } from "react-native";
 

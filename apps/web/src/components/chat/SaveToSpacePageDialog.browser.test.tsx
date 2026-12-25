@@ -1,6 +1,6 @@
-import { EnvironmentId, ThreadId } from "@t2code/contracts";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { SpaceId, SpacePageId } from "@t2code/contracts/spaces";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

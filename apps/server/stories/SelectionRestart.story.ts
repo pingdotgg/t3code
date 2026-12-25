@@ -1,7 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { TurnItemId } from "@t2code/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { ProviderInstanceId, TurnItemId } from "@t2code/contracts";
 import * as Effect from "effect/Effect";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import { checkpointWorkspace } from "@t2code/provider-testing/replayWorkspace";
@@ -248,7 +247,7 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
         const handoffTool = {
           id: TurnItemId.make(`turn-item:handoff:${mode}:tool`),
           type: "dynamic_tool",
-          toolName: exclusive ? "mcp__t3-code__t3_worktree_handoff" : "t3-code.t3_worktree_handoff",
+          toolName: exclusive ? "mcp__t2-code__t2_worktree_handoff" : "t2-code.t2_worktree_handoff",
           input: { branch: "repro-handoff" },
           output: null,
         } as const;

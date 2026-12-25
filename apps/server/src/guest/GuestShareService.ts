@@ -1,9 +1,29 @@
-import { CommandId, GuestMessageId, GuestShareId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
-import { type ChatAttachment, ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
-import { GUEST_SHARE_TTL_MS, GuestShareCreateError, type GuestShareCreateInput, type GuestShareCreateResult, type GuestRedeemRequest, type GuestSubmitRequest } from "@t3tools/contracts/guestShare";
-import type { GuestStreamEvent } from "@t3tools/contracts/guestStream";
-import type { OrchestrationV2AppThread, OrchestrationV2CommandOutputFrame, OrchestrationV2DomainEvent, OrchestrationV2GetTurnItemResult, OrchestrationV2ThreadHistoryPage, OrchestrationV2ThreadStreamItem, OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
-import { type ChatAttachment, ChatAttachmentId, CommandId, GUEST_SHARE_TTL_MS, GuestMessageId, GuestShareCreateError, type GuestShareCreateInput, type GuestShareCreateResult, GuestShareId, type GuestRedeemRequest, type GuestStreamEvent, type GuestSubmitRequest, type OrchestrationV2AppThread, type OrchestrationV2CommandOutputFrame, type OrchestrationV2DomainEvent, type OrchestrationV2GetTurnItemResult, type OrchestrationV2ThreadHistoryPage, type OrchestrationV2ThreadStreamItem, type OrchestrationV2TurnItem, ThreadId, TurnItemId } from "@t2code/contracts";
+import {
+  CommandId,
+  GuestMessageId,
+  GuestShareId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
+import { type ChatAttachment, ChatAttachmentId } from "@t2code/contracts/chatAttachment";
+import {
+  GUEST_SHARE_TTL_MS,
+  GuestShareCreateError,
+  type GuestShareCreateInput,
+  type GuestShareCreateResult,
+  type GuestRedeemRequest,
+  type GuestSubmitRequest,
+} from "@t2code/contracts/guestShare";
+import type { GuestStreamEvent } from "@t2code/contracts/guestStream";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2CommandOutputFrame,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2GetTurnItemResult,
+  OrchestrationV2ThreadHistoryPage,
+  OrchestrationV2ThreadStreamItem,
+  OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import { htmlRenderFromToolItem } from "@t2code/shared/toolOutput";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -22,22 +42,51 @@ import * as Stream from "effect/Stream";
 import { base64UrlDecodeUtf8, base64UrlEncode, timingSafeEqualBase64Url } from "../auth/utils.ts";
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
 import * as PayloadSigner from "../auth/PayloadSigner.ts";
-import { attachmentFileExtension, createAttachmentId, removeAttachmentFiles, resolveAttachmentPath, resolveAttachmentPathById, threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
+import {
+  attachmentFileExtension,
+  createAttachmentId,
+  removeAttachmentFiles,
+  resolveAttachmentPath,
+  resolveAttachmentPathById,
+  threadHtmlRenderAttachmentIds,
+} from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { CloudManagedEndpointRuntime } from "../cloud/ManagedEndpointRuntime.ts";
 import * as CommandOutputHub from "../orchestration-v2/CommandOutputHub.ts";
 import { GUEST_FAILURE } from "../orchestration-v2/GuestShareDecider.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import { buildBoundedThreadProjection, THREAD_HISTORY_PAGE_POLICY, THREAD_HISTORY_SNAPSHOT_ROW_LIMIT } from "../orchestration-v2/threadHistoryPaging.ts";
+import {
+  buildBoundedThreadProjection,
+  THREAD_HISTORY_PAGE_POLICY,
+  THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+} from "../orchestration-v2/threadHistoryPaging.ts";
 import { coalesceThreadLiveStream } from "../orchestration-v2/ThreadLiveEventCoalescer.ts";
-import { boundedSnapshotResponseFields, withLiveTextDeltas } from "../orchestration-v2/ThreadStream.ts";
-import { compactHistoryPageForWire, compactThreadStreamItemForWire, isToolOutputExpired, makeLiveBodyDeduper, projectThreadProjectionForWire, projectTurnItemForDetail, threadStreamEventItem } from "../orchestration-v2/WireProjection.ts";
+import {
+  boundedSnapshotResponseFields,
+  withLiveTextDeltas,
+} from "../orchestration-v2/ThreadStream.ts";
+import {
+  compactHistoryPageForWire,
+  compactThreadStreamItemForWire,
+  isToolOutputExpired,
+  makeLiveBodyDeduper,
+  projectThreadProjectionForWire,
+  projectTurnItemForDetail,
+  threadStreamEventItem,
+} from "../orchestration-v2/WireProjection.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import { guestShareView, guestThreadModel } from "./guestView.ts";
-import { classifyGuestUploads, GUEST_UPLOAD_HEADER_BYTES, guestHostImageType, type GuestUpload, matchesImageSignature, repliesShowImage } from "./guestAttachments.ts";
+import {
+  classifyGuestUploads,
+  GUEST_UPLOAD_HEADER_BYTES,
+  guestHostImageType,
+  type GuestUpload,
+  matchesImageSignature,
+  repliesShowImage,
+} from "./guestAttachments.ts";
 
 const SIGNING_SECRET_NAME = "guest-share-signing-key";
 const SHARE_ID_BYTES = 16;

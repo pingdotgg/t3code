@@ -1,12 +1,12 @@
 import type * as C from "@t2code/contracts/spaces";
 import type * as SqlClient from "effect/sql/SqlClient";
-import type { Fragment } from "effect/sql/Statement";
+import type * as Statement from "effect/sql/Statement";
 
 import type { Snapshot } from "../SchemaStore.ts";
 import type { DateContext } from "./Dates.ts";
 
 export type Sql = SqlClient.SqlClient;
-export type { Fragment };
+export type Fragment = Statement.Fragment;
 
 /** What every compiler function needs: the statement builder, the schema and the viewer's calendar. */
 export interface Compile {

@@ -1,6 +1,17 @@
 import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { WS_METHODS } from "@t2code/contracts/rpc";
-import { chunkTerminalWrite, DEFAULT_MAX_TERMINAL_BUFFER_BYTES, terminalWritePhase, type TerminalAttachInput, type TerminalAttachStreamEvent, type TerminalCloseInput, type TerminalOpenInput, type TerminalResizeInput, type TerminalSummary, type TerminalWriteInput } from "@t2code/contracts/terminal";
+import {
+  chunkTerminalWrite,
+  DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+  terminalWritePhase,
+  type TerminalAttachInput,
+  type TerminalAttachStreamEvent,
+  type TerminalCloseInput,
+  type TerminalOpenInput,
+  type TerminalResizeInput,
+  type TerminalSummary,
+  type TerminalWriteInput,
+} from "@t2code/contracts/terminal";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
@@ -9,11 +20,24 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
-import { type AtomCommand, createAtomCommandScheduler, createEnvironmentRpcCommand, createEnvironmentSubscriptionAtomFamily, isAtomCommandInterrupted, runAtomCommand } from "./runtime.ts";
+import {
+  type AtomCommand,
+  createAtomCommandScheduler,
+  createEnvironmentRpcCommand,
+  createEnvironmentSubscriptionAtomFamily,
+  isAtomCommandInterrupted,
+  runAtomCommand,
+} from "./runtime.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import type * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { subscribe, subscribeDynamicWithInput, type EnvironmentRpcInput } from "../rpc/client.ts";
-import { applyTerminalAttachStreamEvent, applyTerminalMetadataStreamEvent, EMPTY_TERMINAL_BUFFER_STATE, nextTerminalAttachSeedState, type TerminalBufferState } from "./terminalSession.ts";
+import {
+  applyTerminalAttachStreamEvent,
+  applyTerminalMetadataStreamEvent,
+  EMPTY_TERMINAL_BUFFER_STATE,
+  nextTerminalAttachSeedState,
+  type TerminalBufferState,
+} from "./terminalSession.ts";
 import { terminalOutputText } from "./terminalOutput.ts";
 
 interface TerminalMetadataFeed {

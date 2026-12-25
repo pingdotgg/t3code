@@ -1,7 +1,11 @@
 import { TrimmedNonEmptyString } from "@t2code/contracts/baseSchemas";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { ProviderSetupError } from "@t2code/contracts/providerSetup";
-import { ServerProviderCompatibilityStatus, type ServerProvider, type ServerProviderCompatibilityAdvisory } from "@t2code/contracts/server";
+import {
+  ServerProviderCompatibilityStatus,
+  type ServerProvider,
+  type ServerProviderCompatibilityAdvisory,
+} from "@t2code/contracts/server";
 import { brokenVersionDetail } from "@t2code/provider-core/server/compatibility";
 import { satisfiesSemverRange } from "@t2code/shared/semver";
 import * as Schema from "effect/Schema";

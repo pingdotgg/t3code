@@ -13,8 +13,17 @@ import * as Semaphore from "effect/Semaphore";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import type { RepositoryIdentity } from "@t2code/contracts/environment";
-import { PullRequestOperationError, type PullRequestDetail, type PullRequestRef, type PullRequestStack } from "@t2code/contracts/pullRequest";
-import type { PullRequestReviewGuide, PullRequestReviewGuideResult, PullRequestReviewGuideRun } from "@t2code/contracts/pullRequestReviewGuide";
+import {
+  PullRequestOperationError,
+  type PullRequestDetail,
+  type PullRequestRef,
+  type PullRequestStack,
+} from "@t2code/contracts/pullRequest";
+import type {
+  PullRequestReviewGuide,
+  PullRequestReviewGuideResult,
+  PullRequestReviewGuideRun,
+} from "@t2code/contracts/pullRequestReviewGuide";
 import type { ThreadPullRequestKey } from "@t2code/contracts/threadPullRequest";
 import type { ReviewGuideStackLayer } from "@t2code/provider-core/server/textGeneration";
 import { withoutRemoteUrlCredentials } from "@t2code/shared/cloneUrl";

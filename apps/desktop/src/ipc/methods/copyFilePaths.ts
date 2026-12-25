@@ -2,7 +2,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import { isNetworkPath } from "@t3tools/shared/path";
+import { isNetworkPath } from "@t2code/shared/path";
 
 /** One path segment this OS accepts. A remote environment chose the name, so it is untrusted. */
 export function copiedFileName(name: string, platform: NodeJS.Platform): string {
@@ -25,7 +25,7 @@ export function copiedFileName(name: string, platform: NodeJS.Platform): string 
 
 /**
  * The real path of a regular file on this computer, or null to leave the request to the
- * environment's server. T3's own state (secrets, databases) goes there because it refuses some.
+ * environment's server. T2's own state (secrets, databases) goes there because it refuses some.
  */
 export async function hostFileOutsideState(
   requested: string,

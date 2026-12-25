@@ -6,7 +6,11 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import { IssueTrackerKind } from "@t2code/contracts/issue";
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
-import { isStandaloneIssueTracker, type IssueTrackerApi, type StandaloneIssueTrackerApi } from "@t2code/source-control-core/server/IssueTracker";
+import {
+  isStandaloneIssueTracker,
+  type IssueTrackerApi,
+  type StandaloneIssueTrackerApi,
+} from "@t2code/source-control-core/server/IssueTracker";
 
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import * as IssueTrackerHostLive from "./IssueTrackerHostLive.ts";

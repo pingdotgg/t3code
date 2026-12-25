@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId } from "@t2code/contracts";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
 import { assert, it } from "@effect/vitest";
 import * as ByteSize from "effect/ByteSize";
@@ -41,8 +41,58 @@ const freePages = Effect.map(
 
 const testConfig = ServerConfig.layerTest(process.cwd(), { prefix: "database-storage-" });
 
+it.effect("publishes bounded Spaces accounting through the existing storage status worker", () =>
+  Effect.gen(function* () {
+    const storage = yield* DatabaseStorage.DatabaseStorage;
+    const config = yield* ServerConfig.ServerConfig;
+    const fs = yield* FileSystem.FileSystem;
+    const result = yield* Stream.runHead(
+      storage.status.pipe(Stream.filter((status) => status !== null)),
+    );
+    const status = Option.getOrThrow(result)!;
+    assert.isNotNull(status.spaces);
+    assert.isDefined(status.spaces);
+    assert.equal(status.spaces?.databaseBytes, Number((yield* fs.stat(config.spacesDbPath)).size));
+    assert.deepEqual(status.spaces?.reconciliation, {
+      currentPending: false,
+      historyPending: true,
+      catalogPending: true,
+      inventoryPending: true,
+      unresolved: false,
+      gcEnabled: false,
+      gcPending: true,
+    });
+  }).pipe(
+    Effect.provide(
+      DatabaseStorage.layer.pipe(
+        Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(
+          Layer.unwrap(
+            Effect.map(ServerConfig.ServerConfig, (config) =>
+              SpacesService.layerFromPath(config.spacesDbPath),
+            ),
+          ).pipe(
+            Layer.provide(Settings.layerTest({ spacesEnabled: true })),
+            Layer.provide(
+              Layer.succeed(Identity.ServerEnvironmentIdentity, {
+                getEnvironmentId: Effect.succeed(EnvironmentId.make("storage-report")),
+              }),
+            ),
+          ),
+        ),
+        Layer.provide(ProjectionMaintenance.layer),
+        Layer.provide(Layer.merge(EventStore.layer, ProjectionStore.layer)),
+        Layer.provideMerge(Sqlite.layerMemory),
+        Layer.provideMerge(testConfig),
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  ),
+);
+
 const storageLayer = (file: boolean) =>
   DatabaseStorage.layer.pipe(
+    Layer.provide(ServerSettings.layerTest()),
     Layer.provide(ProjectionMaintenance.layer),
     Layer.provide(ServerSettings.layerTest()),
     Layer.provideMerge(file ? Sqlite.layerConfig : Sqlite.layerMemory),
@@ -54,12 +104,16 @@ const compactionLayer = (
   pruneEventStore: ProjectionMaintenance.ProjectionMaintenanceV2["Service"]["pruneEventStore"],
 ) =>
   DatabaseStorage.layer.pipe(
+    Layer.provide(ServerSettings.layerTest()),
     Layer.provide(
       Layer.succeed(ProjectionMaintenance.ProjectionMaintenanceV2, {
         pruneEventStore,
+        pruneSteps: () =>
+          Effect.succeed({ deletedStepCount: 0, expiredOutputCount: 0, deletedNodeCount: 0 }),
         purgeDeletedThread: () => Effect.succeed(0),
       }),
     ),
+    Layer.provide(ServerSettings.layerTest()),
     Layer.provideMerge(Sqlite.layerMemory),
   );
 
@@ -200,6 +254,7 @@ it.effect("stops shrinking while the WAL is over its limit, then carries on", ()
     }).pipe(
       Effect.provide(
         DatabaseStorage.layer.pipe(
+          Layer.provide(ServerSettings.layerTest()),
           Layer.provide(Layer.succeed(FileSystem.FileSystem, pinned)),
           Layer.provide(ProjectionMaintenance.layer),
           Layer.provide(ServerSettings.layerTest()),
@@ -217,6 +272,7 @@ const reclaimLayer = (
   autoVacuum: "NONE" | "FULL" | "INCREMENTAL" = "NONE",
 ) =>
   DatabaseStorage.layer.pipe(
+    Layer.provide(ServerSettings.layerTest()),
     Layer.provide(ProjectionMaintenance.layer),
     Layer.provide(ServerSettings.layerTest()),
     Layer.provide(Layer.succeed(DatabaseStorage.ServerRestart, restart)),
@@ -310,6 +366,7 @@ it.effect.each(["valid", "foreign", "busy"] as const)(
       if (mode === "foreign")
         yield* fs.writeFileString(config.spacesDbPath, "foreign Spaces bytes");
       const system = DatabaseStorage.layer.pipe(
+        Layer.provide(ServerSettings.layerTest()),
         Layer.provideMerge(
           SpacesService.layerFromPath(config.spacesDbPath).pipe(
             Layer.provide(Settings.layerTest({ spacesEnabled: true })),
@@ -457,6 +514,7 @@ it.effect(
       }).pipe(
         Effect.provide(
           DatabaseStorage.layer.pipe(
+            Layer.provide(ServerSettings.layerTest()),
             Layer.provide(ProjectionMaintenance.layer),
             Layer.provideMerge(Sqlite.layerMemory),
           ),

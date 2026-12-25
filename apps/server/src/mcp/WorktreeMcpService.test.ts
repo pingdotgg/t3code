@@ -1,11 +1,18 @@
 import { describe, expect, it, vi } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { CommandId, EnvironmentId, EventId, MessageId, ProjectId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  CommandId,
+  EnvironmentId,
+  EventId,
+  MessageId,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import type { OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { WorktreeMcpHandoffInput } from "@t2code/contracts/worktreeMcp";
-import { EventId, MessageId, ProviderDriverKind } from "@t2code/contracts";
 import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";

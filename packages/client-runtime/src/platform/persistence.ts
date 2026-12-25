@@ -1,6 +1,9 @@
 import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { VcsListRefsResult } from "@t2code/contracts/git";
-import type { OrchestrationV2ShellSnapshot, OrchestrationV2ThreadDetailSnapshot } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2ShellSnapshot,
+  OrchestrationV2ThreadDetailSnapshot,
+} from "@t2code/contracts/orchestrationV2";
 import type { ServerConfig } from "@t2code/contracts/server";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

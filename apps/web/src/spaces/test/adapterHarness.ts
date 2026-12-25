@@ -1,7 +1,7 @@
 import { getSchema } from "@tiptap/core";
 import { EditorState, TextSelection, type Command, type Transaction } from "@tiptap/pm/state";
 import { spaceBlockHoldsChildren } from "@t2code/client-runtime/spaces";
-import { EnvironmentId } from "@t2code/contracts";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { SpaceBlockId, SpacePageId, type SpaceBlock } from "@t2code/contracts/spaces";
 
 import { SpaceEditorAdapter, type SpaceEditorOptions } from "../adapter";

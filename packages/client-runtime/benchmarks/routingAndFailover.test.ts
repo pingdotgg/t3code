@@ -636,8 +636,8 @@ const measureColdStartRouteMemory = Effect.fn("routingBenchmark.coldStartRouteMe
 
 const measureReconnectPastSilentLan = Effect.fn("routingBenchmark.reconnectPastSilentLan")(
   function* () {
-    const lanOrigin = "http://192.168.1.60:3773";
-    const tailnetOrigin = "http://100.101.102.60:3773";
+    const lanOrigin = "http://192.168.1.60:3772";
+    const tailnetOrigin = "http://100.101.102.60:3772";
     const box = Story.Host.define("bench-silent-lan", {
       label: "Firewalled Box",
       httpBaseUrl: lanOrigin,

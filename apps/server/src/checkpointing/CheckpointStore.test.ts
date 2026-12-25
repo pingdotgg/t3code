@@ -6,7 +6,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { CheckpointRef, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { VcsError } from "@t2code/contracts/vcs";
-import { CheckpointRef } from "@t2code/contracts";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

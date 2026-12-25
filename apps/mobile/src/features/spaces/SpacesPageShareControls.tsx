@@ -5,9 +5,10 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t2code/client-runtime/state/runtime";
-import { SpacePageShareError, type EnvironmentId } from "@t2code/contracts";
+import { SpacePageShareError } from "@t2code/contracts/spacePageShare";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpacePageId } from "@t2code/contracts/spaces";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useContext, useState } from "react";
 import { Platform, Share } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";

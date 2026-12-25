@@ -1,7 +1,7 @@
 import { useGT, T } from "gt-react";
 import { CheckIcon, ChevronRightIcon } from "lucide-react";
 import { memo } from "react";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceCellValue, SpacePageId, SpaceRelatedPage } from "@t2code/contracts/spaces";
 
 import { cn } from "~/lib/utils";

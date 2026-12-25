@@ -1,5 +1,19 @@
-import { DesktopShellEnvironmentSnapshot, ShellEnvironmentPatch } from "@t2code/contracts/resourceTelemetry";
-import { applyShellEnvironment, buildEnvironmentCaptureCommand, listExistingPosixCliDirs, listLoginShellCandidates, mergePathValues, readUserLoginShell, readWindowsRegistryPath, setWindowsPath, windowsEnvironmentValueCommand, WindowsPathRegistry } from "@t2code/shared/shell";
+import {
+  DesktopShellEnvironmentSnapshot,
+  ShellEnvironmentPatch,
+} from "@t2code/contracts/resourceTelemetry";
+import {
+  applyShellEnvironment,
+  buildEnvironmentCaptureCommand,
+  listExistingPosixCliDirs,
+  listLoginShellCandidates,
+  mergePathValues,
+  readUserLoginShell,
+  readWindowsRegistryPath,
+  setWindowsPath,
+  windowsEnvironmentValueCommand,
+  WindowsPathRegistry,
+} from "@t2code/shared/shell";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

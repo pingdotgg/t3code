@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { type BrowserProfileId, INCOGNITO_BROWSER_PROFILE_ID } from "@t2code/contracts/browserProfile";
+import {
+  type BrowserProfileId,
+  INCOGNITO_BROWSER_PROFILE_ID,
+} from "@t2code/contracts/browserProfile";
 import type { PreviewSessionSnapshot } from "@t2code/contracts/preview";
 
 const { readPreparedConnection, entities, settingsHydration } = vi.hoisted(() => ({
@@ -42,7 +45,14 @@ vi.mock("~/state/environments", () => ({
 }));
 
 import { useComposerDraftStore } from "./composerDraftStore";
-import { normalizeHistoryUrl, recordVisitForThread, resetBrowserHistoryForTests, startPreviewTitleRecording, upsertHistoryEntry, useBrowserHistoryStore } from "./browserHistoryStore";
+import {
+  normalizeHistoryUrl,
+  recordVisitForThread,
+  resetBrowserHistoryForTests,
+  startPreviewTitleRecording,
+  upsertHistoryEntry,
+  useBrowserHistoryStore,
+} from "./browserHistoryStore";
 import { applyPreviewServerSnapshot, resetPreviewStateForTests } from "./previewStateStore";
 
 beforeEach(() => {

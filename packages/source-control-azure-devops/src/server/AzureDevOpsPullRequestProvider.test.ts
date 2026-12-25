@@ -8,7 +8,10 @@ import type { PullRequestCheck, PullRequestCheckStatus } from "@t2code/contracts
 import * as AzureDevOpsPullRequestCli from "./AzureDevOpsPullRequestCli.ts";
 import { make, MAX_DIFF_SPAWNS } from "./AzureDevOpsPullRequestProvider.ts";
 import { MAX_DIFF_SLICE_BYTES } from "./azureDevOpsDiff.ts";
-import type { AzureDevOpsChangeEntry, AzureDevOpsMergeStrategy } from "./azureDevOpsPullRequestJson.ts";
+import type {
+  AzureDevOpsChangeEntry,
+  AzureDevOpsMergeStrategy,
+} from "./azureDevOpsPullRequestJson.ts";
 
 const ITERATION = { id: 3, headCommit: "head", mergeBaseCommit: "base" };
 

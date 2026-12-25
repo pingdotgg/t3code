@@ -18,6 +18,7 @@ vi.mock("react-native", () => ({
   View: ({ children }: Children) => <div>{children}</div>,
   Pressable: ({ children }: Children) => <div>{children}</div>,
 }));
+vi.mock("../../components/ui/useBarInset", () => ({ useBarOverlap: () => 0 }));
 vi.mock("react-native-webview", () => ({
   WebView: (props: {
     onOpenWindow: typeof harness.openWindow;

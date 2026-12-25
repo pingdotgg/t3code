@@ -527,7 +527,7 @@ export type OrchestratorMcpThreadListItem = typeof OrchestratorMcpThreadListItem
 /**
  * A listed thread. Clients outside a thread (the CLI, linked environments on other versions) get
  * every `OrchestratorMcpThreadListItem` field. An agent's rows leave out most unset and default ones,
- * a `projectId` the list already names, and `latestRunId`, which `t3_thread_read` returns. They
+ * a `projectId` the list already names, and `latestRunId`, which `t2_thread_read` returns. They
  * always have `settledAt` and `snoozedUntil`, null when it is neither, so not the matching booleans.
  */
 export const OrchestratorMcpThreadListRow = OrchestratorMcpThreadListItem.mapFields(
@@ -1122,8 +1122,7 @@ export const OrchestratorMcpRequestSecretInput = Schema.Struct({
   }),
   placeholder: Schema.optional(TrimmedNonEmptyString),
   delivery: Schema.optional(Schema.Literals(["secretRef", "file"])).annotate({
-    description:
-      'secretRef (default) for a T2 tool. file for a shell CLI: read the path in your command, e.g. TOKEN="$(cat <file>)" wrangler whoami.',
+    description: "secretRef (default) for a T2 tool; file for a command.",
   }),
   fields: Schema.optional(RequestSecretFields).annotate({
     description:

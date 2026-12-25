@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import { spaceCommentDispatchLabel } from "@t2code/client-runtime/spaces";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceCommentDispatch } from "@t2code/contracts/spaces";
 
 import { Badge } from "~/components/ui/badge";

@@ -4,9 +4,27 @@ import type { ManagedPolicySummary } from "@t2code/contracts/managedPolicy";
 import { PROVIDER_DISPLAY_NAMES } from "@t2code/contracts/model";
 import { ModelSelection } from "@t2code/contracts/modelSelection";
 import { ProjectScript } from "@t2code/contracts/project";
-import { type ProviderInstanceConfig, type ProviderInstanceMutation, defaultInstanceIdForDriver, isProviderDriverKind, ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import {
+  type ProviderInstanceConfig,
+  type ProviderInstanceMutation,
+  defaultInstanceIdForDriver,
+  isProviderDriverKind,
+  ProviderDriverKind,
+  ProviderInstanceId,
+} from "@t2code/contracts/providerInstance";
 import type { SecretReference } from "@t2code/contracts/secretReference";
-import { DEFAULT_SERVER_SETTINGS, keepUnknownOverrideKeys, ProjectSettingsOverrides, resolveProviderInstanceEnabled, ResponseStreamingMode, ServerSettings, ServerSettingsError, globalIdleCompaction, withIdleCompaction, type ServerSettingsPatch } from "@t2code/contracts/settings";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  keepUnknownOverrideKeys,
+  ProjectSettingsOverrides,
+  resolveProviderInstanceEnabled,
+  ResponseStreamingMode,
+  ServerSettings,
+  ServerSettingsError,
+  globalIdleCompaction,
+  withIdleCompaction,
+  type ServerSettingsPatch,
+} from "@t2code/contracts/settings";
 import { isSecretReference } from "@t2code/contracts/settingsSecretValue";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
@@ -37,17 +55,42 @@ import { isAgentMcpServerOff } from "@t2code/shared/agentTools";
 import * as ServerConfig from "./config.ts";
 import { type DeepPartial, deepMerge } from "@t2code/shared/Struct";
 import { fromJsonStringPretty, fromLenientJson } from "@t2code/shared/schemaJson";
-import { applyServerSettingsPatch, setProjectMcpServer, deriveLegacyProjectOverrides, fallbackTextGenerationModelSelection, isModelSelectionProviderEnabled } from "@t2code/shared/serverSettings";
+import {
+  applyServerSettingsPatch,
+  setProjectMcpServer,
+  deriveLegacyProjectOverrides,
+  fallbackTextGenerationModelSelection,
+  isModelSelectionProviderEnabled,
+} from "@t2code/shared/serverSettings";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
 import { watchDirectoryReplacements } from "./watchDirectoryReplacements.ts";
-import { readSecretFieldValues, sourceControlHostSecretName } from "./sourceControl/sourceControlHostSecrets.ts";
-import { forgetMissingMcpServerSecrets, materializeMcpServerSecrets, mcpServerSecretNames, planMcpServerSecrets, redactMcpServerSecrets } from "./mcpServerSecrets.ts";
+import {
+  readSecretFieldValues,
+  sourceControlHostSecretName,
+} from "./sourceControl/sourceControlHostSecrets.ts";
+import {
+  forgetMissingMcpServerSecrets,
+  materializeMcpServerSecrets,
+  mcpServerSecretNames,
+  planMcpServerSecrets,
+  redactMcpServerSecrets,
+} from "./mcpServerSecrets.ts";
 
-import { mapSettingsSecrets, mapSettingsSecretValues, withoutRemovedSecretProviderReferences, withoutRedirectedSecrets, SECRET_REDACTED, type SettingsSecret } from "./settingsSecrets.ts";
+import {
+  mapSettingsSecrets,
+  mapSettingsSecretValues,
+  withoutRemovedSecretProviderReferences,
+  withoutRedirectedSecrets,
+  SECRET_REDACTED,
+  type SettingsSecret,
+} from "./settingsSecrets.ts";
 
-export { resolveReviewGuideModelSelection, resolveSourceControlWriterModelSelection } from "@t2code/shared/serverSettings";
+export {
+  resolveReviewGuideModelSelection,
+  resolveSourceControlWriterModelSelection,
+} from "@t2code/shared/serverSettings";
 
 const encodeServerSettings = Schema.encodeEffect(ServerSettings);
 const encodeSparseServerSettings = Schema.encodeUnknownEffect(ServerSettings);

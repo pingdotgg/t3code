@@ -1,12 +1,28 @@
 import { CommandId, type ThreadId } from "@t2code/contracts/baseSchemas";
-import { isOrchestrationV2WorkActive, type OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import {
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import type { PullRequestSummary } from "@t2code/contracts/pullRequest";
-import type { ThreadPullRequestKey, ThreadPullRequestLink, ThreadPullRequestSnapshot, ThreadPullRequestStack } from "@t2code/contracts/threadPullRequest";
+import type {
+  ThreadPullRequestKey,
+  ThreadPullRequestLink,
+  ThreadPullRequestSnapshot,
+  ThreadPullRequestStack,
+} from "@t2code/contracts/threadPullRequest";
 import { canonicalizeGitCafePullRequestUrl } from "@t2code/source-control-definitions/registry";
 import { makeDrainableWorker } from "@t2code/shared/DrainableWorker";
 import * as KeyedLock from "@t2code/shared/KeyedLock";
-import { threadPullRequestKeyOf, normalizeThreadPullRequestKey, threadPullRequestKeysEqual, visibleThreadPullRequests } from "../sourceControl/threadPullRequests.ts";
-import { isChangeRequestCloseCommand, sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+import {
+  threadPullRequestKeyOf,
+  normalizeThreadPullRequestKey,
+  threadPullRequestKeysEqual,
+  visibleThreadPullRequests,
+} from "../sourceControl/threadPullRequests.ts";
+import {
+  isChangeRequestCloseCommand,
+  sourceControlDefinitions,
+} from "../sourceControl/sourceControlDefinitions.ts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

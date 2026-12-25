@@ -1,7 +1,10 @@
 import { BearerConnectionTarget } from "@t2code/client-runtime/connection";
 import { VoiceInputController } from "@t2code/client-runtime/voice-input";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, type EnvironmentSpeechStatus } from "@t2code/contracts/speech";
+import {
+  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+  type EnvironmentSpeechStatus,
+} from "@t2code/contracts/speech";
 import { decodeSpeechPcmRequest } from "@t2code/shared/speech";
 import { expect, it, vi } from "vite-plus/test";
 

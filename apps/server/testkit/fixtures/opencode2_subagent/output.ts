@@ -2,7 +2,16 @@ import { assert } from "@effect/vitest";
 import type { ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import { assertAssistantTextIncludes, assertBaseProjection, assertNoExtraAppRunsForProviderChildren, assertProviderNativeSubagentRootTurns, assertSemanticProjectionIntegrity, assertUserMessagesInclude, OPENCODE2_SUBAGENT_PROMPT, projectionFor } from "../shared.ts";
+import {
+  assertAssistantTextIncludes,
+  assertBaseProjection,
+  assertNoExtraAppRunsForProviderChildren,
+  assertProviderNativeSubagentRootTurns,
+  assertSemanticProjectionIntegrity,
+  assertUserMessagesInclude,
+  OPENCODE2_SUBAGENT_PROMPT,
+  projectionFor,
+} from "../shared.ts";
 
 const CHILD_PROMPT = "List the files in the current directory and report their names.";
 

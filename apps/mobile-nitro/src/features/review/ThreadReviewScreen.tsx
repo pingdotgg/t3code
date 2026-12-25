@@ -2,11 +2,19 @@ import { useAtomValue } from "@effect/atom-react";
 import { deriveThreadCheckpointSummaries } from "@t2code/client-runtime/state/thread-checkpoints";
 import { reviewTurnDiffText } from "@t2code/client-runtime/state/thread-repositories";
 import { buildCheckpointDiffTargets } from "@t2code/client-runtime/state/threads";
-import { branchChangesStatusRevision, revisionedQuery, workingTreeStatusRevision } from "@t2code/client-runtime/state/revisionedQuery";
+import {
+  branchChangesStatusRevision,
+  revisionedQuery,
+  workingTreeStatusRevision,
+} from "@t2code/client-runtime/state/revisionedQuery";
 import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { VcsStatusResult } from "@t2code/contracts/git";
-import { buildReviewCommentTarget, formatReviewSelectedRangeLabel, getSelectedReviewCommentLines } from "@t2code/shared/reviewCommentFormat";
+import {
+  buildReviewCommentTarget,
+  formatReviewSelectedRangeLabel,
+  getSelectedReviewCommentLines,
+} from "@t2code/shared/reviewCommentFormat";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, plural, part } from "gt-i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -15,7 +23,12 @@ import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navi
 import { Text, View } from "nitro-ui-renderer";
 
 import { useLocale, useMessages } from "../../i18n/messages.ts";
-import { SplitInspector, type SplitInspectorConfig, useCanUseSplitInspector, useOptionalSplitView } from "../../navigation/splitView.ts";
+import {
+  SplitInspector,
+  type SplitInspectorConfig,
+  useCanUseSplitInspector,
+  useOptionalSplitView,
+} from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useFilesystemReadAccess } from "../../state/filesystem.ts";
 import { formatQueryError } from "../../state/forge.ts";
@@ -24,7 +37,11 @@ import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { reviewEnvironment } from "../../state/review.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
-import { addReviewComment, pendingReviewCommentsAtom, relocateReviewComments } from "../../state/reviewComments.ts";
+import {
+  addReviewComment,
+  pendingReviewCommentsAtom,
+  relocateReviewComments,
+} from "../../state/reviewComments.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -36,9 +53,23 @@ import { ListMessage } from "../forge/ForgeUI.tsx";
 import { useThreadWorkspace } from "../files/threadWorkspace.ts";
 import { ChangedFilesInspectorPane } from "./ChangedFilesInspectorPane.tsx";
 import { getCachedNativeReviewDiffData } from "./nativeReviewDiffAdapter.ts";
-import { EMPTY_REVIEW_COMMENT_SELECTION, inlineReviewComment, isSameReviewCommentSelectionScope, reviewCommentSelectionAtom } from "./reviewCommentSelection.ts";
+import {
+  EMPTY_REVIEW_COMMENT_SELECTION,
+  inlineReviewComment,
+  isSameReviewCommentSelectionScope,
+  reviewCommentSelectionAtom,
+} from "./reviewCommentSelection.ts";
 import { type ReviewDiffHandle, ReviewDiffView } from "./ReviewDiffView.tsx";
-import { applyReviewDiffMetadata, buildReviewSectionItems, getCachedReviewParsedDiff, getReadyReviewCheckpoints, getReviewSectionIdForCheckpoint, type ReviewGitSectionKind, resolveReviewSelectedSectionId, reviewDefaultSectionFor } from "./reviewModel.ts";
+import {
+  applyReviewDiffMetadata,
+  buildReviewSectionItems,
+  getCachedReviewParsedDiff,
+  getReadyReviewCheckpoints,
+  getReviewSectionIdForCheckpoint,
+  type ReviewGitSectionKind,
+  resolveReviewSelectedSectionId,
+  reviewDefaultSectionFor,
+} from "./reviewModel.ts";
 import { useFloatingBottom } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 

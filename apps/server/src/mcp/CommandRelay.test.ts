@@ -1,10 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
-import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
+import type { McpProviderSessionConfig } from "@t2code/provider-core/server/mcpSession";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -36,7 +36,7 @@ it.live("starts a server on each client's first call, once a thread has saved it
     const cwd = yield* fs.makeTempDirectoryScoped();
     const log = path.join(cwd, "starts");
     const script = `
-      require("node:fs").appendFileSync("starts", process.env.T3CODE_THREAD_ID + " ");
+      require("node:fs").appendFileSync("starts", process.env.T2CODE_THREAD_ID + " ");
       let calls = 0;
       require("node:readline").createInterface({input:process.stdin}).on("line",line=>{
         const {method,id}=JSON.parse(line);
@@ -67,7 +67,7 @@ it.live("starts a server on each client's first call, once a thread has saved it
         threadId: ThreadId.make(thread),
         providerSessionId: thread,
         providerInstanceId: ProviderInstanceId.make("codex"),
-        endpoint: "http://127.0.0.1:3773/mcp",
+        endpoint: "http://127.0.0.1:3772/mcp",
         authorizationHeader: `Bearer ${thread}`,
         browserToolsAvailable: false,
         tools,
@@ -137,7 +137,7 @@ it.live("starts a server on each client's first call, once a thread has saved it
           ),
           Layer.provide(McpClientOAuth.layer),
           Layer.provide(ServerSecretStore.layer),
-          Layer.provide(ServerConfig.layerTest(cwd, { prefix: "t3-command-relay-test-" })),
+          Layer.provide(ServerConfig.layerTest(cwd, { prefix: "t2-command-relay-test-" })),
           Layer.provide(Layer.merge(FetchHttpClient.layer, NodeCrypto.layer)),
         ),
       ),

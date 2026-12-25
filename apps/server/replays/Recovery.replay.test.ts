@@ -12,22 +12,55 @@ import type { ThreadId } from "@t2code/contracts/baseSchemas";
 import type { OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
 
-import { ClaudeOrchestratorReplayHarness, makeClaudeRestartReplayHarness } from "../src/orchestration-v2/Adapters/ClaudeAdapter.testkit.ts";
+import {
+  ClaudeOrchestratorReplayHarness,
+  makeClaudeRestartReplayHarness,
+} from "../src/orchestration-v2/Adapters/ClaudeAdapter.testkit.ts";
 import { CodexOrchestratorReplayHarness } from "../src/orchestration-v2/Adapters/CodexAdapter.testkit.ts";
 import * as CodexAdapterTestkit from "../src/orchestration-v2/Adapters/CodexAdapter.testkit.ts";
-import { type CursorAgentSdkReplayTranscript, CursorOrchestratorReplayHarness, makeCursorAgentSdkReplayRunner } from "../src/orchestration-v2/Adapters/CursorAdapter.testkit.ts";
+import {
+  type CursorAgentSdkReplayTranscript,
+  CursorOrchestratorReplayHarness,
+  makeCursorAgentSdkReplayRunner,
+} from "../src/orchestration-v2/Adapters/CursorAdapter.testkit.ts";
 import * as CursorAdapterTestkit from "../src/orchestration-v2/Adapters/CursorAdapter.testkit.ts";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import * as EffectWorker from "../src/orchestration-v2/EffectWorker.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import { provideDeterministicTestRuntime } from "../testkit/DeterministicRuntime.ts";
-import { CLAUDE_MODEL_SELECTION, CODEX_MODEL_SELECTION, CURSOR_MODEL_SELECTION, materializeFixtureInput, type MaterializedOrchestratorFixtureInput, PROVIDER_THREAD_RESUME_FIRST_PROMPT, PROVIDER_THREAD_RESUME_SECOND_PROMPT } from "../testkit/fixtures/shared.ts";
-import { assertAssistantTextIncludes, assertBaseProjection, assertConversationMessageRoles, assertRunOrdinals, assertSemanticProjectionIntegrity, assertTurnItemTypes, assertUserMessagesInclude, projectionFor } from "../testkit/fixtures/shared.ts";
-import { runOrchestratorV2Scenario, type OrchestratorV2ScenarioResult } from "../testkit/OrchestratorScenario.ts";
-import { layerProviderReplay, runOrchestratorV2ProviderReplayScenario } from "../testkit/ProviderReplayHarness.ts";
+import {
+  CLAUDE_MODEL_SELECTION,
+  CODEX_MODEL_SELECTION,
+  CURSOR_MODEL_SELECTION,
+  materializeFixtureInput,
+  type MaterializedOrchestratorFixtureInput,
+  PROVIDER_THREAD_RESUME_FIRST_PROMPT,
+  PROVIDER_THREAD_RESUME_SECOND_PROMPT,
+} from "../testkit/fixtures/shared.ts";
+import {
+  assertAssistantTextIncludes,
+  assertBaseProjection,
+  assertConversationMessageRoles,
+  assertRunOrdinals,
+  assertSemanticProjectionIntegrity,
+  assertTurnItemTypes,
+  assertUserMessagesInclude,
+  projectionFor,
+} from "../testkit/fixtures/shared.ts";
+import {
+  runOrchestratorV2Scenario,
+  type OrchestratorV2ScenarioResult,
+} from "../testkit/OrchestratorScenario.ts";
+import {
+  layerProviderReplay,
+  runOrchestratorV2ProviderReplayScenario,
+} from "../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t2code/provider-testing/replayWorkspace";
 import { materializeReplayTranscriptRuntimeInstructions } from "../testkit/ReplayRuntimeInstructions.ts";
-import { materializeReplayTranscriptWorkspace, readProviderReplayTranscript } from "@t2code/provider-testing/replayTranscript";
+import {
+  materializeReplayTranscriptWorkspace,
+  readProviderReplayTranscript,
+} from "@t2code/provider-testing/replayTranscript";
 
 const FIRST_FINAL = "provider thread resume fixture first turn complete";
 const SECOND_FINAL = "provider thread resume fixture second turn complete";

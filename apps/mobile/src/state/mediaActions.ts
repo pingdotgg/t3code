@@ -6,8 +6,15 @@ import type { AttachPreviewFile, MediaActionsSource } from "../lib/mediaActionsS
 import { useNavigation } from "@react-navigation/native";
 import { useMessages, msg, useGT } from "gt-react-native";
 
-import { formatFilePathForClipboard, type MediaActionId } from "@t2code/client-runtime/media-actions";
-import { AuthFilesystemReadScope, sessionGrantsScope, type SessionGrantInput } from "@t2code/contracts/auth";
+import {
+  formatFilePathForClipboard,
+  type MediaActionId,
+} from "@t2code/client-runtime/media-actions";
+import {
+  AuthFilesystemReadScope,
+  sessionGrantsScope,
+  type SessionGrantInput,
+} from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { normalizeNativeMarkdownUrl } from "../lib/markdownLinks";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -19,7 +26,11 @@ import { useRefreshAssetUrl } from "./assets";
 import { appAtomRegistry } from "./atom-registry";
 import { useEnvironmentQuery } from "./query";
 import { environmentSession } from "./session";
-import { downloadAndShareAttachment, downloadAttachmentForPreview, shareLocalAttachment } from "../lib/attachmentDownload";
+import {
+  downloadAndShareAttachment,
+  downloadAttachmentForPreview,
+  shareLocalAttachment,
+} from "../lib/attachmentDownload";
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
 import { loadLocalAttachmentPreview } from "../lib/localAttachmentPreview";
 import { mediaLibraryKind, saveToMediaLibrary } from "../lib/saveToMediaLibrary";

@@ -3,7 +3,14 @@ import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import type { OpenPreviewMutation } from "./browser/openFileInPreview";
 import type { ClosedView, ClosedViewEntry } from "./closedViewStore";
 import { openPreviewSession } from "./components/preview/openPreviewSession";
-import { openPanelInPlace, rightPanelHostRef, type RightPanelSurface, selectThreadRightPanelState, type ThreadRightPanelState, useRightPanelStore } from "./rightPanelStore";
+import {
+  openPanelInPlace,
+  rightPanelHostRef,
+  type RightPanelSurface,
+  selectThreadRightPanelState,
+  type ThreadRightPanelState,
+  useRightPanelStore,
+} from "./rightPanelStore";
 
 export interface ReopenOwnerState {
   environmentKnown: boolean;

@@ -1,4 +1,8 @@
-import { pinThreadRepository, unpinThreadRepository, type PinnedThreadRepository } from "@t2code/client-runtime/state/thread-repositories";
+import {
+  pinThreadRepository,
+  unpinThreadRepository,
+  type PinnedThreadRepository,
+} from "@t2code/client-runtime/state/thread-repositories";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { create } from "zustand";
 

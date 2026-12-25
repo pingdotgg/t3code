@@ -7,49 +7,141 @@ import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t2code/contracts/environment";
 import type { ContextMenuSource } from "@t2code/contracts/ipc";
 import type { ThreadGroup } from "@t2code/contracts/orchestrationV2";
-import { dropThreadContext, endThreadContextDrag, moveThreadContextDrag as moveThreadContextDragGhost } from "./chat/threadContextDrag";
+import {
+  dropThreadContext,
+  endThreadContextDrag,
+  moveThreadContextDrag as moveThreadContextDragGhost,
+} from "./chat/threadContextDrag";
 import { discardComposerDraft } from "../lib/discardComposerDraft";
 import { requestCustomSnooze } from "./customSnoozeDialogStore";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
-import { DndContext, useSensor, useSensors, type AutoScrollOptions, type DragEndEvent, type DragOverEvent, type DragStartEvent, type Modifier } from "@dnd-kit/core";
+import {
+  DndContext,
+  useSensor,
+  useSensors,
+  type AutoScrollOptions,
+  type DragEndEvent,
+  type DragOverEvent,
+  type DragStartEvent,
+  type Modifier,
+} from "@dnd-kit/core";
 import { SortableContext } from "@dnd-kit/sortable";
 import { restrictToFirstScrollableAncestor, restrictToVerticalAxis } from "@dnd-kit/modifiers";
-import { canSnooze, effectiveSnoozed, threadWokeAt } from "@t2code/client-runtime/state/thread-settled";
-import { asLaunchingThread, createInboxReturnTracker, inboxActiveOrder, isThreadWorking } from "@t2code/client-runtime/state/thread-inbox";
-import { createMemoizedSettledThreadSorter, deriveThreadListShelves, partitionThreadList, PROJECT_FOLDER_PREVIEW_COUNT, resolveOlderSettledScopes, canLeadThreadList, searchThreadList, THREAD_LIST_SETTLED_INITIAL_COUNT, THREAD_LIST_SETTLED_PAGE_COUNT } from "@t2code/client-runtime/state/thread-list";
+import {
+  canSnooze,
+  effectiveSnoozed,
+  threadWokeAt,
+} from "@t2code/client-runtime/state/thread-settled";
+import {
+  asLaunchingThread,
+  createInboxReturnTracker,
+  inboxActiveOrder,
+  isThreadWorking,
+} from "@t2code/client-runtime/state/thread-inbox";
+import {
+  createMemoizedSettledThreadSorter,
+  deriveThreadListShelves,
+  partitionThreadList,
+  PROJECT_FOLDER_PREVIEW_COUNT,
+  resolveOlderSettledScopes,
+  canLeadThreadList,
+  searchThreadList,
+  THREAD_LIST_SETTLED_INITIAL_COUNT,
+  THREAD_LIST_SETTLED_PAGE_COUNT,
+} from "@t2code/client-runtime/state/thread-list";
 import { activeSortKeys, sortSettledThreads } from "@t2code/client-runtime/state/thread-sort";
-import { pinnedThreadsByGroup, threadGroupPinTargets } from "@t2code/client-runtime/state/thread-groups";
-import { filterSearchableThreads, groupProjectIdsByEnvironment, leadFor, nextShownOrder, threadSearchMatchKey, threadSearchSubject, type ShownOrder } from "@t2code/client-runtime/state/thread-search";
+import {
+  pinnedThreadsByGroup,
+  threadGroupPinTargets,
+} from "@t2code/client-runtime/state/thread-groups";
+import {
+  filterSearchableThreads,
+  groupProjectIdsByEnvironment,
+  leadFor,
+  nextShownOrder,
+  threadSearchMatchKey,
+  threadSearchSubject,
+  type ShownOrder,
+} from "@t2code/client-runtime/state/thread-search";
 import { foldSearchQuery, rankMessageMatches } from "@t2code/shared/paletteSearch";
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
-import { threadRuntimeCanArchive, type EnvironmentThreadShell } from "@t2code/client-runtime/state/models";
-import { parseScopedThreadKey, scopeProjectRef, scopeThreadRef, scopedThreadKey } from "@t2code/client-runtime/environment";
+import {
+  threadRuntimeCanArchive,
+  type EnvironmentThreadShell,
+} from "@t2code/client-runtime/state/models";
+import {
+  parseScopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+  scopedThreadKey,
+} from "@t2code/client-runtime/environment";
 import { resolveListedAncestorThreadRef } from "@t2code/client-runtime/state/threads";
 
 import { ChevronDownIcon, ListFilterIcon, PlusIcon, XIcon } from "lucide-react";
-import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+} from "react";
 import { flushSync } from "react-dom";
 import { useStore } from "zustand";
 import { type AnyRouter, type HistoryState, useMatches, useRouter } from "@tanstack/react-router";
 
-import { isAtomCommandInterrupted, settlePromise, squashAtomCommandFailure, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  settlePromise,
+  squashAtomCommandFailure,
+  type AtomCommandResult,
+} from "@t2code/client-runtime/state/runtime";
 import { isElectron } from "../env";
 import { groupIconColor } from "../projectIconColors";
-import { resolveShortcutCommand, shortcutLabelForCommand, threadJumpCommandForIndex, threadJumpIndexFromCommand, threadTraversalDirectionFromCommand } from "../keybindings";
+import {
+  resolveShortcutCommand,
+  shortcutLabelForCommand,
+  threadJumpCommandForIndex,
+  threadJumpIndexFromCommand,
+  threadTraversalDirectionFromCommand,
+} from "../keybindings";
 import { isModelPickerOpen } from "../modelPickerVisibility";
 import { isMacPlatform } from "~/lib/utils";
 import { readLocalApi } from "../localApi";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
-import { pickableProjectGroups, projectDisplayNamesByKey, selectProjectGroupingSettings } from "@t2code/client-runtime/state/project-grouping";
-import { buildSidebarProjectPickerEntries, projectGroupsSpanEnvironments, resolveSidebarProjectScope, filterSidebarProjectScopeKeysByEnvironment, resolveSidebarProjectScopeKey, getSidebarProjectSettingsKey, type SidebarProjectSnapshot } from "../sidebarProjectGrouping";
+import {
+  pickableProjectGroups,
+  projectDisplayNamesByKey,
+  selectProjectGroupingSettings,
+} from "@t2code/client-runtime/state/project-grouping";
+import {
+  buildSidebarProjectPickerEntries,
+  projectGroupsSpanEnvironments,
+  resolveSidebarProjectScope,
+  filterSidebarProjectScopeKeysByEnvironment,
+  resolveSidebarProjectScopeKey,
+  getSidebarProjectSettingsKey,
+  type SidebarProjectSnapshot,
+} from "../sidebarProjectGrouping";
 import { resolveProjectExpanded, useUiStateStore } from "../uiStateStore";
-import { getThreadKeysToDeselectAfterDelete, useThreadSelectionStore } from "../threadSelectionStore";
-import { canTurnThreadIntoProject, useMarkThreadVisited, useThreadActions } from "../hooks/useThreadActions";
+import {
+  getThreadKeysToDeselectAfterDelete,
+  useThreadSelectionStore,
+} from "../threadSelectionStore";
+import {
+  canTurnThreadIntoProject,
+  useMarkThreadVisited,
+  useThreadActions,
+} from "../hooks/useThreadActions";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
@@ -61,8 +153,21 @@ import { readNewThreadProjectRef } from "../lib/newThreadProject";
 import { useClientSettings } from "../hooks/useSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
-import { useEnvironmentIdentities, useConnectedEnvironmentIds, useEnvironmentMachines, usePrimaryEnvironmentId } from "../state/environments";
-import { readThreadShell, useAllEnvironmentProjectSnapshotsReady, useDelegatedUnderParent, useProjects, useServerConfigEnvironmentIds, useQuietThreadShells, readEnvironmentThreadGroupsEnabled } from "../state/entities";
+import {
+  useEnvironmentIdentities,
+  useConnectedEnvironmentIds,
+  useEnvironmentMachines,
+  usePrimaryEnvironmentId,
+} from "../state/environments";
+import {
+  readThreadShell,
+  useAllEnvironmentProjectSnapshotsReady,
+  useDelegatedUnderParent,
+  useProjects,
+  useServerConfigEnvironmentIds,
+  useQuietThreadShells,
+  readEnvironmentThreadGroupsEnabled,
+} from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { environmentProjects, projectIconFallbacksByKeyAtom } from "../state/projects";
@@ -70,29 +175,82 @@ import { threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
 import { useThreadSearch } from "../state/queries";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
-import { readEnvironmentScope, useEnvironmentScope, useEnvironmentsWithScope } from "../state/session";
+import {
+  readEnvironmentScope,
+  useEnvironmentScope,
+  useEnvironmentsWithScope,
+} from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import { threadCanStartHandoff } from "@t2code/client-runtime/state/peerLinks";
 import { canMoveThreadWorkspace, openThreadWorkspaceDialog } from "../state/threadWorkspace";
 import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
-import { buildThreadRouteParams, resolveActiveThreadRouteRef, resolveThreadRouteTarget } from "../threadRoutes";
+import {
+  buildThreadRouteParams,
+  resolveActiveThreadRouteRef,
+  resolveThreadRouteTarget,
+} from "../threadRoutes";
 import type { SidebarThreadSummary } from "../types";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { cn } from "~/lib/utils";
-import { buildDraftActionMenuItems, buildGroupMenuItems, buildSidebarThreadMenuItems, canMarkLatestRunUnread, joinMenuGroups, isThreadTriageAction, threadActionRequiresOperate } from "./threadActionMenu.logic";
+import {
+  buildDraftActionMenuItems,
+  buildGroupMenuItems,
+  buildSidebarThreadMenuItems,
+  canMarkLatestRunUnread,
+  joinMenuGroups,
+  isThreadTriageAction,
+  threadActionRequiresOperate,
+} from "./threadActionMenu.logic";
 import { closeThreadPopout, isThreadPoppedOut, threadPopoutsSupported } from "../threadPopoutStore";
 import { popOutThread } from "../threadPopoutActions";
-import { applySidebarThreadDrop, groupSidebarThreadsByProject, sidebarFolderExpansionKeys, buildBulkTitleRegenerationContextMenuItem, buildBulkUnpinContextMenuItem, deleteSelectedThreadEntries, isSidebarNestedLinkClick, isTrailingDoubleClick, orderItemsByPreferredIds, planSidebarGroupMove, threadGroupDestinations, planSidebarThreadDrop, resolveAdjacentThreadId, resolveSidebarSweepKeys, resolveSidebarDropTarget, resolveSidebarDropVerb, resolveSidebarReorderableThreadKeys, shouldCreateNewThreadInCurrentProject, resolveScopedNewThreadProjectRef, shouldNavigateAfterThreadPark, sidebarListItemId, sidebarThreadKeyAtY, useSnoozeWakeClock, threadShortcutContext, useThreadJumpHintsVisible, type SidebarListItem, type SidebarSection } from "./Sidebar.logic";
-import { createSidebarCollisionDetection, createSidebarSortingStrategy, restrictBelowSidebarLabel, restrictCarriedRowsToScrollContent } from "./Sidebar.drag";
+import {
+  applySidebarThreadDrop,
+  groupSidebarThreadsByProject,
+  sidebarFolderExpansionKeys,
+  buildBulkTitleRegenerationContextMenuItem,
+  buildBulkUnpinContextMenuItem,
+  deleteSelectedThreadEntries,
+  isSidebarNestedLinkClick,
+  isTrailingDoubleClick,
+  orderItemsByPreferredIds,
+  planSidebarGroupMove,
+  threadGroupDestinations,
+  planSidebarThreadDrop,
+  resolveAdjacentThreadId,
+  resolveSidebarSweepKeys,
+  resolveSidebarDropTarget,
+  resolveSidebarDropVerb,
+  resolveSidebarReorderableThreadKeys,
+  shouldCreateNewThreadInCurrentProject,
+  resolveScopedNewThreadProjectRef,
+  shouldNavigateAfterThreadPark,
+  sidebarListItemId,
+  sidebarThreadKeyAtY,
+  useSnoozeWakeClock,
+  threadShortcutContext,
+  useThreadJumpHintsVisible,
+  type SidebarListItem,
+  type SidebarSection,
+} from "./Sidebar.logic";
+import {
+  createSidebarCollisionDetection,
+  createSidebarSortingStrategy,
+  restrictBelowSidebarLabel,
+  restrictCarriedRowsToScrollContent,
+} from "./Sidebar.drag";
 import { SidebarPointerSensor } from "./Sidebar.pointer";
 import { createSidebarListMotion } from "./Sidebar.motion";
 import { createSidebarShiftGuard } from "./Sidebar.shiftGuard";
 import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "./Sidebar.snooze";
 import { deriveProviderEntriesByEnvironment } from "../providerInstances";
 import { useStableCallback } from "../hooks/useStableCallback";
-import { resolveSidebarRouteReveal, type SidebarRouteReveal, useActiveRowReveal } from "./sidebar/routeReveal";
+import {
+  resolveSidebarRouteReveal,
+  type SidebarRouteReveal,
+  useActiveRowReveal,
+} from "./sidebar/routeReveal";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { titleRegenerationToast } from "./threadTitleRegenerationToast";
 import { copyThreadReference } from "../lib/copyThreadReference";
@@ -101,23 +259,59 @@ import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcu
 import { Button } from "./ui/button";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
-import { joinableGroups, openThreadGroupDialog, ungrouped, useSetThreadGroups } from "./ThreadGroupDialog";
-import { outlineGroupId, outlineSection, SidebarThreadGroup, useSidebarOutlines } from "./sidebar/SidebarThreadGroup";
+import {
+  joinableGroups,
+  openThreadGroupDialog,
+  ungrouped,
+  useSetThreadGroups,
+} from "./ThreadGroupDialog";
+import {
+  outlineGroupId,
+  outlineSection,
+  SidebarThreadGroup,
+  useSidebarOutlines,
+} from "./sidebar/SidebarThreadGroup";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
-import { composerDraftHasUserContent, DraftId, useComposerDraftStore, usePromotingDraftThreadKeys } from "../composerDraftStore";
+import {
+  composerDraftHasUserContent,
+  DraftId,
+  useComposerDraftStore,
+  usePromotingDraftThreadKeys,
+} from "../composerDraftStore";
 import { useComposerHandleContext } from "../composerHandleContext";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
-import { activeSearchResultIndex, createSearchHighlight, SidebarRecentSearches, SidebarThreadSearchResults } from "./sidebar/SidebarSearchResults";
-import { SortableThreadRow, type SidebarProviderEntry, type SidebarSweepAction } from "./sidebar/SidebarThreadRow";
-import { draftTerminalLabel, SidebarDraftBlock, useDraftTerminalLabels, useSidebarDrafts } from "./sidebar/SidebarDraftBlock";
-import { SidebarProjectFolderHeader, sidebarFolderRowId } from "./sidebar/SidebarProjectFolderHeader";
-import { SidebarDragBoundary, SidebarSectionHeader, SidebarSectionPlaceholder } from "./sidebar/SidebarListMarkers";
+import {
+  activeSearchResultIndex,
+  createSearchHighlight,
+  SidebarRecentSearches,
+  SidebarThreadSearchResults,
+} from "./sidebar/SidebarSearchResults";
+import {
+  SortableThreadRow,
+  type SidebarProviderEntry,
+  type SidebarSweepAction,
+} from "./sidebar/SidebarThreadRow";
+import {
+  draftTerminalLabel,
+  SidebarDraftBlock,
+  useDraftTerminalLabels,
+  useSidebarDrafts,
+} from "./sidebar/SidebarDraftBlock";
+import {
+  SidebarProjectFolderHeader,
+  sidebarFolderRowId,
+} from "./sidebar/SidebarProjectFolderHeader";
+import {
+  SidebarDragBoundary,
+  SidebarSectionHeader,
+  SidebarSectionPlaceholder,
+} from "./sidebar/SidebarListMarkers";
 
 declare module "@tanstack/react-router" {
   interface HistoryState {

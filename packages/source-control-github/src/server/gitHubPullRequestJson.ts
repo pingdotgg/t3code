@@ -4,18 +4,111 @@ import * as Exit from "effect/Exit";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as GraphQL from "effect/graphql/GraphQL";
-import type { PullRequestStackMembership, PullRequestActor, PullRequestReferenceCandidate, PullRequestPreview, PullRequestCheck, PullRequestCheckStatus, PullRequestChecksState, PullRequestComment, PullRequestCommit, PullRequestFileViewedState, PullRequestLabel, PullRequestMergeCapabilities, PullRequestMergeMethod, PullRequestMergeQueueRemoval, PullRequestMergeQueueEntry, PullRequestOmittedFileStat, PullRequestMergeability, PullRequestReaction, PullRequestReactionContent, PullRequestReviewCommentDraft, PullRequestReviewDecision, PullRequestReviewPosition, PullRequestReviewThread, PullRequestReviewVerdict, PullRequestReviewerCandidate, PullRequestReviewerCandidateList, PullRequestReviewerKind, PullRequestLabelCandidate, PullRequestLabelCandidateList, PullRequestState, PullRequestThreadComment } from "@t2code/contracts/pullRequest";
+import type {
+  PullRequestStackMembership,
+  PullRequestActor,
+  PullRequestReferenceCandidate,
+  PullRequestPreview,
+  PullRequestCheck,
+  PullRequestCheckStatus,
+  PullRequestChecksState,
+  PullRequestComment,
+  PullRequestCommit,
+  PullRequestFileViewedState,
+  PullRequestLabel,
+  PullRequestMergeCapabilities,
+  PullRequestMergeMethod,
+  PullRequestMergeQueueRemoval,
+  PullRequestMergeQueueEntry,
+  PullRequestOmittedFileStat,
+  PullRequestMergeability,
+  PullRequestReaction,
+  PullRequestReactionContent,
+  PullRequestReviewCommentDraft,
+  PullRequestReviewDecision,
+  PullRequestReviewPosition,
+  PullRequestReviewThread,
+  PullRequestReviewVerdict,
+  PullRequestReviewerCandidate,
+  PullRequestReviewerCandidateList,
+  PullRequestReviewerKind,
+  PullRequestLabelCandidate,
+  PullRequestLabelCandidateList,
+  PullRequestState,
+  PullRequestThreadComment,
+} from "@t2code/contracts/pullRequest";
 import { quoteGitPatchPath } from "@t2code/shared/gitPatchPath";
 import { decodeJsonResult } from "@t2code/shared/schemaJson";
-import { dedupeChecks, rollupCheckStatuses } from "@t2code/source-control-core/server/pullRequestChecks";
+import {
+  dedupeChecks,
+  rollupCheckStatuses,
+} from "@t2code/source-control-core/server/pullRequestChecks";
 import type { ProviderChangeRequestSummary } from "@t2code/source-control-core/server/PullRequestProvider";
 
 import type * as GitHubSchema from "../../schema/github.graphql.ts";
-import type { PullRequestSummaryFieldsBase, PullRequestWatchFingerprintRepositoryPullRequestPullRequest as WatchedPullRequest } from "./pullRequestBatches.graphql.ts";
-import { PageInfo as ListingPageInfo, PullRequestList, PullRequestRow, PullRequestRowLegacy, PullRequestListLegacy, PullRequestSearchLegacy, PullRequestRowChecks, PullRequestRowDotCom, PullRequestSearch, PullRequestSearchMoved, PullRequestSearchWithStacks } from "./pullRequestListings.graphql.ts";
+import type {
+  PullRequestSummaryFieldsBase,
+  PullRequestWatchFingerprintRepositoryPullRequestPullRequest as WatchedPullRequest,
+} from "./pullRequestBatches.graphql.ts";
+import {
+  PageInfo as ListingPageInfo,
+  PullRequestList,
+  PullRequestRow,
+  PullRequestRowLegacy,
+  PullRequestListLegacy,
+  PullRequestSearchLegacy,
+  PullRequestRowChecks,
+  PullRequestRowDotCom,
+  PullRequestSearch,
+  PullRequestSearchMoved,
+  PullRequestSearchWithStacks,
+} from "./pullRequestListings.graphql.ts";
 import type { PullRequestActionSummaryBase } from "./pullRequestMutations.graphql.ts";
-import type { CheckContext, DeploymentReviewers, LabelCandidates, PullRequestActivity, PullRequestActivityLegacy, PullRequestCommitStats, PullRequestCheckContexts, PullRequestCheckContextsLegacy, PullRequestCore, PullRequestCoreLegacy, PullRequestFilesViewed, PullRequestFileStats, PullRequestHeads, PullRequestMergeRules, PullRequestPreview as PullRequestPreviewQuery, PullRequestSubject, RepositoryAuthors, RepositoryLabels, RepositoryMergeMethods, RepositoryReferences, ReferenceCandidate, ReviewerCandidates, ReviewerCandidatesLegacy, SubjectPermissions, ViewerPermissions, WaitingWorkflowRuns } from "./pullRequestReads.graphql.ts";
-import type { ConversationComment, ConversationThreads, ConversationThreadComments, PullRequestConversation, PullRequestConversationLegacy, Reactions, Reactors, ReactorNames, ReviewDismissals, ReviewThreadComments, ReviewThreadPage, ReviewThreadPages, ReviewThreads, ReviewThreadsLegacy, ThreadComment } from "./pullRequestReviews.graphql.ts";
+import type {
+  CheckContext,
+  DeploymentReviewers,
+  LabelCandidates,
+  PullRequestActivity,
+  PullRequestActivityLegacy,
+  PullRequestCommitStats,
+  PullRequestCheckContexts,
+  PullRequestCheckContextsLegacy,
+  PullRequestCore,
+  PullRequestCoreLegacy,
+  PullRequestFilesViewed,
+  PullRequestFileStats,
+  PullRequestHeads,
+  PullRequestMergeRules,
+  PullRequestPreview as PullRequestPreviewQuery,
+  PullRequestSubject,
+  RepositoryAuthors,
+  RepositoryLabels,
+  RepositoryMergeMethods,
+  RepositoryReferences,
+  ReferenceCandidate,
+  ReviewerCandidates,
+  ReviewerCandidatesLegacy,
+  SubjectPermissions,
+  ViewerPermissions,
+  WaitingWorkflowRuns,
+} from "./pullRequestReads.graphql.ts";
+import type {
+  ConversationComment,
+  ConversationThreads,
+  ConversationThreadComments,
+  PullRequestConversation,
+  PullRequestConversationLegacy,
+  Reactions,
+  Reactors,
+  ReactorNames,
+  ReviewDismissals,
+  ReviewThreadComments,
+  ReviewThreadPage,
+  ReviewThreadPages,
+  ReviewThreads,
+  ReviewThreadsLegacy,
+  ThreadComment,
+} from "./pullRequestReviews.graphql.ts";
 
 interface ActorFields {
   readonly __typename?: string | undefined;

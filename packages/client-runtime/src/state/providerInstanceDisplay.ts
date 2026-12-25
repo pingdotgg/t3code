@@ -1,5 +1,8 @@
 import { PROVIDER_DISPLAY_NAMES } from "@t2code/contracts/model";
-import { defaultInstanceIdForDriver, type ProviderDriverKind } from "@t2code/contracts/providerInstance";
+import {
+  defaultInstanceIdForDriver,
+  type ProviderDriverKind,
+} from "@t2code/contracts/providerInstance";
 import type { ServerProvider } from "@t2code/contracts/server";
 import { graphemeCutIndex } from "@t2code/shared/String";
 

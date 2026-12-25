@@ -1,6 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
 import { RELAY_CLOUD_MINT_KEYS_PATH, RelayHookDeliveryProofPayload } from "@t2code/contracts/relay";
-import { readRelayJwtKeyId, RELAY_HOOK_DELIVERY_HEADER, RELAY_HOOK_DELIVERY_TYP, relayMintKeyFromPem, verifyRelayJwt } from "@t2code/shared/relayJwt";
+import {
+  readRelayJwtKeyId,
+  RELAY_HOOK_DELIVERY_HEADER,
+  RELAY_HOOK_DELIVERY_TYP,
+  relayMintKeyFromPem,
+  verifyRelayJwt,
+} from "@t2code/shared/relayJwt";
 import * as Effect from "effect/Effect";
 
 import * as HookForwarder from "../src/hooks/HookForwarder.ts";
@@ -107,7 +113,7 @@ describe("Spec: Webhook Forwarding and Offline Hook Inbox", () => {
             const mintKey = yield* relayMintKeyFromPem(state.ctx.config.cloudMintPublicKey).pipe(
               Effect.provide(RelayRuntime.layerWebcrypto),
             );
-            expect(yield* readRelayJwtKeyId(sent.headers["x-t3-relay-delivery"]!)).toBe(
+            expect(yield* readRelayJwtKeyId(sent.headers["x-t2-relay-delivery"]!)).toBe(
               mintKey.kid,
             );
             const serverSpan = state.ctx.spans.find((s) => s.kind === "server");

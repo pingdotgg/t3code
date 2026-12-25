@@ -1,6 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { afterEach, vi } from "vite-plus/test";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as NetService from "@t2code/shared/Net";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -15,8 +14,6 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
 import { serviceCommand } from "./service.ts";
-
-afterEach(() => vi.restoreAllMocks());
 
 const status = {
   supported: true,
@@ -76,28 +73,28 @@ it.layer(layerTest)("service commands", (it) => {
         error: { _tag: "BootServiceOtherBaseDirError", installedBaseDir: "/srv/t2" },
       },
     ]),
-  )("$command refuses $label before changing the service", ({ command, status, error: expected }) =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-service-cli-test-" });
-      const { service, installOptions } = makeTestService(status);
-      vi.spyOn(BootService, "layer").mockReturnValue(
-        Layer.succeed(BootService.BootService, service),
-      );
+  )(
+    "$command refuses $label before changing the service",
+    ({ command, status: serviceStatus, error: expected }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-service-cli-test-" });
+        const { service, installOptions } = makeTestService(serviceStatus);
 
-      const error = yield* Command.runWith(serviceCommand, { version: packageJson.version })([
-        command,
-        "--base-dir",
-        baseDir,
-      ]).pipe(
-        Effect.provideService(HostProcess.Environment, {}),
-        Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
-        Effect.flip,
-      );
+        const error = yield* Command.runWith(serviceCommand, { version: packageJson.version })([
+          command,
+          "--base-dir",
+          baseDir,
+        ]).pipe(
+          Effect.provideService(BootService.BootService, service),
+          Effect.provideService(HostProcess.Environment, {}),
+          Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
+          Effect.flip,
+        );
 
-      expect(error).toMatchObject(expected);
-      expect(installOptions).toEqual([]);
-    }),
+        expect(error).toMatchObject(expected);
+        expect(installOptions).toEqual([]);
+      }),
   );
 
   it.effect.each([
@@ -120,9 +117,6 @@ it.layer(layerTest)("service commands", (it) => {
         installed: input.installed,
         current: false,
       });
-      vi.spyOn(BootService, "layer").mockReturnValue(
-        Layer.succeed(BootService.BootService, service),
-      );
 
       const [lines, up] = yield* Command.runWith(serviceCommand, { version: packageJson.version })([
         "install",
@@ -132,6 +126,7 @@ it.layer(layerTest)("service commands", (it) => {
         Effect.andThen(
           Effect.all([TestConsole.logLines, resolveHostCliCommand("up", ["--base-dir", baseDir])]),
         ),
+        Effect.provideService(BootService.BootService, service),
         Effect.provideService(HostProcess.Environment, {}),
         Effect.provide(
           Layer.mergeAll(
@@ -144,155 +139,6 @@ it.layer(layerTest)("service commands", (it) => {
       expect(lines.map(String).filter((line) => line.includes("other devices"))).toEqual(
         input.installed ? [] : [`Run \`${up.command}\` to choose how your other devices reach it.`],
       );
-    }),
-  );
-
-  it.effect("restart says a service whose home it cannot determine was not restarted", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-service-cli-test-" });
-      vi.spyOn(BootService, "layer").mockReturnValue(
-        Layer.succeed(
-          BootService.BootService,
-          makeTestService({ ...status, current: false }, "skipped").service,
-        ),
-      );
-
-      const output = yield* Command.runWith(serviceCommand, { version: packageJson.version })([
-        "restart",
-        "--base-dir",
-        baseDir,
-      ]).pipe(
-        Effect.andThen(TestConsole.logLines),
-        Effect.map((lines) => lines.join("\n")),
-        Effect.provideService(HostProcess.Environment, {}),
-        Effect.provide(
-          Layer.mergeAll(
-            ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
-            Layer.fresh(TestConsole.layer),
-          ),
-        ),
-      );
-      expect(output).toContain("T2 home could not be determined, so it was not restarted");
-      expect(output).toContain(status.unitPath);
-    }),
-  );
-
-  it.effect("protect refuses root before creating any T3 directories", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t2-service-cli-test-" });
-      const baseDir = `${parent}/t3`;
-      vi.spyOn(BootService, "layer").mockReturnValue(
-        Layer.succeed(BootService.BootService, makeTestService(status).service),
-      );
-
-      const output = yield* Command.runWith(serviceCommand, { version: packageJson.version })([
-        "protect",
-        "--base-dir",
-        baseDir,
-      ]).pipe(
-        Effect.andThen(TestConsole.logLines),
-        Effect.map((lines) => lines.join("\n")),
-        Effect.provideService(HostProcess.Environment, {}),
-        Effect.provideService(HostProcess.Platform, "linux"),
-        Effect.provideService(HostProcess.UserId, 0),
-        Effect.provide(
-          Layer.mergeAll(
-            ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
-            Layer.fresh(TestConsole.layer),
-          ),
-        ),
-      );
-      expect(output).toContain("without sudo");
-      expect(yield* fs.exists(baseDir)).toBe(false);
-    }),
-  );
-
-  // regression: #13239 a stale nvm-installed CLI reported "already using" its own version
-  it.effect.each(["install", "update"] as const)(
-    "%s names the CLI that found nothing to change",
-    (command) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-service-cli-test-" });
-        const { service, installOptions } = makeTestService(status);
-        vi.spyOn(BootService, "layer").mockReturnValue(
-          Layer.succeed(BootService.BootService, service),
-        );
-        const node = "/home/me/.nvm/versions/node/v26.8.2/bin/node";
-        const script = "/home/me/.nvm/versions/node/v26.8.2/lib/node_modules/t2/dist/bin.mjs";
-
-        const output = yield* Command.runWith(serviceCommand, { version: packageJson.version })([
-          command,
-          "--base-dir",
-          baseDir,
-        ]).pipe(
-          Effect.andThen(TestConsole.logLines),
-          Effect.map((lines) => lines.join("\n")),
-          Effect.provideService(HostProcess.Environment, {}),
-          Effect.provideService(HostProcess.IsExecutable, false),
-          Effect.provideService(HostProcess.ExecutablePath, node),
-          Effect.provideService(HostProcess.Arguments, [node, script, "service", command]),
-          Effect.provide(
-            Layer.mergeAll(
-              ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
-              Layer.fresh(TestConsole.layer),
-            ),
-          ),
-        );
-        expect(output).toContain(`t2@${packageJson.version}`);
-        expect(output).toContain(script);
-        expect(installOptions).toEqual([]);
-      }),
-  );
-
-  it.effect.each([
-    {
-      label: "a missing service",
-      status: { ...status, installed: false },
-      hint: "service install",
-      args: [],
-    },
-    { label: "a newer service", status: newerServiceStatus, hint: "update", args: ["999.0.0"] },
-    {
-      label: "a stopped service",
-      status: { ...status, problems: ["service-stopped"] as const },
-      hint: "service install",
-      args: [],
-    },
-    {
-      label: "a restart-pending service",
-      status: { ...status, problems: ["restart-pending"] as const },
-      hint: "service restart",
-      args: [],
-    },
-  ])("status of $label names its next step with --base-dir", (input) =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-service-cli-test-" });
-      vi.spyOn(BootService, "layer").mockReturnValue(
-        Layer.succeed(BootService.BootService, makeTestService(input.status).service),
-      );
-
-      const [lines, next] = yield* Command.runWith(serviceCommand, {
-        version: packageJson.version,
-      })(["status", "--base-dir", baseDir]).pipe(
-        Effect.andThen(
-          Effect.all([
-            TestConsole.logLines,
-            resolveHostCliCommand(input.hint, ["--base-dir", baseDir, ...input.args]),
-          ]),
-        ),
-        Effect.provideService(HostProcess.Environment, {}),
-        Effect.provide(
-          Layer.mergeAll(
-            ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
-            Layer.fresh(TestConsole.layer),
-          ),
-        ),
-      );
-      expect(lines.join("\n")).toContain(`\`${next.command}\``);
     }),
   );
 

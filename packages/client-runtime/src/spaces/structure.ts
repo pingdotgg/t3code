@@ -1,6 +1,6 @@
 import { mSource, msg } from "gt-i18n";
 
-import { EnvironmentId } from "@t2code/contracts";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as C from "@t2code/contracts/spaces";
 import { isSpaceListItem, spaceBlockHoldsChildren as holds } from "./values.ts";
 import { spaceJsonBytes } from "./draft.ts";

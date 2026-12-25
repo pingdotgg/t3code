@@ -3,9 +3,31 @@ import { parse, type ParseError } from "jsonc-parser";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import { createVividThemeColors, getStandardThemeColors, readableThemeColorOn, localizedError, mixThemeRgbColors, THEME_BLACK_FOREGROUND, THEME_WHITE_FOREGROUND, themeColorToHex, themeRgbToHexColor } from "./themeColors.ts";
-import { getThemeModes, isReservedThemeId, parseThemeFile, renameTheme, themeIdFromName, THEME_FILE_VERSION } from "./themeFile.ts";
-import type { ThemeAppearance, ThemeColorRole, ThemeDefinition, ThemeSyntax } from "./themePalettes.ts";
+import {
+  createVividThemeColors,
+  getStandardThemeColors,
+  readableThemeColorOn,
+  localizedError,
+  mixThemeRgbColors,
+  THEME_BLACK_FOREGROUND,
+  THEME_WHITE_FOREGROUND,
+  themeColorToHex,
+  themeRgbToHexColor,
+} from "./themeColors.ts";
+import {
+  getThemeModes,
+  isReservedThemeId,
+  parseThemeFile,
+  renameTheme,
+  themeIdFromName,
+  THEME_FILE_VERSION,
+} from "./themeFile.ts";
+import type {
+  ThemeAppearance,
+  ThemeColorRole,
+  ThemeDefinition,
+  ThemeSyntax,
+} from "./themePalettes.ts";
 
 type VsCodeRgba = { r: number; g: number; b: number; a: number };
 type VsCodeRgb = { r: number; g: number; b: number };

@@ -1,5 +1,9 @@
 import { MAC_PERMISSION_SETTINGS_URLS } from "../permissions/MacPermission.ts";
-import { isLocalEditorFileUrl, REMOTE_CAPABLE_EDITOR_IDS, remoteSchemeForEditor } from "@t2code/contracts/editor";
+import {
+  isLocalEditorFileUrl,
+  REMOTE_CAPABLE_EDITOR_IDS,
+  remoteSchemeForEditor,
+} from "@t2code/contracts/editor";
 import type { SystemSettingsPane } from "@t2code/contracts/ipc";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

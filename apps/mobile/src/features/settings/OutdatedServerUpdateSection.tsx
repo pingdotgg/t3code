@@ -9,12 +9,20 @@ import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
-import { describeOutdatedServer, serverEnvironment, updateOutdatedServer } from "../../state/server";
+import {
+  describeOutdatedServer,
+  serverEnvironment,
+  updateOutdatedServer,
+} from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { SettingsSection } from "./components/SettingsSection";
-import { environmentReleaseCheckAtom, releaseCheckError, releaseCheckValue } from "./environmentUpdateCheck";
+import {
+  environmentReleaseCheckAtom,
+  releaseCheckError,
+  releaseCheckValue,
+} from "./environmentUpdateCheck";
 
 export function OutdatedServerUpdateSection({
   environmentId,

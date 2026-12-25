@@ -7,7 +7,11 @@ import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import type { OtlpEndpointSource, ServerTelemetryStatus } from "@t2code/contracts/server";
-import { DEFAULT_TELEMETRY_TIER, isTelemetryTier, type TelemetryTier } from "@t2code/contracts/settings";
+import {
+  DEFAULT_TELEMETRY_TIER,
+  isTelemetryTier,
+  type TelemetryTier,
+} from "@t2code/contracts/settings";
 
 import { OtlpHeadersFromString, OtlpProtocol, type SignalExport } from "./observability.ts";
 

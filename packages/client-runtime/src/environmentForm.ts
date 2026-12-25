@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { type M, msg, type Msg } from "gt-i18n";
 
 import {

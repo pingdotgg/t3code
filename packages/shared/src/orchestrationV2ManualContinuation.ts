@@ -1,4 +1,8 @@
-import { isDeliveredProviderTurn, type OrchestrationV2Run, type OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
+import {
+  isDeliveredProviderTurn,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
+} from "@t2code/contracts/orchestrationV2";
 
 export function unsentManualContinuationSource(
   run: Pick<OrchestrationV2Run, "manualContinuationOfRunId"> | undefined,

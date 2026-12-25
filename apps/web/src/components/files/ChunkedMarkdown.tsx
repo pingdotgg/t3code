@@ -1,16 +1,27 @@
-import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { useAtomValue } from "@effect/atom-react";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { classifyMarkdownImageSource } from "@t2code/client-runtime/markdown-images";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import type { Nodes } from "hast";
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 
-import { decodeMarkdownFragmentId, legacyMarkdownFragmentId, markdownHeadingSlug, renderedMarkdownFragmentId, SANITIZED_FRAGMENT_PREFIX } from "~/components/chat/markdownFragments";
+import {
+  decodeMarkdownFragmentId,
+  legacyMarkdownFragmentId,
+  markdownHeadingSlug,
+  renderedMarkdownFragmentId,
+  SANITIZED_FRAGMENT_PREFIX,
+} from "~/components/chat/markdownFragments";
 import { Spinner } from "~/components/ui/spinner";
 import { useClientSettings } from "~/hooks/useSettings";
 import { serverEnvironment } from "~/state/server";
 import { type MarkdownExtensions, wordsHast } from "~/markdown/wordsHast";
-import { type MarkdownFileLinkMeta, normalizeMarkdownLinkHrefKey, resolveInlineCodeFileLinkMeta, resolveMarkdownFileLinkMeta } from "~/markdown-links";
+import {
+  type MarkdownFileLinkMeta,
+  normalizeMarkdownLinkHrefKey,
+  resolveInlineCodeFileLinkMeta,
+  resolveMarkdownFileLinkMeta,
+} from "~/markdown-links";
 import { FileMarkdownPreview, fileMarkdownBaseDir } from "./FileMarkdownPreview";
 import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
 import { selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
@@ -18,11 +29,23 @@ import { createPositionMemory, previewPositionKey } from "./previewPosition";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t2code/shared/fileLinks";
 import { maskMarkdownFrontmatter } from "@t2code/shared/markdownFrontmatter";
 import { chatMarkdownImageSource } from "@t2code/shared/markdownHast";
-import { isMarkdownFileLinkLabel, shouldRenderMarkdownImageAsFileLink } from "@t2code/shared/markdownLinks";
+import {
+  isMarkdownFileLinkLabel,
+  shouldRenderMarkdownImageAsFileLink,
+} from "@t2code/shared/markdownLinks";
 import { mediaKindFromPath } from "@t2code/shared/mediaPreview";
 import { isWindowsDrivePath } from "@t2code/shared/path";
 import { THREAD_FIND_BLOCK_TAGS } from "@t2code/shared/threadFindBlockTags";
-import { buildMarkdownFootnotesSection, findFootnoteRefChunkIndex, joinMarkdownChunks, LARGE_MARKDOWN_CHUNK_MAX_CHARS, type MarkdownChunk, type MarkdownFootnotes, type MarkdownFootnotesSection, prepareMarkdownChunk } from "@t2code/shared/markdownChunks";
+import {
+  buildMarkdownFootnotesSection,
+  findFootnoteRefChunkIndex,
+  joinMarkdownChunks,
+  LARGE_MARKDOWN_CHUNK_MAX_CHARS,
+  type MarkdownChunk,
+  type MarkdownFootnotes,
+  type MarkdownFootnotesSection,
+  prepareMarkdownChunk,
+} from "@t2code/shared/markdownChunks";
 
 const ESTIMATED_LINE_PX = 24;
 const FOOTNOTE_TARGET_ID = /^fn-\d+$/;

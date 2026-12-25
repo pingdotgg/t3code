@@ -1,9 +1,30 @@
 import type { CheckpointId, MessageId, NodeId } from "@t2code/contracts/baseSchemas";
-import { isIntermediateCheckpointBaseline, type OrchestrationV2Checkpoint, type OrchestrationV2CheckpointFileTotals, type OrchestrationV2DomainEvent, type OrchestrationV2ContextHandoff, type OrchestrationV2ProjectedTurnItem, type OrchestrationV2StoredEvent, type OrchestrationV2Subagent, type OrchestrationV2ThreadProjection, type OrchestrationV2ThreadStreamItem, type OrchestrationV2TurnItem, type OrchestrationV2TurnItemStatus } from "@t2code/contracts/orchestrationV2";
-import { dedupeSubagentBodies, dedupeTurnItemBodies } from "@t2code/shared/orchestrationV2DedupedBodies";
+import {
+  isIntermediateCheckpointBaseline,
+  type OrchestrationV2Checkpoint,
+  type OrchestrationV2CheckpointFileTotals,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ContextHandoff,
+  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2StoredEvent,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadStreamItem,
+  type OrchestrationV2TurnItem,
+  type OrchestrationV2TurnItemStatus,
+} from "@t2code/contracts/orchestrationV2";
+import {
+  dedupeSubagentBodies,
+  dedupeTurnItemBodies,
+} from "@t2code/shared/orchestrationV2DedupedBodies";
 import * as Predicate from "effect/Predicate";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t2code/shared/mcpApp";
-import { commandIndicatesFailure, compactDynamicToolOutput, omitToolOutputImageData, toolOutputImages } from "@t2code/shared/toolOutput";
+import {
+  commandIndicatesFailure,
+  compactDynamicToolOutput,
+  omitToolOutputImageData,
+  toolOutputImages,
+} from "@t2code/shared/toolOutput";
 
 import { graphemePrefix } from "@t2code/shared/graphemes";
 

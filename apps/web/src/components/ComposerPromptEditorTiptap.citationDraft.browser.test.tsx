@@ -1,5 +1,8 @@
 import { EnvironmentId, MessageId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { serializeAssistantCitation, withAssistantCitationComment } from "@t2code/shared/assistantCitations";
+import {
+  serializeAssistantCitation,
+  withAssistantCitationComment,
+} from "@t2code/shared/assistantCitations";
 import { createRef, useState } from "react";
 import { expect, it } from "vite-plus/test";
 
@@ -7,7 +10,10 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { findAssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { act, render } from "../../test/render";
-import { ComposerPromptEditorTiptap as ComposerPromptEditor, type ComposerPromptEditorHandle } from "./ComposerPromptEditorTiptap";
+import {
+  ComposerPromptEditorTiptap as ComposerPromptEditor,
+  type ComposerPromptEditorHandle,
+} from "./ComposerPromptEditorTiptap";
 
 const citation = {
   version: 1 as const,

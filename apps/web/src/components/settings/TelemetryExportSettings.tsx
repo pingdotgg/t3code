@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { OtlpEndpointCheckResult, OtlpSignal, ServerObservability } from "@t2code/contracts/server";
+import type {
+  OtlpEndpointCheckResult,
+  OtlpSignal,
+  ServerObservability,
+} from "@t2code/contracts/server";
 import { useEffect, useEffectEvent, useState } from "react";
 import { mSource, msg, T, useGT, useMessages, Var } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";

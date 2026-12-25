@@ -1,11 +1,31 @@
 import { useAtomValue } from "@effect/atom-react";
-import { canRemoveRoute, ConnectionOnboarding, type ConnectionRoute, connectionRouteAddress, connectionRouteId, connectionRouteLabelText, connectionRoutes, isLearned, isPairedOverConnect, isRelayLearnedRoute, signsInThroughConnect } from "@t2code/client-runtime/connection";
+import {
+  canRemoveRoute,
+  ConnectionOnboarding,
+  type ConnectionRoute,
+  connectionRouteAddress,
+  connectionRouteId,
+  connectionRouteLabelText,
+  connectionRoutes,
+  isLearned,
+  isPairedOverConnect,
+  isRelayLearnedRoute,
+  signsInThroughConnect,
+} from "@t2code/client-runtime/connection";
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import { isProviderCheckPending } from "@t2code/client-runtime/state/provider-instance-display";
-import { runAtomCommand, squashAtomCommandFailure, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
+import {
+  runAtomCommand,
+  squashAtomCommandFailure,
+  type AtomCommandResult,
+} from "@t2code/client-runtime/state/runtime";
 import { managedUpdatesDenial } from "@t2code/client-runtime/contract-labels";
 import { serverUpdateFailureText, splitMoreInfoLink } from "@t2code/client-runtime/state/server";
-import { AuthEnvironmentMaintainScope, AuthOrchestrationReadScope, AuthProvidersManageScope } from "@t2code/contracts/auth";
+import {
+  AuthEnvironmentMaintainScope,
+  AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
+} from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ServerProvider } from "@t2code/contracts/server";
 import * as Option from "effect/Option";
@@ -15,9 +35,19 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
-import { environmentCatalog, environmentPresentations, pairRouteDirectly } from "../../state/environments.ts";
+import {
+  environmentCatalog,
+  environmentPresentations,
+  pairRouteDirectly,
+} from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { describeOutdatedServer, environmentSession, serverEnvironment, updateOutdatedServer, useEnvironmentScope } from "../../state/server.ts";
+import {
+  describeOutdatedServer,
+  environmentSession,
+  serverEnvironment,
+  updateOutdatedServer,
+  useEnvironmentScope,
+} from "../../state/server.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";

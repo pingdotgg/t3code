@@ -1,11 +1,22 @@
 import { MACHINE_SYMBOLS } from "@t2code/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
-import { resolveHandoffEndpoints, resolveModelSwitchLabel, type HandoffEndpoints } from "@t2code/client-runtime/handoff";
+import {
+  resolveHandoffEndpoints,
+  resolveModelSwitchLabel,
+  type HandoffEndpoints,
+} from "@t2code/client-runtime/handoff";
 import { resolveModelShortName } from "@t2code/client-runtime/provider-clients";
-import { normalizeProviderAccentColor, resolveProviderInstanceDisplayName, shouldShowInstanceBadge } from "@t2code/client-runtime/state/provider-instance-display";
+import {
+  normalizeProviderAccentColor,
+  resolveProviderInstanceDisplayName,
+  shouldShowInstanceBadge,
+} from "@t2code/client-runtime/state/provider-instance-display";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2ModelSwitch, OrchestrationV2ProjectedTurnItem } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2ModelSwitch,
+  OrchestrationV2ProjectedTurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { resolveEnvironmentMachineKind, type ServerProvider } from "@t2code/contracts/server";
 import * as Atom from "effect/reactivity/Atom";

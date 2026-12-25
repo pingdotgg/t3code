@@ -1,7 +1,12 @@
 import { imageMimeTypeFromBytes } from "@t2code/shared/image";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as NodeUtil from "node:util";
-import { trackAgentProcess, AgentScope, createScopeStopper, exitSignalFromCause } from "@t2code/shared/AgentScope";
+import {
+  trackAgentProcess,
+  AgentScope,
+  createScopeStopper,
+  exitSignalFromCause,
+} from "@t2code/shared/AgentScope";
 import { getModelSelectionStringOptionValue } from "@t2code/shared/model";
 import { commandDescription } from "@t2code/shared/toolActivity";
 import { readToolOutputImage } from "@t2code/shared/toolOutput";
@@ -10,11 +15,23 @@ import * as Predicate from "effect/Predicate";
 import type { MessageId } from "@t2code/contracts/baseSchemas";
 import type { ChatAttachment } from "@t2code/contracts/chatAttachment";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import type { OrchestrationV2ExecutionNode, OrchestrationV2ProviderFailure, OrchestrationV2ProviderRef, OrchestrationV2ProviderRetry, OrchestrationV2ProviderSession, OrchestrationV2ProviderThread, OrchestrationV2ProviderTurn, OrchestrationV2RuntimeRequest, OrchestrationV2Subagent, OrchestrationV2TurnItem, OrchestrationV2UserInputQuestion, OrchestrationV2ProviderTurnTokenUsage } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2ExecutionNode,
+  OrchestrationV2ProviderFailure,
+  OrchestrationV2ProviderRef,
+  OrchestrationV2ProviderRetry,
+  OrchestrationV2ProviderSession,
+  OrchestrationV2ProviderThread,
+  OrchestrationV2ProviderTurn,
+  OrchestrationV2RuntimeRequest,
+  OrchestrationV2Subagent,
+  OrchestrationV2TurnItem,
+  OrchestrationV2UserInputQuestion,
+  OrchestrationV2ProviderTurnTokenUsage,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, type ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ProviderApprovalDecision } from "@t2code/contracts/providerPolicy";
 import type { TurnTokenUsage } from "@t2code/contracts/providerRuntime";
-import { type TurnTokenUsage } from "@t2code/contracts";
 import type { PiSettings } from "../settings.ts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -34,21 +51,61 @@ import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProviderHost from "@t2code/provider-core/server/ProviderHost";
-import { canSuggestPrompt, makeLatestPromptSampler, offerablePromptSuggestion, promptSuggestionSource, PROMPT_SUGGESTION_INSTRUCTION } from "@t2code/provider-core/server/promptSuggestion";
+import {
+  canSuggestPrompt,
+  makeLatestPromptSampler,
+  offerablePromptSuggestion,
+  promptSuggestionSource,
+  PROMPT_SUGGESTION_INSTRUCTION,
+} from "@t2code/provider-core/server/promptSuggestion";
 import { providerMessageTextWithAttachmentPaths } from "@t2code/provider-core/server/attachmentPrompt";
-import { extractStreamedToolField, mcpToolPresentation, STREAMED_TOOL_JSON_SCAN_LIMIT } from "@t2code/provider-core/server/mcpToolPresentation";
+import {
+  extractStreamedToolField,
+  mcpToolPresentation,
+  STREAMED_TOOL_JSON_SCAN_LIMIT,
+} from "@t2code/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
 import { parsePiCompactCommand, type PiCompactCommand } from "./commands.ts";
 import { mergeProviderInstanceEnvironment } from "@t2code/provider-core/server/instanceEnvironment";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@t2code/provider-core/server/ProviderContinuationRequests";
-import { ProviderAdapterDriverCreateError, type ProviderAdapterDriver, type ProviderAdapterDriverCreateInput } from "@t2code/provider-core/server/adapterDriver";
-import { makeProviderFailure, makeProviderRetryTurnItem } from "@t2code/provider-core/server/failure";
+import {
+  ProviderAdapterDriverCreateError,
+  type ProviderAdapterDriver,
+  type ProviderAdapterDriverCreateInput,
+} from "@t2code/provider-core/server/adapterDriver";
+import {
+  makeProviderFailure,
+  makeProviderRetryTurnItem,
+} from "@t2code/provider-core/server/failure";
 import { turnScopedSelectionTransition } from "@t2code/provider-core/server/selectionTransition";
-import { findReportedPiModel, makePiRpcConnection, resolvePiModelSlug, piRecordField as recordField, piRecordNumber as recordNumber, piRecordString as recordString, type PiRpcConnection, type PiRpcError, type PiRpcRecord } from "./rpc.ts";
-import { buildPiRpcLaunch, materializePiT2McpExtension, resolvePiLaunchArgs } from "./mcpInjection.ts";
-import { PI_FILE_CHANGE_TOOLS, PI_T2_COMPACTION_EXTENSION_SOURCE, PI_T2_SUGGESTION_GUARD_EXTENSION_SOURCE, T2_PI_CACHE_SESSION_ID_ENV, PI_T2_COMPACTION_POINT_COMMAND, PI_T2_COMPACTION_POINT_STATUS, PI_T2_PREPARED_COMPACTION_COMMAND, PI_T2_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
+import {
+  findReportedPiModel,
+  makePiRpcConnection,
+  resolvePiModelSlug,
+  piRecordField as recordField,
+  piRecordNumber as recordNumber,
+  piRecordString as recordString,
+  type PiRpcConnection,
+  type PiRpcError,
+  type PiRpcRecord,
+} from "./rpc.ts";
+import {
+  buildPiRpcLaunch,
+  materializePiT2McpExtension,
+  resolvePiLaunchArgs,
+} from "./mcpInjection.ts";
+import {
+  PI_FILE_CHANGE_TOOLS,
+  PI_T2_COMPACTION_EXTENSION_SOURCE,
+  PI_T2_SUGGESTION_GUARD_EXTENSION_SOURCE,
+  T2_PI_CACHE_SESSION_ID_ENV,
+  PI_T2_COMPACTION_POINT_COMMAND,
+  PI_T2_COMPACTION_POINT_STATUS,
+  PI_T2_PREPARED_COMPACTION_COMMAND,
+  PI_T2_SERVICE_TIER_COMMAND,
+} from "./mcpExtensionSource.ts";
 import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
 
 export const PI_PROVIDER = ProviderDriverKind.make("pi");

@@ -1,5 +1,12 @@
 import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
-import { makeCachedProviderMaintenanceResolution, makePackageManagedProviderMaintenanceResolver, normalizeCommandPath, resolveProviderMaintenanceCapabilitiesEffect, type ProviderMaintenanceCapabilities, type ProviderMaintenanceResolverServices } from "@t2code/provider-core/server/maintenanceResolver";
+import {
+  makeCachedProviderMaintenanceResolution,
+  makePackageManagedProviderMaintenanceResolver,
+  normalizeCommandPath,
+  resolveProviderMaintenanceCapabilitiesEffect,
+  type ProviderMaintenanceCapabilities,
+  type ProviderMaintenanceResolverServices,
+} from "@t2code/provider-core/server/maintenanceResolver";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { fromLenientJson } from "@t2code/shared/schemaJson";
 import * as Effect from "effect/Effect";

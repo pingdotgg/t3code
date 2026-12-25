@@ -5,26 +5,71 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react
 import { plural, part, T, useGT, useLocale, Var } from "gt-react";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { cancelSpeechSynthesisModelDownload, downloadSpeechSynthesisModel, getCloudSpeechKeys, getSpeechSynthesisModels, isSpeechModelBusyError, linkSpeechSynthesisModels, removeSpeechSynthesisModel, speechModelDownloadErrorDetail } from "@t2code/client-runtime/voice-input";
+import {
+  cancelSpeechSynthesisModelDownload,
+  downloadSpeechSynthesisModel,
+  getCloudSpeechKeys,
+  getSpeechSynthesisModels,
+  isSpeechModelBusyError,
+  linkSpeechSynthesisModels,
+  removeSpeechSynthesisModel,
+  speechModelDownloadErrorDetail,
+} from "@t2code/client-runtime/voice-input";
 import type { PreparedConnection } from "@t2code/client-runtime/connection";
 import { AuthFilesystemReadScope, AuthSettingsWriteScope } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { CloudSpeechSynthesisProvider, READ_ALOUD_LABELS, READ_ALOUD_SPEEDS, EMPTY_SPEECH_SYNTHESIS_CATALOG, WORD_TIMING_MODEL_ID, type ReadAloudSettings, type SpeechSynthesisCatalog, type SpeechSynthesisModelInstall, type SpeechSynthesisProvider } from "@t2code/contracts/readAloud";
+import {
+  CloudSpeechSynthesisProvider,
+  READ_ALOUD_LABELS,
+  READ_ALOUD_SPEEDS,
+  EMPTY_SPEECH_SYNTHESIS_CATALOG,
+  WORD_TIMING_MODEL_ID,
+  type ReadAloudSettings,
+  type SpeechSynthesisCatalog,
+  type SpeechSynthesisModelInstall,
+  type SpeechSynthesisProvider,
+} from "@t2code/contracts/readAloud";
 import { CLOUD_SPEECH_PROVIDER_NAMES } from "@t2code/contracts/speech";
 import { foldSearchText } from "@t2code/shared/path";
-import { getClientSettings, useClientSettings, updateClientSettings } from "../../hooks/useSettings";
+import {
+  getClientSettings,
+  useClientSettings,
+  updateClientSettings,
+} from "../../hooks/useSettings";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useEnvironments } from "../../state/environments";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
 import { readAloudController } from "../../speech/readAloud";
-import { CheckIcon, DownloadIcon, KeyRoundIcon, StarIcon, Trash2Icon, UnplugIcon, XIcon } from "lucide-react";
+import {
+  CheckIcon,
+  DownloadIcon,
+  KeyRoundIcon,
+  StarIcon,
+  Trash2Icon,
+  UnplugIcon,
+  XIcon,
+} from "lucide-react";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue, SelectGroup, SelectGroupLabel } from "../ui/select";
-import { SettingsInertControl, SettingsRow, SettingsSearchTarget, SettingsSection, useSettingsControlLock } from "./settingsLayout";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+  SelectGroup,
+  SelectGroupLabel,
+} from "../ui/select";
+import {
+  SettingsInertControl,
+  SettingsRow,
+  SettingsSearchTarget,
+  SettingsSection,
+  useSettingsControlLock,
+} from "./settingsLayout";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useCloudRead } from "./CloudVoiceConfiguration";
 import { CatalogCombobox } from "./CatalogCombobox";

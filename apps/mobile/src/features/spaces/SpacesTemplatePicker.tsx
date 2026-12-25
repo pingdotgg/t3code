@@ -1,7 +1,7 @@
 import { useGT, useMessages } from "gt-react-native";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import type { SpaceRootReorder } from "@t2code/client-runtime/spaces";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceAllPagesResult, SpaceSummary } from "@t2code/contracts/spaces";
 import { LegendList } from "@legendapp/list/react-native";
 import { useState } from "react";

@@ -1,11 +1,11 @@
 import { Debouncer } from "@tanstack/react-pacer";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { clampHtmlRenderFitHeight } from "@t3tools/shared/htmlRender";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { clampHtmlRenderFitHeight } from "@t2code/shared/htmlRender";
 import * as Schema from "effect/Schema";
 
 import { readLocalStorageValue, writeLocalStorageValue } from "~/hooks/useLocalStorage";
 
-const STORAGE_KEY = "t3code:html-render-heights:v1";
+const STORAGE_KEY = "t2code:html-render-heights:v1";
 const MAX_MEASUREMENTS = 200;
 const Measurements = Schema.Array(Schema.Tuple([Schema.String, Schema.Int]));
 

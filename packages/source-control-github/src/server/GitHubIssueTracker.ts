@@ -4,8 +4,19 @@ import * as Schema from "effect/Schema";
 import * as GraphQLClient from "effect/graphql/GraphQLClient";
 import * as GraphQLClientError from "effect/graphql/GraphQLClientError";
 import * as GraphQLGroup from "effect/graphql/GraphQLGroup";
-import { IssueTrackerKind, type IssueCapabilities, type IssueActor, type IssueInvolvement, type IssueLabel, type IssueListSort } from "@t2code/contracts/issue";
-import { IssueTrackerError, type IssueInvolvementFilter, type IssueTrackerApi } from "@t2code/source-control-core/server/IssueTracker";
+import {
+  IssueTrackerKind,
+  type IssueCapabilities,
+  type IssueActor,
+  type IssueInvolvement,
+  type IssueLabel,
+  type IssueListSort,
+} from "@t2code/contracts/issue";
+import {
+  IssueTrackerError,
+  type IssueInvolvementFilter,
+  type IssueTrackerApi,
+} from "@t2code/source-control-core/server/IssueTracker";
 
 import * as GitHubRest from "./GitHubRest.ts";
 import { readIssueTemplates } from "./gitHubIssueTemplates.ts";
@@ -14,7 +25,17 @@ import * as GitHubGraphQlClient from "./gitHubGraphQlClient.ts";
 import { IssuesGraphQLGroup } from "./issues.graphql.ts";
 import { AddReaction, RemoveReaction } from "./pullRequestMutations.graphql.ts";
 import { gitHubReactionContent } from "./gitHubPullRequestJson.ts";
-import { ISSUE_STATES, planningStatusesOf, toPlanningState, decodeCreatedIssueJson, decodeIssueMetadataJson, toIssueCandidates, toIssueComments, toIssueDetail, toIssueSearch } from "./gitHubIssueJson.ts";
+import {
+  ISSUE_STATES,
+  planningStatusesOf,
+  toPlanningState,
+  decodeCreatedIssueJson,
+  decodeIssueMetadataJson,
+  toIssueCandidates,
+  toIssueComments,
+  toIssueDetail,
+  toIssueSearch,
+} from "./gitHubIssueJson.ts";
 
 const KIND = IssueTrackerKind.make("github");
 

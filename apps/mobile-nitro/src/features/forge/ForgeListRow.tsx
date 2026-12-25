@@ -1,6 +1,5 @@
-import type { PullRequestActor } from "@t2code/contracts/pullRequest";
 import { pullRequestLabelColor } from "@t2code/client-runtime/pull-request-list";
-import type { PullRequestActor } from "@t2code/contracts";
+import type { PullRequestActor } from "@t2code/contracts/pullRequest";
 import { msg } from "gt-i18n";
 import { memo, type ReactNode, useEffect } from "react";
 import { Text, View } from "nitro-ui-renderer";

@@ -3,7 +3,6 @@ import { isProviderCheckPending } from "@t2code/client-runtime/state/provider-in
 import { serverUpdateFailureText, splitMoreInfoLink } from "@t2code/client-runtime/state/server";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
-import { SpacesEnvironmentSettings } from "../spaces/SpacesEnvironmentSettings";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { AuthProvidersManageScope, AuthOrchestrationReadScope } from "@t2code/contracts/auth";
@@ -19,7 +18,6 @@ import { useRef, useState } from "react";
 import { View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
@@ -37,8 +35,13 @@ import { ListRow } from "../../components/ui/ListRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
-import { canMaintainEnvironment, canUpdateEnvironmentProvider, supportsEnvironmentUpdate } from "./environment-maintenance";
+import {
+  canMaintainEnvironment,
+  canUpdateEnvironmentProvider,
+  supportsEnvironmentUpdate,
+} from "./environment-maintenance";
 import { environmentReleaseCheckAtom, releaseCheckValue } from "./environmentUpdateCheck";
+import { SpacesEnvironmentSettings } from "../spaces/SpacesEnvironmentSettings";
 
 export function SettingsEnvironmentDetailRouteScreen({
   route,
@@ -258,6 +261,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 onPress={() => navigation.navigate("SettingsAccess", { scope: environmentId })}
               />
             </SettingsSection>
+            <SpacesEnvironmentSettings environmentId={environmentId} />
             {outdated ? (
               <OutdatedServerUpdateSection
                 environmentId={environmentId}

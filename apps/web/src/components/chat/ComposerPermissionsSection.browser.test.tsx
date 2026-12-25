@@ -1,6 +1,6 @@
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
-import { useRef, useState, type ReactNode } from "react";
-import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts";
+import { type ReactNode, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -13,7 +13,12 @@ import { ComposerContextPermissions } from "../ComposerContextPermissions";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
 import { PortalContainerContext } from "../ui/portal-container";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { focusRequestedPermission, markOpenToEffort, markOpenToPermissions, useComposerMenuProps } from "./composerEventScope";
+import {
+  focusRequestedPermission,
+  markOpenToEffort,
+  markOpenToPermissions,
+  useComposerMenuProps,
+} from "./composerEventScope";
 import { ComposerFooterModeControls, ComposerPermissionsSection } from "./ComposerFooterControls";
 import { ComposerPickerFooter } from "./ComposerModelEffort";
 import { ProviderModelPicker } from "./ProviderModelPicker";

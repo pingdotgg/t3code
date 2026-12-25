@@ -1,8 +1,6 @@
 import { wordDiffCannotStayWithinCoverage } from "@t2code/client-runtime/word-diff-coverage";
 import { cutLineNoteStart } from "@t2code/shared/diffCutLines";
 import { diffChangeMarker, findDiffExcerptInRows } from "@t2code/shared/diffExcerpt";
-import { quoteGitPatchPath } from "@t2code/shared/gitPatchPath";
-import { isFileReviewSectionId } from "@t2code/shared/reviewCommentFormat";
 import type {
   NativeReviewDiffFile,
   NativeReviewDiffRow,

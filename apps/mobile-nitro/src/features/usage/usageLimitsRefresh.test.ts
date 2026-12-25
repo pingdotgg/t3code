@@ -29,7 +29,11 @@ vi.mock("../../state/server.ts", async () => {
   };
 });
 
-import { environmentIdsKey, limitsRefreshFailuresAtom, refreshEnvironmentLimits } from "./usageLimitsRefresh.ts";
+import {
+  environmentIdsKey,
+  limitsRefreshFailuresAtom,
+  refreshEnvironmentLimits,
+} from "./usageLimitsRefresh.ts";
 
 const success: RefreshResult = AsyncResult.success(undefined);
 const failure: RefreshResult = AsyncResult.failure(Cause.fail("offline"));

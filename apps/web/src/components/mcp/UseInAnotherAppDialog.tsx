@@ -1,9 +1,18 @@
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import { useAuth } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
-import { managedCapabilityDenial, managedRuntimeModeDenial } from "@t2code/client-runtime/contract-labels";
+import {
+  managedCapabilityDenial,
+  managedRuntimeModeDenial,
+} from "@t2code/client-runtime/contract-labels";
 import { offersLinkedEnvironments } from "@t2code/client-runtime/link-request";
-import { AuthAccessWriteScope, AuthMcpClientAccess, AuthRelayReadScope, mcpClientScopes, sessionGrantsScope } from "@t2code/contracts/auth";
+import {
+  AuthAccessWriteScope,
+  AuthMcpClientAccess,
+  AuthRelayReadScope,
+  mcpClientScopes,
+  sessionGrantsScope,
+} from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { EnvironmentConnectReachability } from "@t2code/contracts/environmentHttp";
 import { useNavigate } from "@tanstack/react-router";
@@ -14,17 +23,25 @@ import { type M, msg, T, useGT, useMessages, Var } from "gt-react";
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
 import { checkReachability, readLinkState } from "~/cloud/linkEnvironmentAtoms";
-import { isManagedTunnelActive } from "@t2code/client-runtime/t3-connect-state";
+import { isManagedTunnelActive } from "@t2code/client-runtime/t2-connect-state";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { readCachedCloudLinkState } from "~/cloud/cloudLinkState";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isElectron } from "~/env";
 import { useT2ConnectTurnOn } from "~/cloud/useT2ConnectTurnOn";
-import { namedClipboardTarget, useCopyToClipboard, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
+import {
+  namedClipboardTarget,
+  useCopyToClipboard,
+  writeTextToClipboard,
+} from "~/hooks/useCopyToClipboard";
 import { useNowSecond } from "~/hooks/useNowSecond";
 import { readLocalApi } from "~/localApi";
-import { type EnvironmentPresentation, useEnvironmentIdentities, usePrimaryEnvironmentId } from "~/state/environments";
+import {
+  type EnvironmentPresentation,
+  useEnvironmentIdentities,
+  usePrimaryEnvironmentId,
+} from "~/state/environments";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { mintMcpApprovalCodeOn } from "~/state/peerPairingCode";
 import { peerLinkEnvironment } from "~/state/peerLinks";

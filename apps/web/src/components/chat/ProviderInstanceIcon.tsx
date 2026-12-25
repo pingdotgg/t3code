@@ -1,14 +1,32 @@
 import { type CSSProperties, memo } from "react";
 
-import { normalizeProviderAccentColor, providerAccentForegroundColor, providerInstanceGlyphs, providerInstanceInitials, providerInstanceTabMetrics } from "@t2code/client-runtime/state/provider-instance-display";
+import {
+  normalizeProviderAccentColor,
+  providerAccentForegroundColor,
+  providerInstanceGlyphs,
+  providerInstanceInitials,
+  providerInstanceTabMetrics,
+} from "@t2code/client-runtime/state/provider-instance-display";
 
 import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
-import { AnthropicIcon, AntigravityIcon, ClaudeAI, Icon, OllamaIcon, OpenAI, OpenRouterIcon } from "../Icons";
+import {
+  AnthropicIcon,
+  AntigravityIcon,
+  ClaudeAI,
+  Icon,
+  OllamaIcon,
+  OpenAI,
+  OpenRouterIcon,
+} from "../Icons";
 
 import { cn } from "~/lib/utils";
 import { providerClients } from "../settings/providerDriverMeta";
 import { ProviderPackageIcon } from "./ProviderPackageIcon";
-import { AcpRegistryAgentIcon, officialAcpRegistryIconUrlForAgentId, resolveOfficialAcpRegistryIconUrl } from "../settings/AcpRegistryIcon";
+import {
+  AcpRegistryAgentIcon,
+  officialAcpRegistryIconUrlForAgentId,
+  resolveOfficialAcpRegistryIconUrl,
+} from "../settings/AcpRegistryIcon";
 
 const PROVIDER_ICON_BY_PROVIDER: Partial<Record<ProviderDriverKind, Icon>> = {
   [ProviderDriverKind.make("codex")]: OpenAI,

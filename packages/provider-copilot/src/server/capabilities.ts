@@ -1,4 +1,4 @@
-import type { OrchestrationV2ProviderCapabilities } from "@t3tools/contracts/orchestrationV2";
+import type { OrchestrationV2ProviderCapabilities } from "@t2code/contracts/orchestrationV2";
 
 export const CopilotProviderCapabilities = {
   sessions: {

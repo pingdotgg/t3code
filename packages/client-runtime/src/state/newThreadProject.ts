@@ -1,8 +1,8 @@
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
-import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
-import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
-import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
+import type { ProjectId } from "@t2code/contracts/baseSchemas";
+import { isManagedDriverAllowed } from "@t2code/contracts/managedPolicy";
+import { isProviderDriverKind } from "@t2code/contracts/providerInstance";
+import type { ServerConfig, ServerProvider } from "@t2code/contracts/server";
+import { resolveReportedProviderEnabled } from "@t2code/contracts/settings";
 
 import type { EnvironmentProject } from "./models.ts";
 import {

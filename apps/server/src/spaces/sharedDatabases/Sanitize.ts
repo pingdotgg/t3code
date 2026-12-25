@@ -1,4 +1,7 @@
-import type { SpaceSharedDatabaseView, SpaceSharedDatabaseRow } from "@t2code/contracts";
+import type {
+  SpaceSharedDatabaseView,
+  SpaceSharedDatabaseRow,
+} from "@t2code/contracts/spacePageShareDatabase";
 import * as C from "@t2code/contracts/spaces";
 
 import { canonical } from "../CorePolicy.ts";

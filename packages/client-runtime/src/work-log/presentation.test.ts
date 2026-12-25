@@ -5,7 +5,17 @@ import type { OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2"
 import * as DateTime from "effect/DateTime";
 import { mSource, type M } from "gt-i18n";
 
-import { contextCompactionTokenCounts, liveThoughtLine, resolveWorkEntryToolPresentation, summarizeToolGroup, toolItemForDisplay, type WorkLogPresentationEntry, workEntryIndicatesToolFailure, workEntryDisplayIndicatesToolFailure, workEntriesViewedImages } from "./presentation.js";
+import {
+  contextCompactionTokenCounts,
+  liveThoughtLine,
+  resolveWorkEntryToolPresentation,
+  summarizeToolGroup,
+  toolItemForDisplay,
+  type WorkLogPresentationEntry,
+  workEntryIndicatesToolFailure,
+  workEntryDisplayIndicatesToolFailure,
+  workEntriesViewedImages,
+} from "./presentation.js";
 
 describe("contextCompactionTokenCounts", () => {
   it("formats both counts in the given locale", () => {
@@ -172,15 +182,20 @@ describe("resolveWorkEntryToolPresentation", () => {
     };
     expect(workEntryDisplayIndicatesToolFailure(childFailure)).toBe(false);
   });
-  it.each(["mcp__t3-code__preview_click", "T3-code.preview_click"])(
-    "recognizes browser tool names across providers: %s",
-    (label) => {
-      expect(resolveWorkEntryToolPresentation({ label })).toEqual({
-        displayName: "Clicking in the preview browser",
-        icon: "browser",
-      });
-    },
-  );
+  it.each([
+    "mcp__t2-code__preview_click",
+    "mcp__t2_code__preview_click",
+    "mcp__t2code__preview_click",
+    "T2-code.preview_click",
+    "t2-code · preview_click completed",
+    "t2_code/preview_click",
+    "preview_click",
+  ])("recognizes browser tool names across providers: %s", (label) => {
+    expect(resolveWorkEntryToolPresentation({ label })).toEqual({
+      displayName: "Clicking in the preview browser",
+      icon: "browser",
+    });
+  });
 });
 
 describe("workEntriesViewedImages", () => {

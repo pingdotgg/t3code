@@ -1,4 +1,8 @@
-import { type AuthSessionState, type EnvironmentAuthorizationError, sessionGrantsScope } from "@t2code/contracts/auth";
+import {
+  type AuthSessionState,
+  type EnvironmentAuthorizationError,
+  sessionGrantsScope,
+} from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { clientRpcRequiredScopes } from "@t2code/contracts/clientRpcPermissions";
 import type { ServerConfig } from "@t2code/contracts/server";

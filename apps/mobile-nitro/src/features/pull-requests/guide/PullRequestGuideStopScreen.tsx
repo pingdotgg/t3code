@@ -1,7 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { FileDiffMetadata } from "@pierre/diffs";
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
-import { excerptRows, fileDiffRows, letterStopNotes, reviewGuideState, stepTourPosition, stopFilePaths } from "@t2code/client-runtime/review-guide-tour";
+import {
+  excerptRows,
+  fileDiffRows,
+  letterStopNotes,
+  reviewGuideState,
+  stepTourPosition,
+  stopFilePaths,
+} from "@t2code/client-runtime/review-guide-tour";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { useEffect, useMemo } from "react";

@@ -7,14 +7,22 @@ import { T, useGT, useMessages } from "gt-react";
 
 import { shortcutLabelForCommand } from "../keybindings";
 import { useManagedPolicy } from "../state/managedPolicy";
-import { RuntimeModeLimitsTargetContext, runtimeModeLimitsTarget, useProviderRuntimeModeLimits } from "../state/runtimeModeLimits";
+import {
+  RuntimeModeLimitsTargetContext,
+  runtimeModeLimitsTarget,
+  useProviderRuntimeModeLimits,
+} from "../state/runtimeModeLimits";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { HiddenThreadContext } from "./chat/backgroundThread";
 import { ComposerControl } from "./chat/ComposerControl";
 import { ComposerPermissionsSection } from "./chat/ComposerFooterControls";
 import { useComposerMenuProps } from "./chat/composerEventScope";
 import { useComposerMenuState } from "./chat/useComposerMenuState";
-import { resolveCompatibleRuntimeMode, resolveRuntimeModeOptions, runtimeModeConfig } from "./chat/runtimeModeConfig";
+import {
+  resolveCompatibleRuntimeMode,
+  resolveRuntimeModeOptions,
+  runtimeModeConfig,
+} from "./chat/runtimeModeConfig";
 import { ComposerContextLabel } from "./ComposerContextLabel";
 import { Menu, MenuPopup, MenuTrigger } from "./ui/menu";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";

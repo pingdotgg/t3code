@@ -1,28 +1,20 @@
-import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import type { ChatAttachment, ChatFileAttachment, ChatImageAttachment } from "@t2code/contracts/chatAttachment";
-import type { ComposerContextId, ComposerContextRecord, OrchestrationMessageContext, ResponseContextRecord } from "@t2code/contracts/composerContext";
-import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import { resolveQueuedEditExit } from "@t2code/client-runtime/queued-run-edit";
+import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  type ChatAttachment,
+  type ChatFileAttachment,
+  type ChatImageAttachment,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+} from "@t2code/contracts/chatAttachment";
 import type {
-  ChatFileAttachment,
-  ChatImageAttachment,
   ComposerContextId,
   ComposerContextRecord,
-  ModelSelection,
+  OrchestrationMessageContext,
   ResponseContextRecord,
-} from "@t2code/contracts";
+  ComposerContextDraft,
+} from "@t2code/contracts/composerContext";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import * as Equal from "effect/Equal";
-import {
-  AuthOrchestrationOperateScope,
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  type ChatAttachment,
-  type ComposerContextDraft,
-  type EnvironmentId,
-  type MessageId,
-  type OrchestrationMessageContext,
-  type RunId,
-  type ThreadId,
-} from "@t2code/contracts";
 import {
   composerDraftHasUserContent,
   composerTargetKey,
@@ -32,14 +24,37 @@ import {
   type ComposerThreadTarget,
 } from "../../composerDraftStore";
 import { getMessages, msg } from "gt-react";
-
 import { movePendingKeys } from "./pendingKeys";
 import { discardComposerDraftContent } from "../../lib/discardComposerDraft";
 import {
   attachmentContextRecord,
   isSameComposerContextPayload,
 } from "../../lib/composerContextRecords";
-import { removeInlineContextReference } from "@t2code/client-runtime/composer-editor/inline-context-references";
+import {
+  removeInlineContextReference,
+  collectInlineContextIds,
+} from "@t2code/client-runtime/composer-editor/inline-context-references";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
+import {
+  MAX_STASH_ENTRIES,
+  MAX_STASH_ENTRY_ATTACHMENT_CHARS,
+  usePromptStashStore,
+} from "../../promptStashStore";
+import { reserveComposerSendRecovery } from "../../lib/composerSendRecovery";
+import { composerDraftSendGuard } from "../../lib/prepareComposerSendContext";
+import {
+  startAttachmentUpload,
+  awaitAttachmentUploads,
+  getUploadedAttachments,
+} from "../../lib/attachmentUploadQueue";
+import { readEnvironmentScope, readPreparedConnection } from "../../state/session";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { environmentServerConfigsAtom } from "../../state/server";
+import {
+  environmentFileUploadLimit,
+  fileAttachmentCapabilityBlockReason,
+} from "./composerAttachmentFiles";
+import { randomUUID } from "../../lib/utils";
 
 export function isQueuedImageAttachment(
   attachment: ChatAttachment,
@@ -102,25 +117,6 @@ export function discardQueuedEditDraft(target: ComposerThreadTarget): void {
   discardComposerDraftContent(target);
   useComposerDraftStore.getState().clearDraftThread(target);
 }
-
-import {
-  MAX_STASH_ENTRIES,
-  MAX_STASH_ENTRY_ATTACHMENT_CHARS,
-  usePromptStashStore,
-} from "../../promptStashStore";
-import { reserveComposerSendRecovery } from "../../lib/composerSendRecovery";
-import { composerDraftSendGuard } from "../../lib/prepareComposerSendContext";
-import { collectInlineContextIds } from "@t2code/client-runtime/composer-editor/inline-context-references";
-import {
-  startAttachmentUpload,
-  awaitAttachmentUploads,
-  getUploadedAttachments,
-} from "../../lib/attachmentUploadQueue";
-import { readEnvironmentScope, readPreparedConnection } from "../../state/session";
-import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { environmentServerConfigsAtom } from "../../state/server";
-import { fileAttachmentCapabilityBlockReason } from "./composerAttachmentFiles";
-import { randomUUID } from "../../lib/utils";
 
 export function recoverQueuedMessageEdit(input: {
   readonly editTarget: ComposerThreadTarget;
@@ -306,8 +302,7 @@ export async function stashExitedQueuedMessageEdit(input: {
         environmentId: input.environmentId,
         attachmentUploadsCapabilityKnown: config !== undefined,
         supportsAttachmentUploads: config?.environment.capabilities.attachmentUploads === true,
-        maxFileAttachmentBytes:
-          config?.environment.capabilities.fileAttachments?.maxUploadBytes ?? null,
+        ...environmentFileUploadLimit(config ?? null, connection),
       });
       if (reason) throw new Error(reason);
     };

@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t2code/contracts";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 
 import { FIXTURE_IDS } from "./fixtures";
 

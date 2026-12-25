@@ -11,7 +11,15 @@ import type { MessageResolver } from "../i18n/messages.ts";
 import { t2Platform } from "../platform/native.ts";
 import { environmentPresentations } from "../state/environments.ts";
 import { serverEnvironment } from "../state/server.ts";
-import { HomeWidgetCache, HomeWidgetEdits, unsyncedHomeWidgetEdits, homeWidgetPayloadWidgets, homeWidgetText, mergeHomeWidgetCache, type EnvironmentHomeWidgets } from "./homeWidgets.ts";
+import {
+  HomeWidgetCache,
+  HomeWidgetEdits,
+  unsyncedHomeWidgetEdits,
+  homeWidgetPayloadWidgets,
+  homeWidgetText,
+  mergeHomeWidgetCache,
+  type EnvironmentHomeWidgets,
+} from "./homeWidgets.ts";
 import type { createWidgetTheme } from "./widgetTheme.ts";
 
 const CACHE_FILE = "home-widgets.json";

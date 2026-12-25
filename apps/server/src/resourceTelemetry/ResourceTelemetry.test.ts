@@ -1,5 +1,8 @@
-import type { ResourceMonitorEvent, ResourceMonitorProcessSample, ResourceMonitorSnapshotEvent } from "@t2code/contracts/resourceTelemetry";
-import type { ResourceMonitorEvent } from "@t2code/contracts";
+import type {
+  ResourceMonitorEvent,
+  ResourceMonitorProcessSample,
+  ResourceMonitorSnapshotEvent,
+} from "@t2code/contracts/resourceTelemetry";
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -13,9 +16,8 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerConfig from "../config.ts";
 import * as DesktopTelemetryReceiver from "./DesktopTelemetryReceiver.ts";

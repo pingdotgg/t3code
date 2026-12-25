@@ -211,7 +211,7 @@ final class T2NativeFilePresentation: NSObject, QLPreviewControllerDataSource,
   /// needs the browser's login. JS matches this message and opens the link in the browser.
   nonisolated private static var webLinkMismatch: Error {
     NSError(
-      domain: "T3NativePresentation",
+      domain: "T2NativePresentation",
       code: 4,
       userInfo: [NSLocalizedDescriptionKey: "The link did not serve the file."]
     )

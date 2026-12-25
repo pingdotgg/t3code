@@ -3,7 +3,12 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
 import { assert, it } from "@effect/vitest";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { ProviderSetupError, type ProviderAuthInteraction, type ProviderAuthResponse, type ProviderAuthState } from "@t2code/contracts/providerSetup";
+import {
+  ProviderSetupError,
+  type ProviderAuthInteraction,
+  type ProviderAuthResponse,
+  type ProviderAuthState,
+} from "@t2code/contracts/providerSetup";
 import * as Fiber from "effect/Fiber";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";

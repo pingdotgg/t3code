@@ -1,8 +1,20 @@
 import { assert, it } from "@effect/vitest";
-import { CheckpointScopeId, NodeId, EventId, MessageId, ProjectId, RunId, RuntimeRequestId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2AppThread, OrchestrationV2Run } from "@t2code/contracts/orchestrationV2";
+import {
+  CheckpointScopeId,
+  NodeId,
+  EventId,
+  MessageId,
+  ProjectId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2Run,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { CheckpointScopeId, NodeId, EventId, MessageId, ProjectId, ProviderInstanceId, RunId, RuntimeRequestId, ThreadId, TurnItemId, type OrchestrationV2AppThread, type OrchestrationV2Run } from "@t2code/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";

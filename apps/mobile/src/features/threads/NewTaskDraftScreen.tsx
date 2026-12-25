@@ -18,7 +18,6 @@ import { ThreadId } from "@t2code/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t2code/contracts/chatAttachment";
 import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t2code/contracts/providerPolicy";
 import { resolveEnvironmentMachineKind } from "@t2code/contracts/server";
-import { ThreadId } from "@t2code/contracts";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
@@ -26,20 +25,30 @@ import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { pickableProjectGroups } from "@t2code/client-runtime/state/project-grouping";
 import { settlePromise, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
-import { CommonActions, StackActions, useIsFocused, useNavigation, usePreventRemove, useRoute } from "@react-navigation/native";
+import {
+  CommonActions,
+  StackActions,
+  useIsFocused,
+  useNavigation,
+  usePreventRemove,
+  useRoute,
+} from "@react-navigation/native";
 import { useEffect, useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { KeyboardController, KeyboardStickyView } from "react-native-keyboard-controller";
 
-import { AuthOrchestrationOperateScope, DEFAULT_PROVIDER_INTERACTION_MODE, PROVIDER_SEND_TURN_MAX_ATTACHMENTS, resolveEnvironmentMachineKind } from "@t2code/contracts";
 import { ComposerEditor, type ComposerEditorHandle } from "../../components/ComposerEditor";
 import { composerContextImportsAtom } from "../../state/use-composer-drafts";
 import { abortComposerDraftOperations } from "../../state/composerDraftOperations";
 import { composerContextSendBlockReason } from "../../lib/composerContext";
 import { ComposerInlineControl } from "../../components/ComposerToolbar";
 
-import { composerAttachmentUploadBlockReason, composerAttachmentsStillUploading, composerAttachmentUploadsAtom } from "../../state/composer-attachment-uploads";
+import {
+  composerAttachmentUploadBlockReason,
+  composerAttachmentsStillUploading,
+  composerAttachmentUploadsAtom,
+} from "../../state/composer-attachment-uploads";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -47,7 +56,13 @@ import { threadContextsOutsideEnvironment } from "@t2code/shared/composerContext
 
 import { makeTurnCommandMetadata } from "../../lib/commandMetadata";
 
-import { clearComposerDraftContent, getComposerDraftSnapshot, sameComposerDraftState, updateComposerDraftSettings, scheduleUnusedComposerAttachmentCleanup } from "../../state/use-composer-drafts";
+import {
+  clearComposerDraftContent,
+  getComposerDraftSnapshot,
+  sameComposerDraftState,
+  updateComposerDraftSettings,
+  scheduleUnusedComposerAttachmentCleanup,
+} from "../../state/use-composer-drafts";
 import { useEnvironmentServerConfig, useProjects } from "../../state/entities";
 import { readNewThreadProject } from "../../state/new-thread-project";
 import { useProjectClone } from "../../state/projectClones";
@@ -55,15 +70,33 @@ import { projectEnvironment } from "../../state/projects";
 import { sourceControlEnvironment } from "../../state/sourceControl";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ProjectCloneBanner } from "./ProjectCloneBanner";
-import { describeUnavailableModelSelection, isModelSelectionUnavailable, resolveSelectableModelSelection } from "../../lib/modelOptions";
+import {
+  describeUnavailableModelSelection,
+  isModelSelectionUnavailable,
+  resolveSelectableModelSelection,
+} from "../../lib/modelOptions";
 import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
-import { useRemoteConnections, useRemoteEnvironmentRuntime } from "../../state/use-remote-environment-registry";
+import {
+  useRemoteConnections,
+  useRemoteEnvironmentRuntime,
+} from "../../state/use-remote-environment-registry";
 import { useNewTaskFlow } from "./new-task-flow-provider";
-import { nextEnvironmentId, useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
+import {
+  nextEnvironmentId,
+  useHardwareKeyboardCommand,
+} from "../keyboard/hardwareKeyboardCommands";
 import { resolveProjectThreadCreationBranch } from "./projectThreadCreationValidation";
 import { resolveDraftProjectSelection } from "./new-task-project-selection";
-import { resolveNewTaskBranchLabel, resolveNewTaskWorkspaceLabel } from "./new-task-context-presentation";
-import { handedShareIdAtom, incomingShareImports, noHandedShareIdAtom, useIncomingShare } from "../sharing/IncomingShareProvider";
+import {
+  resolveNewTaskBranchLabel,
+  resolveNewTaskWorkspaceLabel,
+} from "./new-task-context-presentation";
+import {
+  handedShareIdAtom,
+  incomingShareImports,
+  noHandedShareIdAtom,
+  useIncomingShare,
+} from "../sharing/IncomingShareProvider";
 import { idleShareFlagAtom, idleShareImportPhaseAtom } from "./incomingShareImport";
 import { newTaskFlowKey } from "./new-task-flow-state";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";

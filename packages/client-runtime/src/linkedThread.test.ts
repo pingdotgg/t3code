@@ -1,7 +1,17 @@
-import { EnvironmentId, EventId, MessageId, RunId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2ConversationMessage, OrchestrationV2ThreadHistoryPage, OrchestrationV2ThreadStreamItem, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import {
+  EnvironmentId,
+  EventId,
+  MessageId,
+  RunId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2ThreadHistoryPage,
+  OrchestrationV2ThreadStreamItem,
+  OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import type { PeerLinkClientPairingResult } from "@t2code/contracts/peerLink";
-import { type OrchestrationV2TurnItem, TurnItemId } from "@t2code/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -12,7 +22,12 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
-import { connectLinkedEnvironment, followLinkedThread, LINKED_THREAD_RETRY_MS, type LinkedThreadView } from "./linkedThread.ts";
+import {
+  connectLinkedEnvironment,
+  followLinkedThread,
+  LINKED_THREAD_RETRY_MS,
+  type LinkedThreadView,
+} from "./linkedThread.ts";
 import { v2Now, v2Projection } from "./state/orchestrationV2TestFixtures.ts";
 
 const snapshot = (

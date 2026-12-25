@@ -1,12 +1,45 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { CommandId, ContextTransferId, EnvironmentId, EventId, MessageId, NodeId, ScheduledTaskId, ProjectId, ProviderSessionId, ProviderThreadId, ProviderTurnId, RunId, RuntimeRequestId, ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  CommandId,
+  ContextTransferId,
+  EnvironmentId,
+  EventId,
+  MessageId,
+  NodeId,
+  ScheduledTaskId,
+  ProjectId,
+  ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import type { ExecutionEnvironmentDescriptor } from "@t2code/contracts/environment";
 import { GitCommandError } from "@t2code/contracts/git";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import { isLiveSubagentShell, type OrchestrationV2ContextTransfer, type OrchestrationV2ConversationMessage, type OrchestrationV2ExecutionNode, type OrchestrationV2Run, type OrchestrationV2RuntimeRequest, type OrchestrationV2Subagent, type OrchestrationV2ThreadShell, type OrchestrationV2ThreadShellSnapshot, type OrchestrationV2ServerCommand, type OrchestrationV2StoredEvent, type OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
-import { ORCHESTRATOR_MCP_RUNNING_TASK_NEXT, OrchestratorMcpTarget, type OrchestratorMcpCapabilitiesResult, type OrchestratorMcpThreadListResult } from "@t2code/contracts/orchestratorMcp";
+import {
+  isLiveSubagentShell,
+  type OrchestrationV2ContextTransfer,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2ExecutionNode,
+  type OrchestrationV2Run,
+  type OrchestrationV2RuntimeRequest,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadShell,
+  type OrchestrationV2ThreadShellSnapshot,
+  type OrchestrationV2ServerCommand,
+  type OrchestrationV2StoredEvent,
+  type OrchestrationV2ThreadProjection,
+} from "@t2code/contracts/orchestrationV2";
+import {
+  ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
+  OrchestratorMcpTarget,
+  type OrchestratorMcpCapabilitiesResult,
+  type OrchestratorMcpThreadListResult,
+} from "@t2code/contracts/orchestratorMcp";
 import type { Project } from "@t2code/contracts/project";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ScheduledTask, ScheduledTaskUpsertInput } from "@t2code/contracts/scheduledTask";
@@ -44,8 +77,14 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import type { ProjectionRecordFilter } from "../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { DispatchModeLimit, type DispatchModeRefusal } from "../orchestration-v2/DispatchModeLimit.ts";
-import { OrchestratorProjectionError, OrchestratorThreadAboveModeLimitError } from "../orchestration-v2/Orchestrator.ts";
+import {
+  DispatchModeLimit,
+  type DispatchModeRefusal,
+} from "../orchestration-v2/DispatchModeLimit.ts";
+import {
+  OrchestratorProjectionError,
+  OrchestratorThreadAboveModeLimitError,
+} from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -5162,7 +5201,7 @@ describe("OrchestratorMcpService thread stop", () => {
       }),
   );
 
-  it.effect("t3_thread_send refuses a different message under a clientRequestId already used", () =>
+  it.effect("t2_thread_send refuses a different message under a clientRequestId already used", () =>
     Effect.gen(function* () {
       const cwd = yield* checkpointWorkspace("mcp-thread-send-reused-key");
       const layerTest = layerIsolatedMcpEnvironment({

@@ -1,53 +1,95 @@
 import { getMessages, useMessages, msg } from "gt-react";
 import { trimMessageText } from "@t2code/shared/model";
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
-
 import { useAtomValue } from "@effect/atom-react";
-import { makeQueuedRunsAtom, queuedRunEditBlockedReason } from "@t2code/client-runtime/queued-run-edit";
+import {
+  makeQueuedRunsAtom,
+  queuedRunEditBlockedReason,
+} from "@t2code/client-runtime/queued-run-edit";
 import type { ComposerDispatchMode } from "@t2code/client-runtime/state/composer-dispatch";
-import { composerDraftSendGuard, prepareComposerSendContext } from "../../lib/prepareComposerSendContext";
-import { AuthOrchestrationOperateScope, type ComposerContextDraft } from "@t2code/contracts";
-import { useNavigate } from "@tanstack/react-router";
-import { readEnvironmentScope } from "../../state/session";
-import { usePromptStashStore, MAX_STASH_ENTRIES } from "../../promptStashStore";
-import { randomUUID } from "../../lib/utils";
-import { readLocalApi } from "../../localApi";
 import type { ThreadStructure } from "@t2code/client-runtime/state/shell";
 import { deriveThreadQueueWorkflowState } from "@t2code/client-runtime/state/thread-workflows";
 import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type ChatAttachment } from "@t2code/contracts/chatAttachment";
-import type { ComposerContextRecord, EnvironmentContextRecord, ResponseContextRecord, OrchestrationMessageContext, ThreadContextRecord } from "@t2code/contracts/composerContext";
+import {
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  type ChatAttachment,
+} from "@t2code/contracts/chatAttachment";
+import type {
+  ComposerContextRecord,
+  EnvironmentContextRecord,
+  ResponseContextRecord,
+  ThreadContextRecord,
+  ComposerContextDraft,
+} from "@t2code/contracts/composerContext";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { PreviewAnnotationPayload } from "@t2code/contracts/ipc";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import { scopedThreadKey } from "@t2code/client-runtime/environment";
-import { restoreAttachmentOnlyBootstrapPrompt, stripAttachmentOnlyBootstrapPrompt } from "@t2code/shared/composerContextReferences";
+import {
+  restoreAttachmentOnlyBootstrapPrompt,
+  stripAttachmentOnlyBootstrapPrompt,
+} from "@t2code/shared/composerContextReferences";
 import { restoreTrailingTokenSpace } from "@t2code/shared/composerInlineTokens";
 import * as Atom from "effect/reactivity/Atom";
 import { useEffect, type RefObject } from "react";
 import { useAssetUrls } from "../../assets/assetUrls";
-import { composerDraftHasUserContent, composerTargetKey, queuedRunEditDraftId, useComposerDraftStore, type ComposerFileAttachment, type ComposerImageAttachment, type ComposerThreadTarget } from "../../composerDraftStore";
+import {
+  composerDraftHasUserContent,
+  queuedRunEditDraftId,
+  useComposerDraftStore,
+  type ComposerFileAttachment,
+  type ComposerImageAttachment,
+  type ComposerThreadTarget,
+  composerTargetKey,
+} from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { awaitAttachmentUploads, getUploadedAttachments, refreshExpiredAttachmentUploads, releaseDraftAttachments, startAttachmentUpload } from "../../lib/attachmentUploadQueue";
+import {
+  awaitAttachmentUploads,
+  getUploadedAttachments,
+  refreshExpiredAttachmentUploads,
+  releaseDraftAttachments,
+  startAttachmentUpload,
+} from "../../lib/attachmentUploadQueue";
 import { collectComposerPromptInlineTokens } from "@t2code/client-runtime/composer-editor/mentions";
 import { buildMessageContext, isResponseContextRecord } from "../../lib/composerContextRecords";
-import { collectInlineContextIds, removeInlineContextReference } from "@t2code/client-runtime/composer-editor/inline-context-references";
+import {
+  collectInlineContextIds,
+  removeInlineContextReference,
+} from "@t2code/client-runtime/composer-editor/inline-context-references";
 import { readFileAsDataUrl } from "../../lib/imageCompression";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ComposerSubmissionIntent } from "../../composer-logic";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentServerConfigsAtom } from "../../state/server";
-import { readPreparedConnection } from "../../state/session";
+import { readPreparedConnection, readEnvironmentScope } from "../../state/session";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import type { ChatComposerHandle } from "./ChatComposer";
-import { environmentFileUploadLimit, fileAttachmentCapabilityBlockReason } from "./composerAttachmentFiles";
+import {
+  environmentFileUploadLimit,
+  fileAttachmentCapabilityBlockReason,
+} from "./composerAttachmentFiles";
 import { composerDraftContentChanged } from "./composerSend.logic";
-import { attachmentContextIdsForRecord, discardQueuedEditDraft, isQueuedFileAttachment, prepareQueuedEditAttachments, stashExitedQueuedMessageEdit } from "./queuedMessageEdit";
+import {
+  attachmentContextIdsForRecord,
+  discardQueuedEditDraft,
+  isQueuedFileAttachment,
+  prepareQueuedEditAttachments,
+  stashExitedQueuedMessageEdit,
+} from "./queuedMessageEdit";
 import type { EditQueuedRunRequest } from "./QueuedRunsControl";
 import type { QueuedMessageStashMove } from "./useComposerStash";
+import {
+  composerDraftSendGuard,
+  prepareComposerSendContext,
+} from "../../lib/prepareComposerSendContext";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
+import { useNavigate } from "@tanstack/react-router";
+import { usePromptStashStore, MAX_STASH_ENTRIES } from "../../promptStashStore";
+import { randomUUID } from "../../lib/utils";
+import { readLocalApi } from "../../localApi";
 import { movePendingKeys } from "./pendingKeys";
 import { queuedRunEdits, type EditingQueuedRun } from "./queuedRunEditState";
 

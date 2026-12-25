@@ -7,9 +7,21 @@ import * as AcpRegistryRuntimeCoordinator from "@t2code/provider-acp-registry/se
 import * as AcpRegistrySupport from "@t2code/provider-acp-registry/server/AcpRegistrySupport";
 import { AcpRegistryAdapterDriver } from "@t2code/provider-acp-registry/server";
 import { AcpRegistryDriver } from "@t2code/provider-acp-registry/server/driver";
-import { ACP_REGISTRY_PROVIDER, makeAcpRegistryAdapter, type AcpRegistryLiveConfiguration } from "@t2code/provider-acp-registry/testing";
+import {
+  ACP_REGISTRY_PROVIDER,
+  makeAcpRegistryAdapter,
+  type AcpRegistryLiveConfiguration,
+} from "@t2code/provider-acp-registry/testing";
 import { ACP_SESSION_MODE_OPTION_ID } from "@t2code/provider-acp/server/sessionConfig";
-import { acpRequestError, acpTransportError, defaultAcpInitializeResult, makeFakeAcpRuntime, type FakeAcpRuntimeAttachment, type FakeAcpRuntimeController, type FakeAcpRuntimeOptions } from "@t2code/provider-acp/testing";
+import {
+  acpRequestError,
+  acpTransportError,
+  defaultAcpInitializeResult,
+  makeFakeAcpRuntime,
+  type FakeAcpRuntimeAttachment,
+  type FakeAcpRuntimeController,
+  type FakeAcpRuntimeOptions,
+} from "@t2code/provider-acp/testing";
 import { makeProviderFailure } from "@t2code/provider-core/server/failure";
 import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
 import { t2AcpPromptWithInstructions } from "@t2code/provider-core/server/orchestrationInstructions";

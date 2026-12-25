@@ -1,7 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
-
 import { ThreadId, TrimmedNonEmptyString, TrimmedString } from "./baseSchemas.ts";
 import { SettingsSecretValue } from "./settingsSecretValue.ts";
 
@@ -71,7 +70,7 @@ export type EasDeviceHostConfig = typeof EasDeviceHostConfig.Type;
 
 /**
  * Devices leased from a Simlock gateway (https://incubator.callstack.com/simlock).
- * T3 never installs Simlock; the gateway and its workers are the user's own.
+ * T2 never installs Simlock; the gateway and its workers are the user's own.
  */
 export const SimlockDeviceHostConfig = Schema.Struct({
   kind: Schema.Literal("simlock"),

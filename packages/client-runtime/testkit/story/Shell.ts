@@ -1,5 +1,12 @@
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { ORCHESTRATION_V2_WS_METHODS, OrchestrationV2ShellHttpSnapshot, OrchestrationV2ShellStreamItem, type OrchestrationV2ShellSnapshot, type OrchestrationV2ShellStreamItem as OrchestrationV2ShellStreamItemType, type OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2ShellHttpSnapshot,
+  OrchestrationV2ShellStreamItem,
+  type OrchestrationV2ShellSnapshot,
+  type OrchestrationV2ShellStreamItem as OrchestrationV2ShellStreamItemType,
+  type OrchestrationV2ThreadShell,
+} from "@t2code/contracts/orchestrationV2";
 import { WS_METHODS } from "@t2code/contracts/rpc";
 import { ServerConfig, type ServerConfig as ServerConfigType } from "@t2code/contracts/server";
 import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
@@ -17,16 +24,34 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 
-import { BearerConnectionCredential, BearerConnectionProfile, BearerConnectionRegistration } from "../../src/connection/catalog.ts";
+import {
+  BearerConnectionCredential,
+  BearerConnectionProfile,
+  BearerConnectionRegistration,
+} from "../../src/connection/catalog.ts";
 import { BearerConnectionTarget } from "../../src/connection/model.ts";
 import * as EnvironmentSupervisor from "../../src/connection/supervisor.ts";
 import type * as Persistence from "../../src/platform/persistence.ts";
-import { type EnvironmentShellState, makeEnvironmentShellState } from "../../src/state/environmentShells.ts";
+import {
+  type EnvironmentShellState,
+  makeEnvironmentShellState,
+} from "../../src/state/environmentShells.ts";
 import { v2ShellSnapshot, v2ThreadShell } from "../../src/state/orchestrationV2TestFixtures.ts";
 import type { FakeHost, FakeHostOptions } from "../FakeHost.ts";
 import type { InMemoryStorage } from "../FakePlatform.ts";
 import { Client, Host, Relay, doStep, expectStep } from "./Actors.ts";
-import { awaitRef, createHostStore, dropSocketsSafe, reconnectHost, recordRpcStream, type ClientStoryState, type HostRef, type RecordedRpcSubscription, type RpcStreamRecorder, type StoryStep } from "./Runner.ts";
+import {
+  awaitRef,
+  createHostStore,
+  dropSocketsSafe,
+  reconnectHost,
+  recordRpcStream,
+  type ClientStoryState,
+  type HostRef,
+  type RecordedRpcSubscription,
+  type RpcStreamRecorder,
+  type StoryStep,
+} from "./Runner.ts";
 
 const NOW = 1_800_000_000_000;
 const HOUR = 60 * 60 * 1000;

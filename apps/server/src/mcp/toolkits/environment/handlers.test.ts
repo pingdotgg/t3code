@@ -1,9 +1,16 @@
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, EventId, MessageId, ProjectId, RunId, SecretRef, ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  EventId,
+  MessageId,
+  ProjectId,
+  RunId,
+  SecretRef,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import type { OrchestrationV2DomainEvent } from "@t2code/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t2code/contracts/settings";
-import { EventId, MessageId, RunId, type OrchestrationV2DomainEvent, type ServerSettings } from "@t2code/contracts";
 import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -301,7 +308,7 @@ it.effect("t2_mcp_server_update with projectId switches the environment's server
   );
 });
 
-it.effect("t3_mcp_server_update sets how a command server starts, in its own scope", () =>
+it.effect("t2_mcp_server_update sets how a command server starts, in its own scope", () =>
   Effect.gen(function* () {
     const toolkit = yield* EnvironmentToolkit;
     const settings = yield* Settings.ServerSettingsService;
@@ -310,7 +317,7 @@ it.effect("t3_mcp_server_update sets how a command server starts, in its own sco
       readonly server: { readonly command: string; readonly eager?: boolean };
     }) {
       const result = yield* toolkit
-        .handle("t3_mcp_server_update", { name: "watcher", ...input })
+        .handle("t2_mcp_server_update", { name: "watcher", ...input })
         .pipe(Stream.unwrap, Stream.runCollect);
       return result.at(-1)?.result;
     });

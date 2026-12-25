@@ -1,4 +1,7 @@
-import type { ProviderInstanceEnvironment, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type {
+  ProviderInstanceEnvironment,
+  ProviderInstanceId,
+} from "@t2code/contracts/providerInstance";
 import type { AcpRegistrySettings } from "../settings.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";

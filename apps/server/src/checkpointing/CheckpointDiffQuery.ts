@@ -1,5 +1,13 @@
 import type { CheckpointRef, ThreadId } from "@t2code/contracts/baseSchemas";
-import { CHECKPOINT_DIFF_TRUNCATED_MARKER, OrchestrationGetTurnDiffResult, type OrchestrationGetFullThreadDiffInput, type OrchestrationGetFullThreadDiffResult, type OrchestrationGetTurnDiffInput, type OrchestrationGetTurnDiffResult as OrchestrationGetTurnDiffResultType, type ThreadTurnRepositoryDiff } from "@t2code/contracts/checkpointDiff";
+import {
+  CHECKPOINT_DIFF_TRUNCATED_MARKER,
+  OrchestrationGetTurnDiffResult,
+  type OrchestrationGetFullThreadDiffInput,
+  type OrchestrationGetFullThreadDiffResult,
+  type OrchestrationGetTurnDiffInput,
+  type OrchestrationGetTurnDiffResult as OrchestrationGetTurnDiffResultType,
+  type ThreadTurnRepositoryDiff,
+} from "@t2code/contracts/checkpointDiff";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -9,10 +17,20 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { CHECKPOINT_DIFF_MAX_OUTPUT_BYTES } from "../vcs/VcsDriver.ts";
-import { checkpointRefForScopeOrdinal, nestedScopePaths } from "../orchestration-v2/CheckpointService.ts";
+import {
+  checkpointRefForScopeOrdinal,
+  nestedScopePaths,
+} from "../orchestration-v2/CheckpointService.ts";
 import type { ProjectionCheckpointContext } from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import { CheckpointDiffResultInvalidError, CheckpointRefUnavailableError, CheckpointThreadNotFoundError, CheckpointTurnRangeUnavailableError, CheckpointWorkspacePathMissingError, type CheckpointServiceError } from "./Errors.ts";
+import {
+  CheckpointDiffResultInvalidError,
+  CheckpointRefUnavailableError,
+  CheckpointThreadNotFoundError,
+  CheckpointTurnRangeUnavailableError,
+  CheckpointWorkspacePathMissingError,
+  type CheckpointServiceError,
+} from "./Errors.ts";
 import * as CheckpointStore from "./CheckpointStore.ts";
 import { collapseBinaryFormatPatches } from "../vcs/binaryFormatDiff.ts";
 import { isGitImport, parseTurnDiffFilesFromNumstat, type TurnDiffFileSummary } from "./Diffs.ts";

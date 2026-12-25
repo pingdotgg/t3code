@@ -1,6 +1,9 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { rankModelPickerSearch } from "@t2code/client-runtime/model-search";
-import { isReasoningSelect, selectableProviderOptionChoices } from "@t2code/client-runtime/model-traits";
+import {
+  isReasoningSelect,
+  selectableProviderOptionChoices,
+} from "@t2code/client-runtime/model-traits";
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import { resolveUnstartedThreadModelSelection } from "@t2code/client-runtime/state/unstarted-thread-model";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
@@ -11,19 +14,52 @@ import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
 import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
 import { getProviderOptionCurrentLabel, getProviderOptionCurrentValue } from "@t2code/shared/model";
 import { themeColorWithAlpha } from "@t2code/shared/mobileTheme";
-import { modelFavoriteChanges, resolveModelFavoriteSlug, resolveModelPreferences } from "@t2code/shared/serverSettings";
+import {
+  modelFavoriteChanges,
+  resolveModelFavoriteSlug,
+  resolveModelPreferences,
+} from "@t2code/shared/serverSettings";
 import { T2UIKit } from "app-t2uikit";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { createContext, Fragment, type ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ListDataSource, List, type ListRenderers, renderRoot, Text, useRootContext, View, ViewController } from "nitro-ui-renderer";
+import {
+  createContext,
+  Fragment,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import {
+  ListDataSource,
+  List,
+  type ListRenderers,
+  renderRoot,
+  Text,
+  useRootContext,
+  View,
+  ViewController,
+} from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useViewControllerSize } from "../../navigation/createSheetStackNavigator.tsx";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { defaultNewThreadModel, defaultNewThreadRuntimeMode, newChatDraftAtom } from "../../state/newChat.ts";
+import {
+  defaultNewThreadModel,
+  defaultNewThreadRuntimeMode,
+  newChatDraftAtom,
+} from "../../state/newChat.ts";
 import { serverEnvironment } from "../../state/server.ts";
-import { type ComposerSettings, composerSettingsAtom, environmentProjects, environmentThreadShells, selectThreadModel, setComposerRuntimeMode } from "../../state/threads.ts";
+import {
+  type ComposerSettings,
+  composerSettingsAtom,
+  environmentProjects,
+  environmentThreadShells,
+  selectThreadModel,
+  setComposerRuntimeMode,
+} from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -31,7 +67,14 @@ import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { buildModelOptions, findModelOption, groupByProvider, type ModelOption, optionDescriptors, withOption } from "./modelOptions.ts";
+import {
+  buildModelOptions,
+  findModelOption,
+  groupByProvider,
+  type ModelOption,
+  optionDescriptors,
+  withOption,
+} from "./modelOptions.ts";
 import { ProviderIcon } from "./ProviderIcon.tsx";
 
 type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };

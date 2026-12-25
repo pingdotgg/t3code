@@ -1,7 +1,11 @@
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t2code/client-runtime/environment";
 import type { SideThreadOpenIntent } from "@t2code/client-runtime/side-thread";
-import { connectLinkedEnvironment, type LinkedThreadOpen, resolveLinkedThreadOpen } from "@t2code/client-runtime/linked-thread";
+import {
+  connectLinkedEnvironment,
+  type LinkedThreadOpen,
+  resolveLinkedThreadOpen,
+} from "@t2code/client-runtime/linked-thread";
 import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { useNavigate, useRouter } from "@tanstack/react-router";
@@ -9,7 +13,11 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
 import type { TurnItemSource } from "../components/chat/timelineRowContext";
-import { selectActiveRightPanelSurface, selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
+import {
+  selectActiveRightPanelSurface,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "../rightPanelStore";
 import { connectPairing, reachesEnvironment } from "../connection/onboarding";
 import { openLinkedThreadRead } from "../lib/sideChatPane";
 import type { LinkedThreadSurface } from "../linkedThreadSurface";

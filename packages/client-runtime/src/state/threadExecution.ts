@@ -1,18 +1,60 @@
-import { latestExecutedRun, latestRootProviderFailure, latestRootProviderFailureItem, latestUnheldRun, threadErrorSummary, usageLimitRunPresentedAsLatest, usageLimitNoticeResetAt } from "@t2code/shared/orchestrationV2ThreadError";
+import {
+  latestExecutedRun,
+  latestRootProviderFailure,
+  latestRootProviderFailureItem,
+  latestUnheldRun,
+  threadErrorSummary,
+  usageLimitRunPresentedAsLatest,
+  usageLimitNoticeResetAt,
+} from "@t2code/shared/orchestrationV2ThreadError";
 import type { RunId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { PROVIDER_DISPLAY_NAMES, type ProviderOptionDescriptor } from "@t2code/contracts/model";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import { isOrchestrationV2WorkActive, isProviderNativeSubagentThread, latestProviderTurnForAttempt, ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE, OrchestrationV2DispatchCommandError, orchestrationV2RunWorkStartedAt, WORKSPACE_MISSING_ERROR_CODE, type OrchestrationV2NotificationSource, type OrchestrationV2PendingBackgroundTask, type OrchestrationV2ProviderGoal, type OrchestrationV2ProviderSession, type OrchestrationV2ExecutionNode, type OrchestrationV2LimitRecovery, type OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
+import {
+  isOrchestrationV2WorkActive,
+  isProviderNativeSubagentThread,
+  latestProviderTurnForAttempt,
+  ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
+  OrchestrationV2DispatchCommandError,
+  orchestrationV2RunWorkStartedAt,
+  WORKSPACE_MISSING_ERROR_CODE,
+  type OrchestrationV2NotificationSource,
+  type OrchestrationV2PendingBackgroundTask,
+  type OrchestrationV2ProviderGoal,
+  type OrchestrationV2ProviderSession,
+  type OrchestrationV2ExecutionNode,
+  type OrchestrationV2LimitRecovery,
+  type OrchestrationV2ThreadProjection,
+} from "@t2code/contracts/orchestrationV2";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ServerProvider, ServerProviderModel } from "@t2code/contracts/server";
-import { backgroundWorkHoldsCompletion, derivePendingBackgroundWork, isPullRequestWatchTask } from "@t2code/shared/orchestrationV2PendingBackgroundWork";
-import { DEFAULT_VARIANT_CHOICE_ID, getModelSelectionStringOptionValue, getProviderOptionCurrentLabel, getProviderOptionStatedValue, resolveSelectableModel, withLegacyUltracodeEffort } from "@t2code/shared/model";
+import {
+  backgroundWorkHoldsCompletion,
+  derivePendingBackgroundWork,
+  isPullRequestWatchTask,
+} from "@t2code/shared/orchestrationV2PendingBackgroundWork";
+import {
+  DEFAULT_VARIANT_CHOICE_ID,
+  getModelSelectionStringOptionValue,
+  getProviderOptionCurrentLabel,
+  getProviderOptionStatedValue,
+  resolveSelectableModel,
+  withLegacyUltracodeEffort,
+} from "@t2code/shared/model";
 import { unsentManualContinuationSource } from "@t2code/shared/orchestrationV2ManualContinuation";
 import { formatDuration } from "@t2code/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
-import { threadRuntimeIsActive, type EnvironmentThreadShell, type ThreadRunSummary, type ThreadRuntimeSummary, type ThreadStructure, type ThreadStructureRuntime, type ThreadStructureTurnItem } from "./models.ts";
+import {
+  threadRuntimeIsActive,
+  type EnvironmentThreadShell,
+  type ThreadRunSummary,
+  type ThreadRuntimeSummary,
+  type ThreadStructure,
+  type ThreadStructureRuntime,
+  type ThreadStructureTurnItem,
+} from "./models.ts";
 import { commandDisplayText } from "../work-log/commandLabel.ts";
 import { formatSubagentDisplayTitle } from "./subagentDisplay.ts";
 import { mSource, msg, plural, part, type Msg } from "gt-i18n";

@@ -1,12 +1,21 @@
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
-import { parsePullRequestAnchor, pullRequestAnchorMatchesUrl, resolvePullRequestReviewAnchor } from "@t2code/shared/pullRequestAnchor";
+import {
+  parsePullRequestAnchor,
+  pullRequestAnchorMatchesUrl,
+  resolvePullRequestReviewAnchor,
+} from "@t2code/shared/pullRequestAnchor";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useAtomRefresh } from "@effect/atom-react";
 import { useFocusEffect, useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import {
+  type AtomCommandResult,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { pullRequestConversationThreads, type PullRequestThreadComment } from "@t3tools/contracts/pullRequest";
-import { type AtomCommandResult, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
-import { pullRequestConversationThreads, type PullRequestThreadComment } from "@t2code/contracts";
+import {
+  pullRequestConversationThreads,
+  type PullRequestThreadComment,
+} from "@t2code/contracts/pullRequest";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { ScrollView, View, type ScrollViewInstance } from "react-native";

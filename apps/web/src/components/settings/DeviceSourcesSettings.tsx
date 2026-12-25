@@ -6,12 +6,18 @@ import type { MessageResolver } from "../../i18n/messages";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { DevicePlatform, DevicePlatformAvailability, DeviceServiceState, EasDeviceHostConfig, SimlockDeviceHostConfig, SshDeviceHostConfig } from "@t3tools/contracts/device";
-import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
-import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
-import { AuthSettingsWriteScope, type DevicePlatform, type DevicePlatformAvailability, type DeviceServiceState, type EasDeviceHostConfig, type EnvironmentId, type ServerSettingsPatch, type SimlockDeviceHostConfig, type SshDeviceHostConfig } from "@t2code/contracts";
+import { AuthSettingsWriteScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type {
+  DevicePlatform,
+  DevicePlatformAvailability,
+  DeviceServiceState,
+  EasDeviceHostConfig,
+  SimlockDeviceHostConfig,
+  SshDeviceHostConfig,
+} from "@t2code/contracts/device";
+import { isManagedSettingPath } from "@t2code/contracts/managedPolicy";
+import type { ServerSettingsPatch } from "@t2code/contracts/settings";
 import { ChevronDownIcon, MoreVertical, PlusIcon } from "lucide-react";
 
 import { cn, randomUUID } from "../../lib/utils";
@@ -28,14 +34,30 @@ import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { incompleteListings } from "../device/DeviceSetup";
 import { DeviceHostEditor } from "./DeviceHostEditor";
-import { deviceHostRemoved, updateDeviceHosts, groupDeviceHosts, type DeviceHostGroup } from "./deviceHostsSettings.logic";
+import {
+  deviceHostRemoved,
+  updateDeviceHosts,
+  groupDeviceHosts,
+  type DeviceHostGroup,
+} from "./deviceHostsSettings.logic";
 import { EasDeviceHostEditor } from "./EasDeviceHostEditor";
-import { easDeviceHostRemoved, easSessionLimits, newEasDeviceHost, updateEasDeviceHosts } from "./easDeviceHostsSettings.logic";
+import {
+  easDeviceHostRemoved,
+  easSessionLimits,
+  newEasDeviceHost,
+  updateEasDeviceHosts,
+} from "./easDeviceHostsSettings.logic";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsSection } from "./settingsLayout";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { SimlockDeviceHostEditor } from "./SimlockDeviceHostEditor";
-import { newSimlockDeviceHost, planSimlockDeviceHostSave, simlockLeaseLimits, updateSimlockDeviceHosts, type SimlockTokenEntry } from "./simlockDeviceHostsSettings.logic";
+import {
+  newSimlockDeviceHost,
+  planSimlockDeviceHostSave,
+  simlockLeaseLimits,
+  updateSimlockDeviceHosts,
+  type SimlockTokenEntry,
+} from "./simlockDeviceHostsSettings.logic";
 import { useHostConnectionChecks } from "./useHostConnectionChecks";
 
 const deviceHostStatesAtom = environmentAtomList("web-device-host-states", (environmentId) =>

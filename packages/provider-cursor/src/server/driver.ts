@@ -13,7 +13,10 @@ import * as HttpClient from "effect/http/HttpClient";
 import { cursorRateModel } from "./accountUsage.ts";
 import { readCursorUsageLimits } from "./usageLimits.ts";
 
-import { makeLazyProviderAdapter, makeLazyProviderTextGeneration } from "@t2code/provider-core/server/lazyAdapter";
+import {
+  makeLazyProviderAdapter,
+  makeLazyProviderTextGeneration,
+} from "@t2code/provider-core/server/lazyAdapter";
 import { turnScopedSelectionTransition } from "@t2code/provider-core/server/selectionTransition";
 import * as ProviderHost from "@t2code/provider-core/server/ProviderHost";
 import type { CursorAdapterDriverEnv } from "./adapter.ts";
@@ -22,11 +25,19 @@ import { ProviderDriverError } from "@t2code/provider-core/server/errors";
 import { buildInitialCursorProviderSnapshot, checkCursorProviderStatus } from "./status.ts";
 import * as CursorSdkCatalog from "./CursorSdkCatalog.ts";
 import { makeManagedServerProvider } from "@t2code/provider-core/server/managedProvider";
-import { defaultProviderContinuationIdentity, type ProviderDriver, type ProviderInstance } from "@t2code/provider-core/server/driver";
+import {
+  defaultProviderContinuationIdentity,
+  type ProviderDriver,
+  type ProviderInstance,
+} from "@t2code/provider-core/server/driver";
 import { withInstanceIdentity } from "@t2code/provider-core/server/instanceIdentity";
 import { mergeProviderInstanceEnvironment } from "@t2code/provider-core/server/instanceEnvironment";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t2code/provider-core/server/maintenanceResolver";
-import { haveProviderSnapshotSettingsChanged, makeProviderSnapshotSettingsSource, type ProviderSnapshotSettings } from "@t2code/provider-core/server/snapshotSettings";
+import {
+  haveProviderSnapshotSettingsChanged,
+  makeProviderSnapshotSettingsSource,
+  type ProviderSnapshotSettings,
+} from "@t2code/provider-core/server/snapshotSettings";
 import { DEFAULT_CURSOR_API_ENDPOINT } from "./apiKey.ts";
 import { readCursorEnabledPlugins } from "./enabledPlugins.ts";
 import { probeCursorSkills } from "./skills.ts";

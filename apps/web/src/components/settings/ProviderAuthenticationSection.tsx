@@ -1,9 +1,17 @@
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 
-import { isAtomCommandInterrupted, squashAtomCommandFailure, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+  type AtomCommandResult,
+} from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import type { ProviderAuthInteraction, ProviderAuthRespondInput, ProviderAuthResponse } from "@t2code/contracts/providerSetup";
+import type {
+  ProviderAuthInteraction,
+  ProviderAuthRespondInput,
+  ProviderAuthResponse,
+} from "@t2code/contracts/providerSetup";
 import type { ServerProvider } from "@t2code/contracts/server";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { lazy, Suspense, useRef, useState } from "react";

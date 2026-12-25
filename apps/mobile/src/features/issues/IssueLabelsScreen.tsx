@@ -1,11 +1,18 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useAtom } from "@effect/atom-react";
-import { issueLabelsAfterPicks, issuePicksAfterFailedWrite, issuePicksFor, issueWriteAfterPicks, matchingIssueLabels, noIssuePicks } from "@t2code/client-runtime/issue-selection";
+import {
+  issueLabelsAfterPicks,
+  issuePicksAfterFailedWrite,
+  issuePicksFor,
+  issueWriteAfterPicks,
+  matchingIssueLabels,
+  noIssuePicks,
+} from "@t2code/client-runtime/issue-selection";
 import { isSelected, toggleSelection } from "@t2code/client-runtime/pull-request-selection";
 import type { IssueLabelCandidate } from "@t2code/contracts/issue";
 import { withTextDirectionMark } from "@t2code/shared/textDirection";
-import { msg, useGT, useMessages } from "gt-react-native";
-import { useEffect, useState, useEffectEvent } from "react";
+import { useMessages, msg, useGT } from "gt-react-native";
+import { useEffectEvent, useEffect, useState } from "react";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { issueEnvironment, refreshIssueLists } from "../../state/issues";

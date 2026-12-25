@@ -1,11 +1,24 @@
-import { isCommitSha, trimOptionalString as trimmed, toIsoUtc } from "@t2code/source-control-core/server/pullRequestUtils";
+import {
+  isCommitSha,
+  trimOptionalString as trimmed,
+  toIsoUtc,
+} from "@t2code/source-control-core/server/pullRequestUtils";
 import type { ProviderCheck } from "@t2code/source-control-core/server/PullRequestProvider";
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { TrimmedNonEmptyString } from "@t2code/contracts/baseSchemas";
-import type { PullRequestActor, PullRequestCheckStatus, PullRequestComment, PullRequestCommit, PullRequestMergeability, PullRequestReviewThread, PullRequestReviewerCandidate, PullRequestState } from "@t2code/contracts/pullRequest";
+import type {
+  PullRequestActor,
+  PullRequestCheckStatus,
+  PullRequestComment,
+  PullRequestCommit,
+  PullRequestMergeability,
+  PullRequestReviewThread,
+  PullRequestReviewerCandidate,
+  PullRequestState,
+} from "@t2code/contracts/pullRequest";
 import { decodeJsonResult } from "@t2code/shared/schemaJson";
 
 import { dedupeChecks } from "@t2code/source-control-core/server/pullRequestChecks";

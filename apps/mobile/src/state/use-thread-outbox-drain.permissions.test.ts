@@ -1,15 +1,29 @@
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
-import { CommandId, EnvironmentId, MessageId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { attachmentUploadError } from "@t2code/client-runtime/state/attachment-uploads";
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import * as Effect from "effect/Effect";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as Atom from "effect/reactivity/Atom";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { threadOutboxRetryDelayMs, type QueuedThreadMessage } from "./thread-outbox-model";
+import { usePendingTaskListActions } from "../features/home/usePendingTaskListActions";
+import { appAtomRegistry } from "./atom-registry";
+import { buildPendingNewTasks } from "./pending-new-tasks-model";
+import { pendingThreadCreationOutcomesAtom } from "./pending-thread-creation";
+import { environmentSession } from "./session";
+import { dispatchingQueuedMessageIdsAtom, editingQueuedMessageIdsAtom } from "./use-thread-outbox";
+import { workspaceConnections } from "./workspace";
+import { attachmentUploadError } from "@t2code/client-runtime/state/attachment-uploads";
+import { createThreadOutboxDelivery } from "./use-thread-outbox-drain";
 
 const state = vi.hoisted(() => ({
   draftText: "Keep this draft separate",
@@ -200,16 +214,7 @@ vi.mock("./use-composer-drafts", async () => {
   };
 });
 
-import { usePendingTaskListActions } from "../features/home/usePendingTaskListActions";
-import { appAtomRegistry } from "./atom-registry";
-import { buildPendingNewTasks } from "./pending-new-tasks-model";
-import { pendingThreadCreationOutcomesAtom } from "./pending-thread-creation";
-import { environmentSession } from "./session";
-import { dispatchingQueuedMessageIdsAtom, editingQueuedMessageIdsAtom } from "./use-thread-outbox";
-
 const sendingMessageIds = () => Object.keys(appAtomRegistry.get(dispatchingQueuedMessageIdsAtom));
-import { createThreadOutboxDelivery } from "./use-thread-outbox-drain";
-import { workspaceConnections } from "./workspace";
 
 const message = (overrides: Partial<QueuedThreadMessage> = {}): QueuedThreadMessage => ({
   environmentId: EnvironmentId.make("secondary"),

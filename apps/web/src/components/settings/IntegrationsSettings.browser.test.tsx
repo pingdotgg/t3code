@@ -1,5 +1,6 @@
 import { PrimaryConnectionTarget } from "@t2code/client-runtime/connection";
-import { EnvironmentId, ProjectId, ServerConfig } from "@t2code/contracts";
+import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import { ServerConfig } from "@t2code/contracts/server";
 import { DEFAULT_CLIENT_SETTINGS } from "@t2code/contracts/settings";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

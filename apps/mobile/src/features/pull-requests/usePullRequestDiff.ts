@@ -10,7 +10,13 @@ import { useContext, useLayoutEffect, useMemo, useState } from "react";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useEnvironmentQuery } from "../../state/query";
 import { usePullToRefresh } from "../../state/use-pull-to-refresh";
-import { getCachedPullRequestDiffPages, retainPullRequestDiffPage, withWithheldFiles, type PullRequestDiffPage, type WithheldFileLoad } from "./pullRequestDiffPages";
+import {
+  getCachedPullRequestDiffPages,
+  retainPullRequestDiffPage,
+  withWithheldFiles,
+  type PullRequestDiffPage,
+  type WithheldFileLoad,
+} from "./pullRequestDiffPages";
 
 export type PullRequestParams = {
   readonly environmentId: string;

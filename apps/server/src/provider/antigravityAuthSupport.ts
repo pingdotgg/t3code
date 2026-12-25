@@ -21,7 +21,10 @@ import * as AcpErrors from "effect-acp/errors";
 
 import { collectUint8StreamText } from "@t2code/provider-core/server/collectStreamText";
 import type * as AcpSessionRuntime from "@t2code/provider-acp/server/AcpSessionRuntime";
-import { antigravityUserSkillDirectories, resolveAntigravityUserHome } from "./Drivers/AntigravitySkills.ts";
+import {
+  antigravityUserSkillDirectories,
+  resolveAntigravityUserHome,
+} from "./Drivers/AntigravitySkills.ts";
 
 export const ANTIGRAVITY_AUTH_STDOUT_PREFIX =
   "Open the following link to authenticate the ACP server: ";

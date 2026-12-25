@@ -35,7 +35,7 @@ Restart T2 Code on the host (`t2code service restart` for a background service) 
 The host answered but couldn't complete the request. A full disk on the host is one cause.
 
 1. Check that the host has free disk space.
-2. Restart T2 Code on the host (`t3 service restart` for a background service).
+2. Restart T2 Code on the host (`t2 service restart` for a background service).
 3. If it keeps failing, copy the diagnostics from **Details** and look for the trace ID in T2 Code's log on the host.
 
 ## The T2 Connect address does not resolve or answer

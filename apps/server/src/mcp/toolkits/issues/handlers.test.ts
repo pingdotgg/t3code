@@ -1,12 +1,27 @@
-import { CommandId, EnvironmentId, EventId, MessageId, ProjectId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { IssueTrackerKind, type IssueDetail, type IssueTrackerProjectBinding, type ThreadIssueLink } from "@t2code/contracts/issue";
+import {
+  CommandId,
+  EnvironmentId,
+  EventId,
+  MessageId,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
+import {
+  IssueTrackerKind,
+  type IssueDetail,
+  type IssueTrackerProjectBinding,
+  type ThreadIssueLink,
+} from "@t2code/contracts/issue";
 import type { OrchestrationProjectShell } from "@t2code/contracts/orchestrationProject";
 import type { OrchestrationV2DomainEvent } from "@t2code/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
-import { CommandId, EventId, MessageId, RunId, type IssueTrackerProjectBinding, type OrchestrationV2DomainEvent } from "@t2code/contracts";
 import { describe, expect, it } from "@effect/vitest";
-import { IssueTrackerError, type StandaloneIssueTrackerApi } from "@t2code/source-control-core/server/IssueTracker";
+import {
+  IssueTrackerError,
+  type StandaloneIssueTrackerApi,
+} from "@t2code/source-control-core/server/IssueTracker";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -469,15 +484,15 @@ describe("issue toolkit handlers", () => {
       Effect.gen(function* () {
         const harness = yield* makeHarness();
         const result = yield* harness.call("link_issue", {
-          url: "https://github.com/T3Tools/T3Code/issues/7",
+          url: "https://github.com/ExampleOrg/example-repo/issues/7",
         });
         expect(result).toEqual({
           projectId: PROJECT_ID,
           tracker: "github",
           host: "github.com",
-          scope: "t3tools/t3code",
+          scope: "ashutoshpw/t2code",
           key: "7",
-          url: "https://github.com/T3Tools/T3Code/issues/7",
+          url: "https://github.com/ExampleOrg/example-repo/issues/7",
           alreadyLinked: false,
         });
         expect(yield* Ref.get(harness.links)).toEqual([
@@ -490,7 +505,7 @@ describe("issue toolkit handlers", () => {
               scope: "ashutoshpw/t2code",
               key: "7",
             },
-            url: "https://github.com/T3Tools/T3Code/issues/7",
+            url: "https://github.com/ExampleOrg/example-repo/issues/7",
             displayKey: detail.displayKey,
             title: detail.title,
             source: "agent",

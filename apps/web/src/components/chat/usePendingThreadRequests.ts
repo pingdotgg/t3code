@@ -5,19 +5,63 @@ import type { ThreadStructure } from "@t2code/client-runtime/state/shell";
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
 import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
-import type { ProviderApprovalDecision, UserInputAttachments } from "@t2code/contracts/providerPolicy";
-import { type PendingThreadRequests, questionAnswerModel, seedUserInputDraftAnswers, userInputDraftKey } from "@t2code/client-runtime/state/thread-requests";
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import type {
+  ProviderApprovalDecision,
+  UserInputAttachments,
+} from "@t2code/contracts/providerPolicy";
+import {
+  type PendingThreadRequests,
+  questionAnswerModel,
+  seedUserInputDraftAnswers,
+  userInputDraftKey,
+} from "@t2code/client-runtime/state/thread-requests";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { useRef, useState, type RefObject, type SetStateAction } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { type ComposerThreadDraftState, type DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import {
+  type ComposerThreadDraftState,
+  type DraftId,
+  useComposerDraftStore,
+} from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { getUploadedAttachments, refreshExpiredAttachmentUploads, useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
+import {
+  getUploadedAttachments,
+  refreshExpiredAttachmentUploads,
+  useAttachmentUploadStore,
+} from "../../lib/attachmentUploadQueue";
 import { composerDraftContentChanged } from "./composerSend.logic";
-import { buildPendingUserInputAnswers, setPendingUserInputCustomAnswer, togglePendingUserInputOptionSelection, type PendingUserInputDraftAnswer } from "@t2code/client-runtime/state/pending-user-input";
-import { carryDisplacedCustomAnswerIntoPrompt, withdrawDisplacedCustomAnswerFromPrompt, derivePendingUserInputProgress, answerContextRecords, projectPendingUserInputAnswer, threadContextsReferencedByAnswer } from "../../pendingUserInput";
-import { changeQuestionAttachmentPreparation, hasActiveVoiceInputForQuestionRequest, moveDraftAttachments, questionAttachmentDraftId, setQuestionAttachmentsAside, usePendingUserInputAnswers, usePendingUserInputQuestionIndex, useQuestionAttachmentPreparation } from "../../questionAttachments";
-import { derivePendingApprovals, derivePendingUserInputs, type PendingUserInput } from "../../session-logic";
+import {
+  buildPendingUserInputAnswers,
+  setPendingUserInputCustomAnswer,
+  togglePendingUserInputOptionSelection,
+  type PendingUserInputDraftAnswer,
+} from "@t2code/client-runtime/state/pending-user-input";
+import {
+  carryDisplacedCustomAnswerIntoPrompt,
+  withdrawDisplacedCustomAnswerFromPrompt,
+  derivePendingUserInputProgress,
+  answerContextRecords,
+  projectPendingUserInputAnswer,
+  threadContextsReferencedByAnswer,
+} from "../../pendingUserInput";
+import {
+  changeQuestionAttachmentPreparation,
+  hasActiveVoiceInputForQuestionRequest,
+  moveDraftAttachments,
+  questionAttachmentDraftId,
+  setQuestionAttachmentsAside,
+  usePendingUserInputAnswers,
+  usePendingUserInputQuestionIndex,
+  useQuestionAttachmentPreparation,
+} from "../../questionAttachments";
+import {
+  derivePendingApprovals,
+  derivePendingUserInputs,
+  type PendingUserInput,
+} from "../../session-logic";
 import { readEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";

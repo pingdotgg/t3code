@@ -519,7 +519,7 @@ if (process.env.AGENT_DEVICE_DAEMON_BASE_URL) process.exit(2);`,
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-signals-" });
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-device-signals-" });
         const entryPath = path.join(dir, "cli.mjs");
         yield* fs.writeFileString(
           entryPath,
@@ -528,8 +528,8 @@ if (process.env.AGENT_DEVICE_DAEMON_BASE_URL) process.exit(2);`,
         const cmd = yield* bindAgentDeviceLauncher({
           entryPath,
           stateDir: dir,
-          session: "t3-signals",
-          targetArgs: ["--config", "/h.json", "--session", "t3-signals"],
+          session: "t2-signals",
+          targetArgs: ["--config", "/h.json", "--session", "t2-signals"],
         });
         const launcher = yield* Effect.acquireRelease(
           Effect.sync(() =>

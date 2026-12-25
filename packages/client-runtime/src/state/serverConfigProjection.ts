@@ -1,5 +1,13 @@
 import { worstHostPressureLevel } from "@t2code/contracts/resourceTelemetry";
-import { applyServerProviderCheckStamps, applyServerProviderDeltas, applyUsageLimitSourceCheckStamps, expandCompactServerConfig, expandProviderModelCapabilities, type ServerConfig, type ServerConfigStreamEvent } from "@t2code/contracts/server";
+import {
+  applyServerProviderCheckStamps,
+  applyServerProviderDeltas,
+  applyUsageLimitSourceCheckStamps,
+  expandCompactServerConfig,
+  expandProviderModelCapabilities,
+  type ServerConfig,
+  type ServerConfigStreamEvent,
+} from "@t2code/contracts/server";
 import { applyServerSettingsWirePatch } from "@t2code/contracts/settings";
 import { mergeWithDefaultKeybindings } from "@t2code/shared/keybindings";
 import * as Equal from "effect/Equal";
@@ -270,6 +278,17 @@ export function applyServerConfigProjection(
     case "settingsUpdated":
       return Option.map(current, (projection) => {
         const { telemetry, relayTracingAllowed } = event.payload;
+        let environment = projection.config.environment;
+        if (event.payload.spaces !== undefined) {
+          const { spaces: _spaces, ...capabilities } = environment.capabilities;
+          environment = reuseUnchanged(environment, {
+            ...environment,
+            capabilities: {
+              ...capabilities,
+              ...(event.payload.spaces === null ? {} : { spaces: event.payload.spaces }),
+            },
+          });
+        }
         const settings = reuseUnchanged(projection.config.settings, event.payload.settings);
         // A host sends its telemetry status with the push when the status changed.
         const observability = reuseUnchanged(projection.config.observability, {
@@ -280,9 +299,10 @@ export function applyServerConfigProjection(
         return {
           config:
             settings === projection.config.settings &&
+            environment === projection.config.environment &&
             observability === projection.config.observability
               ? projection.config
-              : { ...projection.config, settings, observability },
+              : { ...projection.config, settings, environment, observability },
           latestEvent: event,
           source: "live",
         };

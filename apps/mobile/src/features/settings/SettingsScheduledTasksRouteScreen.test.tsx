@@ -151,7 +151,10 @@ vi.mock("../../state/queries", () => ({
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import { editDraft } from "./scheduledTaskDraft";
-import { scheduledTaskEditorSessionAtom, startScheduledTaskEditor } from "./scheduled-task-editor-state";
+import {
+  scheduledTaskEditorSessionAtom,
+  startScheduledTaskEditor,
+} from "./scheduled-task-editor-state";
 import { SettingsScheduledTaskEditRouteScreen } from "./SettingsScheduledTasksRouteScreen";
 
 let root: Root;

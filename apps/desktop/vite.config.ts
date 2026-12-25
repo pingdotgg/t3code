@@ -36,7 +36,7 @@ const publicConfigDefine = {
 
 // vp pack uses Rolldown directly, without Vite's ?raw loader.
 const rawAssets: Rolldown.Plugin = {
-  name: "t3code:raw-assets",
+  name: "t2code:raw-assets",
   async load(id) {
     if (!id.endsWith("?raw")) return null;
     const file = id.slice(0, -4);

@@ -1,4 +1,12 @@
-import { configuredSecretSources, detectPastedSecret, pastedSecretNameProblem, secretRequestPrivacyNote, secretRequestReference, type PastedSecretSource, type SecretRequestSource } from "@t2code/client-runtime/secret-request";
+import {
+  configuredSecretSources,
+  detectPastedSecret,
+  pastedSecretNameProblem,
+  secretRequestPrivacyNote,
+  secretRequestReference,
+  type PastedSecretSource,
+  type SecretRequestSource,
+} from "@t2code/client-runtime/secret-request";
 import { hasFeatureFlag } from "@t2code/client-runtime/state/server";
 import { AuthProvidersManageScope } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
@@ -10,7 +18,15 @@ import { useId, useState } from "react";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { Button } from "../ui/button";
-import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { SecretInput } from "../settings/SecretInput";

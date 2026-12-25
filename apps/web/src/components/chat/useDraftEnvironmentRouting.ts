@@ -11,15 +11,24 @@ import type { ThreadContextRecord } from "@t2code/contracts/composerContext";
 import type { ScopedProjectRef } from "@t2code/contracts/environment";
 import { type ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { resolveReportedProviderEnabled } from "@t2code/contracts/settings";
-import { type EnvironmentId, type ProviderDriverKind, ProviderInstanceId, resolveReportedProviderEnabled, type ScopedProjectRef, type ThreadContextRecord } from "@t2code/contracts";
-import { scopedThreadKey, scopeProjectRef, scopeThreadRef } from "@t2code/client-runtime/environment";
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t2code/client-runtime/environment";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { isTriagePrompt, replaceTriagePlaybookLink } from "@t2code/shared/triagePrompt";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { shallow } from "zustand/shallow";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { deriveLogicalProjectKeyFromSettings, selectProjectGroupingSettings } from "@t2code/client-runtime/state/project-grouping";
+import {
+  deriveLogicalProjectKeyFromSettings,
+  selectProjectGroupingSettings,
+} from "@t2code/client-runtime/state/project-grouping";
 import { useComposerDraftStore, DraftId } from "../../composerDraftStore";
 import { type EnvironmentPresentation, useEnvironmentProviders } from "../../state/environments";
 import { currentClientMetadata } from "../../connection/platform";

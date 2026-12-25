@@ -1,6 +1,6 @@
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
-import { msg, T, useGT, getMessages, useMessages } from "gt-react";
-import { useEffect, useState, useEffectEvent } from "react";
+import { getMessages, useMessages, msg, T, useGT } from "gt-react";
+import { useEffectEvent, useEffect, useState } from "react";
 import template from "./fontViewer.html?raw";
 import css from "./fontViewer.css?inline";
 import { previewHtml } from "./previewHtml";

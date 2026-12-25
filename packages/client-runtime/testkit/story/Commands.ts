@@ -1,8 +1,20 @@
-import type { AuthEnvironmentScope, AuthSessionState, EnvironmentAuthorizationError } from "@t2code/contracts/auth";
+import type {
+  AuthEnvironmentScope,
+  AuthSessionState,
+  EnvironmentAuthorizationError,
+} from "@t2code/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t2code/contracts/environment";
-import { PeerLink, PeerLinkSummary, type PeerLinkSummary as PeerLinkSummaryType } from "@t2code/contracts/peerLink";
-import { ProjectReadFileError, ProjectReadFileResult, type ProjectReadFileResult as ProjectReadFileResultType } from "@t2code/contracts/project";
+import {
+  PeerLink,
+  PeerLinkSummary,
+  type PeerLinkSummary as PeerLinkSummaryType,
+} from "@t2code/contracts/peerLink";
+import {
+  ProjectReadFileError,
+  ProjectReadFileResult,
+  type ProjectReadFileResult as ProjectReadFileResultType,
+} from "@t2code/contracts/project";
 import { WS_METHODS } from "@t2code/contracts/rpc";
 import { expect } from "@effect/vitest";
 import * as Cause from "effect/Cause";
@@ -17,7 +29,13 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
-import { requestGuarded, runStreamGuarded, type EnvironmentRpcInput, type EnvironmentStreamCommandRpcTag, type EnvironmentUnaryRpcTag } from "../../src/rpc/client.ts";
+import {
+  requestGuarded,
+  runStreamGuarded,
+  type EnvironmentRpcInput,
+  type EnvironmentStreamCommandRpcTag,
+  type EnvironmentUnaryRpcTag,
+} from "../../src/rpc/client.ts";
 import { createCommandPermissions } from "../../src/state/commandPermissions.ts";
 import type { EnvironmentProject } from "../../src/state/models.ts";
 import { createPeerLinkEnvironmentAtoms } from "../../src/state/peerLinks.ts";
@@ -25,7 +43,15 @@ import { createProjectEnvironmentAtoms } from "../../src/state/projectCommands.t
 import { createEnvironmentSessionAtoms } from "../../src/state/session.ts";
 import type { FakeHost, FakeHostOptions, FakeSessionOverride } from "../FakeHost.ts";
 import { Client, Host, doStep, expectStep } from "./Actors.ts";
-import { awaitAtom, awaitAtomSuccess, createStoryStore, makeAtomRuntime, type ClientStoryState, type HostRef, type StoryStep } from "./Runner.ts";
+import {
+  awaitAtom,
+  awaitAtomSuccess,
+  createStoryStore,
+  makeAtomRuntime,
+  type ClientStoryState,
+  type HostRef,
+  type StoryStep,
+} from "./Runner.ts";
 
 const encodePeerLink = Schema.encodeSync(PeerLink);
 const encodePeerLinksList = Schema.encodeSync(

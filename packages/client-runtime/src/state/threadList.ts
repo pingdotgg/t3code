@@ -1,16 +1,37 @@
 import { ProjectId, type EnvironmentId, type ThreadId } from "@t2code/contracts/baseSchemas";
-import { foldSearchQuery, isMessageWordMatch, rankSearchItems, scoreThreadSearch, type ThreadSearchSubject } from "@t2code/shared/paletteSearch";
+import {
+  foldSearchQuery,
+  isMessageWordMatch,
+  rankSearchItems,
+  scoreThreadSearch,
+  type ThreadSearchSubject,
+} from "@t2code/shared/paletteSearch";
 
 import { scopeThreadRef, scopedThreadKey } from "../environment/scoped.ts";
 import { threadKey as threadEntityKey } from "./entities.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import type { OlderSettledScope } from "./olderSettledThreads.ts";
-import { isThreadWorking, sortInboxThreadsByReturn, sortWorkingThreadsBySend } from "./threadInbox.ts";
-import { insertLead, threadSearchMatchKey, threadSearchSubject, type ThreadSearchShell, type EnvironmentThreadSearchMatch } from "./threadSearch.ts";
+import {
+  isThreadWorking,
+  sortInboxThreadsByReturn,
+  sortWorkingThreadsBySend,
+} from "./threadInbox.ts";
+import {
+  insertLead,
+  threadSearchMatchKey,
+  threadSearchSubject,
+  type ThreadSearchShell,
+  type EnvironmentThreadSearchMatch,
+} from "./threadSearch.ts";
 import { adjacentGroupMembers, placePinnedGroups } from "./threadGroups.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
 import { isShownUnderParent, movedThreadCopyKeys } from "./threadShell.ts";
-import { sortActiveThreadsByOrderKey, sortPinnedThreadsByOrderKey, sortSettledThreads, type SettledThreadTimestampInput } from "./threadSort.ts";
+import {
+  sortActiveThreadsByOrderKey,
+  sortPinnedThreadsByOrderKey,
+  sortSettledThreads,
+  type SettledThreadTimestampInput,
+} from "./threadSort.ts";
 
 export const THREAD_LIST_SETTLED_INITIAL_COUNT = 10;
 export const THREAD_LIST_SETTLED_PAGE_COUNT = 25;

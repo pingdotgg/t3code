@@ -4,7 +4,7 @@ import type {
   SpaceSharedDataSource,
   SpaceSharedDatabaseRow,
   SpaceSharedDatabaseView,
-} from "@t2code/contracts";
+} from "@t2code/contracts/spacePageShareDatabase";
 import { groupLabel } from "@t2code/client-runtime/spaces";
 import type { MouseEvent, ReactNode } from "react";
 

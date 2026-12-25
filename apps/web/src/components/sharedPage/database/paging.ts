@@ -4,7 +4,7 @@ import type {
   SpaceSharedDatabaseWindow,
   SpaceSharedGroupBucket,
   SpaceSharedOption,
-} from "@t2code/contracts";
+} from "@t2code/contracts/spacePageShareDatabase";
 import type { SpaceRelatedPage } from "@t2code/contracts/spaces";
 
 import type { Fetched, Problem } from "./request";

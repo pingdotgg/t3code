@@ -1,9 +1,25 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import { hostReportsMoveBlockers, threadCanMoveNow } from "@t2code/client-runtime/state/peerLinks";
-import { canHideHostPressureUntilClear, type HostPressureHide, HostPressureDismissals, hideHostPressure, hostPressureExplanation, hostPressureSummary, hostPressureTitle, macOSMemoryMessage, shownHostPressureKinds } from "@t2code/client-runtime/host-pressure-dismissals";
+import {
+  canHideHostPressureUntilClear,
+  type HostPressureHide,
+  HostPressureDismissals,
+  hideHostPressure,
+  hostPressureExplanation,
+  hostPressureSummary,
+  hostPressureTitle,
+  macOSMemoryMessage,
+  shownHostPressureKinds,
+} from "@t2code/client-runtime/host-pressure-dismissals";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { HOST_PRESSURE_KINDS, hostPressureRanking, type HostPressure, type HostPressureAgent, type HostPressureKind } from "@t2code/contracts/resourceTelemetry";
+import {
+  HOST_PRESSURE_KINDS,
+  hostPressureRanking,
+  type HostPressure,
+  type HostPressureAgent,
+  type HostPressureKind,
+} from "@t2code/contracts/resourceTelemetry";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import { CalendarClockIcon, CircleCheckIcon, ClockIcon, TriangleAlertIcon } from "lucide-react";

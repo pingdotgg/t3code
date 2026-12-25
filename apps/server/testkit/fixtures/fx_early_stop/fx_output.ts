@@ -2,7 +2,15 @@ import { assert } from "@effect/vitest";
 import type { ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import { assertBaseProjection, assertSemanticProjectionIntegrity, assertUserMessagesInclude, assertVisibleTurnItemsMirrorLocalTurnItems, projectionFor, SIMPLE_PROMPT, TURN_INTERRUPT_PROMPT } from "../shared.ts";
+import {
+  assertBaseProjection,
+  assertSemanticProjectionIntegrity,
+  assertUserMessagesInclude,
+  assertVisibleTurnItemsMirrorLocalTurnItems,
+  projectionFor,
+  SIMPLE_PROMPT,
+  TURN_INTERRUPT_PROMPT,
+} from "../shared.ts";
 
 export function assertFxEarlyStopOutput(
   result: OrchestratorV2ScenarioResult,

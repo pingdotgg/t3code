@@ -7,7 +7,7 @@ import {
   type SpacePageNavigationTarget,
 } from "@t2code/client-runtime/spaces";
 import { resolveProviderInstanceDisplayName } from "@t2code/client-runtime/state/provider-instance-display";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type {
   SpaceBlockId,
   SpacePageRevisionEntry,

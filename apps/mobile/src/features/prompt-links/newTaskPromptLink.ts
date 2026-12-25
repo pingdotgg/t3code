@@ -1,12 +1,35 @@
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import * as Dialog from "../../components/ui/Dialog";
-import { StackActions, type NavigationState, type PartialState, type StackActionType } from "@react-navigation/native";
-import { availableScratchWorkspaceRoot, getCloneDirectoryName } from "@t2code/client-runtime/operations/projects";
-import { findPromptLinkProjects, findPromptLinkPullRequestThread, parseNewThreadLink, resolvePromptLinkModelSelection } from "@t2code/client-runtime/prompt-links";
-import { executeAtomQuery, isAtomCommandInterrupted, runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  StackActions,
+  type NavigationState,
+  type PartialState,
+  type StackActionType,
+} from "@react-navigation/native";
+import {
+  availableScratchWorkspaceRoot,
+  getCloneDirectoryName,
+} from "@t2code/client-runtime/operations/projects";
+import {
+  findPromptLinkProjects,
+  findPromptLinkPullRequestThread,
+  parseNewThreadLink,
+  resolvePromptLinkModelSelection,
+} from "@t2code/client-runtime/prompt-links";
+import {
+  executeAtomQuery,
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { type LinkedPrompt, type PromptLinkPullRequest, type PromptLinkRepository, promptLinkRepositoryName } from "@t2code/shared/promptLinks";
+import {
+  type LinkedPrompt,
+  type PromptLinkPullRequest,
+  type PromptLinkRepository,
+  promptLinkRepositoryName,
+} from "@t2code/shared/promptLinks";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AsyncResult from "effect/reactivity/AsyncResult";
 import { getMessages, msg, type M } from "gt-react-native";
@@ -20,10 +43,22 @@ import { environmentProjects, projectEnvironment } from "../../state/projects";
 import { composerPullRequests } from "../../state/pull-requests";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { environmentThreadShells } from "../../state/threads";
-import { createNewTaskDraft, setComposerDraftText, updateComposerDraftSettings, waitForComposerDraftsLoaded } from "../../state/use-composer-drafts";
+import {
+  createNewTaskDraft,
+  setComposerDraftText,
+  updateComposerDraftSettings,
+  waitForComposerDraftsLoaded,
+} from "../../state/use-composer-drafts";
 import { workspaceConnections, workspaceStateAtom } from "../../state/workspace";
 import { applyLinkedPromptToThreadDraft, showPromptLinkNotice } from "./prompt-link-actions";
-import { latestThreadEnvironmentIds, promptLinkNotice, promptLinkScratchEnvironmentId, promptLinkSearchFromParams, stepPendingPromptLink, withoutPromptLinkParams } from "./prompt-link-model";
+import {
+  latestThreadEnvironmentIds,
+  promptLinkNotice,
+  promptLinkScratchEnvironmentId,
+  promptLinkSearchFromParams,
+  stepPendingPromptLink,
+  withoutPromptLinkParams,
+} from "./prompt-link-model";
 
 // Found at any depth, both in the parsed link and on the live stack, so the two never disagree on
 // whether the link has landed.

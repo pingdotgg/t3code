@@ -12,13 +12,29 @@ import * as PlatformError from "effect/PlatformError";
 import * as Semaphore from "effect/Semaphore";
 import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import { IssueTrackerAccountId, IssueTrackerConnectionError, IssueTrackerKind, type IssueTrackerBindProjectInput, type IssueTrackerConnectInput, type IssueTrackerConnection, type IssueTrackerConnectionList } from "@t2code/contracts/issue";
-import { isStandaloneIssueTracker, type IssueTrackerCredential, type StandaloneIssueTrackerApi } from "@t2code/source-control-core/server/IssueTracker";
+import {
+  IssueTrackerAccountId,
+  IssueTrackerConnectionError,
+  IssueTrackerKind,
+  type IssueTrackerBindProjectInput,
+  type IssueTrackerConnectInput,
+  type IssueTrackerConnection,
+  type IssueTrackerConnectionList,
+} from "@t2code/contracts/issue";
+import {
+  isStandaloneIssueTracker,
+  type IssueTrackerCredential,
+  type StandaloneIssueTrackerApi,
+} from "@t2code/source-control-core/server/IssueTracker";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as IssueService from "./IssueService.ts";
-import { decodeIssueTrackerCredential, encodeIssueTrackerCredential, issueTrackerSecretName } from "./IssueTrackerHostLive.ts";
+import {
+  decodeIssueTrackerCredential,
+  encodeIssueTrackerCredential,
+  issueTrackerSecretName,
+} from "./IssueTrackerHostLive.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
 const decoder = new TextDecoder();

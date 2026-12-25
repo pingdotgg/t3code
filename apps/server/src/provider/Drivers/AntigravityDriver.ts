@@ -1,3 +1,4 @@
+import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t2code/contracts/model";
 import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
 import { RuntimeMode } from "@t2code/contracts/providerPolicy";
@@ -5,13 +6,24 @@ import { type ProviderInstallState, ProviderSetupError } from "@t2code/contracts
 import type { ServerProvider } from "@t2code/contracts/server";
 import { AntigravitySettings } from "@t2code/contracts/settings";
 import { settingsSecretLiteral } from "@t2code/contracts/settingsSecretValue";
-import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
-import { ANTIGRAVITY_DEFAULT_MODEL, AntigravitySettings, ProviderDriverKind, type ProviderInstallState, ProviderSetupError, RuntimeMode, type ServerProvider, settingsSecretLiteral } from "@t2code/contracts";
-import { createProviderVersionAdvisory, homebrewOwnershipFromCommandPath, isNixStoreCommandPath, makeManualOnlyProviderMaintenanceCapabilities, makeProviderMaintenanceCapabilities, normalizeCommandPath, type ProviderMaintenanceCapabilities } from "@t2code/provider-core/server/maintenanceResolver";
+import {
+  createProviderVersionAdvisory,
+  homebrewOwnershipFromCommandPath,
+  isNixStoreCommandPath,
+  makeManualOnlyProviderMaintenanceCapabilities,
+  makeProviderMaintenanceCapabilities,
+  normalizeCommandPath,
+  type ProviderMaintenanceCapabilities,
+} from "@t2code/provider-core/server/maintenanceResolver";
 import type { ProviderMaintenanceManagedAction } from "@t2code/provider-core/server/maintenance";
 import { writeFileStringAtomically } from "@t2code/shared/atomicWrite";
 import * as HostProcess from "@t2code/shared/HostProcess";
-import { NodeRuntimeUnavailableError, nodeRuntimeUnavailableMessage, resolveNodeExecutable, resolveSelfInvocation } from "@t2code/shared/nodeRuntime";
+import {
+  NodeRuntimeUnavailableError,
+  nodeRuntimeUnavailableMessage,
+  resolveNodeExecutable,
+  resolveSelfInvocation,
+} from "@t2code/shared/nodeRuntime";
 import { resolveSpawnCommand } from "@t2code/shared/shell";
 import * as Digest from "effect/crypto/Digest";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
@@ -30,30 +42,66 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as AcpErrors from "effect-acp/errors";
 
-import { makeLazyProviderAdapter, makeLazyProviderTextGeneration } from "@t2code/provider-core/server/lazyAdapter";
+import {
+  makeLazyProviderAdapter,
+  makeLazyProviderTextGeneration,
+} from "@t2code/provider-core/server/lazyAdapter";
 import { acpSelectionTransition } from "@t2code/provider-core/server/selectionTransition";
 import * as ProviderHost from "@t2code/provider-core/server/ProviderHost";
-import { antigravityExpandsSkillsConfigHome, antigravityModelOptions, AntigravityProviderCapabilities, antigravityServesT2Code, antigravitySessionMode, isAntigravityTextGenerationAvailable, legacyAntigravityFamily, OPEN_MODEL_ACCESS_RELEASE } from "../acp/AntigravityConfig.ts";
+import {
+  antigravityExpandsSkillsConfigHome,
+  antigravityModelOptions,
+  AntigravityProviderCapabilities,
+  antigravityServesT2Code,
+  antigravitySessionMode,
+  isAntigravityTextGenerationAvailable,
+  legacyAntigravityFamily,
+  OPEN_MODEL_ACCESS_RELEASE,
+} from "../acp/AntigravityConfig.ts";
 import { makeAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import { isLauncherExecutable } from "../localBinaryProbe.ts";
 import { brokenRuntimeError } from "../providerCompatibility.ts";
 import * as AntigravityUsage from "./AntigravityUsage.ts";
-import { ANTIGRAVITY_HELPER_RESOURCE_MESSAGE, AntigravityHelperResourceError, antigravityAuthConfigIssue, antigravityAuthLabel, antigravityAuthUsesBrowser, buildAntigravityAcpSpawnInput, isAntigravitySignInRequiredError, prepareAntigravityProfile, resolveAntigravityInstanceDirectories, type AntigravityAuthConfig } from "../antigravityAuthSupport.ts";
+import {
+  ANTIGRAVITY_HELPER_RESOURCE_MESSAGE,
+  AntigravityHelperResourceError,
+  antigravityAuthConfigIssue,
+  antigravityAuthLabel,
+  antigravityAuthUsesBrowser,
+  buildAntigravityAcpSpawnInput,
+  isAntigravitySignInRequiredError,
+  prepareAntigravityProfile,
+  resolveAntigravityInstanceDirectories,
+  type AntigravityAuthConfig,
+} from "../antigravityAuthSupport.ts";
 import type { AntigravityAcpRuntimeInput } from "../acp/AntigravityAcpSupport.ts";
 import type * as AcpSessionRuntime from "@t2code/provider-acp/server/AcpSessionRuntime";
 import type { ServerProviderDraft } from "@t2code/provider-core/server/snapshotProbe";
-import { removeAntigravitySessionFiles, retireAntigravityRuntimeTempDirs } from "../acp/AntigravitySessionFiles.ts";
+import {
+  removeAntigravitySessionFiles,
+  retireAntigravityRuntimeTempDirs,
+} from "../acp/AntigravitySessionFiles.ts";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t2code/provider-core/server/ProviderContinuationRequests";
 import type { AntigravityAdapterRuntimeInput } from "../../orchestration-v2/Adapters/AntigravityAdapter.ts";
 import { ProviderDriverError } from "../Errors.ts";
-import { AntigravityProbeIncompatibility, makeAntigravityProvider } from "../AntigravityProvider.ts";
+import {
+  AntigravityProbeIncompatibility,
+  makeAntigravityProvider,
+} from "../AntigravityProvider.ts";
 import { makeAntigravityUsageProbe } from "../antigravityUsageLimits.ts";
 import * as ProviderEventLoggers from "@t2code/provider-core/server/ProviderEventLoggers";
 import * as ModelCatalog from "@t2code/provider-core/server/ModelCatalog";
-import { defaultProviderContinuationIdentity, type ProviderDriver, type ProviderInstance } from "@t2code/provider-core/server/driver";
-import { mergeProviderInstanceEnvironment, withVendorCliInstallPath } from "@t2code/provider-core/server/instanceEnvironment";
+import {
+  defaultProviderContinuationIdentity,
+  type ProviderDriver,
+  type ProviderInstance,
+} from "@t2code/provider-core/server/driver";
+import {
+  mergeProviderInstanceEnvironment,
+  withVendorCliInstallPath,
+} from "@t2code/provider-core/server/instanceEnvironment";
 import { DeferringFailedCheck } from "@t2code/provider-core/server/managedProvider";
 import { withInstanceIdentity } from "@t2code/provider-core/server/instanceIdentity";
 import { readProviderStatusCache, resolveProviderStatusCachePath } from "../providerStatusCache.ts";

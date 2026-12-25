@@ -1,4 +1,5 @@
-import { Option, Schema } from "effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import {
   SPACE_TITLE_PROPERTY_ID,
   SpaceKnownDatabaseProperty,

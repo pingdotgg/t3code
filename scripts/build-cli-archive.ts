@@ -16,20 +16,33 @@ import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { fromYaml } from "@t2code/shared/schemaYaml";
 import { resolveSpawnCommand } from "@t2code/shared/shell";
-import rootPackageJson from "../package.json" with { type: "json" };
-import serverPackageJson from "../apps/server/package.json" with { type: "json" };
-
-import { assertStagedPathWithinStageDir, createStagePatchedDependencies, createStageWorkspaceConfig, pruneCursorSdkBuilds, pruneOnnxBindings, resolveFffNativeDependencies, STAGE_INSTALL_ARGS, wslRuntimeArchiveStem } from "./build-desktop-artifact.ts";
+import {
+  assertStagedPathWithinStageDir,
+  createStagePatchedDependencies,
+  createStageWorkspaceConfig,
+  pruneCursorSdkBuilds,
+  pruneOnnxBindings,
+  resolveFffNativeDependencies,
+  STAGE_INSTALL_ARGS,
+  wslRuntimeArchiveStem,
+} from "./build-desktop-artifact.ts";
 import { assertLinuxArm64PageCompatibility } from "./lib/linux-arm64-sea.ts";
 import { selectCliRuntimeExternalDependencies } from "./lib/cli-external-packages.ts";
 import { signWithJsign } from "./lib/windows-jsign.ts";
 import { windowsSystemTar } from "./lib/windows-tar.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
-import { cliArchivePlatformKey as sharedCliArchivePlatformKey, cliArchiveFileName as sharedCliArchiveFileName, cliArchiveStem as sharedCliArchiveStem, type CliArchivePlatformKey } from "@t2code/shared/cliRelease";
+import {
+  cliArchivePlatformKey as sharedCliArchivePlatformKey,
+  cliArchiveFileName as sharedCliArchiveFileName,
+  cliArchiveStem as sharedCliArchiveStem,
+  type CliArchivePlatformKey,
+} from "@t2code/shared/cliRelease";
+
+import rootPackageJson from "../package.json" with { type: "json" };
+import serverPackageJson from "../apps/server/package.json" with { type: "json" };
 
 const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
 const BuildArch = Schema.Literals(["arm64", "x64"]);
@@ -627,7 +640,7 @@ const signWindowsExecutable = Effect.fn("signWindowsExecutable")(function* (
 // may get a fixed time.
 const HASHED_WEB_ASSET = /^client\/assets\/[^/]+-[\w-]{8}(\.[^/]+)?$/;
 const changesEveryRelease = (name: string) =>
-  name === "t3" ||
+  name === "t2" ||
   (/^client\/(?!assets$)/.test(name) &&
     (!HASHED_WEB_ASSET.test(name) || /\.(js|css|json)$/.test(name)));
 const changesOften = (name: string) => /^node_modules\/@cursor(\/|$)/.test(name);
@@ -739,6 +752,12 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
     input.platform === "linux"
       ? wslRuntimeArchiveStem(input.arch)
       : cliArchiveStem(input.version, input.platform, input.arch);
+  if (stem === undefined) {
+    return yield* new CliArchiveUnsupportedTargetError({
+      platform: input.platform,
+      arch: input.arch,
+    });
+  }
   const stageRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t2-cli-archive-" });
   const contentDir = path.join(stageRoot, stem);
   yield* fs.makeDirectory(contentDir, { recursive: true });

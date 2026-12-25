@@ -1,9 +1,24 @@
-import type { CheckpointId, CheckpointRef, CheckpointScopeId, MessageId, RunId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2CheckpointFileTotals, OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
+import type {
+  CheckpointId,
+  CheckpointRef,
+  CheckpointScopeId,
+  MessageId,
+  RunId,
+} from "@t2code/contracts/baseSchemas";
+import type {
+  OrchestrationV2CheckpointFileTotals,
+  OrchestrationV2ThreadProjection,
+} from "@t2code/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 
 import { needsWorkspaceBasenameLookup } from "../workspaceBasenameLookup.ts";
-import { deriveTurnRepositoryChanges, isRelativePathInsideFolder, repositoryCheckpointScopeIds, repositoryFilePath, type TurnRepositoryChanges } from "./threadRepositories.ts";
+import {
+  deriveTurnRepositoryChanges,
+  isRelativePathInsideFolder,
+  repositoryCheckpointScopeIds,
+  repositoryFilePath,
+  type TurnRepositoryChanges,
+} from "./threadRepositories.ts";
 
 export function findRevertCheckpoint(
   projection:

@@ -12,22 +12,49 @@ import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/re
 import { useWorktreeSetup } from "./use-worktree-setup";
 import { worktreeSetupAgentStarted } from "@t2code/client-runtime/worktree-setup";
 import { AppBar, type AppBarMenu, type AppBarMenuItem } from "../../components/ui/AppBar";
-import { backgroundWorkRefusedRunId, isBackgroundWorkRefusal } from "@t2code/client-runtime/state/thread-execution";
+import {
+  backgroundWorkRefusedRunId,
+  isBackgroundWorkRefusal,
+} from "@t2code/client-runtime/state/thread-execution";
 import { resolveThreadRequest } from "@t2code/client-runtime/state/thread-status";
 import { threadHandoffClosesComposer } from "@t2code/client-runtime/state/peerLinks";
-import { StackActions, useIsFocused, useNavigation, useRoute, type StaticScreenProps } from "@react-navigation/native";
-import { createContext, use, useEffect, useEffectEvent, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import {
+  StackActions,
+  useIsFocused,
+  useNavigation,
+  useRoute,
+  type StaticScreenProps,
+} from "@react-navigation/native";
+import {
+  createContext,
+  use,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { msg, useGT, useMessages } from "gt-react-native";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 import { useAtomValue } from "@effect/atom-react";
-import { AuthOrchestrationOperateScope, AuthTerminalOperateScope, AuthTerminalReadScope } from "@t2code/contracts/auth";
+import {
+  AuthOrchestrationOperateScope,
+  AuthTerminalOperateScope,
+  AuthTerminalReadScope,
+} from "@t2code/contracts/auth";
 import { EnvironmentId, MessageId, ThreadId, type RunId } from "@t2code/contracts/baseSchemas";
 import { isProviderNativeSubagentThread } from "@t2code/contracts/orchestrationV2";
 import type { ProjectScript } from "@t2code/contracts/project";
 import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
-import { projectScriptCwd, projectScriptRuntimeEnv, projectScriptTerminalInput, resolveProjectScripts } from "@t2code/shared/projectScripts";
+import {
+  projectScriptCwd,
+  projectScriptRuntimeEnv,
+  projectScriptTerminalInput,
+  resolveProjectScripts,
+} from "@t2code/shared/projectScripts";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useConnectionsReady, workspaceConnections } from "../../state/workspace";
 import { useEnvironmentShellReadiness, useShellRemovedThread } from "../../state/shell";
@@ -57,13 +84,30 @@ import { useEnvironmentPresentation } from "../../state/presentation";
 import { useRemoteEnvironmentRuntime } from "../../state/use-remote-environment-registry";
 import { useKnownTerminalSessions } from "../../state/use-terminal-session";
 import { uuidv4 } from "../../lib/uuid";
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
-import { useQuietVisibleTurnItemsValue, useSelectedThreadOutline, useThreadStructureValue, useSelectedThreadDetailError, useSelectedThreadDetailHistory, useSelectedThreadDetailStatus } from "../../state/use-thread-detail";
+import {
+  useQuietVisibleTurnItemsValue,
+  useSelectedThreadOutline,
+  useThreadStructureValue,
+  useSelectedThreadDetailError,
+  useSelectedThreadDetailHistory,
+  useSelectedThreadDetailStatus,
+} from "../../state/use-thread-detail";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { GitActionProgressOverlay } from "./GitActionProgressOverlay";
-import { buildTerminalMenuSessions, nextOpenTerminalId, resolveProjectScriptTerminalId } from "../terminal/terminalMenu";
-import { resolvePreferredThreadWorktreePath, stagePendingTerminalLaunch } from "../terminal/terminalLaunchContext";
+import {
+  buildTerminalMenuSessions,
+  nextOpenTerminalId,
+  resolveProjectScriptTerminalId,
+} from "../terminal/terminalMenu";
+import {
+  resolvePreferredThreadWorktreePath,
+  stagePendingTerminalLaunch,
+} from "../terminal/terminalLaunchContext";
 import type { ThreadDetailScreenProps } from "./ThreadDetailScreen";
 import { ThreadScreenBinding, ThreadScreenFallback, ThreadScreenHost } from "./ThreadScreenHost";
 import { draftRouteIdentity } from "./thread-route-state";
@@ -79,33 +123,62 @@ import { useSelectedThreadWorktree } from "../../state/use-selected-thread-workt
 import { useMissingWorkspace } from "./useThreadWorkspace";
 import { threadComposerErrorsAtom } from "../../state/thread-composer-error";
 import { useThreadComposerState } from "../../state/use-thread-composer-state";
-import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "@t2code/client-runtime/state/models";
+import type {
+  ThreadStructure,
+  ThreadStructureVisibleTurnItem,
+} from "@t2code/client-runtime/state/models";
 import { resolveMergeBackTargetThreadId } from "@t2code/client-runtime/state/thread-relationships";
 import { resolveProjectDisplayTitle } from "@t2code/client-runtime/state/project-grouping";
 import { scratchProjectDefaultLabel } from "@t2code/client-runtime/state/scratch-project-title";
 import { type EnvironmentProject, SYNCING_SHOW_DELAY_MS } from "@t2code/client-runtime/state/shell";
 import { resolveLatestMergeBackRun } from "@t2code/client-runtime/state/thread-workflows";
-import { threadEnvironment, unconfirmedEnvironmentAtom, useThreadFamily } from "../../state/threads";
+import {
+  threadEnvironment,
+  unconfirmedEnvironmentAtom,
+  useThreadFamily,
+} from "../../state/threads";
 import { threadErrorText, type ThreadSyncError } from "@t2code/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t2code/client-runtime/state/turn-item-presentation";
 import { useProjects, useSideChats } from "../../state/entities";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
-import { projectThreadContentPresentation, THREAD_CONTENT_READY, threadSyncStatusLabel } from "./threadContentPresentation";
-import { Inspector, useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../layout/AdaptiveWorkspaceLayout";
+import {
+  projectThreadContentPresentation,
+  THREAD_CONTENT_READY,
+  threadSyncStatusLabel,
+} from "./threadContentPresentation";
+import {
+  Inspector,
+  useAdaptiveWorkspaceLayout,
+  useWorkspacePaneState,
+} from "../layout/AdaptiveWorkspaceLayout";
 import { ThreadFileNavigatorPane } from "../files/thread-file-navigator-pane";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import type { InspectorContent } from "../layout/inspector-panes";
-import { reopenedThreadOutcome, threadDetailErrorIsCurrent, threadRouteConnectionWait, threadRouteIsHydrating, threadRouteOpensDraft, threadUnavailableReason, type ThreadUnavailableReason } from "./thread-route-hydration";
+import {
+  reopenedThreadOutcome,
+  threadDetailErrorIsCurrent,
+  threadRouteConnectionWait,
+  threadRouteIsHydrating,
+  threadRouteOpensDraft,
+  threadUnavailableReason,
+  type ThreadUnavailableReason,
+} from "./thread-route-hydration";
 import { ThreadHeader } from "./ThreadHeader";
 import { resumeThread } from "@t2code/client-runtime/state/resume-thread";
-import { useAndroidWorkspaceBack, useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
+import {
+  useAndroidWorkspaceBack,
+  useWorkspaceBackNavigation,
+} from "../layout/workspace/useAndroidWorkspaceNavigation";
 import { ThreadInspectorHeader, type ThreadInspectorPresentation } from "./thread-inspector-header";
 import { InspectorContentScope, ThreadInspectorPreview } from "./thread-inspector-preview";
 import { useStartSideChat } from "./useStartSideChat";
 import { useThreadStatusAnnouncements } from "./useThreadStatusAnnouncements";
 import type { ThreadInspectorMode, ThreadInspectorTarget } from "./thread-inspector-navigation";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
-import { forgetWorkspaceThread, workspaceThreadReopening } from "../layout/workspace/workspace-selection-store";
+import {
+  forgetWorkspaceThread,
+  workspaceThreadReopening,
+} from "../layout/workspace/workspace-selection-store";
 
 const selectHasDeferredTurnWork = (rows: ReadonlyArray<ThreadStructureVisibleTurnItem>) =>
   rows.some((row) => row.item.deferredWork?.deferredTurn === true);

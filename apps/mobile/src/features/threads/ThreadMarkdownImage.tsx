@@ -25,8 +25,17 @@ import { useImageAssetUrlState } from "../../state/assets";
 import { WorkspaceMutationIdContext } from "./workspaceMutationIdContext";
 import { ZoomableImagePressable } from "./ZoomableImagePressable";
 import { filePreviewSourceIdentifier } from "../../lib/filePreviewGallery";
-import { decodeDataUriComponent, INLINE_SVG_DATA_URL, SVG_BASE64_MARKER } from "../../lib/svgDataUrl";
-import { MARKDOWN_IMAGE_MAX_WIDTH, type MarkdownImageDisplaySize, resolveMarkdownImageDisplaySize, resolveSvgImageSize } from "./markdownImageSize";
+import {
+  decodeDataUriComponent,
+  INLINE_SVG_DATA_URL,
+  SVG_BASE64_MARKER,
+} from "../../lib/svgDataUrl";
+import {
+  MARKDOWN_IMAGE_MAX_WIDTH,
+  type MarkdownImageDisplaySize,
+  resolveMarkdownImageDisplaySize,
+  resolveSvgImageSize,
+} from "./markdownImageSize";
 
 /** Use known feed width immediately; later image measurement would move already-positioned rows. */
 export const MarkdownImageAvailableWidthContext = createContext(0);

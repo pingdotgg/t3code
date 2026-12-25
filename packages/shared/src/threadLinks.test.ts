@@ -318,8 +318,8 @@ describe("thread links", () => {
     }
     // Code spans and autolinks bind tighter than link brackets.
     for (const literal of [
-      "See [label `](t3-thread://v2/local/t1)`",
-      "[see <https://example.com/a](t3-thread://v2/local/t1)>",
+      "See [label `](t2-thread://v2/local/t1)`",
+      "[see <https://example.com/a](t2-thread://v2/local/t1)>",
     ]) {
       expect(relabelThreadLinks(literal, local, () => "New")).toBe(literal);
     }

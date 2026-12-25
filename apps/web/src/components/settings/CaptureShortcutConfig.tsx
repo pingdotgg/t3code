@@ -1,4 +1,8 @@
-import type { DesktopCaptureConfigApplied, DesktopCaptureConfigPreview, DesktopSnapShotState } from "@t2code/contracts/ipc";
+import type {
+  DesktopCaptureConfigApplied,
+  DesktopCaptureConfigPreview,
+  DesktopSnapShotState,
+} from "@t2code/contracts/ipc";
 import { isModifierPairShortcut } from "@t2code/contracts/settings";
 import { parseKeybindingShortcut } from "@t2code/shared/keybindings";
 import { FileDiff } from "@pierre/diffs/react";

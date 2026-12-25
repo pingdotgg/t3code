@@ -1,6 +1,13 @@
 import type { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
-import type { DesktopAppActivationFailure, DesktopAppActivationRequest, DesktopAppActivationResponse } from "@t2code/contracts/desktopAppActivation";
-import type { ExecutionEnvironmentPlatformOs, ScopedProjectRef } from "@t2code/contracts/environment";
+import type {
+  DesktopAppActivationFailure,
+  DesktopAppActivationRequest,
+  DesktopAppActivationResponse,
+} from "@t2code/contracts/desktopAppActivation";
+import type {
+  ExecutionEnvironmentPlatformOs,
+  ScopedProjectRef,
+} from "@t2code/contracts/environment";
 
 export interface DesktopAppActivationProject {
   readonly id: ProjectId;

@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t2code/contracts";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as C from "@t2code/contracts/spaces";
 import * as Effect from "effect/Effect";
 import type * as SqlError from "effect/sql/SqlError";

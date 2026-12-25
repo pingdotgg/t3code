@@ -1,8 +1,36 @@
+import {
+  createPreviewFramePainter,
+  createPreviewStreamClient,
+  previewStreamControlLabel,
+  previewStreamModifiers,
+  type PreviewStreamClient,
+  type PreviewStreamControl,
+  type PreviewStreamDownload,
+  type PreviewStreamFileChooser,
+  uploadPreviewStreamFiles,
+  type PreviewStreamInput,
+  type PreviewStreamMouseButton,
+  type PreviewStreamPointer,
+  type PreviewStreamSelectMenu,
+  type PreviewStreamViewport,
+  previewStreamHostSetupMessage,
+} from "@t2code/client-runtime/preview/server-browser-stream";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { PreviewStreamHostSetup, PreviewViewportSetting } from "@t2code/contracts/preview";
-import { createPreviewFramePainter, createPreviewStreamClient, previewStreamControlLabel, previewStreamModifiers, type PreviewStreamClient, type PreviewStreamControl, type PreviewStreamDownload, type PreviewStreamFileChooser, uploadPreviewStreamFiles, type PreviewStreamInput, type PreviewStreamMouseButton, type PreviewStreamPointer, type PreviewStreamSelectMenu, type PreviewStreamViewport, previewStreamHostSetupMessage } from "@t2code/client-runtime/preview/server-browser-stream";
-import type { EnvironmentId, PreviewStreamHostSetup, PreviewViewportSetting } from "@t2code/contracts";
-import { type ClipboardEvent, type FormEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type Ref, useEffect, useEffectEvent, useImperativeHandle, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type ClipboardEvent,
+  type FormEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent,
+  type Ref,
+  useEffect,
+  useEffectEvent,
+  useImperativeHandle,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { type M, getMessages, msg, T, useGT, useMessages } from "gt-react";
 
 import { AgentCursorMark } from "~/components/preview/AgentBrowserCursor";
@@ -488,14 +516,14 @@ export function ServerBrowserSurface(props: {
 
   // The bar has no button until the stream reports control, so its height before that is not final.
   const measuresControlBar = onControlBarHeight !== undefined && control !== null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the control bar's rendered height for an owner that sizes itself around the page
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- observes the control bar's rendered height for an owner that sizes itself around the page
   useEffect(() => {
     const bar = controlBarRef.current;
     if (!bar || !measuresControlBar) return;
     return observeResize(bar, () => controlBarResized(bar.getBoundingClientRect().height));
   }, [measuresControlBar]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the preview stream client and paints its frames onto the canvas while visible
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- opens the preview stream client and paints its frames onto the canvas while visible
   useEffect(() => {
     const canvas = canvasRef.current;
     const cap = capRef.current;

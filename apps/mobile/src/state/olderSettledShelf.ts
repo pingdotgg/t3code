@@ -1,6 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/models";
-import { isListedSettledThread, settledShelfFrontier, sortOlderSettledScopes, unloadedOlderSettledCount, wantedOlderSettledPages, type OlderSettledScope } from "@t2code/client-runtime/state/threads";
+import {
+  isListedSettledThread,
+  settledShelfFrontier,
+  sortOlderSettledScopes,
+  unloadedOlderSettledCount,
+  wantedOlderSettledPages,
+  type OlderSettledScope,
+} from "@t2code/client-runtime/state/threads";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import { useEffect, useMemo, useState } from "react";
 

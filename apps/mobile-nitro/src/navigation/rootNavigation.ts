@@ -1,5 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import { EnvironmentId, ProjectId, ThreadId, TurnItemId, type ScheduledTaskId } from "@t2code/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  TurnItemId,
+  type ScheduledTaskId,
+} from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -9,8 +15,14 @@ import type { NavigationContainer } from "nitro-ui-navigation";
 
 import { m } from "../i18n/messages.ts";
 
-import { resolvePendingNewTaskPromptLink, takeNewTaskPromptLink } from "../features/prompt-links/newTaskPromptLink.ts";
-import { resolvePendingThreadPromptLink, takeThreadPromptLink } from "../features/prompt-links/threadPromptLink.ts";
+import {
+  resolvePendingNewTaskPromptLink,
+  takeNewTaskPromptLink,
+} from "../features/prompt-links/newTaskPromptLink.ts";
+import {
+  resolvePendingThreadPromptLink,
+  takeThreadPromptLink,
+} from "../features/prompt-links/threadPromptLink.ts";
 import { t2Platform } from "../platform/native.ts";
 import { selectForgeList } from "../features/forge/forgeList.tsx";
 import type { TabRoutes } from "../routes.ts";
@@ -22,7 +34,12 @@ import { setComposeTabHidden } from "../ui/uikit.ts";
 import { type AppLink, parseAppLink } from "./appLinks.ts";
 import { notificationLinkFromBody } from "./notificationLinks.ts";
 import { isPresentedRoute } from "./routePresentations.ts";
-import { getTabSplitController, getTabSplitLayout, shouldHideComposeTabBar, useIsSplitExpanded } from "./splitView.ts";
+import {
+  getTabSplitController,
+  getTabSplitLayout,
+  shouldHideComposeTabBar,
+  useIsSplitExpanded,
+} from "./splitView.ts";
 
 type Container = ComponentRef<typeof NavigationContainer>;
 type NavState = NonNullable<ReturnType<Container["getRootState"]>>;

@@ -1,8 +1,28 @@
 // oxlint-disable effecttsgo/global-timers -- Capture timeouts and Electron overlay animation timers run at native callback boundaries outside Effect fibers.
 
 import * as Function from "effect/Function";
-import { DesktopPendingSnapShot, DesktopSnapShotSetupAction, type DesktopSnapShot as DesktopSnapShotValue, type DesktopSnapShotShortcutAvailability, type DesktopSnapShotState, type DesktopCaptureConfigRequest, type DesktopCaptureConfigPreview, type DesktopCaptureConfigApplied, type DesktopSnapShotEvent, type DesktopSnapShotId } from "@t2code/contracts/ipc";
-import { DEFAULT_CLIENT_SETTINGS, isModifierPairShortcut, snapShotModifierPairLabel, snapShotShortcutModifierPair, type ClientSettings, type SnapShotModifier, type SnapShotModifierPairShortcut, type SnapShotShortcut } from "@t2code/contracts/settings";
+import {
+  DesktopPendingSnapShot,
+  DesktopSnapShotSetupAction,
+  type DesktopSnapShot as DesktopSnapShotValue,
+  type DesktopSnapShotShortcutAvailability,
+  type DesktopSnapShotState,
+  type DesktopCaptureConfigRequest,
+  type DesktopCaptureConfigPreview,
+  type DesktopCaptureConfigApplied,
+  type DesktopSnapShotEvent,
+  type DesktopSnapShotId,
+} from "@t2code/contracts/ipc";
+import {
+  DEFAULT_CLIENT_SETTINGS,
+  isModifierPairShortcut,
+  snapShotModifierPairLabel,
+  snapShotShortcutModifierPair,
+  type ClientSettings,
+  type SnapShotModifier,
+  type SnapShotModifierPairShortcut,
+  type SnapShotShortcut,
+} from "@t2code/contracts/settings";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -32,17 +52,48 @@ import type { LinuxCaptureFeedback, LinuxWindowMetadata } from "./LinuxSnapShot.
 import { niriSocketPath } from "./NiriSnapShot.ts";
 import { CaptureShortcutConfig, niriCaptureConfigPath } from "./CaptureShortcutConfig.ts";
 import type { PortalCaptureShortcut } from "./PortalCaptureShortcut.ts";
-import { CaptureSetupRequiredError, isGnomeCaptureSession, niriCaptureBinding, portalShortcutTrigger } from "./linuxCaptureSession.ts";
-import { HyprlandCaptureSetup, HYPRLAND_CAPTURE_EXECUTABLE, isHyprlandCaptureSession, hyprlandCaptureShortcut, type HyprlandCapturePaths } from "./HyprlandSnapShot.ts";
-import { KdeCaptureSetup, KDE_CAPTURE_EXECUTABLE, isKdeCaptureSession, type KdeCapturePaths } from "./KdeSnapShot.ts";
-import { captureRegionWindowSnapshot, makeRegionSnapShotPool, type RegionSnapShotPool, type RegionSnapShotSource } from "./RegionSnapShot.ts";
+import {
+  CaptureSetupRequiredError,
+  isGnomeCaptureSession,
+  niriCaptureBinding,
+  portalShortcutTrigger,
+} from "./linuxCaptureSession.ts";
+import {
+  HyprlandCaptureSetup,
+  HYPRLAND_CAPTURE_EXECUTABLE,
+  isHyprlandCaptureSession,
+  hyprlandCaptureShortcut,
+  type HyprlandCapturePaths,
+} from "./HyprlandSnapShot.ts";
+import {
+  KdeCaptureSetup,
+  KDE_CAPTURE_EXECUTABLE,
+  isKdeCaptureSession,
+  type KdeCapturePaths,
+} from "./KdeSnapShot.ts";
+import {
+  captureRegionWindowSnapshot,
+  makeRegionSnapShotPool,
+  type RegionSnapShotPool,
+  type RegionSnapShotSource,
+} from "./RegionSnapShot.ts";
 import { type SnapShotAnimationDestination, SnapShotTransition } from "./SnapShotTransition.ts";
-import { type AccessibilityProcessPool, makeSnapShotAccessibilityProcessPool } from "./SnapShotAccessibilityProcess.ts";
+import {
+  type AccessibilityProcessPool,
+  makeSnapShotAccessibilityProcessPool,
+} from "./SnapShotAccessibilityProcess.ts";
 import * as MacPermissions from "../permissions/MacPermissions.ts";
 import { MAC_PERMISSION_SETTINGS_URLS } from "../permissions/MacPermission.ts";
 import { showWindowsCaptureOverlay } from "./WindowsCaptureFeedback.ts";
 
-import { boundedSnapShotString, isWaylandSession, sameSnapShotShortcut, toElectronAccelerator, snapShotShortcutRegistrationFailureMessage, snapShotShortcutSystemConflict } from "./snapShot.ts";
+import {
+  boundedSnapShotString,
+  isWaylandSession,
+  sameSnapShotShortcut,
+  toElectronAccelerator,
+  snapShotShortcutRegistrationFailureMessage,
+  snapShotShortcutSystemConflict,
+} from "./snapShot.ts";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { readImageDimensions } from "@t2code/shared/imageDimensions";
 

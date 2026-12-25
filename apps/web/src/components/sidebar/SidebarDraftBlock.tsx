@@ -7,7 +7,13 @@ import { replaceComposerContextReferences } from "@t2code/shared/composerContext
 import { composerFileLinksToPlainText } from "@t2code/shared/composerInlineTokens";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import { SquarePenIcon, XIcon } from "lucide-react";
-import { memo, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
+import {
+  memo,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
 import { useShallow } from "zustand/react/shallow";
 import { terminalContextDisplayLabels } from "~/lib/terminalContext";
@@ -18,8 +24,20 @@ import { resolveSidebarRowAccessibility, setFileDragActive } from "../Sidebar.lo
 import { usePendingKeyOwners } from "../chat/pendingKeys";
 import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
-import { composerDraftHasUserContent, DraftId, useComposerDraftStore, type ComposerThreadDraftState, type DraftSessionState } from "../../composerDraftStore";
-import { draftPenClassName, draftSurfaceClassName, JUMP_HINT_SLOT_CLASS_NAME, JumpHintBadge, sidebarCardHeightRem } from "./SidebarThreadRow";
+import {
+  composerDraftHasUserContent,
+  DraftId,
+  useComposerDraftStore,
+  type ComposerThreadDraftState,
+  type DraftSessionState,
+} from "../../composerDraftStore";
+import {
+  draftPenClassName,
+  draftSurfaceClassName,
+  JUMP_HINT_SLOT_CLASS_NAME,
+  JumpHintBadge,
+  sidebarCardHeightRem,
+} from "./SidebarThreadRow";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { resolveSidebarRowLines, type SidebarRowLayout } from "./sidebarRowLayout";
 

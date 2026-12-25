@@ -46,7 +46,12 @@ vi.mock(import("~/state/projects"), async (original) => {
 });
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { changeFileSaveSession, dropFileDraft, saveOverChangedFile, useFileSaveSession } from "./fileSaveSessions";
+import {
+  changeFileSaveSession,
+  dropFileDraft,
+  saveOverChangedFile,
+  useFileSaveSession,
+} from "./fileSaveSessions";
 import { getUnsavedProjectFile, setProjectFileQueryData } from "./projectFilesQueryState";
 
 const target = {

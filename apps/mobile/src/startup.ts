@@ -5,7 +5,10 @@ import { Dimensions, Platform } from "react-native";
 
 import { environmentCatalog } from "./connection/catalog";
 import { prewarmDpopProofKeyPair } from "./features/cloud/dpop";
-import { disposeOnFoundationReplace, type FoundationHotModule } from "./lib/foundation-fast-refresh";
+import {
+  disposeOnFoundationReplace,
+  type FoundationHotModule,
+} from "./lib/foundation-fast-refresh";
 import { appAtomRegistry } from "./state/atom-registry";
 import { mobilePreferencesAtom } from "./state/preferences";
 import { shellCachesReadAtom } from "./state/shell";

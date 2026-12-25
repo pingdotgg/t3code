@@ -8,9 +8,22 @@ import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
 import * as NodeWS from "@effect/platform-node/NodeWS";
-import { CommandId, EnvironmentId, MessageId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { ExecutionEnvironmentDescriptor, ORCHESTRATION_PROTOCOL_HEADER, ORCHESTRATION_PROTOCOL_VERSION } from "@t2code/contracts/environment";
-import { OrchestrationV2ShellSnapshot, type OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
+import {
+  ExecutionEnvironmentDescriptor,
+  ORCHESTRATION_PROTOCOL_HEADER,
+  ORCHESTRATION_PROTOCOL_VERSION,
+} from "@t2code/contracts/environment";
+import {
+  OrchestrationV2ShellSnapshot,
+  type OrchestrationV2ThreadProjection,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { WsRpcGroup } from "@t2code/contracts/rpc";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -74,7 +87,7 @@ export const freePort = () =>
 const waitForServing = Effect.fn("environment.waitForServing")(function* (origin: string) {
   const http = yield* HttpClient.HttpClient;
   for (let attempt = 0; attempt < 120; attempt++) {
-    const status = yield* http.get(`${origin}/.well-known/t3/environment`).pipe(
+    const status = yield* http.get(`${origin}/.well-known/t2/environment`).pipe(
       Effect.map((response) => response.status),
       Effect.orElseSucceed(() => 0),
     );

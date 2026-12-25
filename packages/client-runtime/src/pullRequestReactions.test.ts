@@ -1,7 +1,15 @@
-import type { PullRequestReaction, PullRequestReactionContent } from "@t2code/contracts/pullRequest";
+import type {
+  PullRequestReaction,
+  PullRequestReactionContent,
+} from "@t2code/contracts/pullRequest";
 import { describe, expect, it } from "vite-plus/test";
 
-import { applyPendingPullRequestReactions, EMPTY_PENDING_REACTIONS, retainPendingPullRequestReactions, togglePullRequestReaction } from "./pullRequestReactions.ts";
+import {
+  applyPendingPullRequestReactions,
+  EMPTY_PENDING_REACTIONS,
+  retainPendingPullRequestReactions,
+  togglePullRequestReaction,
+} from "./pullRequestReactions.ts";
 import { reuseUnchanged } from "./state/serverConfigProjection.ts";
 
 function reaction(overrides: Partial<PullRequestReaction> = {}): PullRequestReaction {

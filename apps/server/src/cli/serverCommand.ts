@@ -15,7 +15,12 @@ import { stopOnLauncherLoss } from "../launcherWatch.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { runServer } from "../serverStartup.ts";
 import * as AutomaticPort from "./automaticPort.ts";
-import { type CliServerFlags, normalizeServerCwdArgument, resolveServerConfig, sharedServerCommandFlags } from "./config.ts";
+import {
+  type CliServerFlags,
+  normalizeServerCwdArgument,
+  resolveServerConfig,
+  sharedServerCommandFlags,
+} from "./config.ts";
 import { markServerRunning } from "./serverStop.ts";
 
 const encodeCommand = Schema.encodeEffect(Schema.fromJsonString(Schema.String));

@@ -1,24 +1,64 @@
-import { AuthEnvironmentMaintainScope, AuthDiagnosticsReadScope, AuthFilesystemReadScope, AuthProvidersManageScope, AuthSettingsWriteScope, AuthAccessWriteScope, AuthOrchestrationOperateScope, AuthOrchestrationReadScope, AuthSourceControlWriteScope, AuthTerminalReadScope, AuthTerminalOperateScope, mcpClientScopes } from "@t2code/contracts/auth";
-import { EnvironmentId, ProjectId, ThreadId, TurnItemId, CommandId, MessageId, RunId } from "@t2code/contracts/baseSchemas";
+import {
+  AuthEnvironmentMaintainScope,
+  AuthDiagnosticsReadScope,
+  AuthFilesystemReadScope,
+  AuthProvidersManageScope,
+  AuthSettingsWriteScope,
+  AuthAccessWriteScope,
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  AuthSourceControlWriteScope,
+  AuthTerminalReadScope,
+  AuthTerminalOperateScope,
+  mcpClientScopes,
+} from "@t2code/contracts/auth";
+import {
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  TurnItemId,
+  CommandId,
+  MessageId,
+  RunId,
+} from "@t2code/contracts/baseSchemas";
 import { IssueTrackerKind } from "@t2code/contracts/issue";
 import { ORCHESTRATION_V2_WS_METHODS } from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { WS_METHODS, WsRpcGroup } from "@t2code/contracts/rpc";
+import {
+  WS_METHODS,
+  WsRpcGroup,
+  RpcScopeAuthorization,
+  WsSpacesCommentsDispatchRpc,
+  WsSpacesAgentAskRpc,
+  WsSpacesAgentRunRowRpc,
+  WsSpacesDatabasesRowsAgentRunsRpc,
+  WsSpacesBookmarksPreviewRpc,
+  WsSpacesSharesCreateRpc,
+  WsSpacesSharesGetRpc,
+  WsSpacesSharesSetResponsesRpc,
+  WsSpacesFormLinksCreateRpc,
+  WsSpacesFormLinksGetRpc,
+  WsSpacesFormLinksStopRpc,
+  WsSpacesSharesStopRpc,
+} from "@t2code/contracts/rpc";
 import { SecretProviderId } from "@t2code/contracts/secretReference";
 import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
-import { RpcScopeAuthorization, WsSpacesSharesCreateRpc, WsSpacesSharesGetRpc, WsSpacesSharesStopRpc, CLIENT_GUARDED_RPC_SCOPES, WsSpacesCommentsDispatchRpc, WsSpacesSharesSetResponsesRpc, WsSpacesFormLinksCreateRpc, WsSpacesFormLinksGetRpc, WsSpacesFormLinksStopRpc, WsSpacesAgentAskRpc, WsSpacesBookmarksPreviewRpc, WsSpacesAgentRunRowRpc, WsSpacesDatabasesRowsAgentRunsRpc, mcpClientScopes } from "@t2code/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as C from "@t2code/contracts/spaces";
-import * as SpacesRpc from "../spaces/Rpc.ts";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcTest from "effect/rpc/RpcTest";
-
 import { projectCommandsForScopes } from "../ws.ts";
-import { RPC_REQUIRED_SCOPES, requiredScopeForRpcMethod, requiredScopeForDeviceList } from "./RpcAuthorization.ts";
+import {
+  RPC_REQUIRED_SCOPES,
+  requiredScopeForRpcMethod,
+  requiredScopeForDeviceList,
+} from "./RpcAuthorization.ts";
 import * as RpcAuthorization from "./RpcAuthorization.ts";
+import { CLIENT_GUARDED_RPC_SCOPES } from "@t2code/contracts/clientRpcPermissions";
+import * as C from "@t2code/contracts/spaces";
+import * as SpacesRpc from "../spaces/Rpc.ts";
+import * as RpcGroup from "effect/rpc/RpcGroup";
 
 describe("RPC authorization scopes", () => {
   it("declares exactly one scope for every RPC in the server group", () => {
@@ -1293,7 +1333,7 @@ it.effect("denies every Spaces mutation with read-only grants before its handler
     ] as ReadonlyArray<
       Effect.Effect<
         unknown,
-        C.SpaceServiceError | import("@t2code/contracts").EnvironmentAuthorizationError
+        C.SpaceServiceError | import("@t2code/contracts/auth").EnvironmentAuthorizationError
       >
     >) {
       const failure = yield* call.pipe(
@@ -1457,7 +1497,7 @@ it.effect("keeps Spaces reads behind read scope even for operate-only clients", 
     ] as ReadonlyArray<
       Effect.Effect<
         unknown,
-        C.SpaceServiceError | import("@t2code/contracts").EnvironmentAuthorizationError
+        C.SpaceServiceError | import("@t2code/contracts/auth").EnvironmentAuthorizationError
       >
     >) {
       const failure = yield* call.pipe(

@@ -1,4 +1,14 @@
-import { AVAILABLE_CONNECTION_STATE, connectionErrorText, type ConnectionDiagnosis, connectionRoutes, connectionStatusText, type EnvironmentConnectionPresentation, type EnvironmentPresentation, hasRelayRoute, presentConnectionDiagnosis } from "@t2code/client-runtime/connection";
+import {
+  AVAILABLE_CONNECTION_STATE,
+  connectionErrorText,
+  type ConnectionDiagnosis,
+  connectionRoutes,
+  connectionStatusText,
+  type EnvironmentConnectionPresentation,
+  type EnvironmentPresentation,
+  hasRelayRoute,
+  presentConnectionDiagnosis,
+} from "@t2code/client-runtime/connection";
 import type { SupervisorConnectionState } from "@t2code/client-runtime/connection";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 

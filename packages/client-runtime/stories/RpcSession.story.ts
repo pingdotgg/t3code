@@ -1,10 +1,22 @@
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { WS_METHODS } from "@t2code/contracts/rpc";
-import { serverConfigSnapshotDigest, serverConfigSnapshotUnchangedEvent, type ServerConfig as ServerConfigType } from "@t2code/contracts/server";
-import { DEFAULT_SERVER_SETTINGS, SERVER_SETTINGS_DEFAULTS_DIGEST, diffServerSettingsWire } from "@t2code/contracts/settings";
+import {
+  serverConfigSnapshotDigest,
+  serverConfigSnapshotUnchangedEvent,
+  type ServerConfig as ServerConfigType,
+} from "@t2code/contracts/server";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  SERVER_SETTINGS_DEFAULTS_DIGEST,
+  diffServerSettingsWire,
+} from "@t2code/contracts/settings";
 import { UsageLimitSourceId } from "@t2code/contracts/usageLimitSourceId";
-import { DEFAULT_RESOLVED_KEYBINDINGS, KEYBINDINGS_DEFAULTS_DIGEST, compileResolvedKeybindingsConfig } from "@t2code/shared/keybindings";
+import {
+  DEFAULT_RESOLVED_KEYBINDINGS,
+  KEYBINDINGS_DEFAULTS_DIGEST,
+  compileResolvedKeybindingsConfig,
+} from "@t2code/shared/keybindings";
 import { describe, expect, it } from "@effect/vitest";
 
 import * as Story from "../testkit/story/Story.ts";

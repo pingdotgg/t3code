@@ -1,4 +1,4 @@
-import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerProvider } from "@t2code/contracts/server";
 import { type M, mSource, msg } from "gt-i18n";
 
 import type { ProviderInstanceEnablement } from "./providerInstanceSettings.ts";
@@ -36,7 +36,7 @@ export function providerPageStatus(
   const state = providerCellState(provider, enablement);
   const said = provider?.message?.trim() || provider?.unavailableReason?.trim() || null;
   const text = resolve(state.kind === "sign-in" ? msg("Not signed in") : matrixStateLabel(state));
-  // The Account section offers the sign-in, and the install where T3 Code can do it.
+  // The Account section offers the sign-in, and the install where T2 Code can do it.
   if (
     state.kind !== "failed" ||
     provider === undefined ||

@@ -1,12 +1,26 @@
-import { gitCommandErrorDetail, thrownErrorMessage, markedTextEnglish, type MarkedText } from "@t2code/client-runtime/errors";
-import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope, EnvironmentAuthorizationError, sessionGrantsScope } from "@t2code/contracts/auth";
-import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t2code/contracts/environment";
-import { parseScopedThreadKey, scopeProjectRef, scopeThreadRef, scopedThreadKey } from "@t2code/client-runtime/environment";
+import {
+  gitCommandErrorDetail,
+  markedTextEnglish,
+  type MarkedText,
+  thrownErrorMessage,
+} from "@t2code/client-runtime/errors";
+import {
+  parseScopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+  scopedThreadKey,
+} from "@t2code/client-runtime/environment";
 import { settlePromise, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import { canSnooze, threadWokeAt } from "@t2code/client-runtime/state/thread-settled";
 import { threadRuntimeCanArchive } from "@t2code/client-runtime/state/models";
-import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope, EnvironmentAuthorizationError, EnvironmentId, type ScopedThreadRef, ThreadId, sessionGrantsScope } from "@t2code/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  AuthSourceControlWriteScope,
+  EnvironmentAuthorizationError,
+  sessionGrantsScope,
+} from "@t2code/contracts/auth";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { resolveWorktreeCleanup } from "@t2code/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
@@ -25,12 +39,28 @@ import { projectEnvironment } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
 import { vcsEnvironment } from "../state/vcs";
 import { useNewThreadHandler } from "./useHandleNewThread";
-import { readArchivedProject, readArchivedProjects, readArchivedThreadShell, readArchivedThreadShells, refreshArchivedThreadsForEnvironment } from "../lib/archivedThreadsState";
+import {
+  readArchivedProject,
+  readArchivedProjects,
+  readArchivedThreadShell,
+  readArchivedThreadShells,
+  refreshArchivedThreadsForEnvironment,
+} from "../lib/archivedThreadsState";
 import { releaseComposerDraftUploads } from "../lib/composerDraftUploads";
 import { announce } from "../lib/announce";
 import { readNewThreadProjectRef } from "../lib/newThreadProject";
 import { readLocalApi } from "../localApi";
-import { readDelegatedUnderParent, readEnvironmentServerConfigLoaded, readEnvironmentSupportsAutoSettleOptOut, readEnvironmentThreadRefs, readProject, readProjects, readThreadShell, readThreadShells, waitForThreadShell } from "../state/entities";
+import {
+  readDelegatedUnderParent,
+  readEnvironmentServerConfigLoaded,
+  readEnvironmentSupportsAutoSettleOptOut,
+  readEnvironmentThreadRefs,
+  readProject,
+  readProjects,
+  readThreadShell,
+  readThreadShells,
+  waitForThreadShell,
+} from "../state/entities";
 import { useUiStateStore } from "../uiStateStore";
 import { useDiffPanelStore } from "../diffPanelStore";
 import { usePreviewMiniPlayerStore } from "../previewMiniPlayerStore";

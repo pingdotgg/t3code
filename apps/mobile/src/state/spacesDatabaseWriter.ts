@@ -5,7 +5,7 @@ import {
   type PendingCellEdit,
 } from "@t2code/client-runtime/spaces";
 import type { DatabaseMutations } from "@t2code/client-runtime/state/spaces-database-mutations";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceDataSourceId } from "@t2code/contracts/spaces";
 
 /** Rows and cells per mutation when the capability has not loaded yet; the server limit applies either way. */

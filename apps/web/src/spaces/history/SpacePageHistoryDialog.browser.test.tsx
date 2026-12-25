@@ -1,11 +1,11 @@
-import { EnvironmentId } from "@t2code/contracts";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import {
   SpaceBlockId,
   SpaceCursorStaleError,
   SpacePageId,
   type SpaceBlock,
 } from "@t2code/contracts/spaces";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import * as Cause from "effect/Cause";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page as browserPage } from "vite-plus/test/browser";

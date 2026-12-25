@@ -1,6 +1,6 @@
 import { spaceRowAgentRunMap } from "@t2code/client-runtime/spaces";
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type {
   SpaceDataSource,
   SpaceDataSourceId,

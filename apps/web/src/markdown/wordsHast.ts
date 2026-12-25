@@ -1,5 +1,9 @@
 import type { Element, ElementContent, Root, Text } from "hast";
-import { init as initWords, renderToHtml as wordsRenderToHtml, type RenderOptions as WordsRenderOptions } from "@pierre/words/core";
+import {
+  init as initWords,
+  renderToHtml as wordsRenderToHtml,
+  type RenderOptions as WordsRenderOptions,
+} from "@pierre/words/core";
 import wordsWasm from "@pierre/words/wasm";
 import { decodeHTML, decodeHTMLAttribute } from "entities";
 import { find, html as htmlSchema, svg as svgSchema } from "property-information";
@@ -11,12 +15,19 @@ import { expandGithubEmojiAliases } from "@t2code/client-runtime/pull-request-ma
 import { resolveChangeRequestMediaUrl } from "@t2code/client-runtime/pull-request-references";
 import { expandIndentedCodeTabs } from "@t2code/shared/markdownListIndentation";
 import { ascendingRangeLookup, type MarkdownRange } from "@t2code/shared/markdownRanges";
-import { GITHUB_ALERT_MARKER, GITHUB_ALERT_MARKER_PREFIX } from "@t2code/shared/markdownGithubAlerts";
-import { parseUrl } from "@t2code/shared/url";
 import { taskListMarkerOffset } from "@t2code/shared/markdownTaskEdits";
+import {
+  GITHUB_ALERT_MARKER,
+  GITHUB_ALERT_MARKER_PREFIX,
+} from "@t2code/shared/markdownGithubAlerts";
+import { parseUrl } from "@t2code/shared/url";
 import { isWindowsDrivePath } from "@t2code/shared/path";
 import { absoluteFilePathMatches, literalFileLinkLabel } from "@t2code/shared/markdownLinks";
-import { rehypeNormalizeLocalFileLinks, rehypePreserveImageSourceMeta, sanitizeChatHast } from "@t2code/shared/markdownHast";
+import {
+  rehypeNormalizeLocalFileLinks,
+  rehypePreserveImageSourceMeta,
+  sanitizeChatHast,
+} from "@t2code/shared/markdownHast";
 
 import { rehypeChipPunctuation } from "../components/chat/markdownChipPunctuation";
 import { rehypeHeadingIds } from "../components/chat/markdownFragments";

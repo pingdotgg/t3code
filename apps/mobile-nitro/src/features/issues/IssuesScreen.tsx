@@ -1,13 +1,38 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
-import { continueIssuePage, type EnvironmentIssueEntry, groupIssues, type HeldIssuePage, holdIssuePages, issueFilterScopes, issueOrder, issueProjectChoiceKey, issueProjectChoices, type IssueProjectFilter } from "@t2code/client-runtime/issue-list";
+import {
+  continueIssuePage,
+  type EnvironmentIssueEntry,
+  groupIssues,
+  type HeldIssuePage,
+  holdIssuePages,
+  issueFilterScopes,
+  issueOrder,
+  issueProjectChoiceKey,
+  issueProjectChoices,
+  type IssueProjectFilter,
+} from "@t2code/client-runtime/issue-list";
 import { issueKeyIncludesScope } from "@t2code/client-runtime/issue-presentation";
 import type { MergedIssueList } from "@t2code/client-runtime/state/issues";
 import { issueTrackerDetailText } from "@t2code/client-runtime/state/issue-trackers";
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import type { IssueInvolvement, IssueListInput, IssueListSort, IssueListState } from "@t2code/contracts/issue";
+import type {
+  IssueInvolvement,
+  IssueListInput,
+  IssueListSort,
+  IssueListState,
+} from "@t2code/contracts/issue";
 import { msg, type Msg } from "gt-i18n";
-import { createContext, type ReactNode, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
@@ -15,7 +40,14 @@ import { type MessageResolver, m as mNow, useMessages } from "../../i18n/message
 import { useSelectedSplitDetail } from "../../navigation/rootNavigation.ts";
 import { selectSplitDetail, useIsSplitExpanded, useSplitRole } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { commandError, type ForgeEnvironment, forgeEnvironmentsAtom, issues, formatQueryError, mergedIssueLists } from "../../state/forge.ts";
+import {
+  commandError,
+  type ForgeEnvironment,
+  forgeEnvironmentsAtom,
+  issues,
+  formatQueryError,
+  mergedIssueLists,
+} from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
@@ -23,7 +55,13 @@ import { ButtonChip, ChipRow, FilterMenuChip } from "../../ui/MenuChips.tsx";
 import { filterGroup, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useForgeListTitle } from "../forge/forgeList.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { FORGE_LIST_SKELETON_ROWS, ForgeListMoreRow, ForgeListNotice, ForgeListRow, ForgeListRowSkeleton } from "../forge/ForgeListRow.tsx";
+import {
+  FORGE_LIST_SKELETON_ROWS,
+  ForgeListMoreRow,
+  ForgeListNotice,
+  ForgeListRow,
+  ForgeListRowSkeleton,
+} from "../forge/ForgeListRow.tsx";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { SavedViewsChip } from "../forge/SavedViews.tsx";
 import { toneColor } from "../pull-requests/pullRequestPresentation.ts";

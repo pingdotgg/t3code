@@ -1,7 +1,10 @@
 import { type AccessPairingLink } from "@t2code/client-runtime/environment-access";
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { type M, msg, T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
 

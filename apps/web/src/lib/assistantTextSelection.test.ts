@@ -1,9 +1,17 @@
 import { describe, expect, it } from "vite-plus/test";
 import { ASSISTANT_CITATION_CONTEXT_LENGTH } from "@t2code/contracts/assistantCitations";
 import { EnvironmentId, MessageId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { formatAssistantCitationHref, parseAssistantCitationHref } from "@t2code/shared/assistantCitations";
+import {
+  formatAssistantCitationHref,
+  parseAssistantCitationHref,
+} from "@t2code/shared/assistantCitations";
 
-import { type AssistantTextSelector, captureAssistantTextSelection, createAssistantTextSelector, findAssistantCitationText } from "./assistantTextSelection";
+import {
+  type AssistantTextSelector,
+  captureAssistantTextSelection,
+  createAssistantTextSelector,
+  findAssistantCitationText,
+} from "./assistantTextSelection";
 
 function selector(
   text: string,

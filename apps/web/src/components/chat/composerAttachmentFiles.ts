@@ -1,8 +1,19 @@
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { isProviderSendTurnSupportedImageMimeType, PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t2code/contracts/chatAttachment";
+import {
+  isProviderSendTurnSupportedImageMimeType,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+} from "@t2code/contracts/chatAttachment";
 import type { ServerConfig } from "@t2code/contracts/server";
-import { indirectUploadRoute, type IndirectUploadRoute, isDirectUploadConnection, type PreparedConnection } from "@t2code/client-runtime/connection";
-import { directFileAttachmentUploadBytes, uploadTooLargeMessage } from "@t2code/client-runtime/state/attachments";
+import {
+  indirectUploadRoute,
+  type IndirectUploadRoute,
+  isDirectUploadConnection,
+  type PreparedConnection,
+} from "@t2code/client-runtime/connection";
+import {
+  directFileAttachmentUploadBytes,
+  uploadTooLargeMessage,
+} from "@t2code/client-runtime/state/attachments";
 import { mSource, msg } from "gt-react";
 
 import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";

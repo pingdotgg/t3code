@@ -2,20 +2,43 @@ import { useAtomValue } from "@effect/atom-react";
 import { AuthTerminalOperateScope, AuthTerminalReadScope } from "@t2code/contracts/auth";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { ProjectScript } from "@t2code/contracts/project";
-import { projectScriptCwd, projectScriptRuntimeEnv, projectScriptTerminalInput, resolveProjectScripts } from "@t2code/shared/projectScripts";
+import {
+  projectScriptCwd,
+  projectScriptRuntimeEnv,
+  projectScriptTerminalInput,
+  resolveProjectScripts,
+} from "@t2code/shared/projectScripts";
 import { projectScriptMenuLabel } from "@t2code/shared/projectScriptsCopy";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { randomUUID } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { readEnvironmentScope, serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
+import {
+  readEnvironmentScope,
+  serverEnvironment,
+  useEnvironmentScope,
+} from "../../state/server.ts";
 import { useKnownTerminalSessions } from "../../state/terminal.ts";
-import { environmentThreadDetails, environmentThreadShells, projectAtomOrNone } from "../../state/threads.ts";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  projectAtomOrNone,
+} from "../../state/threads.ts";
 import type { MenuItem } from "../../ui/NavigationBar.tsx";
 import { msg } from "gt-i18n";
-import { resolvePreferredThreadWorktreePath, stagePendingTerminalLaunch } from "./terminalLaunchContext.ts";
-import { basename, buildTerminalMenuSessions, getTerminalStatusLabel, nextOpenTerminalId, projectScriptMenuIcon, resolveProjectScriptTerminalId } from "./terminalMenu.ts";
+import {
+  resolvePreferredThreadWorktreePath,
+  stagePendingTerminalLaunch,
+} from "./terminalLaunchContext.ts";
+import {
+  basename,
+  buildTerminalMenuSessions,
+  getTerminalStatusLabel,
+  nextOpenTerminalId,
+  projectScriptMenuIcon,
+  resolveProjectScriptTerminalId,
+} from "./terminalMenu.ts";
 
 /**
  * apps/mobile's thread Terminal menu (threadTerminalMenu): the thread's live shells and a new one

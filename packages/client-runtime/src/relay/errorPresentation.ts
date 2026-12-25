@@ -1,5 +1,9 @@
 import type { DpopFailureReason } from "@t2code/contracts/baseSchemas";
-import { T3CHAT_PLAN_TUNNEL_LIMITS, type RelayEnvironmentStatusResponse, type RelayProtectedError } from "@t2code/contracts/relay";
+import {
+  T3CHAT_PLAN_TUNNEL_LIMITS,
+  type RelayEnvironmentStatusResponse,
+  type RelayProtectedError,
+} from "@t2code/contracts/relay";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 

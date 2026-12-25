@@ -1,8 +1,8 @@
 import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   type ProviderInteractionMode,
-  type ServerProvider,
-} from "@t2code/contracts";
+} from "@t2code/contracts/providerPolicy";
+import type { ServerProvider } from "@t2code/contracts/server";
 
 type InteractionModeProvider = Pick<ServerProvider, "showInteractionModeToggle">;
 

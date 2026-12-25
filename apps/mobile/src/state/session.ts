@@ -1,6 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
-import { createEnvironmentSessionAtoms, sessionDeniesScope } from "@t2code/client-runtime/state/session";
-import { type AuthEnvironmentScope, type AuthSessionState, sessionGrantsScope } from "@t2code/contracts/auth";
+import {
+  createEnvironmentSessionAtoms,
+  sessionDeniesScope,
+} from "@t2code/client-runtime/state/session";
+import {
+  type AuthEnvironmentScope,
+  type AuthSessionState,
+  sessionGrantsScope,
+} from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";

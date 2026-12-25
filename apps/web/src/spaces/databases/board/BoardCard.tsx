@@ -1,6 +1,6 @@
 import { useGT } from "gt-react";
 import { useDraggable } from "@dnd-kit/core";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { type CellTextContext, canonicalJson, rowTitle } from "@t2code/client-runtime/spaces";
 import { memo } from "react";
 import type {

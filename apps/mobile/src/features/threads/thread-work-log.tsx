@@ -1,11 +1,24 @@
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
-import { WorkLogLabel, WorkLogBlock, WorkLogRows, WorkLogIconSlot, WorkLogPressable } from "./work-log-layout";
+import {
+  WorkLogLabel,
+  WorkLogBlock,
+  WorkLogRows,
+  WorkLogIconSlot,
+  WorkLogPressable,
+} from "./work-log-layout";
 import { QuestionAnswerHistory } from "./QuestionAnswerHistory";
 import { McpSignInSheet, type McpSignInTarget } from "./McpSignInSheet";
-import { CommandOutputNotice, ThreadCommandOutput, useCommandOutputStreaming } from "./thread-command-output";
-import { getQuestionAnswerHistory, userInputRequestQuestions } from "@t2code/client-runtime/work-log/user-input";
+import {
+  CommandOutputNotice,
+  ThreadCommandOutput,
+  useCommandOutputStreaming,
+} from "./thread-command-output";
+import {
+  getQuestionAnswerHistory,
+  userInputRequestQuestions,
+} from "@t2code/client-runtime/work-log/user-input";
 import * as Haptics from "expo-haptics";
 import { T, useGT, useMessages, plural, part } from "gt-react-native";
 import { Image } from "expo-image";
@@ -14,11 +27,35 @@ import { MaskedView } from "@expo/ui/community/masked-view";
 import type { LegendListRef } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { useIsFocused } from "@react-navigation/native";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import { Animated as NativeAnimated, type ColorValue, Pressable, ScrollView, StyleSheet, Text as RNText, useAnimatedValue, View } from "react-native";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
+import {
+  Animated as NativeAnimated,
+  type ColorValue,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text as RNText,
+  useAnimatedValue,
+  View,
+} from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import type { AssetImageDimensions } from "@t2code/contracts/assets";
-import { type EnvironmentId, type RunId, type ThreadId, type TurnItemId, MessageId } from "@t2code/contracts/baseSchemas";
+import {
+  type EnvironmentId,
+  type RunId,
+  type ThreadId,
+  type TurnItemId,
+  MessageId,
+} from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE } from "@t2code/contracts/orchestrationV2";
 import type { ToolActivityIcon } from "@t2code/contracts/providerRuntime";
@@ -37,7 +74,10 @@ import { toolActivityFaviconUrl } from "@t2code/shared/favicon";
 import { isAgentMcpServerOff } from "@t2code/shared/agentTools";
 import { useMarkdownCodeHighlight } from "./markdownCodeHighlightState";
 import { highlightCommand, type HighlightedLines, withTokenStarts } from "../../lib/highlights";
-import { commandHighlightLanguage, withVisibleControlCharacters } from "@t2code/client-runtime/work-log/command-label";
+import {
+  commandHighlightLanguage,
+  withVisibleControlCharacters,
+} from "@t2code/client-runtime/work-log/command-label";
 
 import { AppText as Text, type AppTextProps } from "../../components/ui/AppText";
 import { T2Wordmark } from "../../components/T2Wordmark";
@@ -46,16 +86,48 @@ import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
 import { cn } from "../../lib/cn";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { THREAD_WORK_ROW_MIN_HEIGHT, type deriveThreadWorkLogSizing } from "../../lib/layout";
-import { formatItemFullDetail, formatLiveThoughtPreview, type ThreadFeedActivity, type ThreadFeedStreamingTextSource, type WorkRowCopyRequest, workEntryRowLabel } from "@t2code/client-runtime/work-log/thread-feed";
-import { isJsonToolText, threadReadTarget, toolArgumentLanguage, toolCallLines, turnItemOutputImages, turnItemOutputText } from "@t2code/client-runtime/work-log/item-detail";
+import {
+  formatItemFullDetail,
+  formatLiveThoughtPreview,
+  type ThreadFeedActivity,
+  type ThreadFeedStreamingTextSource,
+  type WorkRowCopyRequest,
+  workEntryRowLabel,
+} from "@t2code/client-runtime/work-log/thread-feed";
+import {
+  isJsonToolText,
+  threadReadTarget,
+  toolArgumentLanguage,
+  toolCallLines,
+  turnItemOutputImages,
+  turnItemOutputText,
+} from "@t2code/client-runtime/work-log/item-detail";
 import { useTurnItemDetail } from "../../state/queries";
-import { resolveThreadWorkGroupInitialScroll, type ThreadWorkGroupScrollPosition } from "./thread-feed-scroll-position";
-import { resolveWorkEntryToolPresentation, toolGroupAction, type ToolGroupSummaryKind, workEntryViewedImageDimensions, workEntryViewedImagePath } from "@t2code/client-runtime/work-log/presentation";
+import {
+  resolveThreadWorkGroupInitialScroll,
+  type ThreadWorkGroupScrollPosition,
+} from "./thread-feed-scroll-position";
+import {
+  resolveWorkEntryToolPresentation,
+  toolGroupAction,
+  type ToolGroupSummaryKind,
+  workEntryViewedImageDimensions,
+  workEntryViewedImagePath,
+} from "@t2code/client-runtime/work-log/presentation";
 import { notificationChildThreadId } from "@t2code/client-runtime/state/thread-execution";
 import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
 import { ThreadMarkdownImage } from "./ThreadMarkdownImage";
-import Animated, { FadeIn, FadeOut, LinearTransition, ReduceMotion, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
+import Animated, {
+  FadeIn,
+  FadeOut,
+  LinearTransition,
+  ReduceMotion,
+  useAnimatedScrollHandler,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
 import { useAssetUrl } from "../../state/assets";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { useOpenLinkedThread, useOpenLinkedThreadRead } from "./useOpenLinkedThread";

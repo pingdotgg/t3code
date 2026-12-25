@@ -48,7 +48,10 @@ vi.mock(import("~/components/preview/usePreviewBridge"), async (original) => ({
   usePreviewBridge: () => undefined,
 }));
 
-import { __resetClientSettingsPersistenceForTests, ensureClientSettingsHydrated } from "~/hooks/useSettings";
+import {
+  __resetClientSettingsPersistenceForTests,
+  ensureClientSettingsHydrated,
+} from "~/hooks/useSettings";
 import { reconcilePreviewServerSessions, resetPreviewStateForTests } from "~/previewStateStore";
 import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 import { ElectronBrowserHost } from "./ElectronBrowserHost";

@@ -1,4 +1,4 @@
-import type { SourceControlMediaRequest } from "@t3tools/source-control-core/server/driver";
+import type { SourceControlMediaRequest } from "@t2code/source-control-core/server/driver";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";

@@ -7,7 +7,14 @@ import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
-import { enrichProviderSnapshotWithVersionAdvisory, makeManualOnlyProviderMaintenanceCapabilities, makeProviderMaintenanceCapabilities, type ProviderMaintenanceCapabilities, type ProviderMaintenanceCapabilitiesResolver, resolveMiseProviderMaintenance } from "@t2code/provider-core/server/maintenanceResolver";
+import {
+  enrichProviderSnapshotWithVersionAdvisory,
+  makeManualOnlyProviderMaintenanceCapabilities,
+  makeProviderMaintenanceCapabilities,
+  type ProviderMaintenanceCapabilities,
+  type ProviderMaintenanceCapabilitiesResolver,
+  resolveMiseProviderMaintenance,
+} from "@t2code/provider-core/server/maintenanceResolver";
 import * as ProviderLatestVersions from "@t2code/provider-core/server/ProviderLatestVersions";
 import { parseGenericCliVersion } from "@t2code/provider-core/server/snapshotProbe";
 

@@ -1,8 +1,24 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ContextTransferId, EventId, MessageId, NodeId, PlanId, ProjectId, ProviderThreadId, RunAttemptId, RunId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2AppThread, OrchestrationV2DomainEvent, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import {
+  ContextTransferId,
+  EventId,
+  MessageId,
+  NodeId,
+  PlanId,
+  ProjectId,
+  ProviderThreadId,
+  RunAttemptId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { historicalMessage, limitCommandOutput } from "@t2code/provider-core/server/handoffBudget";
 import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
@@ -25,7 +41,23 @@ import * as EventStore from "./EventStore.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
-import { makeDynamicToolItem, makeMessage, makeNode, makeProviderThread, makeRun, makeThread as makeFixtureThread, messageUpdatedEvent, nodeUpdatedEvent, providerThreadUpdatedEvent, runEvent, TEST_MODEL_SELECTION, TEST_PROVIDER_DRIVER, TEST_PROVIDER_INSTANCE_ID, threadCreatedEvent, turnItemUpdatedEvent } from "../../testkit/PersistenceFixtures.ts";
+import {
+  makeDynamicToolItem,
+  makeMessage,
+  makeNode,
+  makeProviderThread,
+  makeRun,
+  makeThread as makeFixtureThread,
+  messageUpdatedEvent,
+  nodeUpdatedEvent,
+  providerThreadUpdatedEvent,
+  runEvent,
+  TEST_MODEL_SELECTION,
+  TEST_PROVIDER_DRIVER,
+  TEST_PROVIDER_INSTANCE_ID,
+  threadCreatedEvent,
+  turnItemUpdatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import { makePersistenceLayers } from "../../testkit/PersistenceLayers.ts";
 import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
 
@@ -462,7 +494,7 @@ it.effect("steps of idle threads go and everything a person reads stays", () =>
         step("unnamed", 2, { toolName: null }),
         step("failed", 3, { status: "failed" }),
         step("page", 4, { output: { htmlRender: { attachmentId: "page" } } }),
-        step("recording", 5, { toolName: "mcp__t3-code__preview_recording_stop" }),
+        step("recording", 5, { toolName: "mcp__t2-code__preview_recording_stop" }),
         turnItemUpdatedEvent(`event:${id}:answer`, {
           ...makeDynamicToolItem(threadId, TurnItemId.make(`${id}/answer`), now, { ordinal: 6 }),
           type: "assistant_message",
@@ -563,7 +595,7 @@ it.effect("output from before a compaction shrinks two days later, once", () =>
       }),
       makeDynamicToolItem(threadId, TurnItemId.make("recording"), now, {
         ordinal: 3,
-        toolName: "mcp__t3-code__preview_recording_stop",
+        toolName: "mcp__t2-code__preview_recording_stop",
         output: { id: "recording", note: log },
       }),
       makeDynamicToolItem(threadId, TurnItemId.make("other-conversation"), now, {

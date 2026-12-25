@@ -18,7 +18,10 @@ import { afterEach, vi } from "vite-plus/test";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { ServerActivation } from "../serverActivation.ts";
-import { makeScheduledTaskServiceLayer, makeStubLaunchResult } from "../../testkit/ScheduledTaskHarness.ts";
+import {
+  makeScheduledTaskServiceLayer,
+  makeStubLaunchResult,
+} from "../../testkit/ScheduledTaskHarness.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 
 afterEach(() => vi.unstubAllEnvs());

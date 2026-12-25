@@ -12,7 +12,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as Context from "effect/Context";
-import { HttpRouter } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
 import * as Config from "../../../config.ts";
 import * as Secrets from "../../../auth/ServerSecretStore.ts";
 import * as ServerHttp from "../../../http.ts";
@@ -31,12 +31,9 @@ import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { assert, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  ProviderInstanceId,
-  ThreadId,
-  SpaceContextCaptureResult,
-} from "@t2code/contracts";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { SpaceContextCaptureResult } from "@t2code/contracts/composerContext";
 import * as C from "@t2code/contracts/spaces";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -44,7 +41,9 @@ import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 import * as Schema from "effect/Schema";
-import { McpSchema, McpServer, McpProtocol } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as McpServer from "effect/ai/McpServer";
+import * as McpProtocol from "effect/ai/McpProtocol";
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as SpacesService from "../../../spaces/SpacesService.ts";

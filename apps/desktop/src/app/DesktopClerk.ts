@@ -120,7 +120,7 @@ function createDesktopClerkBridge(tokenDirectory: string, isDevelopment: boolean
 }
 
 // Matches devSupervisedLaunchFlag in apps/desktop/scripts/dev-electron.mjs.
-const DEV_SUPERVISED_LAUNCH_FLAG = "--t3code-dev-supervised";
+const DEV_SUPERVISED_LAUNCH_FLAG = "--t2code-dev-supervised";
 
 /** @public */
 export const make = Effect.gen(function* () {

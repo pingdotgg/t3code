@@ -5,7 +5,10 @@ import type { RepositoryIdentity } from "@t2code/contracts/environment";
 import { IssueTrackerKind } from "@t2code/contracts/issue";
 import type { OrchestrationProjectShell } from "@t2code/contracts/orchestrationProject";
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
-import type { IssueTrackerApi, TrackerIssueDetail } from "@t2code/source-control-core/server/IssueTracker";
+import type {
+  IssueTrackerApi,
+  TrackerIssueDetail,
+} from "@t2code/source-control-core/server/IssueTracker";
 import type { ProviderChangeRequestDetail } from "@t2code/source-control-core/server/PullRequestProvider";
 import { fakePullRequestProvider } from "@t2code/source-control-testing/fakeSourceControlDriver";
 import * as Context from "effect/Context";

@@ -2,7 +2,13 @@ import { assert, describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 
-import { T2_MCP_BEARER_ENV, T2_MCP_BROWSER_TOOLS_ENV, T2_MCP_URL_ENV, T2_PI_RUNTIME_MODE_ENV, T2_PI_MCP_EXTENSION_PATH_ENV } from "./mcpExtensionSource.ts";
+import {
+  T2_MCP_BEARER_ENV,
+  T2_MCP_BROWSER_TOOLS_ENV,
+  T2_MCP_URL_ENV,
+  T2_PI_RUNTIME_MODE_ENV,
+  T2_PI_MCP_EXTENSION_PATH_ENV,
+} from "./mcpExtensionSource.ts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
@@ -10,7 +16,11 @@ import * as NodePath from "effect/Path";
 import * as NodeFS from "effect/FileSystem";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { PI_T2_MCP_EXTENSION_SOURCE } from "./mcpExtensionSource.ts";
-import { buildPiRpcLaunch, materializePiT2McpExtension, resolvePiLaunchArgs } from "./mcpInjection.ts";
+import {
+  buildPiRpcLaunch,
+  materializePiT2McpExtension,
+  resolvePiLaunchArgs,
+} from "./mcpInjection.ts";
 
 const threadId = ThreadId.make("thread-pi-t3-mcp");
 

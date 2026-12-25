@@ -31,7 +31,7 @@ const informational =
   options.includes("-h");
 if (!informational && managed.includes(name)) {
   console.error(
-    "T3 Code manages this command's connection to the device, so `" +
+    "T2 Code manages this command's connection to the device, so `" +
       name +
       "` is not available through it.",
   );
@@ -107,7 +107,7 @@ if (local) {
   });
   if (failure === "EPERM" || failure === "EACCES") {
     console.error(
-      "This shell cannot reach T3 Code's device connection at " +
+      "This shell cannot reach T2 Code's device connection at " +
         local.host +
         " (connect " +
         failure +
@@ -117,7 +117,7 @@ if (local) {
   }
   if (failure) {
     console.error(
-      "T3 Code's device connection at " +
+      "T2 Code's device connection at " +
         local.host +
         " is not reachable from this shell (connect " +
         failure +

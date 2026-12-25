@@ -42,6 +42,7 @@ export function FileSearchField({
     <InputGroup variant="ghost" className="h-7 min-w-0 flex-1">
       {/* Native search inputs clear on Escape even during IME composition. */}
       <InputGroupInput
+        dir="ltr"
         ref={ref}
         type="text"
         role="searchbox"

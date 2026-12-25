@@ -6,7 +6,6 @@ import * as NetService from "@t2code/shared/Net";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as ConfigProvider from "effect/ConfigProvider";
 import * as Layer from "effect/Layer";
 import * as References from "effect/References";
 import * as Runtime from "effect/Runtime";
@@ -14,8 +13,6 @@ import * as Argument from "effect/cli/Argument";
 import * as Command from "effect/cli/Command";
 import * as CliError from "effect/cli/CliError";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
-
-import packageJson from "../package.json" with { type: "json" };
 import type { acpMcpBridgeCommand, acpMcpCallCommand } from "./cli/acpMcpBridge.ts";
 import type { appCommand } from "./cli/app.ts";
 import type { authCommand } from "./cli/auth.ts";
@@ -46,9 +43,16 @@ import type { usageCommand } from "./cli/usage.ts";
 import type { workflowCommand } from "./cli/workflow.ts";
 import { isServerRunning } from "./cli/serverStop.ts";
 import { hasCloudPublicConfig } from "./cloud/hasCloudPublicConfig.ts";
-import { extendConnectionAttemptTimeout, keepOutboundFetchOnHttp1, trustSystemCertificates } from "./outboundHttp.ts";
+import {
+  extendConnectionAttemptTimeout,
+  keepOutboundFetchOnHttp1,
+  trustSystemCertificates,
+} from "./outboundHttp.ts";
+import * as ConfigProvider from "effect/ConfigProvider";
 import { execCommand, execProviderGlobalFlag } from "./cli/exec.ts";
 import { legacyEnvDeprecationMessage, legacyEnvProvider } from "@t2code/shared/legacyT3Identity";
+
+import packageJson from "../package.json" with { type: "json" };
 
 const layerCliRuntime = Layer.mergeAll(
   NodeServices.layer,

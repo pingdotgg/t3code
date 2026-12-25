@@ -1,5 +1,12 @@
 import type { HostPowerSnapshot } from "@t2code/contracts/background";
-import type { DesktopHostTelemetrySnapshot, ResourceMonitorSnapshotEvent, ResourceTelemetryHealth, ResourceTelemetryHistoryInput, ResourceTelemetryRetryResult, ResourceTelemetrySnapshot } from "@t2code/contracts/resourceTelemetry";
+import type {
+  DesktopHostTelemetrySnapshot,
+  ResourceMonitorSnapshotEvent,
+  ResourceTelemetryHealth,
+  ResourceTelemetryHistoryInput,
+  ResourceTelemetryRetryResult,
+  ResourceTelemetrySnapshot,
+} from "@t2code/contracts/resourceTelemetry";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -15,10 +22,19 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as DesktopTelemetryReceiver from "./DesktopTelemetryReceiver.ts";
-import { emptyTelemetryCounters, mergeProcesses, type ProcessState, type TelemetryCounters } from "./Model.ts";
+import {
+  emptyTelemetryCounters,
+  mergeProcesses,
+  type ProcessState,
+  type TelemetryCounters,
+} from "./Model.ts";
 import * as NativeTelemetryClient from "./NativeTelemetryClient.ts";
 import * as ResourceAttribution from "./ResourceAttribution.ts";
-import { buildResourceTelemetryHistory, normalizeResourceTelemetryHistoryInput, type ResourceTelemetryHistoryWithLegacyBuckets } from "./ResourceTelemetryHistory.ts";
+import {
+  buildResourceTelemetryHistory,
+  normalizeResourceTelemetryHistoryInput,
+  type ResourceTelemetryHistoryWithLegacyBuckets,
+} from "./ResourceTelemetryHistory.ts";
 import { subscribeBeforeSnapshot } from "../utils/subscribeBeforeSnapshot.ts";
 
 export class ResourceTelemetryRefreshFailed extends Schema.TaggedError<ResourceTelemetryRefreshFailed>()(

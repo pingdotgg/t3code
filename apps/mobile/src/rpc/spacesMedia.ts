@@ -1,9 +1,11 @@
-import { WS_METHODS, type EnvironmentId } from "@t2code/contracts";
+import { WS_METHODS } from "@t2code/contracts/rpc";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceAssetId, SpaceReferenceResolveInput } from "@t2code/contracts/spaces";
 import type { EnvironmentRegistry } from "@t2code/client-runtime/connection";
 import { executeScopedEnvironmentRpc } from "@t2code/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
-import type { Atom, AtomRegistry } from "effect/reactivity";
+import type * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 export function createSpacesMediaReads<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, E>,

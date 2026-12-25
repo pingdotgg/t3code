@@ -1,16 +1,37 @@
 import { useAtomValue } from "@effect/atom-react";
-import { CHATGPT_ACCOUNT_HINT, CHATGPT_SIGN_OUT_HINT, chatGptSignInHint, chatGptSignOutWarning, savedChatGptAccounts, signInChoices } from "@t2code/client-runtime/chatgpt-accounts";
+import {
+  CHATGPT_ACCOUNT_HINT,
+  CHATGPT_SIGN_OUT_HINT,
+  chatGptSignInHint,
+  chatGptSignOutWarning,
+  savedChatGptAccounts,
+  signInChoices,
+} from "@t2code/client-runtime/chatgpt-accounts";
 import { canSignOutOfAcpAgent } from "@t2code/client-runtime/acp-sessions";
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import { isProviderCheckPending } from "@t2code/client-runtime/state/provider-instance-display";
 import { newProviderEnvironments, newProviderOptions } from "@t2code/client-runtime/new-provider";
-import { type ProviderAccountRow, providerCellKey, providerRowNote, providersReadOnlyNote } from "@t2code/client-runtime/providers-matrix";
-import { isAtomCommandInterrupted, runAtomCommand, squashAtomCommandFailure, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
+import {
+  type ProviderAccountRow,
+  providerCellKey,
+  providerRowNote,
+  providersReadOnlyNote,
+} from "@t2code/client-runtime/providers-matrix";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+  type AtomCommandResult,
+} from "@t2code/client-runtime/state/runtime";
 import type { AcpRegistryUrlAuthAction } from "@t2code/contracts/acpRegistry";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { providerInstallStep, providerNeedsInstall } from "@t2code/client-runtime/provider-install";
 import { PROVIDER_DISPLAY_NAMES } from "@t2code/contracts/model";
-import type { ProviderAuthMethod, ProviderAuthResponse, ProviderInstallState } from "@t2code/contracts/providerSetup";
+import type {
+  ProviderAuthMethod,
+  ProviderAuthResponse,
+  ProviderInstallState,
+} from "@t2code/contracts/providerSetup";
 import type { ServerProvider } from "@t2code/contracts/server";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -20,7 +41,7 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
-import { openUrl, t3Platform } from "../../platform/native.ts";
+import { openUrl, t2Platform } from "../../platform/native.ts";
 
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -306,7 +327,7 @@ export function ProviderAccount(props: {
     ).then(clearFields);
   };
   const openPage = async (page: string) => {
-    if (!(await t3Platform().openURL(page))) {
+    if (!(await t2Platform().openURL(page))) {
       setError(m(msg("Could not open the sign-in page.")));
     }
   };

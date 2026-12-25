@@ -1,5 +1,16 @@
-import { CheckpointId, CheckpointScopeId, ProviderThreadId, ThreadId, type CommandId } from "@t2code/contracts/baseSchemas";
-import { isIntermediateCheckpointBaseline, latestProviderTurnForAttempt, repositoryRewindCheckpoint, type OrchestrationV2DomainEvent } from "@t2code/contracts/orchestrationV2";
+import {
+  CheckpointId,
+  CheckpointScopeId,
+  ProviderThreadId,
+  ThreadId,
+  type CommandId,
+} from "@t2code/contracts/baseSchemas";
+import {
+  isIntermediateCheckpointBaseline,
+  latestProviderTurnForAttempt,
+  repositoryRewindCheckpoint,
+  type OrchestrationV2DomainEvent,
+} from "@t2code/contracts/orchestrationV2";
 import { VcsProcessExitError } from "@t2code/contracts/vcs";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -15,8 +26,14 @@ import type * as ServerConfig from "../config.ts";
 import type * as ServerSettings from "../serverSettings.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
-import { withCheckpointRestoreReservation, withWorkspaceLease } from "../workspace/workspaceLease.ts";
-import { isCheckpointRestoreIsolated, SHARED_WORKSPACE_RESTORE_MESSAGE } from "./CheckpointRestoreSafety.ts";
+import {
+  withCheckpointRestoreReservation,
+  withWorkspaceLease,
+} from "../workspace/workspaceLease.ts";
+import {
+  isCheckpointRestoreIsolated,
+  SHARED_WORKSPACE_RESTORE_MESSAGE,
+} from "./CheckpointRestoreSafety.ts";
 import { CheckpointRestoreError, CheckpointServiceV2 } from "./CheckpointService.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";

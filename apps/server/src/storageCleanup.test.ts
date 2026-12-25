@@ -18,10 +18,26 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 import * as Sqlite from "./persistence/Sqlite.ts";
 import { checkpointRefForScopeOrdinal } from "./orchestration-v2/CheckpointService.ts";
-import { CheckpointScopeId, EventId, ProjectId, ProviderSessionId, RunId, RuntimeRequestId, ThreadId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2DomainEvent, OrchestrationV2ServerCommand, OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
+import {
+  CheckpointScopeId,
+  EventId,
+  ProjectId,
+  ProviderSessionId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ServerCommand,
+  OrchestrationV2ThreadShell,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { DEFAULT_SERVER_SETTINGS, type WorktreeKeepWhen, type StorageCleanupSettings } from "@t2code/contracts/settings";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  type WorktreeKeepWhen,
+  type StorageCleanupSettings,
+} from "@t2code/contracts/settings";
 import type { TerminalSummary } from "@t2code/contracts/terminal";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as ServerConfig from "./config.ts";

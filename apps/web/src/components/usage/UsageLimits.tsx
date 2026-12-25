@@ -1,12 +1,24 @@
 import { AuthProvidersManageScope } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { type ProviderConsumeResetCreditOutcome, ProviderConsumeResetCreditInput, ServerProviderResetCredits, ServerProviderUsageWindow } from "@t2code/contracts/providerUsageLimits";
+import {
+  type ProviderConsumeResetCreditOutcome,
+  ProviderConsumeResetCreditInput,
+  ServerProviderResetCredits,
+  ServerProviderUsageWindow,
+} from "@t2code/contracts/providerUsageLimits";
 import { ServerProvider } from "@t2code/contracts/server";
 import { UsageProviderKind } from "@t2code/contracts/usage";
 import { useAtomValue } from "@effect/atom-react";
 import { normalizeProviderAccentColor } from "@t2code/client-runtime/state/provider-instance-display";
 import { resetCreditFailureText } from "@t2code/client-runtime/state/usage";
-import { type LimitPace, paceOf, paceRemainingPercent, remainingPercent, usageLimitDisplayPercent, type ResetCreditChoice } from "@t2code/shared/usageLimits";
+import {
+  type LimitPace,
+  paceOf,
+  paceRemainingPercent,
+  remainingPercent,
+  usageLimitDisplayPercent,
+  type ResetCreditChoice,
+} from "@t2code/shared/usageLimits";
 import { GaugeIcon, TrendingDownIcon, TrendingUpIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { Fragment, useLayoutEffect, useState } from "react";
@@ -18,7 +30,15 @@ import { useEnvironmentScope, readEnvironmentScope } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
-import { AlertDialog, AlertDialogClose, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogPopup, AlertDialogTitle } from "../ui/alert-dialog";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { UsageLimitsPooled } from "./UsageLimitsPooled";
 import { formatResetsIn, resetCreditChoices } from "@t2code/shared/usageLimitsCopy";

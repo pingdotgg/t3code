@@ -7,11 +7,32 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import { expect } from "@effect/vitest";
 
-import { BearerConnectionCredential, BearerConnectionProfile, BearerConnectionRegistration, PrimaryConnectionRegistration, RelayConnectionRegistration, type ConnectionRegistration, type PlatformConnectionRegistration } from "../../src/connection/catalog.ts";
-import { BearerConnectionTarget, PrimaryConnectionTarget, RelayConnectionTarget, type NetworkStatus, type SupervisorConnectionState } from "../../src/connection/model.ts";
+import {
+  BearerConnectionCredential,
+  BearerConnectionProfile,
+  BearerConnectionRegistration,
+  PrimaryConnectionRegistration,
+  RelayConnectionRegistration,
+  type ConnectionRegistration,
+  type PlatformConnectionRegistration,
+} from "../../src/connection/catalog.ts";
+import {
+  BearerConnectionTarget,
+  PrimaryConnectionTarget,
+  RelayConnectionTarget,
+  type NetworkStatus,
+  type SupervisorConnectionState,
+} from "../../src/connection/model.ts";
 import type * as ConnectionWakeups from "../../src/connection/wakeups.ts";
 import type { FakeHost, FakeHostOptions } from "../FakeHost.ts";
-import { ClientStoryStepError, dropSocketsSafe, reconnectHost, type ClientStoryState, type HostRef, type StoryStep } from "./Runner.ts";
+import {
+  ClientStoryStepError,
+  dropSocketsSafe,
+  reconnectHost,
+  type ClientStoryState,
+  type HostRef,
+  type StoryStep,
+} from "./Runner.ts";
 
 const isStoryStepError = Schema.is(ClientStoryStepError);
 

@@ -1,5 +1,9 @@
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import type { PullRequestRefreshEvent, PullRequestRefreshScope, PullRequestRefreshSignal } from "@t2code/contracts/pullRequest";
+import type {
+  PullRequestRefreshEvent,
+  PullRequestRefreshScope,
+  PullRequestRefreshSignal,
+} from "@t2code/contracts/pullRequest";
 import { WS_METHODS } from "@t2code/contracts/rpc";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -7,7 +11,11 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
-import { type EnvironmentRpcStreamFailure, subscribe, subscribeDynamicWithSession } from "../rpc/client.ts";
+import {
+  type EnvironmentRpcStreamFailure,
+  subscribe,
+  subscribeDynamicWithSession,
+} from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
 import * as SharedSubscriptions from "./sharedSubscriptions.ts";

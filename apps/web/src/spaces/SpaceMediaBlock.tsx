@@ -8,7 +8,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceBlock, SpaceRichText, SpaceAssetMetadata } from "@t2code/contracts/spaces";
 import {
   isKnownSpaceBlock,

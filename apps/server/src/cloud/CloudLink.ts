@@ -1,7 +1,42 @@
-import type { EnvironmentCloudLinkStateResult, EnvironmentCloudPreferencesRequest, EnvironmentCloudRelayConfigResult } from "@t2code/contracts/environmentHttp";
-import { RelayCloudEnvironmentHealthProofPayload, type RelayCloudEnvironmentHealthRequest, RelayCloudMintCredentialProofPayload, type RelayCloudMintCredentialRequest, type RelayEnvironmentConfigRequest, type RelayEnvironmentHealthResponse, type RelayEnvironmentHealthResponseProofPayload, type RelayEnvironmentLinkProof, type RelayEnvironmentLinkProofPayload, RelayEnvironmentLinkChallengeResponse, RelayEnvironmentLinkResponse, type RelayEnvironmentMintResponse, type RelayEnvironmentMintResponseProofPayload, type RelayLinkProofRequest, type RelayManagedEndpointOrigin, type RelayManagedEndpointRecoveryProofPayload, RelayManagedEndpointRecoveryRegistrationResponse, RelayManagedEndpointRecoveryResponse, type RelayManagedEndpointRuntimeConfig, RelayOkResponse } from "@t2code/contracts/relay";
+import type {
+  EnvironmentCloudLinkStateResult,
+  EnvironmentCloudPreferencesRequest,
+  EnvironmentCloudRelayConfigResult,
+} from "@t2code/contracts/environmentHttp";
+import {
+  RelayCloudEnvironmentHealthProofPayload,
+  type RelayCloudEnvironmentHealthRequest,
+  RelayCloudMintCredentialProofPayload,
+  type RelayCloudMintCredentialRequest,
+  type RelayEnvironmentConfigRequest,
+  type RelayEnvironmentHealthResponse,
+  type RelayEnvironmentHealthResponseProofPayload,
+  type RelayEnvironmentLinkProof,
+  type RelayEnvironmentLinkProofPayload,
+  RelayEnvironmentLinkChallengeResponse,
+  RelayEnvironmentLinkResponse,
+  type RelayEnvironmentMintResponse,
+  type RelayEnvironmentMintResponseProofPayload,
+  type RelayLinkProofRequest,
+  type RelayManagedEndpointOrigin,
+  type RelayManagedEndpointRecoveryProofPayload,
+  RelayManagedEndpointRecoveryRegistrationResponse,
+  RelayManagedEndpointRecoveryResponse,
+  type RelayManagedEndpointRuntimeConfig,
+  RelayOkResponse,
+} from "@t2code/contracts/relay";
 import { withRelayClientTracing } from "@t2code/shared/relayTracing";
-import { decodeRelayJwt, importRelayMintPublicKey, normalizeRelayIssuer, RELAY_HEALTH_REQUEST_TYP, RELAY_HEALTH_RESPONSE_TYP, RELAY_LINK_PROOF_TYP, RELAY_MANAGED_TUNNEL_RECOVERY_TYP, RELAY_MINT_REQUEST_TYP, RELAY_MINT_RESPONSE_TYP } from "@t2code/shared/relayJwt";
+import {
+  decodeRelayJwt,
+  importRelayMintPublicKey,
+  normalizeRelayIssuer,
+  RELAY_HEALTH_REQUEST_TYP,
+  RELAY_HEALTH_RESPONSE_TYP,
+  RELAY_LINK_PROOF_TYP,
+  RELAY_MANAGED_TUNNEL_RECOVERY_TYP,
+  RELAY_MINT_REQUEST_TYP,
+  RELAY_MINT_RESPONSE_TYP,
+} from "@t2code/shared/relayJwt";
 import { isSecureRelayUrl, normalizeSecureRelayUrl } from "@t2code/shared/relayUrl";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -32,10 +67,34 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as AgentAwarenessRelay from "../relay/AgentAwarenessRelay.ts";
 import { makeRelayEnvironmentClient } from "../relay/relayEnvironmentClient.ts";
 import { loopbackUrlHostForAddress } from "../startupAccess.ts";
-import { type CliDesiredLinkMode, dropRevokedCloudLink, readCliDesiredCloudLink, readCliDesiredLinkMode, setCliDesiredCloudLink } from "./CliState.ts";
+import {
+  type CliDesiredLinkMode,
+  dropRevokedCloudLink,
+  readCliDesiredCloudLink,
+  readCliDesiredLinkMode,
+  setCliDesiredCloudLink,
+} from "./CliState.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
 import * as CloudMintKeys from "./CloudMintKeys.ts";
-import { AGENT_ACTIVITY_PENDING_REMOVALS_SECRET, CLOUD_ENDPOINT_CONFIRMED_ORIGIN, CLOUD_ENDPOINT_RUNTIME_CONFIG, CLOUD_LINK_REVOKED, CLOUD_LINKED_USER_ID, CLOUD_MINT_KEY_MANIFEST, CLOUD_MINT_PUBLIC_KEY, decodeConfirmedOrigin, decodeRuntimeConfig, encodeConfirmedOriginJson, encodeEndpointRuntimeConfigJson, HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET, PUBLISH_AGENT_ACTIVITY_SECRET, readRelayConnection, RELAY_ENVIRONMENT_CREDENTIAL_SECRET, RELAY_ISSUER_SECRET, RELAY_URL_SECRET } from "./config.ts";
+import {
+  AGENT_ACTIVITY_PENDING_REMOVALS_SECRET,
+  CLOUD_ENDPOINT_CONFIRMED_ORIGIN,
+  CLOUD_ENDPOINT_RUNTIME_CONFIG,
+  CLOUD_LINK_REVOKED,
+  CLOUD_LINKED_USER_ID,
+  CLOUD_MINT_KEY_MANIFEST,
+  CLOUD_MINT_PUBLIC_KEY,
+  decodeConfirmedOrigin,
+  decodeRuntimeConfig,
+  encodeConfirmedOriginJson,
+  encodeEndpointRuntimeConfigJson,
+  HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET,
+  PUBLISH_AGENT_ACTIVITY_SECRET,
+  readRelayConnection,
+  RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+  RELAY_ISSUER_SECRET,
+  RELAY_URL_SECRET,
+} from "./config.ts";
 import { EnvironmentSigningKey } from "./environmentKeys.ts";
 import * as HostEnrollment from "./HostEnrollment.ts";
 import * as ConnectReachability from "./ConnectReachability.ts";
@@ -45,8 +104,21 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { relayUrlConfig } from "./publicConfig.ts";
 import { synchronizeCurrentEnvironmentLabelWithRelay } from "./EnvironmentLabelRelaySync.ts";
-import { filterRelayResponse, relayRequestError, type RelayRequestError, shouldRetryRelayRequest } from "./relayResponse.ts";
-import { hasBoundedCloudProofLifetime, hasExactScope, isLoopbackEndpointOrigin, isSupportedLinkProviderKind, linkProofScopes, managedEndpointRuntimeConfigsMatch, parseManagedEndpointLocalOrigin } from "./linkChecks.ts";
+import {
+  filterRelayResponse,
+  relayRequestError,
+  type RelayRequestError,
+  shouldRetryRelayRequest,
+} from "./relayResponse.ts";
+import {
+  hasBoundedCloudProofLifetime,
+  hasExactScope,
+  isLoopbackEndpointOrigin,
+  isSupportedLinkProviderKind,
+  linkProofScopes,
+  managedEndpointRuntimeConfigsMatch,
+  parseManagedEndpointLocalOrigin,
+} from "./linkChecks.ts";
 import { desktopUpdateRestartPending, pendingUpdateHandoffExists } from "./updateHandoff.ts";
 
 const CLOUD_MINT_NONCE_PREFIX = "cloud-mint-nonce-";

@@ -1,6 +1,11 @@
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
-import { createChatCanvasStore, resolveCardLaneAnchor, resolveChatCanvasModel, type ChatCanvasMeasurements } from "./canvasStore";
+import {
+  createChatCanvasStore,
+  resolveCardLaneAnchor,
+  resolveChatCanvasModel,
+  type ChatCanvasMeasurements,
+} from "./canvasStore";
 
 const threadRef = {
   environmentId: EnvironmentId.make("environment-1"),

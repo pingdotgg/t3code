@@ -1,8 +1,20 @@
-import { isProviderSendTurnSupportedImageMimeType, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t2code/contracts/chatAttachment";
+import {
+  isProviderSendTurnSupportedImageMimeType,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+} from "@t2code/contracts/chatAttachment";
 import * as Predicate from "effect/Predicate";
 
-import { HTML_RENDER_TOOL_NAME, readHtmlRenderReference, type HtmlRenderReference } from "./htmlRender.ts";
-import { claudeMcpToolName, MCP_APP_OUTPUT_KEY, readMcpAppReference, type McpAppReference } from "./mcpApp.ts";
+import {
+  HTML_RENDER_TOOL_NAME,
+  readHtmlRenderReference,
+  type HtmlRenderReference,
+} from "./htmlRender.ts";
+import {
+  claudeMcpToolName,
+  MCP_APP_OUTPUT_KEY,
+  readMcpAppReference,
+  type McpAppReference,
+} from "./mcpApp.ts";
 import { resolveT2McpToolId } from "./t2McpToolPresentation.ts";
 
 export const SEND_TO_USER_TOOL_NAME = "send_to_user";
@@ -142,12 +154,12 @@ function readEntries<T>(
   return entries;
 }
 
-/** T3 tools whose call writes to, launches or stops one other thread. */
+/** T2 tools whose call writes to, launches or stops one other thread. */
 export const THREAD_ACTION_TOOLS: ReadonlySet<string> = new Set([
-  "t3_thread_send",
-  "t3_thread_send_attachments",
-  "t3_thread_launch",
-  "t3_thread_interrupt",
+  "t2_thread_send",
+  "t2_thread_send_attachments",
+  "t2_thread_launch",
+  "t2_thread_interrupt",
 ]);
 
 export function compactDynamicToolOutput(
@@ -170,7 +182,7 @@ export function compactDynamicToolOutput(
       if (id !== undefined) output[key] = id;
     }
     if (
-      THREAD_ACTION_TOOLS.has(resolveT3McpToolId(toolName) ?? "") &&
+      THREAD_ACTION_TOOLS.has(resolveT2McpToolId(toolName) ?? "") &&
       typeof data.link === "string" &&
       data.link.length <= 2048
     ) {

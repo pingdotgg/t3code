@@ -1,6 +1,12 @@
 import { ReadAloudPreference } from "./readAloud.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
-import { AuthOrchestrationOperateScope, AuthAccessWriteScope, AuthSettingsWriteScope, AuthProvidersManageScope, type AuthEnvironmentScope } from "./auth.ts";
+import {
+  AuthOrchestrationOperateScope,
+  AuthAccessWriteScope,
+  AuthSettingsWriteScope,
+  AuthProvidersManageScope,
+  type AuthEnvironmentScope,
+} from "./auth.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Duration from "effect/Duration";
@@ -8,26 +14,80 @@ import * as Schema from "effect/Schema";
 import * as SchemaGetter from "effect/SchemaGetter";
 import * as Struct from "effect/Struct";
 import * as SchemaTransformation from "effect/SchemaTransformation";
-import { EnvironmentId, ForwardCompatibleNullable, CliArgsString, ForwardCompatibleOptional, IsoDateTime, OmittedWhenNull, ProjectId, ThreadId, TrimmedNonEmptyString, TrimmedString } from "./baseSchemas.ts";
+import {
+  EnvironmentId,
+  ForwardCompatibleNullable,
+  CliArgsString,
+  ForwardCompatibleOptional,
+  IsoDateTime,
+  OmittedWhenNull,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+  TrimmedString,
+} from "./baseSchemas.ts";
 import { canonicalJsonDigest } from "./canonicalDigest.ts";
-import { SpacesAssetReconciliationStatus } from "./spacesCapability.ts";
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 import { UsageModelFilter } from "./usage.ts";
 import { SecretProviderId, SecretProviderSlug } from "./secretReference.ts";
 import { containsSecretReference, SettingsSecretValue } from "./settingsSecretValue.ts";
-import { EnvironmentMachineKind, EnvironmentName, ThreadEnvMode, WorktreeSubmodules } from "./environment.ts";
+import {
+  EnvironmentMachineKind,
+  EnvironmentName,
+  ThreadEnvMode,
+  WorktreeSubmodules,
+} from "./environment.ts";
 import { KeybindingShortcut } from "./keybindings.ts";
-import { CustomModelSetting, DEFAULT_TEXT_GENERATION_MODEL, DEFAULT_TEXT_GENERATION_REASONING_EFFORT, ProviderOptionSelections } from "./model.ts";
+import {
+  CustomModelSetting,
+  DEFAULT_TEXT_GENERATION_MODEL,
+  DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
+  ProviderOptionSelections,
+} from "./model.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { ProjectScript, type ProjectMutation } from "./project.ts";
 import { DEFAULT_RUNTIME_MODE, RuntimeMode } from "./providerPolicy.ts";
 import { BrowserProfile, BrowserProfileId, DEFAULT_BROWSER_PROFILE_ID } from "./browserProfile.ts";
-import { BrowserRecordingFrameRate, DEFAULT_BROWSER_RECORDING_FRAME_RATE, DEFAULT_PREVIEW_APPEARANCE, DEFAULT_PREVIEW_ZOOM_FACTOR, FILL_PREVIEW_VIEWPORT, PreviewAppearancePreference, PreviewViewportSetting, PreviewZoomFactor } from "./preview.ts";
-import { ProviderInstanceConfig, ProviderInstanceId, ProviderDriverKind } from "./providerInstance.ts";
+import {
+  BrowserRecordingFrameRate,
+  DEFAULT_BROWSER_RECORDING_FRAME_RATE,
+  DEFAULT_PREVIEW_APPEARANCE,
+  DEFAULT_PREVIEW_ZOOM_FACTOR,
+  FILL_PREVIEW_VIEWPORT,
+  PreviewAppearancePreference,
+  PreviewViewportSetting,
+  PreviewZoomFactor,
+} from "./preview.ts";
+import {
+  ProviderInstanceConfig,
+  ProviderInstanceId,
+  ProviderDriverKind,
+} from "./providerInstance.ts";
 import { PullRequestMergeMethod } from "./pullRequest.ts";
-import { CloudSpeechModelId, SpeechAcceleration, SpeechCorrectionCue, SpeechCustomWords, SpeechLanguage, SpeechModelUnloadTimeout, SpeechPostProcessingPromptSettings } from "./speech.ts";
-import { DisabledSkills, DisabledSkillsProjectOverride, McpServerConfig, McpServerName, McpServerProjectOverride, McpServerProjectOverrides, McpServers } from "./agentTools.ts";
-import { MAX_WORKTREE_BRANCH_PREFIX_LENGTH, WORKTREE_BRANCH_PREFIX, WORKTREE_BRANCH_PREFIX_PATTERN } from "./git.ts";
+import {
+  CloudSpeechModelId,
+  SpeechAcceleration,
+  SpeechCorrectionCue,
+  SpeechCustomWords,
+  SpeechLanguage,
+  SpeechModelUnloadTimeout,
+  SpeechPostProcessingPromptSettings,
+} from "./speech.ts";
+import {
+  DisabledSkills,
+  DisabledSkillsProjectOverride,
+  McpServerConfig,
+  McpServerName,
+  McpServerProjectOverride,
+  McpServerProjectOverrides,
+  McpServers,
+} from "./agentTools.ts";
+import { SpacesAssetReconciliationStatus } from "./spacesCapability.ts";
+import {
+  MAX_WORKTREE_BRANCH_PREFIX_LENGTH,
+  WORKTREE_BRANCH_PREFIX,
+  WORKTREE_BRANCH_PREFIX_PATTERN,
+} from "./git.ts";
 
 export const TimestampFormat = Schema.Literals(["locale", "12-hour", "24-hour"]);
 export type TimestampFormat = typeof TimestampFormat.Type;
@@ -658,7 +718,6 @@ export const ClientSettingsSchema = Schema.Struct({
   telemetryTierUpdatedAt: Schema.optionalKey(IsoDateTime),
 });
 export type ClientSettings = typeof ClientSettingsSchema.Type;
-export type ClientSettingsPatch = Partial<ClientSettings>;
 
 /** Labs toggles saved on the client. Full telemetry reports the names of those that are on. */
 export const CLIENT_LABS_SETTING_KEYS = [
@@ -2365,6 +2424,8 @@ export const ServerSettingsPatch = Schema.Struct({
   worktreesDirectory: Schema.optionalKey(TrimmedString),
   fastWorktreeCheckout: Schema.optionalKey(Schema.Boolean),
   deleteOldToolCalls: Schema.optionalKey(Schema.Boolean),
+  // Server settings
+  environmentLabel: Schema.optionalKey(TrimmedString.check(Schema.isMaxLength(40))),
   responseStreamingMode: Schema.optionalKey(ResponseStreamingMode),
   agentFeedback: Schema.optionalKey(Schema.Struct({ mode: AgentFeedbackMode })),
   telemetryTier: Schema.optionalKey(TelemetryTier),
@@ -2446,6 +2507,7 @@ export const ServerSettingsPatch = Schema.Struct({
   setMcpServerEager: Schema.optionalKey(
     Schema.Struct({ name: Schema.String, eager: Schema.Boolean }),
   ),
+  spacesPageSharingEnabled: Schema.optionalKey(Schema.Boolean),
   dismissedMcpSignIns: Schema.optionalKey(Schema.Array(Schema.String)),
   disabledAgentMcpServers: Schema.optionalKey(Schema.Array(Schema.String)),
   setAgentMcpServerOff: Schema.optionalKey(

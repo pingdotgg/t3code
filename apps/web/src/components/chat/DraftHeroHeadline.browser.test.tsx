@@ -1,7 +1,6 @@
 import { scopeProjectRef } from "@t2code/client-runtime/environment";
 import { ProjectId } from "@t2code/contracts/baseSchemas";
 import { WS_METHODS } from "@t2code/contracts/rpc";
-import { WS_METHODS } from "@t2code/contracts";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
@@ -10,7 +9,13 @@ import { page, userEvent } from "vite-plus/test/browser";
 // The draft route loads ChatView lazily; importing it here keeps its first transform out of the test's timeout.
 import "~/components/ChatView";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
-import { ENVIRONMENT_ID, PROJECT_ID, installFakeEnvironment, type FakeDriver, answerRpc } from "../../../test/fakeEnvironment";
+import {
+  ENVIRONMENT_ID,
+  PROJECT_ID,
+  answerRpc,
+  installFakeEnvironment,
+  type FakeDriver,
+} from "../../../test/fakeEnvironment";
 import { openApp } from "../../../test/openApp";
 
 // The socket is the only fake layer.

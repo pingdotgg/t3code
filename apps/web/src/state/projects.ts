@@ -3,7 +3,12 @@ import type { EnvironmentProject } from "@t2code/client-runtime/state/models";
 import { createEnvironmentProjectAtoms } from "@t2code/client-runtime/state/projects";
 import { createProjectEnvironmentAtoms } from "@t2code/client-runtime/state/projects";
 import { createEnvironmentRpcQueryAtomFamily } from "@t2code/client-runtime/state/runtime";
-import { buildProjectGroups, memberIconFallbacks, sameProjects, type ProjectGroupingSettings } from "@t2code/client-runtime/state/project-grouping";
+import {
+  buildProjectGroups,
+  memberIconFallbacks,
+  sameProjects,
+  type ProjectGroupingSettings,
+} from "@t2code/client-runtime/state/project-grouping";
 import { WS_METHODS } from "@t2code/contracts/rpc";
 
 import { environmentCatalog } from "../connection/catalog";

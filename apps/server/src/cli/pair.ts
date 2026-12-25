@@ -1,6 +1,15 @@
+/**
+ * `t2code pair` - mint a pairing token for an already-running server and print
+ * it as a QR code, without restarting anything. Discovery reads the
+ * `server-runtime.json` next to the database (worktree `.t2` first, matching
+ * dev-runner precedence); `--tailscale` pairs through the tailnet URL instead.
+ */
 import { type AuthEnvironmentScope, AuthStandardClientScopes } from "@t2code/contracts/auth";
 import { PortSchema } from "@t2code/contracts/baseSchemas";
-import { ExecutionEnvironmentDescriptor, ORCHESTRATION_PROTOCOL_VERSION } from "@t2code/contracts/environment";
+import {
+  ExecutionEnvironmentDescriptor,
+  ORCHESTRATION_PROTOCOL_VERSION,
+} from "@t2code/contracts/environment";
 import { resolveWorktreeT2Home } from "@t2code/shared/devHome";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { formatHostForUrl, isWildcardHost } from "@t2code/shared/hostClassification";

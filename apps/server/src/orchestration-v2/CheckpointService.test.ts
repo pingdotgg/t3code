@@ -1,9 +1,20 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { CheckpointScopeId, NodeId, ProjectId, ProviderThreadId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  CheckpointScopeId,
+  NodeId,
+  ProjectId,
+  ProviderThreadId,
+  RunId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import type { OrchestrationV2CheckpointScope } from "@t2code/contracts/orchestrationV2";
-import { VcsProcessExitError, VcsProcessTimeoutError, VcsUnsupportedOperationError } from "@t2code/contracts/vcs";
+import {
+  VcsProcessExitError,
+  VcsProcessTimeoutError,
+  VcsUnsupportedOperationError,
+} from "@t2code/contracts/vcs";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -16,7 +27,11 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as CheckpointService from "./CheckpointService.ts";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
-import { checkpointStoreTestLayer, makeCheckpointScope, workspaceFoldersTestLayer } from "../../testkit/CheckpointFixtures.ts";
+import {
+  checkpointStoreTestLayer,
+  makeCheckpointScope,
+  workspaceFoldersTestLayer,
+} from "../../testkit/CheckpointFixtures.ts";
 
 const NOW = DateTime.makeUnsafe("2026-07-28T00:00:00.000Z");
 

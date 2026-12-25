@@ -1,6 +1,15 @@
-import { EnvironmentId, MessageId, ProjectId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { formatComposerContextReference, threadContextRecord } from "@t2code/shared/composerContextReferences";
+import {
+  formatComposerContextReference,
+  threadContextRecord,
+} from "@t2code/shared/composerContextReferences";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";

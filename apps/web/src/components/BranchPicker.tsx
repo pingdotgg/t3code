@@ -9,7 +9,15 @@ import { cn } from "../lib/utils";
 import { RefreshIcon } from "./ui/refresh-icon";
 import { Switch } from "./ui/switch";
 import { getVirtualizedScrollFadeClassName } from "./ui/scroll-area";
-import { Combobox, ComboboxEmpty, ComboboxSearchInput, ComboboxItem, ComboboxListVirtualized, ComboboxPopup, ComboboxStatus } from "./ui/combobox";
+import {
+  Combobox,
+  ComboboxEmpty,
+  ComboboxSearchInput,
+  ComboboxItem,
+  ComboboxListVirtualized,
+  ComboboxPopup,
+  ComboboxStatus,
+} from "./ui/combobox";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 export function BranchPicker({

@@ -1,6 +1,6 @@
 import { executeAtomQuery, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
 import { createDatabaseMutations } from "@t2code/client-runtime/state/spaces-database-mutations";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import {
   type SpaceCursor,
   type SpaceDatabaseId,
@@ -10,7 +10,7 @@ import {
   type SpacePageId,
 } from "@t2code/contracts/spaces";
 import * as Cause from "effect/Cause";
-import type { AtomRegistry } from "effect/reactivity";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { randomUUID } from "../../../lib/utils";
 import { spacesEnvironment } from "../../../state/spaces";

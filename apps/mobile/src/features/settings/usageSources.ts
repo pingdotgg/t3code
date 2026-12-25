@@ -1,5 +1,5 @@
-import { type addUsageSourceTo } from "@t3tools/client-runtime/usage-sources";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { type addUsageSourceTo } from "@t2code/client-runtime/usage-sources";
+import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";

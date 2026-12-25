@@ -3,7 +3,11 @@ import { scopeProjectRef, scopeThreadRef } from "@t2code/client-runtime/environm
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { toastManager } from "../components/ui/toast";
-import { type ComposerImageAttachment, DraftId, useComposerDraftStore } from "../composerDraftStore";
+import {
+  type ComposerImageAttachment,
+  DraftId,
+  useComposerDraftStore,
+} from "../composerDraftStore";
 import { useThreadUndoNotice } from "../hooks/showThreadUndoNotice";
 import { releaseDraftAttachments } from "./attachmentUploadQueue";
 import { discardComposerDraft, discardComposerDraftContent } from "./discardComposerDraft";

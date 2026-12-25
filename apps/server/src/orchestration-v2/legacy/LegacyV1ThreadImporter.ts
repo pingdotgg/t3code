@@ -1,12 +1,24 @@
-import { threadPullRequestKeysEqual, threadPullRequestsOf } from "../../sourceControl/threadPullRequests.ts";
+import {
+  threadPullRequestKeysEqual,
+  threadPullRequestsOf,
+} from "../../sourceControl/threadPullRequests.ts";
 import { EventId, MessageId, ProjectId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
 import { ChatAttachment } from "@t2code/contracts/chatAttachment";
 import { OrchestrationMessageContext } from "@t2code/contracts/composerContext";
 import { DEFAULT_MODEL } from "@t2code/contracts/model";
 import { ModelSelection } from "@t2code/contracts/modelSelection";
-import { type OrchestrationV2AppThread, type OrchestrationV2ConversationMessage, type OrchestrationV2DomainEvent, type OrchestrationV2TurnItem, OrchestrationV2AppThreadJson } from "@t2code/contracts/orchestrationV2";
+import {
+  type OrchestrationV2AppThread,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2TurnItem,
+  OrchestrationV2AppThreadJson,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { ThreadLinkedPullRequest, ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
+import {
+  ThreadLinkedPullRequest,
+  ThreadPullRequestLink,
+} from "@t2code/contracts/threadPullRequest";
 import * as KeyedLock from "@t2code/shared/KeyedLock";
 import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";

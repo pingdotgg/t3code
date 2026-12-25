@@ -3,17 +3,15 @@ import { msg, useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { ConnectionTraceId } from "./ConnectionTraceId";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { resolveEnvironmentMachineKind } from "@t2code/contracts/server";
 import { hasSavedBearerRoute, hostFreezeNotice } from "@t2code/client-runtime/connection";
 import type { AtomCommandResult } from "@t2code/client-runtime/state/runtime";
-import { AuthOrchestrationOperateScope, type EnvironmentId, resolveEnvironmentMachineKind } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { resolveEnvironmentMachineKind } from "@t2code/contracts/server";
 import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useState, useCallback } from "react";
 import { Platform, Pressable, View } from "react-native";
-
 import { AppText as Text } from "../../components/ui/AppText";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { Button } from "../../components/ui/Button";
@@ -22,13 +20,14 @@ import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { cn } from "../../lib/cn";
 import type { ConnectedEnvironmentSummary } from "../../state/remote-runtime-types";
 import { serverEnvironment } from "../../state/server";
-import { environmentSession } from "../../state/session";
 import { environmentPresentations } from "../../state/presentation";
 import { ConnectionDiagnosisDetails, useConnectionDiagnosis } from "./ConnectionDiagnosisDetails";
 import { ConnectionFormField } from "./ConnectionFormField";
 import { ConnectionStatusDot } from "./ConnectionStatusDot";
 import { environmentStatusText } from "./environmentStatusText";
 import type { MessageResolver } from "../../i18n/messages";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
+import { environmentSession } from "../../state/session";
 
 function connectionStatusLabel(
   environment: ConnectedEnvironmentSummary,

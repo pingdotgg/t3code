@@ -148,7 +148,10 @@ vi.mock("./settings-environment-filter", () => ({
   }),
 }));
 
-import { SettingsThreadsRouteScreen, SettingsWorktreesRouteScreen } from "./SettingsServerControlsRouteScreen";
+import {
+  SettingsThreadsRouteScreen,
+  SettingsWorktreesRouteScreen,
+} from "./SettingsServerControlsRouteScreen";
 
 function environment(environmentId: string, label: string) {
   return {

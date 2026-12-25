@@ -1,5 +1,9 @@
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
-import { VcsProcessExitError, VcsProcessSpawnError, VcsProcessTimeoutError } from "@t2code/contracts/vcs";
+import {
+  VcsProcessExitError,
+  VcsProcessSpawnError,
+  VcsProcessTimeoutError,
+} from "@t2code/contracts/vcs";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

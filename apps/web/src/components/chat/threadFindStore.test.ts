@@ -5,7 +5,19 @@ import { countThreadSearchOccurrences } from "@t2code/shared/threadSearch";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { attachThreadFindTimeline, closeThreadFind, closeThreadFindIn, findForMessageMatch, openThreadFind, openThreadFindOnQuery, retainThreadFindForRoute, setThreadFindQuery, setThreadFindSelection, threadFindStoreOf, useThreadFindStore } from "./threadFindStore";
+import {
+  attachThreadFindTimeline,
+  closeThreadFind,
+  closeThreadFindIn,
+  findForMessageMatch,
+  openThreadFind,
+  openThreadFindOnQuery,
+  retainThreadFindForRoute,
+  setThreadFindQuery,
+  setThreadFindSelection,
+  threadFindStoreOf,
+  useThreadFindStore,
+} from "./threadFindStore";
 import { type ThreadPopout, useThreadPopoutStore } from "../../threadPopoutStore";
 
 const threadRef = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-1"));

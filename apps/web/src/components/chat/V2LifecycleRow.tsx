@@ -16,27 +16,63 @@ import { useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 import { scopeThreadRef, scopeProjectRef } from "@t2code/client-runtime/environment";
 import { environmentThreadDetails } from "../../state/threads";
-import { EMPTY_SERVER_PROVIDERS, providersIgnoringCheckedAtAtom, serverEnvironment } from "../../state/server";
+import {
+  EMPTY_SERVER_PROVIDERS,
+  providersIgnoringCheckedAtAtom,
+  serverEnvironment,
+} from "../../state/server";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import ChatMarkdown from "../ChatMarkdown";
 import { sliceThoughtPreviewSource } from "./TimelineWorkEntryRow.logic";
 import * as DateTime from "effect/DateTime";
 import { TimelineRowCtx } from "./timelineRowContext";
 import { WorkLogButton, WorkLogRow } from "./WorkLog";
-import { resolveHandoffEndpoints, type HandoffEndpoints, type HandoffTimelineRun, resolveModelSwitchLabel } from "@t2code/client-runtime/handoff";
-import { formatSubagentDisplayTitle, subagentCardDetail } from "@t2code/client-runtime/state/subagent-display";
+import {
+  resolveHandoffEndpoints,
+  type HandoffEndpoints,
+  type HandoffTimelineRun,
+  resolveModelSwitchLabel,
+} from "@t2code/client-runtime/handoff";
+import {
+  formatSubagentDisplayTitle,
+  subagentCardDetail,
+} from "@t2code/client-runtime/state/subagent-display";
 import type { ThreadId, EnvironmentId, NodeId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
-import type { OrchestrationV2ModelSwitch, OrchestrationV2Notification, OrchestrationV2ThreadReference, OrchestrationV2TurnItem, OrchestrationV2RemoteTaskChild, OrchestrationV2Subagent } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2ModelSwitch,
+  OrchestrationV2Notification,
+  OrchestrationV2ThreadReference,
+  OrchestrationV2TurnItem,
+  OrchestrationV2RemoteTaskChild,
+  OrchestrationV2Subagent,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, type ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ServerProvider } from "@t2code/contracts/server";
 import type { TimestampFormat } from "@t2code/contracts/settings";
-import { BotIcon, CheckIcon, XIcon, CircleStopIcon, ArrowRightLeftIcon, ArrowRightIcon, EraserIcon, GitForkIcon, MessageSquareIcon } from "lucide-react";
+import {
+  BotIcon,
+  CheckIcon,
+  XIcon,
+  CircleStopIcon,
+  ArrowRightLeftIcon,
+  ArrowRightIcon,
+  EraserIcon,
+  GitForkIcon,
+  MessageSquareIcon,
+} from "lucide-react";
 
 import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { applyProviderInstanceSettings, brandProviderInstanceEntries, deriveProviderInstanceEntries, hasInstanceBadge, shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
+import {
+  applyProviderInstanceSettings,
+  brandProviderInstanceEntries,
+  deriveProviderInstanceEntries,
+  hasInstanceBadge,
+  shouldShowInstanceBadge,
+  type ProviderInstanceEntry,
+} from "../../providerInstances";
 import { formatShortTimestamp } from "../../timestampFormat";
 import { getTriggerDisplayModelName } from "./providerIconUtils";
 import { ProviderInstanceIcon, providerTextColor } from "./ProviderInstanceIcon";

@@ -1,7 +1,7 @@
 import { T, useGT } from "gt-react";
 import { RegistryContext } from "@effect/atom-react";
 import { knownProperty, knownView, viewColumns } from "@t2code/client-runtime/spaces";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import {
   SPACE_TITLE_PROPERTY_ID,
   SpaceBlockId,

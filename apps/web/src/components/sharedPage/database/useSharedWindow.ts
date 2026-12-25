@@ -1,16 +1,18 @@
 import {
   SPACE_PAGE_SHARE_BLOCK_PARAM,
-  SPACE_PAGE_SHARE_CURSOR_PARAM,
   SPACE_PAGE_SHARE_DATABASE_QUERY_ROUTE,
   SPACE_PAGE_SHARE_FROM_PARAM,
   SPACE_PAGE_SHARE_GROUP_PARAM,
-  SPACE_PAGE_SHARE_PAGE_PARAM,
   SPACE_PAGE_SHARE_TO_PARAM,
   SPACE_PAGE_SHARE_VIEW_PARAM,
   SPACE_PAGE_SHARE_ZONE_PARAM,
   SpaceSharedDatabaseWindow,
   type SpaceSharedGroupBucket,
-} from "@t2code/contracts";
+} from "@t2code/contracts/spacePageShareDatabase";
+import {
+  SPACE_PAGE_SHARE_CURSOR_PARAM,
+  SPACE_PAGE_SHARE_PAGE_PARAM,
+} from "@t2code/contracts/spacePageShare";
 import * as Schema from "effect/Schema";
 import { useEffect, useRef, useState } from "react";
 

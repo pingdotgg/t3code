@@ -11,10 +11,10 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t2code/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { SpaceId, SpacePageId, type SpaceSummary } from "@t2code/contracts/spaces";
 import * as Schema from "effect/Schema";
-import type { AtomRegistry } from "effect/reactivity";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { toastManager } from "~/components/ui/toast";
 import { randomUUID } from "~/lib/utils";

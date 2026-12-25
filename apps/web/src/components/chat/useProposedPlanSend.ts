@@ -1,11 +1,8 @@
 import { mSource as m, msg } from "gt-react";
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type ModelSelection,
-  type ProviderInteractionMode,
-  type RuntimeMode,
-} from "@t2code/contracts";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import type { ProviderInteractionMode, RuntimeMode } from "@t2code/contracts/providerPolicy";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import {
   isAtomCommandInterrupted,

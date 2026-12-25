@@ -1,20 +1,18 @@
 import { serializeSpaceContextSnapshotForHash } from "@t2code/shared/composerContextReferences";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { expect, it, vi } from "vite-plus/test";
 import type { ChatMessage } from "../../types";
 import type { ComposerThreadDraftState } from "../../composerDraftStore";
 import type { ChatComposerHandle } from "./ChatComposer";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
   ComposerContextId,
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerConfig,
   type SpaceContextCaptureInput,
   type OrchestrationMessageContext,
-  ThreadId,
-} from "@t2code/contracts";
+} from "@t2code/contracts/composerContext";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ServerConfig } from "@t2code/contracts/server";
 import { SpacePageId, SpaceId } from "@t2code/contracts/spaces";
 import { DEFAULT_CLIENT_SETTINGS } from "@t2code/contracts/settings";
 import {
@@ -45,7 +43,10 @@ const state = vi.hoisted(() => {
     canOperate: true,
     realPreparer: false,
     realFanout: false,
-    session: {},
+    session: {
+      target: { _tag: "PrimaryConnectionTarget" as const },
+      httpBaseUrl: "http://127.0.0.1/",
+    },
     planMode: false,
     dispatch: vi.fn(async () => ({ _tag: "Success" as const, value: undefined })),
     navigate: vi.fn(),
@@ -130,7 +131,10 @@ vi.mock("../../state/presentation", async () => {
     ...actual,
     environmentPresentations: {
       ...actual.environmentPresentations,
-      presentationsAtom: Atom.make(new Map()),
+      // A send whose server was removed is dropped without recovery.
+      presentationsAtom: Atom.make(
+        new Map([["failed-send-env", { entry: { target: { label: "Failed send" } } }]]),
+      ),
     },
   };
 });
@@ -158,7 +162,7 @@ vi.mock("../../lib/prepareComposerSendContext", async () => {
   };
 });
 
-import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import { composerTargetKey, DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentServerConfigsAtom } from "../../state/server";
@@ -447,6 +451,7 @@ async function verifyFailedSnapshotRecovery(
     validateProviderInput: () => true,
     hasPendingAttachments: () => false,
     resetCursorState: noop,
+    getAttachmentTargetKey: () => composerTargetKey(target),
   } as unknown as ChatComposerHandle;
   let settingsCalls = 0;
   const previews = createOptimisticBlobPreviews();

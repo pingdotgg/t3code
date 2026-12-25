@@ -1,4 +1,11 @@
-import { isSuggestedMcpServerName, type AgentMcpServer, type AgentMcpServerSource, type McpServerConfig, type McpServerProjectOverride, type McpServerTransport } from "@t2code/contracts/agentTools";
+import {
+  isSuggestedMcpServerName,
+  type AgentMcpServer,
+  type AgentMcpServerSource,
+  type McpServerConfig,
+  type McpServerProjectOverride,
+  type McpServerTransport,
+} from "@t2code/contracts/agentTools";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import { isManagedSettingPath, type ManagedPolicySummary } from "@t2code/contracts/managedPolicy";
 import type { McpGatewayServer, McpGatewaySignOutInput } from "@t2code/contracts/provider";
@@ -6,7 +13,6 @@ import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { McpStartupFailure, ServerProvider } from "@t2code/contracts/server";
 import type { ServerSettings, ServerSettingsPatch } from "@t2code/contracts/settings";
 import { isAgentMcpServerOff, isT2McpServer } from "@t2code/shared/agentTools";
-import { type ProjectId, type ServerSettings } from "@t2code/contracts";
 import { fileDisplayName } from "@t2code/shared/path";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, type Msg } from "gt-i18n";
@@ -243,19 +249,6 @@ export function projectCheckouts(
   );
 }
 
-/** A project's own servers. An entry without a transport only switches the environment's server. */
-export function projectMcpServerConfigs(
-  settings: Pick<ServerSettings, "projectSettingsOverrides"> | null,
-  projectId: ProjectId,
-): Readonly<Record<string, McpServerConfig>> {
-  return Object.fromEntries(
-    Object.entries(settings?.projectSettingsOverrides[projectId]?.mcpServers ?? {}).flatMap(
-      ([name, { enabled, transport }]) =>
-        transport === undefined ? [] : [[name, { enabled, transport }]],
-    ),
-  );
-}
-
 /**
  * The gateway being off is stated once for the section, so rows still group by whether T2
  * holds a sign-in or can sign in once the gateway is on.
@@ -477,7 +470,7 @@ export function agentMcpServerList(
   ];
   // An agent whose servers are gone falls back to all of them.
   const shown = agents.some((source) => source.driver === agentFilter) ? agentFilter : ALL_AGENTS;
-  // A disabled server may come from a file T3 doesn't read, such as a plugin's.
+  // A disabled server may come from a file T2 doesn't read, such as a plugin's.
   const found = new Set((servers ?? []).map((server) => server.name));
   return {
     agents,

@@ -29,7 +29,7 @@ import {
   type SpaceViewId,
   type SpaceViewType,
 } from "@t2code/contracts/spaces";
-import type { AtomRegistry } from "effect/reactivity";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { toastManager } from "../../../components/ui/toast";
 import { randomUUID } from "../../../lib/utils";

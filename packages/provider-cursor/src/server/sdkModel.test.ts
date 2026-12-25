@@ -1,7 +1,11 @@
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
 
-import { cursorContextWindowTokens, cursorSdkModelSelection, cursorSdkReasoningEffort } from "./sdkModel.ts";
+import {
+  cursorContextWindowTokens,
+  cursorSdkModelSelection,
+  cursorSdkReasoningEffort,
+} from "./sdkModel.ts";
 import { buildCursorDiscoveredModelsFromSdk } from "./status.ts";
 
 const instanceId = ProviderInstanceId.make("cursor");

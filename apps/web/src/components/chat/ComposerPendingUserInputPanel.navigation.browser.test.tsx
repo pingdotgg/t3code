@@ -1,9 +1,16 @@
-import { EnvironmentId, NodeId, RuntimeRequestId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
-import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
-import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
-import { EnvironmentId, NodeId, PROVIDER_SEND_TURN_MAX_ATTACHMENTS, RuntimeRequestId, ThreadId, TurnItemId, type OrchestrationV2ThreadProjection } from "@t2code/contracts";
-import { makeThreadRequestsResolvedAnnouncer } from "@t2code/client-runtime/state/thread-requests";
+import {
+  EnvironmentId,
+  NodeId,
+  RuntimeRequestId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t2code/contracts/chatAttachment";
+import type { OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
+import {
+  derivePendingThreadRequests,
+  makeThreadRequestsResolvedAnnouncer,
+} from "@t2code/client-runtime/state/thread-requests";
 import { useLayoutEffect, useRef, type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";

@@ -2,22 +2,57 @@ import * as Dialog from "../components/ui/Dialog";
 import { useMessages, msg } from "gt-react-native";
 
 import { useEnvironmentServerConfig } from "./entities";
-import { questionAttachmentDraftKey, questionAttachmentDraftPrefix, questionAttachmentPreparationAtom } from "./question-attachments";
-import { appendUnsentQuestionAttachments, moveQuestionAttachmentsToThread, resolveQuestionImagePreparations } from "./question-attachment-preparation";
+import {
+  questionAttachmentDraftKey,
+  questionAttachmentDraftPrefix,
+  questionAttachmentPreparationAtom,
+} from "./question-attachments";
+import {
+  appendUnsentQuestionAttachments,
+  moveQuestionAttachmentsToThread,
+  resolveQuestionImagePreparations,
+} from "./question-attachment-preparation";
 import { scopedThreadKey } from "../lib/scopedEntities";
-import { clearComposerDraft, composerDraftsAtom, getComposerDraftSnapshot, questionAttachmentDraftsAtom, setComposerDraftText } from "./use-composer-drafts";
-import { composerAttachmentUploadsAtom, composerAttachmentUploadBlockReason, composerAttachmentsStillUploading } from "./composer-attachment-uploads";
+import {
+  clearComposerDraft,
+  composerDraftsAtom,
+  getComposerDraftSnapshot,
+  questionAttachmentDraftsAtom,
+  setComposerDraftText,
+} from "./use-composer-drafts";
+import {
+  composerAttachmentUploadsAtom,
+  composerAttachmentUploadBlockReason,
+  composerAttachmentsStillUploading,
+} from "./composer-attachment-uploads";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
 import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ProviderApprovalDecision } from "@t2code/contracts/providerPolicy";
-import { type PendingThreadRequests, type ThreadUserInputQuestion, appendUnsentAnswers, displacedCustomAnswer, onThreadRequestsResolved, pruneResolvedUserInputDrafts, questionAnswerModel, resolvedQuestionDraftKeys, seedUserInputDraftAnswers, unsentCustomAnswers, userInputDraftKey } from "@t2code/client-runtime/state/thread-requests";
+import {
+  type PendingThreadRequests,
+  type ThreadUserInputQuestion,
+  appendUnsentAnswers,
+  displacedCustomAnswer,
+  onThreadRequestsResolved,
+  pruneResolvedUserInputDrafts,
+  questionAnswerModel,
+  resolvedQuestionDraftKeys,
+  seedUserInputDraftAnswers,
+  unsentCustomAnswers,
+  userInputDraftKey,
+} from "@t2code/client-runtime/state/thread-requests";
 import * as Atom from "effect/reactivity/Atom";
 
 import { environmentThreadDetails, threadEnvironment } from "./threads";
-import { buildPendingUserInputAnswers, setPendingUserInputCustomAnswer, togglePendingUserInputOptionSelection, type PendingUserInputDraftAnswer } from "@t2code/client-runtime/state/pending-user-input";
+import {
+  buildPendingUserInputAnswers,
+  setPendingUserInputCustomAnswer,
+  togglePendingUserInputOptionSelection,
+  type PendingUserInputDraftAnswer,
+} from "@t2code/client-runtime/state/pending-user-input";
 import { appAtomRegistry } from "./atom-registry";
 import { useSelectedThreadPendingRequests } from "./use-thread-detail";
 import { useThreadSelection } from "./use-thread-selection";

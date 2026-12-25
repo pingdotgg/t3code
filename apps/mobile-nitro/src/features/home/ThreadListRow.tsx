@@ -4,29 +4,65 @@ import { toServerClock } from "@t2code/client-runtime/clock";
 import { issueChoiceLabels } from "@t2code/client-runtime/issue-presentation";
 import { offersLinkedEnvironments } from "@t2code/client-runtime/link-request";
 import { canShareWithGuest } from "@t2code/client-runtime/state/guest-share";
-import { formatWorkingDurationLabel, resolveThreadWorkingStartedAt, threadRuntimeCanArchive, workingDurationShownMs } from "@t2code/client-runtime/state/models";
+import {
+  formatWorkingDurationLabel,
+  resolveThreadWorkingStartedAt,
+  threadRuntimeCanArchive,
+  workingDurationShownMs,
+} from "@t2code/client-runtime/state/models";
 import { threadCanChangeProject } from "@t2code/client-runtime/state/peerLinks";
 import { canMarkThreadUnread } from "@t2code/client-runtime/state/thread-selection";
-import type { EnvironmentProject, EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
-import { resolveThreadSwipeButtons, hasDefaultThreadSwipes, type ThreadSwipePreferences, threadHasUnseenCompletion, threadListMinute, type ThreadListMenuAction, type ThreadListMenuGroup, layoutThreadListRowMenuActions, resolveThreadListProviderDrivers, resolveThreadListRowStatus, resolveThreadListSnoozeGateExpiryMs, resolveThreadListSnoozeMenuSelection, resolveThreadListSnoozePresets, resolveThreadListStatus, resolveThreadListSwipeActions, threadListRowsAreEqual, type ThreadListStatus, type ThreadListThreadRow, type ThreadListVariant } from "@t2code/client-runtime/state/thread-list";
-import { threadGroupRowLayout } from "@t2code/client-runtime/state/thread-groups";
-import type { ThreadGroupRow } from "@t2code/client-runtime/state/thread-groups";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t2code/client-runtime/state/shell";
+import {
+  layoutThreadListRowMenuActions,
+  resolveThreadListProviderDrivers,
+  resolveThreadListRowStatus,
+  resolveThreadListSnoozeGateExpiryMs,
+  resolveThreadListSnoozeMenuSelection,
+  resolveThreadListSnoozePresets,
+  resolveThreadListStatus,
+  resolveThreadListSwipeActions,
+  resolveThreadSwipeButtons,
+  hasDefaultThreadSwipes,
+  type ThreadSwipePreferences,
+  threadHasUnseenCompletion,
+  threadListMinute,
+  threadListRowsAreEqual,
+  type ThreadListMenuAction,
+  type ThreadListMenuGroup,
+  type ThreadListStatus,
+  type ThreadListThreadRow,
+  type ThreadListVariant,
+} from "@t2code/client-runtime/state/thread-list";
+import {
+  threadGroupRowLayout,
+  type ThreadGroupRow,
+} from "@t2code/client-runtime/state/thread-groups";
 import type { ThreadListProvider } from "@t2code/client-runtime/state/thread-list-environments";
-import { providerInstanceNameLabel, type ThreadRowProviderInstance } from "@t2code/client-runtime/state/thread-provider-instance";
+import {
+  providerInstanceNameLabel,
+  type ThreadRowProviderInstance,
+} from "@t2code/client-runtime/state/thread-provider-instance";
 import type { EnvironmentThreadSearchMatch } from "@t2code/client-runtime/state/thread-search";
 import { canSnooze } from "@t2code/client-runtime/state/thread-settled";
 import { shouldRecedeThreadListRow } from "@t2code/client-runtime/state/thread-status";
 import { threadChipCopyTarget } from "@t2code/client-runtime/thread-reference";
-import { isDefaultSidebarRowLayout, MOBILE_DEFAULT_STORED_LAYOUT, type SidebarRowLayout } from "@t2code/client-runtime/thread-row-layout";
+import {
+  isDefaultSidebarRowLayout,
+  MOBILE_DEFAULT_STORED_LAYOUT,
+  type SidebarRowLayout,
+} from "@t2code/client-runtime/thread-row-layout";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t2code/contracts/environment";
 import type { ThreadGroup } from "@t2code/contracts/orchestrationV2";
-import { type ThreadGroup } from "@t2code/contracts";
 import type { SnoozePresetSetting } from "@t2code/contracts/settings";
 import { findSearchTokenRanges, splitSearchText } from "@t2code/shared/paletteSearch";
 import { msg, type Msg } from "gt-i18n";
 import { sameProjects } from "@t2code/client-runtime/state/project-grouping";
-import { memo, useRef, type ReactNode } from "react";
+import { memo, type ReactNode, useRef } from "react";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Platform } from "nitro-ui-core";
@@ -53,12 +89,27 @@ import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { alert, chooseOption, copyText } from "../../ui/uikit.ts";
 import { ProviderIcon, ProviderInstanceIcon } from "../modelPicker/ProviderIcon.tsx";
-import { ThreadHostPressureIcon, type ThreadHostPressureNote, useThreadHostPressureNote } from "../thread/ThreadHostPressureIcon.tsx";
+import {
+  ThreadHostPressureIcon,
+  type ThreadHostPressureNote,
+  useThreadHostPressureNote,
+} from "../thread/ThreadHostPressureIcon.tsx";
 import * as Actions from "./threadListActions.ts";
-import { addThreadToNewGroup, joinThreadGroup, removeThreadFromGroup } from "./threadGroupActions.ts";
+import {
+  addThreadToNewGroup,
+  joinThreadGroup,
+  removeThreadFromGroup,
+} from "./threadGroupActions.ts";
 import { threadPrBadge } from "./threadPrBadge.ts";
 import { rememberActiveThreadSearch } from "./threadSearchHistory.ts";
-import { HighlightedTitle, renderThreadRowToken, searchTitleParts, ThreadRowLines, type ThreadRowItemContent, TITLE_TEXT_LAYOUT } from "./ThreadRowLines.tsx";
+import {
+  HighlightedTitle,
+  renderThreadRowToken,
+  searchTitleParts,
+  ThreadRowLines,
+  type ThreadRowItemContent,
+  TITLE_TEXT_LAYOUT,
+} from "./ThreadRowLines.tsx";
 
 // apps/mobile's ThreadListRow (features/threads/thread-list-items.tsx) and its metrics: body
 // text 16/23, label text 13/17, a 20 pt project icon, 20/10 row padding.

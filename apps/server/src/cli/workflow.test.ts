@@ -2,7 +2,6 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import type { WorkflowRun } from "@t2code/contracts/workflow";
-import type { WorkflowRun } from "@t2code/contracts";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as NetService from "@t2code/shared/Net";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -14,7 +13,10 @@ import * as TestConsole from "effect/testing/TestConsole";
 import * as Command from "effect/cli/Command";
 
 import type { McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
-import { makePersistedServerRuntimeState, persistServerRuntimeState } from "../serverRuntimeState.ts";
+import {
+  makePersistedServerRuntimeState,
+  persistServerRuntimeState,
+} from "../serverRuntimeState.ts";
 import { ThreadToolSessionConnector } from "./thread.ts";
 import { workflowCommand } from "./workflow.ts";
 

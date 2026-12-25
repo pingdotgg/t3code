@@ -13,7 +13,12 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { PierreEntryIcon } from "../../components/PierreEntryIcon";
 import { cn } from "../../lib/cn";
 import { useContentBottomInset, useContentTopInset } from "../../components/ui/useBarInset";
-import { buildFileTree, flattenFileTree, type FileTreeNode, type VisibleFileTreeNode } from "./fileTree";
+import {
+  buildFileTree,
+  flattenFileTree,
+  type FileTreeNode,
+  type VisibleFileTreeNode,
+} from "./fileTree";
 
 const fileTreeCache = new WeakMap<ReadonlyArray<ProjectEntry>, ReadonlyArray<FileTreeNode>>();
 const OPTIMISTIC_SELECTION_TIMEOUT_MS = 1_000;

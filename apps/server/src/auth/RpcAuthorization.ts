@@ -1,13 +1,42 @@
 import { AssetCreateUrlInput } from "@t2code/contracts/assets";
-import { authScopeRequiredResponse, AuthAccessReadScope, AuthSettingsWriteScope, AuthProvidersManageScope, AuthEnvironmentMaintainScope, AuthFilesystemReadScope, AuthFilesystemWriteScope, AuthDiagnosticsReadScope, AuthOrchestrationOperateScope, AuthOrchestrationReadScope, AuthPreviewOperateScope, AuthRelayReadScope, AuthRelayWriteScope, AuthTerminalOperateScope, AuthTerminalReadScope, EnvironmentAuthorizationError, type AuthEnvironmentScope } from "@t2code/contracts/auth";
-import { CLIENT_GUARDED_RPC_SCOPES, clientRpcRequiredScopes } from "@t2code/contracts/clientRpcPermissions";
+import {
+  authScopeRequiredResponse,
+  AuthAccessReadScope,
+  AuthSettingsWriteScope,
+  AuthProvidersManageScope,
+  AuthEnvironmentMaintainScope,
+  AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
+  AuthDiagnosticsReadScope,
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  AuthPreviewOperateScope,
+  AuthRelayReadScope,
+  AuthRelayWriteScope,
+  AuthTerminalOperateScope,
+  AuthTerminalReadScope,
+  EnvironmentAuthorizationError,
+  type AuthEnvironmentScope,
+} from "@t2code/contracts/auth";
+import {
+  CLIENT_GUARDED_RPC_SCOPES,
+  clientRpcRequiredScopes,
+} from "@t2code/contracts/clientRpcPermissions";
 import type { DeviceListInput } from "@t2code/contracts/device";
-import { ORCHESTRATION_V2_WS_METHODS, type OrchestrationV2Command, type OrchestrationV2ThreadLaunchInput } from "@t2code/contracts/orchestrationV2";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  type OrchestrationV2Command,
+  type OrchestrationV2ThreadLaunchInput,
+} from "@t2code/contracts/orchestrationV2";
 import { ProjectMutation } from "@t2code/contracts/project";
 import { ProviderInstanceMutation } from "@t2code/contracts/providerInstance";
 import { RpcScopeAuthorization, WS_METHODS, WsRpcGroup } from "@t2code/contracts/rpc";
 import { SecretRequestAnswerInput, SecretStorePastedInput } from "@t2code/contracts/secretRequest";
-import { ServerSettingsPatch, requiredScopesForServerSettingsPatch, requiredScopesForProjectMutation } from "@t2code/contracts/settings";
+import {
+  ServerSettingsPatch,
+  requiredScopesForServerSettingsPatch,
+  requiredScopesForProjectMutation,
+} from "@t2code/contracts/settings";
 import { containsSecretReference } from "@t2code/contracts/settingsSecretValue";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

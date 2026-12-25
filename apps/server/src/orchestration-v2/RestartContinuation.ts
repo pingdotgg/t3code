@@ -1,15 +1,37 @@
 import { runRanAfter } from "@t2code/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t2code/shared/projectSettings";
 import { CommandId, MessageId, type RunId, type ThreadId } from "@t2code/contracts/baseSchemas";
-import { isOrchestrationV2WorkActive, type OrchestrationV2Run } from "@t2code/contracts/orchestrationV2";
+import {
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2Run,
+} from "@t2code/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import type { ProjectionRecordField, ProjectionRecordFilter, ProjectionRecords, ProjectionRuntimeRecoveryState } from "./ProjectionStore.ts";
+import type {
+  ProjectionRecordField,
+  ProjectionRecordFilter,
+  ProjectionRecords,
+  ProjectionRuntimeRecoveryState,
+} from "./ProjectionStore.ts";
 
 import * as ServerSettings from "../serverSettings.ts";
 import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
-import { type BackgroundWorkLossCause, awaitingProviderThreadId, cancelledRosterTaskWork, cancelledTurnItemWork, continuationFailedBeforePrompt, isAwaitedWork, isRestartContinuationSource, cancelledBeforeStart, isRestartNoteSource, neverStarted, restartCancelledBackgroundWorkNote, restartContinuationBlockReason, restartContinuationNote } from "./RestartBackgroundNote.ts";
+import {
+  type BackgroundWorkLossCause,
+  awaitingProviderThreadId,
+  cancelledRosterTaskWork,
+  cancelledTurnItemWork,
+  continuationFailedBeforePrompt,
+  isAwaitedWork,
+  isRestartContinuationSource,
+  cancelledBeforeStart,
+  isRestartNoteSource,
+  neverStarted,
+  restartCancelledBackgroundWorkNote,
+  restartContinuationBlockReason,
+  restartContinuationNote,
+} from "./RestartBackgroundNote.ts";
 
 const CONTINUE_PROMPT =
   "Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running. Before you repeat one that changes state, confirm it did not take effect and is not still running; if you cannot tell, say so instead of repeating it.";

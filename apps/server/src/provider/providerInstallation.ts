@@ -1,13 +1,13 @@
-import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, type ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import {
   type ProviderInstallCancelInput,
   type ProviderInstallState,
   type ProviderSetupInput,
   ProviderSetupError,
-} from "@t3tools/contracts/providerSetup";
-import { AntigravitySettings, ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
-import { resolveCommandPath } from "@t3tools/shared/shell";
-import type { VendorCliInstallDriver } from "@t3tools/shared/vendorCliInstall";
+} from "@t2code/contracts/providerSetup";
+import { AntigravitySettings, ClaudeSettings, CodexSettings } from "@t2code/contracts/settings";
+import { resolveCommandPath } from "@t2code/shared/shell";
+import type { VendorCliInstallDriver } from "@t2code/shared/vendorCliInstall";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -27,7 +27,7 @@ import * as VendorCliInstallation from "./VendorCliInstallation.ts";
 import {
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
-} from "@t3tools/provider-core/server/instanceEnvironment";
+} from "@t2code/provider-core/server/instanceEnvironment";
 
 const ANTIGRAVITY = ProviderDriverKind.make("antigravity");
 const CODEX = ProviderDriverKind.make("codex");
@@ -62,7 +62,7 @@ type InstallationError =
   | CodexInstallation.CodexInstallationError
   | VendorCliInstallation.VendorCliInstallationError;
 
-/** One instance's installer: T3's managed download, or the vendor's own script. */
+/** One instance's installer: T2's managed download, or the vendor's own script. */
 interface InstallRoute {
   readonly start: Effect.Effect<ProviderInstallState, InstallationError>;
   readonly cancel: (operationId: string) => Effect.Effect<ProviderInstallState, InstallationError>;
@@ -232,7 +232,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
       if (refuseCustomExecutable && binaryPath && binaryPath !== "codex") {
         return yield* customExecutable();
       }
-      // Managed setup keeps T3's private download; any other Codex uses OpenAI's script.
+      // Managed setup keeps T2's private download; any other Codex uses OpenAI's script.
       return config.setupMode === "managed"
         ? { driver, route: managedRoute(codexInstallation) }
         : { driver, route: vendorRoute("codex", env) };
@@ -357,7 +357,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
         instanceId: input.instanceId,
         operation: "remove-install",
         detail:
-          "T3 Code did not install this CLI, so it cannot remove it. Use the vendor's uninstall steps.",
+          "T2 Code did not install this CLI, so it cannot remove it. Use the vendor's uninstall steps.",
       });
     }
     const entries = yield* readEntries(input.instanceId, "remove-install");

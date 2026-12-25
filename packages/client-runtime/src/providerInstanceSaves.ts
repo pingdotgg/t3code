@@ -1,4 +1,4 @@
-import type { ProviderInstanceConfig } from "@t3tools/contracts/providerInstance";
+import type { ProviderInstanceConfig } from "@t2code/contracts/providerInstance";
 import * as Equal from "effect/Equal";
 
 import type { ProviderInstanceRow } from "./providerInstanceSettings.ts";

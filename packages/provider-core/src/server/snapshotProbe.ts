@@ -2,7 +2,15 @@ import type { CustomModelSetting, ModelCapabilities } from "@t2code/contracts/mo
 import type { ProviderDriverKind } from "@t2code/contracts/providerInstance";
 import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
 import type { ServerProviderUsageLimits } from "@t2code/contracts/providerUsageLimits";
-import type { ServerProvider, ServerProviderAuth, ServerProviderSkill, ServerProviderSlashCommand, ServerProviderModel, ServerProviderUpdateRequiredModel, ServerProviderState } from "@t2code/contracts/server";
+import type {
+  ServerProvider,
+  ServerProviderAuth,
+  ServerProviderSkill,
+  ServerProviderSlashCommand,
+  ServerProviderModel,
+  ServerProviderUpdateRequiredModel,
+  ServerProviderState,
+} from "@t2code/contracts/server";
 import * as Effect from "effect/Effect";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";

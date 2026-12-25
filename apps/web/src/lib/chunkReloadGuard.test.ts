@@ -1,6 +1,14 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { chunkLoadState, handleChunkLoadErrors, isChunkLoadError, loadOptionalChunk, preloadChunk, reloadOnceForChunkLoadError, trackRequiredChunkLoad } from "./chunkReloadGuard";
+import {
+  chunkLoadState,
+  handleChunkLoadErrors,
+  isChunkLoadError,
+  loadOptionalChunk,
+  preloadChunk,
+  reloadOnceForChunkLoadError,
+  trackRequiredChunkLoad,
+} from "./chunkReloadGuard";
 
 function createStorageStub(): Storage {
   const store = new Map<string, string>();

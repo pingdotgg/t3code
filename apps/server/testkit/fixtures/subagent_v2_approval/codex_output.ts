@@ -2,7 +2,15 @@ import { assert } from "@effect/vitest";
 import type { ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import { assertAssistantTextIncludes, assertBaseProjection, assertChildApprovalShowsOnParent, assertSemanticProjectionIntegrity, assertUserMessagesInclude, projectionFor, SUBAGENT_V2_APPROVAL_PROMPT } from "../shared.ts";
+import {
+  assertAssistantTextIncludes,
+  assertBaseProjection,
+  assertChildApprovalShowsOnParent,
+  assertSemanticProjectionIntegrity,
+  assertUserMessagesInclude,
+  projectionFor,
+  SUBAGENT_V2_APPROVAL_PROMPT,
+} from "../shared.ts";
 import { SUBAGENT_APPROVAL_PENDING_SHELL_KEY } from "./input.ts";
 
 /** Codex v2 children inherit approvals and request on their own native turns; surface requests under

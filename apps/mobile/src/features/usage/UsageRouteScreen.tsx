@@ -6,11 +6,43 @@ import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { USAGE_CONTRACT_VERSION, type UsageProviderKind } from "@t2code/contracts/usage";
 import { type RouteProp, useIsFocused, useRoute } from "@react-navigation/native";
 import { toggleUsageProvider } from "@t2code/client-runtime/state/usage";
-import { updatingProvidersLabel, usageEnvironmentProgress, usageProgress } from "@t2code/client-runtime/state/usage-progress";
-import { isCompatibleUsageContractVersion, isModelCostUnknown, splitOutputTokens, type DailyTotals, type MergedUsage } from "@t2code/shared/usageMerge";
-import { enumerateDays, enumerateHourStarts, formatCount, formatPercent, formatTokens, formatUsd, makeWindow } from "@t2code/shared/usageFormat";
-import { formatUsageContractMismatch, formatCacheSavings, usageSourceMessages } from "@t2code/shared/usageFormatCopy";
-import { msg, T, useGT, useLocale, useMessages, Var, plural, part, type Msg } from "gt-react-native";
+import {
+  updatingProvidersLabel,
+  usageEnvironmentProgress,
+  usageProgress,
+} from "@t2code/client-runtime/state/usage-progress";
+import {
+  isCompatibleUsageContractVersion,
+  isModelCostUnknown,
+  splitOutputTokens,
+  type DailyTotals,
+  type MergedUsage,
+} from "@t2code/shared/usageMerge";
+import {
+  enumerateDays,
+  enumerateHourStarts,
+  formatCount,
+  formatPercent,
+  formatTokens,
+  formatUsd,
+  makeWindow,
+} from "@t2code/shared/usageFormat";
+import {
+  formatUsageContractMismatch,
+  formatCacheSavings,
+  usageSourceMessages,
+} from "@t2code/shared/usageFormatCopy";
+import {
+  msg,
+  T,
+  useGT,
+  useLocale,
+  useMessages,
+  Var,
+  plural,
+  part,
+  type Msg,
+} from "gt-react-native";
 import { use, useRef, useState, type ReactNode } from "react";
 import { View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
@@ -37,7 +69,12 @@ import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
 import { useRefreshLimits } from "./UsageLimitsSection";
 import { UsageLimitsSection } from "./UsageLimitsPooled";
 import type { UsageChartMetric } from "./usageChartData";
-import { PROVIDER_LABEL, PROVIDER_ORDER, useProviderColors, useUsageMixColors } from "./usageProviders";
+import {
+  PROVIDER_LABEL,
+  PROVIDER_ORDER,
+  useProviderColors,
+  useUsageMixColors,
+} from "./usageProviders";
 
 type UsageView = UsageChartMetric | "limits";
 const VIEW_OPTIONS = [

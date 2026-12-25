@@ -6,7 +6,12 @@ import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 
 import { T2_HOME } from "../e2e.config.ts";
-import { expectHeldImageCompressions, finishImageCompression, holdImageCompression, pasteWideScreenshot } from "./image-compression-hold.ts";
+import {
+  expectHeldImageCompressions,
+  finishImageCompression,
+  holdImageCompression,
+  pasteWideScreenshot,
+} from "./image-compression-hold.ts";
 import { makeState, rpcClient, runPromise, test, WEB } from "./t2.ts";
 
 const ACP = `

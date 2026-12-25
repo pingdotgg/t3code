@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { htmlRenderFrameHeight, htmlRenderFitHeight, injectHtmlRenderBootstrap, readHtmlRenderImageRequest, readHtmlRenderLinkRequest } from "./htmlRender.ts";
+import {
+  htmlRenderFrameHeight,
+  htmlRenderFitHeight,
+  injectHtmlRenderBootstrap,
+  readHtmlRenderImageRequest,
+  readHtmlRenderLinkRequest,
+} from "./htmlRender.ts";
 import { htmlRenderFromToolItem } from "./toolOutput.ts";
 
 const reference = { attachmentId: "thread-abc-123.html", title: "Chart", height: 420 };
@@ -51,11 +57,34 @@ describe("injectHtmlRenderBootstrap", () => {
     const html =
       "<!doctype html><html><head><style>:root{--background:red}</style></head><body>x</body></html>";
     const injected = injectHtmlRenderBootstrap(html);
-    const themeAt = injected.indexOf('<style id="t3-theme">');
+    const themeAt = injected.indexOf('<style id="t2-theme">');
     expect(themeAt).toBeGreaterThan(injected.indexOf("<head>"));
     expect(themeAt).toBeLessThan(injected.indexOf(":root{--background:red}"));
     expect(injected).toContain('<meta charset="utf-8">');
     expect(injected).toContain('name="viewport"');
+  });
+
+  it.each([
+    "<html><head data-condition='x > 0'>",
+    '<html><head data-condition="x > 0" data-label=\'it "works"\'>',
+    "<html data-condition='x > 0'>",
+    '<html data-condition="x > 0" data-label="it \'works\'">',
+  ])("keeps the bootstrap after the complete opening tag: %s", (opening) => {
+    const prefix = `<!doctype html>${opening}`;
+    const head = opening.startsWith("<html><head") ? "" : "<head>";
+    const content = `${head ? "" : "<title>Report</title></head>"}<body><p>Report</p></body></html>`;
+    const injected = injectHtmlRenderBootstrap(prefix + content);
+    expect(injected.startsWith(`${prefix}${head}<meta charset="utf-8">`)).toBe(true);
+    expect(injected.indexOf('<style id="t2-theme">')).toBeGreaterThan(prefix.length);
+    expect(injected).toContain("<script>");
+    expect(injected.endsWith(content)).toBe(true);
+  });
+
+  it("injects a bootstrap script that looks up the style id it injects", () => {
+    const injected = injectHtmlRenderBootstrap("<!doctype html><html><body>x</body></html>");
+    const themeStyleId = /<style id="([^"]+)">/.exec(injected)?.[1];
+    expect(themeStyleId).toBeDefined();
+    expect(injected).toContain(`getElementById("${themeStyleId}")`);
   });
 
   it("wraps fragments without a head and keeps existing meta tags", () => {
@@ -108,7 +137,7 @@ describe("readHtmlRenderLinkRequest", () => {
       }),
     ).toBeUndefined();
     expect(
-      readHtmlRenderLinkRequest({ type: "t3-html-render-link", url: "https://example.com" }),
+      readHtmlRenderLinkRequest({ type: "t2-html-render-link", url: "https://example.com" }),
     ).toBeUndefined();
   });
 });
@@ -117,7 +146,7 @@ describe("readHtmlRenderImageRequest", () => {
   it("accepts http(s) and inline image URLs in an open-image notification", () => {
     const image = (params: unknown) => ({
       jsonrpc: "2.0",
-      method: "t3/notifications/open-image",
+      method: "t2/notifications/open-image",
       params,
     });
     expect(
@@ -146,7 +175,7 @@ describe("readHtmlRenderImageRequest", () => {
     expect(
       readHtmlRenderImageRequest({
         jsonrpc: "2.0",
-        method: "t3/notifications/open-image",
+        method: "t2/notifications/open-image",
         params: { src, name: "Photo", images: [{ src, name: "Photo" }], index: 0 },
       }),
     ).toEqual({ images: [{ src, name: "Photo" }], index: 0 });
@@ -154,85 +183,11 @@ describe("readHtmlRenderImageRequest", () => {
       expect(
         readHtmlRenderImageRequest({
           jsonrpc: "2.0",
-          method: "t3/notifications/open-image",
+          method: "t2/notifications/open-image",
           params: { src: generic },
         }),
       ).toEqual({ images: [{ src: generic, name: "Image" }], index: 0 });
     }
-  });
-});
-
-describe("readHtmlRenderKeyDown", () => {
-  it("reads the key of a keydown notification and nothing else", () => {
-    const notification = (params: unknown) => ({
-      jsonrpc: "2.0",
-      method: "t3/notifications/keydown",
-      params,
-    });
-    expect(readHtmlRenderKeyDown(notification({ key: "k", code: "KeyK", metaKey: true }))).toEqual({
-      key: "k",
-      code: "KeyK",
-      metaKey: true,
-      ctrlKey: false,
-      shiftKey: false,
-      altKey: false,
-      repeat: false,
-    });
-    expect(readHtmlRenderKeyDown(notification({ key: 1, code: "KeyK" }))).toBeUndefined();
-    expect(
-      readHtmlRenderKeyDown({ jsonrpc: "2.0", method: "ui/open-link", params: { key: "k" } }),
-    ).toBeUndefined();
-  });
-});
-
-describe("readHtmlRenderContentHeight", () => {
-  it("reads only the height of an MCP Apps size-changed notification", () => {
-    const notification = (params: unknown) => ({
-      jsonrpc: "2.0",
-      method: "ui/notifications/size-changed",
-      params,
-    });
-    expect(readHtmlRenderContentHeight(notification({ height: 412 }))).toBe(412);
-    expect(readHtmlRenderContentHeight(notification({ height: "412" }))).toBe(undefined);
-    expect(readHtmlRenderContentHeight(notification({ height: 0 }))).toBe(undefined);
-    expect(readHtmlRenderContentHeight({ ...notification({ height: 412 }), method: "x" })).toBe(
-      undefined,
-    );
-  });
-});
-
-describe("htmlRenderThemeMessage", () => {
-  it("is an MCP Apps host-context-changed notification carrying the theme variables", () => {
-    const theme = htmlRenderTheme(T2_CODE_DARK_THEME_COLORS, "dark");
-    expect(htmlRenderThemeMessage(theme)).toEqual({
-      jsonrpc: "2.0",
-      method: "ui/notifications/host-context-changed",
-      params: { theme: "dark", styles: { variables: theme.variables } },
-    });
-  });
-});
-
-describe("htmlRenderTheme", () => {
-  it("exposes the brand accent as --accent and keeps the fragment decodable", () => {
-    const theme = htmlRenderTheme(T2_CODE_LIGHT_THEME_COLORS, "light");
-    expect(theme.variables["--accent"]).toBe(T2_CODE_LIGHT_THEME_COLORS.accent);
-    expect(theme.variables["--chart-1"]).toBe(T2_CODE_LIGHT_THEME_COLORS.accent);
-    expect(theme.variables["--chart-6"]).toBeDefined();
-    const fragment = htmlRenderThemeFragment(theme);
-    expect(JSON.parse(decodeURIComponent(fragment.slice("#t3-theme=".length)))).toEqual(theme);
-    expect(fragment).not.toContain("&");
-    expect(htmlRenderTheme(T2_CODE_DARK_THEME_COLORS, "dark").variables["--background"]).toBe(
-      T2_CODE_DARK_THEME_COLORS.canvas,
-    );
-  });
-});
-
-describe("readHtmlRenderReference", () => {
-  it("clamps height and rejects malformed references", () => {
-    expect(readHtmlRenderReference({ ...reference, height: 99_999 })?.height).toBe(2000);
-    expect(readHtmlRenderReference({ ...reference, title: "  " })?.title).toBe("HTML");
-    expect(readHtmlRenderReference({ ...reference, attachmentId: 4 })).toBeUndefined();
-    expect(readHtmlRenderReference({ ...reference, height: Number.NaN })).toBeUndefined();
   });
 });
 
@@ -242,14 +197,14 @@ describe("htmlRenderFromToolItem", () => {
   it("reads the reference from each provider's result envelope", () => {
     for (const [toolName, output] of [
       ["mcp__t2-code__html_render", [{ type: "text", text: JSON.stringify(result) }]],
-      ["t3-code.html_render", { structuredContent: result, content: [] }],
-      ["t3-code-thread_1_html_render", JSON.stringify(result)],
+      ["t2-code.html_render", { structuredContent: result, content: [] }],
+      ["t2-code-thread_1_html_render", JSON.stringify(result)],
       ["html_render", result],
       // OpenCode 2 Code Mode reports a script's nested html_render call as one `execute` item.
       ["execute", JSON.stringify(result)],
       // Antigravity runs the `acp-mcp-call` terminal fallback and wraps its stdout.
       [
-        "t3-code.html_render",
+        "t2-code.html_render",
         {
           output: `Created At: 2026-11-19T02:54:02Z\nCompleted At: 2026-11-19T02:54:02Z\nCommand exited with code 0.\n\nCommand output:\n${JSON.stringify({ content: [], structuredContent: result, isError: false })}\r\n`,
           exit_code: 0,

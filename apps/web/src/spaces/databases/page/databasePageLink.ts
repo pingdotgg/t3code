@@ -1,5 +1,5 @@
 import { useRouter } from "@tanstack/react-router";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceDatabaseId, SpaceId, SpaceViewId } from "@t2code/contracts/spaces";
 
 interface DatabasePageTarget {

@@ -12,7 +12,17 @@ import * as RcMap from "effect/RcMap";
 import * as Schema from "effect/Schema";
 
 import type { FilesystemBrowseInput, FilesystemBrowseResult } from "@t2code/contracts/filesystem";
-import type { ProjectEntry, ProjectListEntriesInput, ProjectListEntriesResult, ProjectListIgnoredFilesInput, ProjectListIgnoredFilesResult, ProjectSearchContentsInput, ProjectSearchContentsResult, ProjectSearchEntriesInput, ProjectSearchEntriesResult } from "@t2code/contracts/project";
+import type {
+  ProjectEntry,
+  ProjectListEntriesInput,
+  ProjectListEntriesResult,
+  ProjectListIgnoredFilesInput,
+  ProjectListIgnoredFilesResult,
+  ProjectSearchContentsInput,
+  ProjectSearchContentsResult,
+  ProjectSearchEntriesInput,
+  ProjectSearchEntriesResult,
+} from "@t2code/contracts/project";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { isExplicitRelativePath, isNetworkPath, isWindowsAbsolutePath } from "@t2code/shared/path";
 import { PATH_QUERY_PREFIX_PATTERN } from "@t2code/shared/searchRanking";

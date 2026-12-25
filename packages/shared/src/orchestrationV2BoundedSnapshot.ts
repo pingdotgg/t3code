@@ -1,4 +1,7 @@
-import type { OrchestrationV2ProjectedTurnItem, OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2ThreadProjection,
+} from "@t2code/contracts/orchestrationV2";
 
 import { restoreSnapshotBodies } from "./orchestrationV2DedupedBodies.ts";
 

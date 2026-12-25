@@ -1,9 +1,14 @@
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { resolveProviderInstanceDisplayName } from "@t2code/client-runtime/state/provider-instance-display";
-import { isActiveSubagentStatus, workflowMemberCachedLabel, type RuntimeSubagent, type SubagentWorkflowGroup } from "@t2code/client-runtime/state/subagentRuntime";
+import {
+  isActiveSubagentStatus,
+  workflowMemberCachedLabel,
+  type RuntimeSubagent,
+  type SubagentWorkflowGroup,
+} from "@t2code/client-runtime/state/subagentRuntime";
 import type { ThreadSubagentOverviewRow } from "@t2code/client-runtime/state/thread-subagents";
-import { ThreadId, type EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { type EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { OrchestrationV2Subagent } from "@t2code/contracts/orchestrationV2";
 import { deriveSubagentElapsedMs } from "@t2code/shared/orchestrationTiming";
 import { formatDuration, formatLiveDuration } from "@t2code/shared/orchestrationTimingCopy";
@@ -21,7 +26,14 @@ import { cn } from "../../lib/cn";
 import { useThreadShell } from "../../state/entities";
 import { SubagentProviderSegment, useSubagentProvider, type SubagentProvider } from "./SubagentRow";
 import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
-import { nextWorkflowSelection, resolveSubagentRowPresentation, workflowMemberDetail, workflowMemberMetadata, workflowRail, type WorkflowRailTone } from "./threadAgentsPresentation";
+import {
+  nextWorkflowSelection,
+  resolveSubagentRowPresentation,
+  workflowMemberDetail,
+  workflowMemberMetadata,
+  workflowRail,
+  type WorkflowRailTone,
+} from "./threadAgentsPresentation";
 import { useVisibleElapsedClock } from "./use-visible-second-clock";
 import { useSubagentStop } from "./useSubagentStop";
 

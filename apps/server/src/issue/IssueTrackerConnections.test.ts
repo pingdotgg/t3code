@@ -10,7 +10,10 @@ import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { ProjectId } from "@t2code/contracts/baseSchemas";
 import { IssueTrackerKind } from "@t2code/contracts/issue";
-import { IssueTrackerError, type StandaloneIssueTrackerApi } from "@t2code/source-control-core/server/IssueTracker";
+import {
+  IssueTrackerError,
+  type StandaloneIssueTrackerApi,
+} from "@t2code/source-control-core/server/IssueTracker";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";

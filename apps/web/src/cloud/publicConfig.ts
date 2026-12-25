@@ -1,4 +1,7 @@
-import { clerkFrontendApiHostnameFromPublishableKey, relayClerkTokenOptions } from "@t2code/shared/relayAuth";
+import {
+  clerkFrontendApiHostnameFromPublishableKey,
+  relayClerkTokenOptions,
+} from "@t2code/shared/relayAuth";
 import type { TelemetryTier } from "@t2code/contracts/settings";
 import { makeConsent } from "@t2code/shared/relayTracing";
 import { normalizeSecureRelayUrl } from "@t2code/shared/relayUrl";

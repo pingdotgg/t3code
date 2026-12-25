@@ -1,7 +1,7 @@
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import {
   SpacePageListResult,
   type SpaceCursor,
@@ -13,7 +13,9 @@ import * as Schema from "effect/Schema";
 import * as Data from "effect/Data";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 const SPACE_NAVIGATION_LIMITS = {
   maxWindows: 16,

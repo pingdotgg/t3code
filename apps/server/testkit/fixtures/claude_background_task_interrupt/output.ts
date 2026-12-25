@@ -2,7 +2,12 @@ import { assert } from "@effect/vitest";
 import type { ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import { assertBaseProjection, assertSemanticProjectionIntegrity, assertUserMessagesInclude, projectionFor } from "../shared.ts";
+import {
+  assertBaseProjection,
+  assertSemanticProjectionIntegrity,
+  assertUserMessagesInclude,
+  projectionFor,
+} from "../shared.ts";
 import { CLAUDE_BACKGROUND_TASK_INTERRUPT_PROMPT } from "./input.ts";
 
 const BACKGROUND_TASK_ID = "bt3kw2qpn";

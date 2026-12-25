@@ -1,4 +1,7 @@
-import type { ThreadLinkedPullRequest, ThreadPullRequestKey } from "@t2code/contracts/threadPullRequest";
+import type {
+  ThreadLinkedPullRequest,
+  ThreadPullRequestKey,
+} from "@t2code/contracts/threadPullRequest";
 
 /**
  * Frozen for migrations 050 and 064: the change request URL parsing and key normalization they

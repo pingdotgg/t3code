@@ -1,6 +1,7 @@
 import { msg, useMessages } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
-import type { DesktopPreviewHostState, EnvironmentId } from "@t2code/contracts";
+import type { DesktopPreviewHostState } from "@t2code/contracts/ipc";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 
 import { Badge } from "~/components/ui/badge";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";

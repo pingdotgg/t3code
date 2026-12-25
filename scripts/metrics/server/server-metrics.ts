@@ -31,7 +31,11 @@ import * as Argument from "effect/cli/Argument";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 import { CommandId, MessageId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { ORCHESTRATION_PROTOCOL_HEADER, ORCHESTRATION_PROTOCOL_VERSION, ORCHESTRATION_PROTOCOL_VERSION_TEXT } from "@t2code/contracts/environment";
+import {
+  ORCHESTRATION_PROTOCOL_HEADER,
+  ORCHESTRATION_PROTOCOL_VERSION,
+  ORCHESTRATION_PROTOCOL_VERSION_TEXT,
+} from "@t2code/contracts/environment";
 import type { OrchestrationV2ThreadStreamItem } from "@t2code/contracts/orchestrationV2";
 import { WsRpcGroup } from "@t2code/contracts/rpc";
 import * as HttpClient from "effect/http/HttpClient";
@@ -49,8 +53,48 @@ import * as Socket from "effect/socket/Socket";
 import { run } from "../../scenarios/shell.ts";
 import { serveFakeGitHub, type FakeGitHub } from "../core/forge.ts";
 import { describeFailure, loadWarnings, round } from "../core/report.ts";
-import { descendantsOf, freePort, httpServerOn, machineLoad, MetricsError, nowMs, output, powershell, runAbRounds, watchMachine } from "../core/run.ts";
-import { compareMetrics, CpuProfile, HeapProfile, HeapSnapshot, heapByConstructor, heapGrowth, heapRetainers, retainerGrowth, type RetainerGrowth, noiseReport, noiseRulesFor, noisePairProblem, profileMismatch, ServerMetrics, slope, spread, activityRenewalMissed, nextActivityReport, parsePsCpuTime, pathRewrites, pathSpellings, parseRunSelection, summarizeProfiles, type FirstWord, type Measured, type WorkingPoint, type ProfileSummary, type Window } from "./report.ts";
+import {
+  descendantsOf,
+  freePort,
+  httpServerOn,
+  machineLoad,
+  MetricsError,
+  nowMs,
+  output,
+  powershell,
+  runAbRounds,
+  watchMachine,
+} from "../core/run.ts";
+import {
+  compareMetrics,
+  CpuProfile,
+  HeapProfile,
+  HeapSnapshot,
+  heapByConstructor,
+  heapGrowth,
+  heapRetainers,
+  retainerGrowth,
+  type RetainerGrowth,
+  noiseReport,
+  noiseRulesFor,
+  noisePairProblem,
+  profileMismatch,
+  ServerMetrics,
+  slope,
+  spread,
+  activityRenewalMissed,
+  nextActivityReport,
+  parsePsCpuTime,
+  pathRewrites,
+  pathSpellings,
+  parseRunSelection,
+  summarizeProfiles,
+  type FirstWord,
+  type Measured,
+  type WorkingPoint,
+  type ProfileSummary,
+  type Window,
+} from "./report.ts";
 
 const PositiveInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 const MODEL = "claude-haiku-4-5";

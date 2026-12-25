@@ -1,10 +1,7 @@
-import {
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-  TurnItemId,
-  type OrchestrationV2ThreadProjection,
-} from "@t2code/contracts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { RunId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -16,6 +13,7 @@ import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
+import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
 // IdAllocator generates uuidV7 ids, so the tests provide real SecureRandom.
@@ -52,10 +50,13 @@ it("uses the thread provider for stale background work without provider threads"
   } as unknown as OrchestrationV2ThreadProjection;
   const layer = ProviderRuntimeRecovery.layer.pipe(
     Layer.provide(ServerSettings.layerTest()),
+    Layer.provide(Sqlite.layerMemory),
+    Layer.provide(NodeServices.layer),
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getRecoveryThreadIds: () => Effect.succeed([threadId]),
+          endDeletedThreadProviderWork: Effect.void,
           getRuntimeRecoveryProjection: () => Effect.succeed(projection),
         }),
         Layer.mock(EventSink.EventSinkV2)({

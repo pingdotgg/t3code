@@ -5,7 +5,13 @@ import { useGT, plural, part as gtPart } from "gt-react";
 
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import { cn } from "../../lib/utils";
-import { FileToolResultPath, fileToolResultFrameClassName, fileToolResultGridClassName, fileToolResultLineNumberClassName, fileToolResultTextClassName } from "./FileToolResult";
+import {
+  FileToolResultPath,
+  fileToolResultFrameClassName,
+  fileToolResultGridClassName,
+  fileToolResultLineNumberClassName,
+  fileToolResultTextClassName,
+} from "./FileToolResult";
 
 const MAX_HIGHLIGHTS_PER_LINE = 20;
 const MAX_HIGHLIGHTED_LINE_CHARS = 1_000;

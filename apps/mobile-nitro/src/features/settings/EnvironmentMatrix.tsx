@@ -1,4 +1,4 @@
-import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
+import { MACHINE_SYMBOLS } from "@t2code/client-runtime/machine-symbols";
 import {
   type MatrixEnvironment,
   matrixColumnLabels,
@@ -8,7 +8,7 @@ import {
   type MatrixState,
   matrixState,
   matrixStateLabel,
-} from "@t3tools/client-runtime/environment-matrix";
+} from "@t2code/client-runtime/environment-matrix";
 import { msg, type Msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";

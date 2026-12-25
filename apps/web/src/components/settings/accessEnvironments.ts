@@ -1,4 +1,4 @@
-import { createAccessEnvironmentsAtom } from "@t3tools/client-runtime/access-matrix";
+import { createAccessEnvironmentsAtom } from "@t2code/client-runtime/access-matrix";
 
 import { authEnvironment } from "../../state/auth";
 import { environmentPresentations } from "../../state/presentation";

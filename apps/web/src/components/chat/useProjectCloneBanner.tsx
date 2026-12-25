@@ -2,7 +2,11 @@ import { T, msg, useGT, useMessages } from "gt-react";
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { isAtomCommandInterrupted, squashAtomCommandFailure, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+  type AtomCommandResult,
+} from "@t2code/client-runtime/state/runtime";
 import { DownloadIcon } from "lucide-react";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { useRemoveClonedProject } from "../../hooks/useRemoveClonedProject";

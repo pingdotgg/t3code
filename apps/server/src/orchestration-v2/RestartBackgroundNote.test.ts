@@ -1,11 +1,37 @@
 import { assert, it } from "@effect/vitest";
-import { MessageId, NodeId, ProviderThreadId, RunAttemptId, RunId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2Run, OrchestrationV2Subagent, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import {
+  MessageId,
+  NodeId,
+  ProviderThreadId,
+  RunAttemptId,
+  RunId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
+import type {
+  OrchestrationV2Run,
+  OrchestrationV2Subagent,
+  OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
-import type { ThreadPullRequestLink, ThreadPullRequestWatch } from "@t2code/contracts/threadPullRequest";
+import type {
+  ThreadPullRequestLink,
+  ThreadPullRequestWatch,
+} from "@t2code/contracts/threadPullRequest";
 import * as DateTime from "effect/DateTime";
 
-import { cancelledTurnItemWork, delegatedDeliveryFailedBeforePrompt, delegatedDeliveryStartRetry, isRestartNoteContinuation, pendingRestartCancelledBackgroundWork, pendingStoppedDelegatedTasks, pendingStoppedPullRequestWatches, previousTurnInterruptedOnFailure, restartContinuationNote, stoppedDelegatedTasksNote, stoppedPullRequestWatchesNote } from "./RestartBackgroundNote.ts";
+import {
+  cancelledTurnItemWork,
+  delegatedDeliveryFailedBeforePrompt,
+  delegatedDeliveryStartRetry,
+  isRestartNoteContinuation,
+  pendingRestartCancelledBackgroundWork,
+  pendingStoppedDelegatedTasks,
+  pendingStoppedPullRequestWatches,
+  previousTurnInterruptedOnFailure,
+  restartContinuationNote,
+  stoppedDelegatedTasksNote,
+  stoppedPullRequestWatchesNote,
+} from "./RestartBackgroundNote.ts";
 
 const claudeThread = ProviderThreadId.make("provider-thread:claude");
 const codexThread = ProviderThreadId.make("provider-thread:codex");

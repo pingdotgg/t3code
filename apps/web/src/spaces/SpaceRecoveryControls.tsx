@@ -4,7 +4,7 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useContext, useImperativeHandle, useState, useSyncExternalStore, type Ref } from "react";
 import { useRouter } from "@tanstack/react-router";
 import type { SpaceId, SpacePageId, SpaceTrashEntry } from "@t2code/contracts/spaces";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { Trash2Icon } from "lucide-react";
 import { Button } from "../components/ui/button";
 import {

@@ -1,25 +1,39 @@
-import { collectComposerModelMentions } from "@t2code/client-runtime/composer-model-mentions";
+import { scopeThreadRef } from "@t2code/client-runtime/environment";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
+import {
+  deriveThreadQueueWorkflowState,
+  queuedRunMoves,
+} from "@t2code/client-runtime/state/thread-workflows";
+import { assistantCitationsToPlainText } from "@t2code/shared/assistantCitations";
+import { isSlashCommand } from "@t2code/shared/composerTrigger";
+import {
+  isAttachmentOnlyBootstrapPrompt,
+  replaceComposerContextReferences,
+} from "@t2code/shared/composerContextReferences";
+import { composerFileLinksToPlainText } from "@t2code/shared/composerInlineTokens";
 import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ChatAttachment as ContractChatAttachment } from "@t2code/contracts/chatAttachment";
 import type { KeybindingShortcut } from "@t2code/contracts/keybindings";
 import { parseGoalCommand } from "@t2code/contracts/orchestrationV2";
-import { scopeThreadRef } from "@t2code/client-runtime/environment";
-import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/models";
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
-import { deriveThreadQueueWorkflowState, queuedRunMoves } from "@t2code/client-runtime/state/thread-workflows";
-import { assistantCitationsToPlainText } from "@t2code/shared/assistantCitations";
-import { isSlashCommand } from "@t2code/shared/composerTrigger";
-import { isAttachmentOnlyBootstrapPrompt, replaceComposerContextReferences } from "@t2code/shared/composerContextReferences";
-import { composerFileLinksToPlainText } from "@t2code/shared/composerInlineTokens";
-import { parseGoalCommand, type ChatAttachment as ContractChatAttachment, type EnvironmentId, type KeybindingShortcut, type MessageId, type RunId, type ThreadId } from "@t2code/contracts";
 import { resolveUserMessagePresentation } from "@t2code/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
-import { ArrowUpIcon, CalendarClockIcon, ChevronDownIcon, ChevronUpIcon, Clock3Icon, MessagesSquareIcon, PencilIcon, XIcon } from "lucide-react";
+import {
+  ArrowUpIcon,
+  CalendarClockIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
+  Clock3Icon,
+  MessagesSquareIcon,
+  PencilIcon,
+  XIcon,
+} from "lucide-react";
 import * as DateTime from "effect/DateTime";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { errorDisplayMessage, thrownErrorMessage } from "@t2code/client-runtime/errors";
 import { useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
-
 import { useAssetUrls } from "../../assets/assetUrls";
 import { threadEnvironment } from "../../state/threads";
 import { useQuietThreadProjection } from "../../state/entities";
@@ -33,15 +47,13 @@ import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
 import { Button, InlineButton } from "../ui/button";
 import { Kbd, KbdGroup } from "../ui/kbd";
 import { toastManager } from "../ui/toast";
-
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { TimestampFormat } from "@t2code/contracts/settings";
-import { QueuedMessageText } from "./QueuedMessageText";
 import { GuestMessageName } from "./guestMessageStyle";
-import { ModelMentionChip } from "./ModelMentionChip";
 import { TimelineRowTimestamp } from "./TimelineRowParts";
 import { FoldedMessageHeader, useScheduledTaskTitle } from "./TimelineUserMessageRow";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
+import { QueuedMessageText } from "./QueuedMessageText";
 
 export interface EditQueuedRunRequest {
   readonly runId: RunId;
@@ -609,46 +621,6 @@ export function QueuedRunsControl({
 }
 
 type QueuedRunMessage = NonNullable<ThreadQueueProjection["messages"][number]>;
-
-function QueuedMessageText(props: {
-  readonly text: string;
-  readonly environmentId: EnvironmentId;
-}) {
-  const { text } = props;
-  const chips: Array<{ start: number; end: number; node: ReactNode }> = [];
-  for (const { citation, start, end } of collectAssistantCitations(text)) {
-    chips.push({ start, end, node: <AssistantCitationChip key={start} citation={citation} /> });
-  }
-  for (const mention of collectComposerModelMentions(text)) {
-    chips.push({
-      start: mention.start,
-      end: mention.end,
-      node: (
-        <ModelMentionChip
-          key={mention.start}
-          environmentId={props.environmentId}
-          instanceId={mention.instanceId}
-          model={mention.model}
-          source={mention.source}
-        />
-      ),
-    });
-  }
-  const parts: ReactNode[] = [];
-  let cursor = 0;
-  for (const chip of chips.toSorted((left, right) => left.start - right.start)) {
-    if (chip.start < cursor) continue;
-    parts.push(text.slice(cursor, chip.start), chip.node);
-    cursor = chip.end;
-  }
-  parts.push(text.slice(cursor));
-  const prose = parts.filter((part) => typeof part === "string").join(" ");
-  return (
-    <p className="whitespace-pre-wrap wrap-anywhere" dir={markdownProseDirection(prose)}>
-      {parts}
-    </p>
-  );
-}
 
 /** A queued turn wears its sent form's attribution; only the dashed edge and controls differ. */
 function QueuedMessage(props: {

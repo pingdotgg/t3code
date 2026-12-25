@@ -1,14 +1,19 @@
+import {
+  DEFAULT_THREAD_SWIPES,
+  ThreadSwipePreferences,
+} from "@t2code/client-runtime/state/thread-list";
 import { ReviewPromptHistory } from "@t2code/client-runtime/app-store";
-import { DEFAULT_THREAD_SWIPES, ThreadSwipePreferences } from "@t2code/client-runtime/state/thread-list";
 import { HostPressureDismissal } from "@t2code/client-runtime/host-pressure-dismissals";
-import { PullRequestListControls, PullRequestSavedView } from "@t2code/client-runtime/pull-request-list";
+import {
+  PullRequestListControls,
+  PullRequestSavedView,
+} from "@t2code/client-runtime/pull-request-list";
 import { SavedViewIdentity } from "@t2code/client-runtime/saved-views";
 import { readSearchQueryHistory } from "@t2code/client-runtime/search-query-history";
 import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import { IssueInvolvement, IssueListSort, IssueListState } from "@t2code/contracts/issue";
 import { PullRequestMergeMethod } from "@t2code/contracts/pullRequest";
 import { SidebarProjectGroupingMode, ToolCallVisibility } from "@t2code/contracts/settings";
-import { ProjectId } from "@t2code/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { MOBILE_THEME_IDS, type MobileThemeId } from "@t2code/shared/mobileTheme";

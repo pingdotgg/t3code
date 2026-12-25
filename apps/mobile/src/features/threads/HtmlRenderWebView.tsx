@@ -1,12 +1,33 @@
 import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t2code/contracts/assistantCitations";
-import { HTML_RENDER_CITE_HEIGHT, htmlRenderCiteTop } from "@t2code/client-runtime/html-render-citation";
+import {
+  HTML_RENDER_CITE_HEIGHT,
+  htmlRenderCiteTop,
+} from "@t2code/client-runtime/html-render-citation";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useNavigation } from "@react-navigation/native";
 import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT, HTML_RENDER_NATIVE_SELECTION_SCRIPT, readHtmlRenderSelection, htmlRenderFileName, htmlRenderFrameHeight, htmlRenderThemeFragment, htmlRenderThemeMessage, readHtmlRenderImageRequest, type HtmlRenderReference, type HtmlRenderTheme } from "@t2code/shared/htmlRender";
+import {
+  HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
+  HTML_RENDER_NATIVE_SELECTION_SCRIPT,
+  readHtmlRenderSelection,
+  htmlRenderFileName,
+  htmlRenderFrameHeight,
+  htmlRenderThemeFragment,
+  htmlRenderThemeMessage,
+  readHtmlRenderImageRequest,
+  type HtmlRenderReference,
+  type HtmlRenderTheme,
+} from "@t2code/shared/htmlRender";
 import { T, useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
-import { Dimensions, Platform, Pressable, View, type ColorValue, type ViewInstance } from "react-native";
+import {
+  Dimensions,
+  Platform,
+  Pressable,
+  View,
+  type ColorValue,
+  type ViewInstance,
+} from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 
 import { useBarOverlap } from "../../components/ui/useBarInset";

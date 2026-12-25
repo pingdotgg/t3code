@@ -1,13 +1,22 @@
 import { getMessages } from "gt-react-native";
 import { useSyncExternalStore } from "react";
 import { Appearance, Keyboard, View } from "react-native";
-import { CommonActions, StackActions, type NavigationAction, type NavigationState } from "@react-navigation/native";
+import {
+  CommonActions,
+  StackActions,
+  type NavigationAction,
+  type NavigationState,
+} from "@react-navigation/native";
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { requireOptionalNativeModule } from "expo";
 
 import { connectPairingUrl } from "../../connection/onboarding";
-import { createMobileThemePairPatch, resolveMobileThemeIds, type MobileThemeId } from "../../lib/mobileTheme";
+import {
+  createMobileThemePairPatch,
+  resolveMobileThemeIds,
+  type MobileThemeId,
+} from "../../lib/mobileTheme";
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
@@ -17,11 +26,33 @@ import { environmentThreadShells } from "../../state/threads";
 import { holdEditingQueuedMessage } from "../../state/use-thread-outbox";
 import { workspaceConnections } from "../../state/workspace";
 import { resolveThemeAppearance } from "../settings/appearance/AppearancePreferencesProvider";
-import { applyNativeShowcaseOrientation, getNativeShowcaseOrientation, getNativeShowcasePairingUrls, getNativeShowcaseScene, getNativeShowcaseTheme, markNativeShowcaseReady, type ShowcaseScene } from "./nativeShowcaseScene";
+import {
+  applyNativeShowcaseOrientation,
+  getNativeShowcaseOrientation,
+  getNativeShowcasePairingUrls,
+  getNativeShowcaseScene,
+  getNativeShowcaseTheme,
+  markNativeShowcaseReady,
+  type ShowcaseScene,
+} from "./nativeShowcaseScene";
 import { buildShowcaseAgentActivity } from "./showcaseAgentActivity";
-import { isShowcaseThemeApplied, SHOWCASE_THREAD_ID, showcaseReadinessKey, showcaseSceneOnScreen, shouldNavigateToShowcaseScene, type ShowcaseNavigationTarget } from "./showcaseCaptureModel";
-import { buildShowcasePendingTasks, SHOWCASE_PENDING_TASK_DEFINITIONS } from "./showcasePendingTasks";
-import { clearShowcaseRenderSignal, getShowcaseRenderSnapshot, subscribeToShowcaseRenderSignal } from "./showcaseRenderSignal";
+import {
+  isShowcaseThemeApplied,
+  SHOWCASE_THREAD_ID,
+  showcaseReadinessKey,
+  showcaseSceneOnScreen,
+  shouldNavigateToShowcaseScene,
+  type ShowcaseNavigationTarget,
+} from "./showcaseCaptureModel";
+import {
+  buildShowcasePendingTasks,
+  SHOWCASE_PENDING_TASK_DEFINITIONS,
+} from "./showcasePendingTasks";
+import {
+  clearShowcaseRenderSignal,
+  getShowcaseRenderSnapshot,
+  subscribeToShowcaseRenderSignal,
+} from "./showcaseRenderSignal";
 import { retryShowcaseOperation } from "./showcaseRetry";
 import { stageShowcaseAgentActivity } from "./stageShowcaseAgentActivity";
 import { settingsNavigationState } from "../settings/settings-navigation";

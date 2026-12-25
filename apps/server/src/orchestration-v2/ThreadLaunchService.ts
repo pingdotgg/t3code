@@ -4,14 +4,36 @@ import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import { resolveProjectSettings } from "@t2code/shared/projectSettings";
 import type { ThreadToolOverrides } from "@t2code/contracts/agentTools";
-import { CommandId, ProjectId, ThreadId, type MessageId, type RunId, type ScheduledTaskId } from "@t2code/contracts/baseSchemas";
+import {
+  CommandId,
+  ProjectId,
+  ThreadId,
+  type MessageId,
+  type RunId,
+  type ScheduledTaskId,
+} from "@t2code/contracts/baseSchemas";
 import type { ChatAttachment } from "@t2code/contracts/chatAttachment";
 import type { GitCommandError } from "@t2code/contracts/git";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import type { OrchestrationV2Actor, OrchestrationV2CreationSource, OrchestrationV2DelegatedFrom, OrchestrationV2WorkflowOrigin, OrchestrationV2LinkOrigin, OrchestrationV2LinkedSender, OrchestrationV2ThreadReference, OrchestrationV2ProviderThreadNativeMetadata, OrchestrationV2ThreadProjection, OrchestrationV2ThreadLaunchInput, ThreadGroup } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2Actor,
+  OrchestrationV2CreationSource,
+  OrchestrationV2DelegatedFrom,
+  OrchestrationV2WorkflowOrigin,
+  OrchestrationV2LinkOrigin,
+  OrchestrationV2LinkedSender,
+  OrchestrationV2ThreadReference,
+  OrchestrationV2ProviderThreadNativeMetadata,
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadLaunchInput,
+  ThreadGroup,
+} from "@t2code/contracts/orchestrationV2";
 import type { ProviderDriverKind } from "@t2code/contracts/providerInstance";
 import type { ProviderInteractionMode, RuntimeMode } from "@t2code/contracts/providerPolicy";
-import { TASK_FOLDER_DEFAULT_REPOSITORIES_MAX, TaskFolderError } from "@t2code/contracts/workspaceFolders";
+import {
+  TASK_FOLDER_DEFAULT_REPOSITORIES_MAX,
+  TaskFolderError,
+} from "@t2code/contracts/workspaceFolders";
 import { WORKTREE_SETUP_STAGE_ORDER } from "@t2code/contracts/worktreeSetup";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -30,8 +52,14 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { branchNameFromTitle, buildTemporaryWorktreeBranchName, flattenTemporaryWorktreeBranchName, formatGeneratedBranchName, isTemporaryWorktreeBranch, WORKTREE_BRANCH_PREFIX } from "@t2code/shared/git";
-
+import {
+  branchNameFromTitle,
+  buildTemporaryWorktreeBranchName,
+  flattenTemporaryWorktreeBranchName,
+  formatGeneratedBranchName,
+  isTemporaryWorktreeBranch,
+  WORKTREE_BRANCH_PREFIX,
+} from "@t2code/shared/git";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import type * as GitVcsDriver from "../vcs/GitVcsDriver.ts";

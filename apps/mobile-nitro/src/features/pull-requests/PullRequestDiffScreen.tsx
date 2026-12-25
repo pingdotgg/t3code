@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { pullRequestReviewKey, reviewDraftReplacement } from "@t2code/client-runtime/pull-request-review-drafts";
+import {
+  pullRequestReviewKey,
+  reviewDraftReplacement,
+} from "@t2code/client-runtime/pull-request-review-drafts";
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import { isTestChangedFile } from "@t2code/shared/changedFileKind";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -9,7 +12,12 @@ import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navi
 import { View } from "nitro-ui-renderer";
 
 import { m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
-import { SplitInspector, type SplitInspectorConfig, useCanUseSplitInspector, useOptionalSplitView } from "../../navigation/splitView.ts";
+import {
+  SplitInspector,
+  type SplitInspectorConfig,
+  useCanUseSplitInspector,
+  useOptionalSplitView,
+} from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { pullRequests } from "../../state/forge.ts";
 import { usePullRequestReviewDraft } from "../../state/pullRequestReviewDrafts.ts";
@@ -21,7 +29,12 @@ import { alert, chooseOption } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { getCachedNativeReviewDiffData } from "../review/nativeReviewDiffAdapter.ts";
 import { type ReviewDiffHandle, ReviewDiffView } from "../review/ReviewDiffView.tsx";
-import { pullRequestTarget, usePullRequestDiff, usePullRequestFilesViewed, withoutTestFiles } from "./pullRequestDiff.ts";
+import {
+  pullRequestTarget,
+  usePullRequestDiff,
+  usePullRequestFilesViewed,
+  withoutTestFiles,
+} from "./pullRequestDiff.ts";
 import { PullRequestFilesScreen } from "./PullRequestFilesScreen.tsx";
 import { guideFocusedRows } from "@t2code/client-runtime/review-guide-tour";
 import { annotatePullRequestDiff, reviewPosition } from "./pullRequestDiffComments.ts";

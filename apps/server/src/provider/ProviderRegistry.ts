@@ -1,6 +1,16 @@
-import { defaultInstanceIdForDriver, ProviderDriverKind, type ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import {
+  defaultInstanceIdForDriver,
+  ProviderDriverKind,
+  type ProviderInstanceId,
+} from "@t2code/contracts/providerInstance";
 import type { SecretReference } from "@t2code/contracts/secretReference";
-import { isProviderWorkspaceSnapshotCurrent, isProviderWorkspaceSnapshotPending, type ProviderRuntimeModeLimit, type ServerProvider, type ServerProviderUpdateState } from "@t2code/contracts/server";
+import {
+  isProviderWorkspaceSnapshotCurrent,
+  isProviderWorkspaceSnapshotPending,
+  type ProviderRuntimeModeLimit,
+  type ServerProvider,
+  type ServerProviderUpdateState,
+} from "@t2code/contracts/server";
 import type { ProviderDriverError } from "./Errors.ts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -35,9 +45,23 @@ import { refreshPathFromLoginShell, refreshWindowsPath } from "../os-jank.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
-import { hydrateCachedProvider, isCachedProviderCorrelated, orderProviderSnapshots, readProviderStatusCache, resolveProviderStatusCachePath, writeProviderStatusCache } from "./providerStatusCache.ts";
-import type { ProviderInstance, ProviderWorkspaceSnapshot } from "@t2code/provider-core/server/driver";
-import { makeManualOnlyProviderMaintenanceCapabilities, type ProviderMaintenanceCapabilities, latestProviderVersionCacheKeys } from "@t2code/provider-core/server/maintenanceResolver";
+import {
+  hydrateCachedProvider,
+  isCachedProviderCorrelated,
+  orderProviderSnapshots,
+  readProviderStatusCache,
+  resolveProviderStatusCachePath,
+  writeProviderStatusCache,
+} from "./providerStatusCache.ts";
+import type {
+  ProviderInstance,
+  ProviderWorkspaceSnapshot,
+} from "@t2code/provider-core/server/driver";
+import {
+  makeManualOnlyProviderMaintenanceCapabilities,
+  type ProviderMaintenanceCapabilities,
+  latestProviderVersionCacheKeys,
+} from "@t2code/provider-core/server/maintenanceResolver";
 import type { ProviderSnapshotSource } from "./builtInProviderCatalog.ts";
 
 export type ProviderMaintenanceActionKind = "update";

@@ -4,13 +4,26 @@ import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { contextMenuSourceOf } from "~/contextMenuSource";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
-import { resolveProjectDisplayTitle, selectProjectGroupingSettings } from "@t2code/client-runtime/state/project-grouping";
+import {
+  resolveProjectDisplayTitle,
+  selectProjectGroupingSettings,
+} from "@t2code/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { scratchProjectDefaultLabel } from "@t2code/client-runtime/state/scratch-project-title";
 import { ChevronDownIcon } from "lucide-react";
-import { memo, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
+import {
+  memo,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 import { flushSync } from "react-dom";
 import { isTrailingDoubleClick } from "../Sidebar.logic";
 import { Badge } from "../ui/badge";
@@ -28,7 +41,12 @@ import { useAtomValue } from "@effect/atom-react";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { ProjectFavicon } from "../ProjectFavicon";
-import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem, WorkspaceBreadcrumbSeparator, WorkspaceBreadcrumbText } from "../WorkspaceBreadcrumb";
+import {
+  WorkspaceBreadcrumb,
+  WorkspaceBreadcrumbItem,
+  WorkspaceBreadcrumbSeparator,
+  WorkspaceBreadcrumbText,
+} from "../WorkspaceBreadcrumb";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";

@@ -5,7 +5,11 @@ import type { UnifiedSettings } from "@t2code/contracts/settings";
 import { mSource, msg } from "gt-react";
 
 import { resolveEffectiveDefaultModelSelection } from "../../modelSelection";
-import { resolveDefaultProviderModelSelection, resolveProjectDefaultProviderModelSelection, type ProviderInstanceEntry } from "../../providerInstances";
+import {
+  resolveDefaultProviderModelSelection,
+  resolveProjectDefaultProviderModelSelection,
+  type ProviderInstanceEntry,
+} from "../../providerInstances";
 import type { MessageResolver } from "../../i18n/messages";
 
 export interface DefaultModelSettingsPresentation {

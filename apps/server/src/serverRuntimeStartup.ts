@@ -5,7 +5,11 @@ import type { Project } from "@t2code/contracts/project";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t2code/contracts/providerPolicy";
 import { sendingTelemetryTier } from "@t2code/contracts/server";
-import { DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL, DEFAULT_SERVER_SETTINGS, resolveProviderInstanceEnabled } from "@t2code/contracts/settings";
+import {
+  DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL,
+  DEFAULT_SERVER_SETTINGS,
+  resolveProviderInstanceEnabled,
+} from "@t2code/contracts/settings";
 import { resolveProjectSettings } from "@t2code/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
@@ -25,11 +29,8 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
-import * as Scope from "effect/Scope";
-
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as ServerConfig from "./config.ts";
-import { startEnvironmentLabelFollowers } from "./cloud/environmentLabelStartup.ts";
 import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import { flushCompileCache } from "./compileCache.ts";
@@ -47,8 +48,8 @@ import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import { VcsAutomaticFetchInterval } from "./vcs/VcsAutomaticFetchInterval.ts";
 import { remoteRefreshFailureDelay } from "./vcs/VcsStatusBroadcaster.ts";
-import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
+import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
@@ -60,6 +61,8 @@ import { getServerOwners } from "./telemetry/Identify.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import { headlessServeOutput, resolveLocalOrigin } from "./startupAccess.ts";
+import * as Scope from "effect/Scope";
+import { startEnvironmentLabelFollowers } from "./cloud/environmentLabelStartup.ts";
 
 export class ServerRuntimeStartupError extends Schema.TaggedError<ServerRuntimeStartupError>()(
   "ServerRuntimeStartupError",

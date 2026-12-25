@@ -1,7 +1,15 @@
 import { formatProviderSkillDisplayName } from "@t2code/shared/inlineSkills";
 import type { ServerProviderSkill } from "@t2code/contracts/server";
-import { dedupeProviderSkillsByName, isProviderSkillUserInvocable, providerSkillSearchText } from "@t2code/client-runtime/providerSkills";
-import { insertRankedSearchResult, normalizeSearchQuery, scoreQueryMatch } from "@t2code/shared/searchRanking";
+import {
+  dedupeProviderSkillsByName,
+  isProviderSkillUserInvocable,
+  providerSkillSearchText,
+} from "@t2code/client-runtime/providerSkills";
+import {
+  insertRankedSearchResult,
+  normalizeSearchQuery,
+  scoreQueryMatch,
+} from "@t2code/shared/searchRanking";
 
 export function scoreProviderSkill(skill: ServerProviderSkill, rawQuery: string): number | null {
   const query = providerSkillSearchText(rawQuery);

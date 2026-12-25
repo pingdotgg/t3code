@@ -8,7 +8,15 @@
 import * as Exit from "effect/Exit";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import type { IssueActor, IssueComment, IssueEvent, IssueLabel, IssueReaction, IssueReactionContent, IssueState } from "@t2code/contracts/issue";
+import type {
+  IssueActor,
+  IssueComment,
+  IssueEvent,
+  IssueLabel,
+  IssueReaction,
+  IssueReactionContent,
+  IssueState,
+} from "@t2code/contracts/issue";
 import { decodeJsonResult } from "@t2code/shared/schemaJson";
 import type { TrackerIssueSummary } from "@t2code/source-control-core/server/IssueTracker";
 

@@ -1,11 +1,20 @@
-import { AuthOrchestrationReadScope, AuthSettingsWriteScope, type AuthEnvironmentScope, type AuthSessionState } from "@t2code/contracts/auth";
+import {
+  AuthOrchestrationReadScope,
+  AuthSettingsWriteScope,
+  type AuthEnvironmentScope,
+  type AuthSessionState,
+} from "@t2code/contracts/auth";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { DEFAULT_CLIENT_SETTINGS, DEFAULT_SERVER_SETTINGS, type ClientSettings, type ServerSettings, type ServerSettingsPatch } from "@t2code/contracts/settings";
+import {
+  DEFAULT_CLIENT_SETTINGS,
+  DEFAULT_SERVER_SETTINGS,
+  type ClientSettings,
+  type ServerSettings,
+  type ServerSettingsPatch,
+} from "@t2code/contracts/settings";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { AuthOrchestrationReadScope, AuthSettingsWriteScope, DEFAULT_CLIENT_SETTINGS, DEFAULT_SERVER_SETTINGS, type AuthEnvironmentScope, type AuthSessionState, type ClientSettings, type ServerSettings, type ServerSettingsPatch } from "@t2code/contracts";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { toastManager } from "./ui/toast";

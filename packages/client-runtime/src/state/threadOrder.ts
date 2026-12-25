@@ -1,9 +1,15 @@
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { msg, type M, mSource } from "gt-i18n";
+import { mSource, msg, type M } from "gt-i18n";
 
 import type { EnvironmentThreadShell } from "./models.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
-import { activeOrderKeyAt, activeSortKeys, generateSpreadPinOrderKeys, pinOrderKeyBetween, planPinnedReorder } from "./threadSort.ts";
+import {
+  activeOrderKeyAt,
+  activeSortKeys,
+  generateSpreadPinOrderKeys,
+  pinOrderKeyBetween,
+  planPinnedReorder,
+} from "./threadSort.ts";
 
 export type ThreadMoveDestination =
   | "up"

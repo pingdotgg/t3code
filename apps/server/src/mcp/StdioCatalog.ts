@@ -1,8 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Synchronous fingerprint and session identifiers.
 import * as NodeCrypto from "node:crypto";
 
-import type { McpStdioTransport } from "@t3tools/contracts/agentTools";
-import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
+import type { McpStdioTransport } from "@t2code/contracts/agentTools";
+import type { McpProviderSessionConfig } from "@t2code/provider-core/server/mcpSession";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -43,7 +43,7 @@ const trivialEnvValue = /^(?:0|1|true|false|trace|debug|info|warn|error|off)$/i;
 const credentialName =
   /(?:TOKEN|KEY|PASSWORD|SECRET|AUTH|AUTHORIZATION|AUTH_CONFIG|DATABASE_URL|CONNECTION_STRING|DSN)$/i;
 const volatileName =
-  /^(?:PWD|OLDPWD|SHLVL|_|JOURNAL_STREAM|INVOCATION_ID|SYSTEMD_EXEC_PID|T3CODE_(?:THREAD_ID|CLAUDE_CLI)|CLAUDE_PROJECT_DIR|CLAUDE_CODE_(?:SESSION_ID|TASK_LIST_ID|PROMPT_CACHE_TTL|RESUME_REASON|RESUME_INTERRUPTED_TURN)|MCP_CONNECTION_NONBLOCKING)$/i;
+  /^(?:PWD|OLDPWD|SHLVL|_|JOURNAL_STREAM|INVOCATION_ID|SYSTEMD_EXEC_PID|T2CODE_(?:THREAD_ID|CLAUDE_CLI)|CLAUDE_PROJECT_DIR|CLAUDE_CODE_(?:SESSION_ID|TASK_LIST_ID|PROMPT_CACHE_TTL|RESUME_REASON|RESUME_INTERRUPTED_TURN)|MCP_CONNECTION_NONBLOCKING)$/i;
 
 /** The variables a server's tools can depend on, for a key that threads with equal ones share. */
 export const lastingVariables = (environment: NodeJS.ProcessEnv) =>

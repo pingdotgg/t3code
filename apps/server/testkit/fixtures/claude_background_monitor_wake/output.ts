@@ -2,7 +2,14 @@ import { assert } from "@effect/vitest";
 import type { ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import { assertBaseProjection, assertSemanticProjectionIntegrity, assertUserMessagesInclude, backgroundNotifications, projectionFor, runTexts } from "../shared.ts";
+import {
+  assertBaseProjection,
+  assertSemanticProjectionIntegrity,
+  assertUserMessagesInclude,
+  backgroundNotifications,
+  projectionFor,
+  runTexts,
+} from "../shared.ts";
 import { CLAUDE_BACKGROUND_MONITOR_WAKE_PROMPT } from "./input.ts";
 
 const MONITOR_TASK_ID = "b1htjkjev";

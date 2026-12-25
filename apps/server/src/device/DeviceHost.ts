@@ -1,4 +1,13 @@
-import type { DeviceBootError, DeviceHostId, DeviceHostUnavailableError, DeviceHostSummary, DeviceOperationError, DevicePlatform, DevicePlatformAvailability, DeviceSummary } from "@t2code/contracts/device";
+import type {
+  DeviceBootError,
+  DeviceHostId,
+  DeviceHostUnavailableError,
+  DeviceHostSummary,
+  DeviceOperationError,
+  DevicePlatform,
+  DevicePlatformAvailability,
+  DeviceSummary,
+} from "@t2code/contracts/device";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

@@ -7,10 +7,22 @@ import { T, useGT, useMessages, Var } from "gt-react";
 
 import { useUpdateEnvironmentSettings } from "../../hooks/useSettings";
 import { Button } from "../ui/button";
-import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
-import { draftFromSecretProvider, secretProviderFromDraft, type SecretProviderDraft } from "./SecretProviderDialog.logic";
+import {
+  draftFromSecretProvider,
+  secretProviderFromDraft,
+  type SecretProviderDraft,
+} from "./SecretProviderDialog.logic";
 
 /** Mounted per open, so each open starts from a fresh draft. */
 export function SecretProviderDialog({

@@ -1,5 +1,11 @@
 import type { UsageTokenTotals } from "@t2code/contracts/usage";
-import { isModelCostUnknown, splitOutputTokens, type CategoryCost, type ModelTotals, type SpeedCost } from "@t2code/shared/usageMerge";
+import {
+  isModelCostUnknown,
+  splitOutputTokens,
+  type CategoryCost,
+  type ModelTotals,
+  type SpeedCost,
+} from "@t2code/shared/usageMerge";
 import { formatDateTimeShort, formatHourShort } from "@t2code/shared/usageFormat";
 
 import { msg } from "gt-react";

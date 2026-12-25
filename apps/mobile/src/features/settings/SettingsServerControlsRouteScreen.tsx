@@ -7,7 +7,15 @@ import { AuthSettingsWriteScope } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ThreadEnvMode, WorktreeSubmodules } from "@t2code/contracts/environment";
 import { isManagedSettingPath } from "@t2code/contracts/managedPolicy";
-import { codexMcpToolApprovalKey, PROJECT_SCOPED_SERVER_SETTING_KEYS, type AgentFeedbackMode, type ResponseStreamingMode, type ServerSettings, type ServerSettingsPatch, type ProjectScopedServerSettingKey } from "@t2code/contracts/settings";
+import {
+  codexMcpToolApprovalKey,
+  PROJECT_SCOPED_SERVER_SETTING_KEYS,
+  type AgentFeedbackMode,
+  type ResponseStreamingMode,
+  type ServerSettings,
+  type ServerSettingsPatch,
+  type ProjectScopedServerSettingKey,
+} from "@t2code/contracts/settings";
 import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -17,7 +25,10 @@ import { useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { RUNTIME_MODE_CHOICES, withManagedRuntimeModeLimits } from "../threads/thread-settings-options";
+import {
+  RUNTIME_MODE_CHOICES,
+  withManagedRuntimeModeLimits,
+} from "../threads/thread-settings-options";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { BranchNamingSettings } from "./components/BranchNamingSettings";
@@ -31,10 +42,23 @@ import { SourceControlProvidersSection } from "./components/SourceControlProvide
 import { SettingsProjectOverridesSection } from "./components/SettingsProjectOverridesSection";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 import { useSettingsWriter } from "./useSettingsWriter";
-import { managedSettingReason, planMobileScopedSettingsClear, planMobileScopedSettingsPatch, resolveMobileSettingsTargets, uniformMobileSetting, type ScopedMobileSettingsTarget } from "./settings-scoped-server";
+import {
+  managedSettingReason,
+  planMobileScopedSettingsClear,
+  planMobileScopedSettingsPatch,
+  resolveMobileSettingsTargets,
+  uniformMobileSetting,
+  type ScopedMobileSettingsTarget,
+} from "./settings-scoped-server";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
-import { T2_TOOLS_TITLE, alwaysAllowedCount, projectToolApprovals, revokeToolApprovalWrites, supportsSharedSettingsSync } from "@t2code/client-runtime/state/shared-settings";
+import {
+  T2_TOOLS_TITLE,
+  alwaysAllowedCount,
+  projectToolApprovals,
+  revokeToolApprovalWrites,
+  supportsSharedSettingsSync,
+} from "@t2code/client-runtime/state/shared-settings";
 
 type SettingsPage = "threads" | "source-control" | "worktrees" | "maintenance";
 

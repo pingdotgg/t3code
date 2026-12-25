@@ -4,7 +4,7 @@ import {
   SpaceReferenceController,
   type SpaceReferenceAccess,
 } from "@t2code/client-runtime/spaces";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceReferenceResolveInput } from "@t2code/contracts/spaces";
 
 export async function createMobileSpaceReferenceController(options: {

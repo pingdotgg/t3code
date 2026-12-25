@@ -1,7 +1,37 @@
-import { CommandId, RunId, RunAttemptId, NodeId, ThreadId, type CheckpointId, type MessageId, type ProviderTurnId } from "@t2code/contracts/baseSchemas";
+import {
+  CommandId,
+  RunId,
+  RunAttemptId,
+  NodeId,
+  ThreadId,
+  type CheckpointId,
+  type MessageId,
+  type ProviderTurnId,
+} from "@t2code/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t2code/contracts/chatAttachment";
-import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage, findProviderHandoffAtRewindBoundary, latestProviderTurnForAttempt, idleCompactionOf, isCompactionCommandMessage, isDelegatedAppThread, isDeliveredProviderTurn, parseGoalCommand, type OrchestrationV2DomainEvent, type OrchestrationV2ContextHandoff, type OrchestrationV2ExecutionNode, type OrchestrationV2ProviderThread, type OrchestrationV2Run, type OrchestrationV2RunAttempt, type OrchestrationV2ThreadProjection, type OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
-import { classifyCodexManagedError, isCodexRejectedAudioInput } from "../provider/CodexManagedErrors.ts";
+import {
+  WORKSPACE_MISSING_ERROR_CODE,
+  missingWorkspaceMessage,
+  findProviderHandoffAtRewindBoundary,
+  latestProviderTurnForAttempt,
+  idleCompactionOf,
+  isCompactionCommandMessage,
+  isDelegatedAppThread,
+  isDeliveredProviderTurn,
+  parseGoalCommand,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ContextHandoff,
+  type OrchestrationV2ExecutionNode,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2Run,
+  type OrchestrationV2RunAttempt,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
+import {
+  classifyCodexManagedError,
+  isCodexRejectedAudioInput,
+} from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t2code/shared/model";
 import { resolveT2McpToolId } from "@t2code/shared/t2McpToolPresentation";
 import { projectComposerContextForProvider } from "@t2code/shared/composerContextReferences";
@@ -19,9 +49,11 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Struct from "effect/Struct";
 import * as EffectAcpErrors from "effect-acp/errors";
-
 import * as ServerConfig from "../config.ts";
-import { CLAUDE_PROVIDER, CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL } from "./Adapters/ClaudeAdapterSupport.ts";
+import {
+  CLAUDE_PROVIDER,
+  CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
+} from "./Adapters/ClaudeAdapterSupport.ts";
 import { withTurnStartLeases, withTurnStartReservation } from "../workspace/workspaceLease.ts";
 import { projectFolders } from "../workspace/WorkspaceFolders.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
@@ -30,19 +62,43 @@ import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.t
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { makeFindRemovedWorktree, makeRestoreMissingWorktree, ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
+import {
+  makeFindRemovedWorktree,
+  makeRestoreMissingWorktree,
+  ThreadWorktreeRestore,
+} from "../workspace/restoreMissingWorktree.ts";
 import type * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
 import { withMessageReferences } from "./NotificationMailbox.ts";
-import { backgroundCompactionApplyReason, backgroundCompactionMatches, backgroundCompactionTokenCounts, providerThreadUsageByRun, type PreparedBackgroundCompaction } from "./BackgroundCompaction.ts";
+import {
+  backgroundCompactionApplyReason,
+  backgroundCompactionMatches,
+  backgroundCompactionTokenCounts,
+  providerThreadUsageByRun,
+  type PreparedBackgroundCompaction,
+} from "./BackgroundCompaction.ts";
 import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { canForkBusySourceNatively, isActiveRun } from "./CommandPolicy.ts";
 import { contextBoundaryOrdinal, isScheduledFreshRun } from "./contextBoundary.ts";
-import { DEFAULT_HANDOFF_TOKEN_CAP, handoffTokenCapConfig, handoffBudget, attachmentTokenAllowance, estimateTextTokens, contextUsageForHandoff, historicalMessage, latestNativeContextUsage } from "@t2code/provider-core/server/handoffBudget";
-import { deliverContextHandoffs, isSlashCommandMessage, scheduledResponseContext, withInlineContext } from "./ContextHandoffDelivery.ts";
+import {
+  DEFAULT_HANDOFF_TOKEN_CAP,
+  handoffTokenCapConfig,
+  handoffBudget,
+  attachmentTokenAllowance,
+  estimateTextTokens,
+  contextUsageForHandoff,
+  historicalMessage,
+  latestNativeContextUsage,
+} from "@t2code/provider-core/server/handoffBudget";
+import {
+  deliverContextHandoffs,
+  isSlashCommandMessage,
+  scheduledResponseContext,
+  withInlineContext,
+} from "./ContextHandoffDelivery.ts";
 import { isProviderCommand, outputInstructions } from "./runOutput.ts";
 import { canSuggestPrompt } from "@t2code/provider-core/server/promptSuggestion";
 import * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
@@ -52,11 +108,26 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { unsentManualContinuationSource } from "@t2code/shared/orchestrationV2ManualContinuation";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
-import { ContextHandoffBackgroundWorkError, knownProviderFailureMessage, makeProviderFailure } from "@t2code/provider-core/server/failure";
+import {
+  ContextHandoffBackgroundWorkError,
+  knownProviderFailureMessage,
+  makeProviderFailure,
+} from "@t2code/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
-import { isRestartNoteContinuation, pendingRestartCancelledBackgroundWork, stoppedRunIdsOnProviderThread, pendingStoppedDelegatedTasks, pendingStoppedPullRequestWatches, previousTurnInterruptedOnFailure, SERVER_FAILURE_INTERRUPT_NOTE, restartCancelledBackgroundWorkNote, stoppedDelegatedTasksNote, stoppedPullRequestWatchesNote } from "./RestartBackgroundNote.ts";
+import {
+  isRestartNoteContinuation,
+  pendingRestartCancelledBackgroundWork,
+  stoppedRunIdsOnProviderThread,
+  pendingStoppedDelegatedTasks,
+  pendingStoppedPullRequestWatches,
+  previousTurnInterruptedOnFailure,
+  SERVER_FAILURE_INTERRUPT_NOTE,
+  restartCancelledBackgroundWorkNote,
+  stoppedDelegatedTasksNote,
+  stoppedPullRequestWatchesNote,
+} from "./RestartBackgroundNote.ts";
 
 export class ProviderTurnStartError extends Schema.TaggedError<ProviderTurnStartError>()(
   "ProviderTurnStartError",
@@ -2085,6 +2156,9 @@ export const layer: Layer.Layer<
             ...(handoff.delivery?.omittedItemIds ?? []),
           ]),
         ]);
+        const deliveredAttemptIds = new Set(
+          projection.providerTurns.filter(isDeliveredProviderTurn).map((turn) => turn.runAttemptId),
+        );
         const coveredRuns = settledHandoffs.flatMap(
           (handoff) => handoff.history?.omittedRuns ?? [],
         );

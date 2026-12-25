@@ -1,6 +1,6 @@
 import { T, useGT } from "gt-react";
 import { lazy, Suspense, useState } from "react";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceId } from "@t2code/contracts/spaces";
 import { canBrowseSpaces } from "@t2code/client-runtime/state/spaces";
 import { useEnvironment } from "../state/environments";

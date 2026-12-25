@@ -1,19 +1,22 @@
 import { backgroundCompactionDescription } from "@t2code/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentServerConfig } from "@t2code/client-runtime/connection";
+import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import { AuthSettingsWriteScope } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t2code/contracts/managedPolicy";
 import type { ServerSettingsPatch } from "@t2code/contracts/settings";
-import type { EnvironmentServerConfig } from "@t2code/client-runtime/connection";
-import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
-import { AuthSettingsWriteScope, type EnvironmentId, isManagedSettingPath, type ServerSettingsPatch } from "@t2code/contracts";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { preferencesAtom, preferencesLoadedAtom, savePreferences } from "../../state/preferences.ts";
+import {
+  preferencesAtom,
+  preferencesLoadedAtom,
+  savePreferences,
+} from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";

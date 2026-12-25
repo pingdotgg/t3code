@@ -8,7 +8,12 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { ManagedPolicyLimits, ManagedProviderInstance, ManagedProviderLimits, ManagedUpdatesPolicy } from "@t2code/contracts/managedPolicy";
+import {
+  ManagedPolicyLimits,
+  ManagedProviderInstance,
+  ManagedProviderLimits,
+  ManagedUpdatesPolicy,
+} from "@t2code/contracts/managedPolicy";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS, ServerSettings } from "@t2code/contracts/settings";
 import * as HostProcess from "@t2code/shared/HostProcess";
@@ -45,7 +50,7 @@ it.layer(layerPolicy)("ManagedPolicy.load", (it) => {
         JSON.stringify({
           schemaVersion: 1,
           organization: "Example Corp",
-          supportUrl: "https://it.example/t3",
+          supportUrl: "https://it.example/t2",
           settings: {
             "storageCleanup.logsAfterDays": { value: 30, locked: true },
             defaultRuntimeMode: { value: "approval-required", locked: false },
@@ -59,7 +64,7 @@ it.layer(layerPolicy)("ManagedPolicy.load", (it) => {
       );
       assert.deepEqual(policy.summary, {
         organization: "Example Corp",
-        supportUrl: "https://it.example/t3",
+        supportUrl: "https://it.example/t2",
         lockedSettings: ["storageCleanup.logsAfterDays", "simlockDeviceHosts"],
         limits: { linkedEnvironments: false, mcpGateway: false },
       });
@@ -495,14 +500,14 @@ it.layer(layerPolicy)("ManagedPolicy.load", (it) => {
         const base = { schemaVersion: 1, organization: "Example Corp" };
         const updates = {
           mode: "auto" as const,
-          feedUrl: "https://updates.example/t3",
+          feedUrl: "https://updates.example/t2",
           allowNightly: false,
         };
         const policy = yield* loadFrom(JSON.stringify({ ...base, limits: { updates } }));
         const { feedUrl: _feedUrl, ...clientUpdates } = updates;
         assert.deepEqual(policy.summary?.limits, { updates: clientUpdates });
         for (const invalid of [
-          { mode: "auto", feedUrl: "http://updates.example/t3" },
+          { mode: "auto", feedUrl: "http://updates.example/t2" },
           { mode: "manual" },
           { mode: "sometimes" },
           { mode: "auto", pinVersion: "1.2.3" },

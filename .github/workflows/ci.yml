@@ -194,7 +194,7 @@ jobs:
         uses: ./.github/actions/setup-ci-deps
         with:
           task-cache-read-token: ${{ secrets.T2_TASK_CACHE_READ_TOKEN }}
-          install-args: --filter=@t2code/desktop... --filter=@t2code/web... --filter=t3... --filter=@t2code/scripts --filter=@t2code/monorepo
+          install-args: --filter=@t2code/desktop... --filter=@t2code/web... --filter=t2... --filter=@t2code/scripts --filter=@t2code/monorepo
           # Lint saves the full store, and this install restores that one.
           save-pnpm-store: false
 
@@ -283,7 +283,7 @@ jobs:
           # Release-only otherwise; build-exe rejects imports a single-executable cannot resolve.
           (
             timeout -k 10 3m node apps/server/scripts/cli.ts build-exe
-            timeout -k 10 30 apps/server/dist-exe/t3 --version
+            timeout -k 10 30 apps/server/dist-exe/t2 --version
           ) > "$log_dir/build-exe" 2>&1 &
           started build-exe "Build CLI single-executable"
 
@@ -464,7 +464,7 @@ jobs:
           contains(needs.changes.outputs.test_packages, '@t2code/client-runtime'))
         working-directory: packages/client-runtime
         env:
-          T2CODE_CLIENT_WIRE_BENCHMARK_REPORT_PATH: ${{ runner.temp }}/t3code-client-wire-benchmark.md
+          T2CODE_CLIENT_WIRE_BENCHMARK_REPORT_PATH: ${{ runner.temp }}/t2code-client-wire-benchmark.md
           T2CODE_CLIENT_WIRE_BENCHMARK_RESULT_PATH: ${{ runner.temp }}/client-wire-benchmark.json
         run: vp test run benchmarks/wireEfficiency.test.ts
 
@@ -625,7 +625,7 @@ jobs:
         uses: ./.github/actions/setup-ci-deps
         with:
           task-cache-read-token: ${{ secrets.T2_TASK_CACHE_READ_TOKEN }}
-          install-args: --filter=t3... --filter=@t2code/monorepo --filter=@t2code/scripts --filter=!@t2code/web
+          install-args: --filter=t2... --filter=@t2code/monorepo --filter=@t2code/scripts --filter=!@t2code/web
           save-pnpm-store: ${{ matrix.shard == 1 }}
 
       # No Electron setup here: `t2` (apps/server) has no Electron dependency

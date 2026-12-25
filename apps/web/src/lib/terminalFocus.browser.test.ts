@@ -5,7 +5,14 @@ import { describe, expect, it } from "vite-plus/test";
 import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 
-import { consumePendingTerminalFocus, focusTerminal, focusTerminalOnNavigation, focusTerminalViewport, registerTerminalFocusTarget, restoreFocusOnThreadEnter } from "./terminalFocus";
+import {
+  consumePendingTerminalFocus,
+  focusTerminal,
+  focusTerminalOnNavigation,
+  focusTerminalViewport,
+  registerTerminalFocusTarget,
+  restoreFocusOnThreadEnter,
+} from "./terminalFocus";
 
 // The drawer's collapsed shape: a 0fr grid row that clips the viewport, which
 // stays focusable, around a surface whose input refuses focus while hidden.

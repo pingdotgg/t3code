@@ -1,6 +1,7 @@
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import { workflowReferenceLabel } from "@t2code/client-runtime/workflows";
-import { EnvironmentId, ThreadId, type WorkflowRunReference } from "@t2code/contracts";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { WorkflowRunReference } from "@t2code/contracts/workflow";
 import { useGT } from "gt-react";
 import { BotIcon, Maximize2Icon, XIcon } from "lucide-react";
 

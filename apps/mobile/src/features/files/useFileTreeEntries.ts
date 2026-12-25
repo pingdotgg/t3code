@@ -1,9 +1,8 @@
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import { useAtomMount, useAtomSubscribe } from "@effect/atom-react";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { ProjectListEntriesError, type ProjectEntry } from "@t3tools/contracts/project";
 import { executeAtomQuery } from "@t2code/client-runtime/state/runtime";
-import { ProjectListEntriesError, type EnvironmentId, type ProjectEntry } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { ProjectListEntriesError, type ProjectEntry } from "@t2code/contracts/project";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { useLayoutEffect, useRef, useState } from "react";

@@ -2,7 +2,11 @@ import { assert } from "@effect/vitest";
 import type { ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import { assertSemanticProjectionIntegrity, assertVisibleTurnItemsMirrorLocalTurnItems, projectionFor } from "../shared.ts";
+import {
+  assertSemanticProjectionIntegrity,
+  assertVisibleTurnItemsMirrorLocalTurnItems,
+  projectionFor,
+} from "../shared.ts";
 
 export function assertMuseWorkflowOutput(
   result: OrchestratorV2ScenarioResult,

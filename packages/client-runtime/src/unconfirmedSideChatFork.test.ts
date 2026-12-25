@@ -1,4 +1,4 @@
-import { CommandId, EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { expect, it } from "vite-plus/test";
 
 import { makeUnconfirmedSideChatForks } from "./unconfirmedSideChatFork.ts";

@@ -2,7 +2,10 @@ import type { DesktopBridge, DesktopUpdateState } from "@t2code/contracts/ipc";
 import { type M, getMessages, msg, T } from "gt-react";
 import { ArrowRightIcon } from "lucide-react";
 
-import { getDesktopUpdateDownloadedVersion, getDesktopUpdateReleaseUrl } from "./desktopUpdate.logic";
+import {
+  getDesktopUpdateDownloadedVersion,
+  getDesktopUpdateReleaseUrl,
+} from "./desktopUpdate.logic";
 import { toastManager } from "./ui/toast";
 
 type DesktopUpdateShell = Pick<DesktopBridge, "openExternal">;

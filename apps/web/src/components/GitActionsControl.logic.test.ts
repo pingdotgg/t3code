@@ -1,9 +1,14 @@
 import type { VcsStatusResult } from "@t2code/contracts/git";
 import { resolveAutoFeatureBranchName } from "@t2code/shared/git";
-import { SourceControlProviderKind } from "@t2code/contracts";
-import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
 import { assert, describe, it } from "vite-plus/test";
-import { buildMenuItems, requiresDefaultBranchConfirmation, resolveChangesTotals, resolveLiveThreadBranchUpdate, resolveQuickAction, getMenuActionDisabledReason } from "./GitActionsControl.logic";
+import {
+  buildMenuItems,
+  requiresDefaultBranchConfirmation,
+  resolveChangesTotals,
+  resolveLiveThreadBranchUpdate,
+  resolveQuickAction,
+  getMenuActionDisabledReason,
+} from "./GitActionsControl.logic";
 
 function status(overrides: Partial<VcsStatusResult> = {}): VcsStatusResult {
   return {

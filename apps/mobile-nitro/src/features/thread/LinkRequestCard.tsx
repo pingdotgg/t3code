@@ -1,7 +1,28 @@
 import { MACHINE_SYMBOLS } from "@t2code/client-runtime/machine-symbols";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { ANOTHER_ADDRESS, type LinkableMachine, linkDestination, type LinkPairing, type LinkPairingInput, linkPairing, staleLinkChoices, linkPairingNotice, linkRequestAnswerInput, linkRequestDefaultAccess, linkRequestDisplay, linkRequestFailureMessage, linkRequestInitialMachine, type LinkRequestItem, linkRequestTarget, rankMachinesByHint } from "@t2code/client-runtime/link-request";
-import { isAtomCommandInterrupted, runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  ANOTHER_ADDRESS,
+  type LinkableMachine,
+  linkDestination,
+  type LinkPairing,
+  type LinkPairingInput,
+  linkPairing,
+  staleLinkChoices,
+  linkPairingNotice,
+  linkRequestAnswerInput,
+  linkRequestDefaultAccess,
+  linkRequestDisplay,
+  linkRequestFailureMessage,
+  linkRequestInitialMachine,
+  type LinkRequestItem,
+  linkRequestTarget,
+  rankMachinesByHint,
+} from "@t2code/client-runtime/link-request";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { AuthAccessWriteScope, type AuthMcpClientAccess } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { OrchestrationV2ProjectedTurnItem } from "@t2code/contracts/orchestrationV2";
@@ -15,9 +36,17 @@ import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { relayEnvironmentDiscovery } from "../../state/cloud.ts";
-import { mintPairingCodeOn, peerLinkEnvironment, useLinkableMachines } from "../../state/peerLinks.ts";
+import {
+  mintPairingCodeOn,
+  peerLinkEnvironment,
+  useLinkableMachines,
+} from "../../state/peerLinks.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { environmentSession, useEnvironmentScope, useEnvironmentScopeDenied } from "../../state/server.ts";
+import {
+  environmentSession,
+  useEnvironmentScope,
+  useEnvironmentScopeDenied,
+} from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -25,7 +54,14 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { reconnectEnvironment } from "../settings/EnvironmentRows.tsx";
-import { Card, RequestError, RequestField, RequestNote, RequestOutcome, RequestTitle } from "./RequestCards.tsx";
+import {
+  Card,
+  RequestError,
+  RequestField,
+  RequestNote,
+  RequestOutcome,
+  RequestTitle,
+} from "./RequestCards.tsx";
 
 /** apps/mobile's LINK_ACCESS_CHOICES: read-only, then the runtime modes. */
 export const LINK_ACCESS_CHOICES: ReadonlyArray<{

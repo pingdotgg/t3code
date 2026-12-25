@@ -1,4 +1,4 @@
-package com.margelo.nitro.app.t3markdown
+package com.margelo.nitro.app.t2markdown
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -158,7 +158,7 @@ internal class MarkdownMath(raw: String, json: String, style: MarkdownStyle) {
     for (c in raw) if (c in '\uE000'..'\uF8FF') reserved.add(c)
     if (raw.contains("&#")) {
       for (match in numericReference.findAll(raw)) {
-        HybridT3MarkdownView.decodeEntity(match.groupValues[1])?.singleOrNull()?.let { reserved.add(it) }
+        HybridT2MarkdownView.decodeEntity(match.groupValues[1])?.singleOrNull()?.let { reserved.add(it) }
       }
     }
     var marker = '\uE000'

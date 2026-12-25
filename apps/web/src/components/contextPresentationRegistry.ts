@@ -1,4 +1,7 @@
-import { COMPOSER_CONTEXT_KINDS, type KnownComposerContextKind } from "@t2code/contracts/composerContext";
+import {
+  COMPOSER_CONTEXT_KINDS,
+  type KnownComposerContextKind,
+} from "@t2code/contracts/composerContext";
 
 export interface ContextPresentationCapability {
   details: "none" | "tooltip" | "popover";

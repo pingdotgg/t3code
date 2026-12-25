@@ -4,10 +4,19 @@ import type { QueryPersistence } from "./queryPersistence.ts";
 import { createCommandPermissions } from "./commandPermissions.ts";
 import { followStreamInEnvironment } from "./environmentStreams.ts";
 import * as EnvironmentSessions from "./environmentSessions.ts";
-import { connectionChanges, type EnvironmentConnection, INITIAL_SESSION_GENERATION, nextSessionGeneration, type SessionGeneration } from "./environmentSessions.ts";
+import {
+  connectionChanges,
+  type EnvironmentConnection,
+  INITIAL_SESSION_GENERATION,
+  nextSessionGeneration,
+  type SessionGeneration,
+} from "./environmentSessions.ts";
 import { reuseUnchanged } from "./serverConfigProjection.ts";
 export { runStreamInEnvironment, followStreamInEnvironment } from "./environmentStreams.ts";
-import { EnvironmentId, type EnvironmentId as EnvironmentIdType } from "@t2code/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  type EnvironmentId as EnvironmentIdType,
+} from "@t2code/contracts/baseSchemas";
 import type { ClientGuardedRpcTag } from "@t2code/contracts/clientRpcPermissions";
 import { OrchestrationV2DispatchCommandError } from "@t2code/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
@@ -26,7 +35,21 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { ConnectionAttemptError } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
-import { type EnvironmentRpcInput, type EnvironmentRpcSuccess, type EnvironmentRpcFailure, type EnvironmentRpcStreamFailure, type EnvironmentRpcStreamValue, type EnvironmentSubscriptionRpcTag, type EnvironmentUnaryRpcTag, EnvironmentRpcUnavailableError, isLostTransportCause, request, requestGuarded, RpcPermissionGuard, subscribe } from "../rpc/client.ts";
+import {
+  type EnvironmentRpcInput,
+  type EnvironmentRpcSuccess,
+  type EnvironmentRpcFailure,
+  type EnvironmentRpcStreamFailure,
+  type EnvironmentRpcStreamValue,
+  type EnvironmentSubscriptionRpcTag,
+  type EnvironmentUnaryRpcTag,
+  EnvironmentRpcUnavailableError,
+  isLostTransportCause,
+  request,
+  requestGuarded,
+  RpcPermissionGuard,
+  subscribe,
+} from "../rpc/client.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type * as RpcSession from "../rpc/session.ts";
 

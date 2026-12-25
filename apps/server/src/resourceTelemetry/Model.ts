@@ -1,5 +1,15 @@
 import { ThreadId } from "@t2code/contracts/baseSchemas";
-import type { HostPressureAgent, DesktopElectronProcessMetric, DesktopHostTelemetrySnapshot, ResourceMonitorProcessSample, ResourceMonitorProcessTableEntry, ResourceMonitorSnapshotEvent, ResourceTelemetryAggregate, ResourceTelemetryProcess, ResourceTelemetryProcessCategory } from "@t2code/contracts/resourceTelemetry";
+import type {
+  HostPressureAgent,
+  DesktopElectronProcessMetric,
+  DesktopHostTelemetrySnapshot,
+  ResourceMonitorProcessSample,
+  ResourceMonitorProcessTableEntry,
+  ResourceMonitorSnapshotEvent,
+  ResourceTelemetryAggregate,
+  ResourceTelemetryProcess,
+  ResourceTelemetryProcessCategory,
+} from "@t2code/contracts/resourceTelemetry";
 import type { AgentProcess } from "@t2code/shared/AgentScope";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";

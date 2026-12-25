@@ -1,5 +1,10 @@
 // oxlint-disable effecttsgo/global-timers -- This protocol broker owns cancellable request deadlines outside the Effect runtime.
-import { DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION, type DesktopAppActivationFailure, type DesktopAppActivationRequest, type DesktopAppActivationResponse } from "@t2code/contracts/desktopAppActivation";
+import {
+  DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION,
+  type DesktopAppActivationFailure,
+  type DesktopAppActivationRequest,
+  type DesktopAppActivationResponse,
+} from "@t2code/contracts/desktopAppActivation";
 
 interface PendingActivation {
   readonly request: DesktopAppActivationRequest;

@@ -1,6 +1,12 @@
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
-import { classifyComposerAttachmentFile, fileAttachmentCapabilityBlockReason, imagesToAttachBesidePastedText, normalizeComposerImageFileMimeType, shouldHandleComposerAttachmentPaste } from "./composerAttachmentFiles";
+import {
+  classifyComposerAttachmentFile,
+  fileAttachmentCapabilityBlockReason,
+  imagesToAttachBesidePastedText,
+  normalizeComposerImageFileMimeType,
+  shouldHandleComposerAttachmentPaste,
+} from "./composerAttachmentFiles";
 
 describe("composer attachment files", () => {
   it("keeps previewable images providers cannot accept on the file path", () => {

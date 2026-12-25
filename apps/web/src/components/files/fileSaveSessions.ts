@@ -2,7 +2,13 @@ import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import { AuthFilesystemWriteScope } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { ProjectWriteFileError } from "@t2code/contracts/project";
-import { type AtomCommandResult, isAtomCommandInterrupted, isAtomCommandOutcomeUnknown, runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  isAtomCommandOutcomeUnknown,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { fileContentRevision } from "@t2code/shared/fileContentRevision";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -16,7 +22,14 @@ import { projectEnvironment } from "~/state/projects";
 import { environmentSession, readEnvironmentScope, sessionHasScope } from "~/state/session";
 
 import { FileSaveCoordinator } from "./fileSaveCoordinator";
-import { clearProjectFileQueryData, confirmProjectFileQueryData, getProjectFileQueryAtom, getUnsavedProjectFile, isAnyFileChangedOnDisk, updateUnsavedProjectFile } from "./projectFilesQueryState";
+import {
+  clearProjectFileQueryData,
+  confirmProjectFileQueryData,
+  getProjectFileQueryAtom,
+  getUnsavedProjectFile,
+  isAnyFileChangedOnDisk,
+  updateUnsavedProjectFile,
+} from "./projectFilesQueryState";
 
 export interface FileSaveTarget {
   readonly environmentId: EnvironmentId;

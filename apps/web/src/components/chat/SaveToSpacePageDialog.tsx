@@ -7,7 +7,8 @@ import {
   type SpacePageNavigationTarget,
 } from "@t2code/client-runtime/spaces";
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
-import type { EnvironmentId, ScopedThreadRef } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { SpaceId, SpacePageSummary } from "@t2code/contracts/spaces";
 import { useNavigate } from "@tanstack/react-router";
 

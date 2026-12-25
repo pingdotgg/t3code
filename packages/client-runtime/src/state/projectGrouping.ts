@@ -1,6 +1,10 @@
 import { scopedProjectKey, scopeProjectRef } from "../environment/scoped.ts";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { repositoryGroupingDisplayNameOf, repositoryGroupingKeyOf, type ScopedProjectRef } from "@t2code/contracts/environment";
+import {
+  repositoryGroupingDisplayNameOf,
+  repositoryGroupingKeyOf,
+  type ScopedProjectRef,
+} from "@t2code/contracts/environment";
 import type { SidebarProjectGroupingMode, ClientSettings } from "@t2code/contracts/settings";
 import { isUncPath } from "@t2code/shared/path";
 

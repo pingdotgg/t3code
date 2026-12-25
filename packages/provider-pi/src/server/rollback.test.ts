@@ -1,5 +1,11 @@
 import { assert, it } from "@effect/vitest";
-import { CheckpointId, NodeId, ProviderSessionId, ProviderTurnId, ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  CheckpointId,
+  NodeId,
+  ProviderSessionId,
+  ProviderTurnId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import type { OrchestrationV2ProviderTurn } from "@t2code/contracts/orchestrationV2";
 import * as AdapterHarness from "@t2code/provider-testing/adapterHarness";
 import * as Deferred from "effect/Deferred";

@@ -1,6 +1,10 @@
 import { it as effectIt } from "@effect/vitest";
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { ORCHESTRATION_V2_WS_METHODS, OrchestrationV2ShellStreamItem, type OrchestrationV2Command } from "@t2code/contracts/orchestrationV2";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2ShellStreamItem,
+  type OrchestrationV2Command,
+} from "@t2code/contracts/orchestrationV2";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -22,7 +26,14 @@ import * as Story from "../../testkit/story/Story.ts";
 import * as EnvironmentShells from "./environmentShells.ts";
 import { v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { makeThreadOpenLedger, ThreadOpens } from "./threadSearch.ts";
-import { createThreadVisitTracker, layer, ThreadViewing, ThreadVisits, VISIT_DISPATCH_THROTTLE_MS, VISIT_RETRY_THROTTLE_MS } from "./threadVisits.ts";
+import {
+  createThreadVisitTracker,
+  layer,
+  ThreadViewing,
+  ThreadVisits,
+  VISIT_DISPATCH_THROTTLE_MS,
+  VISIT_RETRY_THROTTLE_MS,
+} from "./threadVisits.ts";
 
 const environmentId = EnvironmentId.make("env-visits");
 

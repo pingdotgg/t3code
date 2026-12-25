@@ -3,7 +3,10 @@ import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { msg } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";
-import { activeNavigationRouteAtom, openNewChatWithDraft } from "../../navigation/rootNavigation.ts";
+import {
+  activeNavigationRouteAtom,
+  openNewChatWithDraft,
+} from "../../navigation/rootNavigation.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { t2Platform } from "../../platform/native.ts";
 import { addSharedAttachmentFiles } from "../../state/composerAttachments.ts";
@@ -15,7 +18,12 @@ import { environmentProjects } from "../../state/threads.ts";
 import { chooseOption, showAlert } from "../../ui/uikit.ts";
 import { queueComposerDraft } from "../thread/Composer.tsx";
 import { globalVoiceSession } from "../voice/voiceSession.ts";
-import { incomingShareFingerprint, mergeSharedText, parseIncomingSharePayloads, type ParsedIncomingShare } from "./incomingShareModel.ts";
+import {
+  incomingShareFingerprint,
+  mergeSharedText,
+  parseIncomingSharePayloads,
+  type ParsedIncomingShare,
+} from "./incomingShareModel.ts";
 
 const INITIAL_SHARE_CHECK_DELAY_MS = 350;
 

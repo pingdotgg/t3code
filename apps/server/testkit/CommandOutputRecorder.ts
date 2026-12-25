@@ -1,5 +1,9 @@
 import type { TurnItemId } from "@t2code/contracts/baseSchemas";
-import { appendTerminalOutput, EMPTY_TERMINAL_OUTPUT, type TerminalOutputState } from "@t2code/shared/terminalOutput";
+import {
+  appendTerminalOutput,
+  EMPTY_TERMINAL_OUTPUT,
+  type TerminalOutputState,
+} from "@t2code/shared/terminalOutput";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

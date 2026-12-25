@@ -1,8 +1,7 @@
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { EditorId } from "@t3tools/contracts/editor";
-import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
-import type { ProjectScript } from "@t3tools/contracts/project";
-import type { EditorId, EnvironmentId, ProjectId, ProjectScript, ResolvedKeybindingsConfig, ThreadId } from "@t2code/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { EditorId } from "@t2code/contracts/editor";
+import type { ResolvedKeybindingsConfig } from "@t2code/contracts/keybindings";
+import type { ProjectScript } from "@t2code/contracts/project";
 
 import { scopeProjectRef } from "@t2code/client-runtime/environment";
 import { isScratchProject } from "@t2code/client-runtime/state/projects";
@@ -22,11 +21,20 @@ import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
 import { ThreadRepositorySections } from "./ThreadRepositorySections";
 import { ThreadServersPanel } from "./ThreadServersPanel";
-import { ThreadDetailsContext, ThreadDetailsUsage, type ThreadDetailsUsageInput } from "./ThreadDetailsUsage";
+import {
+  ThreadDetailsContext,
+  ThreadDetailsUsage,
+  type ThreadDetailsUsageInput,
+} from "./ThreadDetailsUsage";
 import { ThreadDetailsTasks } from "./ThreadDetailsTasks";
 import type { TaskListPlan } from "../../session-logic";
 import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
-import { resolveThreadDetailsOrder, resolveThreadDetailsVisibility, THREAD_DETAILS_ITEMS, type ThreadDetailsBlockId } from "./threadDetailsItems";
+import {
+  resolveThreadDetailsOrder,
+  resolveThreadDetailsVisibility,
+  THREAD_DETAILS_ITEMS,
+  type ThreadDetailsBlockId,
+} from "./threadDetailsItems";
 import { ThreadDetailsBlocks } from "./ThreadDetailsBlocks";
 import { useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
@@ -41,7 +49,10 @@ import { shortcutLabelForCommand } from "../../keybindings";
 import { cn } from "../../lib/utils";
 import { SlidersHorizontalIcon } from "lucide-react";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
-import { THREAD_DETAILS_PANEL_ICON_CLASS, THREAD_DETAILS_PANEL_LABEL_CLASS } from "./threadDetailsPanelStyles";
+import {
+  THREAD_DETAILS_PANEL_ICON_CLASS,
+  THREAD_DETAILS_PANEL_LABEL_CLASS,
+} from "./threadDetailsPanelStyles";
 import { Menu, MenuPopup } from "../ui/menu";
 
 interface ThreadDetailsPanelProps extends Pick<

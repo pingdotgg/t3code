@@ -1,5 +1,25 @@
 import { OrchestratorMcpFailure } from "@t2code/contracts/orchestratorMcp";
-import { BrowserNavigationTarget, PreviewAutomationActInput, PreviewAutomationDialogInput, PreviewAutomationError, PreviewAutomationEvaluateInput, PreviewAutomationNavigateInput, PreviewAutomationOpenInput, PreviewAutomationRecordingArtifact, PreviewAutomationRecordingStatus, PreviewAutomationResizeInput, PreviewAutomationResizeResult, PreviewAutomationSelectResult, PreviewAutomationSetColorSchemeInput, PreviewAutomationSetColorSchemeResult, PreviewAutomationSnapshot, PreviewAutomationSnapshotMetadata, PreviewAutomationStatus, PreviewAutomationTabTargetInput, PreviewAutomationWaitForInput } from "@t2code/contracts/previewAutomation";
+import {
+  BrowserNavigationTarget,
+  PreviewAutomationActInput,
+  PreviewAutomationDialogInput,
+  PreviewAutomationError,
+  PreviewAutomationEvaluateInput,
+  PreviewAutomationNavigateInput,
+  PreviewAutomationOpenInput,
+  PreviewAutomationRecordingArtifact,
+  PreviewAutomationRecordingStatus,
+  PreviewAutomationResizeInput,
+  PreviewAutomationResizeResult,
+  PreviewAutomationSelectResult,
+  PreviewAutomationSetColorSchemeInput,
+  PreviewAutomationSetColorSchemeResult,
+  PreviewAutomationSnapshot,
+  PreviewAutomationSnapshotMetadata,
+  PreviewAutomationStatus,
+  PreviewAutomationTabTargetInput,
+  PreviewAutomationWaitForInput,
+} from "@t2code/contracts/previewAutomation";
 import { ToolActivityIcon } from "@t2code/contracts/providerRuntime";
 import * as Schema from "effect/Schema";
 import * as FileSystem from "effect/FileSystem";

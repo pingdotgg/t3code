@@ -34,8 +34,21 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { trimAsciiWhitespace } from "@t2code/contracts/baseSchemas";
-import { GitCommandError, type GitCommandFailureReason, type VcsCreateWorktreeInput, type VcsRef } from "@t2code/contracts/git";
-import type { ReviewBranchCommitsInput, ReviewDiffChangeType, ReviewDiffFileContentsInput, ReviewDiffFileInput, ReviewDiffPreviewInput, ReviewDiffFileStat, ReviewDiffPreviewSource } from "@t2code/contracts/review";
+import {
+  GitCommandError,
+  type GitCommandFailureReason,
+  type VcsCreateWorktreeInput,
+  type VcsRef,
+} from "@t2code/contracts/git";
+import type {
+  ReviewBranchCommitsInput,
+  ReviewDiffChangeType,
+  ReviewDiffFileContentsInput,
+  ReviewDiffFileInput,
+  ReviewDiffPreviewInput,
+  ReviewDiffFileStat,
+  ReviewDiffPreviewSource,
+} from "@t2code/contracts/review";
 import { T2_PROJECT_FILE_NAME } from "@t2code/contracts/t2ProjectFile";
 import { createLegacyTextEncodingDetector } from "@t2code/shared/filePreview";
 import { isOriginRefShadowedByLocal, refSearchMatcher } from "@t2code/shared/git";
@@ -57,11 +70,20 @@ import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { removeEmptyDirectory, type RemoveEmptyDirectoryError } from "./removeEmptyDirectory.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { CHECKPOINT_REFS_PREFIX } from "./VcsDriver.ts";
-import { gitConfigEnv, serverGitConfigEnv, unsetInheritedRepositoryEnv, WORKSPACE_GIT_HARDENED_CONFIG_ARGS } from "./VcsProcess.ts";
+import {
+  gitConfigEnv,
+  serverGitConfigEnv,
+  unsetInheritedRepositoryEnv,
+  WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+} from "./VcsProcess.ts";
 import { makeWorktreeCheckoutCache } from "./worktreeCheckoutCache.ts";
 import { removeLinkedWorktree, WORKTREE_REMOVE_TIMEOUT_MS } from "./worktreeRemoval.ts";
 import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
-import { parseRemoteNames, parseRemoteNamesInGitOrder, parseRemoteRefWithRemoteNames } from "../git/remoteRefs.ts";
+import {
+  parseRemoteNames,
+  parseRemoteNamesInGitOrder,
+  parseRemoteRefWithRemoteNames,
+} from "../git/remoteRefs.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import * as ServerConfig from "../config.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
@@ -11820,7 +11842,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         { timeoutMs: 15_000, allowNonZeroExit: true },
       );
     const target = path.resolve(input.cwd, input.path);
-    const reason = `t3-forget ${target}`;
+    const reason = `t2-forget ${target}`;
     const { stderr } = yield* forget(target);
     if (stderr.includes("/.git' does not exist") || stderr.includes(reason)) {
       yield* withWorktreeCreationLock(reason, forgetEmptied(input.cwd, target, reason));

@@ -15,7 +15,16 @@ import { environmentThreadShells } from "../../state/threads.ts";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
 import type { MarkdownStyleVariant } from "../markdown/markdownStyle.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { FALLBACK_THREAD_TITLE, liveThreadLinkMarkdown, messageChipColor, messageTextColor, THREAD_CHIP_ACCENT, threadLinkEntries, threadLinkKey, type ThreadLinkTitle } from "./threadLinkChips.logic.ts";
+import {
+  FALLBACK_THREAD_TITLE,
+  liveThreadLinkMarkdown,
+  messageChipColor,
+  messageTextColor,
+  THREAD_CHIP_ACCENT,
+  threadLinkEntries,
+  threadLinkKey,
+  type ThreadLinkTitle,
+} from "./threadLinkChips.logic.ts";
 
 export { hasThreadLinks } from "@t2code/shared/threadLinks";
 

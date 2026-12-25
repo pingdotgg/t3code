@@ -1,4 +1,4 @@
-import type { ClockStore } from "@t3tools/client-runtime/clock";
+import type { ClockStore } from "@t2code/client-runtime/clock";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { visibleClock } from "./visibleClock";

@@ -1,4 +1,4 @@
-import { SpacePageShareError } from "@t2code/contracts";
+import { SpacePageShareError } from "@t2code/contracts/spacePageShare";
 import { expect, it } from "vite-plus/test";
 
 import { pageShareErrorMessage } from "./pageShareCopy";

@@ -1,45 +1,79 @@
 import { threadPullRequestKeyOf } from "@t2code/client-runtime/thread-pull-requests";
 import * as Dialog from "../../components/ui/Dialog";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { COMPOSER_CONTEXT_MAX_RECORDS } from "@t2code/contracts/composerContext";
+import { COMPOSER_CONTEXT_MAX_RECORDS, ComposerContextId } from "@t2code/contracts/composerContext";
 import type { ServerProvider } from "@t2code/contracts/server";
 import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
-import type { ProviderInteractionMode } from "@t2code/contracts";
-import { type ComposerEnvironmentCandidate, type ComposerProjectCandidate, matchComposerEnvironmentItems, matchComposerProjectItems, matchComposerThreadItems } from "@t2code/client-runtime/composerThreadItems";
+import {
+  type ComposerEnvironmentCandidate,
+  type ComposerProjectCandidate,
+  matchComposerEnvironmentItems,
+  matchComposerProjectItems,
+  matchComposerThreadItems,
+} from "@t2code/client-runtime/composerThreadItems";
 import { projectPanelPath } from "@t2code/client-runtime/project-entry-path";
 import type { ForkLatest } from "@t2code/client-runtime/state/composer-dispatch";
 import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/models";
-
-const EMPTY_THREAD_SHELLS: ReadonlyArray<EnvironmentThreadShell> = [];
-const EMPTY_ENVIRONMENTS: ReadonlyArray<ComposerEnvironmentCandidate> = [];
-const EMPTY_PROJECTS: ReadonlyArray<ComposerProjectCandidate> = [];
-const NO_LINKED_ENVIRONMENTS: ReadonlyMap<EnvironmentId, string> = new Map();
-import { ComposerContextId } from "@t2code/contracts";
-import type { SpaceSearchWindow } from "@t2code/client-runtime/spaces";
-import { formatComposerContextReference, isInsideMarkdownCode, threadContextRecord } from "@t2code/shared/composerContextReferences";
+import {
+  formatComposerContextReference,
+  isInsideMarkdownCode,
+  threadContextRecord,
+} from "@t2code/shared/composerContextReferences";
 import { pullRequestComposerContext } from "@t2code/client-runtime/pull-request-agent-tasks";
-import { assistantCitationDraftWithinLimit, environmentComposerContext } from "../../lib/composerContext";
+import {
+  assistantCitationDraftWithinLimit,
+  environmentComposerContext,
+} from "../../lib/composerContext";
 import { uuidv4 } from "../../lib/uuid";
-import { type ComposerDraftInsertion, getComposerDraftSnapshot, composerContextImportsAtom, setComposerContextImporting, setComposerDraftContext, useComposerDraftSelection, insertComposerDraftContext } from "../../state/use-composer-drafts";
-import { foldSearchText } from "@t2code/shared/path";
+import {
+  type ComposerDraftInsertion,
+  getComposerDraftSnapshot,
+  composerContextImportsAtom,
+  setComposerContextImporting,
+  setComposerDraftContext,
+  useComposerDraftSelection,
+  insertComposerDraftContext,
+} from "../../state/use-composer-drafts";
 import { USAGE_LIMITS_COMMAND } from "@t2code/shared/usageLimits";
-import { detectComposerTrigger, isTriggerAtPromptStart, replaceTextRange, serializeComposerFileLink, type ComposerTrigger } from "@t2code/shared/composerTrigger";
-import { insertRankedSearchResult, normalizeSearchQuery, scoreQueryMatch } from "@t2code/shared/searchRanking";
-import { providerSkillHasFile, providerSkillInstructions, dedupeProviderSkillsByName, dedupeSlashMenuItems, getProviderSkillsForSlashMenu, getProviderSlashCommandsForSlashMenu, isProviderSkillUserInvocable, providerSkillSearchText, resolveProviderSkillsForCwd, resolveProviderSlashCommandsForCwd } from "@t2code/client-runtime/providerSkills";
+import {
+  detectComposerTrigger,
+  isTriggerAtPromptStart,
+  replaceTextRange,
+  serializeComposerFileLink,
+  type ComposerTrigger,
+} from "@t2code/shared/composerTrigger";
+import {
+  insertRankedSearchResult,
+  normalizeSearchQuery,
+  scoreQueryMatch,
+} from "@t2code/shared/searchRanking";
+import {
+  providerSkillHasFile,
+  providerSkillInstructions,
+  dedupeProviderSkillsByName,
+  dedupeSlashMenuItems,
+  getProviderSkillsForSlashMenu,
+  getProviderSlashCommandsForSlashMenu,
+  isProviderSkillUserInvocable,
+  providerSkillSearchText,
+  resolveProviderSkillsForCwd,
+  resolveProviderSlashCommandsForCwd,
+} from "@t2code/client-runtime/providerSkills";
 import { formatComposerModelMention } from "@t2code/client-runtime/composer-model-mentions";
 import { useAtomRefresh } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useEffect, useState } from "react";
-
 import type { ComposerEditorSelection } from "../../components/ComposerEditor";
 import { providerWorkspaceSnapshotRefresh } from "../../state/provider-workspace-snapshot-refresh";
-import { useComposerPathSearch, useComposerPullRequestSearch, useThreadSearch } from "../../state/queries";
+import {
+  useComposerPathSearch,
+  useComposerPullRequestSearch,
+  useThreadSearch,
+} from "../../state/queries";
 import { threadOpens } from "../../state/threadOpens";
 import type { ModelOption } from "../../lib/modelOptions";
-
 import type { ComposerCommandItem } from "./ComposerCommandPopover";
-import { buildComposerModelItems, buildComposerSlashCommandItems } from "./composerCommandMenuItems";
 import { scoreSlashSkillQuery } from "./composerSlashSkillSearch";
 import { awaitAtomResult, settleAsyncResult } from "@t2code/client-runtime/state/runtime";
 import * as Effect from "effect/Effect";
@@ -47,6 +81,17 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { projectEnvironment } from "../../state/projects";
 import { useStableCallback } from "../../lib/useStableCallback";
 import { startComposerDraftOperation } from "../../state/composerDraftOperations";
+import type { ProviderInteractionMode } from "@t2code/contracts/providerPolicy";
+import type { SpaceSearchWindow } from "@t2code/client-runtime/spaces";
+import {
+  buildComposerModelItems,
+  buildComposerSlashCommandItems,
+} from "./composerCommandMenuItems";
+
+const EMPTY_THREAD_SHELLS: ReadonlyArray<EnvironmentThreadShell> = [];
+const EMPTY_ENVIRONMENTS: ReadonlyArray<ComposerEnvironmentCandidate> = [];
+const EMPTY_PROJECTS: ReadonlyArray<ComposerProjectCandidate> = [];
+const NO_LINKED_ENVIRONMENTS: ReadonlyMap<EnvironmentId, string> = new Map();
 
 const idleWorkspaceSnapshotRefreshAtom: Atom.Atom<unknown> = Atom.make<void>(undefined).pipe(
   Atom.withLabel("mobile:provider-workspace-snapshot-refresh:idle"),
@@ -87,150 +132,6 @@ const PULL_REQUEST_STATE_LABELS = {
   closed: msg({ context: "pull request state" })`closed`,
   merged: msg({ context: "pull request state" })`merged`,
 } as const;
-
-export function buildComposerSlashCommandItems(
-  input: {
-    readonly query: string;
-    readonly atMessageStart: boolean;
-    readonly hasThread: boolean;
-    readonly hasCompactableConversation?: boolean;
-    readonly offersUsageLimits?: boolean;
-    /** T2's `/clear` replaces the provider's, which would clear a session T2 still treats as live. */
-    readonly offersFreshSession?: boolean;
-    readonly offersFork?: boolean;
-    readonly offersSideChat?: boolean;
-    readonly offersSecret?: boolean;
-    readonly selectedProviderStatus: Pick<ServerProvider, "driver" | "slashCommands"> | null;
-  },
-  resolve: MessageResolver = mSource,
-): ComposerCommandItem[] {
-  const query = foldSearchText(input.query);
-  const items: ComposerCommandItem[] = "model".includes(query)
-    ? [
-        {
-          id: "cmd:model",
-          type: "slash-command",
-          command: "model",
-          label: "/model",
-          description: resolve(msg("Switch model")),
-        },
-      ]
-    : [];
-
-  if (input.offersSecret && "secret".includes(query)) {
-    items.push({
-      id: "cmd:secret",
-      type: "slash-command",
-      command: "secret",
-      label: "/secret",
-      description: resolve(msg("Add a key or password, kept out of chat")),
-    });
-  }
-
-  // Only the model picker and /secret work inside a message.
-  if (!input.atMessageStart) return items;
-  if (input.offersSideChat) {
-    for (const [command, description] of [
-      ["side", resolve(msg("Ask a side question in a new side chat"))],
-      ["btw", resolve(msg("Same as /side"))],
-    ] as const) {
-      if (!command.includes(query)) continue;
-      items.push({
-        id: `cmd:${command}`,
-        type: "slash-command",
-        command,
-        label: `/${command}`,
-        description,
-      });
-    }
-  }
-  if (input.offersFork && "fork".includes(query)) {
-    items.push({
-      id: "cmd:fork",
-      type: "slash-command",
-      command: "fork",
-      label: "/fork",
-      description: resolve(msg("Fork from the last response")),
-    });
-  }
-  if (input.offersFreshSession && "clear".includes(query)) {
-    items.push({
-      id: "cmd:clear",
-      type: "slash-command",
-      command: "clear",
-      label: "/clear",
-      description: resolve(msg("Start a fresh session")),
-    });
-  }
-  for (const command of input.selectedProviderStatus?.slashCommands ?? []) {
-    if (!foldSearchText(command.name).includes(query)) continue;
-    if (command.name.toLowerCase() === "fork") continue;
-    if (command.name === "clear" && input.offersFreshSession) continue;
-    if (command.name === "compact" && !input.hasCompactableConversation) continue;
-    if (command.name === USAGE_LIMITS_COMMAND.name && input.offersUsageLimits && !input.hasThread) {
-      continue;
-    }
-    if (
-      !input.hasThread &&
-      input.selectedProviderStatus?.driver === "codex" &&
-      command.name === "feedback"
-    ) {
-      continue;
-    }
-    items.push({
-      id: `pcmd:${command.name}`,
-      type: "provider-slash-command",
-      command,
-      label: `/${command.name}`,
-      description: command.description ?? "",
-    });
-  }
-  return items;
-}
-
-export function buildComposerModelItems(
-  modelOptions: ReadonlyArray<ModelOption>,
-  query: string,
-  providers: ReadonlyArray<ServerProvider>,
-): ComposerCommandItem[] {
-  // The picker retains saved selections even when their provider is no longer usable.
-  const readyProviderIds = new Set(
-    providers
-      .filter(
-        (provider) =>
-          provider.installed &&
-          provider.status === "ready" &&
-          provider.auth.status !== "unauthenticated" &&
-          provider.availability !== "unavailable",
-      )
-      .map((provider) => provider.instanceId),
-  );
-  return rankComposerModelMentions(
-    modelOptions.filter(
-      (option) =>
-        readyProviderIds.has(option.selection.instanceId) &&
-        !option.isUnavailable &&
-        !option.isHidden &&
-        !option.isLegacy,
-    ),
-    query,
-    (option) => ({
-      name: option.label,
-      slug: option.slug,
-      ...(option.subtitle ? { subProvider: option.subtitle } : {}),
-      driverKind: option.providerDriver,
-      providerDisplayName: option.providerLabel,
-    }),
-  ).map((option) => ({
-    id: `model:${option.key}`,
-    type: "model",
-    option,
-    label: option.label,
-    description: option.subtitle
-      ? `${option.providerLabel} · ${option.subtitle}`
-      : option.providerLabel,
-  }));
-}
 
 export function resolveComposerCommandSelection(input: {
   readonly draftMessage: string;

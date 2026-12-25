@@ -1,4 +1,5 @@
-import type { AuthSessionState, EnvironmentId } from "@t2code/contracts";
+import type { AuthSessionState } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 /** One session state atom per environment, standing in for the `/session` HTTP fetch. */

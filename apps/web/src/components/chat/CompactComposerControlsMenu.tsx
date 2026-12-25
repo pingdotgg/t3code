@@ -1,9 +1,15 @@
-import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
-import { ProviderInteractionMode, RuntimeMode } from "@t2code/contracts";
+import { ProviderInteractionMode, RuntimeMode } from "@t2code/contracts/providerPolicy";
 import { T, useGT } from "gt-react";
 import { memo, useRef } from "react";
 import { EllipsisIcon } from "lucide-react";
-import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuSeparator as MenuDivider, MenuTrigger } from "../ui/menu";
+import {
+  Menu,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSeparator as MenuDivider,
+  MenuTrigger,
+} from "../ui/menu";
 import { ComposerControl, ComposerControlIcon } from "./ComposerControl";
 import { focusRequestedPermission, useComposerMenuProps } from "./composerEventScope";
 import { useComposerMenuState } from "./useComposerMenuState";

@@ -1,4 +1,5 @@
-import type { ComposerContextId, SpaceContextSelector, EnvironmentId } from "@t2code/contracts";
+import type { ComposerContextId, SpaceContextSelector } from "@t2code/contracts/composerContext";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type {
   SpaceCapability,
   SpaceReferenceResolveInput,

@@ -1,4 +1,5 @@
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t2code/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { SpaceAgentAskInput, SpacePageId } from "@t2code/contracts/spaces";
 import * as Schema from "effect/Schema";
 import { expect, it } from "vite-plus/test";

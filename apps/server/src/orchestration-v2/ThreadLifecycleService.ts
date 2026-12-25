@@ -1,11 +1,7 @@
-import {
-  CommandId,
-  type ModelSelection,
-  type OrchestrationV2ThreadProjection,
-  type ProviderInteractionMode,
-  type RuntimeMode,
-  ThreadId,
-} from "@t2code/contracts";
+import { CommandId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import type { OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
+import type { ProviderInteractionMode, RuntimeMode } from "@t2code/contracts/providerPolicy";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

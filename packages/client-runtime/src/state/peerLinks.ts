@@ -1,6 +1,10 @@
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
-import { isMovedThreadId, linkOriginIsFenced, type OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
+import {
+  isMovedThreadId,
+  linkOriginIsFenced,
+  type OrchestrationV2ThreadShell,
+} from "@t2code/contracts/orchestrationV2";
 import type { PeerLinkSummary, PeerLinkThreadInput } from "@t2code/contracts/peerLink";
 import { WS_METHODS } from "@t2code/contracts/rpc";
 import type { ServerConfig } from "@t2code/contracts/server";
@@ -13,12 +17,24 @@ import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
-import { lazyScopedThreadKeySet, parseScopedThreadKey, scopeThreadRef } from "../environment/scoped.ts";
-import { followLinkedThread, keepLinkedThreadView, type LinkedThreadView } from "../linkedThread.ts";
+import {
+  lazyScopedThreadKeySet,
+  parseScopedThreadKey,
+  scopeThreadRef,
+} from "../environment/scoped.ts";
+import {
+  followLinkedThread,
+  keepLinkedThreadView,
+  type LinkedThreadView,
+} from "../linkedThread.ts";
 import { request, subscribe } from "../rpc/client.ts";
 import { type EnvironmentCatalogState, environmentTurnedOff } from "./connections.ts";
 import { type EnvironmentThreadShell, threadRuntimeIsActive } from "./models.ts";
-import { createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily, followStreamInEnvironment } from "./runtime.ts";
+import {
+  createEnvironmentRpcCommand,
+  createEnvironmentRpcQueryAtomFamily,
+  followStreamInEnvironment,
+} from "./runtime.ts";
 
 /** The environment a client reads through, and the linked environment's thread it reads. */
 export interface LinkedThreadViewTarget {

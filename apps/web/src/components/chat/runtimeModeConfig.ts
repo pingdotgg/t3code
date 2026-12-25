@@ -1,10 +1,19 @@
-import { managedRuntimeModeDenial, providerRuntimeModeLimitMessage } from "@t2code/client-runtime/contract-labels";
+import {
+  managedRuntimeModeDenial,
+  providerRuntimeModeLimitMessage,
+} from "@t2code/client-runtime/contract-labels";
 import type { ManagedPolicySummary } from "@t2code/contracts/managedPolicy";
 import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
 import type { ProviderRuntimeModeLimit } from "@t2code/contracts/server";
 import { mSource, msg, type Msg } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
-import { type LucideIcon, LockIcon, PenLineIcon, ShieldCheckIcon, ShieldOffIcon } from "lucide-react";
+import {
+  type LucideIcon,
+  LockIcon,
+  PenLineIcon,
+  ShieldCheckIcon,
+  ShieldOffIcon,
+} from "lucide-react";
 
 export const runtimeModeConfig: Record<
   RuntimeMode,

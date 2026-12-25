@@ -1,12 +1,11 @@
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { PullRequestDetailView } from "@t3tools/contracts/pullRequest";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { PULL_REQUEST_ACTIVITY_STALE_TIME_MS } from "@t2code/client-runtime/state/pull-requests";
 import { scopedProjectKey } from "@t2code/client-runtime/environment";
-import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope, EnvironmentId, ProjectId, SourceControlProviderKind, ThreadId, type PullRequestDetailView } from "@t2code/contracts";
+import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope } from "@t2code/contracts/auth";
+import { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { PullRequestDetailView } from "@t2code/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { ToastProvider } from "~/components/ui/toast";

@@ -1,11 +1,13 @@
-import type { PullRequestRef, ScopedThreadRef, ThreadPullRequestLink } from "@t2code/contracts";
+import type { PullRequestRef } from "@t2code/contracts/pullRequest";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
 import {
   sourceControlClients,
   UNKNOWN_SOURCE_CONTROL_CLIENT,
 } from "@t2code/client-runtime/source-control-clients";
 import type { PullRequestListLine } from "@t2code/client-runtime/thread-pull-requests";
 import { ArrowUpRightIcon, EyeIcon, EyeOffIcon, LinkIcon, MoreHorizontalIcon } from "lucide-react";
-import { msg, T, useGT, useMessages, Var, select, type Msg } from "gt-react";
+import { msg, T, useGT, useMessages, Var, select, plural, part, type Msg } from "gt-react";
 import { memo, useState } from "react";
 
 import {
@@ -277,14 +279,27 @@ function LinkRowImpl({
                   label={
                     stack.kind === "native"
                       ? gt`${{ host: sourceControlClients.hostLabelForChangeRequestUrl(link.url) }} stack of ${{ size: stack.size }}: merging a layer lands the ones below it.`
-                      : gt`${{ size: stack.size }} ${select(
-                          { terms: changeRequestTermKind(linkHost.changeRequest) },
+                      : gt`${plural(
+                          { count: stack.size },
                           {
-                            mr: "merge requests",
-                            cr: "change requests",
-                            other: "pull requests",
+                            one: part`${{ count: stack.size }} ${select(
+                              { terms: changeRequestTermKind(linkHost.changeRequest) },
+                              {
+                                mr: "merge requests",
+                                cr: "change requests",
+                                other: "pull requests",
+                              },
+                            )} chained by base branch.`,
+                            other: part`${{ count: stack.size }} ${select(
+                              { terms: changeRequestTermKind(linkHost.changeRequest) },
+                              {
+                                mr: "merge requests",
+                                cr: "change requests",
+                                other: "pull requests",
+                              },
+                            )} chained by base branch.`,
                           },
-                        )} chained by base branch.`
+                        )}`
                   }
                 >
                   <PullRequestGlyph.stack aria-hidden className="size-3" />

@@ -2,7 +2,11 @@ import { useAtomValue } from "@effect/atom-react";
 import { buildHomeProjectScopes } from "@t2code/client-runtime/state/home-project-scopes";
 import { isScratchProject } from "@t2code/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
-import { resolveWorktreeRepositorySelection, type WorktreeRepositoryChoice, worktreeRepositoryChoices } from "@t2code/client-runtime/state/thread-repositories";
+import {
+  resolveWorktreeRepositorySelection,
+  type WorktreeRepositoryChoice,
+  worktreeRepositoryChoices,
+} from "@t2code/client-runtime/state/thread-repositories";
 import { AuthFilesystemReadScope } from "@t2code/contracts/auth";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";

@@ -1,11 +1,11 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { PROVIDER_DISPLAY_NAMES } from "@t2code/contracts/model";
 import {
   defaultInstanceIdForDriver,
   type ProviderDriverKind,
   type ProviderInstanceId,
-} from "@t3tools/contracts/providerInstance";
-import type { ServerProvider } from "@t3tools/contracts/server";
+} from "@t2code/contracts/providerInstance";
+import type { ServerProvider } from "@t2code/contracts/server";
 import { type M, mSource, msg, part, plural } from "gt-i18n";
 
 import { thrownErrorMessage } from "./errors/translatable.ts";
@@ -87,7 +87,7 @@ function hasOneClickUpdateProviderCandidate(
     return false;
   }
 
-  // A null command is an installer T3 Code runs itself, such as a managed runtime.
+  // A null command is an installer T2 Code runs itself, such as a managed runtime.
   const updateCommands = new Set<string | null>();
   for (const provider of driverProviders) {
     if (!isProviderUpdateCandidate(provider)) {
@@ -112,7 +112,7 @@ export function canOneClickUpdateProviderCandidate(
   );
 }
 
-/** What "Update all" updates on one environment: each driver once, where T3 Code can do it itself. */
+/** What "Update all" updates on one environment: each driver once, where T2 Code can do it itself. */
 export const providerUpdateTargets = (
   providers: ReadonlyArray<ServerProvider>,
 ): ReadonlyArray<ProviderUpdateCandidate> =>

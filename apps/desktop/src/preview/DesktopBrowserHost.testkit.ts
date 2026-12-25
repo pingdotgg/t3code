@@ -1,5 +1,5 @@
 import { expect } from "@effect/vitest";
-import { DesktopBrowserEvent } from "@t2code/contracts";
+import { DesktopBrowserEvent } from "@t2code/contracts/desktopBrowser";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";

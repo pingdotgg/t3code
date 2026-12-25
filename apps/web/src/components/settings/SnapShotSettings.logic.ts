@@ -3,7 +3,12 @@ import type { ClientSettingsPatch, SnapShotSound } from "@t2code/contracts/setti
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
-import { captureSetupBackend, captureSetupDesktopName, captureSetupAccessReady, captureSetupMacPermissionsReady } from "./SnapShotSetupDialog.logic";
+import {
+  captureSetupBackend,
+  captureSetupDesktopName,
+  captureSetupAccessReady,
+  captureSetupMacPermissionsReady,
+} from "./SnapShotSetupDialog.logic";
 
 export function snapShotStatus(
   state: DesktopSnapShotState | null,

@@ -3,7 +3,7 @@ import { runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime
 import { AuthFilesystemReadScope, AuthTerminalOperateScope } from "@t2code/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import type { WorktreeLayoutCommand } from "@t2code/contracts/workspaceFolders";
-import { msg, getMessages } from "gt-react";
+import { getMessages, msg } from "gt-react";
 
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { filesystemEnvironment } from "./state/filesystem";

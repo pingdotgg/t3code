@@ -9,7 +9,10 @@ import { ChatAttachmentId, type ChatAttachment } from "@t2code/contracts/chatAtt
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import { createPendingAttachmentId, parseThreadSegmentFromAttachmentId } from "../attachmentStore.ts";
+import {
+  createPendingAttachmentId,
+  parseThreadSegmentFromAttachmentId,
+} from "../attachmentStore.ts";
 import { docxFixture, docxParagraph } from "../../testkit/docxFixture.ts";
 import * as ServerConfig from "../config.ts";
 import { attachmentIsPendingUpload, claimPendingAttachments } from "./AttachmentClaims.ts";

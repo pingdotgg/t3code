@@ -2,8 +2,16 @@ import { collectComposerModelMentions } from "@t2code/client-runtime/composer-mo
 import { pastedSecretReferenceFiles } from "@t2code/client-runtime/secret-request";
 import type { AssistantCitation } from "@t2code/contracts/assistantCitations";
 import { collectAssistantCitations } from "@t2code/shared/assistantCitations";
-import { collectComposerContextReferences, type ComposerContextReferenceOccurrence } from "@t2code/shared/composerContextReferences";
-import { collectComposerInlineTokens, composerMathRanges, excludeOverlappingRanges, type ComposerInlineToken } from "@t2code/shared/composerInlineTokens";
+import {
+  collectComposerContextReferences,
+  type ComposerContextReferenceOccurrence,
+} from "@t2code/shared/composerContextReferences";
+import {
+  collectComposerInlineTokens,
+  composerMathRanges,
+  excludeOverlappingRanges,
+  type ComposerInlineToken,
+} from "@t2code/shared/composerInlineTokens";
 import { markdownMathRanges } from "./markdownMath.ts";
 
 export type ComposerPromptSegment =

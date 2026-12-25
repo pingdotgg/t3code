@@ -1,8 +1,8 @@
-import {
-  type SpacePageShare,
-  type SpacePageShareId,
-  type SpaceSharedPage,
-} from "@t2code/contracts";
+import type {
+  SpacePageShare,
+  SpacePageShareId,
+  SpaceSharedPage,
+} from "@t2code/contracts/spacePageShare";
 import * as C from "@t2code/contracts/spaces";
 import * as Effect from "effect/Effect";
 import * as Catalog from "../assets/Catalog.ts";

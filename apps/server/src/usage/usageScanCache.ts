@@ -1,5 +1,9 @@
 import type { UsageProviderKind } from "@t2code/contracts/usage";
-import type { TranscriptUsageFormat, UsageRecord, UsageSpeed } from "@t2code/provider-core/server/usage";
+import type {
+  TranscriptUsageFormat,
+  UsageRecord,
+  UsageSpeed,
+} from "@t2code/provider-core/server/usage";
 import { PI_FAUX_PROVIDER } from "@t2code/provider-pi/server/usage";
 import * as Schema from "effect/Schema";
 

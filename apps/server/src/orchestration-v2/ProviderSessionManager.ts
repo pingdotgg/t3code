@@ -2,10 +2,29 @@ import * as NodeUtil from "node:util";
 import { AgentScope } from "@t2code/shared/AgentScope";
 import * as KeyedLock from "@t2code/shared/KeyedLock";
 import { resolveProjectSettings } from "@t2code/shared/projectSettings";
-import { CommandId, ProviderSessionId, ThreadId, type RunId, type ProviderThreadId, type ProviderTurnId } from "@t2code/contracts/baseSchemas";
+import {
+  CommandId,
+  ProviderSessionId,
+  ThreadId,
+  type RunId,
+  type ProviderThreadId,
+  type ProviderTurnId,
+} from "@t2code/contracts/baseSchemas";
 import { managedCapabilityDenial } from "@t2code/contracts/managedPolicy";
 import { ModelSelection } from "@t2code/contracts/modelSelection";
-import { isOrchestrationV2WorkActive, OrchestrationV2DomainEvent, OrchestrationV2ProviderSession, OrchestrationV2RuntimeRequest, OrchestrationV2Subagent, type OrchestrationV2AppThread, type OrchestrationV2PromptSuggestion, type OrchestrationV2RestartCancelledBackgroundWork as Work, type OrchestrationV2ProviderThread, type OrchestrationV2Run, type OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import {
+  isOrchestrationV2WorkActive,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ProviderSession,
+  OrchestrationV2RuntimeRequest,
+  OrchestrationV2Subagent,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2PromptSuggestion,
+  type OrchestrationV2RestartCancelledBackgroundWork as Work,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ServerSettings as ServerSettingsValue } from "@t2code/contracts/settings";
 import * as Cause from "effect/Cause";
@@ -32,31 +51,52 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import { normalizeModelMetricLabel } from "../observability/Attributes.ts";
-import { providerSessionsTotal, providerTurnDuration, providerTurnsTotal, withMetrics } from "../observability/Metrics.ts";
+import {
+  providerSessionsTotal,
+  providerTurnDuration,
+  providerTurnsTotal,
+  withMetrics,
+} from "../observability/Metrics.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
-import { EMPTY_MCP_PROVIDER_SESSION_TOOLS, type McpProviderSessionConfig, type McpProviderSessionTools } from "@t2code/provider-core/server/mcpSession";
+import {
+  EMPTY_MCP_PROVIDER_SESSION_TOOLS,
+  type McpProviderSessionConfig,
+  type McpProviderSessionTools,
+} from "@t2code/provider-core/server/mcpSession";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as CommandRelay from "../mcp/CommandRelay.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
-import { environmentReferenceNames, expandEnvironmentReferences } from "../mcp/mcpEnvironmentReferences.ts";
+import {
+  environmentReferenceNames,
+  expandEnvironmentReferences,
+} from "../mcp/mcpEnvironmentReferences.ts";
 import { readLoginShellVariables } from "../os-jank.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
-import { awaitingProviderThreadId, cancelledRosterTaskWork, cancelledTurnItemWork, latestStartedRun, mergeRestartCancelledBackgroundWork } from "./RestartBackgroundNote.ts";
+import {
+  awaitingProviderThreadId,
+  cancelledRosterTaskWork,
+  cancelledTurnItemWork,
+  latestStartedRun,
+  mergeRestartCancelledBackgroundWork,
+} from "./RestartBackgroundNote.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import { makeProviderFailure } from "@t2code/provider-core/server/failure";
-import { endOrphanedNativeSubagent, endRunlessRootTurns } from "@t2code/provider-core/server/subagentProjection";
+import {
+  endOrphanedNativeSubagent,
+  endRunlessRootTurns,
+} from "@t2code/provider-core/server/subagentProjection";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";

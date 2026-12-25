@@ -10,7 +10,13 @@ import * as Schema from "effect/Schema";
 import type { IssueComment, IssueEvent, IssueState, IssueTemplate } from "@t2code/contracts/issue";
 import type { TrackerIssueSummary } from "@t2code/source-control-core/server/IssueTracker";
 
-import { ForgejoComment, ForgejoLabel, ForgejoRepository, ForgejoUser, forgejoActor } from "./forgejoPullRequestJson.ts";
+import {
+  ForgejoComment,
+  ForgejoLabel,
+  ForgejoRepository,
+  ForgejoUser,
+  forgejoActor,
+} from "./forgejoPullRequestJson.ts";
 
 export const ForgejoIssue = Schema.Struct({
   number: Schema.Int,

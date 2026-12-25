@@ -11,7 +11,11 @@ import { Popover, PopoverClose, PopoverPopup, PopoverTitle, PopoverTrigger } fro
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { PullRequestCommentForm } from "./PullRequestCommentForm";
 import { PullRequestReviewForm } from "./PullRequestReviewForm";
-import { pullRequestReviewKey, usePendingReviewComments, usePullRequestReviewStore } from "./pullRequestReviewStore";
+import {
+  pullRequestReviewKey,
+  usePendingReviewComments,
+  usePullRequestReviewStore,
+} from "./pullRequestReviewStore";
 import { pullRequestCompletionScope } from "./PullRequestMarkdownTextarea";
 
 import { changeRequestTermKind } from "./changeRequestTerm";

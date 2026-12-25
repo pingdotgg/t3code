@@ -10,7 +10,10 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { IssueTrackerAccountId, IssueTrackerKind } from "@t2code/contracts/issue";
-import { IssueTrackerError, type IssueTrackerCredential } from "@t2code/source-control-core/server/IssueTracker";
+import {
+  IssueTrackerError,
+  type IssueTrackerCredential,
+} from "@t2code/source-control-core/server/IssueTracker";
 import * as IssueTrackerHost from "@t2code/source-control-core/server/IssueTrackerHost";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";

@@ -236,7 +236,7 @@ export function renderBootServicePlist(
 const LAUNCHD_HANDOFF_SCRIPT =
   'plist=$1; target=$2; shift 2; "$@"; status=$?; rm -f "$plist"; launchctl bootout "$target" >/dev/null 2>&1 || true; exit "$status"';
 
-// Shell, not `t3 service restart`: the unit's launcher copy lacks the modules a CLI command loads.
+// Shell, not `t2 service restart`: the unit's launcher copy lacks the modules a CLI command loads.
 const LAUNCHD_RELOAD_SCRIPT =
   'launchctl bootout --wait "$1"; launchctl enable "$1"; launchctl bootstrap "$2" "$3" || launchctl bootstrap "$2" "$3"';
 

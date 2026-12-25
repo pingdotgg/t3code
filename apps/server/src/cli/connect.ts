@@ -1,6 +1,13 @@
 import { AuthRelayReadScope, AuthRelayWriteScope } from "@t2code/contracts/auth";
-import { type EnvironmentConnectReachability, EnvironmentHttpApi, formatConnectReachable } from "@t2code/contracts/environmentHttp";
-import type { RelayClientInstallProgressEvent, RelayClientInstallProgressStage } from "@t2code/contracts/relayClient";
+import {
+  type EnvironmentConnectReachability,
+  EnvironmentHttpApi,
+  formatConnectReachable,
+} from "@t2code/contracts/environmentHttp";
+import type {
+  RelayClientInstallProgressEvent,
+  RelayClientInstallProgressStage,
+} from "@t2code/contracts/relayClient";
 import { RelayOkResponse } from "@t2code/contracts/relay";
 import { isLocalLoopbackHost } from "@t2code/shared/hostClassification";
 import * as RelayClient from "@t2code/shared/relayClient";
@@ -40,13 +47,25 @@ import * as EnvironmentKeys from "../cloud/environmentKeys.ts";
 import * as HostEnrollment from "../cloud/HostEnrollment.ts";
 import { formatReachabilityFailure, PUBLICATION_WAIT } from "../cloud/ConnectReachability.ts";
 import { filterRelayResponse } from "../cloud/relayResponse.ts";
-import { CLOUD_ENDPOINT_RUNTIME_CONFIG, CLOUD_LINK_REVOKED, CLOUD_LINKED_USER_ID, isAgentActivityPublishingEnabledValue, PUBLISH_AGENT_ACTIVITY_SECRET, RELAY_ENVIRONMENT_CREDENTIAL_SECRET, RELAY_URL_SECRET } from "../cloud/config.ts";
+import {
+  CLOUD_ENDPOINT_RUNTIME_CONFIG,
+  CLOUD_LINK_REVOKED,
+  CLOUD_LINKED_USER_ID,
+  isAgentActivityPublishingEnabledValue,
+  PUBLISH_AGENT_ACTIVITY_SECRET,
+  RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+  RELAY_URL_SECRET,
+} from "../cloud/config.ts";
 import { relayUrlConfig } from "../cloud/publicConfig.ts";
 import * as RelayTracing from "../cloud/relayTracing.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
-import { isProcessAlive, readLiveServerRuntimeState, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
+import {
+  isProcessAlive,
+  readLiveServerRuntimeState,
+  readPersistedServerRuntimeState,
+} from "../serverRuntimeState.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import * as RunningServer from "./runningServer.ts";
 import { resolveHostCliHint } from "./invocation.ts";

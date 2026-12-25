@@ -1,10 +1,17 @@
 import { scopeProjectRef, scopeThreadRef } from "@t2code/client-runtime/environment";
-import { normalizeProviderAccentColor, resolveProviderInstanceDisplayName, shouldShowInstanceBadge } from "@t2code/client-runtime/state/provider-instance-display";
+import {
+  normalizeProviderAccentColor,
+  resolveProviderInstanceDisplayName,
+  shouldShowInstanceBadge,
+} from "@t2code/client-runtime/state/provider-instance-display";
 import { resolveSubagentMetadata } from "@t2code/client-runtime/state/subagent-display";
 import { formatSubagentEffort } from "@t2code/client-runtime/state/thread-execution";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import type { OrchestrationProjectShell } from "@t2code/contracts/orchestrationProject";
-import type { OrchestrationV2Subagent, OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2Subagent,
+  OrchestrationV2ThreadShell,
+} from "@t2code/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ServerConfig } from "@t2code/contracts/server";
 import { msg, T, useMessages, Var } from "gt-react-native";

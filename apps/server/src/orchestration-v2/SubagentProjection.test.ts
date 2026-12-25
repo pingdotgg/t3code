@@ -1,12 +1,31 @@
 import { assert, it } from "@effect/vitest";
-import { NodeId, RunId, RunAttemptId, MessageId, EventId, TurnItemId, ProjectId, ProviderThreadId, ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  NodeId,
+  RunId,
+  RunAttemptId,
+  MessageId,
+  EventId,
+  TurnItemId,
+  ProjectId,
+  ProviderThreadId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import { IssueTrackerKind } from "@t2code/contracts/issue";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import type { OrchestrationV2Run, OrchestrationV2AppThread } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2Run,
+  OrchestrationV2AppThread,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 
-import { delegatedTaskProgress, subagentResultForRun, makeSubagentChildThread, makeSubagentConversationArtifacts, subagentThreadTitle } from "@t2code/provider-core/server/subagentProjection";
+import {
+  delegatedTaskProgress,
+  subagentResultForRun,
+  makeSubagentChildThread,
+  makeSubagentConversationArtifacts,
+  subagentThreadTitle,
+} from "@t2code/provider-core/server/subagentProjection";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
 const parentThreadId = ThreadId.make("thread:subagent-snoozed-parent");

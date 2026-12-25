@@ -1,12 +1,27 @@
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
-import { ClientSettingsSchema, globalIdleCompaction, idleCompactionPatch, isNullableProjectSettingsOverride, PROJECT_SCOPED_SERVER_SETTING_KEYS, ServerSettings, type ClientSettingsPatch, type ProjectScopedServerSettingKey, type ProjectSettingsOverrides, type ServerSettingsPatch } from "@t2code/contracts/settings";
+import {
+  ClientSettingsSchema,
+  globalIdleCompaction,
+  idleCompactionPatch,
+  isNullableProjectSettingsOverride,
+  PROJECT_SCOPED_SERVER_SETTING_KEYS,
+  ServerSettings,
+  type ClientSettingsPatch,
+  type ProjectScopedServerSettingKey,
+  type ProjectSettingsOverrides,
+  type ServerSettingsPatch,
+} from "@t2code/contracts/settings";
 import type { T2ProjectFile } from "@t2code/contracts/t2ProjectFile";
-import { isSettingsConfigPending } from "@t2code/client-runtime/state/shared-settings";
-import { ClientSettingsSchema, type ClientSettingsPatch, type EnvironmentId, globalIdleCompaction, idleCompactionPatch, isNullableProjectSettingsOverride, readsIdleCompactionModes, PROJECT_SCOPED_SERVER_SETTING_KEYS, type ProjectId, type ProjectScopedServerSettingKey, type ProjectSettingsOverrides, ServerSettings, type T2ProjectFile, type ServerSettingsPatch } from "@t2code/contracts";
 import type { EnvironmentConnectionPhase } from "@t2code/client-runtime/connection";
+import { isSettingsConfigPending } from "@t2code/client-runtime/state/shared-settings";
 import { resolveServerBackgroundActivitySettings } from "@t2code/shared/backgroundActivitySettings";
-import { clearProjectSettingsOverrides, resolveProjectSettings, resolveWorktreeCleanup, type ProjectSettingSource } from "@t2code/shared/projectSettings";
+import {
+  clearProjectSettingsOverrides,
+  resolveProjectSettings,
+  resolveWorktreeCleanup,
+  type ProjectSettingSource,
+} from "@t2code/shared/projectSettings";
 import { applyServerSettingsPatch } from "@t2code/shared/serverSettings";
 import * as Equal from "effect/Equal";
 import * as Cause from "effect/Cause";

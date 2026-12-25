@@ -12,16 +12,16 @@ import {
   VARIABLE_REFERENCE_HINT,
   type McpServerDraft,
   type McpVariableDraft,
-} from "@t3tools/client-runtime/mcp-server-form";
+} from "@t2code/client-runtime/mcp-server-form";
 import {
   environmentFormFixedNote,
   environmentFormProblem,
   settleFormSave,
   startFormSave,
   toggleFormEnvironment,
-} from "@t3tools/client-runtime/environment-form";
-import { sameServerDraft } from "@t3tools/client-runtime/tools-matrix";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+} from "@t2code/client-runtime/environment-form";
+import { sameServerDraft } from "@t2code/client-runtime/tools-matrix";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
@@ -149,7 +149,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
               ? m(msg("Add an MCP server"))
               : mode.kind === "edit"
                 ? m(msg`Edit ${{ server: mode.name }}`)
-                : m(msg`Add ${{ server: mode.name }} to T3 Code`),
+                : m(msg`Add ${{ server: mode.name }} to T2 Code`),
         }}
         confirm={{
           label: mode.kind === "edit" ? m(msg("Save")) : m(msg("Add server")),
@@ -160,7 +160,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
       />
       <SettingsPage lazy scrollTo={scrollTo}>
         {mode.kind === "add" ? (
-          <GroupedSection key="kind" title={m(msg("How T3 Code reaches it"))} separated>
+          <GroupedSection key="kind" title={m(msg("How T2 Code reaches it"))} separated>
             <ChoiceRow
               title={m(msg("Command"))}
               selected={!http}
@@ -185,7 +185,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
           }
           footer={[
             mode.kind === "import"
-              ? m(msg("Every agent gets it from T3 Code. The agent's own config stays as it is."))
+              ? m(msg("Every agent gets it from T2 Code. The agent's own config stays as it is."))
               : several
                 ? m(msg("Every agent on the environments you choose gets it."))
                 : m(
@@ -203,7 +203,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
             ...(mode.kind === "import" && mode.server.dropped.length > 0
               ? [
                   m(
-                    msg`T3 Code doesn't keep these settings: ${{ settings: mode.server.dropped.join(", ") }}.`,
+                    msg`T2 Code doesn't keep these settings: ${{ settings: mode.server.dropped.join(", ") }}.`,
                   ),
                 ]
               : []),
@@ -329,7 +329,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
                 ? [
                     m(
                       msg(
-                        "Use a client you registered with the server, for servers such as Google's that don't let T3 Code register one.",
+                        "Use a client you registered with the server, for servers such as Google's that don't let T2 Code register one.",
                       ),
                     ),
                     m(
@@ -340,7 +340,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
                   ].join("\n")
                 : m(
                     msg(
-                      "T3 Code registers a client itself when the server signs in with OAuth and allows it.",
+                      "T2 Code registers a client itself when the server signs in with OAuth and allows it.",
                     ),
                   )
             }
@@ -471,7 +471,7 @@ function VariableForm(props: { readonly editor: Editor; readonly variable: McpVa
             defaultValue={variable.name}
             verbatim
             disabled={fixed}
-            // oxlint-disable-next-line t3code/no-untranslated-copy -- example names, which stay English
+            // oxlint-disable-next-line t2code/no-untranslated-copy -- example names, which stay English
             placeholder={http ? "Authorization" : "API_KEY"}
             onChange={(name) => change({ name })}
           />

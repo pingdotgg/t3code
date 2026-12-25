@@ -11,7 +11,7 @@ const page = `<!doctype html>
 <html>
   <head>
     <meta charset="utf-8" />
-    <title>T3 Connect relay API</title>
+    <title>T2 Connect relay API</title>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
   </head>
   <body>

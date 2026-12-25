@@ -1,6 +1,13 @@
-import { useMessages } from "gt-react";
-import { createIssueEnvironmentAtoms, createMergedIssueCandidatesAtoms, createMergedIssueListAtoms, type IssueCandidatesTarget, type IssueListTarget, type MergedIssueList } from "@t2code/client-runtime/state/issues";
+import {
+  createIssueEnvironmentAtoms,
+  createMergedIssueCandidatesAtoms,
+  createMergedIssueListAtoms,
+  type IssueCandidatesTarget,
+  type IssueListTarget,
+  type MergedIssueList,
+} from "@t2code/client-runtime/state/issues";
 import { useAtomValue } from "@effect/atom-react";
+import { useMessages } from "gt-react";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { IssueState, ThreadIssueLink } from "@t2code/contracts/issue";
 import * as Atom from "effect/reactivity/Atom";

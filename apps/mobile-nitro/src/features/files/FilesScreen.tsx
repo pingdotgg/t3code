@@ -9,7 +9,14 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { ListDataSource, List, type ListItem, type ListRenderers, Text, View } from "nitro-ui-renderer";
+import {
+  ListDataSource,
+  List,
+  type ListItem,
+  type ListRenderers,
+  Text,
+  View,
+} from "nitro-ui-renderer";
 
 import type { DetailRoutes } from "../../routes.ts";
 import { useMessages } from "../../i18n/messages.ts";
@@ -27,7 +34,13 @@ import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
-import { ancestorDirectories, buildFileTree, flattenFileTree, removedDirectoryBranches, type FileTreeNode } from "./fileTree.logic.ts";
+import {
+  ancestorDirectories,
+  buildFileTree,
+  flattenFileTree,
+  removedDirectoryBranches,
+  type FileTreeNode,
+} from "./fileTree.logic.ts";
 import { useThreadWorkspace } from "./threadWorkspace.ts";
 
 const SEARCH_LIMIT = 200;

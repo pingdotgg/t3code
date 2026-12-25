@@ -1,6 +1,6 @@
-import { EnvironmentId } from "@t2code/contracts";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { SpaceCursor, SpaceId, SpacePageId, type SpacePageSummary } from "@t2code/contracts/spaces";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useImperativeHandle } from "react";
 import { describe, expect, it, vi, type Mock } from "vite-plus/test";
 import { page as browserPage, userEvent } from "vite-plus/test/browser";

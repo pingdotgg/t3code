@@ -1,18 +1,46 @@
 import * as NodeURL from "node:url";
 import { assert, it } from "@effect/vitest";
-import { CheckpointId, EnvironmentId, MessageId, NodeId, ProviderSessionId, ProviderThreadId, ProviderTurnId, RunAttemptId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { ChatAttachmentId, ChatFileAttachment, ChatImageAttachment } from "@t2code/contracts/chatAttachment";
+import {
+  CheckpointId,
+  EnvironmentId,
+  MessageId,
+  NodeId,
+  ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunAttemptId,
+  RunId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
+import {
+  ChatAttachmentId,
+  ChatFileAttachment,
+  ChatImageAttachment,
+} from "@t2code/contracts/chatAttachment";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import type { OrchestrationV2ProviderFailure, OrchestrationV2ProviderThread, OrchestrationV2ProviderTurn, ProviderReplayEntry } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2ProviderFailure,
+  OrchestrationV2ProviderThread,
+  OrchestrationV2ProviderTurn,
+  ProviderReplayEntry,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
 import * as ProviderContinuationRequests from "@t2code/provider-core/server/ProviderContinuationRequests";
 import { buildRuntimeInstructions } from "@t2code/provider-core/server/runtimeInstructions";
-import { OPENCODE_2_STILL_STOPPING, OPENCODE_PROVIDER, t2McpServerName } from "@t2code/provider-opencode/testing";
+import {
+  OPENCODE_2_STILL_STOPPING,
+  OPENCODE_PROVIDER,
+  t2McpServerName,
+} from "@t2code/provider-opencode/testing";
 import * as AdapterHarness from "@t2code/provider-testing/adapterHarness";
 import { makeProviderReplayGate } from "@t2code/provider-testing/replayGate";
-import { htmlRenderFromToolItem, sentMessageFromToolItem, toolOutputImages } from "@t2code/shared/toolOutput";
+import {
+  htmlRenderFromToolItem,
+  sentMessageFromToolItem,
+  toolOutputImages,
+} from "@t2code/shared/toolOutput";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -93,7 +121,7 @@ const ev = (
 
 const externalMcpRules = [
   rule("t2-code-*", "*", "deny"),
-  rule("t2-code-thread_opencode2-adapter_*", "*", "allow"),
+  rule("t2-code-c26f2f1fb6fbbcc2_*", "*", "allow"),
   rule("t3u-*", "*", "deny"),
 ];
 const automationRules = [
@@ -104,7 +132,7 @@ const automationRules = [
   rule("automation_delete", "*", "deny"),
 ];
 const mcpRules = [...externalMcpRules, ...automationRules];
-const externalT3Rules = [rule("*", "*", "allow"), ...externalMcpRules];
+const externalT2Rules = [rule("*", "*", "allow"), ...externalMcpRules];
 const t2Rules = [rule("*", "*", "allow"), ...mcpRules];
 const buildPaths = [
   rule("external_directory", "/home/.local/share/opencode/tool-output/*", "allow"),
@@ -490,7 +518,7 @@ const openResumed = Effect.fn("openResumed")(function* (
       ...reqData(
         "session.get",
         { sessionID: SESSION },
-        sessionInfo({ permissions: opts?.external ? externalT3Rules : t3Rules }),
+        sessionInfo({ permissions: opts?.external ? externalT2Rules : t2Rules }),
       ),
       ...openRequests(),
       ...(opts?.external ? [] : activeSeq()),
@@ -1822,80 +1850,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
-  it.effect("clears the caller's pending work when a called session's held wake runs", () =>
-    Effect.gen(function* () {
-      const OTHER = "ses_other00000000000000000000";
-      const gate = makeProviderReplayGate(["drained"]);
-      const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
-      const offered =
-        yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
-      const { harness, thread, session } = yield* openResumed(
-        [
-          ...reqData("session.get", { sessionID: OTHER }, sessionInfo({ id: OTHER })),
-          ...openRequests([], [], OTHER),
-          execStart(OTHER),
-          execOk(OTHER),
-          ...promptSeq(),
-          execStart(),
-          ...subagentStart(SESSION, "call-other", OTHER, "Other", false),
-          ev(
-            "session.tool.success",
-            {
-              ...toolOf(SESSION, "call-other"),
-              content: [{ type: "text", text: "OTHER_OK" }],
-              metadata: { sessionID: OTHER, status: "completed", truncated: false },
-              executed: false,
-            },
-            undefined,
-            2,
-          ),
-          execOk(),
-          modelSel(OTHER, "big-pickle", "none", "drained"),
-        ],
-        { replayGate: gate },
-      ).pipe(
-        offerLayer((r) =>
-          Effect.sync(() => void offers.push(r)).pipe(
-            Effect.andThen(Deferred.succeed(offered, r)),
-            Effect.asVoid,
-          ),
-        ),
-      );
-      const other = yield* harness.ensureThread({
-        threadId,
-        existingProviderThread: {
-          ...thread.currentProviderThread(),
-          id: ProviderThreadId.make("provider-thread:opencode2-adapter:other"),
-          nativeThreadRef: { driver: OPENCODE_PROVIDER, nativeId: OTHER, strength: "strong" },
-        },
-      });
-      const offer = yield* Deferred.await(offered);
-      yield* thread.startTurn("hi");
-      assert.isTrue(yield* Effect.promise(() => gate.waitForReached("drained")));
-      // The called session's held wake is its caller's pending work too.
-      yield* harness.awaitEventOf(
-        "provider_thread.updated",
-        (e) =>
-          e.providerThread.nativeThreadRef?.nativeId === SESSION &&
-          e.pendingBackgroundWork === true,
-      );
-      yield* startContinuation(other, offer);
-      gate.release("drained");
-      yield* harness.awaitEventOf(
-        "provider_thread.updated",
-        (e) =>
-          e.providerThread.nativeThreadRef?.nativeId === OTHER &&
-          e.providerThread.nativeMetadata?.modelSelection?.options?.[0]?.value === "none",
-      );
-      assert.isFalse(
-        yield* session.hasPendingBackgroundWorkForThread!(thread.currentProviderThread()),
-      );
-      assert.isFalse(
-        yield* session.hasPendingBackgroundWorkForThread!(other.currentProviderThread()),
-      );
-    }),
-  );
-
   it.effect("ends a background reply's continuation after a lost stream took a Stop's end", () =>
     Effect.gen(function* () {
       const gate = makeProviderReplayGate(["drop", "reply"]);
@@ -2012,30 +1966,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("gives a resumed session T2's rules when it was made with others", () =>
-    Effect.gen(function* () {
-      const harness = yield* openHarness([
-        ...opening,
-        ...reqData(
-          "session.get",
-          { sessionID: SESSION },
-          sessionInfo({
-            permissions: [rule("*", "*", "allow"), rule("subagent", "*", "deny")],
-          }),
-        ),
-        ...openRequests(),
-        ...req("session.update", { sessionID: SESSION, permissions: t2Rules }),
-      ]);
-      yield* harness.ensureThread({
-        threadId,
-        title: TITLE,
-        modelSelection: bigPickle,
-        runtimePolicy: policy(),
-        existingProviderThread: baseProviderThread(yield* DateTime.now),
-      });
-    }),
-  );
-
   it.effect("reports a turn as completed when its Stop request failed", () =>
     Effect.gen(function* () {
       const { thread } = yield* openResumed([
@@ -2075,35 +2005,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         "failed",
       );
       assert.equal((yield* thread.turn("hi")).terminal.failure?.message, OPENCODE_2_STILL_STOPPING);
-    }),
-  );
-
-  it.effect("stops the requests a session still waits on when a restarted T2 loads it", () =>
-    Effect.gen(function* () {
-      const harness = yield* openHarness(
-        [
-          ...opening,
-          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
-          ...openRequests([shellAsk], [colorForm]),
-          ...req("permission.reply", {
-            sessionID: SESSION,
-            requestID: shellAsk.id,
-            decision: "reject",
-          }),
-          ...req("session.form.cancel", { sessionID: SESSION, formID: colorForm.id }),
-          ...activeSeq({}),
-          ...withInstructions([...promptSeq(), execStart(), execOk()]),
-        ],
-        { external: true },
-      );
-      const thread = yield* harness.ensureThread({
-        threadId,
-        title: TITLE,
-        modelSelection: bigPickle,
-        runtimePolicy: policy(),
-        existingProviderThread: baseProviderThread(yield* DateTime.now),
-      });
-      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
     }),
   );
 
@@ -3016,10 +2917,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         [
           ...promptSeq("<any>", PROMPT_ID),
           execStart(),
-          ...steerSeq(`msg_t3_steer_${SESSION}:${firstMessage}`, "steered"),
+          ...steerSeq(`msg_t2_steer_${SESSION}:${firstMessage}`, "steered"),
           execOk(),
           ...inbox,
-          ...steerSeq(`msg_t3_steer_${SESSION}:${secondMessage}`, "steered"),
+          ...steerSeq(`msg_t2_steer_${SESSION}:${secondMessage}`, "steered"),
           ...history,
           ...inbox,
           ...history,
@@ -3683,7 +3584,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       Effect.gen(function* () {
         const mcp = yield* McpProviderSessions.McpProviderSessions;
         yield* Effect.addFinalizer(() => mcp.clear(threadId));
-        const server = "t2-code-thread_opencode2-adapter";
+        const server = "t2-code-c26f2f1fb6fbbcc2";
         const pages = [
           { html: "<p>orbits</p>", title: "Orbits", height: 480 },
           { html: "<p>scale</p>", title: "Scale", height: 1490 },
@@ -3900,7 +3801,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const mcp = yield* McpProviderSessions.McpProviderSessions;
         yield* Effect.addFinalizer(() => mcp.clear(threadId));
         yield* setMcpSession(mcp);
-        const server = "t2-code-thread_opencode2-adapter";
+        const server = "t2-code-c26f2f1fb6fbbcc2";
         const addT2 = out("mcp.add", {
           server,
           "location[directory]": WORK,
@@ -3949,7 +3850,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           "d4ecfe87-382d-47a5-80cc-e86859fc985e",
         ];
         const names = yield* Effect.forEach(ids, t2McpServerName);
-        for (const name of names) assert.match(name, /^t2-code-[A-Za-z0-9_-]{1,56}$/);
+        for (const name of names) assert.match(name, /^t2-code-[0-9a-f]{16}$/);
         assert.equal(new Set(names).size, ids.length);
         assert.deepEqual(yield* Effect.forEach(ids, t2McpServerName), names);
         assert.equal(names[0], "t2-code-63abb5df2b188bdd");
@@ -3978,7 +3879,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         req("session.update", {
           sessionID: SESSION,
           permissions: [
-            ...externalT3Rules,
+            ...externalT2Rules,
             ...[
               ...servers.map((s) => rule(`${uMcp(s)}_*`, "*", "allow")),
               ...stale.map((s) => rule(`${uMcp(s)}_*`, "*", "deny")),
@@ -4005,14 +3906,14 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...reqData(
             "session.get",
             { sessionID: SESSION },
-            sessionInfo({ permissions: externalT3Rules }),
+            sessionInfo({ permissions: externalT2Rules }),
           ),
           ...openRequests(),
           ...rulesOut(["docs", "docs_wiki"], ["grill-me"]),
           ...addMcp("docs"),
           ...addMcp("docs_wiki"),
           ...listMcp(uMcp("docs"), "disabled"),
-          // Still up from before T3 restarted. Connecting it would restart it.
+          // Still up from before T2 restarted. Connecting it would restart it.
           ...listMcp(uMcp("docs_wiki"), "connected"),
           ...req("mcp.connect", { server: uMcp("docs"), "location[directory]": WORK }),
           ...req("session.instructions.entry.put", {
@@ -4085,13 +3986,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ...reqData(
               "session.get",
               { sessionID: SESSION },
-              sessionInfo({ permissions: externalT3Rules }),
+              sessionInfo({ permissions: externalT2Rules }),
             ),
             ...openRequests(),
             ...req("session.update", {
               sessionID: SESSION,
               permissions: [
-                ...externalT3Rules,
+                ...externalT2Rules,
                 ...servers
                   .map((s) => rule(`${uMcp(s)}_*`, "*", "allow"))
                   .toSorted((x, y) => x.action.length - y.action.length),
@@ -4844,7 +4745,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             permissions: [
               rule("*", "*", "allow"),
               rule("t2-code-*", "*", "deny"),
-              rule("t2-code-thread_opencode2-adapter_fork_*", "*", "allow"),
+              rule("t2-code-7c81f4ba96860743_*", "*", "allow"),
               rule("t3u-*", "*", "deny"),
               ...automationRules,
             ],

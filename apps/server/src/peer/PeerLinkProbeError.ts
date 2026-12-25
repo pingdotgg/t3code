@@ -1,4 +1,4 @@
-import { PeerLinkError } from "@t2code/contracts";
+import { PeerLinkError } from "@t2code/contracts/peerLink";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Predicate from "effect/Predicate";

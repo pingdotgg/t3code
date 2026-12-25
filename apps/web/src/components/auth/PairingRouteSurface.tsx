@@ -6,7 +6,11 @@ import { type M, msg, T, useGT, useMessages, Var } from "gt-react";
 import React, { startTransition, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { connectPairing } from "../../connection/onboarding";
-import { peekPairingTokenFromUrl, stripPairingTokenFromUrl, submitServerAuthCredential } from "../../environments/primary";
+import {
+  peekPairingTokenFromUrl,
+  stripPairingTokenFromUrl,
+  submitServerAuthCredential,
+} from "../../environments/primary";
 import { readHostedPairingRequest } from "../../hostedPairing";
 import { resolveRemotePairingTarget } from "@t2code/shared/remote";
 import { Button } from "../ui/button";

@@ -10,7 +10,11 @@ import { materializeReplayTranscriptWorkspace } from "@t2code/provider-testing/r
 import soundWire from "../src/provider/testFixtures/codexSoundWire.json" with { type: "json" };
 import { projectionFor } from "../testkit/fixtures/shared.ts";
 import { CodexOrchestratorReplayHarness } from "../src/orchestration-v2/Adapters/CodexAdapter.testkit.ts";
-import { findReplayFixture, itRunsReplayFixtures, runReplayFixture } from "../testkit/ProviderReplayFixtures.ts";
+import {
+  findReplayFixture,
+  itRunsReplayFixtures,
+  runReplayFixture,
+} from "../testkit/ProviderReplayFixtures.ts";
 
 /** A transcript borrowed from another scenario names the thread after that scenario's title. */
 const renameRecordedThread =

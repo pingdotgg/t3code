@@ -1,8 +1,16 @@
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { OrchestratorMcpFailure, OrchestratorMcpThreadInterruptInput, OrchestratorMcpThreadInterruptResult, OrchestratorMcpThreadReadInput, OrchestratorMcpThreadReadResult, OrchestratorMcpThreadWaitInput, OrchestratorMcpThreadWaitResult, type OrchestratorMcpEnvironmentLinksResult } from "@t2code/contracts/orchestratorMcp";
+import {
+  OrchestratorMcpFailure,
+  OrchestratorMcpThreadInterruptInput,
+  OrchestratorMcpThreadInterruptResult,
+  OrchestratorMcpThreadReadInput,
+  OrchestratorMcpThreadReadResult,
+  OrchestratorMcpThreadWaitInput,
+  OrchestratorMcpThreadWaitResult,
+  type OrchestratorMcpEnvironmentLinksResult,
+} from "@t2code/contracts/orchestratorMcp";
 import type { PeerLinkError } from "@t2code/contracts/peerLink";
 import { RuntimeMode } from "@t2code/contracts/providerPolicy";
-import { type PeerLinkError, RuntimeMode } from "@t2code/contracts";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
@@ -16,19 +24,16 @@ import type * as Tool from "effect/ai/Tool";
 import { runtimeModeRank } from "../mcp/delegatedTaskModes.ts";
 import { assertNotLinked } from "../mcp/linkOrigin.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
-import { readCaller, unavailable, validateThreadWaitTimeoutMs } from "../mcp/threadAccess.ts";
+import {
+  DEFAULT_WAIT_TIMEOUT_MS,
+  MAX_WAIT_TIMEOUT_MS,
+  readCaller,
+  unavailable,
+  validateThreadWaitTimeoutMs,
+} from "../mcp/threadAccess.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
-
-/**
- * A peer's `/mcp` holds a wait open for its whole timeout without sending
- * anything, and T2 Connect's edge drops a request idle for about 100 s, so a
- * forwarded wait goes out in pieces no longer than this.
- */
-const FORWARDED_WAIT_CHUNK_MS = 50_000;
-const DEFAULT_WAIT_TIMEOUT_MS = 10 * 60 * 1_000;
-const MAX_WAIT_TIMEOUT_MS = 60 * 60 * 1_000;
 
 type Scope = McpInvocationContext.McpInvocationScope;
 
@@ -63,7 +68,7 @@ export class PeerForwarding extends Context.Service<
       environmentId: EnvironmentId,
       input: OrchestratorMcpThreadInterruptInput,
     ) => Effect.Effect<OrchestratorMcpThreadInterruptResult, OrchestratorMcpFailure>;
-    /** `t2_thread_wait` there, in pieces short enough to survive any route. */
+    /** `t2_thread_wait` there, bounded like a local wait. */
     readonly waitForThread: (
       scope: Scope,
       environmentId: EnvironmentId,
@@ -84,6 +89,11 @@ export const linkedEnvironmentsOff = new OrchestratorMcpFailure({
     "Linked environments is turned off on this machine by its organization's policy, so no tool can act on another machine. Leave out environmentId to work here.",
 });
 
+const isRuntimeMode = Schema.is(RuntimeMode);
+
+const linkStorageFailure = (error: PeerLinkError) =>
+  new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message });
+
 /** The linked environment a call names, or nothing when it names this one. */
 export const remoteTarget = (scope: Scope, environmentId: EnvironmentId | undefined) =>
   environmentId === scope.environmentId ? undefined : environmentId;
@@ -102,10 +112,6 @@ const readNewestOrRetry = Effect.fn("PeerForwarding.readNewestOrRetry")(function
 ) {
   return yield* read(newest).pipe(Effect.catchIf(refusesBeforePosition, () => read(params)));
 });
-const isRuntimeMode = Schema.is(RuntimeMode);
-
-const linkStorageFailure = (error: PeerLinkError) =>
-  new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message });
 
 const make = Effect.gen(function* () {
   const peers = yield* PeerMcpClient.PeerMcpClient;
@@ -229,38 +235,27 @@ const make = Effect.gen(function* () {
       input,
     );
 
-  const waitForThread: PeerForwarding["Service"]["waitForThread"] = Effect.fn(
-    "PeerForwarding.waitForThread",
-  )(function* (scope, environmentId, input, questionCursor) {
-    let remaining = Math.min(
-      MAX_WAIT_TIMEOUT_MS,
-      Math.max(1, input.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS),
+  const waitForThread: PeerForwarding["Service"]["waitForThread"] = (
+    scope,
+    environmentId,
+    input,
+    questionCursor,
+  ) =>
+    forward<OrchestratorMcpThreadWaitResult>(
+      scope,
+      "t2_thread_wait",
+      OrchestratorMcpThreadWaitInput,
+      OrchestratorMcpThreadWaitResult,
+      environmentId,
+      {
+        ...input,
+        timeoutMs: Math.min(
+          MAX_WAIT_TIMEOUT_MS,
+          Math.max(1, input.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS),
+        ),
+      },
+      questionCursor,
     );
-    let runId = input.runId;
-    while (true) {
-      const chunk = Math.min(remaining, FORWARDED_WAIT_CHUNK_MS);
-      const result = yield* forward<OrchestratorMcpThreadWaitResult>(
-        scope,
-        "t2_thread_wait",
-        OrchestratorMcpThreadWaitInput,
-        OrchestratorMcpThreadWaitResult,
-        environmentId,
-        {
-          threadId: input.threadId,
-          ...(runId === undefined ? {} : { runId }),
-          timeoutMs: chunk,
-          ...(input.untilDelegatedWorkSettled === undefined
-            ? {}
-            : { untilDelegatedWorkSettled: input.untilDelegatedWorkSettled }),
-        },
-        questionCursor,
-      );
-      remaining -= chunk;
-      if (!result.timedOut || remaining <= 0) return result;
-      // Later pieces wait for the run the first one picked, not a newer one.
-      runId = result.runId ?? undefined;
-    }
-  });
 
   // While a policy turns links off, agents start nothing over them. Tasks already running there
   // keep following through readThread, waitForThread and interruptThread, so they still finish.
@@ -311,12 +306,7 @@ const make = Effect.gen(function* () {
     function* (scope) {
       yield* forwardingCaller(scope);
       yield* requireEnabled;
-      const listed = yield* links.list.pipe(
-        Effect.mapError(
-          (error) =>
-            new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
-        ),
-      );
+      const listed = yield* links.list.pipe(Effect.mapError(linkStorageFailure));
       return {
         environmentId: scope.environmentId,
         links: listed.map((link) => ({

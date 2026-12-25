@@ -1,4 +1,4 @@
-import type { PreviewViewportSetting } from "@t2code/contracts";
+import type { PreviewViewportSetting } from "@t2code/contracts/preview";
 
 import { browserViewportSettingKey } from "~/browser/browserViewportLayout";
 

@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { expect, it } from "vite-plus/test";
 
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/environmentMachineSymbols";

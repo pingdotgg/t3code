@@ -280,7 +280,10 @@ vi.mock("../uiStateStore", () => ({
 }));
 vi.mock("./useSettings", () => ({ getClientSettings: () => ({}) }));
 
-import { addPreparingComposerImages, cancelPreparingComposerImages } from "../components/chat/preparingComposerImages";
+import {
+  addPreparingComposerImages,
+  cancelPreparingComposerImages,
+} from "../components/chat/preparingComposerImages";
 import { readPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
 import { resolveDefaultProjectRef, useNewThreadHandler } from "./useHandleNewThread";
 

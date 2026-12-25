@@ -1,5 +1,10 @@
 import { resolveProviderInstanceDisplayName } from "@t2code/client-runtime/state/provider-instance-display";
-import { saveUsageAccess, type UsageAccessPrompt, usageAccessPromptKey as promptKey, usageAccessReadsLabel } from "@t2code/client-runtime/state/usage-access";
+import {
+  saveUsageAccess,
+  type UsageAccessPrompt,
+  usageAccessPromptKey as promptKey,
+  usageAccessReadsLabel,
+} from "@t2code/client-runtime/state/usage-access";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
@@ -11,7 +16,15 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { SettingsGroup } from "../settings/SettingsGroup";
 import { Button } from "../ui/button";
-import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 

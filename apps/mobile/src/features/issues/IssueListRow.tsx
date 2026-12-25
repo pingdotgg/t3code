@@ -10,7 +10,11 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
 import { ListRowLabel } from "../pull-requests/PullRequestListRow";
 import { PullRequestAvatar } from "../pull-requests/PullRequestPresentation";
-import { selectedThreadRowColors, THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE, THREAD_LIST_SIDEBAR_ROW_STYLE } from "../threads/thread-list-row-appearance";
+import {
+  selectedThreadRowColors,
+  THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE,
+  THREAD_LIST_SIDEBAR_ROW_STYLE,
+} from "../threads/thread-list-row-appearance";
 import { issueStatus } from "./issuePresentation";
 
 export const IssueListRow = memo(function IssueListRow(props: {

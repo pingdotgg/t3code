@@ -1,6 +1,21 @@
-import { ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION, COMPACT_THREAD_CACHE_SCHEMA_VERSION, type ConnectionPersistenceError, StoredOrchestrationThreadSnapshot } from "@t2code/client-runtime/platform";
-import { CommandId, EnvironmentId, ProjectId, RunId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2ShellSnapshot, OrchestrationV2ThreadDetailSnapshot } from "@t2code/contracts/orchestrationV2";
+import {
+  ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
+  COMPACT_THREAD_CACHE_SCHEMA_VERSION,
+  type ConnectionPersistenceError,
+  StoredOrchestrationThreadSnapshot,
+} from "@t2code/client-runtime/platform";
+import {
+  CommandId,
+  EnvironmentId,
+  ProjectId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
+import type {
+  OrchestrationV2ShellSnapshot,
+  OrchestrationV2ThreadDetailSnapshot,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
 import { describe, expect, it, vi } from "@effect/vitest";
@@ -10,10 +25,10 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-
 import * as MobileDatabase from "../persistence/mobile-database";
 import { setListScrolling } from "../lib/list-scroll-activity";
 import * as EnvironmentCacheStore from "./environment-cache-store";
+import * as Logger from "effect/Logger";
 
 const make = () => EnvironmentCacheStore.make(async (text) => text);
 
@@ -301,7 +316,7 @@ function storedServerConfig(cwd: string) {
         policy: "loopback-browser",
         bootstrapMethods: [],
         sessionMethods: ["browser-session-cookie"],
-        sessionCookieName: "t3_session",
+        sessionCookieName: "t2_session",
       },
       cwd,
       keybindingsConfigPath: "/tmp/keybindings.json",

@@ -4,7 +4,11 @@ import { type CommandId, type EventId, ProjectId } from "@t2code/contracts/baseS
 import type { ThreadEnvMode } from "@t2code/contracts/environment";
 import { MAX_SCRIPT_ID_LENGTH, SCRIPT_RUN_COMMAND_PATTERN } from "@t2code/contracts/keybindings";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import type { ProjectIconOverride, ProjectScript, ProjectTrackedFolder } from "@t2code/contracts/project";
+import type {
+  ProjectIconOverride,
+  ProjectScript,
+  ProjectTrackedFolder,
+} from "@t2code/contracts/project";
 import { countProjectMonogramGraphemes } from "@t2code/shared/projectMonogram";
 import * as DateTime from "effect/DateTime";
 import * as Result from "effect/Result";

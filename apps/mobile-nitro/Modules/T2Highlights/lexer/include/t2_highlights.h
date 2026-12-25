@@ -1,1 +1,1 @@
-../../../../../mobile/modules/t2-highlights/cpp/t2_highlights.h
+../../../../../mobile/modules/t3-highlights/cpp/t3_highlights.h

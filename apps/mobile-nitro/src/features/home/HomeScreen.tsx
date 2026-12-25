@@ -1,45 +1,159 @@
 import { MACHINE_SYMBOLS } from "@t2code/client-runtime/machine-symbols";
 import { foldSearchText } from "@t2code/shared/path";
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentProject, EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
-import { canLeadThreadList, THREAD_LIST_SETTLED_INITIAL_COUNT, THREAD_LIST_SETTLED_PAGE_COUNT, threadGroupHeadingPermissions, threadListInboxReturns, type ProjectFolderDot, buildThreadListItems, buildThreadListRowItems, getThreadListOrderedSection, resolveOlderSettledScopes, threadGroupHeadingsEqual, threadListLayoutTime, type ThreadListGroupHeading, type ThreadListProjectFolders, type ThreadListThreadRow } from "@t2code/client-runtime/state/thread-list";
-import { threadJumpHintLabels } from "@t2code/client-runtime/thread-jump-hints";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t2code/client-runtime/state/shell";
+import {
+  buildThreadListItems,
+  canLeadThreadList,
+  buildThreadListRowItems,
+  getThreadListOrderedSection,
+  resolveOlderSettledScopes,
+  THREAD_LIST_SETTLED_INITIAL_COUNT,
+  THREAD_LIST_SETTLED_PAGE_COUNT,
+  threadGroupHeadingPermissions,
+  threadGroupHeadingsEqual,
+  threadListInboxReturns,
+  threadListLayoutTime,
+  type ProjectFolderDot,
+  type ThreadListGroupHeading,
+  type ThreadListProjectFolders,
+  type ThreadListThreadRow,
+} from "@t2code/client-runtime/state/thread-list";
 import { toggleThreadGroupCollapse } from "@t2code/client-runtime/state/thread-groups";
+import { threadJumpHintLabels } from "@t2code/client-runtime/thread-jump-hints";
 import { computeThreadMoveAvailability } from "@t2code/client-runtime/state/thread-order";
-import { areAllVisibleThreadsSelected, beginThreadSelectionDelete, enterThreadSelection, exitThreadSelection, finishThreadSelectionDelete, IDLE_THREAD_SELECTION, pruneThreadSelection, resolveBulkThreadActions, threadSelectionKey, toggleSelectAllThreads, toggleThreadSelection, type ThreadSelectionState } from "@t2code/client-runtime/state/thread-selection";
-import { filterSearchableThreads, groupProjectIdsByEnvironment, leadFor, nextShownOrder, threadSearchMatchKey, threadSearchSubject, type EnvironmentThreadSearchMatch, type ShownOrder } from "@t2code/client-runtime/state/thread-search";
-import { deriveHomeEmptyState, workspaceConnectionStatusPresentation } from "@t2code/client-runtime/state/workspace";
-import { buildBoringProjectFolderScopes, buildHomeProjectScopes, homeProjectDisplayNamesByKey, homeProjectIconFallbacksByKey, resolveHomeProjectFilterScope, resolveProjectFolderNewThreadProject, sortHomeProjectScopes, toProjectFolderGroups, type HomeProjectScope } from "@t2code/client-runtime/state/home-project-scopes";
+import {
+  areAllVisibleThreadsSelected,
+  beginThreadSelectionDelete,
+  enterThreadSelection,
+  exitThreadSelection,
+  finishThreadSelectionDelete,
+  IDLE_THREAD_SELECTION,
+  pruneThreadSelection,
+  resolveBulkThreadActions,
+  threadSelectionKey,
+  toggleSelectAllThreads,
+  toggleThreadSelection,
+  type ThreadSelectionState,
+} from "@t2code/client-runtime/state/thread-selection";
+import {
+  filterSearchableThreads,
+  groupProjectIdsByEnvironment,
+  leadFor,
+  nextShownOrder,
+  threadSearchMatchKey,
+  threadSearchSubject,
+  type EnvironmentThreadSearchMatch,
+  type ShownOrder,
+} from "@t2code/client-runtime/state/thread-search";
+import {
+  deriveHomeEmptyState,
+  workspaceConnectionStatusPresentation,
+} from "@t2code/client-runtime/state/workspace";
+import {
+  buildBoringProjectFolderScopes,
+  buildHomeProjectScopes,
+  homeProjectDisplayNamesByKey,
+  homeProjectIconFallbacksByKey,
+  resolveHomeProjectFilterScope,
+  resolveProjectFolderNewThreadProject,
+  sortHomeProjectScopes,
+  toProjectFolderGroups,
+  type HomeProjectScope,
+} from "@t2code/client-runtime/state/home-project-scopes";
 import { pickableProjectGroups, sameProjects } from "@t2code/client-runtime/state/project-grouping";
 import { createThreadRowProviderInstanceResolver } from "@t2code/client-runtime/state/thread-provider-instance";
-import { MOBILE_DEFAULT_STORED_LAYOUT, resolveSidebarRowLayout, withoutSidebarRowItem } from "@t2code/client-runtime/thread-row-layout";
+import {
+  MOBILE_DEFAULT_STORED_LAYOUT,
+  resolveSidebarRowLayout,
+  withoutSidebarRowItem,
+} from "@t2code/client-runtime/thread-row-layout";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t2code/contracts/environment";
 import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t2code/contracts/keybindings";
 import { foldSearchQuery, rankMessageMatches } from "@t2code/shared/paletteSearch";
 import { msg } from "gt-i18n";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Platform } from "nitro-ui-core";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
-import { ListDataSource, List, type ListDataSourceConfig, type ListItem, type ListRenderers, type ViewRef, View } from "nitro-ui-renderer";
+import {
+  ListDataSource,
+  List,
+  type ListDataSourceConfig,
+  type ListItem,
+  type ListRenderers,
+  type ViewRef,
+  View,
+} from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
-import { useAtomValueWhileVisible, useSyncExternalStoreWhileVisible } from "../../lib/useAtomValueWhileVisible.ts";
-import { markEnvironmentShellSubmitted, markFirstThreadRowsSubmitted, markLiveThreadShellSubmitted } from "../../platform/startupTrace.ts";
+import {
+  useAtomValueWhileVisible,
+  useSyncExternalStoreWhileVisible,
+} from "../../lib/useAtomValueWhileVisible.ts";
+import {
+  markEnvironmentShellSubmitted,
+  markFirstThreadRowsSubmitted,
+  markLiveThreadShellSubmitted,
+} from "../../platform/startupTrace.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { beginNewChat, newChatDraftAtom, type PendingTask, pendingTasksAtom, selectNewChatProject } from "../../state/newChat.ts";
+import {
+  beginNewChat,
+  newChatDraftAtom,
+  type PendingTask,
+  pendingTasksAtom,
+  selectNewChatProject,
+} from "../../state/newChat.ts";
 import { readNewThreadProject } from "../../state/newThreadProject.ts";
-import { showMoreOlderSettled, useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/olderSettledShelf.ts";
+import {
+  showMoreOlderSettled,
+  useOlderSettledShelf,
+  useOlderSettledShelfGrowth,
+} from "../../state/olderSettledShelf.ts";
 import type { Preferences } from "../../state/preferences.logic.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
-import { environmentOperateScopesAtom, threadShellSyncAtom, threadListEnvironmentsAtom, useDeadlinePassed, useThreadListNow, useThreadSearch, workspaceConnections, workspaceStateAtom } from "../../state/threadList.ts";
+import {
+  environmentOperateScopesAtom,
+  threadShellSyncAtom,
+  threadListEnvironmentsAtom,
+  useDeadlinePassed,
+  useThreadListNow,
+  useThreadSearch,
+  workspaceConnections,
+  workspaceStateAtom,
+} from "../../state/threadList.ts";
 import { launchingChatsAtom, withLaunchingThreads } from "../../state/threadOutbox.ts";
 import { pendingThreadOrderAtom } from "../../state/threadOrder.ts";
-import { environmentProjects, environmentThreadShells, steadyNavigationThreadShellsAtom, staleThreadRowEnvironmentIdsAtom, syncingThreadsEnvironmentIdsAtom, useSidebarRowThreadKey, useThreadListOnScreen } from "../../state/threads.ts";
+import {
+  environmentProjects,
+  environmentThreadShells,
+  steadyNavigationThreadShellsAtom,
+  staleThreadRowEnvironmentIdsAtom,
+  syncingThreadsEnvironmentIdsAtom,
+  useSidebarRowThreadKey,
+  useThreadListOnScreen,
+} from "../../state/threads.ts";
 import { type ChipButton, MenuChips } from "../../ui/MenuChips.tsx";
-import { type FilterGroup, filterGroup, filterMenu, NavigationBar, useSearchField } from "../../ui/NavigationBar.tsx";
+import {
+  type FilterGroup,
+  filterGroup,
+  filterMenu,
+  NavigationBar,
+  useSearchField,
+} from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic, isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";
@@ -47,14 +161,42 @@ import { HostPressurePill } from "./HostPressurePill.tsx";
 import * as Actions from "./threadListActions.ts";
 import { ThreadListSelectionBar } from "./ThreadListSelectionBar.tsx";
 import { ThreadSearchRecents } from "./ThreadSearchRecents.tsx";
-import { openAppLink, openNewChatWithDraft, useSelectedSplitDetail } from "../../navigation/rootNavigation.ts";
+import {
+  openAppLink,
+  openNewChatWithDraft,
+  useSelectedSplitDetail,
+} from "../../navigation/rootNavigation.ts";
 import { selectSplitDetail, useIsSplitExpanded, useSplitRole } from "../../navigation/splitView.ts";
-import { type HardwareKeyboardCommand, nextEnvironmentId, threadJumpHints, threadJumpIndex, useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands.ts";
+import {
+  type HardwareKeyboardCommand,
+  nextEnvironmentId,
+  threadJumpHints,
+  threadJumpIndex,
+  useHardwareKeyboardCommand,
+} from "../keyboard/hardwareKeyboardCommands.ts";
 import { openPendingTask, PendingTaskRow } from "./PendingTaskRow.tsx";
 import { useScreenSize } from "../thread/embedWidth.ts";
-import { HomeEmptyState, ListEmptyCard, ProjectFolderHeader, ProjectFolderMoreRow, SHELF_MIN_HEIGHT, ShelfHeader, ShowMoreRow, ThreadGroupHeader } from "./ThreadListParts.tsx";
-import { rememberActiveThreadSearch, rememberThreadSearch, setActiveThreadSearch } from "./threadSearchHistory.ts";
-import { ThreadListRow, threadRowsEqual, type ThreadRowContext, type ThreadRowData } from "./ThreadListRow.tsx";
+import {
+  HomeEmptyState,
+  ListEmptyCard,
+  ProjectFolderHeader,
+  ProjectFolderMoreRow,
+  SHELF_MIN_HEIGHT,
+  ShelfHeader,
+  ShowMoreRow,
+  ThreadGroupHeader,
+} from "./ThreadListParts.tsx";
+import {
+  rememberActiveThreadSearch,
+  rememberThreadSearch,
+  setActiveThreadSearch,
+} from "./threadSearchHistory.ts";
+import {
+  ThreadListRow,
+  threadRowsEqual,
+  type ThreadRowContext,
+  type ThreadRowData,
+} from "./ThreadListRow.tsx";
 import { useBottomInset, useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 

@@ -1,7 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
 import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t2code/contracts/assistantCitations";
 
-import { assistantCitationDraftWithinLimit, selectedCitationPassage, extractQuotablePassages } from "./assistantCitationHelpers.ts";
+import {
+  assistantCitationDraftWithinLimit,
+  selectedCitationPassage,
+  extractQuotablePassages,
+} from "./assistantCitationHelpers.ts";
 
 describe("AssistantCitationSheet helpers", () => {
   it("keeps the selected occurrence when dragging either handle", () => {

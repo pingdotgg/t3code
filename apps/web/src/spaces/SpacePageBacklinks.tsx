@@ -2,7 +2,7 @@ import { useGT, plural, part } from "gt-react";
 import { ChevronRightIcon } from "lucide-react";
 import { useId, useState } from "react";
 import type { SpacePageNavigationTarget } from "@t2code/client-runtime/spaces";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import {
   SPACE_BACKLINKS_COUNT_MAX,
   type SpaceId,

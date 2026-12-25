@@ -1,4 +1,4 @@
-// oxlint-disable t3code/no-global-process-runtime -- This speech subprocess loads its own native library outside Effect.
+// oxlint-disable t2code/no-global-process-runtime -- This speech subprocess loads its own native library outside Effect.
 const { createRequire, findPackageJSON } = await import("node:module");
 const { dirname, join } = await import("node:path");
 // oxlint-disable-next-line no-unused-vars -- The dictation and discovery scripts call this in the same process.

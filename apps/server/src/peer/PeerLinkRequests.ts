@@ -4,10 +4,30 @@
  * `PeerLinks.link`, never into the transcript or the agent's context. Asking does not wait
  * (provider CLIs abandon a long tool call): the answer reaches the agent as a notification.
  */
-import { CommandId, MessageId, TurnItemId, type EnvironmentId, type NodeId, type RunId, type ThreadId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2Notification, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
-import { type OrchestratorMcpEnvironmentLinkInput, type OrchestratorMcpEnvironmentLinkResult, OrchestratorMcpFailure } from "@t2code/contracts/orchestratorMcp";
-import { type PeerLink, type PeerLinkRequestAnswerInput, PeerLinkError, PeerLinkRequestError } from "@t2code/contracts/peerLink";
+import {
+  CommandId,
+  MessageId,
+  TurnItemId,
+  type EnvironmentId,
+  type NodeId,
+  type RunId,
+  type ThreadId,
+} from "@t2code/contracts/baseSchemas";
+import type {
+  OrchestrationV2Notification,
+  OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
+import {
+  type OrchestratorMcpEnvironmentLinkInput,
+  type OrchestratorMcpEnvironmentLinkResult,
+  OrchestratorMcpFailure,
+} from "@t2code/contracts/orchestratorMcp";
+import {
+  type PeerLink,
+  type PeerLinkRequestAnswerInput,
+  PeerLinkError,
+  PeerLinkRequestError,
+} from "@t2code/contracts/peerLink";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";

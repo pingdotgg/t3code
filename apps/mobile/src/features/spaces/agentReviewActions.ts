@@ -8,7 +8,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t2code/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import {
   SpaceCursorStaleError,
   type SpaceBlockId,

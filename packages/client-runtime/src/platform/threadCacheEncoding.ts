@@ -1,5 +1,12 @@
-import { OrchestrationV2ProjectedTurnItemJson, OrchestrationV2ThreadProjectionJson, OrchestrationV2TurnItemJson } from "@t2code/contracts/orchestrationV2";
-import { omitLocalVisibleTurnItems, restoreLocalVisibleTurnItems } from "@t2code/shared/orchestrationV2BoundedSnapshot";
+import {
+  OrchestrationV2ProjectedTurnItemJson,
+  OrchestrationV2ThreadProjectionJson,
+  OrchestrationV2TurnItemJson,
+} from "@t2code/contracts/orchestrationV2";
+import {
+  omitLocalVisibleTurnItems,
+  restoreLocalVisibleTurnItems,
+} from "@t2code/shared/orchestrationV2BoundedSnapshot";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -7,7 +14,10 @@ import * as Schema from "effect/Schema";
 
 import { yieldToHostTimer } from "./hostYield.ts";
 import { makeJsonRowReader } from "./jsonRowReader.ts";
-import { ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION, StoredOrchestrationThreadSnapshot } from "./orchestrationCache.ts";
+import {
+  ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
+  StoredOrchestrationThreadSnapshot,
+} from "./orchestrationCache.ts";
 
 // Keep the full format for web/desktop; older clients discard compact records. 8 can hold
 // deferred-turn folds, which a client that reads only 6 would open as work-only folds.

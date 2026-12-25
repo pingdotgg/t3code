@@ -1,11 +1,29 @@
 import { CommandId, MessageId, type ThreadId } from "@t2code/contracts/baseSchemas";
-import { isOrchestrationV2WorkActive, type OrchestrationV2Notification } from "@t2code/contracts/orchestrationV2";
-import type { PullRequestComment, PullRequestDetail, PullRequestRef, PullRequestThreadCommentsResult } from "@t2code/contracts/pullRequest";
-import type { ThreadPullRequestLink, ThreadPullRequestWatch } from "@t2code/contracts/threadPullRequest";
+import {
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2Notification,
+} from "@t2code/contracts/orchestrationV2";
+import type {
+  PullRequestComment,
+  PullRequestDetail,
+  PullRequestRef,
+  PullRequestThreadCommentsResult,
+} from "@t2code/contracts/pullRequest";
+import type {
+  ThreadPullRequestLink,
+  ThreadPullRequestWatch,
+} from "@t2code/contracts/threadPullRequest";
 import { resolveT2McpToolId } from "@t2code/shared/t2McpToolPresentation";
 import { commandIndicatesFailure, compactDynamicToolOutput } from "@t2code/shared/toolOutput";
-import { changeRequestsClosedBy, isChangeRequestCloseCommand } from "../sourceControl/sourceControlDefinitions.ts";
-import { normalizeThreadPullRequestKey, threadPullRequestKeyOf, visibleThreadPullRequests } from "../sourceControl/threadPullRequests.ts";
+import {
+  changeRequestsClosedBy,
+  isChangeRequestCloseCommand,
+} from "../sourceControl/sourceControlDefinitions.ts";
+import {
+  normalizeThreadPullRequestKey,
+  threadPullRequestKeyOf,
+  visibleThreadPullRequests,
+} from "../sourceControl/threadPullRequests.ts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -22,14 +40,25 @@ import * as Semaphore from "effect/Semaphore";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
-import { type ProviderChangeRequestActivity, type ProviderChangeRequestWatchFingerprint, type ProviderRemarkCursor, PullRequestProviderError } from "@t2code/source-control-core/server/PullRequestProvider";
+import {
+  type ProviderChangeRequestActivity,
+  type ProviderChangeRequestWatchFingerprint,
+  type ProviderRemarkCursor,
+  PullRequestProviderError,
+} from "@t2code/source-control-core/server/PullRequestProvider";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isTerminalRunStatus } from "./ThreadManagementService.ts";
-import { combinePullRequestWatchWakes, evaluatePullRequestWatch, PULL_REQUEST_WATCH_NO_CHECKS_MS, pullRequestWatchEndMessage, pullRequestWatchMessage } from "./pullRequestWatch.ts";
+import {
+  combinePullRequestWatchWakes,
+  evaluatePullRequestWatch,
+  PULL_REQUEST_WATCH_NO_CHECKS_MS,
+  pullRequestWatchEndMessage,
+  pullRequestWatchMessage,
+} from "./pullRequestWatch.ts";
 
 /**
  * The pull requests a `pull_request_merge` call merges, or undefined for any other tool or an

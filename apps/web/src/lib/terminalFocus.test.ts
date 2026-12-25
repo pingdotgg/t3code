@@ -4,7 +4,12 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
-import { focusPanelTerminalAfterClose, focusTerminal, registerTerminalFocusTarget, restoreFocusOnThreadEnter } from "./terminalFocus";
+import {
+  focusPanelTerminalAfterClose,
+  focusTerminal,
+  registerTerminalFocusTarget,
+  restoreFocusOnThreadEnter,
+} from "./terminalFocus";
 
 const threadRef = (threadId: string) =>
   scopeThreadRef(EnvironmentId.make("env"), ThreadId.make(threadId));

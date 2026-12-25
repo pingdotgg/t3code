@@ -12,7 +12,12 @@ import * as Path from "effect/Path";
 
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorAgentSdkProcessRunner from "./CursorAgentSdkProcessRunner.ts";
-import { deserializeRunResult, deserializeWorkerError, serializeRunResult, serializeWorkerError } from "./CursorAgentSdkWorkerProtocol.ts";
+import {
+  deserializeRunResult,
+  deserializeWorkerError,
+  serializeRunResult,
+  serializeWorkerError,
+} from "./CursorAgentSdkWorkerProtocol.ts";
 import { isCursorSdkError, tagCursorSdkError } from "./sdk.ts";
 import { scrubCursorWorkerEnvironment } from "./CursorAgentSdkWorker.ts";
 

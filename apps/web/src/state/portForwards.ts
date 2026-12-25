@@ -16,7 +16,11 @@ import { type M, msg } from "gt-react";
 import type { ConnectionTarget } from "@t2code/client-runtime/connection";
 
 import { tunnelsEnvironmentLoopback } from "../browser/browserTargetResolver";
-import { translatableError, markedTextEnglish, type MarkedText } from "@t2code/client-runtime/errors";
+import {
+  translatableError,
+  markedTextEnglish,
+  type MarkedText,
+} from "@t2code/client-runtime/errors";
 import { environmentAtomList } from "./environmentAtomList";
 import { environmentSession } from "./session";
 

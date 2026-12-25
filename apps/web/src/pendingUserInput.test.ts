@@ -1,7 +1,6 @@
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 import { formatInlineContextReference } from "@t2code/client-runtime/composer-editor/inline-context-references";
-import { threadContextReference } from "./lib/composerContextRecords";
 import { threadContextRecord } from "@t2code/shared/composerContextReferences";
 
 import {
@@ -11,6 +10,7 @@ import {
   projectPendingUserInputAnswer,
   withdrawDisplacedCustomAnswerFromPrompt,
 } from "./pendingUserInput";
+import { threadContextReference } from "./lib/composerContextRecords";
 
 describe("projectPendingUserInputAnswer", () => {
   const record = threadContextRecord(
@@ -85,6 +85,13 @@ describe("projectPendingUserInputAnswer", () => {
     const options = [" first\t", "second"];
     expect(projectPendingUserInputAnswer(options, [record])).toBe(options);
     expect(projectPendingUserInputAnswer("  Edited answer\n", [record])).toBe("  Edited answer\n");
+  });
+
+  it("sends thread chips as readable links with the actual thread ID", () => {
+    const answer = `Compare ${formatInlineContextReference(threadContextReference(record))}`;
+    expect(projectPendingUserInputAnswer(answer, [record])).toBe(
+      "Compare [Reference work](t2-thread://v2/env-answer/reference-thread)",
+    );
   });
 });
 

@@ -6,7 +6,12 @@ import { useNavigate } from "@tanstack/react-router";
 import * as Atom from "effect/reactivity/Atom";
 import { useGT, useMessages } from "gt-react";
 import { MessagesSquareIcon } from "lucide-react";
-import { formatHostedThreadLink, guessThreadLinkRef, threadLinkCandidates, type ThreadLink } from "@t2code/shared/threadLinks";
+import {
+  formatHostedThreadLink,
+  guessThreadLinkRef,
+  threadLinkCandidates,
+  type ThreadLink,
+} from "@t2code/shared/threadLinks";
 import { unknownThreadLinkLabel } from "@t2code/shared/threadLinksCopy";
 import { resolveLinkedThreadOpen } from "@t2code/client-runtime/linked-thread";
 

@@ -4,7 +4,13 @@ import * as Equal from "effect/Equal";
 import { useEffect, useRef } from "react";
 import { create } from "zustand";
 
-import { composerDraftHasUserContent, composerTargetKey, type ComposerThreadDraftState, type ComposerThreadTarget, useComposerDraftStore } from "../../composerDraftStore";
+import {
+  composerDraftHasUserContent,
+  composerTargetKey,
+  type ComposerThreadDraftState,
+  type ComposerThreadTarget,
+  useComposerDraftStore,
+} from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { composerDraftContentChanged } from "./composerSend.logic";
 

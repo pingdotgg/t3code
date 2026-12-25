@@ -1,4 +1,10 @@
-import { BearerConnectionProfile, BearerConnectionTarget, type ConnectionCatalogEntry, type ConnectionRoute, mergeLearnedRoutes } from "@t2code/client-runtime/connection";
+import {
+  BearerConnectionProfile,
+  BearerConnectionTarget,
+  type ConnectionCatalogEntry,
+  type ConnectionRoute,
+  mergeLearnedRoutes,
+} from "@t2code/client-runtime/connection";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Option from "effect/Option";
 import { expect, it, vi } from "vite-plus/test";

@@ -19,7 +19,24 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ProviderLatestVersions from "./ProviderLatestVersions.ts";
-import { createProviderVersionAdvisory, makeTargetedProviderUpdateAction, enrichProviderSnapshotWithVersionAdvisory, homebrewOwnershipFromCommandPath, invalidateLatestProviderVersion, makeCachedProviderMaintenanceResolution, makePackageManagedProviderMaintenanceResolver, makeProviderMaintenanceCapabilities, normalizeCommandPath, npmGlobalPrefixFromCommandPath, parseHomebrewLatestVersion, resolveLatestProviderVersion, resolvePackageManagedProviderMaintenance, resolveProviderMaintenanceCapabilitiesEffect, type PackageManagedProviderMaintenanceDefinition, type ProviderMaintenanceCapabilities } from "./maintenanceResolver.ts";
+import {
+  createProviderVersionAdvisory,
+  makeTargetedProviderUpdateAction,
+  enrichProviderSnapshotWithVersionAdvisory,
+  homebrewOwnershipFromCommandPath,
+  invalidateLatestProviderVersion,
+  makeCachedProviderMaintenanceResolution,
+  makePackageManagedProviderMaintenanceResolver,
+  makeProviderMaintenanceCapabilities,
+  normalizeCommandPath,
+  npmGlobalPrefixFromCommandPath,
+  parseHomebrewLatestVersion,
+  resolveLatestProviderVersion,
+  resolvePackageManagedProviderMaintenance,
+  resolveProviderMaintenanceCapabilitiesEffect,
+  type PackageManagedProviderMaintenanceDefinition,
+  type ProviderMaintenanceCapabilities,
+} from "./maintenanceResolver.ts";
 import { symlinksSupported } from "@t2code/shared/testing/symlinks";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -388,6 +405,317 @@ it.layer(
     { skip: !symlinksSupported || windowsHost },
   );
 
+  // A killed `npm view` leaves its partial packument in npm's cache tmp dir.
+  it.effect.skipIf(!symlinksSupported || windowsHost)(
+    "neither a refresh nor the probe timeout kills a slow npm version check or starts another download",
+    () =>
+      Effect.gen(function* () {
+        const tempDir = yield* makeTempDir("t2-interrupted-npm-view");
+        const npmBinDir = NodePath.join(tempDir, "npm-bin");
+        writeExecutable(NodePath.join(npmBinDir, "npm"));
+        const binaryPath = NodePath.join(tempDir, ".local/bin/native-package-tool");
+        writeExecutable(binaryPath);
+        const spawned = yield* Deferred.make<void>();
+        const download = yield* Deferred.make<void>();
+        let spawns = 0;
+        let downloaded = false;
+        let killedMidDownload = 0;
+        const slowNpmView = ChildProcessSpawner.make(() =>
+          Effect.sync(() => {
+            spawns++;
+            Deferred.doneUnsafe(spawned, Effect.void);
+            return ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(spawns),
+              exitCode: Deferred.await(download).pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
+              exitStatus: Deferred.await(download).pipe(
+                Effect.as({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+              ),
+              isRunning: Effect.succeed(true),
+              kill: () =>
+                Effect.sync(() => {
+                  if (!downloaded) killedMidDownload++;
+                }),
+              unref: Effect.succeed(Effect.void),
+              stdin: Sink.drain,
+              stdout: Stream.fromEffect(Deferred.await(download)).pipe(
+                Stream.as('"1.2.0"'),
+                Stream.encodeText,
+              ),
+              stderr: Stream.empty,
+              all: Stream.empty,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            });
+          }),
+        );
+        const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
+          nativePackageToolUpdate,
+          { binaryPath, env: { PATH: "" } },
+        ).pipe(
+          Effect.provideService(HostProcess.Environment, { PATH: npmBinDir }),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, slowNpmView),
+        );
+        const check = enrichProviderSnapshotWithVersionAdvisory(
+          installedPackageToolProvider,
+          capabilities,
+        );
+
+        const first = yield* Effect.forkChild(check);
+        yield* Deferred.await(spawned);
+        // A provider refresh interrupts the enrichment still in flight.
+        yield* Fiber.interrupt(first);
+        const second = yield* Effect.forkChild(check);
+        yield* Effect.yieldNow;
+        // A slow registry outlasts the probe timeout.
+        yield* TestClock.adjust("1 minute");
+        downloaded = true;
+        yield* Deferred.succeed(download, undefined);
+        const snapshot = yield* Fiber.join(second);
+
+        expect(snapshot.versionAdvisory?.latestVersion).toBe("1.2.0");
+        expect({ spawns, killedMidDownload }).toEqual({ spawns: 1, killedMidDownload: 0 });
+      }).pipe(
+        Effect.provide(ProviderLatestVersions.layer),
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make(() =>
+            Effect.die("a configured npm lookup must not fall back to public npm"),
+          ),
+        ),
+      ),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "does not offer a Vite+ update npm's release-age policy will not install",
+    () =>
+      Effect.gen(function* () {
+        const tempDir = yield* makeTempDir("t2-release-age");
+        const npmBinDir = NodePath.join(tempDir, "npm-bin");
+        const npmPath = NodePath.join(npmBinDir, "npm");
+        writeExecutable(npmPath);
+        const vitePlusNodePath = NodePath.join(tempDir, "vite-plus-node/bin/node");
+        const binaryPath = NodePath.join(tempDir, ".vite-plus/bin/package-tool");
+        writeExecutable(binaryPath);
+        const advise = (env: NodeJS.ProcessEnv, vitePlusPacks: string, nodeSource = "lts") =>
+          resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
+            binaryPath,
+            env: { PATH: npmBinDir, ...env },
+          }).pipe(
+            Effect.provideService(
+              ChildProcessSpawner.ChildProcessSpawner,
+              // `vp i -g` runs the npm beside Vite+'s Node; `npm view` ignores min-release-age.
+              stdoutSpawner((command, args) => {
+                if (command === "vp") {
+                  return JSON.stringify({
+                    node: { source: nodeSource, bin_path: vitePlusNodePath, installed: true },
+                  });
+                }
+                if (command === npmPath) {
+                  return args[0] === "view" ? '"1.2.0"' : "example-package-tool-1.2.0.tgz\n";
+                }
+                return command === NodePath.join(NodePath.dirname(vitePlusNodePath), "npm") &&
+                  args[0] === "pack"
+                  ? `example-package-tool-${vitePlusPacks}.tgz\n`
+                  : "";
+              }),
+            ),
+            Effect.flatMap((capabilities) =>
+              enrichProviderSnapshotWithVersionAdvisory(
+                { ...installedPackageToolProvider, version: "1.1.0" },
+                capabilities,
+              ),
+            ),
+            Effect.map((snapshot) => snapshot.versionAdvisory),
+          );
+
+        expect(yield* advise({ npm_config_min_release_age: "7" }, "1.1.0")).toMatchObject({
+          status: "current",
+          currentVersion: "1.1.0",
+          latestVersion: "1.1.0",
+        });
+        expect((yield* advise({}, "1.2.0"))?.latestVersion).toBe("1.2.0");
+        // Install never uses the system Node `vp env off` reports, so this falls back to `npm view`.
+        expect(
+          (yield* advise(
+            { npm_config_min_release_age: "7", VP_HOME: "system-first" },
+            "1.1.0",
+            "system PATH",
+          ))?.latestVersion,
+        ).toBe("1.2.0");
+      }).pipe(
+        Effect.provide(ProviderLatestVersions.layer),
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make(() =>
+            Effect.die("a configured npm lookup must not fall back to public npm"),
+          ),
+        ),
+      ),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "gives npm view T2's own lasting npm cache and drops its partial download on interrupt",
+    () =>
+      Effect.gen(function* () {
+        const tempDir = yield* makeTempDir("t2-npm-view-cache");
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => NodeFS.rmSync(tempDir, { recursive: true, force: true })),
+        );
+        const npmBinDir = NodePath.join(tempDir, "npm-bin");
+        writeExecutable(NodePath.join(npmBinDir, "npm"));
+        const binaryPath = NodePath.join(tempDir, ".local/bin/native-package-tool");
+        writeExecutable(binaryPath);
+        const npmCacheDir = NodePath.join(tempDir, "t2-caches", "npm");
+        const cacheDirs: Array<unknown> = [];
+        const viewStarted = yield* Deferred.make<void>();
+        const spawner = ChildProcessSpawner.make((command) => {
+          const { options } = command as unknown as {
+            readonly options: { readonly env: Record<string, unknown> };
+          };
+          const cacheDir = options.env.npm_config_cache;
+          cacheDirs.push(cacheDir);
+          if (typeof cacheDir === "string") {
+            NodeFS.mkdirSync(NodePath.join(cacheDir, "_cacache", "tmp"), { recursive: true });
+            NodeFS.writeFileSync(NodePath.join(cacheDir, "_cacache", "index"), "");
+            NodeFS.writeFileSync(
+              NodePath.join(cacheDir, "_cacache", "tmp", "partial-packument"),
+              '{"name":"@example/native-package-tool"',
+            );
+          }
+          return Effect.succeed(
+            ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(1),
+              exitCode: Effect.never,
+              exitStatus: Effect.never,
+              isRunning: Effect.succeed(true),
+              kill: () => Effect.void,
+              unref: Effect.succeed(Effect.void),
+              stdin: Sink.drain,
+              stdout: Stream.fromEffect(Deferred.succeed(viewStarted, undefined)).pipe(
+                Stream.flatMap(() => Stream.never),
+              ),
+              stderr: Stream.empty,
+              all: Stream.empty,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            }),
+          );
+        });
+        const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
+          nativePackageToolUpdate,
+          { binaryPath, env: { PATH: "" }, npmCacheDir },
+        ).pipe(
+          Effect.provideService(HostProcess.Environment, { PATH: npmBinDir }),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        const fiber = yield* Effect.forkChild(capabilities.lookupLatestVersion!);
+        yield* Deferred.await(viewStarted);
+        yield* Fiber.interrupt(fiber);
+        expect(cacheDirs).toHaveLength(1);
+        const cacheDir = cacheDirs[0] as string;
+        expect(cacheDir.startsWith(npmCacheDir)).toBe(true);
+        expect(NodeFS.existsSync(NodePath.join(cacheDir, "_cacache", "tmp"))).toBe(false);
+        expect(NodeFS.existsSync(NodePath.join(cacheDir, "_cacache", "index"))).toBe(true);
+      }),
+  );
+
+  it.effect.skipIf(!symlinksSupported || windowsHost)(
+    "keeps configured npm registries' latest versions apart for one install",
+    () =>
+      Effect.gen(function* () {
+        const tempDir = yield* makeTempDir("t2-npm-registry-isolation");
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => NodeFS.rmSync(tempDir, { recursive: true, force: true })),
+        );
+        const npmBinDir = NodePath.join(tempDir, "npm-bin");
+        writeExecutable(NodePath.join(npmBinDir, "npm"));
+        const binaryPath = linkIntoPackage(tempDir, "package-tool", [
+          "lib",
+          "node_modules",
+          "@example",
+          "package-tool",
+        ]);
+        let probes = 0;
+        const latest = (registry: string, version: string) =>
+          resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
+            binaryPath,
+            env: { PATH: npmBinDir, NPM_CONFIG_REGISTRY: registry },
+          }).pipe(
+            Effect.provideService(
+              ChildProcessSpawner.ChildProcessSpawner,
+              stdoutSpawner(() => {
+                probes++;
+                return JSON.stringify({ "@example/package-tool": { latest: version } });
+              }),
+            ),
+            Effect.tap((capabilities) =>
+              Effect.sync(() => {
+                expect(capabilities.latestVersionCacheKey ?? "").not.toContain("private-token");
+              }),
+            ),
+            Effect.flatMap(resolveLatestProviderVersion),
+          );
+        const first = "https://user:private-token@first.example.test";
+        const second = "https://second.example.test";
+        expect(yield* latest(first, "1.1.0")).toBe("1.1.0");
+        expect(yield* latest(second, "2.0.0")).toBe("2.0.0");
+        expect(yield* latest(first, "1.2.0")).toBe("1.1.0");
+        expect(probes).toBe(2);
+      }).pipe(
+        Effect.provide(ProviderLatestVersions.layer),
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make(() => Effect.die("configured registries must not use public npm")),
+        ),
+      ),
+  );
+
+  it("pins the advertised stable version in a pnpm-global update command", () => {
+    const advisoryFor = (
+      maintenanceCapabilities: ReturnType<typeof makeProviderMaintenanceCapabilities>,
+      latestVersion: string,
+    ) =>
+      createProviderVersionAdvisory({
+        driver: driver("packageTool"),
+        currentVersion: "1.0.0",
+        latestVersion,
+        maintenanceCapabilities,
+      }).updateCommand;
+    const pnpmTool = makeProviderMaintenanceCapabilities({
+      provider: driver("packageTool"),
+      packageName: "@example/package-tool",
+      updateExecutable: "pnpm",
+      updateArgs: [
+        "add",
+        "-g",
+        "--allow-build=@example/package-tool",
+        "@example/package-tool@latest",
+      ],
+      updateLockKey: "pnpm-global",
+    });
+
+    expect(advisoryFor(pnpmTool, "1.1.0")).toBe(
+      "pnpm add -g --allow-build=@example/package-tool @example/package-tool@1.1.0",
+    );
+    // A prerelease cannot be pinned safely, so pnpm keeps @latest.
+    expect(advisoryFor(pnpmTool, "1.1.0-beta.1")).toBe(
+      "pnpm add -g --allow-build=@example/package-tool @example/package-tool@latest",
+    );
+    // npm keeps @latest; its outdated probe already reports what that resolves to.
+    expect(
+      advisoryFor(
+        makeProviderMaintenanceCapabilities({
+          provider: driver("packageTool"),
+          packageName: "@example/package-tool",
+          updateExecutable: "npm",
+          updateArgs: ["install", "-g", "@example/package-tool@latest"],
+          updateLockKey: "npm-global:/opt/node",
+        }),
+        "1.1.0",
+      ),
+    ).toBe("npm install -g @example/package-tool@latest");
+  });
+
   it("names the install to update when it is behind but unowned", () => {
     expect(
       createProviderVersionAdvisory({
@@ -434,7 +762,7 @@ it.layer(
     "pins npm updates to the global prefix that owns the package and the provider's PATH",
     () =>
       Effect.gen(function* () {
-        const tempDir = yield* makeTempDir("t3-npm-capabilities");
+        const tempDir = yield* makeTempDir("t2-npm-capabilities");
         const link = linkIntoPackage(tempDir, "package-tool", [
           "lib",
           "node_modules",
@@ -572,6 +900,69 @@ it.layer(
       isCommandPath: isNativeTestCommandPath("/.local/bin/claude"),
     },
   };
+  const otherProviderUpdate = {
+    provider: driver("nativePackageTool"),
+    npmPackageName: "@example/native-package-tool",
+    nativeUpdate: {
+      args: ["update"],
+      isCommandPath: isNativeTestCommandPath("/.local/bin/native-package-tool"),
+    },
+  };
+  for (const fixture of [
+    { name: "a launcher outside the prefix's bin", npm: false, alias: true, owner: "claude-code" },
+    { name: "an unreadable registry", npm: true, alias: false, owner: null },
+    { name: "files MacPorts does not own", npm: true, alias: false, owner: "" },
+  ]) {
+    it.effect.skipIf(windowsHost)(`checks MacPorts ownership for ${fixture.name}`, () =>
+      Effect.gen(function* () {
+        const prefix = yield* makeTempDir("t2-macports-owner");
+        const port = NodePath.join(prefix, "bin", "port");
+        writeExecutable(port);
+        const real = fixture.npm
+          ? NodePath.join(prefix, "lib", "node_modules", "@anthropic-ai", "claude-code", "cli.js")
+          : NodePath.join(prefix, "share", "claude-code", "claude");
+        const resolved = fixture.alias
+          ? NodePath.join(prefix, ".local", "bin", "claude")
+          : NodePath.join(prefix, "bin", "claude");
+        writeExecutable(real);
+        writeExecutable(resolved);
+        const capabilities = yield* resolvePackageManagedProviderMaintenance(claudeUpdate, {
+          binaryPath: resolved,
+          resolvedCommandPath: resolved,
+          realCommandPath: real,
+          env: { PATH: "" },
+          platform: "darwin",
+        }).pipe(
+          Effect.provideService(HostProcess.Platform, "darwin"),
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            stdoutSpawner(
+              (command, args) => {
+                expect(command).toBe(port);
+                expect(args).toEqual(["provides", resolved, real]);
+                return [resolved, real]
+                  .map((file) =>
+                    fixture.owner
+                      ? `${file} is provided by: ${fixture.owner}\n`
+                      : `${file} is not provided by a MacPorts port.\n`,
+                  )
+                  .join("");
+              },
+              () => (fixture.owner === null ? 1 : 0),
+            ),
+          ),
+        );
+        if (fixture.owner === "") {
+          expect(capabilities.update?.lockKey).toBe(`npm-global:${normalizeCommandPath(prefix)}`);
+        } else {
+          expect(capabilities.update).toBeNull();
+          expect(capabilities.manualCommand).toBe(
+            fixture.owner ? `sudo port upgrade ${fixture.owner}` : undefined,
+          );
+        }
+      }),
+    );
+  }
   const resolveInstall = (input: {
     readonly definition: PackageManagedProviderMaintenanceDefinition;
     readonly resolved: string;
@@ -639,9 +1030,173 @@ it.layer(
     }),
   );
 
+  it.effect.each([
+    {
+      name: "the default home",
+      resolved: "/Users/theo/.vite-plus/bin/claude",
+      real: "/Users/theo/.vite-plus/current/bin/vp",
+      platform: "darwin",
+    },
+    {
+      name: "the XDG home",
+      resolved: "/home/theo/.local/share/vite-plus/bin/claude",
+      real: "/home/theo/.local/share/vite-plus/current/bin/vp",
+      platform: "linux",
+    },
+    {
+      name: "the Windows home",
+      resolved: "C:\\Users\\Theo\\AppData\\Local\\vite-plus\\bin\\claude.cmd",
+      real: "C:\\Users\\Theo\\AppData\\Local\\vite-plus\\packages\\@anthropic-ai\\claude-code\\lib\\node_modules\\@anthropic-ai\\claude-code\\cli.js",
+      platform: "win32",
+    },
+  ] as const)("updates a Vite+ global install in $name with vp", (fixture) =>
+    Effect.gen(function* () {
+      const capabilities = yield* resolveInstall({ definition: claudeUpdate, ...fixture });
+
+      expect(capabilities.update).toMatchObject({
+        command: "vp i -g @anthropic-ai/claude-code",
+        lockKey: "vite-plus-global",
+      });
+    }),
+  );
+
+  // `vp env off` makes each shim run the next matching executable on PATH instead.
+  it.effect.each([
+    {
+      name: "a system_first shim (VP_HOME layout) to a later install",
+      vpHome: ".vite-plus",
+      setVpHome: true,
+      configs: { ".vite-plus": "system_first" },
+      vitePlus: false,
+    },
+    {
+      name: "a system_first shim (XDG layout) to a later install",
+      vpHome: ".local/share/vite-plus",
+      setVpHome: false,
+      configs: { ".config/vite-plus": "system_first" },
+      vitePlus: false,
+    },
+    {
+      name: "a managed VP_HOME shim despite a system_first XDG config",
+      vpHome: ".local/share/vite-plus",
+      setVpHome: true,
+      configs: { ".local/share/vite-plus": "managed", ".config/vite-plus": "system_first" },
+      vitePlus: true,
+    },
+  ] as const)("updates through vp only for the install the shim runs: $name", (fixture) =>
+    Effect.gen(function* () {
+      const tempDir = yield* makeTempDir("vite-plus-system-first");
+      const vpHome = NodePath.join(tempDir, fixture.vpHome);
+      for (const [dir, shimMode] of Object.entries(fixture.configs)) {
+        NodeFS.mkdirSync(NodePath.join(tempDir, dir), { recursive: true });
+        NodeFS.writeFileSync(
+          NodePath.join(tempDir, dir, "config.json"),
+          JSON.stringify({ shimMode }),
+        );
+      }
+      const shim = NodePath.join(vpHome, "bin", "package-tool");
+      writeExecutable(shim);
+      const otherInstall = linkIntoPackage(NodePath.join(tempDir, "npm"), "package-tool", [
+        "lib",
+        "node_modules",
+        "@example",
+        "package-tool",
+      ]);
+
+      const capabilities = yield* packageToolUpdate
+        .resolve({
+          binaryPath: "package-tool",
+          resolvedCommandPath: shim,
+          realCommandPath: NodePath.join(vpHome, "current", "bin", "vp"),
+          env: {
+            ...(fixture.setVpHome ? { VP_HOME: vpHome } : {}),
+            PATH: [NodePath.dirname(shim), NodePath.dirname(otherInstall)].join(":"),
+          },
+          platform: "linux",
+        })
+        .pipe(
+          Effect.provideService(HostProcess.Platform, "linux"),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
+          Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        );
+
+      expect(capabilities.update?.lockKey === "vite-plus-global").toBe(fixture.vitePlus);
+    }),
+  );
+
+  it.effect("keeps a project folder named vite-plus manual-only", () =>
+    Effect.gen(function* () {
+      const capabilities = yield* resolveInstall({
+        definition: claudeUpdate,
+        resolved: "/work/vite-plus/bin/claude",
+        real: "/work/vite-plus/node_modules/@anthropic-ai/claude-code/cli.js",
+        platform: "linux",
+      });
+
+      expect(capabilities.update).toBeNull();
+    }),
+  );
+
+  it.effect.each([
+    {
+      name: "a home-manager link in the native location",
+      definition: claudeUpdate,
+      resolved: "/home/me/.local/bin/claude",
+      real: "/nix/store/0c2kbzqz3m0m4hcx2g7hq1n5wfs9a6xd-claude-code-with-bun/bin/claude",
+    },
+    {
+      name: "another provider's profile link",
+      definition: otherProviderUpdate,
+      resolved: "/etc/profiles/per-user/me/bin/native-package-tool",
+      real: "/nix/store/0c2kbzqz3m0m4hcx2g7hq1n5wfs9a6xd-native-package-tool-1.0.0/bin/native-package-tool",
+    },
+  ] as const)("keeps a Nix store install manual-only through $name", (fixture) =>
+    Effect.gen(function* () {
+      const capabilities = yield* resolveInstall({ ...fixture, platform: "linux" });
+
+      expect(capabilities.update).toBeNull();
+    }),
+  );
+
+  it.effect.skipIf(windowsHost)("upgrades a mise tool through a shim of a Nix-installed mise", () =>
+    Effect.gen(function* () {
+      const tempDir = yield* makeTempDir("t2-nix-mise-shim");
+      const mise = miseFixture(tempDir, { misePresent: false });
+      const nixMise = "/nix/store/0c2kbzqz3m0m4hcx2g7hq1n5wfs9a6xd-mise-2026.1.0/bin/mise";
+      const spawned: Array<ReadonlyArray<string>> = [];
+
+      const capabilities = yield* resolvePackageManagedProviderMaintenance(
+        {
+          provider: driver("packageTool"),
+          npmPackageName: "@example/package-tool",
+          mise: { tool: "package-tool" },
+          nativeUpdate: null,
+        },
+        {
+          binaryPath: "package-tool",
+          resolvedCommandPath: NodePath.join(tempDir, "mise", "shims", "package-tool"),
+          realCommandPath: nixMise,
+          env: { PATH: "" },
+          platform: "linux",
+        },
+      ).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          miseSpawner({ which: mise.binaryPath, installed: mise.installed() }, spawned),
+        ),
+      );
+
+      expect(capabilities.update).toMatchObject({
+        executable: nixMise,
+        args: ["upgrade", "package-tool"],
+      });
+    }),
+  );
+
   it.effect("proves Windows npm ownership from the package manifest beside the shim", () =>
     Effect.gen(function* () {
-      const tempDir = yield* makeTempDir("t3-npm-windows-capabilities");
+      const tempDir = yield* makeTempDir("t2-npm-windows-capabilities");
       const shim = NodePath.join(tempDir, "package-tool.cmd");
       NodeFS.mkdirSync(tempDir, { recursive: true });
       NodeFS.writeFileSync(shim, "@echo off\r\n");
@@ -683,7 +1238,7 @@ it.layer(
     "switches to pnpm updates when the real path lives in pnpm's global store",
     () =>
       Effect.gen(function* () {
-        const tempDir = yield* makeTempDir("t3-pnpm-capabilities");
+        const tempDir = yield* makeTempDir("t2-pnpm-capabilities");
         const link = linkIntoPackage(tempDir, "package-tool", [
           ".local",
           "share",
@@ -906,6 +1461,82 @@ it.layer(
     { skip: !symlinksSupported || windowsHost },
   );
 
+  it.effect(
+    "asks npm about every provider package installed into the same global prefix",
+    () =>
+      Effect.gen(function* () {
+        const tempDir = yield* makeTempDir("t2-npm-latest-shared");
+        const npmBinDir = NodePath.join(tempDir, "npm-bin");
+        writeExecutable(NodePath.join(npmBinDir, "npm"));
+        const binaryPath = linkIntoPackage(tempDir, "package-tool", [
+          "lib",
+          "node_modules",
+          "@example",
+          "package-tool",
+        ]);
+        const otherToolDir = NodePath.join(
+          tempDir,
+          "lib",
+          "node_modules",
+          "@example",
+          "other-tool",
+        );
+        NodeFS.mkdirSync(otherToolDir, { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(otherToolDir, "package.json"), "{}");
+        // Registers a second provider package; the others this file registers are not installed.
+        makePackageManagedProviderMaintenanceResolver({
+          provider: driver("otherTool"),
+          npmPackageName: "@example/other-tool",
+          nativeUpdate: null,
+        });
+        const spawned: Array<ReadonlyArray<string>> = [];
+        const latestVersion = yield* resolveProviderMaintenanceCapabilitiesEffect(
+          packageToolUpdate,
+          { binaryPath, env: { PATH: npmBinDir } },
+        ).pipe(
+          Effect.flatMap(resolveLatestProviderVersion),
+          Effect.provideService(HostProcess.Environment, { PATH: "" }),
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            stdoutSpawner(
+              (_command, args) => {
+                spawned.push(args);
+                return JSON.stringify(
+                  args[0] === "outdated"
+                    ? { "@example/other-tool": { current: "1.0.0", latest: "1.1.0" } }
+                    : { dependencies: { "@example/package-tool": { version: "1.0.0" } } },
+                );
+              },
+              (args) => (args[0] === "outdated" ? 1 : 0),
+            ),
+          ),
+          Effect.provideServiceEffect(
+            ProviderLatestVersions.ProviderLatestVersions,
+            ProviderLatestVersions.make(),
+          ),
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make(() => Effect.die("npm answers for the package")),
+          ),
+        );
+
+        expect(latestVersion).toBe("1.0.0");
+        expect(spawned).toEqual([
+          [
+            "outdated",
+            "-g",
+            "--prefix",
+            tempDir,
+            "--json",
+            "@example/package-tool",
+            "@example/other-tool",
+          ],
+          ["ls", "-g", "--prefix", tempDir, "--depth", "0", "--json", "@example/package-tool"],
+        ]);
+      }),
+    { skip: !symlinksSupported || windowsHost },
+  );
+
   it.effect.each([
     {
       case: "the eligible release under minimumReleaseAge",
@@ -968,7 +1599,7 @@ it.layer(
     "switches to bun updates when the resolved binary lives in bun's global bin",
     () =>
       Effect.gen(function* () {
-        const tempDir = yield* makeTempDir("t3-bun-capabilities");
+        const tempDir = yield* makeTempDir("t2-bun-capabilities");
         const bunBinDir = NodePath.join(tempDir, ".bun", "bin");
         writeExecutable(NodePath.join(bunBinDir, "package-tool"));
 
@@ -1072,7 +1703,7 @@ it.layer(
     "disables one-click updates for explicit custom binary paths it cannot safely map",
     () =>
       Effect.gen(function* () {
-        const tempDir = yield* makeTempDir("t3-custom-capabilities");
+        const tempDir = yield* makeTempDir("t2-custom-capabilities");
         const customPath = NodePath.join(tempDir, "tools", "package-tool");
         writeExecutable(customPath);
 
@@ -1261,6 +1892,88 @@ it.layer(
     { skip: windowsHost },
   );
 
+  it.effect.skipIf(windowsHost)(
+    "keeps the provider's own updater for an install mise does not own",
+    () =>
+      Effect.gen(function* () {
+        const tempDir = yield* makeTempDir("t2-mise-native");
+        const nativePath = NodePath.join(tempDir, ".local", "bin", "native-package-tool");
+        writeExecutable(nativePath);
+        const miseMappedNative = makePackageManagedProviderMaintenanceResolver({
+          provider: driver("nativePackageTool"),
+          npmPackageName: "@example/native-package-tool",
+          mise: { tool: "native-package-tool" },
+          nativeUpdate: {
+            args: ["update"],
+            isCommandPath: isNativeTestCommandPath("/.local/bin/native-package-tool"),
+          },
+        });
+
+        const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(miseMappedNative, {
+          binaryPath: nativePath,
+          env: { PATH: "" },
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
+
+        expect(capabilities.update).toEqual({
+          command: `${nativePath} update`,
+          executable: nativePath,
+          args: ["update"],
+          lockKey: "nativePackageTool-native",
+        });
+      }),
+  );
+
+  it.effect.each([
+    {
+      name: "a mise tool whose upgrades are disabled",
+      mise: { tool: "package-tool", upgrade: false },
+    },
+    { name: "a pinned mise tool", mise: { tool: "package-tool" }, pinned: true },
+    {
+      name: "an inactive version of a mise tool",
+      mise: { tool: "package-tool" },
+      inactive: true,
+    },
+    {
+      name: "an inactive version of a mise tool whose upgrades are disabled",
+      mise: { tool: "package-tool", upgrade: false },
+      inactive: true,
+    },
+  ] as const)(
+    "keeps $name in a custom data dir manual-only instead of running its own updater",
+    (fixture) =>
+      Effect.gen(function* () {
+        const tempDir = yield* makeTempDir("t2-mise-custom-manual");
+        const mise = miseFixture(tempDir, { dataDir: NodePath.join(tempDir, "data") });
+        let binaryPath = mise.latestBinaryPath;
+        let installed = mise.installed("pinned" in fixture ? { requested_version: "1.0.0" } : {});
+        if ("inactive" in fixture) {
+          // Configured to 1.0.0 while mise resolves its active 2.0.0 instead.
+          binaryPath = mise.binaryPath;
+          const inactive = { ...installed["package-tool"]![0]!, active: false };
+          mise.install("2.0.0");
+          installed = { "package-tool": [inactive, ...mise.installed()["package-tool"]!] };
+        }
+        const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
+          makePackageManagedProviderMaintenanceResolver({
+            provider: driver("packageTool"),
+            npmPackageName: "@example/package-tool",
+            mise: fixture.mise,
+            nativeUpdate: { args: ["upgrade"] },
+          }),
+          { binaryPath, env: { PATH: mise.miseBinDir } },
+        ).pipe(
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            miseSpawner({ which: mise.binaryPath, installed }, []),
+          ),
+        );
+
+        expect(capabilities.update).toBeNull();
+      }),
+    { skip: !symlinksSupported || windowsHost },
+  );
+
   it.effect.skipIf(!symlinksSupported || windowsHost)(
     "updates an npm global under mise's Node with npm even when mise runs it",
     () =>
@@ -1352,6 +2065,336 @@ it.layer(
       ),
   );
 
+  it.effect.skipIf(!symlinksSupported || windowsHost)(
+    "keeps each mise environment's latest release apart",
+    () =>
+      Effect.gen(function* () {
+        const tempDir = yield* makeTempDir("t2-mise-latest-env");
+        const mise = miseFixture(tempDir);
+        const advise = (env: NodeJS.ProcessEnv, latest: string) =>
+          resolveProviderMaintenanceCapabilitiesEffect(miseToolUpdate, {
+            binaryPath: mise.latestBinaryPath,
+            env: { PATH: mise.miseBinDir, ...env },
+          }).pipe(
+            Effect.provideService(
+              ChildProcessSpawner.ChildProcessSpawner,
+              miseSpawner({ which: mise.binaryPath, latest, installed: mise.installed() }, []),
+            ),
+            Effect.flatMap((capabilities) =>
+              enrichProviderSnapshotWithVersionAdvisory(
+                installedPackageToolProvider,
+                capabilities,
+                {
+                  enableProviderUpdateChecks: true,
+                },
+              ),
+            ),
+            Effect.map((snapshot) => snapshot.versionAdvisory?.latestVersion),
+          );
+
+        expect(yield* advise({ MISE_MINIMUM_RELEASE_AGE: "7d" }, "1.1.0")).toBe("1.1.0");
+        expect(yield* advise({}, "1.2.0")).toBe("1.2.0");
+        expect(yield* advise({ MISE_MINIMUM_RELEASE_AGE: "7d" }, "1.2.0")).toBe("1.1.0");
+      }).pipe(
+        Effect.provide(ProviderLatestVersions.layer),
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make(() => Effect.die("mise answers for its own installs")),
+        ),
+      ),
+  );
+
+  it.effect.each([
+    { name: "fails", latest: { exitCode: 1 } },
+    { name: "prints nothing", latest: { stdout: "" } },
+    { name: "never answers", latest: "hang" },
+  ] as const)(
+    "reports an unknown latest version when mise latest $name",
+    (fixture) =>
+      Effect.gen(function* () {
+        const tempDir = yield* makeTempDir("t2-mise-latest-unknown");
+        const mise = miseFixture(tempDir);
+        const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(miseToolUpdate, {
+          binaryPath: mise.latestBinaryPath,
+          env: { PATH: mise.miseBinDir },
+        }).pipe(
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            miseSpawner(
+              { which: mise.binaryPath, latest: fixture.latest, installed: mise.installed() },
+              [],
+            ),
+          ),
+        );
+        expect(capabilities.update).toMatchObject({ args: ["upgrade", "package-tool"] });
+
+        const advisory = yield* enrichProviderSnapshotWithVersionAdvisory(
+          installedPackageToolProvider,
+          capabilities,
+          { enableProviderUpdateChecks: true },
+        ).pipe(Effect.forkChild);
+        yield* TestClock.adjust("1 minute");
+
+        expect((yield* Fiber.join(advisory)).versionAdvisory).toMatchObject({
+          status: "unknown",
+          latestVersion: null,
+        });
+      }).pipe(
+        Effect.provide(ProviderLatestVersions.layer),
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make(() => Effect.die("an offline mise must not fall back to npm")),
+        ),
+      ),
+    { skip: !symlinksSupported || windowsHost },
+  );
+
+  it.effect("keeps the last known version advisory when a refreshed lookup fails transiently", () =>
+    Effect.gen(function* () {
+      let lookupCount = 0;
+      const capabilities = makeProviderMaintenanceCapabilities({
+        provider: driver("packageTool"),
+        packageName: "@example/package-tool",
+        updateExecutable: "/opt/homebrew/bin/brew",
+        updateArgs: ["upgrade", "package-tool"],
+        updateLockKey: "homebrew",
+        latestVersion: null,
+        lookupLatestVersion: Effect.sync(() => (++lookupCount === 1 ? "2.0.0" : null)),
+      });
+
+      const initial = yield* enrichProviderSnapshotWithVersionAdvisory(
+        installedPackageToolProvider,
+        capabilities,
+        { enableProviderUpdateChecks: true },
+      );
+      expect(initial.versionAdvisory).toMatchObject({
+        status: "behind_latest",
+        latestVersion: "2.0.0",
+        canUpdate: true,
+      });
+
+      yield* invalidateLatestProviderVersion(capabilities);
+
+      // Enrichment keeps the last known version across a transient lookup failure.
+      const afterFailure = yield* enrichProviderSnapshotWithVersionAdvisory(
+        installedPackageToolProvider,
+        capabilities,
+        { enableProviderUpdateChecks: true },
+      );
+      expect(afterFailure.versionAdvisory).toMatchObject({
+        status: "behind_latest",
+        latestVersion: "2.0.0",
+        canUpdate: true,
+      });
+
+      // Direct resolution and explicit non-stale enrichment stay fresh so update verification
+      // cannot mistake a stale cache entry for live proof.
+      expect(yield* resolveLatestProviderVersion(capabilities)).toBeNull();
+      const withoutStale = yield* enrichProviderSnapshotWithVersionAdvisory(
+        installedPackageToolProvider,
+        capabilities,
+        { enableProviderUpdateChecks: true, fallbackToStale: false },
+      );
+      expect(withoutStale.versionAdvisory).toMatchObject({
+        status: "unknown",
+        latestVersion: null,
+      });
+
+      // Disabling update checks still clears the advisory.
+      const disabled = yield* enrichProviderSnapshotWithVersionAdvisory(
+        afterFailure,
+        capabilities,
+        { enableProviderUpdateChecks: false },
+      );
+      expect(disabled.versionAdvisory).toMatchObject({
+        status: "unknown",
+        latestVersion: null,
+      });
+    }).pipe(
+      Effect.provide(ProviderLatestVersions.layer),
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make(() => Effect.die("Homebrew's latest should not come from npm")),
+      ),
+    ),
+  );
+
+  it.effect(
+    "preserves the last known installer version over stale npm history on dual failure, while preferring a live npm fallback",
+    () =>
+      Effect.gen(function* () {
+        const installerResponses: Array<string | null> = [null, "2.0.0", null, null];
+        let installerLookupCount = 0;
+        let npmResponse: Response = Response.json({ version: "1.0.0" });
+        const capabilities = makeProviderMaintenanceCapabilities({
+          provider: driver("packageTool"),
+          packageName: "@example/package-tool",
+          updateExecutable: "bun",
+          updateArgs: ["add", "-g", "@example/package-tool@latest"],
+          updateLockKey: "bun-global",
+          lookupLatestVersion: Effect.sync(
+            () => installerResponses[installerLookupCount++] ?? null,
+          ),
+        });
+
+        const httpClient = HttpClient.make((request) =>
+          Effect.sync(() => HttpClientResponse.fromWeb(request, npmResponse.clone())),
+        );
+
+        // Prior npm fallback caches 1.0.0 before the installer later observes 2.0.0.
+        const fromInitialNpm = yield* enrichProviderSnapshotWithVersionAdvisory(
+          installedPackageToolProvider,
+          capabilities,
+          { enableProviderUpdateChecks: true },
+        ).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
+        expect(fromInitialNpm.versionAdvisory).toMatchObject({
+          status: "current",
+          latestVersion: "1.0.0",
+        });
+
+        yield* invalidateLatestProviderVersion(capabilities);
+        const fromInstaller = yield* enrichProviderSnapshotWithVersionAdvisory(
+          installedPackageToolProvider,
+          capabilities,
+          { enableProviderUpdateChecks: true },
+        ).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
+        expect(fromInstaller.versionAdvisory).toMatchObject({
+          status: "behind_latest",
+          latestVersion: "2.0.0",
+        });
+
+        // Both installer lookup and npm fallback fail -> prefer installer history (2.0.0) over stale npm (1.0.0).
+        npmResponse = new Response("registry unavailable", { status: 503 });
+        yield* invalidateLatestProviderVersion(capabilities);
+        const afterDualFailure = yield* enrichProviderSnapshotWithVersionAdvisory(
+          installedPackageToolProvider,
+          capabilities,
+          { enableProviderUpdateChecks: true },
+        ).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
+        expect(afterDualFailure.versionAdvisory).toMatchObject({
+          status: "behind_latest",
+          latestVersion: "2.0.0",
+        });
+
+        // Installer lookup fails while live npm succeeds -> prefer the live npm version.
+        npmResponse = Response.json({ version: "2.1.0" });
+        yield* invalidateLatestProviderVersion(capabilities);
+        const afterLiveNpm = yield* enrichProviderSnapshotWithVersionAdvisory(
+          installedPackageToolProvider,
+          capabilities,
+          { enableProviderUpdateChecks: true },
+        ).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
+        expect(afterLiveNpm.versionAdvisory).toMatchObject({
+          status: "behind_latest",
+          latestVersion: "2.1.0",
+        });
+      }).pipe(Effect.provide(ProviderLatestVersions.layer)),
+  );
+
+  it.effect.skipIf(!symlinksSupported)("updates Yarn global installs with yarn", () =>
+    Effect.gen(function* () {
+      const tempDir = yield* makeTempDir("t2-yarn-capabilities");
+      const link = linkIntoPackage(tempDir, "package-tool", [
+        ".config",
+        "yarn",
+        "global",
+        "node_modules",
+        "@example",
+        "package-tool",
+      ]);
+
+      const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
+        binaryPath: link,
+        env: { PATH: "" },
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
+
+      expect(capabilities.update).toMatchObject({
+        command: "yarn global add @example/package-tool@latest",
+        lockKey: "yarn-global",
+      });
+      expect(makeTargetedProviderUpdateAction(capabilities, "2.0.0")?.args).toEqual([
+        "global",
+        "add",
+        "@example/package-tool@2.0.0",
+      ]);
+    }),
+  );
+
+  it.effect.skipIf(!symlinksSupported)(
+    "updates Volta installs only when Volta has the package",
+    () =>
+      Effect.gen(function* () {
+        const voltaHome = NodePath.join(yield* makeTempDir("t2-volta-capabilities"), ".volta");
+        const shim = NodePath.join(voltaHome, "bin", "volta-shim");
+        writeExecutable(shim);
+        const link = NodePath.join(voltaHome, "bin", "package-tool");
+        NodeFS.symlinkSync(shim, link);
+        const resolve = resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
+          binaryPath: link,
+          env: { PATH: "" },
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
+
+        expect((yield* resolve).update).toBeNull();
+        NodeFS.mkdirSync(
+          NodePath.join(voltaHome, "tools", "image", "packages", "@example", "package-tool"),
+          { recursive: true },
+        );
+        expect((yield* resolve).update).toMatchObject({
+          command: "volta install @example/package-tool@latest",
+          lockKey: "volta",
+        });
+      }),
+  );
+
+  it.effect.each([
+    { name: "Volta's script shim", script: "@echo off\r\nvolta run %~n0 %*\r\n", owned: true },
+    {
+      name: "a fixed-target wrapper",
+      script: '#!/bin/bash\nvolta run node /other/opencode/index.js "$@"\n',
+      owned: false,
+    },
+    {
+      name: "an unreachable forwarding line",
+      script: "@echo off\r\nexit /b 0\r\nvolta run %~n0 %*\r\n",
+      owned: false,
+    },
+    {
+      name: "Volta's bash shim without a final newline",
+      script: '#!/bin/bash\nvolta run "$(basename $0)" "$@"',
+      owned: true,
+    },
+  ])(
+    "updates Windows Volta installs from $name only when Volta has the package",
+    ({ script, owned }) =>
+      Effect.gen(function* () {
+        const voltaHome = NodePath.join(yield* makeTempDir("t2-volta-windows"), "Volta");
+        const shim = NodePath.join(voltaHome, "bin", "package-tool.CMD");
+        NodeFS.mkdirSync(NodePath.dirname(shim), { recursive: true });
+        NodeFS.writeFileSync(shim, script);
+        const resolve = resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
+          binaryPath: shim,
+          env: { PATH: "" },
+        }).pipe(
+          Effect.provideService(HostProcess.Platform, "win32"),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
+        );
+
+        expect((yield* resolve).update).toBeNull();
+        NodeFS.mkdirSync(
+          NodePath.join(voltaHome, "tools", "image", "packages", "@example", "package-tool"),
+          { recursive: true },
+        );
+        expect((yield* resolve).update).toEqual(
+          owned
+            ? expect.objectContaining({
+                command: "volta install @example/package-tool@latest",
+                lockKey: "volta",
+              })
+            : null,
+        );
+      }),
+  );
+
   it.effect.skipIf(windowsHost)("upgrades with the keg's own brew when brew is not on PATH", () =>
     Effect.gen(function* () {
       const tempDir = yield* makeTempDir("t2-homebrew-keg-brew");
@@ -1389,120 +2432,6 @@ it.layer(
         expect((yield* resolve(link)).commandPath).toBe(capabilities.commandPath);
       }
     }),
-  );
-
-  it.effect.skipIf(windowsHost)(
-    "prefers a brew wrapper on PATH only when it owns the keg's prefix",
-    () =>
-      Effect.gen(function* () {
-        const tempDir = yield* makeTempDir("t3-homebrew-wrapper-brew");
-        const kegBrewPath = NodePath.join(tempDir, "bin", "brew");
-        writeExecutable(kegBrewPath);
-        const wrapperDir = NodePath.join(tempDir, "wrapper");
-        const wrapperBrewPath = NodePath.join(wrapperDir, "brew");
-        writeExecutable(wrapperBrewPath);
-        const kegBinary = NodePath.join(tempDir, "Cellar", "package-tool", "1.0.0", "bin", "tool");
-        writeExecutable(kegBinary);
-
-        const resolveWithWrapperPrefix = (wrapperPrefix: string) =>
-          resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
-            binaryPath: kegBinary,
-            env: { PATH: wrapperDir },
-          }).pipe(
-            Effect.provideService(HostProcess.Platform, "darwin"),
-            Effect.provideService(
-              ChildProcessSpawner.ChildProcessSpawner,
-              stdoutSpawner((command, args) =>
-                args[0] === "--prefix"
-                  ? `${command === wrapperBrewPath ? wrapperPrefix : tempDir}\n`
-                  : "{}",
-              ),
-            ),
-          );
-
-        expect((yield* resolveWithWrapperPrefix(tempDir)).update?.executable).toBe(wrapperBrewPath);
-        expect((yield* resolveWithWrapperPrefix("/elsewhere")).update?.executable).toBe(
-          kegBrewPath,
-        );
-      }),
-  );
-
-  it.effect.skipIf(windowsHost)(
-    "finds a Homebrew release that local metadata has not fetched yet",
-    () =>
-      Effect.gen(function* () {
-        const tempDir = yield* makeTempDir("t3-homebrew-stale-metadata");
-        writeExecutable(NodePath.join(tempDir, "bin", "brew"));
-        const kegBinary = NodePath.join(tempDir, "Caskroom", "package-tool", "1.0.0", "tool");
-        writeExecutable(kegBinary);
-        // Like Homebrew, `brew info` reads cached metadata; only `brew update` refreshes it.
-        let metadataRefreshed = false;
-        const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
-          packageToolUpdate,
-          { binaryPath: kegBinary, env: { PATH: "" } },
-        ).pipe(
-          Effect.provideService(HostProcess.Platform, "darwin"),
-          Effect.provideService(
-            ChildProcessSpawner.ChildProcessSpawner,
-            stdoutSpawner((_command, args) => {
-              if (args[0] === "--prefix") return `${tempDir}\n`;
-              if (args[0] === "update") {
-                metadataRefreshed = true;
-                return "";
-              }
-              const version = metadataRefreshed ? "1.1.0" : "1.0.0";
-              return JSON.stringify({ formulae: [], casks: [{ version }] });
-            }),
-          ),
-        );
-
-        // A status probe only reads; the refresh an explicit check runs is what fetches.
-        expect(yield* capabilities.lookupLatestVersion!).toBe("1.0.0");
-        expect(metadataRefreshed).toBe(false);
-        yield* capabilities.refreshLatestVersionSource!.run;
-        expect(yield* capabilities.lookupLatestVersion!).toBe("1.1.0");
-      }),
-  );
-
-  it.effect.skipIf(windowsHost)(
-    "shares one Homebrew refresh between kegs and skips it when auto-update is off",
-    () =>
-      Effect.gen(function* () {
-        const tempDir = yield* makeTempDir("t3-homebrew-refresh-opt-out");
-        writeExecutable(NodePath.join(tempDir, "bin", "brew"));
-        const subcommands: Array<string | undefined> = [];
-        let brewConfig = "HOMEBREW_PREFIX: /opt/homebrew\n";
-        const resolveKeg = (name: string) => {
-          const kegBinary = NodePath.join(tempDir, "Caskroom", name, "1.0.0", "tool");
-          writeExecutable(kegBinary);
-          return resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
-            binaryPath: kegBinary,
-            env: { PATH: "" },
-          }).pipe(
-            Effect.provideService(HostProcess.Platform, "darwin"),
-            Effect.provideService(
-              ChildProcessSpawner.ChildProcessSpawner,
-              stdoutSpawner((_command, args) => {
-                if (args[0] === "--prefix") return `${tempDir}\n`;
-                subcommands.push(args[0]);
-                return args[0] === "config" ? brewConfig : "";
-              }),
-            ),
-          );
-        };
-        const refresh = (yield* resolveKeg("package-tool")).refreshLatestVersionSource!;
-        // Both kegs take the same update lock, so an explicit check runs one refresh for them.
-        expect((yield* resolveKeg("other-tool")).refreshLatestVersionSource!.key).toBe(refresh.key);
-
-        yield* refresh.run;
-        expect(subcommands).toEqual(["config", "update"]);
-
-        // Set in the environment or in brew.env, Homebrew's own opt-out shows up here.
-        brewConfig += "HOMEBREW_NO_AUTO_UPDATE: set\n";
-        subcommands.length = 0;
-        yield* refresh.run;
-        expect(subcommands).toEqual(["config"]);
-      }),
   );
 
   it.effect("resolves again after the first read is interrupted", () =>

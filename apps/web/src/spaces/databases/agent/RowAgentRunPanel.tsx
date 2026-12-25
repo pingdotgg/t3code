@@ -10,7 +10,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t2code/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceDataSourceId, SpacePageId, SpacePropertyId } from "@t2code/contracts/spaces";
 
 import { Button } from "~/components/ui/button";

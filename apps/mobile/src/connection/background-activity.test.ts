@@ -1,5 +1,7 @@
 import { EnvironmentRegistry } from "@t2code/client-runtime/connection";
-import { type ClientActivityReportInput, EnvironmentId, WS_METHODS } from "@t2code/contracts";
+import type { ClientActivityReportInput } from "@t2code/contracts/background";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { WS_METHODS } from "@t2code/contracts/rpc";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

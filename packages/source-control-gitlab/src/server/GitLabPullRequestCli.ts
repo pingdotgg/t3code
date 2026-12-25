@@ -1,6 +1,9 @@
 import { removeAgentCredits } from "@t2code/source-control-core/server/mergeMessage";
 import { isCommitSha } from "@t2code/source-control-core/server/pullRequestUtils";
-import { diffFileSection, truncateLongDiffLines } from "@t2code/source-control-core/server/diffFileRevisions";
+import {
+  diffFileSection,
+  truncateLongDiffLines,
+} from "@t2code/source-control-core/server/diffFileRevisions";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
@@ -9,13 +12,104 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { resolvePullRequestAuthorFilter, type PullRequestAction, type PullRequestActor, type PullRequestReferenceCandidate, type PullRequestReferenceSigil, type PullRequestCheck, type PullRequestComment, type PullRequestCommit, type PullRequestInvolvement, type PullRequestLabel, type PullRequestLabelCandidateList, type PullRequestListFilters, type PullRequestListState, type PullRequestMergeMethod, type PullRequestMergeQueueEntry, type PullRequestOmittedFileStat, type PullRequestReaction, type PullRequestReactionContent, type PullRequestReviewCommentDraft, type PullRequestReviewPosition, type PullRequestConversationThread, type PullRequestReviewVerdict, type PullRequestReviewerCandidateList } from "@t2code/contracts/pullRequest";
+import {
+  resolvePullRequestAuthorFilter,
+  type PullRequestAction,
+  type PullRequestActor,
+  type PullRequestReferenceCandidate,
+  type PullRequestReferenceSigil,
+  type PullRequestCheck,
+  type PullRequestComment,
+  type PullRequestCommit,
+  type PullRequestInvolvement,
+  type PullRequestLabel,
+  type PullRequestLabelCandidateList,
+  type PullRequestListFilters,
+  type PullRequestListState,
+  type PullRequestMergeMethod,
+  type PullRequestMergeQueueEntry,
+  type PullRequestOmittedFileStat,
+  type PullRequestReaction,
+  type PullRequestReactionContent,
+  type PullRequestReviewCommentDraft,
+  type PullRequestReviewPosition,
+  type PullRequestConversationThread,
+  type PullRequestReviewVerdict,
+  type PullRequestReviewerCandidateList,
+} from "@t2code/contracts/pullRequest";
 import { VcsProcessExitError } from "@t2code/contracts/vcs";
 import { quoteGitPatchPath } from "@t2code/shared/gitPatchPath";
 
 import * as GitLabCli from "./GitLabCli.ts";
-import { AWARD_EMOJI_GRAPHQL_QUERY, PIPELINE_STAGES_GRAPHQL_QUERY, decodeAwardEmojiJson, decodeBranchJson, decodeCommitDiffRefsJson, decodeCommitsJson, decodeDiffRefsJson, decodeRevertTargetJson, decodeDiscussionsJson, decodeMaintainerEditsPermissionJson, decodeLabelNameJson, decodeLabelPermissionJson, decodeMergeMessagesJson, decodeMergeRequestDetailJson, decodeMergeRequestDiffsJson, decodeMergeRequestChangesJson, decodeGraphqlListSupportJson, decodeMergeRequestGraphqlListJson, decodeMergeRequestListJson, decodeMergeRequestFileStatsJson, decodeMergeRequestWatchFingerprintJson, decodeMergeRequestStatsJson, decodeMutationErrorsJson, decodeNotesJson, decodeOwnAwardIdJson, decodePipelineStageChecksJson, decodeMergeTrainEntryJson, decodeProjectMergeCapabilitiesJson, decodeProjectLabelsJson, decodeProjectUsersJson, decodeReferenceCandidatesJson, decodeRepositoryBlobsJson, decodeListStatesJson, decodeSourceBranchJson, decodeTriggerJobChecksJson, decodeViewerJson, gitLabAwardName, MAINTAINER_EDITS_PERMISSION_GRAPHQL_QUERY, LABEL_PERMISSION_GRAPHQL_QUERY, MERGE_MESSAGES_GRAPHQL_QUERY, MERGE_REQUEST_FILE_STATS_GRAPHQL_QUERY, MERGE_REQUEST_WATCH_FINGERPRINT_GRAPHQL_QUERY, MERGE_REQUEST_STATS_GRAPHQL_QUERY, REPOSITORY_BLOBS_GRAPHQL_QUERY, LIST_ITEM_GRAPHQL_FIELDS, LIST_STATES_GRAPHQL_QUERY, SERVER_VERSION_GRAPHQL_QUERY, SOURCE_BRANCH_GRAPHQL_QUERY, type GitLabDiffRefs, type GitLabAwardEmojiPage, type GitLabMergeRequestDetail, type GitLabMergeRequestListItem, type GitLabMergeRequestListState, type GitLabProjectMergeCapabilities, type GitLabProjectUsers } from "./gitLabMergeRequestJson.ts";
-import { type ProviderCheck, type ProviderCheckLog, type ProviderCheckReference, type ProviderCheckRerun, type ProviderChangeRequestSummary, type ProviderChangeRequestWatchFingerprint, type ProviderFileStats, type ProviderListCursor, type ProviderRepositoryRef, tailLogLines } from "@t2code/source-control-core/server/PullRequestProvider";
+import {
+  AWARD_EMOJI_GRAPHQL_QUERY,
+  PIPELINE_STAGES_GRAPHQL_QUERY,
+  decodeAwardEmojiJson,
+  decodeBranchJson,
+  decodeCommitDiffRefsJson,
+  decodeCommitsJson,
+  decodeDiffRefsJson,
+  decodeRevertTargetJson,
+  decodeDiscussionsJson,
+  decodeMaintainerEditsPermissionJson,
+  decodeLabelNameJson,
+  decodeLabelPermissionJson,
+  decodeMergeMessagesJson,
+  decodeMergeRequestDetailJson,
+  decodeMergeRequestDiffsJson,
+  decodeMergeRequestChangesJson,
+  decodeGraphqlListSupportJson,
+  decodeMergeRequestGraphqlListJson,
+  decodeMergeRequestListJson,
+  decodeMergeRequestFileStatsJson,
+  decodeMergeRequestWatchFingerprintJson,
+  decodeMergeRequestStatsJson,
+  decodeMutationErrorsJson,
+  decodeNotesJson,
+  decodeOwnAwardIdJson,
+  decodePipelineStageChecksJson,
+  decodeMergeTrainEntryJson,
+  decodeProjectMergeCapabilitiesJson,
+  decodeProjectLabelsJson,
+  decodeProjectUsersJson,
+  decodeReferenceCandidatesJson,
+  decodeRepositoryBlobsJson,
+  decodeListStatesJson,
+  decodeSourceBranchJson,
+  decodeTriggerJobChecksJson,
+  decodeViewerJson,
+  gitLabAwardName,
+  MAINTAINER_EDITS_PERMISSION_GRAPHQL_QUERY,
+  LABEL_PERMISSION_GRAPHQL_QUERY,
+  MERGE_MESSAGES_GRAPHQL_QUERY,
+  MERGE_REQUEST_FILE_STATS_GRAPHQL_QUERY,
+  MERGE_REQUEST_WATCH_FINGERPRINT_GRAPHQL_QUERY,
+  MERGE_REQUEST_STATS_GRAPHQL_QUERY,
+  REPOSITORY_BLOBS_GRAPHQL_QUERY,
+  LIST_ITEM_GRAPHQL_FIELDS,
+  LIST_STATES_GRAPHQL_QUERY,
+  SERVER_VERSION_GRAPHQL_QUERY,
+  SOURCE_BRANCH_GRAPHQL_QUERY,
+  type GitLabDiffRefs,
+  type GitLabAwardEmojiPage,
+  type GitLabMergeRequestDetail,
+  type GitLabMergeRequestListItem,
+  type GitLabMergeRequestListState,
+  type GitLabProjectMergeCapabilities,
+  type GitLabProjectUsers,
+} from "./gitLabMergeRequestJson.ts";
+import {
+  type ProviderCheck,
+  type ProviderCheckLog,
+  type ProviderCheckReference,
+  type ProviderCheckRerun,
+  type ProviderChangeRequestSummary,
+  type ProviderChangeRequestWatchFingerprint,
+  type ProviderFileStats,
+  type ProviderListCursor,
+  type ProviderRepositoryRef,
+  tailLogLines,
+} from "@t2code/source-control-core/server/PullRequestProvider";
 
 export class GitLabMergeRequestReadError extends Schema.TaggedError<GitLabMergeRequestReadError>()(
   "GitLabMergeRequestReadError",

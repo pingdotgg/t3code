@@ -1,8 +1,10 @@
-import { AuthOrchestrationOperateScope, EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { createAttachmentEnvironmentAtoms } from "@t2code/client-runtime/state/attachments";
 import type { AtomCommand } from "@t2code/client-runtime/state/runtime";
-import { AuthOrchestrationOperateScope, EnvironmentAuthorizationError, type EnvironmentId } from "@t2code/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  EnvironmentAuthorizationError,
+} from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import { msg } from "gt-react-native";
 import { withI18nMessage } from "@t2code/client-runtime/errors";

@@ -1,4 +1,8 @@
-import { resolveDeviceModelId, type DeviceAccessorySource, type DeviceModelSource } from "@t2code/client-runtime/device/model";
+import {
+  resolveDeviceModelId,
+  type DeviceAccessorySource,
+  type DeviceModelSource,
+} from "@t2code/client-runtime/device/model";
 import type { DevicePlatform } from "@t2code/contracts/device";
 import iphoneDuo from "./models/iphone-duo.glb?url";
 import iphone18Pro from "./models/iphone-18-pro.glb?url";

@@ -2,15 +2,15 @@ import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import {
-  EnvironmentId,
   SPACE_PAGE_SHARE_ASSET_ROUTE,
   SPACE_PAGE_SHARE_CURSOR_PARAM,
   SPACE_PAGE_SHARE_HEADER,
   SPACE_PAGE_SHARE_PAGE_ROUTE,
   SPACE_PAGE_SHARE_TTL_MS,
   SpaceSharedPage,
-} from "@t2code/contracts";
+} from "@t2code/contracts/spacePageShare";
 import * as C from "@t2code/contracts/spaces";
 import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
 import * as Duration from "effect/Duration";
@@ -22,7 +22,8 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
-import { HttpPlatform, HttpRouter } from "effect/http";
+import * as HttpPlatform from "effect/http/HttpPlatform";
+import * as HttpRouter from "effect/http/HttpRouter";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -50,6 +51,7 @@ const layerConnect = Layer.mock(CloudManagedEndpointRuntime)({
     hostname: value,
     origin: null,
     protocol: "http2",
+    connectedOrConfiguredAt: Effect.succeed(0),
   })),
 });
 const layerSpaces = Layer.unwrap(
@@ -74,8 +76,13 @@ const layerAnalytics = Layer.succeed(
   AnalyticsService.AnalyticsService.of({
     record: (event, properties) =>
       Ref.update(recorded, (events) => [...events, { event, ...properties }]).pipe(Effect.as(true)),
+    status: Effect.die("unused"),
+    statusChanges: Stream.empty,
+    recordError: () => Effect.succeed(false),
+    setTier: () => Effect.die("unused"),
     flush: Effect.void,
     recordOwners: () => Effect.void,
+    watchOwners: () => Effect.void,
   }),
 );
 const layerTest = Layer.mergeAll(

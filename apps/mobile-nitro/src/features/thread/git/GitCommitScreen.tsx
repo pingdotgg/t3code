@@ -22,7 +22,12 @@ import { useTheme } from "../../../ui/theme.ts";
 import { dismissKeyboard } from "../../../ui/uikit.ts";
 import { CardGroup } from "../../pull-requests/PullRequestUI.tsx";
 import { SelectionRow } from "../../pull-requests/PullRequestLabelsScreen.tsx";
-import { pendingCreatedBranchForDraft, reconcileCommitSelectionBranch, type RetainedCommitDraft, settleRetainedCommitDraft } from "./commitDraft.ts";
+import {
+  pendingCreatedBranchForDraft,
+  reconcileCommitSelectionBranch,
+  type RetainedCommitDraft,
+  settleRetainedCommitDraft,
+} from "./commitDraft.ts";
 import { returnToThread, runThreadGitAction, useThreadGit } from "./threadGit.ts";
 
 // The screen closes on submit, but a reopened screen needs to observe the action settling.

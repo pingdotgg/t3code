@@ -1,15 +1,17 @@
 import { T, useGT } from "gt-react";
 import {
   SPACE_PAGE_SHARE_BLOCK_PARAM,
-  SPACE_PAGE_SHARE_CURSOR_PARAM,
   SPACE_PAGE_SHARE_DATABASE_ROW_ROUTE,
-  SPACE_PAGE_SHARE_PAGE_PARAM,
   SPACE_PAGE_SHARE_ROW_PARAM,
   SPACE_PAGE_SHARE_VIEW_PARAM,
   SPACE_PAGE_SHARE_ZONE_PARAM,
   SpaceSharedDatabaseRowPage,
   type SpaceSharedDatabase,
-} from "@t2code/contracts";
+} from "@t2code/contracts/spacePageShareDatabase";
+import {
+  SPACE_PAGE_SHARE_CURSOR_PARAM,
+  SPACE_PAGE_SHARE_PAGE_PARAM,
+} from "@t2code/contracts/spacePageShare";
 import { isKnownSpaceBlock } from "@t2code/client-runtime/spaces";
 import type { SpaceBlock } from "@t2code/contracts/spaces";
 import * as Schema from "effect/Schema";

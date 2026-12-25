@@ -1,6 +1,36 @@
-import { AuthAccessTokenType, AuthAccessWriteScope, AuthMcpClientAccess, AuthOrchestrationOperateScope, AuthAdministrativeClientScopes, AuthStandardClientScopes, authScopeResponse, mcpClientScopes, type AuthAccessTokenResult, type AuthBrowserSessionResult, type AuthClientMetadata, type AuthClientSession, type AuthConnectDevice, type AuthCreatePairingCredentialInput, type AuthEnvironmentScope, type AuthPairingLink, type AuthPairingCredentialResult, type AuthSessionState, type ServerAuthDescriptor, type ServerAuthSessionMethod, type AuthWebSocketTicketResult, type AuthWebSocketTicketUse } from "@t2code/contracts/auth";
-import { type AuthSessionId, type DpopFailureReason as DpopFailureReasonType, DpopFailureReason } from "@t2code/contracts/baseSchemas";
-import { EnvironmentAuthCredentialFailureReason, type EnvironmentAuthCredentialFailureReason as EnvironmentAuthCredentialFailureReasonType } from "@t2code/contracts/environmentHttp";
+import {
+  AuthAccessTokenType,
+  AuthAccessWriteScope,
+  AuthMcpClientAccess,
+  AuthOrchestrationOperateScope,
+  AuthAdministrativeClientScopes,
+  AuthStandardClientScopes,
+  authScopeResponse,
+  mcpClientScopes,
+  type AuthAccessTokenResult,
+  type AuthBrowserSessionResult,
+  type AuthClientMetadata,
+  type AuthClientSession,
+  type AuthConnectDevice,
+  type AuthCreatePairingCredentialInput,
+  type AuthEnvironmentScope,
+  type AuthPairingLink,
+  type AuthPairingCredentialResult,
+  type AuthSessionState,
+  type ServerAuthDescriptor,
+  type ServerAuthSessionMethod,
+  type AuthWebSocketTicketResult,
+  type AuthWebSocketTicketUse,
+} from "@t2code/contracts/auth";
+import {
+  type AuthSessionId,
+  type DpopFailureReason as DpopFailureReasonType,
+  DpopFailureReason,
+} from "@t2code/contracts/baseSchemas";
+import {
+  EnvironmentAuthCredentialFailureReason,
+  type EnvironmentAuthCredentialFailureReason as EnvironmentAuthCredentialFailureReasonType,
+} from "@t2code/contracts/environmentHttp";
 import { isLocalLoopbackHost } from "@t2code/shared/hostClassification";
 import { encodeOAuthScope } from "@t2code/shared/oauthScope";
 import * as Context from "effect/Context";
@@ -28,7 +58,10 @@ import { DESKTOP_RENDERER_ORIGINS } from "../httpCors.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import { MCP_APPROVAL_SUBJECT_PREFIX, PEER_LINK_PAIRING_SUBJECT_PREFIX } from "../persistence/AuthPairingLinks.ts";
+import {
+  MCP_APPROVAL_SUBJECT_PREFIX,
+  PEER_LINK_PAIRING_SUBJECT_PREFIX,
+} from "../persistence/AuthPairingLinks.ts";
 import { requestUrl } from "../requestUrl.ts";
 
 const DEFAULT_SESSION_SUBJECT = "cli-issued-session";

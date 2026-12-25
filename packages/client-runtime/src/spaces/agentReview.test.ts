@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t2code/contracts";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import {
   SPACE_AGENT_REVIEW_MAX_BLOCKS,
   SpaceBlockId,

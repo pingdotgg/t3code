@@ -9,24 +9,43 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
-import { GitRefName, NonNegativeInt, TrimmedNonEmptyString, trimAsciiWhitespace } from "@t2code/contracts/baseSchemas";
+import {
+  GitRefName,
+  NonNegativeInt,
+  TrimmedNonEmptyString,
+  trimAsciiWhitespace,
+} from "@t2code/contracts/baseSchemas";
 import type { ServerSettings } from "@t2code/contracts/settings";
-import { requireSettingsSecretLiteral, SettingsSecretUnresolvedError } from "@t2code/contracts/settingsSecretValue";
-import { SourceControlProviderKind, type SourceControlProviderAuth, type SourceControlProviderInfo, type SourceControlRepositoryCloneUrls, type SourceControlRepositoryVisibility } from "@t2code/contracts/sourceControl";
+import {
+  requireSettingsSecretLiteral,
+  SettingsSecretUnresolvedError,
+} from "@t2code/contracts/settingsSecretValue";
+import {
+  SourceControlProviderKind,
+  type SourceControlProviderAuth,
+  type SourceControlProviderInfo,
+  type SourceControlRepositoryCloneUrls,
+  type SourceControlRepositoryVisibility,
+} from "@t2code/contracts/sourceControl";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { sanitizeBranchFragment, WORKTREE_BRANCH_PREFIX } from "@t2code/shared/git";
 import { isSshRemoteUrl } from "@t2code/shared/sourceControl";
-import { recognizeRemoteWith } from "@t2code/source-control-core/shared/definition";
+import {
+  recognizeRemoteWith,
+  readSourceControlHostSettings,
+} from "@t2code/source-control-core/shared/definition";
 import { definition } from "../shared/definition.ts";
-
-import { BitbucketPullRequestListSchema, BitbucketPullRequestSchema, normalizeBitbucketPullRequestRecord, type NormalizedBitbucketPullRequestRecord } from "./bitbucketPullRequests.ts";
+import {
+  BitbucketPullRequestListSchema,
+  BitbucketPullRequestSchema,
+  normalizeBitbucketPullRequestRecord,
+  type NormalizedBitbucketPullRequestRecord,
+} from "./bitbucketPullRequests.ts";
 import { collectUint8StreamText } from "@t2code/provider-core/server/collectStreamText";
 import * as SourceControlProvider from "@t2code/source-control-core/server/SourceControlProvider";
 import * as SourceControlHost from "@t2code/source-control-core/server/SourceControlHost";
-import { readSourceControlHostSettings } from "@t2code/source-control-core/shared/definition";
-
 import * as BitbucketClient from "../shared/definition.ts";
 import * as SourceControlRateLimit from "@t2code/source-control-core/server/SourceControlRateLimit";
 

@@ -4,8 +4,17 @@ import { resolveTelemetryStatus } from "@t2code/shared/otelEnvironment";
 import { hashTelemetryId } from "@t2code/shared/telemetryId";
 import { scrubErrorTag, scrubModelId } from "@t2code/shared/telemetryScrub";
 import type { ClientOs } from "@t2code/contracts/baseSchemas";
-import { sendingTelemetryTier, TelemetryLockedError, type ServerSetTelemetryTierInput, type ServerTelemetryStatus } from "@t2code/contracts/server";
-import { isTelemetryTierBelow, type ServerSettingsError, type TelemetryTier } from "@t2code/contracts/settings";
+import {
+  sendingTelemetryTier,
+  TelemetryLockedError,
+  type ServerSetTelemetryTierInput,
+  type ServerTelemetryStatus,
+} from "@t2code/contracts/server";
+import {
+  isTelemetryTierBelow,
+  type ServerSettingsError,
+  type TelemetryTier,
+} from "@t2code/contracts/settings";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -190,7 +199,32 @@ export class AnalyticsService extends Context.Service<
       observedBy: "server" | "client",
     ) => Effect.Effect<void, never, Scope.Scope>;
   }
->()("t3/telemetry/AnalyticsService") {}
+>()("t2/telemetry/AnalyticsService") {
+  /** No-op layer for callers that intentionally disable telemetry. */
+  static readonly layerTest = Layer.succeed(
+    AnalyticsService,
+    AnalyticsService.of({
+      record: Effect.fn("AnalyticsService.record")(function () {
+        return Effect.succeed(false);
+      }),
+      status: Effect.die("AnalyticsService.layerTest reports no telemetry status"),
+      statusChanges: Stream.empty,
+      recordError: Effect.fn("AnalyticsService.recordError")(function () {
+        return Effect.succeed(false);
+      }),
+      setTier: Effect.fn("AnalyticsService.setTier")(function () {
+        return Effect.die("AnalyticsService.layerTest does not change the telemetry tier");
+      }),
+      flush: Effect.void,
+      recordOwners: Effect.fn("AnalyticsService.recordOwners")(function () {
+        return Effect.void;
+      }),
+      watchOwners: Effect.fn("AnalyticsService.watchOwners")(function () {
+        return Effect.void;
+      }),
+    }),
+  );
+}
 
 function serverOsFromNodePlatform(platform: string): ClientOs {
   switch (platform) {

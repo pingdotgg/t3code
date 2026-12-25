@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -12,7 +12,7 @@ import {
   SpaceSharedDatabaseWindow,
   SpaceSharedGroupBucket,
   SpaceSharedOption,
-} from "./index.ts";
+} from "./spacePageShareDatabase.ts";
 
 const decodeRow = Schema.decodeUnknownSync(SpaceSharedDatabaseRow);
 const decodeWindow = Schema.decodeUnknownSync(SpaceSharedDatabaseWindow);

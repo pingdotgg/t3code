@@ -13,7 +13,13 @@ const refreshTheme = vi.hoisted(() => vi.fn());
 vi.mock(import("./useTheme"), () => ({ refreshTheme }) as never);
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { createVividThemeColors, getStandardThemeColors, getThemeDefinition, publishedThemeDefinitions, toCanonicalThemeColor } from "../themePalette";
+import {
+  createVividThemeColors,
+  getStandardThemeColors,
+  getThemeDefinition,
+  publishedThemeDefinitions,
+  toCanonicalThemeColor,
+} from "../themePalette";
 
 const NIGHTFALL_THEME = {
   id: "nightfall",

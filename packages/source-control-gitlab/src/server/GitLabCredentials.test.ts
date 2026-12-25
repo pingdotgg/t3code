@@ -4,8 +4,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 
-import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
-import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import type * as SourceControlHost from "@t2code/source-control-core/server/SourceControlHost";
+import * as TestSourceControlHost from "@t2code/source-control-testing/TestSourceControlHost";
 import * as GitLabCredentials from "./GitLabCredentials.ts";
 
 /**

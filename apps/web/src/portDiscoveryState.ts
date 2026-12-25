@@ -1,5 +1,9 @@
 import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS, PREVIEW_URL_MAX_LENGTH, type DiscoveredLocalServer } from "@t2code/contracts/preview";
+import {
+  CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS,
+  PREVIEW_URL_MAX_LENGTH,
+  type DiscoveredLocalServer,
+} from "@t2code/contracts/preview";
 import { isLoopbackHost } from "@t2code/shared/preview";
 
 import { previewEnvironment } from "./state/preview";

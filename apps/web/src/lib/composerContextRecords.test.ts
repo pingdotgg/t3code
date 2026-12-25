@@ -1,14 +1,41 @@
-import { EnvironmentId, MessageId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { OrchestrationMessageContext, type PreviewAnnotationContextRecord } from "@t2code/contracts/composerContext";
+import {
+  type ComposerContextId,
+  OrchestrationMessageContext,
+  type PreviewAnnotationContextRecord,
+} from "@t2code/contracts/composerContext";
+import { EnvironmentId, MessageId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
 import type { PreviewAnnotationPayload } from "@t2code/contracts/ipc";
-import { type ComposerContextId, TurnItemId } from "@t2code/contracts";
 import * as Schema from "effect/Schema";
 import { upgradeLegacyContextMessage } from "@t2code/shared/composerContextLegacy";
 
-import { formatInlineContextReference, removeInlineContextReference } from "@t2code/client-runtime/composer-editor/inline-context-references";
+import {
+  formatInlineContextReference,
+  removeInlineContextReference,
+} from "@t2code/client-runtime/composer-editor/inline-context-references";
 import { describe, expect, it } from "vite-plus/test";
 
-import { asKnownContextRecord, buildMessageContext, composerContextImportLookupIds, isPullRequestSummaryContext, isSameComposerContextPayload, previewAnnotationContextLabel, previewAnnotationContextRecord, previewAnnotationFromRecord, previewAnnotationTargetText, pullRequestContextDisplayState, pullRequestContextKindLabel, resolveUserMessageContext, responseContextRecord, reviewCommentContextLabel, selectedMessageContextFragment, reviewCommentContextRecord, terminalContextRecord, terminalContextReference, terminalContextDraftFromRecord, uploadedAttachmentContextRecord } from "./composerContextRecords";
+import {
+  asKnownContextRecord,
+  buildMessageContext,
+  composerContextImportLookupIds,
+  isPullRequestSummaryContext,
+  isSameComposerContextPayload,
+  previewAnnotationContextLabel,
+  previewAnnotationContextRecord,
+  previewAnnotationFromRecord,
+  previewAnnotationTargetText,
+  pullRequestContextDisplayState,
+  pullRequestContextKindLabel,
+  resolveUserMessageContext,
+  responseContextRecord,
+  reviewCommentContextLabel,
+  selectedMessageContextFragment,
+  reviewCommentContextRecord,
+  terminalContextRecord,
+  terminalContextReference,
+  terminalContextDraftFromRecord,
+  uploadedAttachmentContextRecord,
+} from "./composerContextRecords";
 import { mSource } from "gt-react";
 
 const decodeMessageContext = Schema.decodeUnknownSync(OrchestrationMessageContext);

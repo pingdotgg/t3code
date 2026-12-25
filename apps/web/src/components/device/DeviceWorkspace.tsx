@@ -5,7 +5,10 @@ import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { DeviceHostSummary, DeviceSummary } from "@t2code/contracts/device";
 import { useMessages, useGT } from "gt-react";
 import { useRef, useState } from "react";
-import { captureDeviceScreenshot, DeviceScreenshotError } from "@t2code/client-runtime/device/screenshot";
+import {
+  captureDeviceScreenshot,
+  DeviceScreenshotError,
+} from "@t2code/client-runtime/device/screenshot";
 import { refreshDeviceHubAccess, useDeviceHubAccess } from "~/state/device";
 import { DeviceControlsRail } from "./DeviceControlsRail";
 import { DeviceStreamView } from "./DeviceStreamView";

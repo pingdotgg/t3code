@@ -1,6 +1,10 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Unbundled Node loads the extension as text in dev and tests.
 import * as NodeFS from "node:fs";
-import { T2_CODE_BROWSER_TOOL_INSTRUCTIONS, T2_CODE_ORCHESTRATION_INSTRUCTIONS, t2CodeOrchestrationSections } from "@t2code/provider-core/server/orchestrationInstructions";
+import {
+  T2_CODE_BROWSER_TOOL_INSTRUCTIONS,
+  T2_CODE_ORCHESTRATION_INSTRUCTIONS,
+  t2CodeOrchestrationSections,
+} from "@t2code/provider-core/server/orchestrationInstructions";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t2code/provider-core/server/runtimeInstructions";
 import { SKILL_TRAILING_PUNCTUATION } from "@t2code/shared/composerInlineTokens";
 import { SCRIPT_PUNCTUATION } from "@t2code/shared/markdownLinks";

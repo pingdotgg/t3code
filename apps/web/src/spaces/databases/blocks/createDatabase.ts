@@ -1,6 +1,6 @@
 import { mSource as m, msg } from "gt-react";
 import type { SpaceDatabaseBlock } from "@t2code/contracts/spaces";
-import type { AtomRegistry } from "effect/reactivity";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { toastManager } from "../../../components/ui/toast";
 import type { SpaceDocumentController } from "../../documentController";

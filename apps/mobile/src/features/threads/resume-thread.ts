@@ -5,15 +5,9 @@ import type {
   StartThreadTurnInput,
 } from "@t2code/client-runtime/operations";
 import type { AtomCommandResult } from "@t2code/client-runtime/state/runtime";
-import type {
-  EnvironmentId,
-  MessageId,
-  ModelSelection,
-  ProviderInteractionMode,
-  RunId,
-  RuntimeMode,
-  ThreadId,
-} from "@t2code/contracts";
+import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import type { ProviderInteractionMode, RuntimeMode } from "@t2code/contracts/providerPolicy";
 
 type Command<Input, E> = (request: {
   readonly environmentId: EnvironmentId;

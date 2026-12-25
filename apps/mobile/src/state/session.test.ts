@@ -27,7 +27,12 @@ vi.mock("@t2code/client-runtime/state/session", () => ({
 }));
 
 import { appAtomRegistry } from "./atom-registry";
-import { environmentSession, readEnvironmentScope, useEnvironmentScope, useEnvironmentsWithScope } from "./session";
+import {
+  environmentSession,
+  readEnvironmentScope,
+  useEnvironmentScope,
+  useEnvironmentsWithScope,
+} from "./session";
 
 const primary = EnvironmentId.make("primary");
 const secondary = EnvironmentId.make("secondary");

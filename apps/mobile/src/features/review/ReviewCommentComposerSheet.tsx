@@ -21,7 +21,13 @@ import { useNativePaste } from "../../lib/useNativePaste";
 import { scheduleUnusedComposerAttachmentCleanup } from "../../state/use-composer-drafts";
 import { setPendingConnectionError } from "../../state/use-remote-environment-registry";
 import { appendReviewCommentToDraft } from "../../state/use-thread-composer-state";
-import { clearReviewCommentTarget, reviewCommentComposerDraft, getReviewUnifiedLineNumber, getSelectedReviewCommentLines, useReviewCommentTarget } from "./reviewCommentSelection";
+import {
+  clearReviewCommentTarget,
+  reviewCommentComposerDraft,
+  getReviewUnifiedLineNumber,
+  getSelectedReviewCommentLines,
+  useReviewCommentTarget,
+} from "./reviewCommentSelection";
 import { useAppearanceCodeSurface } from "../settings/appearance/useAppearanceCodeSurface";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { changeTone, DiffTokenText, ReviewChangeBar } from "./reviewDiffRendering";

@@ -1,15 +1,35 @@
-import { SourceControlProviderKind, SourceControlProviderError, type ChangeRequest } from "@t2code/contracts/sourceControl";
+import {
+  SourceControlProviderKind,
+  SourceControlProviderError,
+  type ChangeRequest,
+} from "@t2code/contracts/sourceControl";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { parseGitRemoteHost, unknownRemoteProvider as unknownHostProvider } from "@t2code/source-control-core/shared/definition";
+import {
+  parseGitRemoteHost,
+  unknownRemoteProvider as unknownHostProvider,
+} from "@t2code/source-control-core/shared/definition";
 
 import * as GitLabCli from "./GitLabCli.ts";
 import * as GitLabChangeRequestTemplate from "./gitLabChangeRequestTemplate.ts";
 import * as SourceControlHost from "@t2code/source-control-core/server/SourceControlHost";
 import * as SourceControlProvider from "@t2code/source-control-core/server/SourceControlProvider";
-import { combinedAuthOutput, firstSafeAuthLine, matchFirst, parseCliHost, providerAuth, type SourceControlAuthProbeInput, type SourceControlCliDiscoverySpec, type SourceControlUnknownRemoteRefinementInput } from "@t2code/source-control-core/server/discovery";
-import { HOST_LINE_PATTERN, findAuthenticatedGitLabHost, parseGitLabAuthStatusHosts } from "./gitLabAuthStatus.ts";
+import {
+  combinedAuthOutput,
+  firstSafeAuthLine,
+  matchFirst,
+  parseCliHost,
+  providerAuth,
+  type SourceControlAuthProbeInput,
+  type SourceControlCliDiscoverySpec,
+  type SourceControlUnknownRemoteRefinementInput,
+} from "@t2code/source-control-core/server/discovery";
+import {
+  HOST_LINE_PATTERN,
+  findAuthenticatedGitLabHost,
+  parseGitLabAuthStatusHosts,
+} from "./gitLabAuthStatus.ts";
 
 const decodeLinkSubject = Schema.decodeUnknownEffect(
   Schema.fromJsonString(

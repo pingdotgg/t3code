@@ -1,6 +1,9 @@
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import type { ChangeRequestProjectIdentity } from "@t2code/source-control-core/shared/definition";
-import { makeSourceControlDefinitionRegistry, recognizeRemoteWith } from "@t2code/source-control-core/shared/definition";
+import {
+  makeSourceControlDefinitionRegistry,
+  recognizeRemoteWith,
+} from "@t2code/source-control-core/shared/definition";
 import { describe, expect, it } from "vite-plus/test";
 
 import { definition } from "./definition.ts";

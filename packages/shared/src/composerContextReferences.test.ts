@@ -1,12 +1,27 @@
 import { EnvironmentId, MessageId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { ComposerContextId, type ComposerContextRecord } from "@t2code/contracts/composerContext";
-import { type PageContextRecord } from "@t2code/contracts";
+import {
+  ComposerContextId,
+  type ComposerContextRecord,
+  type PageContextRecord,
+} from "@t2code/contracts/composerContext";
 import { describe, expect, it } from "vite-plus/test";
-
 import { serializeAssistantCitation } from "./assistantCitations.ts";
+import {
+  ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+  collectComposerContextReferences,
+  formatComposerContextHref,
+  isImageReferencesOnly,
+  parseComposerContextHref,
+  projectComposerContextForProvider,
+  restoreAttachmentOnlyBootstrapPrompt,
+  sanitizeComposerContextLabel,
+  stripAttachmentOnlyBootstrapPrompt,
+  threadContextRecord,
+  threadContextsOutsideEnvironment,
+  threadLinkContextReferences,
+  toComposerContextId,
+} from "./composerContextReferences.ts";
 import { hostedThreadLink } from "./threadLinks.ts";
-import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT, collectComposerContextReferences, formatComposerContextHref, isImageReferencesOnly, parseComposerContextHref, projectComposerContextForProvider, restoreAttachmentOnlyBootstrapPrompt, sanitizeComposerContextLabel, stripAttachmentOnlyBootstrapPrompt, threadContextRecord, threadContextsOutsideEnvironment, threadLinkContextReferences, toComposerContextId } from "./composerContextReferences.ts";
-
 import { SpaceId, SpacePageId, SpaceBlockId } from "@t2code/contracts/spaces";
 import * as contextReferences from "./composerContextReferences.ts";
 

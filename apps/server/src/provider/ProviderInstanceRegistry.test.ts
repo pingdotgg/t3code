@@ -6,7 +6,13 @@ import { describe, expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentId, ProviderSessionId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { ProviderDriverKind, ProviderInstanceId, type ProviderInstanceConfig, type ProviderInstanceConfigMap, type ResolvedProviderInstanceEnvironment } from "@t2code/contracts/providerInstance";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ProviderInstanceConfig,
+  type ProviderInstanceConfigMap,
+  type ResolvedProviderInstanceEnvironment,
+} from "@t2code/contracts/providerInstance";
 import { SecretProviderId, type SecretReference } from "@t2code/contracts/secretReference";
 import type { ClaudeSettings, CodexSettings } from "@t2code/contracts/settings";
 import { SettingsSecretValue } from "@t2code/contracts/settingsSecretValue";

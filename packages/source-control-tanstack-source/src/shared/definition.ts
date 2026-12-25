@@ -1,7 +1,19 @@
 import { makeProviderSettingsSchema } from "@t2code/contracts/settings";
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import { canonicalRepositoryPath } from "@t2code/shared/git";
-import { buildCommitUrl, changeRequestUrlBelow, defineSourceControl, hostCredentialSettingsFields, isChangeRequestOnProjectHost, parseChangeRequestPath, parseCommitPath, parseIssuePath, projectChangeRequestHost, repositoryUrlFromPagePath, type SourceControlMediaUrl } from "@t2code/source-control-core/shared/definition";
+import {
+  buildCommitUrl,
+  changeRequestUrlBelow,
+  defineSourceControl,
+  hostCredentialSettingsFields,
+  isChangeRequestOnProjectHost,
+  parseChangeRequestPath,
+  parseCommitPath,
+  parseIssuePath,
+  projectChangeRequestHost,
+  repositoryUrlFromPagePath,
+  type SourceControlMediaUrl,
+} from "@t2code/source-control-core/shared/definition";
 
 import { icon } from "./icon.ts";
 

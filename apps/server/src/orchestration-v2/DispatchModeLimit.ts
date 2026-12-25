@@ -1,6 +1,10 @@
 import type { ThreadId } from "@t2code/contracts/baseSchemas";
 import type { OrchestrationV2DomainEvent } from "@t2code/contracts/orchestrationV2";
-import { isRuntimeModeAbove, type ProviderInteractionMode, type RuntimeMode } from "@t2code/contracts/providerPolicy";
+import {
+  isRuntimeModeAbove,
+  type ProviderInteractionMode,
+  type RuntimeMode,
+} from "@t2code/contracts/providerPolicy";
 import * as Context from "effect/Context";
 import type * as Ref from "effect/Ref";
 

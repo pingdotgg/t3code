@@ -4,10 +4,32 @@ import * as Exit from "effect/Exit";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { TrimmedNonEmptyString } from "@t2code/contracts/baseSchemas";
-import type { PullRequestActor, PullRequestCheck, PullRequestCheckStatus, PullRequestChecksState, PullRequestComment, PullRequestCommit, PullRequestLabel, PullRequestMergeability, PullRequestMergeCapabilities, PullRequestMergeMethod, PullRequestMergeQueueEntry, PullRequestReaction, PullRequestReactionContent, PullRequestReferenceCandidate, PullRequestReviewDecision, PullRequestConversationThread, PullRequestReviewerCandidate, PullRequestState } from "@t2code/contracts/pullRequest";
+import type {
+  PullRequestActor,
+  PullRequestCheck,
+  PullRequestCheckStatus,
+  PullRequestChecksState,
+  PullRequestComment,
+  PullRequestCommit,
+  PullRequestLabel,
+  PullRequestMergeability,
+  PullRequestMergeCapabilities,
+  PullRequestMergeMethod,
+  PullRequestMergeQueueEntry,
+  PullRequestReaction,
+  PullRequestReactionContent,
+  PullRequestReferenceCandidate,
+  PullRequestReviewDecision,
+  PullRequestConversationThread,
+  PullRequestReviewerCandidate,
+  PullRequestState,
+} from "@t2code/contracts/pullRequest";
 import { quoteGitPatchPath } from "@t2code/shared/gitPatchPath";
 import { decodeJsonResult } from "@t2code/shared/schemaJson";
-import type { ProviderCheck, ProviderChangeRequestWatchFingerprint } from "@t2code/source-control-core/server/PullRequestProvider";
+import type {
+  ProviderCheck,
+  ProviderChangeRequestWatchFingerprint,
+} from "@t2code/source-control-core/server/PullRequestProvider";
 
 /** Unknown pipeline or merge status values must not fail the whole payload. */
 const RawUserSchema = Schema.Struct({

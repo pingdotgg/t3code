@@ -1,4 +1,8 @@
-import type { PullRequestDiffSide, PullRequestReviewPosition, PullRequestReviewThread } from "@t2code/contracts/pullRequest";
+import type {
+  PullRequestDiffSide,
+  PullRequestReviewPosition,
+  PullRequestReviewThread,
+} from "@t2code/contracts/pullRequest";
 import { mSource, msg, plural, part } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";

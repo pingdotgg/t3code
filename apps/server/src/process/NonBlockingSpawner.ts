@@ -18,7 +18,7 @@ import * as CommandLine from "effect/process/CommandLine";
 const DEFAULT_PATH = "/usr/bin:/bin";
 
 export const AccessProbe = Context.Reference<typeof NodeFSP.access>(
-  "t3/process/NonBlockingSpawner/AccessProbe",
+  "t2/process/NonBlockingSpawner/AccessProbe",
   { defaultValue: () => NodeFSP.access },
 );
 
@@ -27,7 +27,7 @@ export const AccessProbe = Context.Reference<typeof NodeFSP.access>(
  * native launch begins, its caller must get the pid to signal the process.
  */
 export const InterruptiblePathChecks = Context.Reference<boolean>(
-  "t3/process/NonBlockingSpawner/InterruptiblePathChecks",
+  "t2/process/NonBlockingSpawner/InterruptiblePathChecks",
   { defaultValue: () => false },
 );
 

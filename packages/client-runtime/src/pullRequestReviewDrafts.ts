@@ -1,4 +1,7 @@
-import { type PullRequestReviewCommentDraft, PullRequestReviewCommentDraft as CommentSchema } from "@t2code/contracts/pullRequest";
+import {
+  type PullRequestReviewCommentDraft,
+  PullRequestReviewCommentDraft as CommentSchema,
+} from "@t2code/contracts/pullRequest";
 import * as Schema from "effect/Schema";
 
 export type PendingReviewComment = PullRequestReviewCommentDraft & {

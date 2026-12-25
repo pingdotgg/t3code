@@ -1,1 +1,1 @@
-export { icon } from "@t3tools/source-control-bitbucket/shared/icon";
+export { icon } from "@t2code/source-control-bitbucket/shared/icon";

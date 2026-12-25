@@ -11,17 +11,19 @@ import {
   executeAtomQuery,
   type AtomCommandResult,
 } from "@t2code/client-runtime/state/runtime";
-import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t2code/contracts";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type {
   SpaceLibraryReceipt,
   SpaceLibraryRequest,
   SpaceDraftStore,
 } from "@t2code/client-runtime/spaces";
-import type { EnvironmentId } from "@t2code/contracts";
 import type { SpacePageTarget } from "@t2code/contracts/spaces";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
-import { AsyncResult, type Atom, type AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { environmentCatalog } from "../connection/catalog";
 import { environmentPresentations } from "../state/presentation";
 import { environmentSession, sessionHasScope } from "../state/session";

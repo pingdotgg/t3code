@@ -3,18 +3,24 @@ import {
   type ProjectId,
   type RunId,
   type ThreadId,
-  type SpaceFormLink,
-  type SpaceFormLinkId,
-  type SpaceFormLinkTarget,
-  type SpacePageShare,
-  type SpacePageShareId,
-  type SpaceSharedDatabase,
-  type SpaceSharedDatabaseRowPage,
-  type SpaceSharedForm,
-  type SpaceSharedPage,
-  type SpacesStorageStatus,
-  type SpaceContextCaptureResult,
-} from "@t2code/contracts";
+} from "@t2code/contracts/baseSchemas";
+import type {
+  SpaceFormLink,
+  SpaceFormLinkId,
+  SpaceFormLinkTarget,
+} from "@t2code/contracts/spaceFormLink";
+import type {
+  SpacePageShare,
+  SpacePageShareId,
+  SpaceSharedPage,
+} from "@t2code/contracts/spacePageShare";
+import type {
+  SpaceSharedDatabase,
+  SpaceSharedDatabaseRowPage,
+} from "@t2code/contracts/spacePageShareDatabase";
+import type { SpaceSharedForm } from "@t2code/contracts/spacePageShareForm";
+import type { SpacesStorageStatus } from "@t2code/contracts/settings";
+import type { SpaceContextCaptureResult } from "@t2code/contracts/composerContext";
 import * as C from "@t2code/contracts/spaces";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

@@ -3,7 +3,10 @@ import type { ResolvedKeybindingsConfig } from "@t2code/contracts/keybindings";
 import { useEffect, useRef, type RefObject } from "react";
 
 import { isCommandPaletteOpen } from "../commandPaletteBus";
-import { ESCAPE_LAYER_SELECTOR, threadFindTakesEscape } from "../components/chat/composerFocusRedirect";
+import {
+  ESCAPE_LAYER_SELECTOR,
+  threadFindTakesEscape,
+} from "../components/chat/composerFocusRedirect";
 import { stashDrawerTakesEscape } from "../components/chat/ComposerStashMenu";
 import { useClientSettings } from "../hooks/useSettings";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "../keybindings";

@@ -1,16 +1,10 @@
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import type { ThreadStructure } from "@t2code/client-runtime/state/shell";
 import type { CommandOutputView } from "@t2code/client-runtime/state/command-output";
-import type { EnvironmentId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2PendingBackgroundTask } from "@t2code/contracts/orchestrationV2";
 import { commandDisplayText } from "@t2code/client-runtime/work-log/command-label";
 import { formatSubagentDisplayTitle } from "@t2code/client-runtime/state/subagent-display";
-import {
-  type EnvironmentId,
-  type OrchestrationV2PendingBackgroundTask,
-  type ThreadId,
-  type TurnItemId,
-} from "@t2code/contracts";
+import type { EnvironmentId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2PendingBackgroundTask } from "@t2code/contracts/orchestrationV2";
 import {
   backgroundWorkHoldsCompletion,
   isPullRequestWatchTask,

@@ -1,6 +1,18 @@
 import type { FileDiffContentsLoader, FileDiffMetadata } from "@pierre/diffs";
-import type { PullRequestReviewGuideAttention, PullRequestReviewGuideStop } from "@t2code/contracts/pullRequestReviewGuide";
-import { ArrowRightIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, EyeIcon, FileIcon, MessageCircleQuestionIcon, MessageSquareIcon } from "lucide-react";
+import type {
+  PullRequestReviewGuideAttention,
+  PullRequestReviewGuideStop,
+} from "@t2code/contracts/pullRequestReviewGuide";
+import {
+  ArrowRightIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  ChevronUpIcon,
+  EyeIcon,
+  FileIcon,
+  MessageCircleQuestionIcon,
+  MessageSquareIcon,
+} from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import type { ReactNode } from "react";
 

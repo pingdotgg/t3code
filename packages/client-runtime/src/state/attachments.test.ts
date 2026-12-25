@@ -1,5 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { AttachmentCreateUploadUrlInput, AttachmentCreateUploadUrlResult, AttachmentDeleteInput } from "@t2code/contracts/assets";
+import type {
+  AttachmentCreateUploadUrlInput,
+  AttachmentCreateUploadUrlResult,
+  AttachmentDeleteInput,
+} from "@t2code/contracts/assets";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

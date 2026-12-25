@@ -13,7 +13,11 @@ import * as PlatformError from "effect/PlatformError";
 import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import type { SourceControlCliDiscoverySpec, SourceControlManagedCliDiscoverySpec, SourceControlProviderDiscoverySpec } from "@t2code/source-control-core/server/discovery";
+import type {
+  SourceControlCliDiscoverySpec,
+  SourceControlManagedCliDiscoverySpec,
+  SourceControlProviderDiscoverySpec,
+} from "@t2code/source-control-core/server/discovery";
 import type * as SourceControlHost from "@t2code/source-control-core/server/SourceControlHost";
 import { fakeSourceControlProvider } from "@t2code/source-control-testing/fakeSourceControlDriver";
 import * as TestSourceControlHost from "@t2code/source-control-testing/TestSourceControlHost";

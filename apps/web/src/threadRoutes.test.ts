@@ -1,12 +1,22 @@
 import { describe, expect, it } from "vite-plus/test";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
-import { EMPTY_ENVIRONMENT_THREAD_STATE, type EnvironmentThreadState, ThreadSyncError } from "@t2code/client-runtime/state/threads";
+import {
+  EMPTY_ENVIRONMENT_THREAD_STATE,
+  type EnvironmentThreadState,
+  ThreadSyncError,
+} from "@t2code/client-runtime/state/threads";
 import { ThreadId } from "@t2code/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { makeThreadProjectionFixture } from "./test-fixtures";
 
-import { isThreadRoutePathname, isThreadRouteSnapshotAuthoritative, resolveActiveThreadRouteRef, resolveThreadRouteRenderState, resolveThreadRouteTarget } from "./threadRoutes";
+import {
+  isThreadRoutePathname,
+  isThreadRouteSnapshotAuthoritative,
+  resolveActiveThreadRouteRef,
+  resolveThreadRouteRenderState,
+  resolveThreadRouteTarget,
+} from "./threadRoutes";
 
 describe("threadRoutes", () => {
   it("matches only the thread's own route pathname", () => {

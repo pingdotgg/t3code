@@ -1,6 +1,12 @@
 import { presentThreadShell, type EnvironmentProject } from "./state/models.ts";
 import type { EnvironmentThreadShell } from "./state/shell.ts";
-import { type EnvironmentId, ProjectId, RunId, RuntimeRequestId, ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  type EnvironmentId,
+  ProjectId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import { IssueTrackerKind } from "@t2code/contracts/issue";
 import type { OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";

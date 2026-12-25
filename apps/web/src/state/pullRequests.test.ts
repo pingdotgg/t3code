@@ -1,17 +1,36 @@
 import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
-import type { PullRequestDetail, PullRequestListEntry, PullRequestListInput, PullRequestListResult, PullRequestSummary } from "@t2code/contracts/pullRequest";
+import type {
+  PullRequestDetail,
+  PullRequestListEntry,
+  PullRequestListInput,
+  PullRequestListResult,
+  PullRequestSummary,
+} from "@t2code/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
-import { SourceControlProviderKind } from "@t2code/contracts";
 import { it as effectIt } from "@effect/vitest";
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
 import type { PullRequestAnswerHandlers } from "@t2code/client-runtime/state/pull-requests";
-import { EnvironmentId, ProjectId, type PullRequestDetail, type PullRequestListEntry, type PullRequestListInput, type PullRequestListResult, type PullRequestSummary } from "@t2code/contracts";
 import * as Cause from "effect/Cause";
+import * as TestClock from "effect/testing/TestClock";
 import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import * as TestClock from "effect/testing/TestClock";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { environmentProjects } from "./projects";
+import {
+  deriveSavedPullRequestSummaries,
+  withObservedMergeability,
+  newestPullRequestObservation,
+  observedPullRequestSummary,
+  observePullRequestChecks,
+  observePullRequestMetadata,
+  newestPullRequestSummary,
+  newestDisplayedPullRequestSummary,
+  rememberPullRequestListAnswer,
+  restorePullRequestList,
+  usePullRequestList,
+  useSharedPullRequestSummary,
+} from "./pullRequests";
 
 const listAnswers = vi.hoisted(() => new Map<string, unknown>());
 const observations = vi.hoisted(() => ({
@@ -50,8 +69,6 @@ vi.mock("@t2code/client-runtime/state/pull-requests", async (importOriginal) => 
     },
   };
 });
-import { environmentProjects } from "./projects";
-import { deriveSavedPullRequestSummaries, withObservedMergeability, newestPullRequestObservation, observedPullRequestSummary, observePullRequestChecks, observePullRequestMetadata, newestPullRequestSummary, newestDisplayedPullRequestSummary, rememberPullRequestListAnswer, restorePullRequestList, usePullRequestList, useSharedPullRequestSummary } from "./pullRequests";
 
 function summary(overrides: Partial<PullRequestSummary> = {}): PullRequestSummary {
   return {

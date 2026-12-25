@@ -3,7 +3,13 @@ import type { RepositoryIdentity } from "@t2code/contracts/environment";
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import { describe, expect, it } from "vite-plus/test";
 
-import { findProjectOnChangeRequestHost, projectChangeRequestUrl, pullRequestReferenceHostTarget, resolveChangeRequestLinkTarget, resolvePullRequestPreviewTarget } from "./changeRequestLinks.ts";
+import {
+  findProjectOnChangeRequestHost,
+  projectChangeRequestUrl,
+  pullRequestReferenceHostTarget,
+  resolveChangeRequestLinkTarget,
+  resolvePullRequestPreviewTarget,
+} from "./changeRequestLinks.ts";
 
 describe("findProjectOnChangeRequestHost", () => {
   const project = (id: string, identity: Record<string, unknown>) =>

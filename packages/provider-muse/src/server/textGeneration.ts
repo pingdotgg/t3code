@@ -1,5 +1,8 @@
 import { TextGenerationError } from "@t2code/contracts/git";
-import { DEFAULT_TEXT_GENERATION_REASONING_EFFORT, MUSE_DEFAULT_MODEL } from "@t2code/contracts/model";
+import {
+  DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
+  MUSE_DEFAULT_MODEL,
+} from "@t2code/contracts/model";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import type { ServerProviderModel } from "@t2code/contracts/server";
 import type { MuseSettings } from "../settings.ts";
@@ -11,13 +14,32 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { createMuseSdkHost, createMuseSdkHostEffect, MuseSdkError, type MuseSdkHost } from "./sdk.ts";
+import {
+  createMuseSdkHost,
+  createMuseSdkHostEffect,
+  MuseSdkError,
+  type MuseSdkHost,
+} from "./sdk.ts";
 import { museModelCapabilities, resolveMuseReasoningEffort } from "./modelCatalog.ts";
 import { isMuseUsageLimitFailure } from "./usageLimits.ts";
 import type { ProviderTextGeneration } from "@t2code/provider-core/server/textGeneration";
-import { generatedThreadTitle, investigationUnsupported, timeoutResponse, TranscriptionPostProcessingOutput } from "@t2code/provider-core/server/textGenerationOperations";
-import { buildBranchNamePrompt, buildCommitMessagePrompt, buildPrContentPrompt, buildThreadTitlePrompt } from "@t2code/provider-core/server/textGenerationPrompts";
-import { sanitizeCommitSubject, sanitizePrTitle, toJsonSchemaObject } from "@t2code/provider-core/server/textGenerationUtils";
+import {
+  generatedThreadTitle,
+  investigationUnsupported,
+  timeoutResponse,
+  TranscriptionPostProcessingOutput,
+} from "@t2code/provider-core/server/textGenerationOperations";
+import {
+  buildBranchNamePrompt,
+  buildCommitMessagePrompt,
+  buildPrContentPrompt,
+  buildThreadTitlePrompt,
+} from "@t2code/provider-core/server/textGenerationPrompts";
+import {
+  sanitizeCommitSubject,
+  sanitizePrTitle,
+  toJsonSchemaObject,
+} from "@t2code/provider-core/server/textGenerationUtils";
 
 const SessionStarted = Schema.Struct({ session: Schema.Struct({ sessionId: Schema.String }) });
 const ItemNotification = Schema.Struct({

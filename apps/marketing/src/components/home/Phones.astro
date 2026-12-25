@@ -4,9 +4,7 @@ import liveActivity from "../../assets/home/live-activity.webp";
 import { messagesFor } from "../../i18n";
 import type { Locale } from "../../i18n/locales";
 import { fitLines } from "../../lib/fitLines";
-import { tweetBy } from "../../lib/tweets";
 import Phone from "./Phone.astro";
-import TweetLink from "./TweetLink.astro";
 
 interface Props {
   locale: Locale;
@@ -15,11 +13,6 @@ interface Props {
 const { locale } = Astro.props;
 const t = messagesFor(locale).home;
 const screens = ["threads", "thread", "review", "terminal"] as const;
-const quotes = [
-  tweetBy("mvanhorn"),
-  tweetBy("greenzeta"),
-  tweetBy("kneath"),
-];
 ---
 
 <section class="phones">
@@ -44,9 +37,6 @@ const quotes = [
         quality={90}
       />
     </div>
-  </div>
-  <div class="phones-quotes">
-    {quotes.map((tweet) => <div class="tilt"><TweetLink tweet={tweet} /></div>)}
   </div>
 </section>
 

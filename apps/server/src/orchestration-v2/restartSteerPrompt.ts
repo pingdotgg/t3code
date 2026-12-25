@@ -1,4 +1,8 @@
-import { type OrchestrationV2ConversationMessage, type OrchestrationV2RunAttempt, withMessageSenderNote } from "@t2code/contracts/orchestrationV2";
+import {
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2RunAttempt,
+  withMessageSenderNote,
+} from "@t2code/contracts/orchestrationV2";
 import type { ProviderAdapterSessionRuntime } from "@t2code/provider-core/server/ProviderAdapter";
 import { projectComposerContextForProvider } from "@t2code/shared/composerContextReferences";
 import * as Effect from "effect/Effect";

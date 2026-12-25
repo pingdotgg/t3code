@@ -558,7 +558,7 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
   }
 
   private fun showMenu(action: SwipeAction, gravity: Int) {
-    T3Menu.show(
+    T2Menu.show(
       this,
       contextMenuSections(action.menu.toList()),
       title = action.menuTitle,

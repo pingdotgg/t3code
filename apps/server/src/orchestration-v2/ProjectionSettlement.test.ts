@@ -1,6 +1,21 @@
 import { assert, it } from "@effect/vitest";
-import { CommandId, EventId, MessageId, NodeId, ProjectId, ProviderThreadId, RunId, RuntimeRequestId, ScheduledTaskId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2AppThread, OrchestrationV2Run } from "@t2code/contracts/orchestrationV2";
+import {
+  CommandId,
+  EventId,
+  MessageId,
+  NodeId,
+  ProjectId,
+  ProviderThreadId,
+  RunId,
+  RuntimeRequestId,
+  ScheduledTaskId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2Run,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -13,7 +28,10 @@ import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { makeMcpTestBaseLayer } from "../../testkit/McpToolkitSupport.ts";
-import { gitManagerTestLayer, pullRequestServiceTestLayer } from "../../testkit/PullRequestFixtures.ts";
+import {
+  gitManagerTestLayer,
+  pullRequestServiceTestLayer,
+} from "../../testkit/PullRequestFixtures.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";

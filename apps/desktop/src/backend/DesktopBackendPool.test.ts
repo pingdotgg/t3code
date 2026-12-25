@@ -1,13 +1,9 @@
 import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t2code/contracts/desktopBootstrap";
-import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t2code/contracts";
 import * as NetService from "@t2code/shared/Net";
 import { assert, describe, it } from "@effect/vitest";
-import { vi } from "vite-plus/test";
-
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-
 import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 import * as FileSystem from "effect/FileSystem";
@@ -20,7 +16,7 @@ import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-
+import { vi } from "vite-plus/test";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";

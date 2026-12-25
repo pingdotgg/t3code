@@ -1,5 +1,14 @@
-import { COMPOSER_CONTEXT_PAGE_TITLE_MAX_CHARS, COMPOSER_CONTEXT_PAGE_URL_MAX_CHARS, COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS, COMPOSER_CONTEXT_TAG_NAME_MAX_CHARS } from "@t2code/contracts/composerContext";
-import type { PickedElementPayload, PickedElementStackFrame, PreviewAnnotationPayload } from "@t2code/contracts/ipc";
+import {
+  COMPOSER_CONTEXT_PAGE_TITLE_MAX_CHARS,
+  COMPOSER_CONTEXT_PAGE_URL_MAX_CHARS,
+  COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS,
+  COMPOSER_CONTEXT_TAG_NAME_MAX_CHARS,
+} from "@t2code/contracts/composerContext";
+import type {
+  PickedElementPayload,
+  PickedElementStackFrame,
+  PreviewAnnotationPayload,
+} from "@t2code/contracts/ipc";
 import { splitsSurrogatePair } from "@t2code/shared/assistantCitations";
 
 const ELEMENT_CONTEXT_HTML_PREVIEW_LIMIT = 4000;

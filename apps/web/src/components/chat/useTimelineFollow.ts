@@ -2,14 +2,44 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import type { MessageId, RunId } from "@t2code/contracts/baseSchemas";
 import { CHAT_LIST_ANCHOR_OFFSET } from "@t2code/shared/chatList";
 import { Debouncer } from "@tanstack/react-pacer";
-import { type SetStateAction, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type SetStateAction,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { type LegendListRef } from "@legendapp/list/react";
-import { CHAT_TIMELINE_ANCHOR_OFFSET, timelineContentOverflowsViewport, readTimelinePosition, observeTimelineRun, type TimelineRunObservation } from "./timelineScrollAnchoring";
-import { animatePageScroll, createPageScrollController, getPageScrollEnv, type PageScrollKey, type TimelineScrollKey } from "./pageScrollController";
-import { FOLLOWING, initialTimelineFollow, navigationReleasesFollow, transitionTimelineFollow, type TimelineFollow, type TimelineFollowEvent, type TimelineNavigation, type TimelineViewport } from "./timelineViewport";
+import {
+  CHAT_TIMELINE_ANCHOR_OFFSET,
+  timelineContentOverflowsViewport,
+  readTimelinePosition,
+  observeTimelineRun,
+  type TimelineRunObservation,
+} from "./timelineScrollAnchoring";
+import {
+  animatePageScroll,
+  createPageScrollController,
+  getPageScrollEnv,
+  type PageScrollKey,
+  type TimelineScrollKey,
+} from "./pageScrollController";
+import {
+  FOLLOWING,
+  initialTimelineFollow,
+  navigationReleasesFollow,
+  transitionTimelineFollow,
+  type TimelineFollow,
+  type TimelineFollowEvent,
+  type TimelineNavigation,
+  type TimelineViewport,
+} from "./timelineViewport";
 import { resolveTimelineIsAtEnd, type MessagesTimelineRow } from "./MessagesTimeline.logic";
 import { measuredEndOffset, settleListScroll } from "./useTimelinePositionRestore";
-import { releaseChatTimelineAnchor, shouldReleaseTimelineAnchorForToolActivity } from "../ChatView.logic";
+import {
+  releaseChatTimelineAnchor,
+  shouldReleaseTimelineAnchorForToolActivity,
+} from "../ChatView.logic";
 import type { Dispatch, RefObject } from "react";
 import type { ThreadStructureVisibleTurnItem } from "@t2code/client-runtime/state/shell";
 import type { deriveThreadActivityRun } from "@t2code/client-runtime/state/thread-execution";

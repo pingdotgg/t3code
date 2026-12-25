@@ -1,11 +1,26 @@
 import { useAtomValue } from "@effect/atom-react";
 import { minuteTick } from "@t2code/client-runtime/clock";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
-import { canHideHostPressureUntilClear, type HostPressureHide, hideHostPressure, hostPressureExplanation, hostPressureSummary, hostPressureTitle, macOSMemoryMessage, shownHostPressureKinds } from "@t2code/client-runtime/host-pressure-dismissals";
+import {
+  canHideHostPressureUntilClear,
+  type HostPressureHide,
+  hideHostPressure,
+  hostPressureExplanation,
+  hostPressureSummary,
+  hostPressureTitle,
+  macOSMemoryMessage,
+  shownHostPressureKinds,
+} from "@t2code/client-runtime/host-pressure-dismissals";
 import { hostReportsMoveBlockers, threadCanMoveNow } from "@t2code/client-runtime/state/peerLinks";
 import { isAtomCommandInterrupted, runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentId, RunId } from "@t2code/contracts/baseSchemas";
-import { HOST_PRESSURE_KINDS, hostPressureRanking, type HostPressure, type HostPressureAgent, type HostPressureKind } from "@t2code/contracts/resourceTelemetry";
+import {
+  HOST_PRESSURE_KINDS,
+  hostPressureRanking,
+  type HostPressure,
+  type HostPressureAgent,
+  type HostPressureKind,
+} from "@t2code/contracts/resourceTelemetry";
 import { formatBytes } from "@t2code/shared/formatBytes";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -17,7 +32,12 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { useCanMoveThreads } from "../../state/peerLinks.ts";
-import { preferencesAtom, preferencesLoadedAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
+import {
+  preferencesAtom,
+  preferencesLoadedAtom,
+  readPreferences,
+  savePreferences,
+} from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
 import type { DetailRoutes } from "../../routes.ts";

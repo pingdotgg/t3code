@@ -2,14 +2,29 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import { SourceControlProviderError, SourceControlProviderKind } from "@t2code/contracts/sourceControl";
+import {
+  SourceControlProviderError,
+  SourceControlProviderKind,
+} from "@t2code/contracts/sourceControl";
 import { CURSOR_ORIGIN_WEB_BASE_URL } from "../shared/definition.ts";
 import * as SourceControlProvider from "@t2code/source-control-core/server/SourceControlProvider";
 import * as SourceControlHost from "@t2code/source-control-core/server/SourceControlHost";
-import { probeSourceControlProvider, providerAuth, type SourceControlCliDiscoverySpec, type SourceControlManagedCliDiscoverySpec } from "@t2code/source-control-core/server/discovery";
+import {
+  probeSourceControlProvider,
+  providerAuth,
+  type SourceControlCliDiscoverySpec,
+  type SourceControlManagedCliDiscoverySpec,
+} from "@t2code/source-control-core/server/discovery";
 
 import * as OriginCli from "./OriginCli.ts";
-import { OriginPullRequestListSchema, OriginPullRequestSchema, OriginRepositorySchema, pullReference, toOriginChangeRequest, type OriginRepository } from "./originPullRequests.ts";
+import {
+  OriginPullRequestListSchema,
+  OriginPullRequestSchema,
+  OriginRepositorySchema,
+  pullReference,
+  toOriginChangeRequest,
+  type OriginRepository,
+} from "./originPullRequests.ts";
 
 const isOriginCliError = Schema.is(OriginCli.OriginCliError);
 

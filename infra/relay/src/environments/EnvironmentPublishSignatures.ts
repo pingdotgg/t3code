@@ -1,5 +1,14 @@
-import { RelayAgentActivityPublishProofPayload, RelayAgentActivityPublishProofInvalidReason, type RelayAgentActivityPublishRequest } from "@t2code/contracts/relay";
-import { decodeRelayJwt, normalizeRelayIssuer, RELAY_ACTIVITY_PUBLISH_TYP, verifyRelayJwt } from "@t2code/shared/relayJwt";
+import {
+  RelayAgentActivityPublishProofPayload,
+  RelayAgentActivityPublishProofInvalidReason,
+  type RelayAgentActivityPublishRequest,
+} from "@t2code/contracts/relay";
+import {
+  decodeRelayJwt,
+  normalizeRelayIssuer,
+  RELAY_ACTIVITY_PUBLISH_TYP,
+  verifyRelayJwt,
+} from "@t2code/shared/relayJwt";
 import { stableStringify } from "@t2code/shared/relaySigning";
 import * as Context from "effect/Context";
 import * as Signature from "effect/crypto/Signature";
@@ -7,7 +16,6 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-
 import * as RelayConfiguration from "../Config.ts";
 
 export class EnvironmentPublishSignatureExpired extends Schema.TaggedError<EnvironmentPublishSignatureExpired>()(
@@ -51,7 +59,8 @@ export class EnvironmentPublishPublicKeyMissing extends Schema.TaggedError<Envir
 
 export type EnvironmentPublishSignatureError =
   | EnvironmentPublishSignatureExpired
-  | EnvironmentPublishSignatureInvalid;
+  | EnvironmentPublishSignatureInvalid
+  | EnvironmentPublishPublicKeyMissing;
 
 export class EnvironmentPublishSignatures extends Context.Service<
   EnvironmentPublishSignatures,

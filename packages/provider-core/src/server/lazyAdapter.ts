@@ -8,8 +8,16 @@ import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
-import { ProviderAdapterCapabilitiesError, ProviderAdapterOpenSessionError, ProviderAdapter, type ProviderAdapterError } from "./ProviderAdapter.ts";
-import type { ProviderSelectionTransitionInput, ProviderSelectionTransitionPlan } from "./selectionTransition.ts";
+import {
+  ProviderAdapterCapabilitiesError,
+  ProviderAdapterOpenSessionError,
+  ProviderAdapter,
+  type ProviderAdapterError,
+} from "./ProviderAdapter.ts";
+import type {
+  ProviderSelectionTransitionInput,
+  ProviderSelectionTransitionPlan,
+} from "./selectionTransition.ts";
 import type { ProviderTextGeneration } from "./textGeneration.ts";
 
 const isTextGenerationError = Schema.is(TextGenerationError);

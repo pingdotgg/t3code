@@ -1,6 +1,23 @@
-import { ApplicationEventMetadata, ApplicationProjectEvent, type ApplicationStoredEvent } from "@t2code/contracts/applicationEvent";
-import { CommandId, EventId, IsoDateTime, NonNegativeInt, ProjectId, ThreadId, TrimmedString } from "@t2code/contracts/baseSchemas";
-import { isKnownOrchestrationV2EventType, OrchestrationV2DomainEventJson, OrchestrationV2StoredEvent, type OrchestrationV2DomainEvent } from "@t2code/contracts/orchestrationV2";
+import {
+  ApplicationEventMetadata,
+  ApplicationProjectEvent,
+  type ApplicationStoredEvent,
+} from "@t2code/contracts/applicationEvent";
+import {
+  CommandId,
+  EventId,
+  IsoDateTime,
+  NonNegativeInt,
+  ProjectId,
+  ThreadId,
+  TrimmedString,
+} from "@t2code/contracts/baseSchemas";
+import {
+  isKnownOrchestrationV2EventType,
+  OrchestrationV2DomainEventJson,
+  OrchestrationV2StoredEvent,
+  type OrchestrationV2DomainEvent,
+} from "@t2code/contracts/orchestrationV2";
 import { StoredProjectIcon } from "@t2code/contracts/project";
 import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
@@ -20,7 +37,11 @@ import * as Stream from "effect/Stream";
 import { replayAndBufferProjectedLiveEvents } from "../orchestration-v2/LiveStreamBudget.ts";
 import { makeShellChangeLog, type ShellChanges } from "../orchestration-v2/ShellChangeLog.ts";
 
-import { toPersistenceDecodeError, toPersistenceSqlError, type OrchestrationEventStoreError } from "./Errors.ts";
+import {
+  toPersistenceDecodeError,
+  toPersistenceSqlError,
+  type OrchestrationEventStoreError,
+} from "./Errors.ts";
 
 /** Projection metadata rows: events at or below the pruned-through sequence may be gone. */
 export const EVENT_LOG_PRUNED_THROUGH = "event-log-pruned-through";

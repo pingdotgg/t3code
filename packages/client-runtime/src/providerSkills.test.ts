@@ -6,7 +6,18 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { createProviderWorkspaceSnapshotRefreshAtomFamily, dedupeSlashMenuItems, getProviderSkillsForSlashMenu, getProviderSlashCommandsForSlashMenu, providerSkillInstructions, isProviderWorkspaceSnapshotScanning, resolveProviderMentionSkillsForCwd, resolveProviderSkillsForCwd, resolveProviderSlashCommandsForCwd, resolveProvidersForCwd } from "./providerSkills.ts";
+import {
+  createProviderWorkspaceSnapshotRefreshAtomFamily,
+  dedupeSlashMenuItems,
+  getProviderSkillsForSlashMenu,
+  getProviderSlashCommandsForSlashMenu,
+  providerSkillInstructions,
+  isProviderWorkspaceSnapshotScanning,
+  resolveProviderMentionSkillsForCwd,
+  resolveProviderSkillsForCwd,
+  resolveProviderSlashCommandsForCwd,
+  resolveProvidersForCwd,
+} from "./providerSkills.ts";
 
 const provider = {
   instanceId: ProviderInstanceId.make("codex"),

@@ -9,7 +9,11 @@ import { ImageLoader } from "nitro-ui-renderer/hybrids";
 import { useMessages } from "../../i18n/messages.ts";
 import { t2Platform } from "../../platform/native.ts";
 import { useAssetUrlState } from "../../state/assets.ts";
-import { type DraftAttachment, retryAttachmentUpload, useAttachmentUploadStatus } from "../../state/composerAttachments.ts";
+import {
+  type DraftAttachment,
+  retryAttachmentUpload,
+  useAttachmentUploadStatus,
+} from "../../state/composerAttachments.ts";
 import { useAssetImageLoader } from "../../ui/assetImages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";

@@ -2,8 +2,17 @@ import { changeRequestReferenceAutolinker } from "@t2code/client-runtime/pull-re
 import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
 import type { Nodes } from "hast";
 
-import { splitPullRequestBody as splitBody, type PullRequestBodySegment as BodySegment } from "@t2code/client-runtime/pull-request-markdown";
-import { markdownFootnoteCitations, markdownFootnoteLabels, markdownReferenceDefinitions, wordsHast, type MarkdownExtensions } from "~/markdown/wordsHast";
+import {
+  splitPullRequestBody as splitBody,
+  type PullRequestBodySegment as BodySegment,
+} from "@t2code/client-runtime/pull-request-markdown";
+import {
+  markdownFootnoteCitations,
+  markdownFootnoteLabels,
+  markdownReferenceDefinitions,
+  wordsHast,
+  type MarkdownExtensions,
+} from "~/markdown/wordsHast";
 import { scriptNumber } from "@t2code/shared/scriptNumber";
 
 type FootnoteMode = NonNullable<MarkdownExtensions["footnotes"]>;

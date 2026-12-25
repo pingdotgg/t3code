@@ -2,7 +2,15 @@ import { assert } from "@effect/vitest";
 import type { ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import { assertBaseProjection, assertNoAcpClientFileOrTerminalRequests, assertSemanticProjectionIntegrity, assertUserMessagesInclude, assertVisibleTurnItemsMirrorLocalTurnItems, projectionFor, TOOL_CALL_WRITE_PROMPT } from "../shared.ts";
+import {
+  assertBaseProjection,
+  assertNoAcpClientFileOrTerminalRequests,
+  assertSemanticProjectionIntegrity,
+  assertUserMessagesInclude,
+  assertVisibleTurnItemsMirrorLocalTurnItems,
+  projectionFor,
+  TOOL_CALL_WRITE_PROMPT,
+} from "../shared.ts";
 
 const PROBE_FILE = ".codex-probe-write-action.txt";
 

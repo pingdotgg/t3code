@@ -1,7 +1,14 @@
 import type { AssetResource } from "@t2code/contracts/assets";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
-import { HTML_RENDER_COLUMN_WIDTH, HTML_RENDER_FULLSCREEN_PARAM, HTML_RENDER_SELECTION_PARAM, htmlRenderFileName, htmlRenderFitHeight, type HtmlRenderReference } from "@t2code/shared/htmlRender";
+import {
+  HTML_RENDER_COLUMN_WIDTH,
+  HTML_RENDER_FULLSCREEN_PARAM,
+  HTML_RENDER_SELECTION_PARAM,
+  htmlRenderFileName,
+  htmlRenderFitHeight,
+  type HtmlRenderReference,
+} from "@t2code/shared/htmlRender";
 import { T, useGT, Var } from "gt-react";
 import { Maximize2Icon } from "lucide-react";
 import { type ComponentProps, useEffect, useState } from "react";

@@ -1,10 +1,10 @@
 import { T } from "gt-react";
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpacePageId } from "@t2code/contracts/spaces";
 import { Share2Icon } from "lucide-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { useEnvironment } from "~/state/environments";

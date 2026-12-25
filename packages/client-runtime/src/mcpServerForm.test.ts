@@ -1,6 +1,6 @@
-import type { McpServerConfig } from "@t3tools/contracts/agentTools";
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import type { McpServerConfig } from "@t2code/contracts/agentTools";
+import { ProjectId } from "@t2code/contracts/baseSchemas";
+import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -20,7 +20,7 @@ const saved: McpServerConfig = {
     type: "http",
     url: "https://tracker.example/mcp",
     headers: [{ name: "Authorization", value: "", sensitive: true, valueRedacted: true }],
-    oauth: { clientId: "t3" },
+    oauth: { clientId: "t2" },
   },
 };
 

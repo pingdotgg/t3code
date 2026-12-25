@@ -1,4 +1,4 @@
-import { graphemeCutIndex } from "@t3tools/shared/String";
+import { graphemeCutIndex } from "@t2code/shared/String";
 
 /**
  * Cuts the middle out of a text longer than `maxChars`. Nitro's label only truncates at the tail,

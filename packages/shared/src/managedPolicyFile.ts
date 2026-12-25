@@ -1,5 +1,9 @@
 import { SERVER_EXIT_CODE_MANAGED_POLICY } from "@t2code/contracts/desktopBootstrap";
-import { ManagedPolicyClient, ManagedPolicyDocument, type ManagedPolicyRemote } from "@t2code/contracts/managedPolicy";
+import {
+  ManagedPolicyClient,
+  ManagedPolicyDocument,
+  type ManagedPolicyRemote,
+} from "@t2code/contracts/managedPolicy";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -100,7 +104,7 @@ export const readManagedPolicyFile = Effect.fn("readManagedPolicyFile")(function
   return yield* decodeDocument(path, raw);
 });
 
-const REMOTE_POLICY_TYP = "t3-managed-policy+jwt";
+const REMOTE_POLICY_TYP = "t2-managed-policy+jwt";
 // Startup waits for this, so an unreachable host must give way to the cached copy quickly.
 const REMOTE_POLICY_TIMEOUT = Duration.seconds(5);
 const REMOTE_POLICY_MAX_CHARACTERS = 1024 * 1024;
@@ -142,7 +146,7 @@ const readRemotePolicy = Effect.fn("readRemotePolicy")(function* (
   // The desktop app keeps its own: it cannot run the server's `check`, and may run without a server.
   const savedPath = path.join(
     yield* HostProcess.HomeDirectory,
-    ".t3",
+    ".t2",
     `${check === undefined ? "desktop-" : ""}managed-policy.jwt`,
   );
   const verify = Effect.fnUntraced(function* (token: string) {

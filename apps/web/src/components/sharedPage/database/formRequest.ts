@@ -1,14 +1,18 @@
 import {
   SPACE_PAGE_SHARE_BLOCK_PARAM,
-  SPACE_PAGE_SHARE_FORM_ROUTE,
-  SPACE_PAGE_SHARE_HEADER,
-  SPACE_PAGE_SHARE_PAGE_PARAM,
   SPACE_PAGE_SHARE_VIEW_PARAM,
+} from "@t2code/contracts/spacePageShareDatabase";
+import {
+  SPACE_PAGE_SHARE_FORM_ROUTE,
   SpaceSharedForm,
   SpaceSharedFormRejection,
-  SpaceSharedPageFailure,
   type SpaceSharedFormSubmission,
-} from "@t2code/contracts";
+} from "@t2code/contracts/spacePageShareForm";
+import {
+  SPACE_PAGE_SHARE_HEADER,
+  SPACE_PAGE_SHARE_PAGE_PARAM,
+  SpaceSharedPageFailure,
+} from "@t2code/contracts/spacePageShare";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 

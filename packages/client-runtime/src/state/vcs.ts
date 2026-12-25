@@ -1,5 +1,11 @@
 import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
-import type { VcsListRefsInput, VcsListRefsResult, VcsRefreshStatusResponse, VcsStatusResult, VcsStatusSubscriptionInput } from "@t2code/contracts/git";
+import type {
+  VcsListRefsInput,
+  VcsListRefsResult,
+  VcsRefreshStatusResponse,
+  VcsStatusResult,
+  VcsStatusSubscriptionInput,
+} from "@t2code/contracts/git";
 import { WS_METHODS } from "@t2code/contracts/rpc";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -17,10 +23,22 @@ import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
-import { request, requestGuarded, subscribe, subscribeVcsBranch, refreshVcsBranch, type EnvironmentRpcInput } from "../rpc/client.ts";
+import {
+  request,
+  requestGuarded,
+  subscribe,
+  subscribeVcsBranch,
+  refreshVcsBranch,
+  type EnvironmentRpcInput,
+} from "../rpc/client.ts";
 import { type AtomCommand, followStreamInEnvironment, runAtomCommand } from "./runtime.ts";
 import { vcsCommandConcurrency, vcsCommandScheduler } from "./vcsCommandScheduler.ts";
-import { invalidateCachedVcsRefs, invalidateCachedVcsRefsIfChanged, vcsRefsCacheStateAtom, withVcsRefsPersistenceLock } from "./vcsRefInvalidation.ts";
+import {
+  invalidateCachedVcsRefs,
+  invalidateCachedVcsRefsIfChanged,
+  vcsRefsCacheStateAtom,
+  withVcsRefsPersistenceLock,
+} from "./vcsRefInvalidation.ts";
 import * as VcsStatuses from "./vcsStatuses.ts";
 
 // Share freshness across search and pagination keys, but keep it local to this registry.

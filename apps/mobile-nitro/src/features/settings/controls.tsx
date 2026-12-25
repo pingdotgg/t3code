@@ -1,8 +1,8 @@
 import { Platform } from "nitro-ui-core";
 import { msg } from "gt-i18n";
-import type { MatrixEnvironment } from "@t3tools/client-runtime/environment-matrix";
-import type { ScopedSwitch } from "@t3tools/client-runtime/scoped-switch";
-import { plainTypedText } from "@t3tools/client-runtime/typed-text";
+import type { MatrixEnvironment } from "@t2code/client-runtime/environment-matrix";
+import type { ScopedSwitch } from "@t2code/client-runtime/scoped-switch";
+import { plainTypedText } from "@t2code/client-runtime/typed-text";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { type RefreshControl, Text, TextInput, View } from "nitro-ui-renderer";
 

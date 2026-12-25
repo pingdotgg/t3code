@@ -1,9 +1,24 @@
 // oxlint-disable effecttsgo/node-builtin-import -- readdir withFileTypes returns Dirents, which Effect's readDirectory does not
 import * as NodeFSP from "node:fs/promises";
-import { CheckpointScopeId, trimAsciiWhitespace, type ProjectId, type ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  CheckpointScopeId,
+  trimAsciiWhitespace,
+  type ProjectId,
+  type ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import { GitCommandError } from "@t2code/contracts/git";
-import { OrchestrationV2AppThreadJson, OrchestrationV2ProviderSessionJson, type OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
-import { StorageCleanupReportEntry, type ServerSettings, type ServerSettingsError, type WorktreeCleanupRules, type StorageCleanupReport } from "@t2code/contracts/settings";
+import {
+  OrchestrationV2AppThreadJson,
+  OrchestrationV2ProviderSessionJson,
+  type OrchestrationV2ThreadShell,
+} from "@t2code/contracts/orchestrationV2";
+import {
+  StorageCleanupReportEntry,
+  type ServerSettings,
+  type ServerSettingsError,
+  type WorktreeCleanupRules,
+  type StorageCleanupReport,
+} from "@t2code/contracts/settings";
 import type { TaskFolder } from "@t2code/contracts/workspaceFolders";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Schema from "effect/Schema";
@@ -54,7 +69,11 @@ import { isFilesystemRoot, managedWorktreesDirectories } from "./worktreesDirect
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
-import { isLinkedWorktree, removeLinkedWorktree, WORKTREE_REMOVE_TIMEOUT_MS } from "./vcs/worktreeRemoval.ts";
+import {
+  isLinkedWorktree,
+  removeLinkedWorktree,
+  WORKTREE_REMOVE_TIMEOUT_MS,
+} from "./vcs/worktreeRemoval.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
 import * as HostProcess from "@t2code/shared/HostProcess";

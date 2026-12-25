@@ -1,5 +1,13 @@
 // oxlint-disable effecttsgo/global-date -- pure aggregation that formats record timestamps with Date and Intl; it never reads the current time
-import type { UsageBucket, UsageCategoryCost, UsageDay, UsageModelFilter, UsageModelSelector, UsageResolution, UsageTokenTotals } from "@t2code/contracts/usage";
+import type {
+  UsageBucket,
+  UsageCategoryCost,
+  UsageDay,
+  UsageModelFilter,
+  UsageModelSelector,
+  UsageResolution,
+  UsageTokenTotals,
+} from "@t2code/contracts/usage";
 
 import { EMPTY_TOTALS, type UsageRecord } from "@t2code/provider-core/server/usage";
 import { formatUsageDay } from "@t2code/shared/usageFormat";

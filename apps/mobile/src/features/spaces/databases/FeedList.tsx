@@ -1,7 +1,7 @@
 import { useGT, T } from "gt-react-native";
 import { LegendList } from "@legendapp/list/react-native";
 import { viewDependencies, type CellTextContext } from "@t2code/client-runtime/spaces";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type {
   SpaceDataSource,
   SpaceDatabaseRow,

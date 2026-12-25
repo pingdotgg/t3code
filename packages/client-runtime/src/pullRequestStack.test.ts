@@ -3,7 +3,13 @@ import type { PullRequestStack } from "@t2code/contracts/pullRequest";
 import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
 import { describe, expect, it } from "vite-plus/test";
 
-import { pullRequestLayerParams, pullRequestStackMergeLabel, pullRequestStackMergeScope, savedPullRequestStack, singlePullRequestMergeAllowed } from "./pullRequestStack.ts";
+import {
+  pullRequestLayerParams,
+  pullRequestStackMergeLabel,
+  pullRequestStackMergeScope,
+  savedPullRequestStack,
+  singlePullRequestMergeAllowed,
+} from "./pullRequestStack.ts";
 
 const stack: PullRequestStack = {
   id: "stack",

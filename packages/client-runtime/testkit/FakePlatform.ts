@@ -1,7 +1,10 @@
 import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { VcsListRefsResult } from "@t2code/contracts/git";
 import type { DesktopSshEnvironmentTarget } from "@t2code/contracts/ipc";
-import type { OrchestrationV2ShellSnapshot, OrchestrationV2ThreadDetailSnapshot } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2ShellSnapshot,
+  OrchestrationV2ThreadDetailSnapshot,
+} from "@t2code/contracts/orchestrationV2";
 import type { ServerConfig } from "@t2code/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -12,12 +15,26 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as TokenStore from "../src/authorization/tokenStore.ts";
-import type { ConnectionCredential, ConnectionProfile, ConnectionRegistration, PlatformConnectionRegistration } from "../src/connection/catalog.ts";
+import type {
+  ConnectionCredential,
+  ConnectionProfile,
+  ConnectionRegistration,
+  PlatformConnectionRegistration,
+} from "../src/connection/catalog.ts";
 import * as ConnectionCredentialStore from "../src/connection/credentialStore.ts";
-import { type ConnectionAttemptError, type ConnectionTarget, type NetworkStatus, type PersistedConnectionTarget } from "../src/connection/model.ts";
+import {
+  type ConnectionAttemptError,
+  type ConnectionTarget,
+  type NetworkStatus,
+  type PersistedConnectionTarget,
+} from "../src/connection/model.ts";
 import * as ConnectionProfileStore from "../src/connection/profileStore.ts";
 import { connectionRouteId } from "../src/connection/routes.ts";
-import { makePullRequestRoutingPermissions, PullRequestRoutingPermissions, type StoredPullRequestRoutingPermission } from "../src/connection/pullRequestRoutingPermissions.ts";
+import {
+  makePullRequestRoutingPermissions,
+  PullRequestRoutingPermissions,
+  type StoredPullRequestRoutingPermission,
+} from "../src/connection/pullRequestRoutingPermissions.ts";
 import * as Connectivity from "../src/connection/connectivity.ts";
 import * as ConnectionWakeups from "../src/connection/wakeups.ts";
 import * as ClientCapabilities from "../src/platform/capabilities.ts";

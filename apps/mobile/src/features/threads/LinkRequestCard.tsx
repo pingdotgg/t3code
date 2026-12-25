@@ -1,6 +1,26 @@
 import { useAtomValue } from "@effect/atom-react";
-import { ANOTHER_ADDRESS, type LinkableMachine, linkDestination, type LinkPairing, type LinkPairingInput, linkPairing, staleLinkChoices, linkPairingNotice, linkRequestAnswerInput, linkRequestDefaultAccess, linkRequestDisplay, linkRequestFailureMessage, linkRequestInitialMachine, type LinkRequestItem, linkRequestTarget, rankMachinesByHint } from "@t2code/client-runtime/link-request";
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  ANOTHER_ADDRESS,
+  type LinkableMachine,
+  linkDestination,
+  type LinkPairing,
+  type LinkPairingInput,
+  linkPairing,
+  staleLinkChoices,
+  linkPairingNotice,
+  linkRequestAnswerInput,
+  linkRequestDefaultAccess,
+  linkRequestDisplay,
+  linkRequestFailureMessage,
+  linkRequestInitialMachine,
+  type LinkRequestItem,
+  linkRequestTarget,
+  rankMachinesByHint,
+} from "@t2code/client-runtime/link-request";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { AuthAccessWriteScope, type AuthMcpClientAccess } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { OrchestrationV2ProjectedTurnItem } from "@t2code/contracts/orchestrationV2";
@@ -17,7 +37,11 @@ import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSym
 import type { MessageResolver } from "../../i18n/messages";
 import { peerLinkEnvironment, useLinkableMachines } from "../../state/peerLinks";
 import { mintPairingCodeOn } from "../../state/peerPairingCode";
-import { useEnvironmentScope, useEnvironmentScopeDenied, usePreparedConnection } from "../../state/session";
+import {
+  useEnvironmentScope,
+  useEnvironmentScopeDenied,
+  usePreparedConnection,
+} from "../../state/session";
 import { useRetryEnvironment } from "../connection/useRetryEnvironment";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";

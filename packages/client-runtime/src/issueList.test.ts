@@ -1,8 +1,21 @@
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
-import type { IssueListEntry, IssueListResult, IssueTrackerKind, IssueTrackerSummary } from "@t2code/contracts/issue";
+import type {
+  IssueListEntry,
+  IssueListResult,
+  IssueTrackerKind,
+  IssueTrackerSummary,
+} from "@t2code/contracts/issue";
 import { describe, expect, it } from "vite-plus/test";
 
-import { applyIssueContinuations, continueIssuePage, groupIssues, holdIssuePages, issueCursorsForHost, issueFilterScopes, rereadIssuePage } from "./issueList.ts";
+import {
+  applyIssueContinuations,
+  continueIssuePage,
+  groupIssues,
+  holdIssuePages,
+  issueCursorsForHost,
+  issueFilterScopes,
+  rereadIssuePage,
+} from "./issueList.ts";
 
 const environmentId = "env-1" as EnvironmentId;
 const api = "api" as ProjectId;

@@ -10,10 +10,12 @@ import {
   type SpacePageId,
   type SpaceViewId,
 } from "@t2code/contracts/spaces";
-import { WS_METHODS, type EnvironmentId } from "@t2code/contracts";
+import { WS_METHODS } from "@t2code/contracts/rpc";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { requestGuarded, type EnvironmentRpcInput } from "../rpc/client.ts";

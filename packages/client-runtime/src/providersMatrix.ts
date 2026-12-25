@@ -3,18 +3,18 @@ import {
   type AuthSessionState,
   AuthSettingsWriteScope,
   sessionGrantsScope,
-} from "@t3tools/contracts/auth";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+} from "@t2code/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t2code/contracts/managedPolicy";
 import {
   defaultInstanceIdForDriver,
   type ProviderInstanceId,
-} from "@t3tools/contracts/providerInstance";
+} from "@t2code/contracts/providerInstance";
 import {
   isProviderAvailable,
   resolveEnvironmentMachineKind,
   type ServerProvider,
-} from "@t3tools/contracts/server";
+} from "@t2code/contracts/server";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { type M, msg, type Msg, part, plural } from "gt-i18n";

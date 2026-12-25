@@ -16,18 +16,31 @@ import { useFileCopy } from "../files/useFileCopy";
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
-import { useConnectedEnvironmentIds, useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
+import {
+  useConnectedEnvironmentIds,
+  useEnvironments,
+  usePrimaryEnvironmentId,
+} from "../../state/environments";
 import { useWorkflowEnvironmentIds, useWorkflowsStarting } from "./useWorkflowEnvironmentIds";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SidebarInset, useSidebar } from "../ui/sidebar";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
-import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem, WorkspaceBreadcrumbSeparator, WorkspaceBreadcrumbText } from "../WorkspaceBreadcrumb";
+import {
+  WorkspaceBreadcrumb,
+  WorkspaceBreadcrumbItem,
+  WorkspaceBreadcrumbSeparator,
+  WorkspaceBreadcrumbText,
+} from "../WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { WorkflowsEmpty } from "./WorkflowsEmpty";
 import { WorkflowInbox } from "./WorkflowInbox";
-import { activeWorkflowPaneTab, toggleWorkflowPaneTab, type WorkflowPaneState } from "./workflowPane.logic";
+import {
+  activeWorkflowPaneTab,
+  toggleWorkflowPaneTab,
+  type WorkflowPaneState,
+} from "./workflowPane.logic";
 
 const COPY_PATH = "copy-path";
 const COPY_FILE = "copy-file";

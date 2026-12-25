@@ -1,8 +1,18 @@
 // oxlint-disable effecttsgo/node-builtin-import -- `node:crypto` names the backup of an undecryptable catalog by its content.
 import * as NodeCrypto from "node:crypto";
 
-import { BearerConnectionCredential, BearerConnectionProfile, BearerConnectionTarget, RelayConnectionTarget, SshConnectionProfile, SshConnectionTarget } from "@t2code/client-runtime/connection";
-import { ConnectionCatalogDocument as RuntimeConnectionCatalogDocument, type ConnectionCatalogDocument as RuntimeConnectionCatalogDocumentType } from "@t2code/client-runtime/platform";
+import {
+  BearerConnectionCredential,
+  BearerConnectionProfile,
+  BearerConnectionTarget,
+  RelayConnectionTarget,
+  SshConnectionProfile,
+  SshConnectionTarget,
+} from "@t2code/client-runtime/connection";
+import {
+  ConnectionCatalogDocument as RuntimeConnectionCatalogDocument,
+  type ConnectionCatalogDocument as RuntimeConnectionCatalogDocumentType,
+} from "@t2code/client-runtime/platform";
 import type { PersistedSavedEnvironmentRecord } from "@t2code/contracts/ipc";
 import { fromLenientJson } from "@t2code/shared/schemaJson";
 import * as Clock from "effect/Clock";

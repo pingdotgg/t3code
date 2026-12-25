@@ -4,7 +4,7 @@ import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { canBrowseSpaces } from "@t2code/client-runtime/state/spaces";
 import { SpacePageNavigation } from "@t2code/client-runtime/spaces";
-import { EnvironmentId } from "@t2code/contracts";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceCursor, SpaceId, SpacePageId } from "@t2code/contracts/spaces";
 import { useMemo, useState, useSyncExternalStore } from "react";
 import { LegendList } from "@legendapp/list/react-native";

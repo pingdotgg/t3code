@@ -1,10 +1,24 @@
 import { makeForegroundWorkTracker } from "../orchestration-v2/foregroundWork.ts";
 import type { AgentAwarenessThread } from "../orchestration-v2/ProjectionStore.ts";
 import { ThreadId, type EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { isListedThreadLineage, type OrchestrationV2DomainEvent } from "@t2code/contracts/orchestrationV2";
+import {
+  isListedThreadLineage,
+  type OrchestrationV2DomainEvent,
+} from "@t2code/contracts/orchestrationV2";
 import type { Project } from "@t2code/contracts/project";
-import { RelayApi, RelayAgentActivityPublishRateLimitedError, RelayAuthInvalidError, type RelayAgentActivityPublishProofPayload, type RelayAgentActivityState } from "@t2code/contracts/relay";
-import { type SubagentRequestAwareness, projectThreadAwarenessV2, subagentUserWait, turnItemCanChangeUserWait } from "@t2code/shared/agentAwareness";
+import {
+  RelayApi,
+  RelayAgentActivityPublishRateLimitedError,
+  RelayAuthInvalidError,
+  type RelayAgentActivityPublishProofPayload,
+  type RelayAgentActivityState,
+} from "@t2code/contracts/relay";
+import {
+  type SubagentRequestAwareness,
+  projectThreadAwarenessV2,
+  subagentUserWait,
+  turnItemCanChangeUserWait,
+} from "@t2code/shared/agentAwareness";
 import { turnItemUpdateCanEndBackgroundWork } from "@t2code/shared/orchestrationV2PendingBackgroundWork";
 import { makeDrainableWorker } from "@t2code/shared/DrainableWorker";
 import { withRelayClientTracing } from "@t2code/shared/relayTracing";
@@ -27,7 +41,14 @@ import * as Stream from "effect/Stream";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import { AGENT_ACTIVITY_PENDING_REMOVALS_SECRET, isAgentActivityPublishingEnabledValue, PUBLISH_AGENT_ACTIVITY_SECRET, RELAY_ENVIRONMENT_CREDENTIAL_SECRET, RELAY_ISSUER_SECRET, RELAY_URL_SECRET } from "../cloud/config.ts";
+import {
+  AGENT_ACTIVITY_PENDING_REMOVALS_SECRET,
+  isAgentActivityPublishingEnabledValue,
+  PUBLISH_AGENT_ACTIVITY_SECRET,
+  RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+  RELAY_ISSUER_SECRET,
+  RELAY_URL_SECRET,
+} from "../cloud/config.ts";
 import { EnvironmentSigningKey } from "../cloud/environmentKeys.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";

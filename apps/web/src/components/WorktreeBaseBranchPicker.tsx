@@ -9,7 +9,11 @@ import { useEnvironmentQuery, useEnvironmentQuerySelector } from "../state/query
 import { useAtomCommand } from "../state/use-atom-command";
 import { vcsEnvironment } from "../state/vcs";
 import { BranchPicker, BranchPickerRefItem } from "./BranchPicker";
-import { resolveBranchTriggerLabel, sanitizeNewRefName, shouldIncludeBranchPickerItem } from "./BranchToolbar.logic";
+import {
+  resolveBranchTriggerLabel,
+  sanitizeNewRefName,
+  shouldIncludeBranchPickerItem,
+} from "./BranchToolbar.logic";
 import { MiddleTruncate } from "./ui/middle-truncate";
 import { Button } from "./ui/button";
 import { ComboboxTrigger } from "./ui/combobox";

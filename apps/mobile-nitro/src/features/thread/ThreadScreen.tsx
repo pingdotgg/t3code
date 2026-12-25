@@ -1,20 +1,64 @@
-import { hasPendingMergeBack } from "@t2code/client-runtime/state/thread-workflows";
 import { resolveThreadRequest } from "@t2code/client-runtime/state/thread-status";
+import { hasPendingMergeBack } from "@t2code/client-runtime/state/thread-workflows";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
-import { resolveThreadWorkingStartedAt, type ThreadStructure, threadRuntimeCanArchive } from "@t2code/client-runtime/state/models";
-import { threadCanChangeProject, threadHandoffClosesComposer } from "@t2code/client-runtime/state/peerLinks";
+import {
+  resolveThreadWorkingStartedAt,
+  type ThreadStructure,
+  threadRuntimeCanArchive,
+} from "@t2code/client-runtime/state/models";
+import {
+  threadCanChangeProject,
+  threadHandoffClosesComposer,
+} from "@t2code/client-runtime/state/peerLinks";
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import { scopedThreadKey } from "@t2code/client-runtime/environment";
-import { finishThreadMessageJump, pendingThreadMessageJump, subscribeThreadMessageJump, threadMessageJumpStep } from "@t2code/client-runtime/thread-message-jump";
+import {
+  finishThreadMessageJump,
+  pendingThreadMessageJump,
+  subscribeThreadMessageJump,
+  threadMessageJumpStep,
+} from "@t2code/client-runtime/thread-message-jump";
 import { iosThreadMenuTitle } from "@t2code/client-runtime/mobile-thread-title";
 import { resolveProjectDisplayTitle } from "@t2code/client-runtime/state/project-grouping";
 import { scratchProjectDefaultLabel } from "@t2code/client-runtime/state/scratch-project-title";
-import { executeAtomQuery, isAtomCommandInterrupted, runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  executeAtomQuery,
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { type EnvironmentProject, SYNCING_SHOW_DELAY_MS } from "@t2code/client-runtime/state/shell";
-import { backgroundWorkRefusedRunId, deriveProviderSubagentStatus, deriveRunlessWorkStartedAt, deriveThreadActivityRun, deriveThreadRuntime, deriveThreadStructureRuntime, formatModelSelectionEffort, isBackgroundWorkRefusal, threadRuntimeHasInterruptibleRun } from "@t2code/client-runtime/state/thread-execution";
-import { EMPTY_ENVIRONMENT_THREAD_STATE, threadErrorText } from "@t2code/client-runtime/state/threads";
+import {
+  backgroundWorkRefusedRunId,
+  deriveProviderSubagentStatus,
+  deriveRunlessWorkStartedAt,
+  deriveThreadActivityRun,
+  deriveThreadRuntime,
+  deriveThreadStructureRuntime,
+  formatModelSelectionEffort,
+  isBackgroundWorkRefusal,
+  threadRuntimeHasInterruptibleRun,
+} from "@t2code/client-runtime/state/thread-execution";
+import {
+  EMPTY_ENVIRONMENT_THREAD_STATE,
+  threadErrorText,
+} from "@t2code/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t2code/client-runtime/state/turn-item-presentation";
-import { buildThreadFeed, createThreadFeedCache, createWorkRowCopyCoordinator, deriveThreadFeedPresentation, failedFeedRunIds, feedReplyIsInProgress, isContextCompactionActivityGroup, terminalAnswerIds, type ThreadFeedEntry, type ThreadFeedLatestRun, type WorkRowCopyCoordinator, threadFeedRunIsUnsettled, type ThreadFeedCache } from "@t2code/client-runtime/work-log/thread-feed";
+import {
+  buildThreadFeed,
+  createThreadFeedCache,
+  createWorkRowCopyCoordinator,
+  type ThreadFeedCache,
+  deriveThreadFeedPresentation,
+  failedFeedRunIds,
+  feedReplyIsInProgress,
+  isContextCompactionActivityGroup,
+  terminalAnswerIds,
+  type ThreadFeedEntry,
+  type ThreadFeedLatestRun,
+  type WorkRowCopyCoordinator,
+  threadFeedRunIsUnsettled,
+} from "@t2code/client-runtime/work-log/thread-feed";
 import { resolveUserMessageGrouping } from "@t2code/client-runtime/user-message";
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
 import type { MessageId, RunId } from "@t2code/contracts/baseSchemas";
@@ -29,15 +73,37 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, part, plural } from "gt-i18n";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, useLayoutEffect } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { ListDataSource, List, type ListItem, type ListRenderers, Text, View } from "nitro-ui-renderer";
+import {
+  ListDataSource,
+  List,
+  type ListItem,
+  type ListRenderers,
+  Text,
+  View,
+} from "nitro-ui-renderer";
 
 import { type MessageResolver, m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";
-import { SplitInspector, type SplitInspectorConfig, useCanUseInspectorSheet, useCanUseSplitInspector, useOptionalSplitView } from "../../navigation/splitView.ts";
+import {
+  SplitInspector,
+  type SplitInspectorConfig,
+  useCanUseInspectorSheet,
+  useCanUseSplitInspector,
+  useOptionalSplitView,
+} from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useDeviceSupportEnabled, useThreadDevicePreviewCount } from "../../state/device.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
@@ -47,11 +113,25 @@ import { useServerBrowserEnabled, useThreadServerBrowserTabCount } from "../../s
 import { appAtomRegistry } from "../../state/registry.ts";
 import { isScratchProject } from "@t2code/client-runtime/state/projects";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
-import { readEnvironmentScope, serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
+import {
+  readEnvironmentScope,
+  serverEnvironment,
+  useEnvironmentScope,
+} from "../../state/server.ts";
 import { shellEnvironment } from "../../state/shell.ts";
 import { resumeThreadRun, stopThread, useThreadRunControls } from "../../state/threadRun.ts";
 import { type PendingThreadMessage, threadPendingMessageAtom } from "../../state/threadOutbox.ts";
-import { composerSettingsAtom, environmentProjects, environmentThreadDetails, environmentThreadShells, projectAtomOrNone, threadEnvironment, threadStateAtom, unconfirmedEnvironmentAtom, visitThread } from "../../state/threads.ts";
+import {
+  composerSettingsAtom,
+  environmentProjects,
+  environmentThreadDetails,
+  environmentThreadShells,
+  projectAtomOrNone,
+  threadEnvironment,
+  threadStateAtom,
+  unconfirmedEnvironmentAtom,
+  visitThread,
+} from "../../state/threads.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../platform/native.ts";
@@ -62,7 +142,13 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { type Theme, useTheme } from "../../ui/theme.ts";
-import { confirm, copyText, isListScrolling, showAlert, waitForScrollIdle } from "../../ui/uikit.ts";
+import {
+  confirm,
+  copyText,
+  isListScrolling,
+  showAlert,
+  waitForScrollIdle,
+} from "../../ui/uikit.ts";
 import { BrowserPreviewScreen, useOpenBrowserPreview } from "../browser/BrowserPreviewScreen.tsx";
 import { LocalPreviewScreen } from "../browser/LocalPreviewScreen.tsx";
 import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat.tsx";
@@ -86,22 +172,53 @@ import { LinkedThreadScreen } from "./LinkedThreadScreen.tsx";
 import { threadLinkStep } from "./messageLinks.ts";
 import { ProviderSubagentBar } from "./ProviderSubagentBar.tsx";
 import { PendingApprovalCard } from "./RequestCards.tsx";
-import { ThreadAgentsScreen, ThreadInlineWorkflowCards, ThreadStatusPills, useThreadHasSubagents } from "./ThreadAgentsScreen.tsx";
-import { ThreadInspectorPreviewContext, type ThreadInspectorPreviewTarget } from "./threadInspectorContext.ts";
+import {
+  ThreadAgentsScreen,
+  ThreadInlineWorkflowCards,
+  ThreadStatusPills,
+  useThreadHasSubagents,
+} from "./ThreadAgentsScreen.tsx";
+import {
+  ThreadInspectorPreviewContext,
+  type ThreadInspectorPreviewTarget,
+} from "./threadInspectorContext.ts";
 import { BackgroundWorkLines } from "./ThreadBackgroundWorkScreen.tsx";
 import { ThreadGuestShareBar, useThreadGuestShare } from "./ThreadGuestShareBar.tsx";
 import { useCanShareWithGuest } from "./ThreadGuestShareScreen.tsx";
 import { ThreadHandoffCard } from "./ThreadHandoffCard.tsx";
-import { showThreadHostPressureNote, useThreadHostPressureNote } from "./ThreadHostPressureIcon.tsx";
+import {
+  showThreadHostPressureNote,
+  useThreadHostPressureNote,
+} from "./ThreadHostPressureIcon.tsx";
 import { PendingMergeBackRow } from "./ThreadHandoffRow.tsx";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow.tsx";
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet.tsx";
 import { useCanMoveThreadWorkspace, useMissingWorkspace } from "./useThreadWorkspace.ts";
-import { createRunFoldExpansionController, INITIAL_RUN_FOLD_EXPANSION_STATE, isRunFoldLoadFailed } from "./runFoldExpansion.ts";
+import {
+  createRunFoldExpansionController,
+  INITIAL_RUN_FOLD_EXPANSION_STATE,
+  isRunFoldLoadFailed,
+} from "./runFoldExpansion.ts";
 import { threadStreamHaptics } from "./threadStreamHaptics.ts";
-import { automationRowId, isAutomationMessage, LoadEarlier, PendingGuestMessageRow, type TimelineActions, TimelineContext, TimelineEntry, type TimelineRow } from "./Timeline.tsx";
+import {
+  automationRowId,
+  isAutomationMessage,
+  LoadEarlier,
+  PendingGuestMessageRow,
+  type TimelineActions,
+  TimelineContext,
+  TimelineEntry,
+  type TimelineRow,
+} from "./Timeline.tsx";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard.tsx";
-import { syncWorktreeSetupDetails, useWorktreeSetup, WorktreePreparingHeader, WorktreeSetupCard, type WorktreeSetupCardProps, worktreeSetupHandedOff } from "./WorktreeSetupCard.tsx";
+import {
+  syncWorktreeSetupDetails,
+  useWorktreeSetup,
+  WorktreePreparingHeader,
+  WorktreeSetupCard,
+  type WorktreeSetupCardProps,
+  worktreeSetupHandedOff,
+} from "./WorktreeSetupCard.tsx";
 import { resolveWorktreeSetupAnchorIndex } from "./worktreeSetupState.ts";
 
 // UIKit reuses a cell only for items of its type. One type per entry kind hands a scrolled-in

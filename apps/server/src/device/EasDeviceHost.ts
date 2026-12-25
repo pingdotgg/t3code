@@ -5,9 +5,15 @@ import { ensureDeviceDirectory } from "./DeviceDirectory.ts";
  * bounds each one, stops all of them when it stops, and stops sessions a
  * previous server left behind. It never touches sessions it did not start.
  */
-import { DeviceBootError, DeviceHostUnavailableError, DeviceOperationError, type DeviceHostSummary, type DevicePlatform, type EasDeviceHostConfig } from "@t3tools/contracts/device";
-import type { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
-import { DeviceBootError, type DeviceHostSummary, DeviceHostUnavailableError, DeviceOperationError, type DevicePlatform, type EasDeviceHostConfig, type SettingsSecretValue } from "@t2code/contracts";
+import {
+  DeviceBootError,
+  DeviceHostUnavailableError,
+  DeviceOperationError,
+  type DeviceHostSummary,
+  type DevicePlatform,
+  type EasDeviceHostConfig,
+} from "@t2code/contracts/device";
+import type { SettingsSecretValue } from "@t2code/contracts/settingsSecretValue";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";

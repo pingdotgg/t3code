@@ -7,7 +7,12 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/components/ChatView";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useRightPanelStore } from "~/rightPanelStore";
-import { ENVIRONMENT_ID, installFakeEnvironment, threadWithHistory, type FakeDriver } from "../../test/fakeEnvironment";
+import {
+  ENVIRONMENT_ID,
+  installFakeEnvironment,
+  threadWithHistory,
+  type FakeDriver,
+} from "../../test/fakeEnvironment";
 import { openApp } from "../../test/openApp";
 
 // A 1x1 PNG: screenshots go through image intake, which decodes them.

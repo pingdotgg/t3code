@@ -1,11 +1,25 @@
 import type { AssetResource } from "@t2code/contracts/assets";
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2FileSearchResult, OrchestrationV2ThreadReference, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2FileSearchResult,
+  OrchestrationV2ThreadReference,
+  OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import { commandItemOutput } from "@t2code/shared/commandOutput";
 import { MCP_APP_OUTPUT_KEY } from "@t2code/shared/mcpApp";
 import { viewedImagePreviewPath } from "@t2code/shared/mediaPreview";
-import { collectToolFilePaths, isJavaScriptReplTool, truncatedCommandNotificationPrefix } from "@t2code/shared/toolActivity";
-import { compactDynamicToolOutput, mcpToolResultOutput, THREAD_ACTION_TOOLS, toolOutputImageBlocks, toolOutputImages } from "@t2code/shared/toolOutput";
+import {
+  collectToolFilePaths,
+  isJavaScriptReplTool,
+  truncatedCommandNotificationPrefix,
+} from "@t2code/shared/toolActivity";
+import {
+  compactDynamicToolOutput,
+  mcpToolResultOutput,
+  THREAD_ACTION_TOOLS,
+  toolOutputImageBlocks,
+  toolOutputImages,
+} from "@t2code/shared/toolOutput";
 import { resolveT2McpToolId } from "@t2code/shared/t2McpToolPresentation";
 import { replaceThreadLinks, threadLinkCandidates } from "@t2code/shared/threadLinks";
 import * as DateTime from "effect/DateTime";
@@ -66,7 +80,7 @@ export function threadActionReference(
   sourceEnvironmentId: EnvironmentId,
 ): OrchestrationV2ThreadReference | null {
   if (item?.type !== "dynamic_tool" || item.status !== "completed") return null;
-  const tool = resolveT3McpToolId(item.toolName) ?? "";
+  const tool = resolveT2McpToolId(item.toolName) ?? "";
   if (!THREAD_ACTION_TOOLS.has(tool)) return null;
   const output = compactDynamicToolOutput(item.output, item.toolName);
   if (output?.isError || output?.threadId === undefined) return null;
@@ -80,7 +94,7 @@ export function threadActionReference(
     !named &&
     output.link === undefined &&
     input?.truncated === true &&
-    tool !== "t3_thread_send_attachments"
+    tool !== "t2_thread_send_attachments"
   ) {
     return null;
   }

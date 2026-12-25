@@ -1,5 +1,8 @@
 import type { ServerSettings } from "@t2code/contracts/settings";
-import { requireSettingsSecretLiteral, type SettingsSecretUnresolvedError } from "@t2code/contracts/settingsSecretValue";
+import {
+  requireSettingsSecretLiteral,
+  type SettingsSecretUnresolvedError,
+} from "@t2code/contracts/settingsSecretValue";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { normalizeHost } from "@t2code/source-control-core/server/pullRequestUtils";
 import * as SourceControlHost from "@t2code/source-control-core/server/SourceControlHost";

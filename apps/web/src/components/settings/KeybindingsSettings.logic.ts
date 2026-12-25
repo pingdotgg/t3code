@@ -1,12 +1,32 @@
-import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand, type KeybindingShortcut, type KeybindingWhenNode, type ResolvedKeybindingRule, type ResolvedKeybindingsConfig } from "@t2code/contracts/keybindings";
+import {
+  STATIC_KEYBINDING_COMMANDS,
+  type KeybindingCommand,
+  type KeybindingShortcut,
+  type KeybindingWhenNode,
+  type ResolvedKeybindingRule,
+  type ResolvedKeybindingsConfig,
+} from "@t2code/contracts/keybindings";
 import type { ClientSettings } from "@t2code/contracts/settings";
-import { STATIC_KEYBINDING_COMMANDS, type ClientSettings, type KeybindingCommand, type KeybindingShortcut, type KeybindingWhenNode, type ResolvedKeybindingRule, type ResolvedKeybindingsConfig } from "@t2code/contracts";
-import { DEFAULT_RESOLVED_KEYBINDINGS, createKeybindingShortcutMatcher, ctrlShiftPunctuationKey, duplicateSymbolLetterKey, parseKeybindingShortcut, parseKeybindingWhenExpression, US_SHIFTED_TO_UNSHIFTED_KEYS } from "@t2code/shared/keybindings";
+import {
+  DEFAULT_RESOLVED_KEYBINDINGS,
+  createKeybindingShortcutMatcher,
+  ctrlShiftPunctuationKey,
+  duplicateSymbolLetterKey,
+  parseKeybindingShortcut,
+  parseKeybindingWhenExpression,
+  US_SHIFTED_TO_UNSHIFTED_KEYS,
+} from "@t2code/shared/keybindings";
 import { foldSearchText } from "@t2code/shared/path";
 import { mSource, msg, type Msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
-import { formatShortcutKeyParts, formatShortcutLabel, shortcutConflictKey, shortcutForContext, shortcutKeyFromEvent } from "../../keybindings";
+import {
+  formatShortcutKeyParts,
+  formatShortcutLabel,
+  shortcutConflictKey,
+  shortcutForContext,
+  shortcutKeyFromEvent,
+} from "../../keybindings";
 import { getKeyboardLayoutMap } from "@t2code/shared/keyboardLayout";
 import { isMacPlatform } from "../../lib/utils";
 import { METRIC_OPTIONS, WINDOW_OPTIONS } from "../usage/usageShortcuts";

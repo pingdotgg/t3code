@@ -6,7 +6,12 @@ import "~/index.css";
 
 import * as primaryAuth from "~/environments/primary/auth";
 import { useSearchQueryHistoryStore } from "~/searchQueryHistoryStore";
-import { ENVIRONMENT_ID, installFakeEnvironment, threadWithHistory, type FakeDriver } from "../../test/fakeEnvironment";
+import {
+  ENVIRONMENT_ID,
+  installFakeEnvironment,
+  threadWithHistory,
+  type FakeDriver,
+} from "../../test/fakeEnvironment";
 import { openApp } from "../../test/openApp";
 
 vi.mock("~/environments/primary/auth", { spy: true });

@@ -1,6 +1,17 @@
 import { AuthSettingsWriteScope } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { asksAfterPrompts, GITHUB_STAR_PROMPT_DISMISSED_KEY, GITHUB_STAR_PROMPT_IDLE_MS, GITHUB_STAR_PROMPT_SENT_KEY, GITHUB_STAR_PROMPT_URL, githubStarPromptRepository, isStarPromptDismissed, isWaitingForServerSettings, starPromptServersToStamp, type StarPromptServer } from "@t2code/client-runtime/github-star-prompt";
+import {
+  asksAfterPrompts,
+  GITHUB_STAR_PROMPT_DISMISSED_KEY,
+  GITHUB_STAR_PROMPT_IDLE_MS,
+  GITHUB_STAR_PROMPT_SENT_KEY,
+  GITHUB_STAR_PROMPT_URL,
+  githubStarPromptRepository,
+  isStarPromptDismissed,
+  isWaitingForServerSettings,
+  starPromptServersToStamp,
+  type StarPromptServer,
+} from "@t2code/client-runtime/github-star-prompt";
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
@@ -11,8 +22,19 @@ import { type M, getMessages, msg } from "gt-react";
 import { StarIcon } from "lucide-react";
 
 import { environmentCatalog } from "../connection/catalog";
-import { getLocalStorageItem, setLocalStorageItem, subscribeLocalStorageKey } from "../hooks/useLocalStorage";
-import { ensureClientSettingsHydrated, getClientSettings, isClientSettingsHydrated, persistClientSettingsUpdate, subscribeClientSettings, subscribeClientSettingsHydration } from "../hooks/useSettings";
+import {
+  getLocalStorageItem,
+  setLocalStorageItem,
+  subscribeLocalStorageKey,
+} from "../hooks/useLocalStorage";
+import {
+  ensureClientSettingsHydrated,
+  getClientSettings,
+  isClientSettingsHydrated,
+  persistClientSettingsUpdate,
+  subscribeClientSettings,
+  subscribeClientSettingsHydration,
+} from "../hooks/useSettings";
 import { readLocalApi } from "../localApi";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { serverEnvironment } from "../state/server";

@@ -1,5 +1,9 @@
 import { OrchestratorMcpFailure } from "@t2code/contracts/orchestratorMcp";
-import { DEFAULT_STORED_SIDEBAR_ROW_LAYOUT, SIDEBAR_ROW_LAYOUT_GUIDE, sidebarRowLayoutProblem } from "@t2code/shared/sidebarRowLayout";
+import {
+  DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
+  SIDEBAR_ROW_LAYOUT_GUIDE,
+  sidebarRowLayoutProblem,
+} from "@t2code/shared/sidebarRowLayout";
 import { THEME_GUIDE } from "@t2code/shared/themeCss";
 import { MOBILE_THEME_IDS } from "@t2code/shared/themePalettes";
 import * as Effect from "effect/Effect";

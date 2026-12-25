@@ -1,5 +1,4 @@
 // oxlint-disable effecttsgo/node-builtin-import -- CLI integration exercises the filesystem boundary.
-
 import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
@@ -15,7 +14,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as TestConsole from "effect/testing/TestConsole";
 import { runCliWith } from "../binCli.ts";
 import { descriptorOf, servePeer } from "../peer/PeerLinks.testkit.ts";
-import { CliError } from "effect/cli";
+import * as CliError from "effect/cli/CliError";
 
 const layerCliRuntime = Layer.mergeAll(
   NodeServices.layer,

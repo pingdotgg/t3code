@@ -2,12 +2,25 @@ import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { LegendList } from "@legendapp/list/react-native";
 import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
-import { deriveThreadSubagentsOverview, deriveThreadTurnSubagents, hasAnyThreadSubagents, subagentThreadTarget, type SubagentThreadTarget, type ThreadSubagentOverviewRow, type ThreadTurnSubagents } from "@t2code/client-runtime/state/thread-subagents";
+import {
+  deriveThreadSubagentsOverview,
+  deriveThreadTurnSubagents,
+  hasAnyThreadSubagents,
+  subagentThreadTarget,
+  type SubagentThreadTarget,
+  type ThreadSubagentOverviewRow,
+  type ThreadTurnSubagents,
+} from "@t2code/client-runtime/state/thread-subagents";
 import type { SubagentWorkflowGroup } from "@t2code/client-runtime/state/subagentRuntime";
 import { threadFamilyRead } from "@t2code/client-runtime/state/threads";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { OrchestrationProjectShell } from "@t2code/contracts/orchestrationProject";
-import { isOrchestrationV2WorkActive, type OrchestrationV2Subagent, type OrchestrationV2ThreadProjection, type OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
+import {
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadShell,
+} from "@t2code/contracts/orchestrationV2";
 import { deriveSubagentElapsedMs } from "@t2code/shared/orchestrationTiming";
 import { formatDuration, formatLiveDuration } from "@t2code/shared/orchestrationTimingCopy";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
@@ -30,9 +43,17 @@ import { cn } from "../../lib/cn";
 import { LIST_SECTION_RADIUS } from "../../components/ui/ListSection";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useEnvironmentServerConfig, useProjects, useQuietThreadShell } from "../../state/entities";
-import { environmentThreadDetails, environmentThreadShells, threadFamilies } from "../../state/threads";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  threadFamilies,
+} from "../../state/threads";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
-import { buildSubagentProviderLookup, SubagentMetadataSegments, type SubagentProviderLookup } from "./SubagentRow";
+import {
+  buildSubagentProviderLookup,
+  SubagentMetadataSegments,
+  type SubagentProviderLookup,
+} from "./SubagentRow";
 import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";
 import { useVisibleElapsedClock } from "./use-visible-second-clock";

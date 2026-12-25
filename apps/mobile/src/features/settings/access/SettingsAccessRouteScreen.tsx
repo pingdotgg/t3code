@@ -10,9 +10,9 @@ import {
   otherClientsScope,
   otherClientsTargets,
   permissionsSummary,
-} from "@t3tools/client-runtime/access-matrix";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+} from "@t2code/client-runtime/access-matrix";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { useGT, useMessages } from "gt-react-native";
 import { type ReactNode, useEffectEvent, useLayoutEffect, useState } from "react";
 import { Pressable } from "react-native";
@@ -69,7 +69,7 @@ export function SettingsAccessRouteScreen({
     // Unfolding mounts the page anew, which must not undo a later pick in the filter.
     navigation.dispatch(CommonActions.setParams({ scope: undefined }));
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the link that opened the page sets the filter every Settings page shares
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- the link that opened the page sets the filter every Settings page shares
   useLayoutEffect(() => {
     if (scope !== undefined) applyScope(scope);
   }, [scope]);

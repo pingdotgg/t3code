@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { markdownFieldsDirection, markdownProseDirection, textDirection, withTextDirectionMark } from "./textDirection";
+import {
+  markdownFieldsDirection,
+  markdownProseDirection,
+  textDirection,
+  withTextDirectionMark,
+} from "./textDirection";
 
 describe("textDirection", () => {
   it.each([

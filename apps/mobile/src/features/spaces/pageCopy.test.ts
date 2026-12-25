@@ -5,7 +5,7 @@ import {
   SpaceId,
   SpaceReceiptEpoch,
 } from "@t2code/contracts/spaces";
-import { EnvironmentId } from "@t2code/contracts";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import { expect, it } from "vite-plus/test";
 import { pageDuplicateAvailable, pageDuplicateInput } from "./pageCopy";

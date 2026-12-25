@@ -1,5 +1,8 @@
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
-import { resolveWorktreeRepositorySelection, type WorktreeRepositoryChoice } from "@t2code/client-runtime/state/thread-repositories";
+import {
+  resolveWorktreeRepositorySelection,
+  type WorktreeRepositoryChoice,
+} from "@t2code/client-runtime/state/thread-repositories";
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
 import { trimAsciiWhitespace } from "@t2code/contracts/baseSchemas";
 import { foldSearchText } from "@t2code/shared/path";
@@ -9,13 +12,30 @@ import { Fragment, memo, useEffect, useEffectEvent, useState } from "react";
 
 import { type ComposerThreadTarget, useComposerDraftStore } from "../composerDraftStore";
 import { useWorktreeRepositoryChoices } from "../hooks/useWorktreeRepositoryChoices";
-import { rememberWorktreeRepositories, setWorktreeBaseBranch, useRememberedWorktreeRepositories, useWorktreeBaseBranch } from "../worktreeRepositoryChoiceStore";
+import {
+  rememberWorktreeRepositories,
+  setWorktreeBaseBranch,
+  useRememberedWorktreeRepositories,
+  useWorktreeBaseBranch,
+} from "../worktreeRepositoryChoiceStore";
 import { textDirection } from "../textDirection";
 import { cn } from "../lib/utils";
 import { ComposerContextLabel } from "./ComposerContextLabel";
 import { ComposerControl } from "./chat/ComposerControl";
 import { useComposerMenuProps } from "./chat/composerEventScope";
-import { Menu, MenuCheckboxItem, MenuGroup, MenuGroupLabel, MenuItem, MenuItemDetail, MenuItemLabel, MenuPopup, MenuSearchInput, MenuSeparator, MenuTrigger } from "./ui/menu";
+import {
+  Menu,
+  MenuCheckboxItem,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuItemDetail,
+  MenuItemLabel,
+  MenuPopup,
+  MenuSearchInput,
+  MenuSeparator,
+  MenuTrigger,
+} from "./ui/menu";
 
 /** A checklist this long gets a filter. */
 const FILTER_ABOVE_CHOICES = 8;

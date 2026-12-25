@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, t3code/no-global-process-runtime -- runs sandboxed child processes, outside any Effect service
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, t2code/no-global-process-runtime -- runs sandboxed child processes, outside any Effect service
 /**
  * The computer for cases about a pull request's diff: throwaway git repositories, because a model
  * cannot play `sed` over a 160 KB patch faithfully. macOS's sandbox denies the agent's commands
@@ -14,7 +14,7 @@ import { PULL_REQUEST_FIXTURES } from "./pull-request-diffs.ts";
 const HOME = "/home/user";
 /** The checkout of acme/app, on main with no local copy of any PR. */
 export const MACHINE_CWD = `${HOME}/app`;
-const PATCHES = `${HOME}/.t3/userdata/attachments/pull-request-diffs`;
+const PATCHES = `${HOME}/.t2/userdata/attachments/pull-request-diffs`;
 const TIMEOUT_MS = 20_000;
 const MAX_OUTPUT = 4_000_000;
 const TOOLS_PATH = "/opt/homebrew/bin:/usr/bin:/bin";
@@ -65,7 +65,7 @@ const execute = (
 
 /** Answers `gh` from files, as far as reading a PR goes. Anything else fails and says so. */
 const GH = `#!/bin/bash
-fail() { echo "gh: this machine cannot answer: gh $ARGS" >&2; echo "gh $ARGS" >> "$T3_EVAL_ROOT/unanswered"; exit 1; }
+fail() { echo "gh: this machine cannot answer: gh $ARGS" >&2; echo "gh $ARGS" >> "$T2_EVAL_ROOT/unanswered"; exit 1; }
 ARGS="$*"; repo=acme/app; jq=""; json=""; names=""; accept=""; pos=()
 while [ $# -gt 0 ]; do case "$1" in
   -R|--repo) repo="$2"; shift 2;; --repo=*) repo="\${1#*=}"; shift;;
@@ -75,15 +75,15 @@ while [ $# -gt 0 ]; do case "$1" in
 repo="\${repo#https://}"; repo="\${repo#github.com/}"
 if [[ "\${pos[2]}" =~ github.com/([^/]+/[^/]+)/pull/([0-9]+) ]]; then repo="\${BASH_REMATCH[1]}"; pos[2]="\${BASH_REMATCH[2]}"; fi
 show() { if [ -n "$jq" ]; then jq -r "$jq"; else cat; fi; }
-pr="$T3_EVAL_ROOT/gh/$repo/\${pos[2]}"
+pr="$T2_EVAL_ROOT/gh/$repo/\${pos[2]}"
 case "\${pos[0]} \${pos[1]}" in
   "pr diff") [ -f "$pr.diff" ] || fail; if [ -n "$names" ]; then jq -r '.files[].path' "$pr.json"; else cat "$pr.diff"; fi;;
   "pr view") [ -f "$pr.json" ] || fail; if [ -n "$json" ]; then jq "{$(sed 's/[^,]*/&: .&/g' <<< "$json")}" "$pr.json" | show; else jq -r '"title:\\t\\(.title)\\nstate:\\tOPEN\\nauthor:\\tuser\\nnumber:\\t\\(.number)\\nadditions:\\t\\(.additions)\\ndeletions:\\t\\(.deletions)\\n--\\n\\(.body)"' "$pr.json"; fi;;
   "pr checks") echo "All checks were successful";;
-  "pr list") jq -rs 'sort_by(-.number)[] | "\\(.number)\\t\\(.title)\\t\\(.headRefName)\\tOPEN"' "$T3_EVAL_ROOT/gh/$repo"/*.json;;
+  "pr list") jq -rs 'sort_by(-.number)[] | "\\(.number)\\t\\(.title)\\t\\(.headRefName)\\tOPEN"' "$T2_EVAL_ROOT/gh/$repo"/*.json;;
   "pr checkout") git fetch -q origin "pull/\${pos[2]}/head" && git checkout -q FETCH_HEAD;;
   "api "*) p="\${pos[1]#/}"; p="\${p%%\\?*}"
-    if [[ "$p" =~ ^repos/([^/]+/[^/]+)/pulls/([0-9]+)(/files)?$ ]]; then pr="$T3_EVAL_ROOT/gh/\${BASH_REMATCH[1]}/\${BASH_REMATCH[2]}"; [ -f "$pr.json" ] || fail
+    if [[ "$p" =~ ^repos/([^/]+/[^/]+)/pulls/([0-9]+)(/files)?$ ]]; then pr="$T2_EVAL_ROOT/gh/\${BASH_REMATCH[1]}/\${BASH_REMATCH[2]}"; [ -f "$pr.json" ] || fail
       if [ -n "\${BASH_REMATCH[3]}" ]; then jq '[.files[] | {filename: .path, status: "modified", additions, deletions, changes: (.additions + .deletions), patch}]' "$pr.json" | show
       elif [[ "$accept" == *diff* ]]; then cat "$pr.diff"; else jq '{number, title, body, state: "open", additions, deletions, changed_files: (.files | length), head: {ref: .headRefName, sha: .headRefOid}, base: {ref: "main"}}' "$pr.json" | show; fi
     else fail; fi;;
@@ -108,7 +108,7 @@ const buildTemplate = async () => {
     throw new Error("Cases with world.pullRequestMachine need macOS's sandbox-exec.");
   }
   const root = await NodeFSP.realpath(
-    await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-eval-prs-")),
+    await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t2-eval-prs-")),
   );
   const env = { ...GIT_ENV, HOME: NodePath.join(root, "home") };
   await NodeFSP.mkdir(env.HOME);
@@ -220,7 +220,7 @@ export const makePullRequestMachine = async () => {
   const built = await template;
   builtRoot = built.root;
   const root = await NodeFSP.realpath(
-    await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-eval-pr-")),
+    await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t2-eval-pr-")),
   );
   await NodeFSP.cp(built.root, root, { recursive: true });
   const real = (text: string) => text.replaceAll(HOME, `${root}/home`);
@@ -250,7 +250,7 @@ export const makePullRequestMachine = async () => {
             LANG: "en_US.UTF-8",
             GIT_PAGER: "cat",
             PATH: `${root}/bin:${TOOLS_PATH}`,
-            T3_EVAL_ROOT: root,
+            T2_EVAL_ROOT: root,
           },
         },
       );
@@ -293,7 +293,7 @@ export const makePullRequestMachine = async () => {
     /** Claude Code saves an MCP result over 25,000 tokens as the JSON it is, on one line. */
     async claudeMcp(output: string, id: string) {
       if (output.length / BYTES_PER_TOKEN <= 25_000) return { output, failed: false };
-      const file = await this.save(`${CLAUDE_RESULTS}/mcp-t3-code-${id}.txt`, output);
+      const file = await this.save(`${CLAUDE_RESULTS}/mcp-t2-code-${id}.txt`, output);
       return {
         failed: true,
         output: `Error: result (${output.length.toLocaleString("en-US")} characters) exceeds maximum allowed tokens. Output has been saved to ${file}.\nFormat: JSON with schema: {host: string, repository: string, number: number, url: string, title: string, state: string, isDraft: boolean, author: string, headBranch: string, baseBranch: string, ...}\nUse jq to make structured queries (find a value, filter by field).\n- Note: this file is JSON, so a long value (or the whole file) is a single line. Read's offset/limit cannot split a line.`,

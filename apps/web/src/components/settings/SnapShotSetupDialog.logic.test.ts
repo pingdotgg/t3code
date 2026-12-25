@@ -1,7 +1,11 @@
 import type { DesktopSnapShotState } from "@t2code/contracts/ipc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t2code/contracts/settings";
 import { expect, it } from "vite-plus/test";
-import { captureSetupInitialStep, captureSetupMacPermissionsReady, captureSetupShortcutReady } from "./SnapShotSetupDialog.logic";
+import {
+  captureSetupInitialStep,
+  captureSetupMacPermissionsReady,
+  captureSetupShortcutReady,
+} from "./SnapShotSetupDialog.logic";
 
 const gnome: DesktopSnapShotState = {
   mode: "portal",

@@ -1,8 +1,17 @@
 import { expect } from "@effect/vitest";
 import type { AuthEnvironmentScope, AuthSessionState } from "@t2code/contracts/auth";
 import { type EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { ORCHESTRATION_PROTOCOL_HEADER, ORCHESTRATION_PROTOCOL_VERSION_TEXT } from "@t2code/contracts/environment";
-import { type OrchestrationV2ShellSnapshot, type OrchestrationV2ThreadDetailSnapshot, type OrchestrationV2ThreadHistoryPage, OrchestrationV2ThreadBoundedSnapshot, OrchestrationV2ThreadTranscript } from "@t2code/contracts/orchestrationV2";
+import {
+  ORCHESTRATION_PROTOCOL_HEADER,
+  ORCHESTRATION_PROTOCOL_VERSION_TEXT,
+} from "@t2code/contracts/environment";
+import {
+  type OrchestrationV2ShellSnapshot,
+  type OrchestrationV2ThreadDetailSnapshot,
+  type OrchestrationV2ThreadHistoryPage,
+  OrchestrationV2ThreadBoundedSnapshot,
+  OrchestrationV2ThreadTranscript,
+} from "@t2code/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -19,13 +28,20 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 
 import { DpopConnectionCredential } from "../../src/connection/catalog.ts";
-import { RelayConnectionTarget, type PreparedConnection, type PreparedHttpAuthorization } from "../../src/connection/model.ts";
+import {
+  RelayConnectionTarget,
+  type PreparedConnection,
+  type PreparedHttpAuthorization,
+} from "../../src/connection/model.ts";
 import * as Persistence from "../../src/platform/persistence.ts";
 import * as ManagedRelay from "../../src/relay/managedRelay.ts";
 import * as RpcHttp from "../../src/rpc/http.ts";
 import { fetchEnvironmentBoundedThreadSnapshot } from "../../src/state/boundedThreadSnapshotHttp.ts";
 import { resolveDeviceHubAccess } from "../../src/state/deviceHubAccess.ts";
-import { executeAuthenticatedEnvironmentHttpRequest, executeConnectedEnvironmentHttpRequest } from "../../src/state/environmentHttpAuth.ts";
+import {
+  executeAuthenticatedEnvironmentHttpRequest,
+  executeConnectedEnvironmentHttpRequest,
+} from "../../src/state/environmentHttpAuth.ts";
 import { v2Projection } from "../../src/state/orchestrationV2TestFixtures.ts";
 import * as PullRequestDiffLoader from "../../src/state/pullRequestDiffHttp.ts";
 import { fetchEnvironmentSessionState, sessionDeniesScope } from "../../src/state/session.ts";

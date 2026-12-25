@@ -12,7 +12,7 @@ const REVEAL_TIMEOUT_MS = 5_000;
 export function useHtmlRenderReveal(frameRef: RefObject<HTMLIFrameElement | null>, ready: boolean) {
   const [timedOut, setTimedOut] = useState(false);
   const shown = ready || timedOut;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- timer that shows a page which never becomes ready
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- timer that shows a page which never becomes ready
   useEffect(() => {
     const frame = frameRef.current;
     if (shown || frame === null) return;

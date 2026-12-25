@@ -2,8 +2,17 @@
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
-import type { FilesystemEntryMetadata, FilesystemGetMetadataInput, FilesystemGetMetadataResult } from "@t2code/contracts/filesystem";
-import type { ProjectReadFileInput, ProjectReadFileResult, ProjectWriteFileInput, ProjectWriteFileResult } from "@t2code/contracts/project";
+import type {
+  FilesystemEntryMetadata,
+  FilesystemGetMetadataInput,
+  FilesystemGetMetadataResult,
+} from "@t2code/contracts/filesystem";
+import type {
+  ProjectReadFileInput,
+  ProjectReadFileResult,
+  ProjectWriteFileInput,
+  ProjectWriteFileResult,
+} from "@t2code/contracts/project";
 import { expandHomePath } from "@t2code/provider-core/server/pathExpansion";
 import { fileContentRevision } from "@t2code/shared/fileContentRevision";
 import * as HostProcess from "@t2code/shared/HostProcess";

@@ -2,7 +2,11 @@ import { ManagedRelay } from "@t2code/client-runtime/relay";
 import { createRuntimeCommand, runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import { resolveThreadAlertKinds } from "@t2code/client-runtime/state/thread-alert-kinds";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import type { RelayAgentActivitySnapshotResponse, RelayDeviceRegistrationRequest, RelayLiveActivityRegistrationRequest } from "@t2code/contracts/relay";
+import type {
+  RelayAgentActivitySnapshotResponse,
+  RelayDeviceRegistrationRequest,
+  RelayLiveActivityRegistrationRequest,
+} from "@t2code/contracts/relay";
 import * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -17,7 +21,11 @@ import { markStartupPhase } from "../../platform/startupTrace.ts";
 import { loadPreferences, readPreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
-import { AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS, agentActivityText, publishAgentActivityWidget } from "../../widgets/agentActivityWidget.ts";
+import {
+  AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS,
+  agentActivityText,
+  publishAgentActivityWidget,
+} from "../../widgets/agentActivityWidget.ts";
 
 export interface PushRegistrationState {
   readonly status: "unknown" | "pending" | "registered" | "failed";

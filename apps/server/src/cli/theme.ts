@@ -4,7 +4,11 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 
-import { EnvironmentThemeFile, EnvironmentThemeId, environmentThemeFileHasColors } from "@t2code/contracts/server";
+import {
+  EnvironmentThemeFile,
+  EnvironmentThemeId,
+  environmentThemeFileHasColors,
+} from "@t2code/contracts/server";
 import { fromJsonStringPretty, fromLenientJson } from "@t2code/shared/schemaJson";
 import { themeCssLoadsRemoteFiles } from "@t2code/shared/themeCss";
 import { BUILT_IN_THEME_IDS, UNPUBLISHABLE_THEME_IDS } from "@t2code/shared/themePalettes";
@@ -25,7 +29,14 @@ import { writeFileStringAtomically } from "@t2code/shared/atomicWrite";
 import { resolveSymlinkTarget } from "@t2code/shared/symlink";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as ServerConfig from "../config.ts";
-import { acquireThemePublishLock, CSS_LOADS_FILES, EnvironmentThemeRefusedError, MAX_THEME_FILE_BYTES, readPublishedThemes, readThemeFileGuarded } from "../environmentTheme.ts";
+import {
+  acquireThemePublishLock,
+  CSS_LOADS_FILES,
+  EnvironmentThemeRefusedError,
+  MAX_THEME_FILE_BYTES,
+  readPublishedThemes,
+  readThemeFileGuarded,
+} from "../environmentTheme.ts";
 import { expandHomePath, resolveBaseDir } from "../os-jank.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { baseDirFlag } from "./config.ts";

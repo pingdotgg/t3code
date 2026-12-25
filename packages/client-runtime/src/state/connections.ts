@@ -9,8 +9,17 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import { AVAILABLE_CONNECTION_STATE } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
-import { PullRequestRoutingPermissions, type PullRequestRoutingPermission, type StoredPullRequestRoutingPermission } from "../connection/pullRequestRoutingPermissions.ts";
-import { createAtomCommandScheduler, createRuntimeCommand, environmentSessionGenerationAtom, followStreamInEnvironment } from "./runtime.ts";
+import {
+  PullRequestRoutingPermissions,
+  type PullRequestRoutingPermission,
+  type StoredPullRequestRoutingPermission,
+} from "../connection/pullRequestRoutingPermissions.ts";
+import {
+  createAtomCommandScheduler,
+  createRuntimeCommand,
+  environmentSessionGenerationAtom,
+  followStreamInEnvironment,
+} from "./runtime.ts";
 
 export interface EnvironmentCatalogState {
   readonly isReady: boolean;

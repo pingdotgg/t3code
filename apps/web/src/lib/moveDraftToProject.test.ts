@@ -4,7 +4,10 @@ import {
   scopeThreadRef,
 } from "@t2code/client-runtime/environment";
 import { pastedSecretReference } from "@t2code/client-runtime/secret-request";
-import { deriveLogicalProjectKeyFromSettings, selectProjectGroupingSettings } from "@t2code/client-runtime/state/project-grouping";
+import {
+  deriveLogicalProjectKeyFromSettings,
+  selectProjectGroupingSettings,
+} from "@t2code/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
 import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
@@ -12,7 +15,10 @@ import { createModelSelection } from "@t2code/shared/model";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { draftFanoutSelectionsAtom } from "../components/chat/chatViewSend";
-import { addPreparingComposerImages, cancelPreparingComposerImages } from "../components/chat/preparingComposerImages";
+import {
+  addPreparingComposerImages,
+  cancelPreparingComposerImages,
+} from "../components/chat/preparingComposerImages";
 import { composerTargetKey, DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { getClientSettings } from "../hooks/useSettings";
 import { appAtomRegistry } from "../rpc/atomRegistry";

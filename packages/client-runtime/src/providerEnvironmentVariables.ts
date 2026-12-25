@@ -1,7 +1,7 @@
-import type { ProviderInstanceEnvironmentVariable } from "@t3tools/contracts/providerInstance";
-import type { SecretReference } from "@t3tools/contracts/secretReference";
-import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
-import type { ProviderEnvironmentField } from "@t3tools/provider-core/client";
+import type { ProviderInstanceEnvironmentVariable } from "@t2code/contracts/providerInstance";
+import type { SecretReference } from "@t2code/contracts/secretReference";
+import { isSecretReference } from "@t2code/contracts/settingsSecretValue";
+import type { ProviderEnvironmentField } from "@t2code/provider-core/client";
 import { mSource, msg, type M } from "gt-i18n";
 
 import { reconcileRowsDraft, type RowsDraft, seedRowsDraft } from "./providerSettingsForm.ts";

@@ -1,7 +1,11 @@
 import "~/index.css";
 
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import type { PreviewStreamControl, PreviewStreamEvents, PreviewStreamInput } from "@t2code/client-runtime/preview/server-browser-stream";
+import type {
+  PreviewStreamControl,
+  PreviewStreamEvents,
+  PreviewStreamInput,
+} from "@t2code/client-runtime/preview/server-browser-stream";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

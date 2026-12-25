@@ -16,7 +16,14 @@ import { type StepReferences, stepReferences } from "./runReferences.ts";
 import type { WorkflowDefinition } from "./workflow.ts";
 import { type SubjectInput, subjectReference, WorkflowForge } from "./WorkflowForge.ts";
 import type { WorkflowError, WorkflowInputError } from "./Workflows.ts";
-import { prefixUpperBound, type ReferenceInput, type RunParent, type SignalAddress, type WorkflowRunStatus, type WorkflowStore } from "./WorkflowStore.ts";
+import {
+  prefixUpperBound,
+  type ReferenceInput,
+  type RunParent,
+  type SignalAddress,
+  type WorkflowRunStatus,
+  type WorkflowStore,
+} from "./WorkflowStore.ts";
 
 /** The shared store as rows of JSON text. `store` puts schemas on top. */
 export class KeyValues extends Context.Service<

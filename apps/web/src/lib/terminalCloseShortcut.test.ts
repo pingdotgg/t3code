@@ -2,7 +2,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { ResolvedKeybindingsConfig } from "@t2code/contracts/keybindings";
 
-import { preventRepeatedTerminalCloseShortcut, preventTerminalCloseShortcut, type TerminalCloseShortcutEvent } from "./terminalCloseShortcut";
+import {
+  preventRepeatedTerminalCloseShortcut,
+  preventTerminalCloseShortcut,
+  type TerminalCloseShortcutEvent,
+} from "./terminalCloseShortcut";
 
 const keybindings = [
   {

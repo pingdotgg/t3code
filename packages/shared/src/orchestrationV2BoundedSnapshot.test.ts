@@ -1,8 +1,16 @@
 import { RunId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2ProjectedTurnItem, OrchestrationV2ThreadProjection, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import { describe, expect, it } from "vite-plus/test";
 
-import { boundedSnapshotProjection, omitLocalVisibleTurnItems, restoreLocalVisibleTurnItems } from "./orchestrationV2BoundedSnapshot.ts";
+import {
+  boundedSnapshotProjection,
+  omitLocalVisibleTurnItems,
+  restoreLocalVisibleTurnItems,
+} from "./orchestrationV2BoundedSnapshot.ts";
 
 const PARENT = ThreadId.make("thread:compact-parent");
 const CHILD = ThreadId.make("thread:compact-child");

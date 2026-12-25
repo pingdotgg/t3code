@@ -13,7 +13,7 @@ import * as ClerkHttpClient from "./ClerkHttpClient.ts";
 import * as IdentityProvider from "./IdentityProvider.ts";
 
 const NOW = 1_800_000_000;
-const AUDIENCE = "t3-code-relay";
+const AUDIENCE = "t2-code-relay";
 const SESSION = "cl_B7d4PD111AAA";
 const TEMPLATE = "cl_B7d4PD222AAA";
 const MACHINE = "cl_B7d4PD333AAA";
@@ -69,7 +69,7 @@ const makeClerk = Effect.fnUntraced(function* () {
             teamId: "team-id",
             keyId: "key-id",
             privateKey: Redacted.make("private-key"),
-            bundleId: "com.t3tools.t3code.dev",
+            bundleId: "codes.t2.mobile.dev",
           },
           apnsDeliveryJobSigningSecret: Redacted.make("unused"),
           managedEndpointConnectorTokenKey: Redacted.make("unused"),

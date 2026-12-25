@@ -1,10 +1,23 @@
-import { COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS, COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS } from "@t2code/contracts/composerContext";
+import {
+  COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
+  COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
+} from "@t2code/contracts/composerContext";
 import { describe, expect, it } from "vite-plus/test";
 import { upgradeLegacyContextMessage } from "@t2code/shared/composerContextLegacy";
 import { isUserAuthoredReviewComment } from "@t2code/shared/reviewCommentFormat";
 
 import { buildNativeSourceCommentData } from "../files/nativeSourceFileAdapter";
-import { formatReviewCommentContext, getReviewCommentSelection, reviewCommentSelectionScope, selectReviewCommentSelection, setReviewCommentTarget, parseReviewCommentMessageSegments, reviewCommentComposerDraft, parseReviewInlineComments, type ReviewCommentTarget } from "./reviewCommentSelection";
+import {
+  formatReviewCommentContext,
+  getReviewCommentSelection,
+  reviewCommentSelectionScope,
+  selectReviewCommentSelection,
+  setReviewCommentTarget,
+  parseReviewCommentMessageSegments,
+  reviewCommentComposerDraft,
+  parseReviewInlineComments,
+  type ReviewCommentTarget,
+} from "./reviewCommentSelection";
 
 function makeTarget(): ReviewCommentTarget {
   return {

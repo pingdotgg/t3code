@@ -1,8 +1,23 @@
 import { ScheduledTaskId } from "@t2code/contracts/baseSchemas";
 import type { ChatAttachment, ChatFileAttachment } from "@t2code/contracts/chatAttachment";
-import type { ComposerContextRecord, GuestMessageAttribution, OrchestrationMessageContext, ReviewCommentContextRecord } from "@t2code/contracts/composerContext";
-import type { OrchestrationV2Actor, OrchestrationV2CreationSource, OrchestrationV2IdleCompaction, OrchestrationV2TurnItem, OrchestrationV2UserMessageInputIntent } from "@t2code/contracts/orchestrationV2";
-import { collectComposerContextReferences, isAttachmentOnlyBootstrapPrompt, replaceComposerContextReferences } from "@t2code/shared/composerContextReferences";
+import type {
+  ComposerContextRecord,
+  GuestMessageAttribution,
+  OrchestrationMessageContext,
+  ReviewCommentContextRecord,
+} from "@t2code/contracts/composerContext";
+import type {
+  OrchestrationV2Actor,
+  OrchestrationV2CreationSource,
+  OrchestrationV2IdleCompaction,
+  OrchestrationV2TurnItem,
+  OrchestrationV2UserMessageInputIntent,
+} from "@t2code/contracts/orchestrationV2";
+import {
+  collectComposerContextReferences,
+  isAttachmentOnlyBootstrapPrompt,
+  replaceComposerContextReferences,
+} from "@t2code/shared/composerContextReferences";
 import { filePreviewKind } from "@t2code/shared/filePreview";
 import { imageMimeType } from "@t2code/shared/image";
 import { isFileQuoteReviewComment } from "@t2code/shared/reviewCommentFormat";

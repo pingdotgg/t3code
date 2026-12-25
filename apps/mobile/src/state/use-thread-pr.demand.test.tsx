@@ -3,7 +3,15 @@ import { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchema
 import type { PullRequestRef } from "@t2code/contracts/pullRequest";
 import { WS_METHODS } from "@t2code/contracts/rpc";
 import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
-import { EnvironmentRegistry, EnvironmentSupervisor, AVAILABLE_CONNECTION_STATE, PrimaryConnectionTarget, type SupervisorConnectionState, type PreparedConnection, type ConnectionCatalogEntry } from "@t2code/client-runtime/connection";
+import {
+  EnvironmentRegistry,
+  EnvironmentSupervisor,
+  AVAILABLE_CONNECTION_STATE,
+  PrimaryConnectionTarget,
+  type SupervisorConnectionState,
+  type PreparedConnection,
+  type ConnectionCatalogEntry,
+} from "@t2code/client-runtime/connection";
 import type { RpcSession } from "@t2code/client-runtime/rpc";
 import * as Effect from "effect/Effect";
 import * as Latch from "effect/Latch";

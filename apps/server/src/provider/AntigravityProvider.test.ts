@@ -26,7 +26,10 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderHostLive from "./ProviderHostLive.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import type * as AcpSessionRuntime from "@t2code/provider-acp/server/AcpSessionRuntime";
-import { buildAntigravityModelsFromSession, makeAntigravityProvider } from "./AntigravityProvider.ts";
+import {
+  buildAntigravityModelsFromSession,
+  makeAntigravityProvider,
+} from "./AntigravityProvider.ts";
 import { mergeProviderSnapshot } from "./ProviderRegistry.ts";
 
 const decodeSettings = Schema.decodeSync(AntigravitySettings);

@@ -1,4 +1,8 @@
-import { managedNightlyDeniedMessage, managedUpdatesMessage, type ManagedPolicyDocument } from "@t2code/contracts/managedPolicy";
+import {
+  managedNightlyDeniedMessage,
+  managedUpdatesMessage,
+  type ManagedPolicyDocument,
+} from "@t2code/contracts/managedPolicy";
 import type { CliReleaseChannel } from "@t2code/shared/cliRelease";
 
 /**

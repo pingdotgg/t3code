@@ -1,7 +1,20 @@
 import type { ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import { assertAllRuntimeRequestsResolved, assertAssistantTextIncludes, assertBaseProjection, assertReplayLabelPrefixCount, assertRuntimeRequestCounts, assertRuntimeRequestKinds, assertSemanticProjectionIntegrity, assertTurnItemTypes, assertUserMessagesInclude, assertVisibleTurnItemsMirrorLocalTurnItems, projectionFor, TOOL_CALL_WRITE_PROMPT } from "../shared.ts";
+import {
+  assertAllRuntimeRequestsResolved,
+  assertAssistantTextIncludes,
+  assertBaseProjection,
+  assertReplayLabelPrefixCount,
+  assertRuntimeRequestCounts,
+  assertRuntimeRequestKinds,
+  assertSemanticProjectionIntegrity,
+  assertTurnItemTypes,
+  assertUserMessagesInclude,
+  assertVisibleTurnItemsMirrorLocalTurnItems,
+  projectionFor,
+  TOOL_CALL_WRITE_PROMPT,
+} from "../shared.ts";
 
 export function assertToolCallRestrictedGranularClaudeOutput(
   result: OrchestratorV2ScenarioResult,

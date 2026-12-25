@@ -1,5 +1,11 @@
 import { RegistryContext } from "@effect/atom-react";
-import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope, AuthProvidersManageScope, AuthTerminalOperateScope, type AuthSessionState } from "@t2code/contracts/auth";
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
+  AuthTerminalOperateScope,
+  type AuthSessionState,
+} from "@t2code/contracts/auth";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ProviderAuthState, ProviderInstallState } from "@t2code/contracts/providerSetup";

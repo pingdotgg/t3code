@@ -3,8 +3,8 @@ import "~/index.css";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { SpaceBlockId, SpacePageId, type SpaceBlock } from "@t2code/contracts/spaces";
-import { EnvironmentId } from "@t2code/contracts";
-import { AtomRegistry } from "effect/reactivity";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { render } from "../../../../test/render";
 import { SpaceEditorAdapter } from "../../adapter";

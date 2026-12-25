@@ -1,5 +1,22 @@
-import { AuthAdministrativeClientScopes, AuthStandardClientScopes, mcpApprovalCode, PAIRING_CODE_ALPHABET, PAIRING_CODE_LENGTH, parseMcpApprovalCode, connectDeviceVerificationCode, type AuthClientMetadata, type AuthConnectDevice, type AuthEnvironmentScope, type AuthMcpClientAccess, type AuthPairingLink, type ServerAuthBootstrapMethod } from "@t2code/contracts/auth";
-import { DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS, isValidDesktopBootstrapToken } from "@t2code/shared/desktopBootstrapToken";
+import {
+  AuthAdministrativeClientScopes,
+  AuthStandardClientScopes,
+  mcpApprovalCode,
+  PAIRING_CODE_ALPHABET,
+  PAIRING_CODE_LENGTH,
+  parseMcpApprovalCode,
+  connectDeviceVerificationCode,
+  type AuthClientMetadata,
+  type AuthConnectDevice,
+  type AuthEnvironmentScope,
+  type AuthMcpClientAccess,
+  type AuthPairingLink,
+  type ServerAuthBootstrapMethod,
+} from "@t2code/contracts/auth";
+import {
+  DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS,
+  isValidDesktopBootstrapToken,
+} from "@t2code/shared/desktopBootstrapToken";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";

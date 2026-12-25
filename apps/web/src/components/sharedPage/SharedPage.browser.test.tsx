@@ -1,6 +1,6 @@
 import { SpaceBlockId, SpaceCursor, SpacePageId, type SpaceBlock } from "@t2code/contracts/spaces";
 import * as Schema from "effect/Schema";
-import { SpaceSharedPage } from "@t2code/contracts";
+import { SpaceSharedPage } from "@t2code/contracts/spacePageShare";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

@@ -4,8 +4,15 @@ import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import { sideThreadKindOf } from "@t2code/client-runtime/side-thread";
 import { formatSubagentDisplayTitle } from "@t2code/client-runtime/state/subagent-display";
 import { selectLatestSubagentsByChildThread } from "@t2code/client-runtime/state/thread-relationships";
-import { normalizeSubagentStatus, reconcileProjectedSubagentWithShell } from "@t2code/client-runtime/state/thread-subagents";
-import { isAtomCommandInterrupted, settlePromise, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  normalizeSubagentStatus,
+  reconcileProjectedSubagentWithShell,
+} from "@t2code/client-runtime/state/thread-subagents";
+import {
+  isAtomCommandInterrupted,
+  settlePromise,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { isOrchestrationV2WorkActive } from "@t2code/contracts/orchestrationV2";
@@ -22,14 +29,22 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { releaseComposerDraftUploads } from "../../lib/composerDraftUploads";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import { readLocalApi } from "../../localApi";
-import { hostRightPanel, rightPanelHostRef, type ThreadSurface, useRightPanelStore } from "../../rightPanelStore";
+import {
+  hostRightPanel,
+  rightPanelHostRef,
+  type ThreadSurface,
+  useRightPanelStore,
+} from "../../rightPanelStore";
 import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
 import { providersIgnoringCheckedAtAtom } from "../../state/server";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentScope } from "../../state/session";
 import { useEnvironmentShellStatus } from "../../state/shell";
 import { threadEnvironment, useEnvironmentThread } from "../../state/threads";
-import { isThreadRouteSnapshotAuthoritative, resolveThreadRouteRenderState } from "../../threadRoutes";
+import {
+  isThreadRouteSnapshotAuthoritative,
+  resolveThreadRouteRenderState,
+} from "../../threadRoutes";
 import { useOpenThreadFamily, useThreadLoadFailure } from "../ThreadRouteView";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useThreadPopout } from "../../threadPopoutStore";
@@ -43,7 +58,11 @@ import { AgentElapsed } from "./AgentElapsed";
 import { BackgroundThreadContext } from "./backgroundThread";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
 import { closeThreadFindIn } from "./threadFindStore";
-import { projectionToTimingSource, resolvePanelSubagentStopTarget, toSubagentElapsedInput } from "./threadSubagentsPanel.logic";
+import {
+  projectionToTimingSource,
+  resolvePanelSubagentStopTarget,
+  toSubagentElapsedInput,
+} from "./threadSubagentsPanel.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export function SubagentPaneHeader(props: {

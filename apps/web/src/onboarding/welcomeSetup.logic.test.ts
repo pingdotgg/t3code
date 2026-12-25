@@ -4,7 +4,17 @@ import type { ServerProvider } from "@t2code/contracts/server";
 import type { ServerSettings } from "@t2code/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
-import { agentSetupSteps, enqueueSetup, installOutcome, NO_SETUP_MARKS, openSetupAgent, setUpInstance, welcomeSetupStep, type AgentSetupMarks, type WelcomeSetupStep } from "./welcomeSetup.logic";
+import {
+  agentSetupSteps,
+  enqueueSetup,
+  installOutcome,
+  NO_SETUP_MARKS,
+  openSetupAgent,
+  setUpInstance,
+  welcomeSetupStep,
+  type AgentSetupMarks,
+  type WelcomeSetupStep,
+} from "./welcomeSetup.logic";
 
 const CAN_SET_UP = { canInstall: true, canAuthenticate: true } as const;
 

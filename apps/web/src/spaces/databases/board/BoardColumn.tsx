@@ -3,7 +3,7 @@ import { useDraggable, useDroppable } from "@dnd-kit/core";
 import { EyeOffIcon, MoreHorizontalIcon, PlusIcon } from "lucide-react";
 import { type CellTextContext, canonicalJson } from "@t2code/client-runtime/spaces";
 import { memo } from "react";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceGroupBucket, SpaceGroupKey, SpacePageId } from "@t2code/contracts/spaces";
 
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";

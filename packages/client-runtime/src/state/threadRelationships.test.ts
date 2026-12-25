@@ -2,7 +2,13 @@ import { describe, expect, it } from "vite-plus/test";
 import { ThreadId } from "@t2code/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 
-import { deriveThreadRelationshipGraph, immediateThreadRelationships, resolveMergeBackTargetThreadId, selectLatestSubagentsByChildThread, threadRelationshipRowStatus } from "./threadRelationships.ts";
+import {
+  deriveThreadRelationshipGraph,
+  immediateThreadRelationships,
+  resolveMergeBackTargetThreadId,
+  selectLatestSubagentsByChildThread,
+  threadRelationshipRowStatus,
+} from "./threadRelationships.ts";
 
 describe("thread relationships", () => {
   it.each([["running", "completed"]])(

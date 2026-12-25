@@ -1,19 +1,48 @@
-import { scopedProjectKey, scopeProjectRef, scopeThreadRef } from "@t2code/client-runtime/environment";
+import {
+  scopedProjectKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t2code/client-runtime/environment";
 import type { ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t2code/contracts/environment";
 import type { ThreadGroup } from "@t2code/contracts/orchestrationV2";
 import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
 import type { T2ProjectFile } from "@t2code/contracts/t2ProjectFile";
 import { type AnyRouter, useRouter } from "@tanstack/react-router";
-import { composerDraftHasUserContent, markPromotedDraftThreadByRef, type DraftId, type DraftThreadEnvMode, type DraftThreadState, useComposerDraftStore } from "../composerDraftStore";
+import {
+  composerDraftHasUserContent,
+  markPromotedDraftThreadByRef,
+  type DraftId,
+  type DraftThreadEnvMode,
+  type DraftThreadState,
+  useComposerDraftStore,
+} from "../composerDraftStore";
 import { hasPendingKeys } from "../components/chat/pendingKeys";
 import { countPreparingComposerImages } from "../components/chat/preparingComposerImages";
 import { newDraftId, newThreadId } from "../lib/utils";
 import { orderItemsByPreferredIds } from "../components/Sidebar.logic";
-import { deriveLogicalProjectKeyFromSettings, getProjectOrderKey, resolveGroupDefaultProject, selectProjectGroupingSettings, type ProjectGroupingSettings } from "@t2code/client-runtime/state/project-grouping";
+import {
+  deriveLogicalProjectKeyFromSettings,
+  getProjectOrderKey,
+  resolveGroupDefaultProject,
+  selectProjectGroupingSettings,
+  type ProjectGroupingSettings,
+} from "@t2code/client-runtime/state/project-grouping";
 import { resolveNewThreadEnvMode, resolveProjectSettings } from "@t2code/shared/projectSettings";
-import { readProjects, readThreadShell, readThreadShells, useProjects, useQuietThreadShell } from "../state/entities";
-import { draftModelSelectionApplies, hasExplicitComposerModelSelection, resolveNewDraftStartFromOrigin, resolveNewThreadModelSelectionOverride, threadHasStarted } from "../lib/chatThreadActions";
+import {
+  readProjects,
+  readThreadShell,
+  readThreadShells,
+  useProjects,
+  useQuietThreadShell,
+} from "../state/entities";
+import {
+  draftModelSelectionApplies,
+  hasExplicitComposerModelSelection,
+  resolveNewDraftStartFromOrigin,
+  resolveNewThreadModelSelectionOverride,
+  threadHasStarted,
+} from "../lib/chatThreadActions";
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
 import { trackPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
 import { peekT2ProjectFile, readT2ProjectFile } from "../lib/t2ProjectFileDefaults";

@@ -1,14 +1,51 @@
 import { presentThreadShell } from "@t2code/client-runtime/state/models";
 import { threadKey } from "@t2code/client-runtime/state/entities";
-import { isThreadWorking as isSidebarThreadWorking, sortInboxThreadsByReturn } from "@t2code/client-runtime/state/thread-inbox";
+import {
+  isThreadWorking as isSidebarThreadWorking,
+  sortInboxThreadsByReturn,
+} from "@t2code/client-runtime/state/thread-inbox";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { hasUnseenCompletion, resolveThreadListStatus, shouldRecedeThreadListRow } from "@t2code/client-runtime/state/thread-status";
-import { shouldCreateNewThreadInCurrentProject, resolveScopedNewThreadProjectRef, deleteSelectedThreadEntries, getFallbackThreadIdAfterDelete, pinOrderKeyBetween, resolveSidebarSweepKeys, resolveThreadStatusPill, resolveSidebarDropTarget, sidebarMarkerId, planSidebarGroupMove, planSidebarThreadDrop, applySidebarThreadDrop, resolveSidebarReorderableThreadKeys, sortPinnedThreadsForSidebar, shouldNavigateAfterThreadPark, type SidebarListItem, type SidebarListMarker, type SidebarSection, resolveSidebarDropVerb, groupSidebarThreadsByProject, threadGroupDestinations, withoutRemovedCheckout } from "./Sidebar.logic";
+import {
+  hasUnseenCompletion,
+  resolveThreadListStatus,
+  shouldRecedeThreadListRow,
+} from "@t2code/client-runtime/state/thread-status";
+import {
+  shouldCreateNewThreadInCurrentProject,
+  resolveScopedNewThreadProjectRef,
+  deleteSelectedThreadEntries,
+  getFallbackThreadIdAfterDelete,
+  pinOrderKeyBetween,
+  resolveSidebarSweepKeys,
+  resolveThreadStatusPill,
+  resolveSidebarDropTarget,
+  sidebarMarkerId,
+  planSidebarGroupMove,
+  planSidebarThreadDrop,
+  applySidebarThreadDrop,
+  resolveSidebarReorderableThreadKeys,
+  sortPinnedThreadsForSidebar,
+  shouldNavigateAfterThreadPark,
+  type SidebarListItem,
+  type SidebarListMarker,
+  type SidebarSection,
+  resolveSidebarDropVerb,
+  groupSidebarThreadsByProject,
+  threadGroupDestinations,
+  withoutRemovedCheckout,
+} from "./Sidebar.logic";
 import { scopeThreadRef, scopedThreadKey } from "@t2code/client-runtime/environment";
-import { activeThreadSortKey, sortActiveThreadsByOrderKey, sortPinnedThreadsByOrderKey } from "@t2code/client-runtime/state/thread-sort";
-import { adjacentGroupMembers, placePinnedGroups } from "@t2code/client-runtime/state/thread-groups";
+import {
+  activeThreadSortKey,
+  sortActiveThreadsByOrderKey,
+  sortPinnedThreadsByOrderKey,
+} from "@t2code/client-runtime/state/thread-sort";
+import {
+  adjacentGroupMembers,
+  placePinnedGroups,
+} from "@t2code/client-runtime/state/thread-groups";
 import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 

@@ -1,6 +1,10 @@
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
-import { type VcsError, VcsProcessSpawnError } from "@t2code/contracts/vcs";
-import { VcsProcessExitError, VcsProcessTimeoutError } from "@t2code/contracts";
+import {
+  type VcsError,
+  VcsProcessExitError,
+  VcsProcessSpawnError,
+  VcsProcessTimeoutError,
+} from "@t2code/contracts/vcs";
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -8,9 +12,15 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
-import { providerAuth, type SourceControlProviderDiscoverySpec } from "@t2code/source-control-core/server/discovery";
+import {
+  providerAuth,
+  type SourceControlProviderDiscoverySpec,
+} from "@t2code/source-control-core/server/discovery";
 import type * as SourceControlHost from "@t2code/source-control-core/server/SourceControlHost";
-import { fakeDiscovery, fakeSourceControlProvider } from "@t2code/source-control-testing/fakeSourceControlDriver";
+import {
+  fakeDiscovery,
+  fakeSourceControlProvider,
+} from "@t2code/source-control-testing/fakeSourceControlDriver";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t2code/shared/shell";
 import * as TestSourceControlHost from "@t2code/source-control-testing/TestSourceControlHost";

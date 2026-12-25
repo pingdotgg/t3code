@@ -6,8 +6,21 @@
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import type { IssueActor, IssueCapabilities, IssueComment, IssueEvent, IssueInvolvement, IssueState, IssueViewerPermissions, StandaloneIssueTrackerDescriptor } from "@t2code/contracts/issue";
-import type { IssueTrackerError, StandaloneIssueTrackerApi, TrackerIssueSummary } from "@t2code/source-control-core/server/IssueTracker";
+import type {
+  IssueActor,
+  IssueCapabilities,
+  IssueComment,
+  IssueEvent,
+  IssueInvolvement,
+  IssueState,
+  IssueViewerPermissions,
+  StandaloneIssueTrackerDescriptor,
+} from "@t2code/contracts/issue";
+import type {
+  IssueTrackerError,
+  StandaloneIssueTrackerApi,
+  TrackerIssueSummary,
+} from "@t2code/source-control-core/server/IssueTracker";
 
 import { adfToMarkdown, hasUnwritableContent, markdownToAdf } from "./adf.ts";
 import * as JiraApi from "./JiraApi.ts";

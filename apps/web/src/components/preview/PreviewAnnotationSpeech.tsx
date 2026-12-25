@@ -3,7 +3,10 @@ import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 
 import { scopeProjectRef } from "@t2code/client-runtime/environment";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
-import type { DesktopPreviewAnnotationVoiceConfig, DesktopPreviewAnnotationVoiceEvent } from "@t2code/contracts/ipc";
+import type {
+  DesktopPreviewAnnotationVoiceConfig,
+  DesktopPreviewAnnotationVoiceEvent,
+} from "@t2code/contracts/ipc";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 import { useEffect, useRef } from "react";

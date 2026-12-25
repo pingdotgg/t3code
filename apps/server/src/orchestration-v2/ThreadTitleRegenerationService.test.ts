@@ -1,6 +1,14 @@
 import { assert, describe, it, vi } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { CommandId, EventId, MessageId, ProjectId, ProviderThreadId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  CommandId,
+  EventId,
+  MessageId,
+  ProjectId,
+  ProviderThreadId,
+  RunId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import type { ChatAttachment } from "@t2code/contracts/chatAttachment";
 import { TextGenerationError } from "@t2code/contracts/git";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
@@ -20,7 +28,14 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as ThreadTitleRegeneration from "./ThreadTitleRegenerationService.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-import { makeMessage, makeProviderThread, makeRun, messageUpdatedEvent, providerThreadUpdatedEvent, runEvent } from "../../testkit/PersistenceFixtures.ts";
+import {
+  makeMessage,
+  makeProviderThread,
+  makeRun,
+  messageUpdatedEvent,
+  providerThreadUpdatedEvent,
+  runEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import { placeholderThreadTitle } from "./placeholderThreadTitle.ts";
 import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";

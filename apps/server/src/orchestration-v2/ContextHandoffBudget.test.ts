@@ -1,13 +1,35 @@
 import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import { assert, describe, it } from "@effect/vitest";
-import { ContextHandoffId, MessageId, ProviderThreadId, RunId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import {
+  ContextHandoffId,
+  MessageId,
+  ProviderThreadId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
 import type { ChatAttachment } from "@t2code/contracts/chatAttachment";
-import { OrchestrationV2ContextHandoff, type OrchestrationV2HistoricalMessage, type OrchestrationV2ProviderThread } from "@t2code/contracts/orchestrationV2";
+import {
+  OrchestrationV2ContextHandoff,
+  type OrchestrationV2HistoricalMessage,
+  type OrchestrationV2ProviderThread,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { contextUsageForHandoff, DEFAULT_HANDOFF_TOKEN_CAP, handoffBudget, handoffByteCap, handoffCoverage, historyCost, historyResponseItems, limitCommandOutput, selectHistory, historicalMessage } from "@t2code/provider-core/server/handoffBudget";
+import {
+  contextUsageForHandoff,
+  DEFAULT_HANDOFF_TOKEN_CAP,
+  handoffBudget,
+  handoffByteCap,
+  handoffCoverage,
+  historyCost,
+  historyResponseItems,
+  limitCommandOutput,
+  selectHistory,
+  historicalMessage,
+} from "@t2code/provider-core/server/handoffBudget";
 import { projectContextHandoffForWire } from "./WireProjection.ts";
 import { deliverContextHandoffs } from "./ContextHandoffDelivery.ts";
 

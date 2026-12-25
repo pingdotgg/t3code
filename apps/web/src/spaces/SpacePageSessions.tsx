@@ -8,7 +8,7 @@ import {
   spacePageSessionStatusLabel,
   type SpacePageSessionStatus,
 } from "@t2code/client-runtime/spaces";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpacePageId, SpacePageSession } from "@t2code/contracts/spaces";
 import { useState } from "react";
 

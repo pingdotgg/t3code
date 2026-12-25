@@ -1,8 +1,19 @@
 import "../../composer-markdown-math";
 import { resolveUserMessagePresentation } from "@t2code/client-runtime/user-message";
-import { EnvironmentContextRecord, ThreadContextRecord, type OrchestrationMessageContext } from "@t2code/contracts/composerContext";
-import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT, collectComposerContextReferences, replaceComposerContextReferences } from "@t2code/shared/composerContextReferences";
-import { indexOfStandaloneTerminalLabel, legacyReviewCommentSpans } from "@t2code/shared/composerContextLegacy";
+import {
+  EnvironmentContextRecord,
+  ThreadContextRecord,
+  type OrchestrationMessageContext,
+} from "@t2code/contracts/composerContext";
+import {
+  ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+  collectComposerContextReferences,
+  replaceComposerContextReferences,
+} from "@t2code/shared/composerContextReferences";
+import {
+  indexOfStandaloneTerminalLabel,
+  legacyReviewCommentSpans,
+} from "@t2code/shared/composerContextLegacy";
 import { restoreTrailingTokenSpace } from "@t2code/shared/composerInlineTokens";
 import { trimMessageText } from "@t2code/shared/model";
 import * as Schema from "effect/Schema";

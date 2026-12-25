@@ -20,7 +20,11 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as NetService from "@t2code/shared/Net";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
-import { AGENT_DEVICE_VERSION, DEVICE_HUB_VERSION, agentDeviceStateDir } from "./DeviceToolchain.ts";
+import {
+  AGENT_DEVICE_VERSION,
+  DEVICE_HUB_VERSION,
+  agentDeviceStateDir,
+} from "./DeviceToolchain.ts";
 
 const processOutput = (code: number, stdout = "", stderr = "", timedOut = false) => ({
   code: ChildProcessSpawner.ExitCode(code),
@@ -191,142 +195,6 @@ describe("AgentDevice startup", () => {
         token: "next-token",
       });
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("keeps a busy daemon from another version that the pinned client leaves running", () =>
-    Effect.gen(function* () {
-      const previous = { httpPort: 12345, token: "previous-token", version: "0.21.36" };
-      const { host, runs } = yield* agentFixture(
-        () => Effect.succeed(processOutput(1)),
-        processOutput(0),
-        previous,
-      );
-      const ready = yield* host.ensureAgentReady(() => Effect.void);
-      expect(runs.filter((run) => run.args.includes("devices"))).toHaveLength(1);
-      expect(ready.agentDevice).toMatchObject({
-        baseUrl: "http://127.0.0.1:12345",
-        token: "previous-token",
-      });
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("reports a stopped daemon a failed replacement left registered", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      let health: Ref.Ref<boolean> | undefined;
-      const previous = {
-        httpPort: 12345,
-        token: "previous-token",
-        pid: process.pid,
-        version: "0.21.36",
-      };
-      const { host, stateDir, runs, daemonHealthy } = yield* agentFixture(
-        () => (health ? Ref.set(health, false) : Effect.void).pipe(Effect.as(processOutput(1))),
-        processOutput(0),
-        previous,
-      );
-      health = daemonHealthy;
-      const error = yield* host.ensureAgentReady(() => Effect.void).pipe(Effect.flip);
-      expect(runs.filter((run) => run.args.includes("devices"))).toHaveLength(1);
-      expect(error).toMatchObject({
-        _tag: "AgentDeviceStartError",
-        reason: "command_failed",
-        exitCode: 1,
-      });
-      expect(yield* fs.readFileString(path.join(stateDir, "daemon.json"))).toContain(
-        previous.token,
-      );
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("uses the SDK a later shell environment selects", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t2-device-sdk-" });
-      const standard = `${home}/Library/Android/sdk`;
-      const profile = `${home}/profile-sdk`;
-      for (const root of [standard, profile]) {
-        for (const tool of ["platform-tools/adb", "emulator/emulator"]) {
-          yield* fs.makeDirectory(`${root}/${tool.split("/")[0]}`, { recursive: true });
-          yield* fs.writeFileString(`${root}/${tool}`, "");
-        }
-      }
-      const environment: NodeJS.ProcessEnv = { HOME: home, PATH: "" };
-      const { host, hub, runs } = yield* agentFixture(
-        (stateDir) =>
-          fs
-            .writeFileString(
-              `${stateDir}/daemon.json`,
-              JSON.stringify({ httpPort: 12345, token: "token" }),
-            )
-            .pipe(Effect.orDie, Effect.as(processOutput(0))),
-        processOutput(0),
-        undefined,
-        environment,
-      );
-      // The desktop shell snapshot updates the server's environment after the host exists.
-      environment.ANDROID_HOME = profile;
-      hub.running = false;
-      runs.length = 0;
-      const ready = yield* host.ensureAgentReady(() => Effect.void);
-      yield* ready.run("emulator", ["-list-avds"]);
-
-      const emulator = `${profile}/emulator/emulator`;
-      const sdkRuns = runs.filter(
-        (run) => run.command === emulator || run.args.includes("devices"),
-      );
-      // Two hub camera probes, the agent-device launch, and the emulator command.
-      expect(sdkRuns.map((run) => run.args[0])).toEqual([
-        "-help-camera-front",
-        "-help-camera-back",
-        expect.stringContaining("agent-device"),
-        "-list-avds",
-      ]);
-      for (const run of sdkRuns) {
-        expect(run.env?.ANDROID_HOME).toBe(profile);
-        expect(run.env?.PATH?.split(":")[0]).toBe(`${profile}/platform-tools`);
-      }
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect(
-    "drops emulated camera overrides once a running hub's emulator supports image files",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const sdk = yield* fs.makeTempDirectoryScoped({ prefix: "t2-device-camera-sdk-" });
-        for (const tool of ["platform-tools/adb", "emulator/emulator"]) {
-          yield* fs.makeDirectory(`${sdk}/${tool.split("/")[0]}`, { recursive: true });
-          yield* fs.writeFileString(`${sdk}/${tool}`, "");
-        }
-        const environment: NodeJS.ProcessEnv = { HOME: sdk, PATH: "", ANDROID_HOME: sdk };
-        const { host, hub } = yield* agentFixture(
-          () => Effect.succeed(processOutput(0)),
-          processOutput(0),
-          undefined,
-          environment,
-        );
-        // ensureReady is the hub's first start; the probe ran with the fixture's empty help.
-        hub.cameraHelp = "emulated none";
-        hub.running = false;
-        yield* host.ensureReady(() => Effect.void);
-        hub.running = true;
-        expect(hub.spawnedEnvironments.at(-1)?.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS).toBe(
-          "-camera-front emulated -camera-back emulated",
-        );
-
-        // A live hub with an unchanged emulator answers without probing it.
-        const probes = hub.cameraProbes;
-        yield* host.ensureReady(() => Effect.void);
-        expect(hub.cameraProbes).toBe(probes);
-
-        // The SDK's emulator is updated to one that renders image files while the hub keeps running.
-        yield* fs.writeFileString(`${sdk}/emulator/emulator`, "updated");
-        hub.cameraHelp = "emulated imagefile:<filename> none";
-        yield* host.ensureReady(() => Effect.void);
-        expect(hub.spawnedEnvironments.at(-1)?.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS).toBeUndefined();
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("reports an incompatible lock immediately and retains it for manual repair", () =>

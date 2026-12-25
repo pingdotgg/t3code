@@ -9,7 +9,7 @@ import {
   type SpaceKnownDatabaseView,
   type SpacePropertyId,
 } from "@t2code/contracts/spaces";
-import type { SpaceSharedFormQuestion } from "@t2code/contracts";
+import type { SpaceSharedFormQuestion } from "@t2code/contracts/spacePageShareForm";
 import type * as Schema from "effect/Schema";
 
 import { knownProperty } from "./schema.ts";

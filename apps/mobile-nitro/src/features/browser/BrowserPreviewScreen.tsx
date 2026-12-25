@@ -18,7 +18,11 @@ import { BrowserChrome, browserInk, RoundButton } from "./BrowserChrome.tsx";
 import { BrowserTabMenu } from "./BrowserTabMenu.tsx";
 import { browserTabTitle, browserTabUrl, latestBrowserTab } from "./browserTabs.ts";
 import { openLocalPreview } from "./openLocalPreview.ts";
-import { type PreviewPictureInPictureState, PreviewStream, type PreviewStreamRef } from "./PreviewStream.tsx";
+import {
+  type PreviewPictureInPictureState,
+  PreviewStream,
+  type PreviewStreamRef,
+} from "./PreviewStream.tsx";
 import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
 
 const NO_PICTURE_IN_PICTURE: PreviewPictureInPictureState = { supported: false, active: false };

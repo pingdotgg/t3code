@@ -1,7 +1,41 @@
 import { useAtomValue } from "@effect/atom-react";
-import { addProjectRemoteSourceLabel, addProjectRemoteSourcePathHint, addProjectRemoteSourceProvider, type AddProjectRemoteSource, buildAddProjectRemoteSourceReadiness, buildProjectCreateCommand, canCreateProjectInEnvironment, defaultHostCloneUrl, getAddProjectInitialQuery, getCloneDestinationBrowsePath, getCloneDestinationPath, getCloneDirectoryName, getCloneDirectoryPath, getDefaultCloneUrl, getNewProjectPathPreview, getNewProjectPublishTarget, getNewProjectPublishTargets, getNewProjectRepository, githubIncompleteOwnerRepositoryMessage, isMissingCloneParentBrowseFailure, normalizePastedCloneUrl, parseAddProjectRemoteSource, resolveAddProjectEnvironment, resolveAddProjectPath, sortAddProjectProviderSources } from "@t2code/client-runtime/operations/projects";
-import { filterFilesystemBrowseEntries, getFilesystemBrowsePath } from "@t2code/client-runtime/state/filesystem";
-import { appendBrowsePathSegment, inferProjectTitleFromPath, isExplicitRelativeProjectPath, isWindowsPlatform } from "@t2code/client-runtime/state/projects";
+import {
+  addProjectRemoteSourceLabel,
+  addProjectRemoteSourcePathHint,
+  addProjectRemoteSourceProvider,
+  type AddProjectRemoteSource,
+  buildAddProjectRemoteSourceReadiness,
+  buildProjectCreateCommand,
+  canCreateProjectInEnvironment,
+  defaultHostCloneUrl,
+  getAddProjectInitialQuery,
+  getCloneDestinationBrowsePath,
+  getCloneDestinationPath,
+  getCloneDirectoryName,
+  getCloneDirectoryPath,
+  getDefaultCloneUrl,
+  getNewProjectPathPreview,
+  getNewProjectPublishTarget,
+  getNewProjectPublishTargets,
+  getNewProjectRepository,
+  githubIncompleteOwnerRepositoryMessage,
+  isMissingCloneParentBrowseFailure,
+  normalizePastedCloneUrl,
+  parseAddProjectRemoteSource,
+  resolveAddProjectEnvironment,
+  resolveAddProjectPath,
+  sortAddProjectProviderSources,
+} from "@t2code/client-runtime/operations/projects";
+import {
+  filterFilesystemBrowseEntries,
+  getFilesystemBrowsePath,
+} from "@t2code/client-runtime/state/filesystem";
+import {
+  appendBrowsePathSegment,
+  inferProjectTitleFromPath,
+  isExplicitRelativeProjectPath,
+  isWindowsPlatform,
+} from "@t2code/client-runtime/state/projects";
 import { executeAtomQuery, runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope } from "@t2code/contracts/auth";
 import { CommandId, ProjectId, type EnvironmentId } from "@t2code/contracts/baseSchemas";
@@ -36,7 +70,17 @@ import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, dismissKeyboard } from "../../ui/uikit.ts";
 import { Note, SettingsPage } from "../settings/controls.tsx";
-import { type AddProjectEnvironment, addProjectEnvironmentsAtom, type AnyStack, failureMessage, NOT_ARRIVED_MESSAGE, openExistingProject, openNewChatOnProject, sortAddProjectEnvironmentsByLabel, suggestAppAccessForRemote } from "./addProject.ts";
+import {
+  type AddProjectEnvironment,
+  addProjectEnvironmentsAtom,
+  type AnyStack,
+  failureMessage,
+  NOT_ARRIVED_MESSAGE,
+  openExistingProject,
+  openNewChatOnProject,
+  sortAddProjectEnvironmentsByLabel,
+  suggestAppAccessForRemote,
+} from "./addProject.ts";
 
 const NO_RESULT = Atom.make(AsyncResult.initial<never>()).pipe(
   Atom.withLabel("nitro:add-project:none"),

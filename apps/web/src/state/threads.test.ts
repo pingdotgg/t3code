@@ -1,10 +1,31 @@
-import { BearerConnectionProfile, BearerConnectionTarget, PrimaryConnectionTarget, RelayConnectionTarget, SshConnectionTarget, type ConnectionCatalogEntry } from "@t2code/client-runtime/connection";
+import {
+  BearerConnectionProfile,
+  BearerConnectionTarget,
+  PrimaryConnectionTarget,
+  RelayConnectionTarget,
+  SshConnectionTarget,
+  type ConnectionCatalogEntry,
+} from "@t2code/client-runtime/connection";
 import type { EnvironmentCatalogState } from "@t2code/client-runtime/state/connections";
 import { presentThreadShell } from "@t2code/client-runtime/state/models";
 import { resolveThreadListStatus } from "@t2code/client-runtime/state/thread-status";
-import { EMPTY_ENVIRONMENT_THREAD_STATE, type EnvironmentThreadState, ThreadSyncError } from "@t2code/client-runtime/state/threads";
-import { EnvironmentId, MessageId, ProjectId, RunId, RuntimeRequestId, ThreadId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2PendingRuntimeRequestSummary, OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
+import {
+  EMPTY_ENVIRONMENT_THREAD_STATE,
+  type EnvironmentThreadState,
+  ThreadSyncError,
+} from "@t2code/client-runtime/state/threads";
+import {
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
+import type {
+  OrchestrationV2PendingRuntimeRequestSummary,
+  OrchestrationV2ThreadShell,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
@@ -16,7 +37,11 @@ import { describe, expect, it } from "vite-plus/test";
 import { resolveBackgroundThreadRequest } from "../components/backgroundThreadAnnouncement";
 import { desktopLocalConnectionId } from "../connection/desktopLocal";
 import { makeThreadProjectionFixture } from "../test-fixtures";
-import { createLocalKeepAliveEnvironmentIdsAtom, createRunningThreadKeepAliveAtom, localKeepAliveEnvironmentIds } from "./threads";
+import {
+  createLocalKeepAliveEnvironmentIdsAtom,
+  createRunningThreadKeepAliveAtom,
+  localKeepAliveEnvironmentIds,
+} from "./threads";
 
 const LOCAL = EnvironmentId.make("local");
 const WSL = EnvironmentId.make("local-wsl");

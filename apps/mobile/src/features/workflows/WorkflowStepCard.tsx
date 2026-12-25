@@ -1,11 +1,25 @@
-import { buildWorkflowFeed, buildWorkflowTimeline, workflowRunChildren, workflowAgentSummary, isOwnWorkflowAnswer, workflowAnswer, workflowWithdrawal, type WorkflowBeat, type WorkflowRunNode } from "@t2code/client-runtime/workflows";
+import {
+  buildWorkflowFeed,
+  buildWorkflowTimeline,
+  workflowRunChildren,
+  workflowAgentSummary,
+  isOwnWorkflowAnswer,
+  workflowAnswer,
+  workflowWithdrawal,
+  type WorkflowBeat,
+  type WorkflowRunNode,
+} from "@t2code/client-runtime/workflows";
 import { answeredAgo, answeredByAgo, answeredByYouAgo } from "@t2code/client-runtime/relative-time";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import { resolveLinkedThreadOpen } from "@t2code/client-runtime/linked-thread";
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { WorkflowRunDetail } from "@t2code/contracts/workflow";
-import { isAtomCommandInterrupted, atomCommandFailureMessage, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  atomCommandFailureMessage,
+  type AtomCommandResult,
+} from "@t2code/client-runtime/state/runtime";
 import { getMessages, useGT } from "gt-react-native";
 import type { ReactNode } from "react";
 import { View } from "react-native";

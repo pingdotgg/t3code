@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t2code/contracts";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import * as Option from "effect/Option";
 
 import { useProject, useQuietThreadShell } from "./entities";

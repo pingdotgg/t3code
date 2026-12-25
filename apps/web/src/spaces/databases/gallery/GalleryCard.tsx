@@ -2,7 +2,7 @@ import { T } from "gt-react";
 import { rowTitle } from "@t2code/client-runtime/spaces";
 import { PlusIcon } from "lucide-react";
 import { memo } from "react";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceCardPreview, SpacePageId } from "@t2code/contracts/spaces";
 
 import { Skeleton } from "~/components/ui/skeleton";

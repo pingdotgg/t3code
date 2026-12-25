@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { getCloneDirectoryName, projectSubdirectory } from "@t2code/client-runtime/operations/projects";
+import {
+  getCloneDirectoryName,
+  projectSubdirectory,
+} from "@t2code/client-runtime/operations/projects";
 import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope } from "@t2code/contracts/auth";
 import type { EnvironmentId, ProjectId, TurnItemId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
@@ -13,7 +16,11 @@ import { Text, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
-import { environmentProjects, environmentThreadShells, projectAtomOrNone } from "../../state/threads.ts";
+import {
+  environmentProjects,
+  environmentThreadShells,
+  projectAtomOrNone,
+} from "../../state/threads.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";

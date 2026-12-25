@@ -8,9 +8,15 @@ import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 
 import { useClientSettings } from "../../hooks/useSettings";
-import { defaultModelSelectionsAreMixed, getCustomModelOptionsByInstance } from "../../modelSelection";
+import {
+  defaultModelSelectionsAreMixed,
+  getCustomModelOptionsByInstance,
+} from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
-import { useEnvironmentProvidersIgnoringCheckedAt, useEnvironments } from "../../state/environments";
+import {
+  useEnvironmentProvidersIgnoringCheckedAt,
+  useEnvironments,
+} from "../../state/environments";
 import { firstManagedDenial } from "../../state/managedPolicy";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { resolveEnvModeLabel, WORKTREE_SUBMODULES_LABELS } from "../BranchToolbar.logic";
@@ -26,9 +32,19 @@ import type { ProjectSettingsCategory } from "./ProjectSettingsPanel";
 import { ProjectSourceControlAccountRow } from "./SourceControlAccountSettings";
 import { useSearchableSetting } from "./settingsSearch";
 import { useSettingsScope } from "./SettingsScopeContext";
-import { SETTINGS_PICKER_TRIGGER_CLASSNAME, SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
+import {
+  SETTINGS_PICKER_TRIGGER_CLASSNAME,
+  SettingResetButton,
+  SettingsRow,
+  SettingsSection,
+} from "./settingsLayout";
 import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
-import { useScopedSettings, useScopedSettingsMixed, useScopedSettingSource, useUpdateScopedSettings } from "./useScopedSettings";
+import {
+  useScopedSettings,
+  useScopedSettingsMixed,
+  useScopedSettingSource,
+  useUpdateScopedSettings,
+} from "./useScopedSettings";
 
 const WORKTREE_SUBMODULES_OPTIONS = ["recursive", "top-level", "none"] as const;
 function isWorktreeSubmodules(value: string | null): value is WorktreeSubmodules {

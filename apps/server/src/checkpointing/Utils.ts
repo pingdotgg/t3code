@@ -1,5 +1,5 @@
 import * as Base64Url from "effect/encoding/Base64Url";
-import { CheckpointRef, type ThreadId } from "@t2code/contracts";
+import { CheckpointRef, type ThreadId } from "@t2code/contracts/baseSchemas";
 
 const CHECKPOINT_REFS_PREFIX = "refs/t2/checkpoints";
 

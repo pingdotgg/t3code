@@ -15,16 +15,32 @@ import { makeLazyProviderAdapter } from "@t2code/provider-core/server/lazyAdapte
 import { acpSelectionTransition } from "@t2code/provider-core/server/selectionTransition";
 import type { FxAdapterDriverEnv } from "./adapter.ts";
 import { ProviderDriverError } from "@t2code/provider-core/server/errors";
-import { buildInitialFxProviderSnapshot, checkFxProviderStatus, readFxDefaultChoice } from "./status.ts";
+import {
+  buildInitialFxProviderSnapshot,
+  checkFxProviderStatus,
+  readFxDefaultChoice,
+} from "./status.ts";
 import { makeManagedServerProvider } from "@t2code/provider-core/server/managedProvider";
-import { defaultProviderContinuationIdentity, type ProviderDriver, type ProviderInstance } from "@t2code/provider-core/server/driver";
+import {
+  defaultProviderContinuationIdentity,
+  type ProviderDriver,
+  type ProviderInstance,
+} from "@t2code/provider-core/server/driver";
 import { withInstanceIdentity } from "@t2code/provider-core/server/instanceIdentity";
 import { mergeProviderInstanceEnvironment } from "@t2code/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t2code/provider-core/server/pathExpansion";
 import { discoverFxSkills } from "./skills.ts";
-import { enrichProviderSnapshotWithVersionAdvisory, makeCachedProviderMaintenanceResolution, resolveProviderMaintenanceCapabilitiesEffect } from "@t2code/provider-core/server/maintenanceResolver";
+import {
+  enrichProviderSnapshotWithVersionAdvisory,
+  makeCachedProviderMaintenanceResolution,
+  resolveProviderMaintenanceCapabilitiesEffect,
+} from "@t2code/provider-core/server/maintenanceResolver";
 import { fetchLatestFxVersion, makeFxMaintenance } from "./maintenance.ts";
-import { haveProviderSnapshotSettingsChanged, makeProviderSnapshotSettingsSource, type ProviderSnapshotSettings } from "@t2code/provider-core/server/snapshotSettings";
+import {
+  haveProviderSnapshotSettingsChanged,
+  makeProviderSnapshotSettingsSource,
+  type ProviderSnapshotSettings,
+} from "@t2code/provider-core/server/snapshotSettings";
 import type { ProviderTextGeneration } from "@t2code/provider-core/server/textGeneration";
 import { FX_DRIVER_KIND, FxProviderCapabilities } from "./constants.ts";
 

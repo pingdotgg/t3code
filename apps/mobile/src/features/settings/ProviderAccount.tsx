@@ -1,5 +1,5 @@
-import { canSignOutOfAcpAgent } from "@t3tools/client-runtime/acp-sessions";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { canSignOutOfAcpAgent } from "@t2code/client-runtime/acp-sessions";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import {
   CHATGPT_ACCOUNT_HINT,
   CHATGPT_SIGN_OUT_HINT,
@@ -7,23 +7,20 @@ import {
   chatGptSignOutWarning,
   savedChatGptAccounts,
   signInChoices,
-} from "@t3tools/client-runtime/chatgpt-accounts";
-import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
+} from "@t2code/client-runtime/chatgpt-accounts";
+import { isProviderCheckPending } from "@t2code/client-runtime/state/provider-instance-display";
 import { useMessages, T, useGT, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
   type AtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
-import {
-  providerInstallStep,
-  providerNeedsInstall,
-} from "@t3tools/client-runtime/provider-install";
-import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
-import type { AcpRegistryUrlAuthAction } from "@t3tools/contracts/acpRegistry";
-import type { ProviderAuthResponse } from "@t3tools/contracts/providerSetup";
-import type { ServerProvider } from "@t3tools/contracts/server";
+} from "@t2code/client-runtime/state/runtime";
+import { providerInstallStep, providerNeedsInstall } from "@t2code/client-runtime/provider-install";
+import { PROVIDER_DISPLAY_NAMES } from "@t2code/contracts/model";
+import type { AcpRegistryUrlAuthAction } from "@t2code/contracts/acpRegistry";
+import type { ProviderAuthResponse } from "@t2code/contracts/providerSetup";
+import type { ServerProvider } from "@t2code/contracts/server";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
@@ -216,7 +213,7 @@ export function ProviderAccount({
             : signedOutOfAgent
               ? gt`Signed out`
               : needsExternalSetup
-                ? gt`Sign in outside ${{ product: "T3 Code" }}`
+                ? gt`Sign in outside ${{ product: "T2 Code" }}`
                 : install !== null && install.kind !== "offer"
                   ? install.status
                   : isProviderCheckPending(provider)

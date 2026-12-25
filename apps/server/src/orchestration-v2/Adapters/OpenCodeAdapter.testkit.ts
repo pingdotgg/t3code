@@ -1,7 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import type { OpencodeClient } from "@opencode-ai/sdk/v2";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ProviderReplayEntry, type ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
+import {
+  ProviderReplayEntry,
+  type ProviderReplayTranscript,
+} from "@t2code/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Duration from "effect/Duration";
 import * as Layer from "effect/Layer";
@@ -16,7 +19,11 @@ import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import { ProviderAdapterDriverCreateError } from "@t2code/provider-core/server/adapterDriver";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import { type OrchestratorV2ProviderReplayHarness } from "../../../testkit/ProviderReplayHarness.ts";
-import { OPENCODE_DEFAULT_INSTANCE_ID, OPENCODE_PROVIDER, OPENCODE_SDK_PROTOCOL } from "@t2code/provider-opencode/testing";
+import {
+  OPENCODE_DEFAULT_INSTANCE_ID,
+  OPENCODE_PROVIDER,
+  OPENCODE_SDK_PROTOCOL,
+} from "@t2code/provider-opencode/testing";
 
 const OPENCODE_SDK_REPLAY_PROTOCOL = OPENCODE_SDK_PROTOCOL;
 

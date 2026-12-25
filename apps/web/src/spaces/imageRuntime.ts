@@ -1,8 +1,5 @@
-import {
-  type EnvironmentId,
-  AuthOrchestrationReadScope,
-  AuthOrchestrationOperateScope,
-} from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { AuthOrchestrationReadScope, AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
 import {
   SpaceImageUploads,
   SpaceImagePreviewBudget,
@@ -16,7 +13,8 @@ import {
 } from "@t2code/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
-import { type Atom, type AtomRegistry } from "effect/reactivity";
+import type * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { spacesEnvironment } from "../state/spaces";
 import { environmentSession, sessionHasScope } from "../state/session";
 import { environmentPresentations } from "../state/presentation";

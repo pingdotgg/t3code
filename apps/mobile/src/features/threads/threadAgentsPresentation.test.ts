@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
-import { deriveWorkflowGroups, projectedSubagentsToRuntime } from "@t2code/client-runtime/state/subagentRuntime";
+import {
+  deriveWorkflowGroups,
+  projectedSubagentsToRuntime,
+} from "@t2code/client-runtime/state/subagentRuntime";
 import type { OrchestrationV2SubagentWorkflow } from "@t2code/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 

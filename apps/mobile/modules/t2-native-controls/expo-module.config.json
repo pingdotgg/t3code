@@ -14,7 +14,8 @@
       "expo.modules.t2nativecontrols.T2WorkspaceNavigationModule",
       "expo.modules.t2nativecontrols.T2KeyboardCommandsModule",
       "expo.modules.t2nativecontrols.T2FoldPostureModule",
-      "expo.modules.t2nativecontrols.T2SecretInputModule"
+      "expo.modules.t2nativecontrols.T2SecretInputModule",
+      "expo.modules.t2nativecontrols.T2StoreUpdateModule"
     ]
   }
 }

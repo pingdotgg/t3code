@@ -1,26 +1,76 @@
 import { providerVersionState } from "@t2code/client-runtime/provider-update";
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
-import { ENVIRONMENT_VARIABLE_NAME_PLACEHOLDER, type EnvironmentDraftRow, environmentRowBlocksPublish, makeEnvironmentDraftRow, nextProviderEnvironmentWithFieldSecret, nextProviderEnvironmentWithFieldValue, patchEnvironmentRow, providerEnvironmentWithoutNames, publishEnvironmentRows, reconcileEnvironmentDraft, seedEnvironmentDraft, withEnvironmentRowSecret } from "@t2code/client-runtime/provider-environment-variables";
-import { isProviderSwitchFixed, managedInstanceLocks, managedProviderEnableDenial, readCodexSetupMode, readProviderConfigText, withProviderAccentColor, withProviderConfig, withProviderDisplayName, withProviderEnabled, withGenericProviderEnvironment, withProviderEnvironment } from "@t2code/client-runtime/provider-instance-settings";
+import {
+  ENVIRONMENT_VARIABLE_NAME_PLACEHOLDER,
+  type EnvironmentDraftRow,
+  environmentRowBlocksPublish,
+  makeEnvironmentDraftRow,
+  nextProviderEnvironmentWithFieldSecret,
+  nextProviderEnvironmentWithFieldValue,
+  patchEnvironmentRow,
+  providerEnvironmentWithoutNames,
+  publishEnvironmentRows,
+  reconcileEnvironmentDraft,
+  seedEnvironmentDraft,
+  withEnvironmentRowSecret,
+} from "@t2code/client-runtime/provider-environment-variables";
+import {
+  isProviderSwitchFixed,
+  managedInstanceLocks,
+  managedProviderEnableDenial,
+  readCodexSetupMode,
+  readProviderConfigText,
+  withProviderAccentColor,
+  withProviderConfig,
+  withProviderDisplayName,
+  withProviderEnabled,
+  withGenericProviderEnvironment,
+  withProviderEnvironment,
+} from "@t2code/client-runtime/provider-instance-settings";
 import { deriveProviderSettingsFields } from "@t2code/client-runtime/provider-settings-form";
-import { getProviderInstanceSummary, getProviderStatusKey, getProviderVersionLabel, providerAuthLabel } from "@t2code/client-runtime/provider-status";
+import {
+  getProviderInstanceSummary,
+  getProviderStatusKey,
+  getProviderVersionLabel,
+  providerAuthLabel,
+} from "@t2code/client-runtime/provider-status";
 import { Spinner } from "~/components/ui/spinner";
 
-import { AlertTriangleIcon, CheckIcon, ArrowUpCircleIcon, CopyIcon, DownloadIcon, ExternalLinkIcon, LayersIcon, PlusIcon, Trash2Icon, XIcon, LockIcon, LockOpenIcon } from "lucide-react";
+import {
+  AlertTriangleIcon,
+  CheckIcon,
+  ArrowUpCircleIcon,
+  CopyIcon,
+  DownloadIcon,
+  ExternalLinkIcon,
+  LayersIcon,
+  PlusIcon,
+  Trash2Icon,
+  XIcon,
+  LockIcon,
+  LockOpenIcon,
+} from "lucide-react";
 import { Fragment, useState, type ReactElement, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import type { AcpRegistryUrlAuthAction } from "@t2code/contracts/acpRegistry";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
-import { isProviderDriverKind, type ProviderInstanceConfig, type ProviderInstanceEnvironmentVariable, type ProviderInstanceId, type ProviderDriverKind } from "@t2code/contracts/providerInstance";
+import {
+  isProviderDriverKind,
+  type ProviderInstanceConfig,
+  type ProviderInstanceEnvironmentVariable,
+  type ProviderInstanceId,
+  type ProviderDriverKind,
+} from "@t2code/contracts/providerInstance";
 import type { SecretReference } from "@t2code/contracts/secretReference";
 import type { ServerProvider } from "@t2code/contracts/server";
 import { resolveProviderInstanceEnabled } from "@t2code/contracts/settings";
-import { isProviderDriverKind, resolveProviderInstanceEnabled, type ProviderInstanceConfig, type ProviderInstanceEnvironmentVariable, type ProviderInstanceId, type AcpRegistryUrlAuthAction, type EnvironmentId, type ProjectId, type ProviderDriverKind, type SecretReference, type ServerProvider, type ServerProviderModel } from "@t2code/contracts";
 
-import { readInstanceCustomModels, withCustomModels } from "@t2code/client-runtime/custom-model-editor";
+import {
+  readInstanceCustomModels,
+  withCustomModels,
+} from "@t2code/client-runtime/custom-model-editor";
 import { providerModelsForDisplay } from "@t2code/client-runtime/provider-models";
 import type { CustomModelDefinition } from "@t2code/shared/model";
-import { type CustomModelDefinition, readCustomModelEntries, toCustomModelSetting } from "@t2code/shared/model";
 import { cn } from "../../lib/utils";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -33,10 +83,12 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Switch } from "../ui/switch";
 import { ManagedControl, ManagedNotice } from "../ManagedPolicy";
 import { useManagedPolicy } from "../../state/managedPolicy";
-import { disallowedProviderMessage, isManagedDriverAllowed } from "@t2code/contracts";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import type {
+  ProviderClientDefinition,
+  ProviderEnvironmentField,
+} from "@t2code/provider-core/client";
 import { ProviderSettingsForm } from "./ProviderSettingsForm";
-import type { ProviderClientDefinition, ProviderEnvironmentField } from "@t2code/provider-core/client";
 import { ProviderModelsSection } from "./ProviderModelsSection";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
@@ -46,7 +98,12 @@ import { UsageAccessReads } from "../usage/UsageAccessReads";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { AcpSessionManagementSection } from "./AcpSessionManagementSection";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
-import { type CustomModelSave, customModelsKey, pendingCustomModelSaves, settleCustomModelSave } from "./customModelSaves.logic";
+import {
+  type CustomModelSave,
+  customModelsKey,
+  pendingCustomModelSaves,
+  settleCustomModelSave,
+} from "./customModelSaves.logic";
 import { PROVIDER_STATUS_STYLES } from "./providerStatus";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 

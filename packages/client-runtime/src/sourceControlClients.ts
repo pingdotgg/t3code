@@ -1,8 +1,17 @@
 import { builtInSourceControlDefinitions } from "@t2code/source-control-definitions/registry";
-import { HostCredentialSettings, readSourceControlHostSettings, type SourceControlAppSignIn, type SourceControlDefinition } from "@t2code/source-control-core/shared/definition";
+import {
+  HostCredentialSettings,
+  readSourceControlHostSettings,
+  type SourceControlAppSignIn,
+  type SourceControlDefinition,
+} from "@t2code/source-control-core/shared/definition";
 import { PullRequestUnavailableError } from "@t2code/contracts/pullRequest";
 import type { ServerSettings } from "@t2code/contracts/settings";
-import type { SourceControlAppAccessInput, SourceControlProviderDiscoveryItem, SourceControlProviderKind } from "@t2code/contracts/sourceControl";
+import type {
+  SourceControlAppAccessInput,
+  SourceControlProviderDiscoveryItem,
+  SourceControlProviderKind,
+} from "@t2code/contracts/sourceControl";
 import { parseGitRemoteRepository } from "@t2code/shared/git";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -10,7 +19,21 @@ import { mSource, msg, type M } from "gt-i18n";
 
 import { sourceControlInstallHintText } from "./contractLabels.ts";
 
-export { isMonochromeSourceControlIcon, UNKNOWN_SOURCE_CONTROL_CLIENT, type ChangeRequestLink, type ChangeRequestTerminology, hostAccountsFor, type HostAccountChoice, type HostCredentialSettings, type ParsedChangeRequestUrl, type ReferenceAutolink, type SourceControlAppSignIn, type SourceControlDefinition, type SourceControlHostCredentials, type SourceControlIcon } from "@t2code/source-control-core/shared/definition";
+export {
+  isMonochromeSourceControlIcon,
+  UNKNOWN_SOURCE_CONTROL_CLIENT,
+  type ChangeRequestLink,
+  type ChangeRequestTerminology,
+  hostAccountsFor,
+  type HostAccountChoice,
+  type HostCredentialSettings,
+  type ParsedChangeRequestUrl,
+  type ReferenceAutolink,
+  type SourceControlAppSignIn,
+  type SourceControlDefinition,
+  type SourceControlHostCredentials,
+  type SourceControlIcon,
+} from "@t2code/source-control-core/shared/definition";
 
 export const sourceControlClients = builtInSourceControlDefinitions;
 

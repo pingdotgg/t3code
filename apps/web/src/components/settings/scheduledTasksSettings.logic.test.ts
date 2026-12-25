@@ -3,9 +3,17 @@ import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ScheduledTask } from "@t2code/contracts/scheduledTask";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import type { SidebarProjectGroupMember, SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
+import type {
+  SidebarProjectGroupMember,
+  SidebarProjectSnapshot,
+} from "../../sidebarProjectGrouping";
 import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope";
-import { changeDraftProject, matchesScheduledTaskScope, scheduleFromDraft, taskToDraft } from "./scheduledTasksSettings.logic";
+import {
+  changeDraftProject,
+  matchesScheduledTaskScope,
+  scheduleFromDraft,
+  taskToDraft,
+} from "./scheduledTasksSettings.logic";
 
 const laptopId = EnvironmentId.make("laptop");
 const serverId = EnvironmentId.make("server");

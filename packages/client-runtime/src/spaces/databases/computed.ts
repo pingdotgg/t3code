@@ -1,7 +1,8 @@
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import { Option, Schema } from "effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { computedInfoOf } from "./schema.ts";
 import {
   SPACE_FORMULA_TYPE_BY_PROPERTY,

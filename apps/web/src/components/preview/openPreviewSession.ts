@@ -1,6 +1,13 @@
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
-import type { PreviewAppearancePreference, PreviewOpenInput, PreviewRuntime, PreviewSessionSnapshot, PreviewViewportSetting, PreviewZoomFactor } from "@t2code/contracts/preview";
+import type {
+  PreviewAppearancePreference,
+  PreviewOpenInput,
+  PreviewRuntime,
+  PreviewSessionSnapshot,
+  PreviewViewportSetting,
+  PreviewZoomFactor,
+} from "@t2code/contracts/preview";
 import type { AtomCommandResult } from "@t2code/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";

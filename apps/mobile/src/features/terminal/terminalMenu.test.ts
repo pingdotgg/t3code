@@ -6,7 +6,12 @@ import { DEFAULT_TERMINAL_ID } from "@t2code/contracts/terminal";
 import { getTerminalLabel } from "@t2code/shared/terminalLabels";
 
 import { menuActionsFromAppBarItems } from "../../components/ui/menuActionItems";
-import { buildThreadTerminalMenu, nextOpenTerminalId, previousLiveTerminalId, type TerminalMenuSession } from "./terminalMenu";
+import {
+  buildThreadTerminalMenu,
+  nextOpenTerminalId,
+  previousLiveTerminalId,
+  type TerminalMenuSession,
+} from "./terminalMenu";
 
 function makeMenuSession(input: {
   readonly terminalId: string;

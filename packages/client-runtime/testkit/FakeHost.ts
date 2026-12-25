@@ -1,9 +1,17 @@
 import { AuthStandardClientScopes, type AuthEnvironmentScope } from "@t2code/contracts/auth";
 import { ClientActivityReportInput } from "@t2code/contracts/background";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { ORCHESTRATION_PROTOCOL_VERSION, type ExecutionEnvironmentDescriptor } from "@t2code/contracts/environment";
+import {
+  ORCHESTRATION_PROTOCOL_VERSION,
+  type ExecutionEnvironmentDescriptor,
+} from "@t2code/contracts/environment";
 import { WS_METHODS } from "@t2code/contracts/rpc";
-import { ServerConfig, ServerConfigStreamEvent, type ServerConfig as ServerConfigType, type ServerConfigStreamEvent as ServerConfigStreamEventType } from "@t2code/contracts/server";
+import {
+  ServerConfig,
+  ServerConfigStreamEvent,
+  type ServerConfig as ServerConfigType,
+  type ServerConfigStreamEvent as ServerConfigStreamEventType,
+} from "@t2code/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

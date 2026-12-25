@@ -1,16 +1,35 @@
-import type { ComposerContextId, SpaceContextSelector } from "@t2code/contracts";
-import { formatProviderSkillDisplayName } from "@t2code/shared/inlineSkills";
-import type { ComposerPathSearchTarget } from "@t2code/client-runtime/state/threads";
-import { resolveProviderSkillSourceKind, type ProviderSkillSourceKind } from "@t2code/client-runtime/providerSkills";
+import type { ComposerContextId, SpaceContextSelector } from "@t2code/contracts/composerContext";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { PullRequestContextMetadata } from "@t2code/contracts/composerContext";
 import type { EnvironmentMachineKind, ScopedThreadRef } from "@t2code/contracts/environment";
 import type { ProjectEntry } from "@t2code/contracts/project";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ServerProviderSkill, ServerProviderSlashCommand } from "@t2code/contracts/server";
-import { BlocksIcon, FolderIcon, MessagesSquareIcon, PackageIcon, SettingsIcon, UserRoundIcon, type LucideIcon } from "lucide-react";
+import { formatProviderSkillDisplayName } from "@t2code/shared/inlineSkills";
+import type { ComposerPathSearchTarget } from "@t2code/client-runtime/state/threads";
+import {
+  resolveProviderSkillSourceKind,
+  type ProviderSkillSourceKind,
+} from "@t2code/client-runtime/providerSkills";
+import {
+  BlocksIcon,
+  FolderIcon,
+  MessagesSquareIcon,
+  PackageIcon,
+  SettingsIcon,
+  UserRoundIcon,
+  type LucideIcon,
+} from "lucide-react";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
-import { memo, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import {
+  memo,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 
 import { type ComposerSlashCommand, type ComposerTriggerKind } from "../../composer-logic";
 import { observeResize } from "~/lib/observeResize";

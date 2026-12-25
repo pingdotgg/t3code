@@ -1,4 +1,4 @@
-import type { DeviceToolVersions } from "@t3tools/contracts/device";
+import type { DeviceToolVersions } from "@t2code/contracts/device";
 // npm exposes entry files before extraction completes; their presence does not prove a usable tree.
 import * as Duration from "effect/Duration";
 import { directoryCandidateNames } from "@t2code/shared/directoryEntries";

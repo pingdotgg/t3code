@@ -1,6 +1,9 @@
 import type { ThreadId } from "@t2code/contracts/baseSchemas";
 import { msg } from "gt-react";
-import { formatComposerContextReference, toKindScopedComposerContextId } from "@t2code/shared/composerContextReferences";
+import {
+  formatComposerContextReference,
+  toKindScopedComposerContextId,
+} from "@t2code/shared/composerContextReferences";
 import type { MessageResolver } from "~/i18n/messages";
 
 export interface TerminalContextSelection {

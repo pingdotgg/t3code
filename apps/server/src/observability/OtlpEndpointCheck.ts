@@ -1,4 +1,8 @@
-import type { OtlpEndpointCheckInput, OtlpEndpointCheckResult, OtlpSignal } from "@t2code/contracts/server";
+import type {
+  OtlpEndpointCheckInput,
+  OtlpEndpointCheckResult,
+  OtlpSignal,
+} from "@t2code/contracts/server";
 import { redactConfiguredUrl } from "@t2code/shared/httpObservability";
 import { layerOtlpSerialization } from "@t2code/shared/observability";
 import * as Clock from "effect/Clock";

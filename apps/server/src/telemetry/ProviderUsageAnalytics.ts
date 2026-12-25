@@ -6,7 +6,12 @@
  */
 import type { RunId } from "@t2code/contracts/baseSchemas";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import type { OrchestrationV2Actor, OrchestrationV2CreationSource, OrchestrationV2ProviderTurn, OrchestrationV2RunAttempt } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2Actor,
+  OrchestrationV2CreationSource,
+  OrchestrationV2ProviderTurn,
+  OrchestrationV2RunAttempt,
+} from "@t2code/contracts/orchestrationV2";
 import type { ProviderInteractionMode, RuntimeMode } from "@t2code/contracts/providerPolicy";
 import type { TurnTokenUsage } from "@t2code/contracts/providerRuntime";
 import * as Context from "effect/Context";
@@ -14,7 +19,10 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import { getModelSelectionBooleanOptionValue, getModelSelectionStringOptionValue } from "@t2code/shared/model";
+import {
+  getModelSelectionBooleanOptionValue,
+  getModelSelectionStringOptionValue,
+} from "@t2code/shared/model";
 import { PROVIDER_PROCESS_EXIT_CODES } from "@t2code/provider-core/server/failure";
 import { scrubModelId } from "@t2code/shared/telemetryScrub";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";

@@ -1,5 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
-import { combineTerminalSessionState, EMPTY_TERMINAL_BUFFER_STATE, EMPTY_TERMINAL_SESSION_STATE, selectRunningSubprocessTerminalIds, type KnownTerminalSession, type TerminalSessionState } from "@t2code/client-runtime/state/terminal";
+import {
+  combineTerminalSessionState,
+  EMPTY_TERMINAL_BUFFER_STATE,
+  EMPTY_TERMINAL_SESSION_STATE,
+  selectRunningSubprocessTerminalIds,
+  type KnownTerminalSession,
+  type TerminalSessionState,
+} from "@t2code/client-runtime/state/terminal";
 import { AuthTerminalReadScope, AuthTerminalOperateScope } from "@t2code/contracts/auth";
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { TerminalAttachInput, type TerminalSummary } from "@t2code/contracts/terminal";
@@ -12,7 +19,12 @@ import * as Atom from "effect/reactivity/Atom";
 import { formatEnvironmentQueryError } from "./query";
 import { terminalEnvironment } from "./terminal";
 import { environmentAtomList, environmentIdsKey } from "./environmentAtomList";
-import { environmentSession, sessionHasScope, useEnvironmentScope, useEnvironmentsWithScope } from "./session";
+import {
+  environmentSession,
+  sessionHasScope,
+  useEnvironmentScope,
+  useEnvironmentsWithScope,
+} from "./session";
 import { mSource, msg } from "gt-react";
 
 const EMPTY_KNOWN_TERMINAL_SESSIONS = Object.freeze<ReadonlyArray<KnownTerminalSession>>([]);

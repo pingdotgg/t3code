@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema";
 export type StorePlatform = "ios" | "android";
 
 const APP_STORE_PAGE = "https://apps.apple.com/app/id6787819824";
-const PLAY_STORE_PAGE = "https://play.google.com/store/apps/details?id=com.t3tools.t3code";
+const PLAY_STORE_PAGE = "https://play.google.com/store/apps/details?id=codes.t2.mobile";
 
 export const storePageUrl = (platform: StorePlatform): string =>
   platform === "ios" ? APP_STORE_PAGE : PLAY_STORE_PAGE;

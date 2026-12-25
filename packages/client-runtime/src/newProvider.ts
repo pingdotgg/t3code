@@ -1,6 +1,6 @@
-import type { AcpRegistrySearchAgent } from "@t3tools/contracts/acpRegistry";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { isManagedSettingPath, type ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
+import type { AcpRegistrySearchAgent } from "@t2code/contracts/acpRegistry";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { isManagedSettingPath, type ManagedPolicySummary } from "@t2code/contracts/managedPolicy";
 import {
   defaultInstanceIdForDriver,
   ProviderDriverKind,
@@ -8,11 +8,11 @@ import {
   type ProviderInstanceEnvironmentVariable,
   ProviderInstanceId,
   type ProviderInstanceMutation,
-} from "@t3tools/contracts/providerInstance";
-import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
-import type { ServerSettings } from "@t3tools/contracts/settings";
-import { containsSecretReference } from "@t3tools/contracts/settingsSecretValue";
-import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
+} from "@t2code/contracts/providerInstance";
+import { isProviderAvailable, type ServerProvider } from "@t2code/contracts/server";
+import type { ServerSettings } from "@t2code/contracts/settings";
+import { containsSecretReference } from "@t2code/contracts/settingsSecretValue";
+import type { ProviderClientDefinition } from "@t2code/provider-core/client";
 import { type M, mSource, msg, type Msg } from "gt-i18n";
 
 import {
@@ -90,7 +90,7 @@ export interface NewProviderOption extends Pick<
 
 const CHATGPT_KEY = "chatgpt";
 
-/** Codex on a ChatGPT account, with a runtime T3 Code installs and signs in itself. */
+/** Codex on a ChatGPT account, with a runtime T2 Code installs and signs in itself. */
 const CHATGPT_OPTION: NewProviderOption = {
   key: CHATGPT_KEY,
   driverKind: CODEX_DRIVER,
@@ -558,7 +558,7 @@ function missingProviderProgramsNote(
       : msg`${{ provider }} isn't installed on ${{ environments: labels }}. You can add it now, and it works there once it is.`;
   }
   return unchecked
-    ? msg`T3 Code checks whether ${{ provider }} is installed once you add it.`
+    ? msg`T2 Code checks whether ${{ provider }} is installed once you add it.`
     : null;
 }
 
@@ -906,7 +906,7 @@ function newProviderNameProblem(
   return resolveProviderInstanceDisplayName({ instanceId, driver, displayName: name }) === name
     ? null
     : resolve(
-        msg`T3 Code uses the name ${{ name }} for the provider itself. Choose another one for this account.`,
+        msg`T2 Code uses the name ${{ name }} for the provider itself. Choose another one for this account.`,
       );
 }
 
@@ -1141,7 +1141,7 @@ export function newProviderEnvironmentNote(
 
 /**
  * What the sign-in step shows for an environment the provider was just added to: its account, if
- * T3 Code can sign it in, and how it is doing, if it can't or an agent failed its checks.
+ * T2 Code can sign it in, and how it is doing, if it can't or an agent failed its checks.
  */
 export function newProviderSignIn(
   { providers }: Pick<ProvidersEnvironment, "providers">,

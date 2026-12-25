@@ -1,4 +1,7 @@
-import { type ConnectMcpApprovalCall, createConnectMcpApprovalCommand } from "@t2code/client-runtime/state/connectMcpApproval";
+import {
+  type ConnectMcpApprovalCall,
+  createConnectMcpApprovalCommand,
+} from "@t2code/client-runtime/state/connectMcpApproval";
 import { runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Result from "effect/Result";

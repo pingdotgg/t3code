@@ -10,7 +10,10 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import { decideProviderSessionTransition, type ProviderSessionTransition } from "./ProviderSessionTransitionPolicy.ts";
+import {
+  decideProviderSessionTransition,
+  type ProviderSessionTransition,
+} from "./ProviderSessionTransitionPolicy.ts";
 
 export interface ProviderSwitchPlanV2 {
   readonly instanceChanged: boolean;

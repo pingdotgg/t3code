@@ -1,4 +1,11 @@
-import { type ChatAttachment, type ChatImageAttachment, type SnapShotAccessibility, type SnapShotAccessibilityNode, isProviderSendTurnSupportedImageMimeType, PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t2code/contracts/chatAttachment";
+import {
+  type ChatAttachment,
+  type ChatImageAttachment,
+  type SnapShotAccessibility,
+  type SnapShotAccessibilityNode,
+  isProviderSendTurnSupportedImageMimeType,
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+} from "@t2code/contracts/chatAttachment";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 

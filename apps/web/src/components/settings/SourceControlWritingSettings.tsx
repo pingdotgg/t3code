@@ -2,17 +2,32 @@ import { useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { isProviderCheckoutInvestigationCapable } from "@t2code/contracts/server";
-import { type ServerSettings, type SourceControlWritingStyleMode, DEFAULT_UNIFIED_SETTINGS } from "@t2code/contracts/settings";
+import {
+  type ServerSettings,
+  type SourceControlWritingStyleMode,
+  DEFAULT_UNIFIED_SETTINGS,
+} from "@t2code/contracts/settings";
 import { createModelSelection, pickModelSelection } from "@t2code/shared/model";
-import { resolveReviewGuideModelSelection, resolveSourceControlWriterModelSelection } from "@t2code/shared/serverSettings";
+import {
+  resolveReviewGuideModelSelection,
+  resolveSourceControlWriterModelSelection,
+} from "@t2code/shared/serverSettings";
 import { msg, T, useGT, useMessages } from "gt-react";
 
-import { useScopedSettings, useScopedSettingsMixed, useUpdateScopedSettings } from "./useScopedSettings";
+import {
+  useScopedSettings,
+  useScopedSettingsMixed,
+  useUpdateScopedSettings,
+} from "./useScopedSettings";
 import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { useTextGenerationTargets } from "../../textGenerators";
-import { getTextGenerationModelOptionsByInstance, resolveAppModelSelectionState, selectsPlanAgent } from "../../modelSelection";
+import {
+  getTextGenerationModelOptionsByInstance,
+  resolveAppModelSelectionState,
+  selectsPlanAgent,
+} from "../../modelSelection";
 import { useEnvironmentProvidersIgnoringCheckedAt } from "../../state/environments";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
@@ -22,7 +37,12 @@ import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { Button } from "../ui/button";
-import { SETTINGS_PICKER_TRIGGER_CLASSNAME, SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
+import {
+  SETTINGS_PICKER_TRIGGER_CLASSNAME,
+  SettingResetButton,
+  SettingsRow,
+  SettingsSection,
+} from "./settingsLayout";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { useSearchableSetting } from "./settingsSearch";
 

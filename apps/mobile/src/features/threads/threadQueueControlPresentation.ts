@@ -1,7 +1,10 @@
 import type { EnvironmentId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { msg } from "gt-react-native";
 import { assistantCitationsToPlainText } from "@t2code/shared/assistantCitations";
-import { isAttachmentOnlyBootstrapPrompt, replaceComposerContextReferences } from "@t2code/shared/composerContextReferences";
+import {
+  isAttachmentOnlyBootstrapPrompt,
+  replaceComposerContextReferences,
+} from "@t2code/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t2code/shared/composerInlineTokens";
 
 export const REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL = msg("Remove queued message");

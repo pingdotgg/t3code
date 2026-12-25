@@ -1,9 +1,20 @@
 import { PROVIDER_DISPLAY_NAMES } from "@t2code/contracts/model";
-import { ProviderInstanceId, type ProviderInstanceConfig, type ProviderInstanceConfigMap, type ProviderInstanceEnvironment, type ProviderDriverKind, type ResolvedProviderInstanceEnvironment } from "@t2code/contracts/providerInstance";
+import {
+  ProviderInstanceId,
+  type ProviderInstanceConfig,
+  type ProviderInstanceConfigMap,
+  type ProviderInstanceEnvironment,
+  type ProviderDriverKind,
+  type ResolvedProviderInstanceEnvironment,
+} from "@t2code/contracts/providerInstance";
 import type { SecretReference } from "@t2code/contracts/secretReference";
 import type { ServerProvider } from "@t2code/contracts/server";
 import { providerInstanceConfigEnabledFlag } from "@t2code/contracts/settings";
-import { secretReferencesInSettings, withSettingsSecrets, type SettingsSecretSlot } from "@t2code/contracts/settingsSecretValue";
+import {
+  secretReferencesInSettings,
+  withSettingsSecrets,
+  type SettingsSecretSlot,
+} from "@t2code/contracts/settingsSecretValue";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

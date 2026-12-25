@@ -1,6 +1,18 @@
 import { presentThreadShell } from "@t2code/client-runtime/state/shell";
-import { EnvironmentId, MessageId, PlanId, RunId, TurnItemId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2ProjectedTurnItem, OrchestrationV2TurnItem, OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
+import {
+  EnvironmentId,
+  MessageId,
+  PlanId,
+  RunId,
+  TurnItemId,
+  ProjectId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
+import type {
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2TurnItem,
+  OrchestrationV2ThreadProjection,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 

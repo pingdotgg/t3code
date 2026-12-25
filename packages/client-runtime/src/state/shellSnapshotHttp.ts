@@ -14,8 +14,14 @@ import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import type { PreparedConnection } from "../connection/model.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
-import { executeAuthenticatedEnvironmentHttpRequest, withOrchestrationProtocolHeader } from "./environmentHttpAuth.ts";
-import { decodeShellSnapshotDeferringPullRequests, type DeferredShellSnapshot } from "./shellPullRequests.ts";
+import {
+  executeAuthenticatedEnvironmentHttpRequest,
+  withOrchestrationProtocolHeader,
+} from "./environmentHttpAuth.ts";
+import {
+  decodeShellSnapshotDeferringPullRequests,
+  type DeferredShellSnapshot,
+} from "./shellPullRequests.ts";
 
 export interface ShellSnapshotOptions {
   readonly omitIdleSubagents?: boolean;

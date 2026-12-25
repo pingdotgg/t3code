@@ -1,14 +1,24 @@
 import * as Dialog from "../../components/ui/Dialog";
 import { errorDisplayMessage, gitCommandErrorDetail } from "@t2code/client-runtime/errors";
-import { CommonActions, useRoute, usePreventRemove, usePreventRemoveContext, type StaticScreenProps } from "@react-navigation/native";
+import {
+  CommonActions,
+  useRoute,
+  usePreventRemove,
+  usePreventRemoveContext,
+  type StaticScreenProps,
+} from "@react-navigation/native";
 import { getMessages, msg, T, useGT } from "gt-react-native";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { useAtomValue } from "@effect/atom-react";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { isAtomCommandInterrupted, runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useProjects } from "../../state/entities";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -18,7 +28,11 @@ import { useWorkspaceState } from "../../state/workspace";
 import { vcsEnvironment } from "../../state/vcs";
 import { checkoutNewTaskBranch } from "./checkout-new-task-branch";
 import { resolveNewTaskBranchWorktreePath } from "./new-task-context-presentation";
-import { type BranchCheckoutResult, branchCheckoutRequestKey, makeNewTaskBranchCheckouts } from "./new-task-branch-checkout";
+import {
+  type BranchCheckoutResult,
+  branchCheckoutRequestKey,
+  makeNewTaskBranchCheckouts,
+} from "./new-task-branch-checkout";
 import { liveNewTaskFlowKeys, newTaskFlowKey } from "./new-task-flow-state";
 import { useEnvironmentProjectsLoading } from "./use-environment-projects-loading";
 import { AppBar } from "../../components/ui/AppBar";

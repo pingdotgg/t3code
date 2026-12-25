@@ -3,7 +3,7 @@ import { vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as NodeSqlite from "node:sqlite";
-import { EnvironmentId } from "@t2code/contracts";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import {
   SpaceBlockId,
   SpacePageId,

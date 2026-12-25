@@ -1,4 +1,5 @@
-import { EnvironmentId, ThreadId, type PageContextRecord } from "@t2code/contracts";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { PageContextRecord } from "@t2code/contracts/composerContext";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";

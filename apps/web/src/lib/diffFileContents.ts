@@ -1,9 +1,20 @@
 import { getMessages, msg } from "gt-react";
 import type { FileDiffContentsLoader, FileDiffMetadata } from "@pierre/diffs";
-import { squashAtomCommandFailure, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
+import {
+  squashAtomCommandFailure,
+  type AtomCommandResult,
+} from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import type { PullRequestDiffFileContentsInput, PullRequestDiffFileContentsResult, PullRequestRef } from "@t2code/contracts/pullRequest";
-import type { ReviewDiffFileContentsInput, ReviewDiffFileContentsResult, ReviewDiffPreviewSourceKind } from "@t2code/contracts/review";
+import type {
+  PullRequestDiffFileContentsInput,
+  PullRequestDiffFileContentsResult,
+  PullRequestRef,
+} from "@t2code/contracts/pullRequest";
+import type {
+  ReviewDiffFileContentsInput,
+  ReviewDiffFileContentsResult,
+  ReviewDiffPreviewSourceKind,
+} from "@t2code/contracts/review";
 
 import { GIT_IGNORED_WHITESPACE, resolveFileDiffPath } from "./diffRendering";
 

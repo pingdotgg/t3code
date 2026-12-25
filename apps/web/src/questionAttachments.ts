@@ -1,17 +1,40 @@
 import { scopedThreadKey, scopeThreadRef } from "@t2code/client-runtime/environment";
-import { type PendingUserInputDraftAnswer, type PendingUserInputQuestion, setPendingUserInputCustomAnswer } from "@t2code/client-runtime/state/pending-user-input";
+import {
+  type PendingUserInputDraftAnswer,
+  type PendingUserInputQuestion,
+  setPendingUserInputCustomAnswer,
+} from "@t2code/client-runtime/state/pending-user-input";
 
-import { onThreadRequestsResolved, pruneResolvedUserInputDrafts, resolvedQuestionDraftKeys, userInputDraftKey } from "@t2code/client-runtime/state/thread-requests";
+import {
+  onThreadRequestsResolved,
+  pruneResolvedUserInputDrafts,
+  resolvedQuestionDraftKeys,
+  userInputDraftKey,
+} from "@t2code/client-runtime/state/thread-requests";
 import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t2code/contracts/chatAttachment";
 import type { ThreadContextRecord } from "@t2code/contracts/composerContext";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { create } from "zustand";
 import { movePendingKeys, pendingKeyOwners } from "./components/chat/pendingKeys";
-import { type ComposerThreadTarget, composerTargetKey, DraftId, questionAttachmentDraftEnvironmentPrefix, useComposerDraftStore } from "./composerDraftStore";
-import { cancelPreparingComposerImages, countPreparingComposerImages, getPreparingComposerImages, movePreparingComposerImagesToThread } from "./components/chat/preparingComposerImages";
+import {
+  type ComposerThreadTarget,
+  composerTargetKey,
+  DraftId,
+  questionAttachmentDraftEnvironmentPrefix,
+  useComposerDraftStore,
+} from "./composerDraftStore";
+import {
+  cancelPreparingComposerImages,
+  countPreparingComposerImages,
+  getPreparingComposerImages,
+  movePreparingComposerImagesToThread,
+} from "./components/chat/preparingComposerImages";
 import { releaseDraftAttachments } from "./lib/attachmentUploadQueue";
-import { carryDisplacedCustomAnswerIntoPrompt, threadContextsReferencedByAnswer } from "./pendingUserInput";
+import {
+  carryDisplacedCustomAnswerIntoPrompt,
+  threadContextsReferencedByAnswer,
+} from "./pendingUserInput";
 import { hasActiveVoiceInputMatching } from "./speech/voiceInputSession";
 
 /** Edited question answers, keyed by `userInputDraftKey`; suggested answers are not stored. */

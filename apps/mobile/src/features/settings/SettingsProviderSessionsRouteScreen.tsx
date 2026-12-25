@@ -4,12 +4,12 @@ import {
   canImportAcpSession,
   createAcpSessionList,
   needsAcpSessionImport,
-} from "@t3tools/client-runtime/acp-sessions";
-import type { AcpRegistrySession } from "@t3tools/contracts/acpRegistry";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProvider } from "@t3tools/contracts/server";
+} from "@t2code/client-runtime/acp-sessions";
+import type { AcpRegistrySession } from "@t2code/contracts/acpRegistry";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ServerProvider } from "@t2code/contracts/server";
 import { useAtomValue } from "@effect/atom-react";
 import type { StaticScreenProps } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
@@ -138,7 +138,7 @@ function SessionList(props: {
   const problem = failure === null ? null : acpSessionFailure(failure, m);
   const load = (cursor?: string) => void list.load(listSessions, cursor);
   const loadFirst = useEffectEvent(() => load());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Opening the page is the request, and listing starts the agent on the environment.
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- Opening the page is the request, and listing starts the agent on the environment.
   useEffect(() => loadFirst(), []);
   const open = (threadId: ThreadId) =>
     openDetail({

@@ -15,7 +15,7 @@ export function lazyPanel<Props extends object>(
 
   function usePanel() {
     const [result, setResult] = useState<Module | { error: unknown } | undefined>(() => loaded);
-    // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- start the required import before the browser paints the panel
+    // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- start the required import before the browser paints the panel
     useLayoutEffect(() => {
       if (!result) {
         void trackRequiredChunkLoad(read).then(setResult, (error: unknown) => setResult({ error }));

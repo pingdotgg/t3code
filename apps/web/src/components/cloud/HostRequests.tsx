@@ -1,13 +1,25 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
-import { hostRequestObservedLabel, verifiedHostRequestCode, type HostRequestDecision, managedRelaySessionAtom } from "@t2code/client-runtime/relay";
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  hostRequestObservedLabel,
+  verifiedHostRequestCode,
+  type HostRequestDecision,
+  managedRelaySessionAtom,
+} from "@t2code/client-runtime/relay";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import type { RelayHostRequest } from "@t2code/contracts/relay";
 import { MonitorSmartphoneIcon } from "lucide-react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { useEffect, useEffectEvent, useState } from "react";
 
-import { decideManagedRelayHostRequestCommand, useManagedRelayHostRequests, useHostRequestNotice } from "../../cloud/managedRelayState";
+import {
+  decideManagedRelayHostRequestCommand,
+  useManagedRelayHostRequests,
+  useHostRequestNotice,
+} from "../../cloud/managedRelayState";
 import { relayFailureReason } from "@t2code/client-runtime/relay";
 import { useClientSettings, useClientSettingsHydrated } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -15,7 +27,14 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { formatRelativeTimeLabel } from "@t2code/client-runtime/relative-time";
 import { ClerkUserProfileRow } from "../clerk/ClerkUserProfilePage";
 import { DialogWindow } from "../DialogWindow";
-import { AlertDialog, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogPopup, AlertDialogTitle } from "../ui/alert-dialog";
+import {
+  AlertDialog,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 

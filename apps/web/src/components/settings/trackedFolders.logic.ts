@@ -1,5 +1,8 @@
 import type { ProjectTrackedFolder } from "@t2code/contracts/project";
-import { hasTrailingPathSeparator, resolveProjectPathForDispatch } from "@t2code/client-runtime/state/projects";
+import {
+  hasTrailingPathSeparator,
+  resolveProjectPathForDispatch,
+} from "@t2code/client-runtime/state/projects";
 import { splitsSurrogatePair } from "@t2code/shared/assistantCitations";
 import { fileBasename, isAbsolutePath, workspaceRelativeFilePath } from "@t2code/shared/path";
 

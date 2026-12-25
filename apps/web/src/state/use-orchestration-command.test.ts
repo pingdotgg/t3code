@@ -1,5 +1,8 @@
 import type { AtomCommand } from "@t2code/client-runtime/state/runtime";
-import { AuthOrchestrationOperateScope, EnvironmentAuthorizationError } from "@t2code/contracts/auth";
+import {
+  AuthOrchestrationOperateScope,
+  EnvironmentAuthorizationError,
+} from "@t2code/contracts/auth";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";

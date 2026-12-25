@@ -1,5 +1,8 @@
 import { createThreadJumpHints } from "@t2code/client-runtime/thread-jump-hints";
-import { THREAD_JUMP_KEYBINDING_COMMANDS, type ThreadJumpKeybindingCommand } from "@t2code/contracts/keybindings";
+import {
+  THREAD_JUMP_KEYBINDING_COMMANDS,
+  type ThreadJumpKeybindingCommand,
+} from "@t2code/contracts/keybindings";
 
 export type HardwareKeyboardCommand =
   | ThreadJumpKeybindingCommand

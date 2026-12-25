@@ -1,8 +1,18 @@
 import { graphemePrefix } from "@t2code/shared/graphemes";
-import type { OrchestrationV2Notification, OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
-import type { PullRequestCheck, PullRequestComment, PullRequestDetail } from "@t2code/contracts/pullRequest";
+import type {
+  OrchestrationV2Notification,
+  OrchestrationV2ThreadProjection,
+} from "@t2code/contracts/orchestrationV2";
+import type {
+  PullRequestCheck,
+  PullRequestComment,
+  PullRequestDetail,
+} from "@t2code/contracts/pullRequest";
 import type { ThreadPullRequestWatch } from "@t2code/contracts/threadPullRequest";
-import { threadPullRequestKeysEqual, threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
+import {
+  threadPullRequestKeysEqual,
+  threadPullRequestsOf,
+} from "../sourceControl/threadPullRequests.ts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto digest is effectful; a sync hash keeps evaluatePullRequestWatch pure.
 import * as NodeCrypto from "node:crypto";
 import * as DateTime from "effect/DateTime";
@@ -597,7 +607,7 @@ const WATCHING_CLOSING_PLURAL =
 
 /** Only the agent knows whether its reply leaves something open once the thread can settle. */
 export const PULL_REQUEST_ENDED_CLOSING =
-  "A merged or closed PR can settle this thread when your turn ends. If you leave work unfinished or need the user's answer, first call t3_thread_organize with action unsettle to keep it open. A later wake clears that, so call it again if that turn also leaves something open.";
+  "A merged or closed PR can settle this thread when your turn ends. If you leave work unfinished or need the user's answer, first call t2_thread_organize with action unsettle to keep it open. A later wake clears that, so call it again if that turn also leaves something open.";
 
 export interface PullRequestWatchWake {
   readonly text: string;

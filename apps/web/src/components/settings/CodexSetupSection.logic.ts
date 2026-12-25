@@ -1,5 +1,9 @@
 import { isProviderInstallActive } from "@t2code/client-runtime/provider-install";
-import type { ChatGptHandoffState, ProviderAuthState, ProviderInstallState } from "@t2code/contracts/providerSetup";
+import type {
+  ChatGptHandoffState,
+  ProviderAuthState,
+  ProviderInstallState,
+} from "@t2code/contracts/providerSetup";
 
 /**
  * Whether the `started` install left a usable runtime; `undefined` until settled.

@@ -14,7 +14,10 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { dismissKeyboard } from "../../ui/uikit.ts";
-import { PullRequestCompletionSuggestions, usePullRequestCompletions } from "./PullRequestCompletions.tsx";
+import {
+  PullRequestCompletionSuggestions,
+  usePullRequestCompletions,
+} from "./PullRequestCompletions.tsx";
 import { changeRequestTerm, changeRequestTermKind } from "./pullRequestActions.ts";
 import { pullRequestTarget } from "./pullRequestDiff.ts";
 import { usePullRequestPermissions } from "./pullRequestPermissions.ts";

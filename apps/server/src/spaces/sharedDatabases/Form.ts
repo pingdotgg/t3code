@@ -1,4 +1,7 @@
-import type { SpaceSharedForm, SpaceSharedFormQuestion } from "@t2code/contracts";
+import type {
+  SpaceSharedForm,
+  SpaceSharedFormQuestion,
+} from "@t2code/contracts/spacePageShareForm";
 import * as C from "@t2code/contracts/spaces";
 
 import { type Json, isObject } from "../databases/Json.ts";

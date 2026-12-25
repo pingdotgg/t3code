@@ -1,7 +1,13 @@
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t2code/contracts/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { dispatchMenuAction, hasCommandForKeyDown, registerCommands, runMainWindowCommand, registerMenuAction } from "./dispatcher";
+import {
+  dispatchMenuAction,
+  hasCommandForKeyDown,
+  registerCommands,
+  runMainWindowCommand,
+  registerMenuAction,
+} from "./dispatcher";
 
 function bindings(entries: ReadonlyArray<[string, KeybindingCommand]>): ResolvedKeybindingsConfig {
   return entries.map(([key, command]) => ({

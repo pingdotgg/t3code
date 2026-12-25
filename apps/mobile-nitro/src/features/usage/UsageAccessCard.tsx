@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
+import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import {
   saveUsageAccess,
   type UsageAccessAgent,
@@ -8,7 +8,7 @@ import {
   usageAccessAgents,
   type UsageAccessPrompt,
   usageAccessReadsLabel,
-} from "@t3tools/client-runtime/state/usage-access";
+} from "@t2code/client-runtime/state/usage-access";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 import { useState } from "react";
@@ -25,7 +25,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { ProblemRow } from "../settings/ProblemRow.tsx";
 
-/** Asks before T3 reads an agent's usage files or sign-in. It stays until every agent is answered. */
+/** Asks before T2 reads an agent's usage files or sign-in. It stays until every agent is answered. */
 export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageAccessPrompt[] }) {
   const m = useMessages();
   const theme = useTheme();
@@ -73,7 +73,7 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
           {m(msg("Show agent usage?"))}
         </Text>
         <Text fontSize={16} color={theme.muted} textAlign="center" numberOfLines={0}>
-          {m(msg("Pick the agents whose usage T3 Code may read."))}
+          {m(msg("Pick the agents whose usage T2 Code may read."))}
         </Text>
       </View>
       <GroupedSection separated footer={m(msg("You can change this in Settings → Providers."))}>

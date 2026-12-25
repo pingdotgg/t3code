@@ -14,21 +14,50 @@ import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as HttpClient from "effect/http/HttpClient";
 
-import { bootstrapRemoteBearerSession, exchangeRemoteDpopAccessToken } from "../authorization/remote.ts";
-import { deriveWsBaseUrl, environmentEndpointUrl, normalizeHttpBaseUrl } from "../environment/endpoint.ts";
+import {
+  bootstrapRemoteBearerSession,
+  exchangeRemoteDpopAccessToken,
+} from "../authorization/remote.ts";
+import {
+  deriveWsBaseUrl,
+  environmentEndpointUrl,
+  normalizeHttpBaseUrl,
+} from "../environment/endpoint.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
-import { BearerConnectionCredential, BearerConnectionProfile, BearerConnectionRegistration, type ConnectionCatalogEntry, type ConnectionCredential, DpopConnectionCredential, SshConnectionProfile, SshConnectionRegistration } from "./catalog.ts";
+import {
+  BearerConnectionCredential,
+  BearerConnectionProfile,
+  BearerConnectionRegistration,
+  type ConnectionCatalogEntry,
+  type ConnectionCredential,
+  DpopConnectionCredential,
+  SshConnectionProfile,
+  SshConnectionRegistration,
+} from "./catalog.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
 import { mapRemoteDpopEnvironmentError, mapRemoteEnvironmentError } from "./errors.ts";
-import { BearerConnectionTarget, ConnectionBlockedError, ConnectionTransientError, SshConnectionTarget, type ConnectionAttemptError } from "./model.ts";
+import {
+  BearerConnectionTarget,
+  ConnectionBlockedError,
+  ConnectionTransientError,
+  SshConnectionTarget,
+  type ConnectionAttemptError,
+} from "./model.ts";
 import * as Persistence from "../platform/persistence.ts";
 import * as EnvironmentRegistry from "./registry.ts";
 import * as EnvironmentSupervisor from "./supervisor.ts";
 import { executeConnectedEnvironmentHttpRequest } from "../state/environmentHttpAuth.ts";
 import { orchestrationProtocolCompatibilityError } from "./compatibility.ts";
-import { connectionRouteId, connectionRoutes, isRelayLearnedRoute, routeEntry, signsInThroughConnect, sshTargetKey } from "./routes.ts";
+import {
+  connectionRouteId,
+  connectionRoutes,
+  isRelayLearnedRoute,
+  routeEntry,
+  signsInThroughConnect,
+  sshTargetKey,
+} from "./routes.ts";
 
 export interface PairingConnectionInput {
   readonly pairingUrl?: string;

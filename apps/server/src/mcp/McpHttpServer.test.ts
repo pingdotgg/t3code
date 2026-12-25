@@ -8,7 +8,6 @@ import { OrchestratorMcpFailure } from "@t2code/contracts/orchestratorMcp";
 import { PreviewTabId } from "@t2code/contracts/preview";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { ProviderInteractionMode, RuntimeMode } from "@t2code/contracts/providerPolicy";
-import { EventId } from "@t2code/contracts";
 import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
 import * as NetService from "@t2code/shared/Net";
 import * as SourceControlRateLimit from "@t2code/source-control-core/server/SourceControlRateLimit";
@@ -64,13 +63,13 @@ import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
-import * as McpToolExposure from "./McpToolExposure.ts";
 import * as McpClientInput from "./McpClientInput.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
+import * as McpToolExposure from "./McpToolExposure.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import * as PreviewAutomationBroker from "./PreviewAutomationBroker.ts";
 import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
@@ -1859,13 +1858,13 @@ it.effect("tool_search for pull_request finds the tools that create and merge on
   }),
 );
 
-// regression: #64624 Qwen Code's own tool_search answers for T3's and only finds listed tools.
-it("lists t3_submit_output to a proxying client before any search", () => {
+// regression: #64624 Qwen Code's own tool_search answers for T2's and only finds listed tools.
+it("lists t2_submit_output to a proxying client before any search", () => {
   const exposure = McpToolExposure.make(
     () => [],
     () => Effect.void,
   );
-  expect(exposure.isListed("session", "t3_submit_output", "deferred-proxy")).toBe(true);
+  expect(exposure.isListed("session", "t2_submit_output", "deferred-proxy")).toBe(true);
 });
 
 it.effect("lists optional tools to a deferring client only after tool_search loads them", () =>

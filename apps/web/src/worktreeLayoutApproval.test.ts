@@ -1,4 +1,8 @@
-import { AuthFilesystemReadScope, AuthTerminalOperateScope, type AuthEnvironmentScope } from "@t2code/contracts/auth";
+import {
+  AuthFilesystemReadScope,
+  AuthTerminalOperateScope,
+  type AuthEnvironmentScope,
+} from "@t2code/contracts/auth";
 import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import type { ManagedPolicySummary } from "@t2code/contracts/managedPolicy";
 import type { WorktreeLayoutCommand } from "@t2code/contracts/workspaceFolders";
@@ -60,7 +64,12 @@ vi.mock(
     }) as never,
 );
 
-import { ensureWorktreeLayoutApproved, readWorktreeLayoutApprovalState, respondToWorktreeLayoutApproval, subscribeWorktreeLayoutApprovalHost } from "./worktreeLayoutApproval";
+import {
+  ensureWorktreeLayoutApproved,
+  readWorktreeLayoutApprovalState,
+  respondToWorktreeLayoutApproval,
+  subscribeWorktreeLayoutApprovalHost,
+} from "./worktreeLayoutApproval";
 
 const create: WorktreeLayoutCommand = {
   kind: "create",

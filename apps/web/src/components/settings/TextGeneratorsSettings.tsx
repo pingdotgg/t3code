@@ -1,9 +1,19 @@
-import { nextTextGeneratorId, TEXT_GENERATOR_PRESETS, type TextGeneratorPreset, textGeneratorBrand, textGeneratorDisplayName } from "@t2code/client-runtime/text-generators";
+import {
+  nextTextGeneratorId,
+  TEXT_GENERATOR_PRESETS,
+  type TextGeneratorPreset,
+  textGeneratorBrand,
+  textGeneratorDisplayName,
+} from "@t2code/client-runtime/text-generators";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { SecretReference } from "@t2code/contracts/secretReference";
 import type { ServerProvider } from "@t2code/contracts/server";
-import { TextGeneratorConfig, type TextGeneratorModel, type TextGeneratorUpdate } from "@t2code/contracts/settings";
+import {
+  TextGeneratorConfig,
+  type TextGeneratorModel,
+  type TextGeneratorUpdate,
+} from "@t2code/contracts/settings";
 import { isSecretReference } from "@t2code/contracts/settingsSecretValue";
 import { pickModelSelection } from "@t2code/shared/model";
 import { foldSearchText } from "@t2code/shared/path";
@@ -19,15 +29,38 @@ import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hook
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useServerConfigs } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
-import { checkTextGeneratorConfig, rereadTextGeneratorModels, refreshTextGeneratorModels, testTextGeneratorModel, useTextGenerationTargets, useTextGeneratorModels } from "../../textGenerators";
+import {
+  checkTextGeneratorConfig,
+  rereadTextGeneratorModels,
+  refreshTextGeneratorModels,
+  testTextGeneratorModel,
+  useTextGenerationTargets,
+  useTextGeneratorModels,
+} from "../../textGenerators";
 import { getTextGenerationModelOptionsByInstance } from "../../modelSelection";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
-import { AlertDialog, AlertDialogClose, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogPopup, AlertDialogTitle } from "../ui/alert-dialog";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { RefreshIcon } from "../ui/refresh-icon";
 import { toastManager } from "../ui/toast";
-import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Label } from "../ui/label";

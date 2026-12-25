@@ -3,7 +3,10 @@ import { mediaReferenceFileName, mediaUrlReference } from "@t2code/client-runtim
 import { resolveMediaSource } from "@t2code/client-runtime/media-source";
 import type { AssetResource } from "@t2code/contracts/assets";
 import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { normalizeMarkdownLinkDestination, parseMarkdownFileLink } from "@t2code/shared/markdownLinks";
+import {
+  normalizeMarkdownLinkDestination,
+  parseMarkdownFileLink,
+} from "@t2code/shared/markdownLinks";
 import { mediaMimeTypeFromExtension } from "@t2code/shared/mediaPreview";
 import { fileBasename } from "@t2code/shared/path";
 

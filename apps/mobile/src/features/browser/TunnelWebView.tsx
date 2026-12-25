@@ -1,7 +1,13 @@
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { requireNativeModule, requireNativeView } from "expo";
 import { useRef, type Ref } from "react";
-import { Platform, StyleSheet, View, type NativeSyntheticEvent, type ViewProps } from "react-native";
+import {
+  Platform,
+  StyleSheet,
+  View,
+  type NativeSyntheticEvent,
+  type ViewProps,
+} from "react-native";
 
 import { readPreviewTunnelUrl } from "../../state/previewTunnel";
 

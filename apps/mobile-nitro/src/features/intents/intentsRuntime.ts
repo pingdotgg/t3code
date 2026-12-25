@@ -16,7 +16,12 @@ import { waitForProject } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
-import { environmentProjects, environmentThreadDetails, environmentThreadShells, sendMessage } from "../../state/threads.ts";
+import {
+  environmentProjects,
+  environmentThreadDetails,
+  environmentThreadShells,
+  sendMessage,
+} from "../../state/threads.ts";
 import { buildIntentCatalog, type IntentCatalogSource } from "./intentCatalog.ts";
 
 const CATALOG_PUBLISH_DELAY_MS = 1_000;

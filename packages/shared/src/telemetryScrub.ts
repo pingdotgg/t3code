@@ -172,7 +172,7 @@ const APP_FILE =
   /(?:^|\/)((?:apps|packages)\/[a-z0-9-]{1,40}\/src\/[A-Za-z0-9_./-]{1,160}|(?:dist|assets)\/[A-Za-z0-9._-]{1,120})$/u;
 
 /**
- * The T3 Code frames of an error's stack as `file:line`, never its message. A message can hold
+ * The T2 Code frames of an error's stack as `file:line`, never its message. A message can hold
  * lines shaped like frames, such as a stack a tool printed, so it is cut out by its own text
  * first. Only the frame lines at the end of what is left are read.
  */
@@ -195,7 +195,7 @@ export function extractAppStackFrames(error: unknown, maxFrames = 8): Array<stri
     if (frames.length >= maxFrames) break;
     const [, location = "", row] = STACK_LOCATION.exec(line) ?? [];
     // Dependency frames are not ours. A global install keeps our own bundle under node_modules.
-    if (location.includes("/node_modules/") && !location.includes("/node_modules/t3/dist/")) {
+    if (location.includes("/node_modules/") && !location.includes("/node_modules/t2/dist/")) {
       continue;
     }
     const file = APP_FILE.exec(location.replace(/[?#].*$/u, ""))?.[1];

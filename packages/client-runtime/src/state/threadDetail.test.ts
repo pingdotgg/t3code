@@ -1,5 +1,22 @@
-import { CheckpointId, CheckpointRef, CheckpointScopeId, EnvironmentId, EventId, MessageId, NodeId, RunId, RuntimeRequestId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2Checkpoint, OrchestrationV2ConversationMessage, OrchestrationV2Run, OrchestrationV2ThreadProjection, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import {
+  CheckpointId,
+  CheckpointRef,
+  CheckpointScopeId,
+  EnvironmentId,
+  EventId,
+  MessageId,
+  NodeId,
+  RunId,
+  RuntimeRequestId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
+import type {
+  OrchestrationV2Checkpoint,
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2Run,
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
@@ -8,9 +25,16 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
-import { applyOrchestrationV2ProjectionEvent, applyOrchestrationV2ThreadTextDelta } from "./orchestrationV2Projection.ts";
+import {
+  applyOrchestrationV2ProjectionEvent,
+  applyOrchestrationV2ThreadTextDelta,
+} from "./orchestrationV2Projection.ts";
 import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
-import { createEnvironmentThreadDetailAtoms, deriveWorkspaceMutationId, sameThreadStructure } from "./threadDetail.ts";
+import {
+  createEnvironmentThreadDetailAtoms,
+  deriveWorkspaceMutationId,
+  sameThreadStructure,
+} from "./threadDetail.ts";
 import { deriveThreadStructureRuntime } from "./threadExecution.ts";
 import { mergeOlderHistoryIntoProjection } from "./threadHistoryMerge.ts";
 import { EMPTY_ENVIRONMENT_THREAD_STATE, ThreadSyncError } from "./threadState.ts";

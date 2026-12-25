@@ -1,16 +1,10 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import {
-  type OrchestrationV2Run,
-  type OrchestrationMessageContext,
-  ProjectId,
-  type ProviderInstanceId,
-  RunId,
-  ThreadId,
-  MessageId,
-  CommandId,
-  type Project,
-} from "@t2code/contracts";
+import type { OrchestrationV2Run } from "@t2code/contracts/orchestrationV2";
+import type { OrchestrationMessageContext } from "@t2code/contracts/composerContext";
+import { ProjectId, RunId, ThreadId, MessageId, CommandId } from "@t2code/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { Project } from "@t2code/contracts/project";
 import * as C from "@t2code/contracts/spaces";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

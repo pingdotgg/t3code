@@ -1,20 +1,33 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
-import { defaultProviderContinuationIdentity, type ProviderInstance } from "@t2code/provider-core/server/driver";
+import {
+  defaultProviderContinuationIdentity,
+  type ProviderInstance,
+} from "@t2code/provider-core/server/driver";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t2code/provider-core/server/maintenanceResolver";
 import { fromRunner } from "@t2code/provider-core/server/textGenerationOperations";
 import * as FeatureFlags from "@t2code/shared/FeatureFlags";
 import * as SourceControlRateLimit from "@t2code/source-control-core/server/SourceControlRateLimit";
 import { AuthEnvironmentScope } from "@t2code/contracts/auth";
-import { AuthSessionId, EventId, NodeId, RunId, TurnItemId, type EnvironmentId } from "@t2code/contracts/baseSchemas";
+import {
+  AuthSessionId,
+  EventId,
+  NodeId,
+  RunId,
+  TurnItemId,
+  type EnvironmentId,
+} from "@t2code/contracts/baseSchemas";
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t2code/contracts/environment";
 import type { VcsStatusLocalResult, VcsStatusRemoteResult } from "@t2code/contracts/git";
 import type { ProjectEntry } from "@t2code/contracts/project";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { PullRequestDiffResult } from "@t2code/contracts/pullRequest";
-import { CALM_HOST_PRESSURE, type ResourceMonitorSnapshotEvent } from "@t2code/contracts/resourceTelemetry";
+import {
+  CALM_HOST_PRESSURE,
+  type ResourceMonitorSnapshotEvent,
+} from "@t2code/contracts/resourceTelemetry";
 import type { ReviewDiffPreviewResult } from "@t2code/contracts/review";
 import type { ServerProvider } from "@t2code/contracts/server";
 import { VcsProcessSpawnError } from "@t2code/contracts/vcs";
@@ -91,6 +104,7 @@ import * as ServerSettings from "../src/serverSettings.ts";
 import * as SourceControlBuiltInDrivers from "../src/sourceControl/builtInDrivers.ts";
 import * as SourceControlProviderRegistry from "../src/sourceControl/SourceControlProviderRegistry.ts";
 import * as SourceControlRepositoryService from "../src/sourceControl/SourceControlRepositoryService.ts";
+import * as SpacesService from "../src/spaces/SpacesService.ts";
 import { layerTestAnalytics } from "../testkit/AnalyticsFixtures.ts";
 import * as TerminalManager from "../src/terminal/Manager.ts";
 import * as TextGeneration from "../src/textGeneration/TextGeneration.ts";
@@ -281,6 +295,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
         }),
       ),
     ).pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
+    Layer.mock(SpacesService.SpacesService)({ getCapability: () => Effect.succeed(null) }),
     Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
       getEnvironmentId: Effect.succeed(input.benchEnvId),
     }),

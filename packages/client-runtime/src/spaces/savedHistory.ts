@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 import { SpaceBlock, type SpaceBlockId } from "@t2code/contracts/spaces";
-import { NonNegativeInt } from "@t2code/contracts";
+import { NonNegativeInt } from "@t2code/contracts/baseSchemas";
 import { canEditSpaceBlock, isSameSpaceDatabaseBlock } from "./values.ts";
 import { spaceJsonBytes } from "./draft.ts";
 import type { SpaceMutation, SpaceDocumentDraft } from "./session.ts";

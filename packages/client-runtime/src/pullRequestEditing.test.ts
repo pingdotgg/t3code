@@ -1,7 +1,20 @@
-import type { PullRequestActor, PullRequestCapabilities, PullRequestComment, PullRequestDetail, PullRequestViewerPermissions } from "@t2code/contracts/pullRequest";
+import type {
+  PullRequestActor,
+  PullRequestCapabilities,
+  PullRequestComment,
+  PullRequestDetail,
+  PullRequestViewerPermissions,
+} from "@t2code/contracts/pullRequest";
 import { describe, expect, it } from "vite-plus/test";
 
-import { canEditPullRequestChangeRequest, canEditPullRequestComment, descriptionDraftInForce, settleDescriptionSave, startDescriptionSave, type DescriptionDraft } from "./pullRequestEditing.ts";
+import {
+  canEditPullRequestChangeRequest,
+  canEditPullRequestComment,
+  descriptionDraftInForce,
+  settleDescriptionSave,
+  startDescriptionSave,
+  type DescriptionDraft,
+} from "./pullRequestEditing.ts";
 
 type Subject = Pick<PullRequestDetail, "author" | "capabilities" | "viewer" | "viewerPermissions">;
 

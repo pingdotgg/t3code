@@ -2,7 +2,13 @@ import { assert } from "@effect/vitest";
 import type { ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import { assertBaseProjection, assertNoExtraAppRunsForProviderChildren, assertSemanticProjectionIntegrity, backgroundNotifications, projectionFor } from "../shared.ts";
+import {
+  assertBaseProjection,
+  assertNoExtraAppRunsForProviderChildren,
+  assertSemanticProjectionIntegrity,
+  backgroundNotifications,
+  projectionFor,
+} from "../shared.ts";
 
 const CHILD_TASK_ID = "a5d7d869cbb05c754";
 const GRANDCHILD_TASK_ID = "a412f30077dfd84dd";

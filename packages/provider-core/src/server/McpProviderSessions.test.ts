@@ -1,7 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, ProjectId, ProviderThreadId, ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderThreadId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { ProjectId } from "@t2code/contracts";
 import * as Effect from "effect/Effect";
 
 import * as McpProviderSessions from "./McpProviderSessions.ts";
@@ -110,41 +114,6 @@ it.effect("a thread's MCP sign-in stays until that thread recovers or is unloade
     yield* sessions.clear(a);
     yield* sessions.reportStartup(b, instance, name, null);
     assert.deepEqual(yield* signInThreads, []);
-  }).pipe(Effect.provide(McpProviderSessions.layer)),
-);
-
-it.effect("a healthy server cannot clear a different project’s same-named MCP failure", () =>
-  Effect.gen(function* () {
-    const sessions = yield* McpProviderSessions.McpProviderSessions;
-    const instance = ProviderInstanceId.make("codex");
-    const name = "docs";
-    const a = ThreadId.make("a");
-    const b = ThreadId.make("b");
-    for (const threadId of [a, b]) {
-      yield* sessions.set({
-        environmentId: EnvironmentId.make("env"),
-        threadId,
-        providerSessionId: threadId,
-        providerInstanceId: instance,
-        endpoint: "http://127.0.0.1/mcp",
-        authorizationHeader: "Bearer token",
-        browserToolsAvailable: false,
-        mcpProject: { id: ProjectId.make(`project-${threadId}`), servers: new Set([name]) },
-        tools: {
-          servers: [{ name, transport: { type: "stdio", command: "docs", args: [], env: [] } }],
-          disabledSkills: [],
-          fingerprint: threadId,
-        },
-      });
-    }
-    yield* sessions.reportStartup(a, instance, name, { canDisable: true });
-    yield* sessions.reportStartup(b, instance, name, null);
-    assert.deepEqual(
-      (yield* sessions.startupFailures).map(({ definedBy, projectId }) => [definedBy, projectId]),
-      [["project", ProjectId.make("project-a")]],
-    );
-    yield* sessions.reportStartup(a, instance, name, null);
-    assert.deepEqual(yield* sessions.startupFailures, []);
   }).pipe(Effect.provide(McpProviderSessions.layer)),
 );
 

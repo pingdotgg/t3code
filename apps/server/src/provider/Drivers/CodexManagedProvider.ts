@@ -3,8 +3,11 @@ import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
 import { ProviderSetupError, type ProviderInstallState } from "@t2code/contracts/providerSetup";
 import type { ServerProvider } from "@t2code/contracts/server";
 import type { CodexSettings } from "@t2code/contracts/settings";
-import { ProviderDriverKind, ProviderSetupError, TextGenerationError, type CodexSettings, type ProviderInstallState, type ServerProvider } from "@t2code/contracts";
-import { createProviderVersionAdvisory, makeManualOnlyProviderMaintenanceCapabilities, type ProviderMaintenanceCapabilities } from "@t2code/provider-core/server/maintenanceResolver";
+import {
+  createProviderVersionAdvisory,
+  makeManualOnlyProviderMaintenanceCapabilities,
+  type ProviderMaintenanceCapabilities,
+} from "@t2code/provider-core/server/maintenanceResolver";
 import type { ProviderMaintenanceManagedAction } from "@t2code/provider-core/server/maintenance";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -21,14 +24,25 @@ import { CodexInstallationError, type CodexExecutable } from "../CodexInstallati
 import { ProviderDriverError } from "../Errors.ts";
 import { makeLazyProviderAdapter } from "@t2code/provider-core/server/lazyAdapter";
 import { turnScopedSelectionTransition } from "@t2code/provider-core/server/selectionTransition";
-import { codexViewedIdlePolicy, CodexProviderCapabilities, enabledSkillNames } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
-import { checkCodexProviderStatus, makePendingCodexProvider, probeCodexSkillsForCwd } from "../CodexProvider.ts";
+import {
+  codexViewedIdlePolicy,
+  CodexProviderCapabilities,
+  enabledSkillNames,
+} from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
+import {
+  checkCodexProviderStatus,
+  makePendingCodexProvider,
+  probeCodexSkillsForCwd,
+} from "../CodexProvider.ts";
 import { makeManagedServerProvider } from "@t2code/provider-core/server/managedProvider";
 import { mergeProviderInstanceEnvironment } from "@t2code/provider-core/server/instanceEnvironment";
-import { type ProviderDriverCreateInput, type ProviderInstance } from "@t2code/provider-core/server/driver";
+import {
+  type ProviderDriverCreateInput,
+  type ProviderInstance,
+} from "@t2code/provider-core/server/driver";
 import { codexContinuationIdentity } from "./CodexHomeLayout.ts";
-import * as HttpClient from "effect/http/HttpClient";
 import { withInstanceIdentity } from "@t2code/provider-core/server/instanceIdentity";
+import * as HttpClient from "effect/http/HttpClient";
 const DRIVER = ProviderDriverKind.make("codex");
 const INSTALLING_PHASES: ReadonlySet<ProviderInstallState["phase"]> = new Set([
   "downloading",

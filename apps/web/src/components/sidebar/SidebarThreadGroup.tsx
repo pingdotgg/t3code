@@ -1,8 +1,20 @@
 import { scopedThreadKey, scopeThreadRef } from "@t2code/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/models";
-import { threadGroupPinnable, threadGroupPullRequestCount, threadGroups } from "@t2code/client-runtime/state/thread-groups";
-import { canSnooze, hasQueuedTurnStart, QUEUED_TURN_START_GRACE_MS } from "@t2code/client-runtime/state/thread-settled";
-import { hasUnseenCompletion, resolveThreadListRowStatus, type ThreadListStatus } from "@t2code/client-runtime/state/thread-status";
+import {
+  threadGroupPinnable,
+  threadGroupPullRequestCount,
+  threadGroups,
+} from "@t2code/client-runtime/state/thread-groups";
+import {
+  canSnooze,
+  hasQueuedTurnStart,
+  QUEUED_TURN_START_GRACE_MS,
+} from "@t2code/client-runtime/state/thread-settled";
+import {
+  hasUnseenCompletion,
+  resolveThreadListRowStatus,
+  type ThreadListStatus,
+} from "@t2code/client-runtime/state/thread-status";
 import type { TimestampFormat } from "@t2code/contracts/settings";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
@@ -18,18 +30,51 @@ import type { ScopedProjectRef } from "@t2code/contracts/environment";
 import type { ThreadGroup } from "@t2code/contracts/orchestrationV2";
 import type { ProjectIconColor } from "@t2code/contracts/project";
 import { T, useGT, useMessages } from "gt-react";
-import type { ProjectIconColor } from "@t2code/contracts";
-import { AlarmClockOffIcon, ClockIcon, ChevronDownIcon, CircleCheckIcon, EllipsisIcon, PencilIcon, PinIcon, PinOffIcon, SquarePenIcon, Undo2Icon, UngroupIcon } from "lucide-react";
+import {
+  AlarmClockOffIcon,
+  ClockIcon,
+  ChevronDownIcon,
+  CircleCheckIcon,
+  EllipsisIcon,
+  PencilIcon,
+  PinIcon,
+  PinOffIcon,
+  SquarePenIcon,
+  Undo2Icon,
+  UngroupIcon,
+} from "lucide-react";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { ThreadGroupIcon } from "../ProjectFavicon";
 import { projectIconTintClassName } from "../../projectIconColors";
-import { animateSidebarLayoutChanges, resolveThreadLastVisitedAt, type SidebarSection, type ThreadGroupDestination } from "../Sidebar.logic";
-import { SIDEBAR_GROUP_DRAG_OFFSET, SIDEBAR_SORTABLE_DRAG_DISABLED, SIDEBAR_SORTABLE_DRAG_ENABLED, SnoozeWakeLabel, TopStatusIcon, resolveThreadStatusPresentation } from "./SidebarThreadRow";
+import {
+  animateSidebarLayoutChanges,
+  resolveThreadLastVisitedAt,
+  type SidebarSection,
+  type ThreadGroupDestination,
+} from "../Sidebar.logic";
+import {
+  SIDEBAR_GROUP_DRAG_OFFSET,
+  SIDEBAR_SORTABLE_DRAG_DISABLED,
+  SIDEBAR_SORTABLE_DRAG_ENABLED,
+  SnoozeWakeLabel,
+  TopStatusIcon,
+  resolveThreadStatusPresentation,
+} from "./SidebarThreadRow";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
-import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger, MenuSub, MenuSubTrigger, MenuSubPopup, MenuItemDetail } from "../ui/menu";
+import {
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+  MenuSub,
+  MenuSubTrigger,
+  MenuSubPopup,
+  MenuItemDetail,
+} from "../ui/menu";
 
 type Thread = EnvironmentThreadShell;
 interface Outline {

@@ -1,4 +1,7 @@
-import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, type SpeechStreamEvent } from "@t2code/contracts/speech";
+import {
+  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+  type SpeechStreamEvent,
+} from "@t2code/contracts/speech";
 import { expect, it, vi } from "vite-plus/test";
 import { openSpeechStream } from "./stream.ts";
 

@@ -1,6 +1,9 @@
 import { modelChipIcon } from "../lib/contextChipIconSource";
 import { useMemo } from "react";
-import { assistantCitationLabel, parseAssistantCitationHref } from "@t2code/shared/assistantCitations";
+import {
+  assistantCitationLabel,
+  parseAssistantCitationHref,
+} from "@t2code/shared/assistantCitations";
 import { Image } from "react-native";
 import type { LinkPillContent, MarkdownStyle } from "react-native-enriched-markdown";
 import type { ComposerContextRecord } from "@t2code/contracts/composerContext";
@@ -13,8 +16,17 @@ import { markdownFileIconSource } from "../lib/markdownFileIcons";
 import { markdownLinkIcon } from "../lib/markdownLinkIcons";
 import { useUniwindTheme } from "../lib/useUniwindTheme";
 import { resolveMarkdownFileIcon, resolveMarkdownLinkPresentation } from "../lib/markdownLinks";
-import type { MarkdownLinkCustomization, SelectableMarkdownTextProps } from "./SelectableMarkdownText.types";
-import { enrichedContextLinkPresentation, enrichedLinkVariantPattern, enrichedModelReference, enrichedSkillReference, enrichedThreadLinkPresentation } from "../lib/enrichedLinkPresentation";
+import type {
+  MarkdownLinkCustomization,
+  SelectableMarkdownTextProps,
+} from "./SelectableMarkdownText.types";
+import {
+  enrichedContextLinkPresentation,
+  enrichedLinkVariantPattern,
+  enrichedModelReference,
+  enrichedSkillReference,
+  enrichedThreadLinkPresentation,
+} from "../lib/enrichedLinkPresentation";
 import { formatProviderSkillDisplayName } from "@t2code/shared/inlineSkills";
 
 function chipCustomization(

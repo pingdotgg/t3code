@@ -1,10 +1,10 @@
 import { mSource as m, msg } from "gt-react";
 import { encodeSyncedClipboard } from "@t2code/client-runtime/spaces";
 import { runAtomCommand, executeAtomQuery } from "@t2code/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { SpaceMutationId, type SpaceBlockId } from "@t2code/contracts/spaces";
 import * as Cause from "effect/Cause";
-import type { AtomRegistry } from "effect/reactivity";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { toastManager } from "../../components/ui/toast";
 import { randomUUID } from "../../lib/utils";

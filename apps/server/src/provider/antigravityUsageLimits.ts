@@ -1,5 +1,8 @@
 import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
-import type { ServerProviderUsageLimits, ServerProviderUsageWindow } from "@t2code/contracts/providerUsageLimits";
+import type {
+  ServerProviderUsageLimits,
+  ServerProviderUsageWindow,
+} from "@t2code/contracts/providerUsageLimits";
 import type { AntigravitySettings } from "@t2code/contracts/settings";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { compareSemverVersions } from "@t2code/shared/semver";
@@ -20,7 +23,10 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { collectUint8StreamText } from "@t2code/provider-core/server/collectStreamText";
 import { clampPercent, makeUnavailableUsageLimits } from "@t2code/provider-core/server/usageLimits";
 
-import { antigravityUsageEnvironment, resolveAntigravityCaBundle } from "./antigravityAuthSupport.ts";
+import {
+  antigravityUsageEnvironment,
+  resolveAntigravityCaBundle,
+} from "./antigravityAuthSupport.ts";
 import type { AntigravityInstallationError } from "./AntigravityInstallation.ts";
 
 /** The first release with `agy usage`. */

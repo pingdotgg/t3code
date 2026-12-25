@@ -1,5 +1,9 @@
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import type { PullRequestRef, PullRequestStack, PullRequestMergeMethod } from "@t2code/contracts/pullRequest";
+import type {
+  PullRequestRef,
+  PullRequestStack,
+  PullRequestMergeMethod,
+} from "@t2code/contracts/pullRequest";
 import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import { ClockIcon, RefreshCwIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { useMessages, msg, T, useGT, Var, plural, part, select } from "gt-react";
@@ -9,7 +13,15 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { Button } from "../ui/button";
 import { Menu, MenuPopup, MenuTrigger, MenuItem, MenuGroup, MenuSeparator } from "../ui/menu";
-import { Dialog, DialogPopup, DialogTitle, DialogDescription, DialogHeader, DialogPanel, DialogFooter } from "../ui/dialog";
+import {
+  Dialog,
+  DialogPopup,
+  DialogTitle,
+  DialogDescription,
+  DialogHeader,
+  DialogPanel,
+  DialogFooter,
+} from "../ui/dialog";
 import { toastManager } from "../ui/toast";
 import type { ChangeRequestTerminology } from "~/sourceControlPresentation";
 import { PullRequestStackLayers } from "./PullRequestStackLayers";

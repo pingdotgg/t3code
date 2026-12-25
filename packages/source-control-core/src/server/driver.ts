@@ -1,5 +1,10 @@
-import type { SourceControlAppAccess, SourceControlProviderKind, SourceControlSignInError, SourceControlSignInPrompt, SourceControlSignInResult } from "@t3tools/contracts/sourceControl";
-import type { SourceControlAppAccess, SourceControlProviderKind, SourceControlSignInError, SourceControlSignInPrompt, SourceControlSignInResult } from "@t2code/contracts";
+import type {
+  SourceControlAppAccess,
+  SourceControlProviderKind,
+  SourceControlSignInError,
+  SourceControlSignInPrompt,
+  SourceControlSignInResult,
+} from "@t2code/contracts/sourceControl";
 import type * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";

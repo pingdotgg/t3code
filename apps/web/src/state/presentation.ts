@@ -1,6 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentConnectionPresentation, EnvironmentPresentation } from "@t2code/client-runtime/connection";
-import { createEnvironmentPresentationAtoms, createEnvironmentSummaryAtoms } from "@t2code/client-runtime/state/presentation";
+import type {
+  EnvironmentConnectionPresentation,
+  EnvironmentPresentation,
+} from "@t2code/client-runtime/connection";
+import {
+  createEnvironmentPresentationAtoms,
+  createEnvironmentSummaryAtoms,
+} from "@t2code/client-runtime/state/presentation";
 import { createMcpFailuresAtom } from "@t2code/client-runtime/tools-settings";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { HostPressure } from "@t2code/contracts/resourceTelemetry";
@@ -10,7 +16,11 @@ import * as Atom from "effect/reactivity/Atom";
 import { shallow } from "zustand/shallow";
 
 import { environmentCatalog } from "../connection/catalog";
-import { environmentServerConfigsAtom, providersByEnvironmentIgnoringCheckedAtAtom, serverEnvironment } from "./server";
+import {
+  environmentServerConfigsAtom,
+  providersByEnvironmentIgnoringCheckedAtAtom,
+  serverEnvironment,
+} from "./server";
 import { expectsPrimaryEnvironment } from "./shell";
 
 const presentationConfigAtom = Atom.family((environmentId: EnvironmentId) =>

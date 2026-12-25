@@ -3,7 +3,7 @@ import { useContext, useEffect, useState } from "react";
 import { useGT, useMessages } from "gt-react";
 import { spaceCommentThreadChoices } from "@t2code/client-runtime/spaces";
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
-import type { ThreadId } from "@t2code/contracts";
+import type { ThreadId } from "@t2code/contracts/baseSchemas";
 import type { SpaceBlockId, SpacePageSummary, SpaceSearchResult } from "@t2code/contracts/spaces";
 import { useEnvironment } from "~/state/environments";
 import { useVisibleThreadShells } from "~/state/entities";

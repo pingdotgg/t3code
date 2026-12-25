@@ -1,19 +1,31 @@
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
-import { AuthEnvironmentMaintainScope, sessionGrantsScope, type AuthSessionState } from "@t2code/contracts/auth";
+import {
+  AuthEnvironmentMaintainScope,
+  sessionGrantsScope,
+  type AuthSessionState,
+} from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ServerInstallation, ServerSelfUpdateCapability } from "@t2code/contracts/environment";
 import type { DesktopUpdateChannel } from "@t2code/contracts/ipc";
 import { managedUpdatesDenial } from "@t2code/client-runtime/contract-labels";
 import type * as AsyncResult from "effect/reactivity/AsyncResult";
 import { environmentSession } from "~/state/session";
-import { serverUpdateFailureText, splitMoreInfoLink, type ServerUpdateStage, type ServerUpdateState } from "@t2code/client-runtime/state/server";
-import { isAtomCommandInterrupted, settlePromise, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  serverUpdateFailureText,
+  splitMoreInfoLink,
+  type ServerUpdateStage,
+  type ServerUpdateState,
+} from "@t2code/client-runtime/state/server";
+import {
+  isAtomCommandInterrupted,
+  settlePromise,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { CircleArrowUpIcon } from "lucide-react";
 import { type ComponentProps, useRef, useState } from "react";
 import { type M, mSource, msg, T, useGT, useMessages } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
-
 import { requestConfirmDialog } from "~/confirmDialog";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { serverEnvironment, updateOutdatedServer } from "~/state/server";
@@ -476,8 +488,7 @@ export function OutdatedServerUpdateAction({
       environmentId,
       input: { targetVersion },
       ...(fromVersion === undefined ? {} : { fromVersion }),
-    });
-    pendingUpdateEnvironmentIds.delete(environmentId);
+    }).finally(() => pendingUpdateEnvironmentIds.delete(environmentId));
     if (result._tag === "Failure") {
       if (isAtomCommandInterrupted(result)) return;
       toastManager.add(

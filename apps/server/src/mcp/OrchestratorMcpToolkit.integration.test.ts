@@ -2,15 +2,29 @@ import * as NodeURL from "node:url";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { CommandId, EnvironmentId, MessageId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import { isProviderNativeSubagentThread } from "@t2code/contracts/orchestrationV2";
-import { OrchestratorMcpDelegateTaskResult, OrchestratorMcpThreadInterruptResult, OrchestratorMcpThreadSendResult, OrchestratorMcpThreadReadResult } from "@t2code/contracts/orchestratorMcp";
+import {
+  OrchestratorMcpDelegateTaskResult,
+  OrchestratorMcpThreadInterruptResult,
+  OrchestratorMcpThreadSendResult,
+  OrchestratorMcpThreadReadResult,
+} from "@t2code/contracts/orchestratorMcp";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ServerProvider } from "@t2code/contracts/server";
 import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
 import * as ProviderContinuationRequests from "@t2code/provider-core/server/ProviderContinuationRequests";
-import { decodeProviderReplayNdjson, materializeReplayTranscriptWorkspace } from "@t2code/provider-testing/replayTranscript";
+import {
+  decodeProviderReplayNdjson,
+  materializeReplayTranscriptWorkspace,
+} from "@t2code/provider-testing/replayTranscript";
 import { checkpointWorkspace } from "@t2code/provider-testing/replayWorkspace";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -200,6 +214,18 @@ describe("orchestrator MCP toolkit", () => {
         ),
         Layer.provideMerge(Layer.merge(layerOrchestrator, layerSettings)),
         Layer.provideMerge(layerDatabase),
+      );
+      const layerPeers = PeerMcpClient.layer.pipe(
+        Layer.provideMerge(PeerLinks.layer),
+        Layer.provide(FetchHttpClient.layer),
+      );
+      const layerSupport = McpToolkitSupport.layerMcpToolkitSupport.pipe(
+        Layer.provideMerge(layerPeers),
+        Layer.provideMerge(layerEnvironment),
+        Layer.provideMerge(layerSecrets),
+        Layer.provideMerge(layerThreads),
+        Layer.provide(FetchHttpClient.layer),
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       );
       const layerProviderRegistry = ProviderRegistryMock.layer([codexProviderSnapshot]);
       const layerAdapterRegistry = CodexOrchestratorReplayHarness.makeProviderAdapterRegistryLayer(
@@ -741,7 +767,7 @@ describe("orchestrator MCP toolkit", () => {
         // Archiving detaches the provider session, so it must not land under the caller's own turn.
         const beforeSelfArchive = yield* orchestrator.getThreadProjection(parentThreadId);
         expect(beforeSelfArchive.runs.map((run) => run.status)).toContain("running");
-        yield* invoke("t3_thread_organize", { action: "archive" });
+        yield* invoke("t2_thread_organize", { action: "archive" });
         const afterSelfArchive = yield* orchestrator.getThreadProjection(parentThreadId);
         expect(afterSelfArchive.thread.archivedAt).toBeNull();
       }).pipe(Effect.provide(layerTest));

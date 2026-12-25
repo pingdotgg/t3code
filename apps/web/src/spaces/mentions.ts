@@ -1,13 +1,13 @@
 import { mSource as m, msg } from "gt-react";
 
-import type { EnvironmentId, ThreadId } from "@t2code/contracts";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import {
   SpaceKnownMark,
   type SpaceBlockId,
   type SpacePageSummary,
   type SpaceReferenceResolveInput,
 } from "@t2code/contracts/spaces";
-import { Schema } from "effect";
+import * as Schema from "effect/Schema";
 import type { SpaceReferenceController } from "@t2code/client-runtime/spaces";
 
 export type SpaceMentionMark = Extract<

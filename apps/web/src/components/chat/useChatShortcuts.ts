@@ -2,18 +2,32 @@ import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t2code/contr
 import { normalizeThreadSearchQuery } from "@t2code/shared/String";
 import { useEffect, useEffectEvent, useRef } from "react";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
-import { findStepFromShortcut, isUseSelectionForFindShortcut, resolveChatShortcutCommand, resolveShortcutCommand, type ShortcutMatchContext } from "../../keybindings";
+import {
+  findStepFromShortcut,
+  isUseSelectionForFindShortcut,
+  resolveChatShortcutCommand,
+  resolveShortcutCommand,
+  type ShortcutMatchContext,
+} from "../../keybindings";
 import { isEditableFocused } from "../../lib/editableFocus";
 import { eventDocument, isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
 import { isTerminalCloseConfirmPending } from "../../lib/terminalCloseConfirm";
-import { preventRepeatedTerminalCloseShortcut, preventTerminalCloseShortcut } from "../../lib/terminalCloseShortcut";
+import {
+  preventRepeatedTerminalCloseShortcut,
+  preventTerminalCloseShortcut,
+} from "../../lib/terminalCloseShortcut";
 import { getTerminalFocusOwner, type TerminalFocusOwner } from "../../lib/terminalFocus";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import { isRightPanelShortcutBlockedByContextMenu } from "../../shortcuts/rightPanelShortcuts";
 import type { BranchToolbarHandle } from "../BranchToolbar";
 import { setThreadFindSelection } from "./threadFindStore";
 import { isInsideComposerFloatingLayer } from "./composerEventScope";
-import { ESCAPE_LAYER_SELECTOR, shouldTypeToFocusComposer, threadFindTakesEscape, TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "./composerFocusRedirect";
+import {
+  ESCAPE_LAYER_SELECTOR,
+  shouldTypeToFocusComposer,
+  threadFindTakesEscape,
+  TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
+} from "./composerFocusRedirect";
 import { COMPOSER_SHORTCUT_COMMANDS, composerShortcutCommands } from "./composerShortcuts";
 
 /** Returning false lets the key through, except for cycling while a terminal owns focus. */

@@ -1,5 +1,15 @@
 import type { ThreadId } from "@t2code/contracts/baseSchemas";
-import { type DeviceError, type DeviceHostId, type DeviceHostSummary, type DeviceId, type DevicePlatform, type DeviceServiceState, type DeviceSummary, DeviceToolUnavailableError, LOCAL_DEVICE_HOST_ID } from "@t2code/contracts/device";
+import {
+  type DeviceError,
+  type DeviceHostId,
+  type DeviceHostSummary,
+  type DeviceId,
+  type DevicePlatform,
+  type DeviceServiceState,
+  type DeviceSummary,
+  DeviceToolUnavailableError,
+  LOCAL_DEVICE_HOST_ID,
+} from "@t2code/contracts/device";
 import { splitsSurrogatePair } from "@t2code/shared/assistantCitations";
 import { backgroundWorkHoldsCompletion } from "@t2code/shared/orchestrationV2PendingBackgroundWork";
 import * as HostProcess from "@t2code/shared/HostProcess";

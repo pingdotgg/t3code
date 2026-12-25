@@ -1,7 +1,10 @@
 import { ConnectionOnboarding } from "@t2code/client-runtime/connection";
 import { createEnvironmentPresentationAtoms } from "@t2code/client-runtime/state/presentation";
 import { createRuntimeCommand } from "@t2code/client-runtime/state/runtime";
-import { createEnvironmentShellAtoms, createEnvironmentSnapshotAtom } from "@t2code/client-runtime/state/shell";
+import {
+  createEnvironmentShellAtoms,
+  createEnvironmentSnapshotAtom,
+} from "@t2code/client-runtime/state/shell";
 import { createMcpFailuresAtom } from "@t2code/client-runtime/tools-settings";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Effect from "effect/Effect";

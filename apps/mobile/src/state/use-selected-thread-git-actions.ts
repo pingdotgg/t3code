@@ -3,8 +3,18 @@ import { errorDisplayMessage, gitCommandErrorDetail } from "@t2code/client-runti
 
 import { EnvironmentProject, EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
 import type { AtomCommandResult } from "@t2code/client-runtime/state/runtime";
-import { createVcsStatusRevalidationAtomFamily, type GitActionRequestInput, type RunVcsStackedActionInput, type VcsActionOperation, type VcsRef } from "@t2code/client-runtime/state/vcs";
-import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope, EnvironmentAuthorizationError } from "@t2code/contracts/auth";
+import {
+  createVcsStatusRevalidationAtomFamily,
+  type GitActionRequestInput,
+  type RunVcsStackedActionInput,
+  type VcsActionOperation,
+  type VcsRef,
+} from "@t2code/client-runtime/state/vcs";
+import {
+  AuthOrchestrationOperateScope,
+  AuthSourceControlWriteScope,
+  EnvironmentAuthorizationError,
+} from "@t2code/contracts/auth";
 import type { GitRunStackedActionResult } from "@t2code/contracts/git";
 import { sanitizeNewRefName } from "@t2code/shared/git";
 import * as Cause from "effect/Cause";
@@ -17,10 +27,17 @@ import { vcsActionManager, vcsEnvironment } from "./vcs";
 import { uuidv4 } from "../lib/uuid";
 import { appAtomRegistry } from "./atom-registry";
 import { readEnvironmentScope, useEnvironmentScope } from "./session";
-import { environmentConnectedAtom, setPendingConnectionError } from "./use-remote-environment-registry";
+import {
+  environmentConnectedAtom,
+  setPendingConnectionError,
+} from "./use-remote-environment-registry";
 import { useAtomCommand } from "./use-atom-command";
 import type { GitRepositoryTarget } from "./thread-git-target";
-import { noteRepositoryGitAction, showGitActionResult, type GitActionResultNotification } from "./use-vcs-action-state";
+import {
+  noteRepositoryGitAction,
+  showGitActionResult,
+  type GitActionResultNotification,
+} from "./use-vcs-action-state";
 import { useThreadSelection } from "./use-thread-selection";
 import { useSelectedThreadWorktree } from "./use-selected-thread-worktree";
 

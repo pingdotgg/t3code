@@ -1,11 +1,16 @@
-import * as Atom from "effect/reactivity/Atom";
 import { T2Voice } from "app-t2voice";
+import * as Atom from "effect/reactivity/Atom";
 import { Appearance } from "nitro-ui-renderer";
 
 import { applyLanguage } from "../i18n/messages.ts";
 import { t2Platform } from "../platform/native.ts";
 import { applyLoadedConnectionTraces, setConnectionTracesEnabled } from "./connectionTraces.ts";
-import { decodePreferences, DEFAULT_PREFERENCES, encodePreferences, type Preferences } from "./preferences.logic.ts";
+import {
+  decodePreferences,
+  DEFAULT_PREFERENCES,
+  encodePreferences,
+  type Preferences,
+} from "./preferences.logic.ts";
 import { appAtomRegistry } from "./registry.ts";
 
 /**

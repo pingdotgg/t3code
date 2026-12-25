@@ -6,13 +6,36 @@ import { createElement } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render, stubGlobal } from "../../../test/render";
-import { COMPOSER_DRAFT_STORAGE_KEY, DraftId, hydrateImagesFromPersisted, useComposerDraftStore } from "../../composerDraftStore";
+import {
+  COMPOSER_DRAFT_STORAGE_KEY,
+  DraftId,
+  hydrateImagesFromPersisted,
+  useComposerDraftStore,
+} from "../../composerDraftStore";
 import { LAST_USED_PROJECT_STORAGE_KEY, useHandleNewThread } from "../../hooks/useHandleNewThread";
 import { useThreadRouteTarget } from "../../hooks/useThreadRouteTarget";
-import { __resetClientSettingsPersistenceForTests, __setClientSettingsForTests } from "../../hooks/useSettings";
-import { questionAttachmentDraftId, trackOpenQuestionAttachmentDraft } from "../../questionAttachments";
-import { deliverSnapShot, resolveSnapShotAttachmentTarget, resolveSnapShotDeliveryTarget, SnapShotCoordinator } from "./SnapShotCoordinator";
-import { beginSnapShotAnimation, dismissAllSnapShotAnimations, dismissSnapShotAnimation, finishSnapShotAnimation, getPendingSnapShotAnimations, scheduleSnapShotAnimationDestination } from "../../lib/snapShotAnimation";
+import {
+  __resetClientSettingsPersistenceForTests,
+  __setClientSettingsForTests,
+} from "../../hooks/useSettings";
+import {
+  questionAttachmentDraftId,
+  trackOpenQuestionAttachmentDraft,
+} from "../../questionAttachments";
+import {
+  deliverSnapShot,
+  resolveSnapShotAttachmentTarget,
+  resolveSnapShotDeliveryTarget,
+  SnapShotCoordinator,
+} from "./SnapShotCoordinator";
+import {
+  beginSnapShotAnimation,
+  dismissAllSnapShotAnimations,
+  dismissSnapShotAnimation,
+  finishSnapShotAnimation,
+  getPendingSnapShotAnimations,
+  scheduleSnapShotAnimationDestination,
+} from "../../lib/snapShotAnimation";
 
 vi.mock(import("../../hooks/useSettings"), { spy: true });
 vi.mock(import("../../hooks/useHandleNewThread"), { spy: true });

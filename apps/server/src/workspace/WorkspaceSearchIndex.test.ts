@@ -1,4 +1,5 @@
 import * as NodeModule from "node:module";
+
 import { FileFinder, type GrepResult, type WatchEvent } from "@ff-labs/fff-node";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterEach, expect, it } from "@effect/vitest";
@@ -27,7 +28,7 @@ it.live("keeps file filters and whitespace in regex searches", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-regex-filters-" });
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-search-regex-filters-" });
     yield* fileSystem.makeDirectory(path.join(cwd, "src"));
     yield* fileSystem.makeDirectory(path.join(cwd, "other"));
     yield* fileSystem.writeFileString(path.join(cwd, "src/app.ts"), "  HELLO\n");
@@ -35,33 +36,6 @@ it.live("keeps file filters and whitespace in regex searches", () =>
     yield* fileSystem.writeFileString(path.join(cwd, "other/app.ts"), "HELLO\n");
     yield* fileSystem.writeFileString(path.join(cwd, "other/app.js"), " HELLO\n");
     yield* fileSystem.writeFileString(path.join(cwd, "other/crlf.txt"), "tail;\r\n");
-
-    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-image-search-" });
-    yield* vcsProcess.run({ operation: "test.gitInit", command: "git", args: ["init"], cwd });
-    yield* fileSystem.writeFileString(path.join(cwd, ".git/info/exclude"), "hidden/\n");
-    yield* writeFiles(cwd, [
-      ...Array.from({ length: 220 }, (_, index) => `assets/source-${index}.ts`),
-      ...PROJECT_FAVICON_EXTENSIONS.flatMap((extension) => [
-        `assets/logo${extension}`,
-        `other/logo${extension.toUpperCase()}`,
-      ]),
-      "assets/logo.ts",
-      "assets/logotype.png",
-      "assetss/logotype.png",
-      "assets/images/logo.PNG",
-      "assets/foo{bar}.png",
-      "assets/[id].png",
-      "hidden/logo.png",
-    ]);
-
-    const fileSearch = vi.spyOn(FileFinder.prototype, "fileSearchAsync");
-    const searchIndex = yield* WorkspaceSearchIndex.make(cwd);
-    yield* searchIndex.search("", 200, undefined, true);
-    const nativeResult = yield* Effect.promise(
-      (): ReturnType<FileFinder["fileSearchAsync"]> => fileSearch.mock.results[0]?.value,
-    );
-    if (!nativeResult.ok) return yield* Effect.die(nativeResult.error);
-    expect(nativeResult.value.items.length).toBeLessThanOrEqual(201);
 
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
     const search = (query: string) =>

@@ -1,11 +1,29 @@
 import { graphemePrefix } from "@t2code/shared/graphemes";
-import { NonBlankString, NonNegativeInt, ProjectId, RunId, RuntimeRequestId, ThreadId, TrimmedNonEmptyString } from "@t2code/contracts/baseSchemas";
-import { ModelSelection } from "@t2code/contracts/modelSelection";
-import { OrchestratorMcpFailure, OrchestratorMcpThreadListResult, OrchestratorMcpThreadPullRequest, OrchestratorMcpThreadReadResult, OrchestratorMcpThreadSendResult, OrchestratorMcpThreadWaitResult, type OrchestratorMcpThreadDetail, type OrchestratorMcpThreadListRow, type OrchestratorMcpThreadRun, type OrchestratorMcpThreadStatus, type OrchestratorMcpThreadTimelineItem } from "@t2code/contracts/orchestratorMcp";
-import { ProjectTrackedFolders } from "@t2code/contracts/project";
-import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 
-import { ModelSelection, NonNegativeInt, OrchestratorMcpFailure, OrchestratorMcpThreadListResult, OrchestratorMcpThreadPullRequest, OrchestratorMcpThreadReadResult, OrchestratorMcpThreadSendResult, OrchestratorMcpThreadWaitResult, ProjectId, ProjectTrackedFolders, RunId, RuntimeRequestId, ThreadId, TrimmedNonEmptyString, type OrchestratorMcpThreadDetail, type OrchestratorMcpThreadListItem, type OrchestratorMcpThreadRun, type OrchestratorMcpThreadStatus, type OrchestratorMcpThreadTimelineItem } from "@t2code/contracts";
+import {
+  NonBlankString,
+  NonNegativeInt,
+  ProjectId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t2code/contracts/baseSchemas";
+import { ModelSelection } from "@t2code/contracts/modelSelection";
+import {
+  OrchestratorMcpFailure,
+  OrchestratorMcpThreadListResult,
+  OrchestratorMcpThreadPullRequest,
+  OrchestratorMcpThreadReadResult,
+  OrchestratorMcpThreadSendResult,
+  OrchestratorMcpThreadWaitResult,
+  type OrchestratorMcpThreadDetail,
+  type OrchestratorMcpThreadListRow,
+  type OrchestratorMcpThreadRun,
+  type OrchestratorMcpThreadStatus,
+  type OrchestratorMcpThreadTimelineItem,
+} from "@t2code/contracts/orchestratorMcp";
+import { ProjectTrackedFolders } from "@t2code/contracts/project";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as Context from "effect/Context";
@@ -19,11 +37,11 @@ import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
+import * as Struct from "effect/Struct";
 import * as Argument from "effect/cli/Argument";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 import * as GlobalFlag from "effect/cli/GlobalFlag";
-import * as Struct from "effect/Struct";
 
 import * as ServerConfig from "../config.ts";
 import { mcpToolSession, type McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";

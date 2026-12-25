@@ -1,13 +1,24 @@
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { CommandId, EnvironmentId, EventId, NodeId, MessageId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { linkOriginIsFenced, OrchestrationV2TurnItem, type OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
+import {
+  CommandId,
+  EnvironmentId,
+  EventId,
+  NodeId,
+  MessageId,
+  ProjectId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
+import {
+  linkOriginIsFenced,
+  OrchestrationV2TurnItem,
+  type OrchestrationV2ThreadProjection,
+} from "@t2code/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t2code/contracts/orchestratorMcp";
 import type { Project } from "@t2code/contracts/project";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { TaskFolder } from "@t2code/contracts/workspaceFolders";
-import { EventId, NodeId, type TaskFolder } from "@t2code/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
@@ -38,7 +49,10 @@ import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadImportService from "../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
-import { type CapturedTurn, makeCapturingCodexAdapter } from "../../../testkit/CapturingCodexAdapter.ts";
+import {
+  type CapturedTurn,
+  makeCapturingCodexAdapter,
+} from "../../../testkit/CapturingCodexAdapter.ts";
 import * as McpToolkitSupport from "../../../testkit/McpToolkitSupport.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";

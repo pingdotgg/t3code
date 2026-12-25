@@ -26,22 +26,52 @@ import { expandHomePath } from "@t2code/provider-core/server/pathExpansion";
 import * as ProviderEventLoggers from "@t2code/provider-core/server/ProviderEventLoggers";
 import { makeLazyProviderAdapter } from "@t2code/provider-core/server/lazyAdapter";
 import { turnScopedSelectionTransition } from "@t2code/provider-core/server/selectionTransition";
-import { ClaudeAgentSdkQueryRunnerError, ClaudeProviderCapabilities, type ClaudeAdapterDriverEnv } from "../../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
+import {
+  ClaudeAgentSdkQueryRunnerError,
+  ClaudeProviderCapabilities,
+  type ClaudeAdapterDriverEnv,
+} from "../../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import { claudeUsageReader } from "./claudeUsage.ts";
 import { makeClaudeScopedLimitNames, recordClaudeUsageResponse } from "../claudeUsageLimits.ts";
 import * as ClaudeResetCredits from "../claudeResetCredits.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
-import { checkClaudeProviderStatus, makePendingClaudeProvider, probeClaudeCapabilities, probeClaudeWorkspaceSnapshot, type ClaudeCapabilitiesProbe } from "../ClaudeProvider.ts";
+import {
+  checkClaudeProviderStatus,
+  makePendingClaudeProvider,
+  probeClaudeCapabilities,
+  probeClaudeWorkspaceSnapshot,
+  type ClaudeCapabilitiesProbe,
+} from "../ClaudeProvider.ts";
 import { makeManagedServerProvider } from "@t2code/provider-core/server/managedProvider";
 import * as ModelCatalog from "@t2code/provider-core/server/ModelCatalog";
-import { resolveClaudeModelCatalog, scopeClaudeUpgradeMessageToChannel } from "../ClaudeModelCatalog.ts";
-import { makeClaudeCodeModelRoutes, resolveClaudeModelSettingsKey } from "../ClaudeCodeModelRoutes.ts";
-import { defaultProviderContinuationIdentity, type ProviderDriver, type ProviderInstance } from "@t2code/provider-core/server/driver";
+import {
+  resolveClaudeModelCatalog,
+  scopeClaudeUpgradeMessageToChannel,
+} from "../ClaudeModelCatalog.ts";
+import {
+  makeClaudeCodeModelRoutes,
+  resolveClaudeModelSettingsKey,
+} from "../ClaudeCodeModelRoutes.ts";
+import {
+  defaultProviderContinuationIdentity,
+  type ProviderDriver,
+  type ProviderInstance,
+} from "@t2code/provider-core/server/driver";
 import { withInstanceIdentity } from "@t2code/provider-core/server/instanceIdentity";
 import { enrichProviderSnapshotWithVersionAdvisory } from "@t2code/provider-core/server/maintenanceResolver";
-import { haveProviderSnapshotSettingsChanged, makeProviderSnapshotSettingsSource, type ProviderSnapshotSettings } from "@t2code/provider-core/server/snapshotSettings";
-import { makeClaudeCapabilitiesCacheKey, makeClaudeContinuationGroupKey, makeClaudeEnvironment, mergeClaudeProcessEnvironment, resolveClaudeHomePath } from "./ClaudeHome.ts";
+import {
+  haveProviderSnapshotSettingsChanged,
+  makeProviderSnapshotSettingsSource,
+  type ProviderSnapshotSettings,
+} from "@t2code/provider-core/server/snapshotSettings";
+import {
+  makeClaudeCapabilitiesCacheKey,
+  makeClaudeContinuationGroupKey,
+  makeClaudeEnvironment,
+  mergeClaudeProcessEnvironment,
+  resolveClaudeHomePath,
+} from "./ClaudeHome.ts";
 import { makeClaudeAuth } from "../ClaudeAuth.ts";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { makeClaudeMaintenanceResolution } from "./ClaudeMaintenance.ts";

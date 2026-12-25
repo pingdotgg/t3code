@@ -1,6 +1,6 @@
 import { useGT } from "gt-react";
 import { Link } from "@tanstack/react-router";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceDatabase } from "@t2code/contracts/spaces";
 import { ChevronRightIcon } from "lucide-react";
 import { Fragment, useState } from "react";

@@ -1,5 +1,9 @@
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import type { GitActionProgressEvent, GitRunStackedActionResult, VcsStatusResult } from "@t2code/contracts/git";
+import type {
+  GitActionProgressEvent,
+  GitRunStackedActionResult,
+  VcsStatusResult,
+} from "@t2code/contracts/git";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -13,7 +17,15 @@ import type * as EnvironmentRegistry from "../connection/registry.ts";
 import type * as Persistence from "../platform/persistence.ts";
 import type { AtomCommandResult } from "./runtime.ts";
 import { resolveQuickAction } from "./vcs.ts";
-import { applyVcsActionProgressEvent, beginVcsActionState, consumeVcsActionProgress, createVcsActionManager, createVcsActionTransportId, VcsActionMissingTerminalEventError, VcsActionRemoteFailureError } from "./vcsAction.ts";
+import {
+  applyVcsActionProgressEvent,
+  beginVcsActionState,
+  consumeVcsActionProgress,
+  createVcsActionManager,
+  createVcsActionTransportId,
+  VcsActionMissingTerminalEventError,
+  VcsActionRemoteFailureError,
+} from "./vcsAction.ts";
 
 const actionId = "action-123";
 const action = "commit_push" as const;

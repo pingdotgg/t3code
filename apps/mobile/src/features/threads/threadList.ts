@@ -1,5 +1,12 @@
-import { THREAD_LIST_SETTLED_PAGE_COUNT, type ThreadListRowItem as SharedThreadListRowItem, type ThreadListVariant } from "@t2code/client-runtime/state/thread-list";
-import { resolveSnoozePresets, type SnoozePreset } from "@t2code/client-runtime/state/thread-settled";
+import {
+  THREAD_LIST_SETTLED_PAGE_COUNT,
+  type ThreadListRowItem as SharedThreadListRowItem,
+  type ThreadListVariant,
+} from "@t2code/client-runtime/state/thread-list";
+import {
+  resolveSnoozePresets,
+  type SnoozePreset,
+} from "@t2code/client-runtime/state/thread-settled";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SnoozePresetSetting } from "@t2code/contracts/settings";
 import { mSource, msg, part as gtPart, plural } from "gt-react-native";

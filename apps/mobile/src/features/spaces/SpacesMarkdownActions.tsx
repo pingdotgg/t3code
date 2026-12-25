@@ -9,9 +9,10 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t2code/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpacePageSummary } from "@t2code/contracts/spaces";
-import type { AsyncResult, Atom } from "effect/reactivity";
+import type * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
 import * as Clipboard from "expo-clipboard";
 import { useGT, useMessages } from "gt-react-native";
 import { useContext, useState } from "react";

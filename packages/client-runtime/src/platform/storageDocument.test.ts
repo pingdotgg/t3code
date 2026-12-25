@@ -5,10 +5,33 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import * as TokenStore from "../authorization/tokenStore.ts";
-import { BearerConnectionCredential, BearerConnectionProfile, BearerConnectionRegistration, RelayConnectionRegistration, SshConnectionProfile } from "../connection/catalog.ts";
-import { BearerConnectionTarget, PrimaryConnectionTarget, RelayConnectionTarget, SshConnectionTarget } from "../connection/model.ts";
+import {
+  BearerConnectionCredential,
+  BearerConnectionProfile,
+  BearerConnectionRegistration,
+  RelayConnectionRegistration,
+  SshConnectionProfile,
+} from "../connection/catalog.ts";
+import {
+  BearerConnectionTarget,
+  PrimaryConnectionTarget,
+  RelayConnectionTarget,
+  SshConnectionTarget,
+} from "../connection/model.ts";
 import { makePullRequestRoutingPermissions } from "../connection/pullRequestRoutingPermissions.ts";
-import { ConnectionCatalogDocument, EMPTY_CONNECTION_CATALOG_DOCUMENT, catalogRoutes, lastConnectedRoutesFromCatalog, setRoutesInCatalog, putRemoteDpopTokenInCatalog, registerConnectionInCatalog, removeConnectionFromCatalog, setConnectionEnabledInCatalog, setConnectionPinnedInCatalog, setLastConnectedRouteInCatalog } from "./storageDocument.ts";
+import {
+  ConnectionCatalogDocument,
+  EMPTY_CONNECTION_CATALOG_DOCUMENT,
+  catalogRoutes,
+  lastConnectedRoutesFromCatalog,
+  setRoutesInCatalog,
+  putRemoteDpopTokenInCatalog,
+  registerConnectionInCatalog,
+  removeConnectionFromCatalog,
+  setConnectionEnabledInCatalog,
+  setConnectionPinnedInCatalog,
+  setLastConnectedRouteInCatalog,
+} from "./storageDocument.ts";
 
 const decodeConnectionCatalogDocument = Schema.decodeUnknownEffect(ConnectionCatalogDocument);
 

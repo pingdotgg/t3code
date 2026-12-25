@@ -20,11 +20,25 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpProtocol from "effect-acp/protocol";
 import { resolveSpawnCommand } from "@t2code/shared/shell";
-import { trackAgentProcess, AgentScope, AgentScopeThreadId, createScopeStopper, exitSignalFromCause } from "@t2code/shared/AgentScope";
+import {
+  trackAgentProcess,
+  AgentScope,
+  AgentScopeThreadId,
+  createScopeStopper,
+  exitSignalFromCause,
+} from "@t2code/shared/AgentScope";
 import * as HostProcess from "@t2code/shared/HostProcess";
-
 import { appendAcpStderrTail, sanitizeAcpStderrExcerpt } from "./stderr.ts";
-import { collectSessionConfigOptionValues, extractModelConfigId, findModelConfigOption, findSessionConfigOption, parseSessionModeState, sessionUpdateIsReplay, type SessionLoadGate, type AcpSessionModeState } from "./runtimeModel.ts";
+import {
+  collectSessionConfigOptionValues,
+  extractModelConfigId,
+  findModelConfigOption,
+  findSessionConfigOption,
+  parseSessionModeState,
+  sessionUpdateIsReplay,
+  type SessionLoadGate,
+  type AcpSessionModeState,
+} from "./runtimeModel.ts";
 
 function formatConfigOptionValue(value: string | boolean): string {
   return JSON.stringify(value);

@@ -3,8 +3,21 @@ import { providerErrorPresentation } from "@t2code/client-runtime/work-log/prese
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
-import type { OrchestrationV2ProjectedTurnItem, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
-import { fileReadExcerpt, fileSearchFailureText, isJsonToolText, toolArgumentLanguage, toolCallLines, turnItemDetailRevision, turnItemNeedsDetailFetch, turnItemOutputImages, turnItemOutputText } from "@t2code/client-runtime/work-log/item-detail";
+import type {
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
+import {
+  fileReadExcerpt,
+  fileSearchFailureText,
+  isJsonToolText,
+  toolArgumentLanguage,
+  toolCallLines,
+  turnItemDetailRevision,
+  turnItemNeedsDetailFetch,
+  turnItemOutputImages,
+  turnItemOutputText,
+} from "@t2code/client-runtime/work-log/item-detail";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { ExternalLinkIcon } from "lucide-react";
 import { memo, type ReactNode, Suspense, use } from "react";
@@ -24,12 +37,21 @@ import { ChatMarkdownAssetImage } from "./ChatMarkdownMedia";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { FileReadResult } from "./FileReadResult";
 import { FileSearchResults } from "./FileSearchResults";
-import { CommandOutputNotice, CommandOutputPanel, useCommandOutputStreaming } from "./CommandOutputPanel";
+import {
+  CommandOutputNotice,
+  CommandOutputPanel,
+  useCommandOutputStreaming,
+} from "./CommandOutputPanel";
 import { resolveExternalWebLinkHref } from "./externalLinkContextMenu";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { ShellCommandBlock } from "./ShellCommandBlock";
 import type { TurnItemSource } from "./timelineRowContext";
-import { fileChangeInspectorPaths, fileReadNotFoundText, fileSearchInspectorShowsPattern, labelNamesFile } from "./V2ItemInspector.logic";
+import {
+  fileChangeInspectorPaths,
+  fileReadNotFoundText,
+  fileSearchInspectorShowsPattern,
+  labelNamesFile,
+} from "./V2ItemInspector.logic";
 
 interface V2ItemInspectorProps {
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;

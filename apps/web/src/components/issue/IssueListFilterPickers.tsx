@@ -1,22 +1,47 @@
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import type { IssueCandidatesTarget } from "@t2code/client-runtime/state/issues";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
-import { ISSUE_CANDIDATES_QUERY_MAX_LENGTH, type IssueInvolvement, type IssueListState } from "@t2code/contracts/issue";
+import {
+  ISSUE_CANDIDATES_QUERY_MAX_LENGTH,
+  type IssueInvolvement,
+  type IssueListState,
+} from "@t2code/contracts/issue";
 import { FolderGit2Icon, LayersIcon, ListFilterIcon, TagIcon, UserIcon } from "lucide-react";
 import { T, useGT, plural, part } from "gt-react";
 import { useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
-import { Menu, MenuCheckboxItem, MenuItem, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuSearchInput, MenuSeparator, MenuSub, MenuSubPopup, MenuSubTrigger, MenuTrigger } from "~/components/ui/menu";
+import {
+  Menu,
+  MenuCheckboxItem,
+  MenuItem,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSearchInput,
+  MenuSeparator,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
+  MenuTrigger,
+} from "~/components/ui/menu";
 import { useIssueFilterCandidates } from "~/state/issues";
 import { useDebouncedValue } from "~/state/queries";
 import { textDirection } from "~/textDirection";
 
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 
-import { PullRequestFilterRadioSubmenu, pullRequestProjectKey, type PullRequestFilterOption } from "../pullRequest/PullRequestListFilters";
+import {
+  PullRequestFilterRadioSubmenu,
+  pullRequestProjectKey,
+  type PullRequestFilterOption,
+} from "../pullRequest/PullRequestListFilters";
 import { pullRequestLabelColor } from "../pullRequest/pullRequestList.logic";
-import { issueFilterAssigneeChoices, issueFilterLabelChoices, matchesIssueFilterQuery } from "./IssueListFilterPickers.logic";
+import {
+  issueFilterAssigneeChoices,
+  issueFilterLabelChoices,
+  matchesIssueFilterQuery,
+} from "./IssueListFilterPickers.logic";
 
 /** Every issue list filter behind one button, as the pull request page keeps its own. */
 export function IssueFiltersMenu(props: {

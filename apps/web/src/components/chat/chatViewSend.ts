@@ -1,18 +1,7 @@
-import { CommandId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import * as Atom from "effect/reactivity/Atom";
-export { draftFanoutSelectionsAtom } from "../../lib/composerFanout";
-import {
-  CommandId,
-  type EnvironmentId,
-  type ModelSelection,
-  type ProviderInteractionMode,
-  type ScopedThreadRef,
-  type ThreadId,
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-} from "@t2code/contracts";
+import { CommandId, type EnvironmentId, type ThreadId } from "@t2code/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t2code/contracts/chatAttachment";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import { type M, getMessages, msg, plural, part } from "gt-react";
 import {
   squashAtomCommandFailure,
@@ -23,8 +12,9 @@ import {
   refreshExpiredAttachmentUploads,
 } from "../../lib/attachmentUploadQueue";
 import { findRevertCheckpoint } from "@t2code/client-runtime/state/thread-checkpoints";
-import { type ChatMessage } from "../../types";
+import type { ChatMessage } from "../../types";
 import { randomUUID } from "~/lib/utils";
+import { toastManager } from "../ui/toast";
 import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
@@ -38,14 +28,14 @@ import { createModelSelection } from "@t2code/shared/model";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { getComposerPromptInjectionState, getComposerProviderState } from "./composerProviderState";
 import {
-  cloneComposerImageForRetry,
-  type ComposerSendSnapshot,
   formatOutgoingPrompt,
   getAntigravitySendBlockReason,
-  resolveComposerInteractionMode,
+  cloneComposerImageForRetry,
+  type ComposerSendSnapshot,
   readFileAsDataUrl,
   prepareRevertedMessageAttachments,
   waitForRevertedMessage,
+  resolveComposerInteractionMode,
 } from "../ChatView.logic";
 import { readPreparedConnection } from "../../state/session";
 import { recallComposerMessage } from "./composerPromptHistory";
@@ -62,7 +52,8 @@ import {
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
 import { formatInlineContextReference } from "@t2code/client-runtime/composer-editor/inline-context-references";
-import { toastManager } from "../ui/toast";
+export { draftFanoutSelectionsAtom } from "../../lib/composerFanout";
+import type { ProviderInteractionMode } from "@t2code/contracts/providerPolicy";
 
 // Kept per route so a send in flight, and the multiple-model selections, survive
 // ChatView remounting while the user navigates.

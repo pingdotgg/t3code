@@ -1,20 +1,44 @@
 import { isProviderCheckPending } from "@t2code/client-runtime/state/provider-instance-display";
-import type { ComposerContextDraft } from "@t2code/contracts";
 import { toServerClock } from "@t2code/client-runtime/clock";
 import { deriveThreadTitleSeed } from "@t2code/client-runtime/operations";
 import { replaceComposerContextReferences } from "@t2code/shared/composerContextReferences";
 import { mSource, getMessages, msg, plural, part } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import type { AssetCreateUrlInput, AssetCreateUrlResult } from "@t2code/contracts/assets";
-import { type RunAttemptId, type CommandId, type EnvironmentId, type MessageId, type ProviderThreadId, type ThreadId, type RunId, ProjectId } from "@t2code/contracts/baseSchemas";
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type ChatFileAttachment } from "@t2code/contracts/chatAttachment";
-import type { OrchestrationMessageContext, ThreadContextRecord, EnvironmentContextRecord, ResponseContextRecord } from "@t2code/contracts/composerContext";
+import {
+  type RunAttemptId,
+  type CommandId,
+  type EnvironmentId,
+  type MessageId,
+  type ProviderThreadId,
+  type ThreadId,
+  type RunId,
+  ProjectId,
+} from "@t2code/contracts/baseSchemas";
+import {
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  type ChatFileAttachment,
+} from "@t2code/contracts/chatAttachment";
+import type {
+  OrchestrationMessageContext,
+  ThreadContextRecord,
+  EnvironmentContextRecord,
+  ResponseContextRecord,
+  ComposerContextDraft,
+} from "@t2code/contracts/composerContext";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t2code/contracts/environment";
 import type { PreviewAnnotationPayload } from "@t2code/contracts/ipc";
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t2code/contracts/model";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import { findProviderHandoffAtRewindBoundary, type OrchestrationV2ProviderTurn } from "@t2code/contracts/orchestrationV2";
-import { isProviderDriverKind, ProviderDriverKind, type ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import {
+  findProviderHandoffAtRewindBoundary,
+  type OrchestrationV2ProviderTurn,
+} from "@t2code/contracts/orchestrationV2";
+import {
+  isProviderDriverKind,
+  ProviderDriverKind,
+  type ProviderInstanceId,
+} from "@t2code/contracts/providerInstance";
 import type { ServerProvider } from "@t2code/contracts/server";
 import type { ThreadLinkedPullRequest } from "@t2code/contracts/threadPullRequest";
 import type { WorktreeSetupSnapshot } from "@t2code/contracts/worktreeSetup";
@@ -23,38 +47,97 @@ import { turnChanges } from "@t2code/client-runtime/state/thread-repositories";
 import { COMPACT_COMMAND_PATTERN } from "@t2code/client-runtime/state/context-window";
 import * as Option from "effect/Option";
 import type { SetStateAction } from "react";
-import { applyClaudePromptEffortPrefix, resolvePromptInjectedEffort, trimMessageText } from "@t2code/shared/model";
+import {
+  applyClaudePromptEffortPrefix,
+  resolvePromptInjectedEffort,
+  trimMessageText,
+} from "@t2code/shared/model";
 import { getProviderModelCapabilities } from "../providerModels";
-import { translatableError, sanitizeThreadErrorMessage, thrownErrorMessage } from "@t2code/client-runtime/errors";
-import type { EnvironmentThread, ThreadOutline, ThreadRunSummary, ThreadStructure, ThreadStructureRuntime, EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
-import { type ProviderInteractionMode } from "@t2code/contracts";
+import {
+  translatableError,
+  sanitizeThreadErrorMessage,
+  thrownErrorMessage,
+} from "@t2code/client-runtime/errors";
+import {
+  type EnvironmentThread,
+  type ThreadOutline,
+  type ThreadRunSummary,
+  type ThreadStructure,
+  type ThreadStructureRuntime,
+  presentThreadShell,
+  type EnvironmentThreadShell,
+} from "@t2code/client-runtime/state/shell";
 import { worktreeSetupAgentStarted } from "@t2code/client-runtime/worktree-setup";
 import * as DateTime from "effect/DateTime";
 import { resolveAssetUrl } from "@t2code/client-runtime/state/assets";
-import { squashAtomCommandFailure, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
+import {
+  squashAtomCommandFailure,
+  type AtomCommandResult,
+} from "@t2code/client-runtime/state/runtime";
 import { readComposerImageBytes } from "./chat/composerAttachmentFiles";
 import { videoMimeType } from "@t2code/shared/video";
-import { appendCodexArtifactTemplateUsePrompt, codexArtifactTemplateUsePrompt, type CodexArtifactTemplate } from "@t2code/shared/codexArtifactTemplates";
-import { presentThreadShell } from "@t2code/client-runtime/state/shell";
-import { type ChatMessage, isFileAttachment, isImageAttachment, isVideoAttachment, type SessionPhase, type Thread, type TurnDiffSummary } from "../types";
-import { type ComposerFileAttachment, type ComposerImageAttachment, type DraftId, type DraftThreadState } from "../composerDraftStore";
+import {
+  appendCodexArtifactTemplateUsePrompt,
+  codexArtifactTemplateUsePrompt,
+  type CodexArtifactTemplate,
+} from "@t2code/shared/codexArtifactTemplates";
+import {
+  type ChatMessage,
+  isFileAttachment,
+  isImageAttachment,
+  isVideoAttachment,
+  type SessionPhase,
+  type Thread,
+  type TurnDiffSummary,
+} from "../types";
+import type {
+  ComposerFileAttachment,
+  ComposerImageAttachment,
+  DraftId,
+  DraftThreadState,
+  DraftThreadEnvMode,
+} from "../composerDraftStore";
 import * as Schema from "effect/Schema";
 import { threadHasStarted } from "../lib/chatThreadActions";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentThreadDetails, environmentThreadShells } from "../state/threads";
-import { waitForAtomValue } from "../state/waitForAtomValue";
-import { filterTerminalContextsWithText, terminalContextDisplayLabels, type TerminalContextDraft } from "../lib/terminalContext";
-import { formatInlineContextReference, removeInlineContextReference, stripInlineContextReferences } from "@t2code/client-runtime/composer-editor/inline-context-references";
-import { previewAnnotationContextLabel, reviewCommentContextLabel, terminalContextReference } from "../lib/composerContextRecords";
+import {
+  filterTerminalContextsWithText,
+  terminalContextDisplayLabels,
+  type TerminalContextDraft,
+} from "../lib/terminalContext";
+import {
+  formatInlineContextReference,
+  removeInlineContextReference,
+  stripInlineContextReferences,
+} from "@t2code/client-runtime/composer-editor/inline-context-references";
+import {
+  previewAnnotationContextLabel,
+  reviewCommentContextLabel,
+  terminalContextReference,
+} from "../lib/composerContextRecords";
 import type { ComposerDispatchMode } from "@t2code/client-runtime/state/composer-dispatch";
-import type { DraftThreadEnvMode } from "../composerDraftStore";
-import { type ComposerSubmissionIntent } from "../composer-logic";
+import type { ComposerSubmissionIntent } from "../composer-logic";
 import type { ReviewCommentContext } from "../reviewCommentContext";
 import { derivePhase, type TimelineEntry } from "../session-logic";
 import type { PreviewMiniPlayerSource } from "../previewMiniPlayerStore";
 import type { DesktopPreviewOverlay } from "../previewStateStore";
 import type { RightPanelSurface } from "../rightPanelStore";
-import { NO_PROVIDER_MODEL_SELECTION, resolveSelectableProviderInstanceEntry, type ProviderInstanceEntry } from "../providerInstances";
+import {
+  NO_PROVIDER_MODEL_SELECTION,
+  resolveSelectableProviderInstanceEntry,
+  type ProviderInstanceEntry,
+} from "../providerInstances";
+export {
+  holdWorktreeSetupSnapshot,
+  resolveVisibleWorktreeSetup,
+  type HeldWorktreeSetup,
+} from "@t2code/client-runtime/worktree-setup";
+export { readFileAsDataUrl } from "../lib/imageCompression";
+export { resolveSendEnvMode } from "@t2code/shared/projectSettings";
+export { isThreadWokeUnseen } from "@t2code/client-runtime/state/thread-settled";
+import type { ProviderInteractionMode } from "@t2code/contracts/providerPolicy";
+import { waitForAtomValue } from "../state/waitForAtomValue";
 
 type ThreadProjection = EnvironmentThread["projection"];
 type ThreadStructureRow = ThreadStructure["visibleTurnItems"][number];
@@ -313,8 +396,6 @@ export function shouldReleaseTimelineAnchorForToolActivity(input: {
     );
   });
 }
-
-export { holdWorktreeSetupSnapshot, resolveVisibleWorktreeSetup, type HeldWorktreeSetup } from "@t2code/client-runtime/worktree-setup";
 
 export function resolveWorktreeSetupProgress(input: {
   threadId: ThreadId;
@@ -748,10 +829,6 @@ export function collectUserMessageBlobPreviewUrls(message: ChatMessage): string[
   }
   return previewUrls;
 }
-
-export { readFileAsDataUrl } from "../lib/imageCompression";
-
-export { resolveSendEnvMode } from "@t2code/shared/projectSettings";
 
 export function resolveBackgroundDraftWorkspaceOptions(input: {
   envMode: DraftThreadEnvMode;
@@ -1297,8 +1374,6 @@ export function mergeDirectPreviewAnnotation(input: {
   return { images, previewAnnotations };
 }
 
-export { isThreadWokeUnseen } from "@t2code/client-runtime/state/thread-settled";
-
 export function formatOutgoingPrompt(params: {
   provider: ProviderDriverKind;
   model: string | null;
@@ -1493,6 +1568,7 @@ export function snapshotComposerSend(contents: ComposerSendContents) {
     reviewComments: [...contents.reviewComments],
     threadContexts: [...contents.threadContexts],
     environmentContexts: [...contents.environmentContexts],
+    contextDraft: contents.contextDraft ? structuredClone(contents.contextDraft) : undefined,
     replyTo: contents.replyTo,
     messageText,
     /** What a failed send puts back in the composer: the reply returns above it, not in the text. */

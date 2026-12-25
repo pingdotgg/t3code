@@ -3,7 +3,11 @@ import { useLayoutEffect } from "react";
 import type { RunId } from "@t2code/contracts/baseSchemas";
 import type { ToolCallVisibility } from "@t2code/contracts/settings";
 import type { TimelineEntry } from "../../session-logic";
-import { timelineTurnFoldRunIdsByEntryId, type MessagesTimelineRow, type TimelineLatestRun } from "./MessagesTimeline.logic";
+import {
+  timelineTurnFoldRunIdsByEntryId,
+  type MessagesTimelineRow,
+  type TimelineLatestRun,
+} from "./MessagesTimeline.logic";
 import type { ThreadFindPositionReader } from "./threadFind";
 import { attachThreadFindTimeline } from "./threadFindStore";
 import { readThreadFindPosition } from "./threadFindPosition";

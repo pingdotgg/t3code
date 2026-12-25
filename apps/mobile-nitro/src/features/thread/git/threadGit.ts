@@ -1,11 +1,25 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { resolveChangeRequestLinkTarget } from "@t2code/client-runtime/change-request-links";
 import { type AtomCommandResult, runAtomCommand } from "@t2code/client-runtime/state/runtime";
-import { changeRequestTerminologyFor, createVcsStatusRevalidationAtomFamily, type DefaultBranchConfirmableAction, type GitActionRequestInput, requiresDefaultBranchConfirmation, type RunVcsStackedActionInput, type VcsActionOperation, vcsActionLabelText } from "@t2code/client-runtime/state/vcs";
+import {
+  changeRequestTerminologyFor,
+  createVcsStatusRevalidationAtomFamily,
+  type DefaultBranchConfirmableAction,
+  type GitActionRequestInput,
+  requiresDefaultBranchConfirmation,
+  type RunVcsStackedActionInput,
+  type VcsActionOperation,
+  vcsActionLabelText,
+} from "@t2code/client-runtime/state/vcs";
 import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
-import type { GitRunStackedActionResult, VcsListRefsInput, VcsRef, VcsStatusResult } from "@t2code/contracts/git";
+import type {
+  GitRunStackedActionResult,
+  VcsListRefsInput,
+  VcsRef,
+  VcsStatusResult,
+} from "@t2code/contracts/git";
 import { resolveAutoFeatureBranchName, sanitizeNewRefName } from "@t2code/shared/git";
 import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -18,9 +32,19 @@ import type { DetailRoutes } from "../../../routes.ts";
 import { commandError, formatQueryError } from "../../../state/forge.ts";
 import { useOptionalAtomValue } from "../../../state/optionalAtom.ts";
 import { appAtomRegistry } from "../../../state/registry.ts";
-import { serverEnvironment, readEnvironmentScope, useEnvironmentScope } from "../../../state/server.ts";
+import {
+  serverEnvironment,
+  readEnvironmentScope,
+  useEnvironmentScope,
+} from "../../../state/server.ts";
 import { workspaceConnections } from "../../../state/threadList.ts";
-import { environmentProjects, environmentThreadDetails, environmentThreadShells, projectAtomOrNone, threadEnvironment } from "../../../state/threads.ts";
+import {
+  environmentProjects,
+  environmentThreadDetails,
+  environmentThreadShells,
+  projectAtomOrNone,
+  threadEnvironment,
+} from "../../../state/threads.ts";
 import { vcsActionManager, vcsEnvironment } from "../../../state/vcs.ts";
 import { hideToast, showAlert, showToast } from "../../../ui/uikit.ts";
 

@@ -1,5 +1,9 @@
 import type { ThreadFeedEntry } from "@t2code/client-runtime/work-log/thread-feed";
-import { holdWorktreeSetupSnapshot, type HeldWorktreeSetup, worktreeSetupSettledTurn } from "@t2code/client-runtime/worktree-setup";
+import {
+  holdWorktreeSetupSnapshot,
+  type HeldWorktreeSetup,
+  worktreeSetupSettledTurn,
+} from "@t2code/client-runtime/worktree-setup";
 import type { ThreadId } from "@t2code/contracts/baseSchemas";
 import type { WorktreeSetupSnapshot } from "@t2code/contracts/worktreeSetup";
 

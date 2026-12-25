@@ -3,7 +3,10 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import type { OrchestrationProjectShell } from "@t2code/contracts/orchestrationProject";
-import { ORCHESTRATION_V2_WS_METHODS, type OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  type OrchestrationV2ThreadShell,
+} from "@t2code/contracts/orchestrationV2";
 import { WS_METHODS, WsRpcGroup } from "@t2code/contracts/rpc";
 import type { RelayAgentActivityState } from "@t2code/contracts/relay";
 import { projectThreadAwarenessV2 } from "@t2code/shared/agentAwareness";
@@ -21,7 +24,11 @@ import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Socket from "effect/socket/Socket";
 
 import * as RelayConfiguration from "../src/Config.ts";
-import { androidActivityData, androidRecipientData, fitFcmData } from "../src/agentActivity/fcmPayloads.ts";
+import {
+  androidActivityData,
+  androidRecipientData,
+  fitFcmData,
+} from "../src/agentActivity/fcmPayloads.ts";
 import * as WebCrypto from "../src/WebCrypto.ts";
 import * as FcmAssertionSigner from "../src/agentActivity/FcmAssertionSigner.ts";
 import * as FcmClient from "../src/agentActivity/FcmClient.ts";

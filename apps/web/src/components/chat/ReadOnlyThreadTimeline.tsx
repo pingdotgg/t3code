@@ -1,8 +1,15 @@
 import type { LegendListRef } from "@legendapp/list/react";
-import { deriveRunlessWorkStartedAt, deriveThreadActivityRun, deriveThreadStructureRuntime } from "@t2code/client-runtime/state/thread-execution";
+import {
+  deriveRunlessWorkStartedAt,
+  deriveThreadActivityRun,
+  deriveThreadStructureRuntime,
+} from "@t2code/client-runtime/state/thread-execution";
 import { createQuestionHistoryProjector } from "@t2code/client-runtime/state/thread-requests";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2ProjectedTurnItem, OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2ThreadProjection,
+} from "@t2code/contracts/orchestrationV2";
 import { useRef, useState, type ReactNode } from "react";
 
 import { useIncrementalTimelineEntries } from "~/hooks/useIncrementalTimelineEntries";
@@ -11,7 +18,10 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
-import { lockSelectionDuringTimelineDrag, TIMELINE_SELECTION_DRAG_LOCK_CLASS } from "~/lib/timelineSelectionDragLock";
+import {
+  lockSelectionDuringTimelineDrag,
+  TIMELINE_SELECTION_DRAG_LOCK_CLASS,
+} from "~/lib/timelineSelectionDragLock";
 import { deriveActiveWorkStartedAt, derivePhase } from "~/session-logic";
 import type { ChatFileAttachment } from "~/types";
 

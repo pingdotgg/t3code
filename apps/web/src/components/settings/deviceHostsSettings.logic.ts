@@ -1,6 +1,5 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { SshDeviceHostConfig } from "@t3tools/contracts/device";
-import type { EnvironmentId, SshDeviceHostConfig } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { SshDeviceHostConfig } from "@t2code/contracts/device";
 import { msg } from "gt-react";
 
 import { translatableError } from "@t2code/client-runtime/errors";

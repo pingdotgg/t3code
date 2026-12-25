@@ -1,7 +1,9 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { EnvironmentId, type PeerLinkSummary } from "@t2code/contracts";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { PeerLinkSummary } from "@t2code/contracts/peerLink";
 import * as DateTime from "effect/DateTime";
-import { AsyncResult, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";

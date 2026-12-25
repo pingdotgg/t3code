@@ -1,9 +1,4 @@
 export {
-  resetPrimaryEnvironmentDescriptorForTests,
-  resolveInitialPrimaryEnvironmentDescriptor,
-} from "./context";
-
-export {
   peekPairingTokenFromUrl,
   PrimaryEnvironmentPairingCredentialRejectedError,
   PrimaryEnvironmentRequestError,
@@ -18,7 +13,11 @@ export {
   DesktopEnvironmentBootstrapIncompleteError,
   PrimaryEnvironmentProtocolUnsupportedError,
   PrimaryEnvironmentUrlInvalidError,
-  readPrimaryEnvironmentTarget,
   resolvePrimaryEnvironmentHttpUrl,
   type PrimaryEnvironmentTarget,
+  readPrimaryEnvironmentTarget,
 } from "./target";
+export {
+  resetPrimaryEnvironmentDescriptorForTests,
+  resolveInitialPrimaryEnvironmentDescriptor,
+} from "./context";

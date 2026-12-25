@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { spaceSaveToPageModes } from "@t2code/client-runtime/spaces";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpacePageSummary, SpaceId } from "@t2code/contracts/spaces";
 import { useEffect, useState } from "react";
 import { ScrollView, View } from "react-native";

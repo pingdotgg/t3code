@@ -1,31 +1,51 @@
 import { mSource, getMessages, msg, type Msg } from "gt-react";
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES, type ChatAttachment } from "@t2code/contracts/chatAttachment";
-import { COMPOSER_CONTEXT_MAX_RECORDS, PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type ComposerContextRecord } from "@t2code/contracts";
+import {
+  PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
+  type ChatAttachment,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+} from "@t2code/contracts/chatAttachment";
 import { parseScopedThreadKey } from "@t2code/client-runtime/environment";
 import { translatableError, errorDisplayMessage } from "@t2code/client-runtime/errors";
 import { resolveAssetUrl } from "@t2code/client-runtime/state/assets";
-import { ATTACHMENT_UPLOADS_PER_ENVIRONMENT, attachmentUploadError, createAttachmentUploadRegistry } from "@t2code/client-runtime/state/attachment-uploads";
-import { deletePendingAttachmentUpload, runAttachmentUploadCycle, verifyPersistedAttachmentUpload, type PersistedAttachmentVerification } from "@t2code/client-runtime/state/attachments";
+import {
+  ATTACHMENT_UPLOADS_PER_ENVIRONMENT,
+  attachmentUploadError,
+  createAttachmentUploadRegistry,
+} from "@t2code/client-runtime/state/attachment-uploads";
+import {
+  deletePendingAttachmentUpload,
+  runAttachmentUploadCycle,
+  verifyPersistedAttachmentUpload,
+  type PersistedAttachmentVerification,
+} from "@t2code/client-runtime/state/attachments";
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import { create } from "zustand";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-
-import { useComposerDraftStore, type ComposerFileAttachment, type ComposerImageAttachment, type ComposerThreadTarget } from "../composerDraftStore";
-import { resolveCurrentFileDraftTarget, stampDraftFileUpload } from "./attachmentDraftFile";
+import {
+  useComposerDraftStore,
+  type ComposerFileAttachment,
+  type ComposerImageAttachment,
+  type ComposerThreadTarget,
+} from "../composerDraftStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { queuedRunEdits } from "../components/chat/queuedRunEditState";
 import { environmentCatalog } from "../connection/catalog";
 import { assetEnvironment } from "../state/assets";
 import { attachmentEnvironment } from "../state/attachments";
 import { readEnvironmentScope, readPreparedConnection } from "../state/session";
-import { MAX_STASH_ENTRIES, usePromptStashStore } from "../promptStashStore";
 import type { AttachmentUploadState, ReadyAttachmentUpload } from "./attachmentUploadState";
 import { forgetVoiceRecording, readVoiceRecording } from "./voiceRecordingStore";
+import {
+  COMPOSER_CONTEXT_MAX_RECORDS,
+  type ComposerContextRecord,
+} from "@t2code/contracts/composerContext";
+import { resolveCurrentFileDraftTarget, stampDraftFileUpload } from "./attachmentDraftFile";
+import { queuedRunEdits } from "../components/chat/queuedRunEditState";
+import { MAX_STASH_ENTRIES, usePromptStashStore } from "../promptStashStore";
 
 const UPLOAD_STALL_TIMEOUT_MS = 5 * 60_000;
 

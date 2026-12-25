@@ -1,9 +1,18 @@
-import { acknowledgedThreadMessagesAtom, pruneCaughtUpAcknowledgedThreadMessages } from "./acknowledged-thread-messages";
+import {
+  acknowledgedThreadMessagesAtom,
+  pruneCaughtUpAcknowledgedThreadMessages,
+} from "./acknowledged-thread-messages";
 import * as Effect from "effect/Effect";
-import { CommandId, EnvironmentId, MessageId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as Fiber from "effect/Fiber";
-import { ComposerContextId } from "@t2code/contracts";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
+import { ComposerContextId } from "@t2code/contracts/composerContext";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { describe, expect, it } from "@effect/vitest";
 import { afterEach, beforeEach, vi } from "vite-plus/test";
 
@@ -187,7 +196,14 @@ import * as composerDrafts from "./use-composer-drafts";
 import { startComposerDraftOperation } from "./composerDraftOperations";
 import { recoverFailedThreadDraft } from "./recover-failed-thread-draft";
 import { editingQueuedMessageIdsAtom } from "./use-thread-outbox";
-import { completeQueuedMessageDelivery, type DeliveryRetry, prepareQueuedMessageAttachments, recoverEditedCreationAfterDelivery, removeAcknowledgedExistingThreadMessage, restoreRejectedQueuedMessage } from "./use-thread-outbox-drain";
+import {
+  completeQueuedMessageDelivery,
+  type DeliveryRetry,
+  prepareQueuedMessageAttachments,
+  recoverEditedCreationAfterDelivery,
+  removeAcknowledgedExistingThreadMessage,
+  restoreRejectedQueuedMessage,
+} from "./use-thread-outbox-drain";
 
 function queuedMessage(input: {
   readonly messageId: string;
@@ -984,6 +1000,7 @@ describe("thread outbox recovery rollback", () => {
       expect(appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]).toEqual({
         message: "rejected",
         messageId: message.messageId,
+        blockedByBackgroundWork: false,
       });
     }),
   );
@@ -1000,7 +1017,11 @@ describe("thread outbox recovery rollback", () => {
         appAtomRegistry.get(threadComposerErrorsAtom)[
           `${message.environmentId}:${message.threadId}`
         ],
-      ).toEqual({ message: "rejected", messageId: message.messageId });
+      ).toEqual({
+        message: "rejected",
+        messageId: message.messageId,
+        blockedByBackgroundWork: false,
+      });
     }),
   );
 

@@ -10,8 +10,18 @@ import { useNavigation, type StaticScreenProps } from "@react-navigation/native"
 import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
-import { hostReviewerQuery, reviewerCandidateView, type ReviewerTruncation } from "@t2code/client-runtime/pull-request-reviewers";
-import { emptySelection, isSelected, changeBatches, selectionChanges, toggleSelection } from "@t2code/client-runtime/pull-request-selection";
+import {
+  hostReviewerQuery,
+  reviewerCandidateView,
+  type ReviewerTruncation,
+} from "@t2code/client-runtime/pull-request-reviewers";
+import {
+  emptySelection,
+  isSelected,
+  changeBatches,
+  selectionChanges,
+  toggleSelection,
+} from "@t2code/client-runtime/pull-request-selection";
 import type { PullRequestReviewerCandidate } from "@t2code/contracts/pullRequest";
 import { msg, T, useGT, useMessages, select } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";

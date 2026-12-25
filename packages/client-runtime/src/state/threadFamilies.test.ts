@@ -1,5 +1,11 @@
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { ORCHESTRATION_V2_WS_METHODS, OrchestrationV2GetShellSnapshotError, type OrchestrationV2ShellSnapshot, type OrchestrationV2ThreadFamily, type OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2GetShellSnapshotError,
+  type OrchestrationV2ShellSnapshot,
+  type OrchestrationV2ThreadFamily,
+  type OrchestrationV2ThreadShell,
+} from "@t2code/contracts/orchestrationV2";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -11,13 +17,22 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
-import { AVAILABLE_CONNECTION_STATE, PrimaryConnectionTarget, type PreparedConnection, type SupervisorConnectionState } from "../connection/model.ts";
+import {
+  AVAILABLE_CONNECTION_STATE,
+  PrimaryConnectionTarget,
+  type PreparedConnection,
+  type SupervisorConnectionState,
+} from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "./shell.ts";
-import { applyShellStreamEvent, getShellArrayReplacementIndex, type ShellStreamEvent } from "./shellReducer.ts";
+import {
+  applyShellStreamEvent,
+  getShellArrayReplacementIndex,
+  type ShellStreamEvent,
+} from "./shellReducer.ts";
 import { createThreadFamilyAtoms, threadFamilyRead } from "./threadFamilies.ts";
 
 const row = (id: string, title = id) =>

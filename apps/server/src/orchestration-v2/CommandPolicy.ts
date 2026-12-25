@@ -1,7 +1,14 @@
 import { CommandId, ThreadId, type RunId } from "@t2code/contracts/baseSchemas";
 import type { ChatAttachment } from "@t2code/contracts/chatAttachment";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import { type OrchestrationV2Command, type OrchestrationV2GoalCommand, type OrchestrationV2ProviderGoalStatus, type OrchestrationV2Run, OrchestrationV2ProviderCapabilities, OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
+import {
+  type OrchestrationV2Command,
+  type OrchestrationV2GoalCommand,
+  type OrchestrationV2ProviderGoalStatus,
+  type OrchestrationV2Run,
+  OrchestrationV2ProviderCapabilities,
+  OrchestrationV2ThreadProjection,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { isSlashCommand } from "@t2code/shared/composerTrigger";
 import { modelSelectionsEqual } from "@t2code/shared/model";

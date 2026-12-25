@@ -1,4 +1,10 @@
-import { createStartupCrashRecord, decodeStartupCrashRecords, encodeStartupCrashRecords, pruneStartupCrashRecords, type StartupCrashRecord } from "./crashLog.logic.ts";
+import {
+  createStartupCrashRecord,
+  decodeStartupCrashRecords,
+  encodeStartupCrashRecords,
+  pruneStartupCrashRecords,
+  type StartupCrashRecord,
+} from "./crashLog.logic.ts";
 
 export { formatStartupCrashReport, type StartupCrashRecord } from "./crashLog.logic.ts";
 

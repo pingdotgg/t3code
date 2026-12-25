@@ -3,7 +3,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import type { ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { ProviderDriverKind, ProviderInstanceId, type ProviderReplayTranscript } from "@t2code/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -13,12 +12,19 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import { checkpointWorkspace } from "@t2code/provider-testing/replayWorkspace";
-import { AcpRegistryOrchestratorReplayHarness, layerAcpRegistryProviderAdapterRegistryReplay } from "../src/orchestration-v2/Adapters/AcpRegistryAdapter.testkit.ts";
+import {
+  AcpRegistryOrchestratorReplayHarness,
+  layerAcpRegistryProviderAdapterRegistryReplay,
+} from "../src/orchestration-v2/Adapters/AcpRegistryAdapter.testkit.ts";
 import * as EffectWorker from "../src/orchestration-v2/EffectWorker.ts";
 import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
 import { provideDeterministicTestRuntime } from "../testkit/DeterministicRuntime.ts";
 import { materializeFixtureInput, SIMPLE_PROMPT } from "../testkit/fixtures/shared.ts";
-import { itRunsReplayFixtures, readReplayFixtureTranscript, runReplayFixture } from "../testkit/ProviderReplayFixtures.ts";
+import {
+  itRunsReplayFixtures,
+  readReplayFixtureTranscript,
+  runReplayFixture,
+} from "../testkit/ProviderReplayFixtures.ts";
 import { makeProviderReplayGate } from "@t2code/provider-testing/replayGate";
 import { layerProviderReplay, layerWithRegistry } from "../testkit/ProviderReplayHarness.ts";
 import { materializeReplayTranscriptRuntimeInstructions } from "../testkit/ReplayRuntimeInstructions.ts";

@@ -8,7 +8,11 @@ import { serverEnvironment } from "~/state/server";
 import { toastManager } from "../ui/toast";
 import type { ServerUpdateOutcome, ServerUpdateTarget } from "../ServerUpdateAction";
 import type { UpdateEverythingRun } from "./updateEverything.logic";
-import { retryFailedUpdateRunServers, setUpdateEverythingRun, startDesktopUpdateLaunchNotice } from "./updateEverythingRun";
+import {
+  retryFailedUpdateRunServers,
+  setUpdateEverythingRun,
+  startDesktopUpdateLaunchNotice,
+} from "./updateEverythingRun";
 
 function relaunchWhileRestarting(environmentId: EnvironmentId, updateId?: string) {
   const now = 1_800_000_000_000;

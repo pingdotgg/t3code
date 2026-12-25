@@ -1,5 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import { editedThreadGroup, groupIconColorLabels, groupIconNames, groupIconSvg } from "@t2code/client-runtime/thread-group-editor";
+import {
+  editedThreadGroup,
+  groupIconColorLabels,
+  groupIconNames,
+  groupIconSvg,
+} from "@t2code/client-runtime/thread-group-editor";
 import { ProjectIconColor, type ProjectIconOverride } from "@t2code/contracts/project";
 import { PROJECT_ICON_COLORS } from "@t2code/shared/mobileTheme";
 import { msg } from "gt-i18n";

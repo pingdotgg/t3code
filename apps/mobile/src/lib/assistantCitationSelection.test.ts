@@ -1,6 +1,10 @@
 import { expect, it } from "vite-plus/test";
 import { collectMobileAssistantTextSelectors } from "./assistantCitationSelection";
-import { findAssistantCitationText, serializeAssistantCitation, expandAssistantCitationsForProvider } from "@t2code/shared/assistantCitations";
+import {
+  findAssistantCitationText,
+  serializeAssistantCitation,
+  expandAssistantCitationsForProvider,
+} from "@t2code/shared/assistantCitations";
 import { EnvironmentId, ThreadId, MessageId } from "@t2code/contracts/baseSchemas";
 
 it("offers distinct source choices within a block and maps recursive folds without merging occurrences", () => {

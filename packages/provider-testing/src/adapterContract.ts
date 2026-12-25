@@ -2,7 +2,10 @@ import { assert, describe, it } from "@effect/vitest";
 import { ProviderTurnId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { OrchestrationV2RuntimeRequest } from "@t2code/contracts/orchestrationV2";
 import type { ProviderDriverKind } from "@t2code/contracts/providerInstance";
-import type { ProviderApprovalDecision, ProviderUserInputAnswers } from "@t2code/contracts/providerPolicy";
+import type {
+  ProviderApprovalDecision,
+  ProviderUserInputAnswers,
+} from "@t2code/contracts/providerPolicy";
 import * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
@@ -316,7 +319,7 @@ export function suite<R = never, E = never, LE = never>(
 
     runCase("sends no prompt when its offer cannot be recorded", () =>
       provide(
-        withTempWorkspace(`t3-contract-offer-${driver.driver}-`, (cwd) =>
+        withTempWorkspace(`t2-contract-offer-${driver.driver}-`, (cwd) =>
           Effect.gen(function* () {
             const fixture = yield* driver.basicTurn({ cwd, model: driver.defaultModel });
             const harness = yield* AdapterHarness.open(fixture.adapter, {

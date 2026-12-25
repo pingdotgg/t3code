@@ -2,8 +2,15 @@ import { groupDraft, threadGroupEdits } from "@t2code/client-runtime/thread-grou
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
-import { threadGroupEditTargets, threadGroupName } from "@t2code/client-runtime/state/thread-groups";
-import { resolveThreadGroupHeadingAction, type ThreadGroupHeadingAction, type ThreadListGroupHeading } from "@t2code/client-runtime/state/thread-list";
+import {
+  threadGroupEditTargets,
+  threadGroupName,
+} from "@t2code/client-runtime/state/thread-groups";
+import {
+  resolveThreadGroupHeadingAction,
+  type ThreadGroupHeadingAction,
+  type ThreadListGroupHeading,
+} from "@t2code/client-runtime/state/thread-list";
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
 import type { ThreadGroup } from "@t2code/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";

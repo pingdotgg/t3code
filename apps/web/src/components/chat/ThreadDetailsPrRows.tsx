@@ -4,12 +4,19 @@ import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { VcsStatusResult } from "@t2code/contracts/git";
 import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
-import { pullRequestListLines, resolveThreadPullRequestChains, threadPullRequestKeyOf } from "@t2code/client-runtime/thread-pull-requests";
+import {
+  pullRequestListLines,
+  resolveThreadPullRequestChains,
+  threadPullRequestKeyOf,
+} from "@t2code/client-runtime/thread-pull-requests";
 import { useMessages } from "gt-react";
 import type { ComponentProps, MouseEvent as ReactMouseEvent } from "react";
 
 import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
-import { findProjectForChangeRequest, findProjectOnChangeRequestHost } from "@t2code/client-runtime/change-request-links";
+import {
+  findProjectForChangeRequest,
+  findProjectOnChangeRequestHost,
+} from "@t2code/client-runtime/change-request-links";
 
 import type { ComposerThreadTarget } from "~/composerDraftStore";
 import { useProjects, useQuietThreadShell } from "~/state/entities";
@@ -18,7 +25,11 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { setThreadDetailsExpanded, useThreadDetailsExpanded } from "~/threadDetailsExpandedStore";
 
 import { useOpenPrLink } from "../../lib/openPullRequestLink";
-import { useLinkedPullRequestStatus, prStatusIndicator, useThreadDisplayedPullRequest } from "../ThreadStatusIndicators";
+import {
+  useLinkedPullRequestStatus,
+  prStatusIndicator,
+  useThreadDisplayedPullRequest,
+} from "../ThreadStatusIndicators";
 
 import { ThreadDetailsPrRow } from "./ThreadDetailsPrRow";
 

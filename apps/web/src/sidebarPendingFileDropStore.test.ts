@@ -3,7 +3,10 @@ import { beforeEach, describe, expect, it } from "vite-plus/test";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import { type EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 
-import { useSidebarPendingFileDropStore, type SidebarPendingFileDrop } from "./sidebarPendingFileDropStore";
+import {
+  useSidebarPendingFileDropStore,
+  type SidebarPendingFileDrop,
+} from "./sidebarPendingFileDropStore";
 
 function makeFiles(...names: string[]): File[] {
   return names.map((name) => new File(["x"], name));

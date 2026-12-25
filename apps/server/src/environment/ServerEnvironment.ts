@@ -1,6 +1,9 @@
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t2code/contracts/chatAttachment";
-import { ORCHESTRATION_PROTOCOL_VERSION, type ExecutionEnvironmentDescriptor } from "@t2code/contracts/environment";
+import {
+  ORCHESTRATION_PROTOCOL_VERSION,
+  type ExecutionEnvironmentDescriptor,
+} from "@t2code/contracts/environment";
 import { findVoiceDecoder } from "@t2code/shared/m4a";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { MAX_SOCKET_ACK_WINDOW } from "@t2code/shared/socketFrameParts";

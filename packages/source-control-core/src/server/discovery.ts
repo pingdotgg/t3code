@@ -1,6 +1,15 @@
 import * as NodeUtil from "node:util";
-import type { SourceControlProviderAuth, SourceControlProviderDiscoveryItem, SourceControlProviderInfo, SourceControlProviderKind } from "@t2code/contracts/sourceControl";
-import { VcsProcessExitError, VcsProcessSpawnError, VcsProcessTimeoutError } from "@t2code/contracts/vcs";
+import type {
+  SourceControlProviderAuth,
+  SourceControlProviderDiscoveryItem,
+  SourceControlProviderInfo,
+  SourceControlProviderKind,
+} from "@t2code/contracts/sourceControl";
+import {
+  VcsProcessExitError,
+  VcsProcessSpawnError,
+  VcsProcessTimeoutError,
+} from "@t2code/contracts/vcs";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t2code/shared/shell";
 import type * as Cause from "effect/Cause";

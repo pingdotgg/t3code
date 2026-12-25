@@ -1,7 +1,13 @@
 import { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
-import { matchComposerEnvironmentItems, matchComposerProjectItems, matchComposerThreadItems, type ComposerProjectCandidate, type ComposerThreadCandidate } from "./composerThreadItems.ts";
+import {
+  matchComposerEnvironmentItems,
+  matchComposerProjectItems,
+  matchComposerThreadItems,
+  type ComposerProjectCandidate,
+  type ComposerThreadCandidate,
+} from "./composerThreadItems.ts";
 import { makeThreadOpenLedger } from "./state/threadSearch.ts";
 
 const environmentId = EnvironmentId.make("env-composer");

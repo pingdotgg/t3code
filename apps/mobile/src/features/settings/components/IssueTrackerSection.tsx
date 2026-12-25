@@ -1,4 +1,12 @@
-import { boundIssueTrackerScopes, issueTrackerBindInput, issueTrackerBindingFor, issueTrackerBindings, issueTrackerConnectFailure, issueTrackerScopeOptions, issueTrackerSummary } from "@t2code/client-runtime/state/issue-trackers";
+import {
+  boundIssueTrackerScopes,
+  issueTrackerBindInput,
+  issueTrackerBindingFor,
+  issueTrackerBindings,
+  issueTrackerConnectFailure,
+  issueTrackerScopeOptions,
+  issueTrackerSummary,
+} from "@t2code/client-runtime/state/issue-trackers";
 import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import type { IssueTrackerConnection, IssueTrackerConnectionList } from "@t2code/contracts/issue";

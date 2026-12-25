@@ -2,12 +2,20 @@ import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import { promptLinkSourceControl } from "@t2code/client-runtime/prompt-links";
 import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
-import { isAttachmentOnlyBootstrapPrompt, replaceComposerContextReferences } from "@t2code/shared/composerContextReferences";
+import {
+  isAttachmentOnlyBootstrapPrompt,
+  replaceComposerContextReferences,
+} from "@t2code/shared/composerContextReferences";
 import { repositoryGroupingKeyOf } from "@t2code/contracts/environment";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import type { ServerProvider } from "@t2code/contracts/server";
 import { trimMessageText } from "@t2code/shared/model";
-import { buildNewThreadLink, PROMPT_LINK_MAX_PROMPT_LENGTH, type PromptLinkRepository, sanitizeLinkedPrompt } from "@t2code/shared/promptLinks";
+import {
+  buildNewThreadLink,
+  PROMPT_LINK_MAX_PROMPT_LENGTH,
+  type PromptLinkRepository,
+  sanitizeLinkedPrompt,
+} from "@t2code/shared/promptLinks";
 
 import { type ComposerThreadTarget, useComposerDraftStore } from "~/composerDraftStore";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";

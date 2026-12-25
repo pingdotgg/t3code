@@ -1,8 +1,19 @@
 import { EnvironmentId, ScheduledTaskId } from "@t2code/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { createMemoryHistory, createRootRoute, createRoute, createRouter, redirect, type ParsedLocation } from "@tanstack/react-router";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  redirect,
+  type ParsedLocation,
+} from "@tanstack/react-router";
 import { describe, expect, it } from "vite-plus/test";
-import { redirectSettingsEntry, retainSettingsScope, validateSettingsRouteSearch } from "./settingsScopeNavigation";
+import {
+  redirectSettingsEntry,
+  retainSettingsScope,
+  validateSettingsRouteSearch,
+} from "./settingsScopeNavigation";
 
 import { Route as ProvidersRoute } from "../../routes/_chat.settings.providers";
 import { Route as SettingsScheduledTasksRoute } from "../../routes/_chat.settings.scheduled-tasks";

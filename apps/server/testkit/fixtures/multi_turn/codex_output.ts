@@ -2,7 +2,19 @@ import { assert } from "@effect/vitest";
 import type { ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import { assertAssistantTextIncludes, assertBaseProjection, assertConversationMessageRoles, assertRunOrdinals, assertSemanticProjectionIntegrity, assertTurnItemTypes, assertUserMessagesInclude, assertVisibleTurnItemsMirrorLocalTurnItems, MULTI_TURN_FIRST_PROMPT, MULTI_TURN_SECOND_PROMPT, projectionFor } from "../shared.ts";
+import {
+  assertAssistantTextIncludes,
+  assertBaseProjection,
+  assertConversationMessageRoles,
+  assertRunOrdinals,
+  assertSemanticProjectionIntegrity,
+  assertTurnItemTypes,
+  assertUserMessagesInclude,
+  assertVisibleTurnItemsMirrorLocalTurnItems,
+  MULTI_TURN_FIRST_PROMPT,
+  MULTI_TURN_SECOND_PROMPT,
+  projectionFor,
+} from "../shared.ts";
 
 export function assertMultiTurnOutput(
   result: OrchestratorV2ScenarioResult,

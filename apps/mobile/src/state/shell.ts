@@ -1,8 +1,13 @@
 import { enabledEnvironmentIds } from "@t2code/client-runtime/state/connections";
-import { createEnvironmentShellAtoms, createEnvironmentSnapshotAtom, createShellEnvironmentAtoms, EMPTY_SHELL_STATE, type EnvironmentShellState } from "@t2code/client-runtime/state/shell";
+import {
+  createEnvironmentShellAtoms,
+  createEnvironmentSnapshotAtom,
+  createShellEnvironmentAtoms,
+  EMPTY_SHELL_STATE,
+  type EnvironmentShellState,
+} from "@t2code/client-runtime/state/shell";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
-import type { EnvironmentId, ThreadId } from "@t2code/contracts";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 

@@ -1,4 +1,12 @@
-import { AcpRegistryOperationError, type AcpRegistryDeleteSessionInput, type AcpRegistryDeleteSessionResult, type AcpRegistryImportSessionInput, type AcpRegistryImportSessionResult, type AcpRegistryListSessionsInput, type AcpRegistryListSessionsResult } from "@t2code/contracts/acpRegistry";
+import {
+  AcpRegistryOperationError,
+  type AcpRegistryDeleteSessionInput,
+  type AcpRegistryDeleteSessionResult,
+  type AcpRegistryImportSessionInput,
+  type AcpRegistryImportSessionResult,
+  type AcpRegistryListSessionsInput,
+  type AcpRegistryListSessionsResult,
+} from "@t2code/contracts/acpRegistry";
 import { CommandId, ThreadId, type ProjectId } from "@t2code/contracts/baseSchemas";
 import type { Project } from "@t2code/contracts/project";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";

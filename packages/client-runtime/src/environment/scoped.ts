@@ -1,4 +1,10 @@
-import { EnvironmentId, ProjectId, ThreadId, type EnvironmentId as EnvironmentIdType, type ProjectId as ProjectIdType } from "@t2code/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  type EnvironmentId as EnvironmentIdType,
+  type ProjectId as ProjectIdType,
+} from "@t2code/contracts/baseSchemas";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t2code/contracts/environment";
 
 export function scopeProjectRef(

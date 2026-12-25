@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { applyReviewDiffMetadata, buildReviewParsedDiff, buildReviewSectionItems, filterReviewParsedDiffToFolder, resolveReviewSelectedSectionId, reviewDefaultSectionFor, type ReviewRenderableFile, type ReviewSectionItem } from "./reviewModel";
+import {
+  applyReviewDiffMetadata,
+  buildReviewParsedDiff,
+  buildReviewSectionItems,
+  filterReviewParsedDiffToFolder,
+  resolveReviewSelectedSectionId,
+  reviewDefaultSectionFor,
+  type ReviewRenderableFile,
+  type ReviewSectionItem,
+} from "./reviewModel";
 
 function makeSection(id: string): ReviewSectionItem {
   return {

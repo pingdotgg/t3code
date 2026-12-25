@@ -1,11 +1,28 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  cancelEnvironmentSpeechModelDownload,
+  downloadEnvironmentSpeechModel,
+  getEnvironmentSpeechModels,
+  getEnvironmentSpeechStatus,
+  getSpeechModelDownloadOutcome,
+  prewarmEnvironmentSpeech,
+  selectEnvironmentSpeechModel,
+  speechModelDownloadErrorDetail,
+  VoiceTranscriptionError,
+  voiceInputBlocksSubmission,
+} from "@t2code/client-runtime/voice-input";
+import type {
+  EnvironmentPresentation as BaseEnvironmentPresentation,
+  PreparedConnection,
+} from "@t2code/client-runtime/connection";
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
-import { CLOUD_SPEECH_LABELS, type EnvironmentSpeechModel, type EnvironmentSpeechStatus, type SpeechBenchmarkTier } from "@t2code/contracts/speech";
-import { cancelEnvironmentSpeechModelDownload, downloadEnvironmentSpeechModel, getEnvironmentSpeechModels, getEnvironmentSpeechStatus, getSpeechModelDownloadOutcome, selectEnvironmentSpeechModel, speechModelDownloadErrorDetail, voiceInputBlocksSubmission, prewarmEnvironmentSpeech, VoiceTranscriptionError } from "@t2code/client-runtime/voice-input";
-import type { EnvironmentPresentation as BaseEnvironmentPresentation, PreparedConnection } from "@t2code/client-runtime/connection";
-import { AuthOrchestrationOperateScope, CLOUD_SPEECH_LABELS } from "@t2code/contracts";
-import type { EnvironmentId, EnvironmentSpeechModel, EnvironmentSpeechStatus, ProjectId, SpeechBenchmarkTier } from "@t2code/contracts";
+import {
+  CLOUD_SPEECH_LABELS,
+  type EnvironmentSpeechModel,
+  type EnvironmentSpeechStatus,
+  type SpeechBenchmarkTier,
+} from "@t2code/contracts/speech";
 import { resolveProjectSettings } from "@t2code/shared/projectSettings";
 import { chooseSetupSpeechModel, encodeSpeechWav } from "@t2code/shared/speech";
 import { useNavigate } from "@tanstack/react-router";
@@ -18,7 +35,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { toastManager } from "../components/ui/toast";
 
-import { getClientSettings, readEnvironmentSettings, useClientSettingsHydrated } from "../hooks/useSettings";
+import {
+  getClientSettings,
+  readEnvironmentSettings,
+  useClientSettingsHydrated,
+} from "../hooks/useSettings";
 import { useIsClientHostEnvironment } from "../state/clientHostEnvironment";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { environmentPresentations } from "../state/presentation";
@@ -26,8 +47,21 @@ import { useEnvironmentScope, usePreparedConnection } from "../state/session";
 import { useAppleSpeechLocales } from "./appleSpeech";
 import { preferredSpeechLanguages } from "./preferredSpeechLanguages";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
-import { bindAudioGrant, chooseAudioDestination, useAudioChoice, useRawAudioChoice } from "./voiceConsent";
-import { IDLE_VOICE_STATE, presentVoiceOwner, useRetainedVoiceInputSession, useVoiceInputSessionActivity, useVoiceInputSessionSnapshot, type VoiceInputSessionActivity, type VoiceInputTarget } from "./voiceInputSession";
+import {
+  bindAudioGrant,
+  chooseAudioDestination,
+  useAudioChoice,
+  useRawAudioChoice,
+} from "./voiceConsent";
+import {
+  IDLE_VOICE_STATE,
+  presentVoiceOwner,
+  useRetainedVoiceInputSession,
+  useVoiceInputSessionActivity,
+  useVoiceInputSessionSnapshot,
+  type VoiceInputSessionActivity,
+  type VoiceInputTarget,
+} from "./voiceInputSession";
 
 /** A product name, shown untranslated. */
 export const APPLE_SPEECH_LABEL = "Apple Speech";

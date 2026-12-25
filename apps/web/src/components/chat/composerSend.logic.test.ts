@@ -3,7 +3,11 @@ import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import { describe, expect, it } from "vite-plus/test";
 import type { ComposerThreadDraftState } from "../../composerDraftStore";
 import { threadContextRecord } from "@t2code/shared/composerContextReferences";
-import { composerDraftContentChanged, environmentsReadingEveryThread, multipleModelSendBlock } from "./composerSend.logic";
+import {
+  composerDraftContentChanged,
+  environmentsReadingEveryThread,
+  multipleModelSendBlock,
+} from "./composerSend.logic";
 
 const local = EnvironmentId.make("local");
 const localThread = threadContextRecord(scopeThreadRef(local, ThreadId.make("a")), "Local");

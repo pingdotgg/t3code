@@ -1,20 +1,44 @@
+import {
+  postProcessEnvironmentTranscript,
+  VoiceInputController,
+  resolveVoiceInputState,
+  voiceInputBlocksSubmission,
+  type VoiceDraftSnapshot,
+  type VoiceInputControllerDependencies,
+  type VoiceRecordingHandler,
+  type VoiceInputFailure,
+  type VoiceInputState,
+} from "@t2code/client-runtime/voice-input";
+import type { PreparedConnection } from "@t2code/client-runtime/connection";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { EnvironmentInternalError } from "@t2code/contracts/environmentHttp";
 import { type ClientSettings, DEFAULT_CLIENT_SETTINGS } from "@t2code/contracts/settings";
-import type { CloudSpeechModelId, CloudSpeechProvider, EnvironmentSpeechStatus, SpeechCustomWords, SpeechPostProcessingOptions, SpeechStreamText, SpeechTranscriptionOptions } from "@t2code/contracts/speech";
-import { postProcessEnvironmentTranscript, VoiceInputController, voiceInputBlocksSubmission, type VoiceDraftSnapshot, type VoiceInputControllerDependencies, type VoiceInputState, type VoiceRecordingHandler, resolveVoiceInputState, type VoiceInputFailure } from "@t2code/client-runtime/voice-input";
-import type { PreparedConnection } from "@t2code/client-runtime/connection";
-import type { CloudSpeechModelId, CloudSpeechProvider, ClientSettings, EnvironmentId, EnvironmentSpeechStatus, SpeechCustomWords, SpeechPostProcessingOptions, SpeechStreamText, SpeechTranscriptionOptions } from "@t2code/contracts";
-import { DEFAULT_CLIENT_SETTINGS, EnvironmentInternalError } from "@t2code/contracts";
+import type {
+  CloudSpeechModelId,
+  CloudSpeechProvider,
+  EnvironmentSpeechStatus,
+  SpeechCustomWords,
+  SpeechPostProcessingOptions,
+  SpeechStreamText,
+  SpeechTranscriptionOptions,
+} from "@t2code/contracts/speech";
 import { resolveSpeechVocabulary } from "@t2code/shared/speech";
 import * as Schema from "effect/Schema";
 import { useEffect, useSyncExternalStore } from "react";
 
 import { toastManager } from "../components/ui/toast";
 import { chooseRecordingMicrophone } from "./browserMicrophones";
-import { createAppleSpeechVoiceInputPlatform, createBrowserVoiceInputPlatform } from "./browserVoiceInput";
+import {
+  createAppleSpeechVoiceInputPlatform,
+  createBrowserVoiceInputPlatform,
+} from "./browserVoiceInput";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
-import { bindAudioGrant, readCleanupGrant, readRawAudioChoice, useRawAudioChoice } from "./voiceConsent";
+import {
+  bindAudioGrant,
+  readCleanupGrant,
+  readRawAudioChoice,
+  useRawAudioChoice,
+} from "./voiceConsent";
 import { getMessages, msg, useMessages } from "gt-react";
 import { translatableError } from "@t2code/client-runtime/errors";
 

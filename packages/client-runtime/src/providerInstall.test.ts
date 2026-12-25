@@ -1,5 +1,5 @@
-import type { ProviderInstallState } from "@t3tools/contracts/providerSetup";
-import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ProviderInstallState } from "@t2code/contracts/providerSetup";
+import type { ServerProvider } from "@t2code/contracts/server";
 import { expect, it } from "vite-plus/test";
 
 import { providerInstallStep, providerProgram } from "./providerInstall.ts";
@@ -28,7 +28,7 @@ it("follows an install by what the environment reports, until it reports the pro
     kind: "offer",
     note: "Runs OpenAI's installer, which may also change your shell profile.",
   });
-  // T3 Code downloads this one into its own folder.
+  // T2 Code downloads this one into its own folder.
   const chatGpt = { ...codex, runtimePaths: { homePath: "/home/.codex", shadowHomePath: null } };
   expect(step(idle, chatGpt)).toMatchObject({
     note: "Downloads 97 MB to Mac mini.",

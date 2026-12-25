@@ -1,5 +1,13 @@
 import type { HostPowerSnapshot } from "@t2code/contracts/background";
-import { DesktopHostTelemetryMessage, type DesktopHostTelemetrySnapshot, type DesktopTelemetryControlMessage, type DesktopTelemetryCancelDesktopUpdate, type DesktopTelemetryCommitDesktopUpdate, type DesktopTelemetryRequestDesktopUpdate, type DesktopUpdateStatusReport } from "@t2code/contracts/resourceTelemetry";
+import {
+  DesktopHostTelemetryMessage,
+  type DesktopHostTelemetrySnapshot,
+  type DesktopTelemetryControlMessage,
+  type DesktopTelemetryCancelDesktopUpdate,
+  type DesktopTelemetryCommitDesktopUpdate,
+  type DesktopTelemetryRequestDesktopUpdate,
+  type DesktopUpdateStatusReport,
+} from "@t2code/contracts/resourceTelemetry";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

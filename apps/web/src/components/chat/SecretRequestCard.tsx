@@ -1,6 +1,24 @@
 import * as Function from "effect/Function";
-import { secretRequestAnswerInput, secretRequestDisplay, secretRequestFailureMessage, secretRequestInputs, secretRequestPrivacyLabel, secretRequestPrivacyNote, secretRequestReasonParts, secretRequestReference, configuredSecretSources, secretRequestValue, type SecretRequestInput, type SecretRequestItem, type SecretRequestReply, type SecretRequestSource } from "@t2code/client-runtime/secret-request";
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  secretRequestAnswerInput,
+  secretRequestDisplay,
+  secretRequestFailureMessage,
+  secretRequestInputs,
+  secretRequestPrivacyLabel,
+  secretRequestPrivacyNote,
+  secretRequestReasonParts,
+  secretRequestReference,
+  configuredSecretSources,
+  secretRequestValue,
+  type SecretRequestInput,
+  type SecretRequestItem,
+  type SecretRequestReply,
+  type SecretRequestSource,
+} from "@t2code/client-runtime/secret-request";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { AuthProvidersManageScope } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { OrchestrationV2ProjectedTurnItem } from "@t2code/contracts/orchestrationV2";
@@ -9,7 +27,16 @@ import type { ServerSettings } from "@t2code/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
 import { hasFeatureFlag } from "@t2code/client-runtime/state/server";
 import { T, useGT, useMessages } from "gt-react";
-import { ArrowUpRightIcon, CheckIcon, EyeIcon, EyeOffIcon, KeyRoundIcon, LockIcon, MinusIcon, ShieldCheckIcon } from "lucide-react";
+import {
+  ArrowUpRightIcon,
+  CheckIcon,
+  EyeIcon,
+  EyeOffIcon,
+  KeyRoundIcon,
+  LockIcon,
+  MinusIcon,
+  ShieldCheckIcon,
+} from "lucide-react";
 import { useEffect, useEffectEvent, useId, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 

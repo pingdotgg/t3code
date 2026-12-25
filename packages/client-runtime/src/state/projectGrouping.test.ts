@@ -8,7 +8,15 @@ import { describe, expect, it } from "vite-plus/test";
 import type { EnvironmentProject } from "./models.ts";
 import { chooseLoadBalancedEnvironment } from "../load-balancing.ts";
 import { projectHasReadyProvider, resolveNewThreadProject } from "./newThreadProject.ts";
-import { buildProjectGroups, derivePhysicalProjectKey, isRepositoryRootProject, isSubfolderOfRepositoryGroup, resolveGroupDefaultProject, resolveScratchProjectScopeKey, type ProjectGroupingSettings } from "./projectGrouping.ts";
+import {
+  buildProjectGroups,
+  derivePhysicalProjectKey,
+  isRepositoryRootProject,
+  isSubfolderOfRepositoryGroup,
+  resolveGroupDefaultProject,
+  resolveScratchProjectScopeKey,
+  type ProjectGroupingSettings,
+} from "./projectGrouping.ts";
 
 const environmentId = EnvironmentId.make("environment");
 

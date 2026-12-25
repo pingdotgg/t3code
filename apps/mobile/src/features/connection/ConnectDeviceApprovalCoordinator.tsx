@@ -1,8 +1,15 @@
 import { useMessages, getMessages, msg, plural, part, type M } from "gt-react-native";
 import { deviceRowKey } from "@t2code/client-runtime/access-matrix";
-import { mergeUnseenConnectDevices, unseenConnectDevices } from "@t2code/client-runtime/connect-device-notices";
+import {
+  mergeUnseenConnectDevices,
+  unseenConnectDevices,
+} from "@t2code/client-runtime/connect-device-notices";
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
-import { AuthAccessWriteScope, type AuthConnectDevice, type AuthPairingLink } from "@t2code/contracts/auth";
+import {
+  AuthAccessWriteScope,
+  type AuthConnectDevice,
+  type AuthPairingLink,
+} from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { Fragment, useEffect, useEffectEvent } from "react";
 
@@ -15,7 +22,12 @@ import { useEnvironments } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { openSettings } from "../settings/settings-navigation";
-import { type ConnectDeviceApprovalPrompt, connectDeviceApprovalPrompts, createApprovalPromptQueue, describeConnectDevice } from "./connectDeviceApproval";
+import {
+  type ConnectDeviceApprovalPrompt,
+  connectDeviceApprovalPrompts,
+  createApprovalPromptQueue,
+  describeConnectDevice,
+} from "./connectDeviceApproval";
 
 /**
  * Asks to approve T2 Connect devices waiting on hosts that require it and this phone manages,

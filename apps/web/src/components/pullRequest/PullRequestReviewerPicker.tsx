@@ -1,8 +1,18 @@
 import { useAtomCommand } from "~/state/use-atom-command";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { PullRequestRef, PullRequestReviewerCandidate } from "@t2code/contracts/pullRequest";
-import { hostReviewerQuery, reviewerCandidateView, type ReviewerTruncation } from "@t2code/client-runtime/pull-request-reviewers";
-import { emptySelection, isSelected, changeBatches, selectionChanges, toggleSelection } from "@t2code/client-runtime/pull-request-selection";
+import {
+  hostReviewerQuery,
+  reviewerCandidateView,
+  type ReviewerTruncation,
+} from "@t2code/client-runtime/pull-request-reviewers";
+import {
+  emptySelection,
+  isSelected,
+  changeBatches,
+  selectionChanges,
+  toggleSelection,
+} from "@t2code/client-runtime/pull-request-selection";
 import { CheckIcon, UserPlusIcon } from "lucide-react";
 import { msg, useGT, useMessages } from "gt-react";
 import { useState } from "react";

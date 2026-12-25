@@ -1,9 +1,38 @@
 import { assert, describe, it } from "@effect/vitest";
 import { AuthOrchestrationReadScope } from "@t2code/contracts/auth";
-import { AuthSessionId, CheckpointId, CheckpointRef, CheckpointScopeId, EnvironmentId, EventId, MessageId, NodeId, ProjectId, RunId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import { ORCHESTRATION_PROTOCOL_HEADER, ORCHESTRATION_PROTOCOL_VERSION } from "@t2code/contracts/environment";
-import { EnvironmentAuthenticatedAuth, EnvironmentAuthenticatedPrincipal, EnvironmentHttpApi } from "@t2code/contracts/environmentHttp";
-import { OrchestrationV2ThreadBoundedSnapshot, OrchestrationV2ThreadHistoryPage, OrchestrationV2ThreadStreamItem, type OrchestrationV2DomainEvent, type OrchestrationV2StoredEvent, type OrchestrationV2Subagent, type OrchestrationV2ThreadProjection, type OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import {
+  AuthSessionId,
+  CheckpointId,
+  CheckpointRef,
+  CheckpointScopeId,
+  EnvironmentId,
+  EventId,
+  MessageId,
+  NodeId,
+  ProjectId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
+import {
+  ORCHESTRATION_PROTOCOL_HEADER,
+  ORCHESTRATION_PROTOCOL_VERSION,
+} from "@t2code/contracts/environment";
+import {
+  EnvironmentAuthenticatedAuth,
+  EnvironmentAuthenticatedPrincipal,
+  EnvironmentHttpApi,
+} from "@t2code/contracts/environmentHttp";
+import {
+  OrchestrationV2ThreadBoundedSnapshot,
+  OrchestrationV2ThreadHistoryPage,
+  OrchestrationV2ThreadStreamItem,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2StoredEvent,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { boundedSnapshotProjection } from "@t2code/shared/orchestrationV2BoundedSnapshot";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";

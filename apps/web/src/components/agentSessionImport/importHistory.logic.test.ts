@@ -1,6 +1,6 @@
-import { ProjectId } from "@t2code/contracts";
+import { ProjectId } from "@t2code/contracts/baseSchemas";
 import type { AtomCommandResult } from "@t2code/client-runtime/state/runtime";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import { describe, expect, it } from "vite-plus/test";
 

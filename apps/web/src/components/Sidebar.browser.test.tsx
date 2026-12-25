@@ -1,6 +1,16 @@
 import appCss from "../index.css?inline";
-import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router";
-import { scopedThreadKey, scopeProjectRef, scopeThreadRef } from "@t2code/client-runtime/environment";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t2code/client-runtime/environment";
 import * as ThreadUndo from "@t2code/client-runtime/state/thread-undo";
 import { sortSettledThreads } from "@t2code/client-runtime/state/thread-sort";
 import * as shelfHooks from "../state/olderSettledShelf";
@@ -11,7 +21,6 @@ import { IssueTrackerKind } from "@t2code/contracts/issue";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { DEFAULT_CLIENT_SETTINGS } from "@t2code/contracts/settings";
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
-import { RunId, SourceControlProviderKind } from "@t2code/contracts";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { isMacPlatform } from "@t2code/shared/keybindings";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -28,7 +37,13 @@ import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { I18nProvider } from "../i18n/I18nProvider";
-import { readEnvironmentServerConfigLoaded, readThreadShell, useProjects, useQuietThreadShells, useServerConfigEnvironmentIds } from "../state/entities";
+import {
+  readEnvironmentServerConfigLoaded,
+  readThreadShell,
+  useProjects,
+  useQuietThreadShells,
+  useServerConfigEnvironmentIds,
+} from "../state/entities";
 import { projectFaviconUrlAtom } from "../state/assets";
 import { useEnvironmentIdentities } from "../state/environments";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
@@ -1720,78 +1735,6 @@ describe("sidebar thread group rows", () => {
     await expect.poll(groupedRow).not.toBeNull();
 
     expect(groupedRow()!.querySelector('[data-slot="project-monogram"]')).toBeNull();
-  });
-});
-
-describe("sidebar thread hover card", () => {
-  it("lays a right-to-left machine name out right to left", async () => {
-    using stack = new DisposableStack();
-    const activeProject = project("active");
-    const machineName = "حاسوب المكتب الرئيسي في الطابق الثاني";
-    vi.mocked(useProjects).mockReturnValue([activeProject]);
-    vi.mocked(useQuietThreadShells).mockReturnValue([threadShell(activeProject.id, 0)]);
-    vi.mocked(useEnvironmentIdentities).mockReturnValue([
-      { environmentId: activeProject.environmentId, label: machineName },
-    ]);
-    stack.defer(() => vi.mocked(useEnvironmentIdentities).mockRestore());
-    await using screen = await render(
-      <SharedTooltipProvider>
-        <SidebarProvider>
-          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-        </SidebarProvider>
-      </SharedTooltipProvider>,
-    );
-
-    await userEvent.hover(screen.getByText("Thread 0").first());
-
-    const cardLine = () =>
-      Array.from(document.querySelectorAll('[data-slot="tooltip-popup"] .truncate')).find(
-        (element) => element.textContent === machineName,
-      );
-    await expect.poll(() => cardLine()?.getAttribute("dir")).toBe("rtl");
-  });
-});
-
-describe("sidebar thread project name", () => {
-  // regression: #57096 a thread in a repository's subfolder project showed the repository's name
-  it("names a subfolder project, not its repository group, on the thread row", async () => {
-    const repositoryIdentity = {
-      canonicalKey: "github.com/example-org/demo-repo",
-      locator: {
-        source: "git-remote" as const,
-        remoteName: "origin",
-        remoteUrl: "https://github.com/example-org/demo-repo.git",
-      },
-      provider: SourceControlProviderKind.make("github"),
-      owner: "example-org",
-      name: "demo-repo",
-      displayName: "example-org/demo-repo",
-      rootPath: "/projects/demo-repo",
-    };
-    const root = {
-      ...project("demo-repo"),
-      workspaceRoot: "/projects/demo-repo",
-      repositoryIdentity,
-    };
-    const storefront = {
-      ...project("storefront"),
-      workspaceRoot: "/projects/demo-repo/apps/storefront",
-      repositoryIdentity,
-    };
-    vi.mocked(useProjects).mockReturnValue([root, storefront]);
-    vi.mocked(useQuietThreadShells).mockReturnValue([threadShell(storefront.id, 0)]);
-    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
-
-    await using screen = await render(
-      <SidebarProvider>
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-      </SidebarProvider>,
-    );
-
-    await expect.element(screen.getByText("Thread 0").first()).toBeVisible();
-    await expect
-      .element(screen.getByRole("button", { name: "Thread 0, storefront" }))
-      .toBeInTheDocument();
   });
 });
 

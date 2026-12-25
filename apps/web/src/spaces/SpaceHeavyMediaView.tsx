@@ -1,7 +1,7 @@
 import { T, useGT } from "gt-react";
 import { RegistryContext } from "@effect/atom-react";
 import { lazy, Suspense, useEffect, useContext, useState, useSyncExternalStore } from "react";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceAssetMetadata } from "@t2code/contracts/spaces";
 import { SpaceHeavyMediaSource } from "@t2code/client-runtime/spaces";
 import { useLongLivedAssetUrl } from "../assets/longLivedAssetUrls";

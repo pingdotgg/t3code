@@ -1,7 +1,12 @@
 import { mSource, msg, plural, part, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { formatConjunctionList } from "./listFormat.ts";
-import type { PullRequestComment, PullRequestDetail, PullRequestReaction, PullRequestReactionContent } from "@t2code/contracts/pullRequest";
+import type {
+  PullRequestComment,
+  PullRequestDetail,
+  PullRequestReaction,
+  PullRequestReactionContent,
+} from "@t2code/contracts/pullRequest";
 
 export function canReactPullRequestComment(
   detail: Pick<PullRequestDetail, "provider" | "capabilities">,

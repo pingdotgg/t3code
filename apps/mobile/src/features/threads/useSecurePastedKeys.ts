@@ -1,4 +1,9 @@
-import { pastedSecretReference, pastedSecretReferenceFiles, pastedSecretsInEdit, uniquePastedSecretName } from "@t2code/client-runtime/secret-request";
+import {
+  pastedSecretReference,
+  pastedSecretReferenceFiles,
+  pastedSecretsInEdit,
+  uniquePastedSecretName,
+} from "@t2code/client-runtime/secret-request";
 import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { useGT } from "gt-react-native";
 import { useRef } from "react";
@@ -6,7 +11,11 @@ import { useRef } from "react";
 import * as Dialog from "../../components/ui/Dialog";
 import { serverEnvironment } from "../../state/server";
 import { startComposerDraftOperation } from "../../state/composerDraftOperations";
-import { getComposerDraftSnapshot, insertComposerDraftText, setComposerContextImporting } from "../../state/use-composer-drafts";
+import {
+  getComposerDraftSnapshot,
+  insertComposerDraftText,
+  setComposerContextImporting,
+} from "../../state/use-composer-drafts";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { fillPendingSecretRequest } from "./SecretRequestCard";
 

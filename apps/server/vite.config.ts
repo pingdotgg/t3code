@@ -14,7 +14,10 @@ import { WeightedShardSequencer } from "./src/testUtils/weightedShardSequencer.t
 
 // NSIS install time tracks file count, not bytes.
 import { cliAssets } from "../../scripts/lib/cli-assets.ts";
-import { isExternalCliDependency, shouldBundleCliDependency } from "../../scripts/lib/cli-external-packages.ts";
+import {
+  isExternalCliDependency,
+  shouldBundleCliDependency,
+} from "../../scripts/lib/cli-external-packages.ts";
 
 export { shouldBundleCliDependency };
 
@@ -112,9 +115,9 @@ export default mergeConfig(
           },
         },
         {
-          // T3 always launches the user's Copilot CLI. The SDK's in-process runtime is unused, and
+          // T2 always launches the user's Copilot CLI. The SDK's in-process runtime is unused, and
           // it imports koffi, which a single executable cannot load.
-          name: "t3code:copilot-in-process-runtime",
+          name: "t2code:copilot-in-process-runtime",
           load: {
             filter: { id: /copilot-sdk[\\/]dist[\\/]ffiRuntimeHost\.js$/ },
             handler: () => ({ code: "export const FfiRuntimeHost = undefined;", moduleType: "js" }),
@@ -122,7 +125,7 @@ export default mergeConfig(
         },
         {
           // The web client beside the bundle already ships these engines.
-          name: "t3code:office-engines",
+          name: "t2code:office-engines",
           transform: {
             filter: { id: /@betteroffice/, code: /_bg\.wasm/ },
             handler: (source) => ({

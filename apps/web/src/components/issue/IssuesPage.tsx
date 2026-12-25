@@ -1,26 +1,75 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
-import { applyIssueContinuations, groupIssues, holdIssuePages, issueCursorsForHost, issueMoreFailureForHost, issueFilterScopes, issueTrackerKey, createIssuePageRereader, type HeldIssuePage } from "@t2code/client-runtime/issue-list";
+import {
+  applyIssueContinuations,
+  groupIssues,
+  holdIssuePages,
+  issueCursorsForHost,
+  issueMoreFailureForHost,
+  issueFilterScopes,
+  issueTrackerKey,
+  createIssuePageRereader,
+  type HeldIssuePage,
+} from "@t2code/client-runtime/issue-list";
 import { issueTrackerDetailText } from "@t2code/client-runtime/state/issue-trackers";
 import { issueEntryKey } from "@t2code/client-runtime/state/issues";
 import { leftOutEnvironmentIds } from "@t2code/client-runtime/state/workspace";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
-import type { IssueInvolvement, IssueListCursors, IssueListInput, IssueListSort, IssueListState, IssueTrackerKind, IssueTrackerSummary } from "@t2code/contracts/issue";
+import type {
+  IssueInvolvement,
+  IssueListCursors,
+  IssueListInput,
+  IssueListSort,
+  IssueListState,
+  IssueTrackerKind,
+  IssueTrackerSummary,
+} from "@t2code/contracts/issue";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { ArrowDownUpIcon, AtSignIcon, CalendarArrowDownIcon, CircleCheckIcon, ClockIcon, LayersIcon, PenLineIcon, Plug2Icon, UserCheckIcon, UsersIcon } from "lucide-react";
+import {
+  ArrowDownUpIcon,
+  AtSignIcon,
+  CalendarArrowDownIcon,
+  CircleCheckIcon,
+  ClockIcon,
+  LayersIcon,
+  PenLineIcon,
+  Plug2Icon,
+  UserCheckIcon,
+  UsersIcon,
+} from "lucide-react";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
-import { Fragment, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { IssueDetailPanel } from "~/components/issue/IssueDetailPanel";
 import { IssueRow, type IssueRowTarget } from "~/components/issue/IssueRow";
-import { issuePanelReference, useIssueIntentPrefetch } from "~/components/issue/useIssueIntentPrefetch";
-import { issueListPreferences, writeIssueListPreferences, type IssueListPreferences } from "~/components/issue/issueListPreferences";
+import {
+  issuePanelReference,
+  useIssueIntentPrefetch,
+} from "~/components/issue/useIssueIntentPrefetch";
+import {
+  issueListPreferences,
+  writeIssueListPreferences,
+  type IssueListPreferences,
+} from "~/components/issue/issueListPreferences";
 import { IssueGlyph, issueTrackerPresentation } from "~/components/issue/issuePresentation";
 import { PullRequestDetailPanel } from "~/components/pullRequest/PullRequestDetailPanel";
 import { PullRequestMarkdownPanelContext } from "~/components/pullRequest/PullRequestMarkdown";
 import { PullRequestListGhost } from "~/components/pullRequest/PullRequestGhosts";
-import { PullRequestFilterOptionIcon, pullRequestProjectKey, PullRequestSearchInput, type PullRequestFilterOption } from "~/components/pullRequest/PullRequestListFilters";
+import {
+  PullRequestFilterOptionIcon,
+  pullRequestProjectKey,
+  PullRequestSearchInput,
+  type PullRequestFilterOption,
+} from "~/components/pullRequest/PullRequestListFilters";
 import { type MessageResolver, type Unresolved } from "~/i18n/messages";
 import { resolveFilterOptions } from "../pullRequest/pullRequestListOptions";
 import { IssueFiltersMenu } from "./IssueListFilterPickers";
@@ -36,7 +85,14 @@ import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
 import { PanelLayoutControls } from "~/components/chat/PanelLayoutControls";
 import { Button } from "~/components/ui/button";
 import { Separator } from "~/components/ui/separator";
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "~/components/ui/empty";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "~/components/ui/empty";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "~/components/ui/menu";
 import { SidebarInset } from "~/components/ui/sidebar";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
@@ -49,7 +105,15 @@ import { isRightPanelShortcutBlockedByContextMenu } from "~/shortcuts/rightPanel
 import { isTerminalFocused } from "~/lib/terminalFocus";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { usePanelAnimationSettings, usePanelPresence } from "~/panelAnimations";
-import { ISSUES_PANEL_REF, selectActiveRightPanelSurface, selectSelectedRightPanelSurface, selectThreadRightPanelState, useRightPanelStore, type PullRequestSurface, type RightPanelSurface } from "~/rightPanelStore";
+import {
+  ISSUES_PANEL_REF,
+  selectActiveRightPanelSurface,
+  selectSelectedRightPanelSurface,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+  type PullRequestSurface,
+  type RightPanelSurface,
+} from "~/rightPanelStore";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import { useProjects } from "~/state/entities";

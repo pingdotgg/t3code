@@ -1,6 +1,10 @@
 import { offersLinkedEnvironments } from "@t2code/client-runtime/link-request";
 import { sessionDeniesScope } from "@t2code/client-runtime/state/session";
-import { AuthOrchestrationOperateScope, sessionGrantsScope, type AuthSessionState } from "@t2code/contracts/auth";
+import {
+  AuthOrchestrationOperateScope,
+  sessionGrantsScope,
+  type AuthSessionState,
+} from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ServerConfig } from "@t2code/contracts/server";
 import * as AsyncResult from "effect/reactivity/AsyncResult";

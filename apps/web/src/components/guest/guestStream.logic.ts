@@ -1,12 +1,29 @@
 import type { GuestMessageId } from "@t2code/contracts/baseSchemas";
-import { GUEST_ATTACHMENT_ROUTE, GUEST_MEDIA_ROUTE, GUEST_MESSAGE_MAX_ATTACHMENT_BYTES, GUEST_MESSAGE_MAX_ATTACHMENTS, GUEST_SHARE_PARAM, type ThreadGuestMessage } from "@t2code/contracts/guestShare";
+import {
+  GUEST_ATTACHMENT_ROUTE,
+  GUEST_MEDIA_ROUTE,
+  GUEST_MESSAGE_MAX_ATTACHMENT_BYTES,
+  GUEST_MESSAGE_MAX_ATTACHMENTS,
+  GUEST_SHARE_PARAM,
+  type ThreadGuestMessage,
+} from "@t2code/contracts/guestShare";
 import { GuestStreamEvent, type GuestShareView } from "@t2code/contracts/guestStream";
-import type { OrchestrationV2ProjectedTurnItem, OrchestrationV2ThreadProjection, OrchestrationV2ThreadHistoryPage, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadHistoryPage,
+  OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import { imageMimeType } from "@t2code/shared/image";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
-import { applyThreadHistoryPage, applyThreadStreamItem, initialThreadStreamState, type ThreadStreamState } from "@t2code/client-runtime/state/thread-stream";
+import {
+  applyThreadHistoryPage,
+  applyThreadStreamItem,
+  initialThreadStreamState,
+  type ThreadStreamState,
+} from "@t2code/client-runtime/state/thread-stream";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 

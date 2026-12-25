@@ -1,6 +1,9 @@
 import { AuthSettingsWriteScope } from "@t2code/contracts/auth";
 import type { EnvironmentId, RuntimeRequestId } from "@t2code/contracts/baseSchemas";
-import type { ProviderApprovalDecision, ProviderApprovalOption } from "@t2code/contracts/providerPolicy";
+import type {
+  ProviderApprovalDecision,
+  ProviderApprovalOption,
+} from "@t2code/contracts/providerPolicy";
 import { PROJECT_APPROVAL_LABEL } from "@t2code/client-runtime/state/thread-requests";
 import { msg, useGT, useMessages } from "gt-react";
 import { memo } from "react";

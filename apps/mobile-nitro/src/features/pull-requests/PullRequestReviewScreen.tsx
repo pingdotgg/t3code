@@ -21,7 +21,10 @@ import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { dismissKeyboard } from "../../ui/uikit.ts";
 import { changeRequestTerm, changeRequestTermKind } from "./pullRequestActions.ts";
-import { PullRequestCompletionSuggestions, usePullRequestCompletions } from "./PullRequestCompletions.tsx";
+import {
+  PullRequestCompletionSuggestions,
+  usePullRequestCompletions,
+} from "./PullRequestCompletions.tsx";
 import { pullRequestTarget } from "./pullRequestDiff.ts";
 import { reviewPositionLabel } from "./pullRequestDiffComments.ts";
 import { usePullRequestPermissions } from "./pullRequestPermissions.ts";

@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
-import { ComposerContextId, EnvironmentId, SpaceContextSelector } from "@t2code/contracts";
+import { ComposerContextId, SpaceContextSelector } from "@t2code/contracts/composerContext";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import {
   SpaceBlockId,
   SpaceId,
@@ -119,7 +120,7 @@ it("maps mixed hits to persisted selectors without capturing or trusting link hi
   const { prepareSpaceContextSend } = await import("./sendContext.ts");
   for (const index of [0, 1]) {
     const selected = result.select(index, ComposerContextId.make("opted-in"), true)!;
-    let captured: import("@t2code/contracts").SpaceContextCaptureInput | undefined;
+    let captured: import("@t2code/contracts/composerContext").SpaceContextCaptureInput | undefined;
     const pending = prepareSpaceContextSend({
       environmentId,
       text: "[Selected](t2-context://v1/page/opted-in)",

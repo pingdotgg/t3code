@@ -8,7 +8,11 @@ import { scopedProjectKey } from "../../lib/scopedEntities";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { isNewTaskDraftKey } from "../../state/new-task-draft-key";
 import { workspaceSelectionsIn } from "../layout/workspace/workspace-tab-navigation";
-import { draftRouteIdentity, isDraftThreadRoute, type NewTaskDraftRouteParams } from "./thread-route-state";
+import {
+  draftRouteIdentity,
+  isDraftThreadRoute,
+  type NewTaskDraftRouteParams,
+} from "./thread-route-state";
 
 /** The flow a provider serves while no draft route is on the stack. */
 export const INACTIVE_FLOW_KEY = "inactive";

@@ -1,9 +1,19 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import { writeAgentMcpServerOff } from "@t2code/client-runtime/state/server";
-import { type AtomCommandResult, isAtomCommandInterrupted, runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { AuthSettingsWriteScope } from "@t2code/contracts/auth";
-import type { EnvironmentId, ProjectId, ProviderThreadId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type {
+  EnvironmentId,
+  ProjectId,
+  ProviderThreadId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import type { OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
 import type { ServerSettings } from "@t2code/contracts/settings";
 import { isAgentMcpServerOff, isT2McpServer } from "@t2code/shared/agentTools";

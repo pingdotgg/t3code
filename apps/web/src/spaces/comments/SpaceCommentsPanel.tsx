@@ -2,7 +2,7 @@ import { T, useGT } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { useRouter } from "@tanstack/react-router";
 import { useState } from "react";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type {
   SpaceBlockId,
   SpaceCommentThreadId,

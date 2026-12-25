@@ -1,9 +1,28 @@
-import { CheckpointId, CheckpointScopeId, MessageId, NodeId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2ThreadProjection, OrchestrationV2Subagent, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import {
+  CheckpointId,
+  CheckpointScopeId,
+  MessageId,
+  NodeId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
+import type {
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2Subagent,
+  OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import { describe, expect, it } from "vite-plus/test";
 
-import { boundedSnapshotProjection, omitLocalVisibleTurnItems } from "./orchestrationV2BoundedSnapshot.ts";
-import { dedupeSnapshotBodies, restoreSnapshotBodies, restoreSubagentBodies, restoreTurnItemBodies } from "./orchestrationV2DedupedBodies.ts";
+import {
+  boundedSnapshotProjection,
+  omitLocalVisibleTurnItems,
+} from "./orchestrationV2BoundedSnapshot.ts";
+import {
+  dedupeSnapshotBodies,
+  restoreSnapshotBodies,
+  restoreSubagentBodies,
+  restoreTurnItemBodies,
+} from "./orchestrationV2DedupedBodies.ts";
 
 const THREAD = ThreadId.make("thread:bodies");
 const PARENT = ThreadId.make("thread:bodies-parent");

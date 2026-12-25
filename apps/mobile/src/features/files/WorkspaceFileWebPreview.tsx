@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { decodeUndeclaredUtf8Html } from "@t3tools/client-runtime/file-preview";
+import { decodeUndeclaredUtf8Html } from "@t2code/client-runtime/file-preview";
 import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";

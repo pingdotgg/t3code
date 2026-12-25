@@ -1,7 +1,12 @@
 import { it as effectIt } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type { DesktopPreviewFindResultEvent, DesktopPreviewRecordingInputEvent, PreviewAnnotationPayload, PreviewAnnotationRect } from "@t2code/contracts/ipc";
+import type {
+  DesktopPreviewFindResultEvent,
+  DesktopPreviewRecordingInputEvent,
+  PreviewAnnotationPayload,
+  PreviewAnnotationRect,
+} from "@t2code/contracts/ipc";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { parseKeybindingShortcut } from "@t2code/shared/keybindings";
 import { app, shell } from "electron";
@@ -643,6 +648,8 @@ describe("PreviewManager", () => {
                 detach: () => {},
                 isShown: () => false,
                 setShown: () => {},
+                setRecording: () => {},
+                personTookPage: () => {},
                 setCaptureDrawn: () => {},
                 loadFailed: () => {},
                 humanStartedDownload: () => true,

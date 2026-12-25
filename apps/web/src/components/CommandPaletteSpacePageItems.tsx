@@ -1,6 +1,6 @@
 import { RegistryContext } from "@effect/atom-react";
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpacePageSummary } from "@t2code/contracts/spaces";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";

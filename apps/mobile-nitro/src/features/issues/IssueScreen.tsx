@@ -3,7 +3,15 @@ import { sourceControlClients } from "@t2code/client-runtime/source-control-clie
 import { createIssueCommentPager } from "@t2code/client-runtime/state/issues";
 import { executeAtomQuery, runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import { workflowRunsAboutIssue } from "@t2code/client-runtime/workflows";
-import type { IssueActor, IssueComment, IssueDetail, IssueEvent, IssueEventReference, IssueReaction, IssueState } from "@t2code/contracts/issue";
+import type {
+  IssueActor,
+  IssueComment,
+  IssueDetail,
+  IssueEvent,
+  IssueEventReference,
+  IssueReaction,
+  IssueState,
+} from "@t2code/contracts/issue";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, plural, part } from "gt-i18n";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
@@ -11,10 +19,20 @@ import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navi
 import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import { SplitInspector, type SplitInspectorConfig, useCanUseSplitInspector, useOptionalSplitView } from "../../navigation/splitView.ts";
+import {
+  SplitInspector,
+  type SplitInspectorConfig,
+  useCanUseSplitInspector,
+  useOptionalSplitView,
+} from "../../navigation/splitView.ts";
 import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { commandError, forgeEnvironmentsAtom, formatQueryError, issues } from "../../state/forge.ts";
+import {
+  commandError,
+  forgeEnvironmentsAtom,
+  formatQueryError,
+  issues,
+} from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
@@ -29,9 +47,21 @@ import { copyText, shareUrl } from "../../ui/uikit.ts";
 import { ForgeChangeRequest, ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
 import { CommentComposer, LabelPills, ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import { ReactionPills } from "../forge/ReactionPills.tsx";
-import { closedAgo, formatCompactRelativeTime, formatRelativeTimeSentence, openedAgo } from "@t2code/client-runtime/relative-time";
+import {
+  closedAgo,
+  formatCompactRelativeTime,
+  formatRelativeTimeSentence,
+  openedAgo,
+} from "@t2code/client-runtime/relative-time";
 import { pullRequestStatus, toneColor } from "../pull-requests/pullRequestPresentation.ts";
-import { type IssueParams, issueIdentity, issueTarget, refreshIssueLists, useIssueAccess, useIssueConnected } from "./issueAccess.ts";
+import {
+  type IssueParams,
+  issueIdentity,
+  issueTarget,
+  refreshIssueLists,
+  useIssueAccess,
+  useIssueConnected,
+} from "./issueAccess.ts";
 import { issueStatus, issueTimeline } from "./issuePresentation.ts";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";

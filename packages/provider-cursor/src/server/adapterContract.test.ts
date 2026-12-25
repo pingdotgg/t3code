@@ -6,7 +6,12 @@ import * as Effect from "effect/Effect";
 
 import { makeCursorAdapter } from "./adapter.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
-import { CURSOR_PLATFORM_LAYER, cursorRunResult, makeCursorRunner, type FakeCursorRunnerOptions } from "./fakeCursorRunner.ts";
+import {
+  CURSOR_PLATFORM_LAYER,
+  cursorRunResult,
+  makeCursorRunner,
+  type FakeCursorRunnerOptions,
+} from "./fakeCursorRunner.ts";
 
 const makeTestCursorAdapter = Effect.fn("CursorContract.makeAdapter")(function* (
   options: FakeCursorRunnerOptions = {},

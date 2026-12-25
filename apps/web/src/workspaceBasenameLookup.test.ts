@@ -2,7 +2,18 @@ import { ThreadId } from "@t2code/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { agentDelegateWorktrees, agentGitDirectories, agentWorkingDirectories, findAgentDirectoryMatch, findAgentReplyFile, findReplyFileBeyondWorkspacePath, pickCaseInsensitiveLinkMatch, pickProjectLinkMatch, pickWorkspaceBasenameMatch, pickWorkspaceLinkMatch } from "@t2code/client-runtime/workspace-basename-lookup";
+import {
+  agentDelegateWorktrees,
+  agentGitDirectories,
+  agentWorkingDirectories,
+  findAgentDirectoryMatch,
+  findAgentReplyFile,
+  findReplyFileBeyondWorkspacePath,
+  pickCaseInsensitiveLinkMatch,
+  pickProjectLinkMatch,
+  pickWorkspaceBasenameMatch,
+  pickWorkspaceLinkMatch,
+} from "@t2code/client-runtime/workspace-basename-lookup";
 
 describe("pickWorkspaceBasenameMatch", () => {
   const entries = [

@@ -5,8 +5,14 @@ import { AppState, Dimensions, Platform } from "react-native";
 
 import { environmentCatalog } from "../../../connection/catalog";
 import { deriveLayout } from "../../../lib/layout";
-import { NATIVE_METRICS_TIMEOUT_MS, nativeWorkspaceColumnsSupportedFor } from "../../../native/NativeWorkspaceColumns";
-import { currentNativeLayoutMetrics, firstNativeLayoutMetrics } from "../../../native/native-layout-metrics";
+import {
+  NATIVE_METRICS_TIMEOUT_MS,
+  nativeWorkspaceColumnsSupportedFor,
+} from "../../../native/NativeWorkspaceColumns";
+import {
+  currentNativeLayoutMetrics,
+  firstNativeLayoutMetrics,
+} from "../../../native/native-layout-metrics";
 import { loadPreferences, savePreferencesPatch } from "../../../persistence/imperative";
 import { rootStackState, type RootStackNavigation } from "../../../lib/root-stack-reset";
 import { workspaceRoutesOf } from "../workspace-overlay-routes";
@@ -15,7 +21,13 @@ import { appAtomRegistry } from "../../../state/atom-registry";
 import { environmentPresentations } from "../../../state/presentation";
 import { environmentShell } from "../../../state/shell";
 import { environmentThreadShells, startOpeningEnvironmentThread } from "../../../state/threads";
-import { rememberedSettingsPage, rememberedThreadReopens, threadHasPageOpened, workspaceSelectionsIn, type WorkspaceSelectionCheck } from "./workspace-tab-navigation";
+import {
+  rememberedSettingsPage,
+  rememberedThreadReopens,
+  threadHasPageOpened,
+  workspaceSelectionsIn,
+  type WorkspaceSelectionCheck,
+} from "./workspace-tab-navigation";
 
 // Only iOS columns reopen a remembered page; Android always opens a tab on its list.
 const REMEMBERS = Platform.OS === "ios";

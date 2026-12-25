@@ -1,6 +1,13 @@
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2ThreadHistoryPage, OrchestrationV2ThreadStreamItem } from "@t2code/contracts/orchestrationV2";
-import { PeerLinkThreadReadError, type PeerLinkSubscribeThreadInput, type PeerLinkSummary } from "@t2code/contracts/peerLink";
+import type {
+  OrchestrationV2ThreadHistoryPage,
+  OrchestrationV2ThreadStreamItem,
+} from "@t2code/contracts/orchestrationV2";
+import {
+  PeerLinkThreadReadError,
+  type PeerLinkSubscribeThreadInput,
+  type PeerLinkSummary,
+} from "@t2code/contracts/peerLink";
 import { WS_METHODS } from "@t2code/contracts/rpc";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";

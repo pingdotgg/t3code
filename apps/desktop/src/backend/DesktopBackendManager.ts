@@ -20,11 +20,23 @@ import { msg } from "gt-i18n";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE, SERVER_EXIT_CODE_MANAGED_POLICY, SERVER_EXIT_CODE_STATE_DIR_OWNED, DesktopBackendBootstrap, type DesktopBackendBootstrap as DesktopBackendBootstrapValue } from "@t2code/contracts/desktopBootstrap";
+import {
+  SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE,
+  SERVER_EXIT_CODE_MANAGED_POLICY,
+  SERVER_EXIT_CODE_STATE_DIR_OWNED,
+  DesktopBackendBootstrap,
+  type DesktopBackendBootstrap as DesktopBackendBootstrapValue,
+} from "@t2code/contracts/desktopBootstrap";
 import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t2code/contracts/ipc";
-import { DesktopTelemetryControlMessage, type DesktopTelemetryControlMessage as DesktopTelemetryControlMessageValue } from "@t2code/contracts/resourceTelemetry";
+import {
+  DesktopTelemetryControlMessage,
+  type DesktopTelemetryControlMessage as DesktopTelemetryControlMessageValue,
+} from "@t2code/contracts/resourceTelemetry";
 import type { DatabaseMigrationProgress } from "@t2code/contracts/server";
-import { databaseMigrationProgress, isRunningDatabaseMigrations } from "@t2code/shared/databaseMigrationLog";
+import {
+  databaseMigrationProgress,
+  isRunningDatabaseMigrations,
+} from "@t2code/shared/databaseMigrationLog";
 import * as NetService from "@t2code/shared/Net";
 import { waitForHttpReady as waitForHttpReadyShared } from "@t2code/shared/httpReadiness";
 import { manageTailscaleServe } from "@t2code/tailscale";

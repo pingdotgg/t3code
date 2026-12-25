@@ -1,10 +1,17 @@
 import { ProjectId } from "@t2code/contracts/baseSchemas";
 import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
-import { linkedPullRequestMenuTitle, openFirstPullRequestListLines, selectInlineLinkedPullRequests } from "@t2code/client-runtime/thread-pull-requests";
+import {
+  linkedPullRequestMenuTitle,
+  openFirstPullRequestListLines,
+  selectInlineLinkedPullRequests,
+} from "@t2code/client-runtime/thread-pull-requests";
 import { describe, expect, it } from "vite-plus/test";
 
 import { PullRequestGlyph } from "../features/pull-requests/pullRequestGlyphs";
-import { linkedPullRequestMenuIcon, linkedPullRequestMenuSubtitle } from "../features/threads/ThreadGitControls.logic";
+import {
+  linkedPullRequestMenuIcon,
+  linkedPullRequestMenuSubtitle,
+} from "../features/threads/ThreadGitControls.logic";
 import { presentThreadLinkedPullRequests, resolveThreadPrSource } from "./thread-pr-presentation";
 import { reconcileThreadPullRequestSnapshots } from "@t2code/client-runtime/state/pull-requests";
 

@@ -1,12 +1,61 @@
-import { CommandId, MessageId, ProjectId, RunId, RuntimeRequestId, ThreadId, type NodeId, type ProviderSessionId, type ScheduledTaskId, type TurnItemId } from "@t2code/contracts/baseSchemas";
+import {
+  CommandId,
+  MessageId,
+  ProjectId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+  type NodeId,
+  type ProviderSessionId,
+  type ScheduledTaskId,
+  type TurnItemId,
+} from "@t2code/contracts/baseSchemas";
 import { canonicalJsonDigest } from "@t2code/contracts/canonicalDigest";
-import { type ChatAttachment, PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t2code/contracts/chatAttachment";
+import {
+  type ChatAttachment,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+} from "@t2code/contracts/chatAttachment";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import { type OrchestrationV2SearchThreadInput, type OrchestrationV2SearchThreadResult, type OrchestrationV2ProjectedTurnItem, type OrchestrationV2StopWorkflowInput, type OrchestrationV2ForceStopThreadInput, type OrchestrationV2ForceStopThreadResult, type OrchestrationV2Actor, type OrchestrationV2Command, type OrchestrationV2GetTurnItemResult, type OrchestrationV2ServerCommand, type OrchestrationV2ConversationMessage, type OrchestrationV2CreationSource, type OrchestrationV2LinkedSender, type OrchestrationV2ThreadReference, type OrchestrationV2Run, type OrchestrationV2ThreadShellSnapshot, type OrchestrationV2ThreadProjection, type OrchestrationV2ThreadTranscript, type OrchestrationV2TurnItem, isCompactionCommandMessage, isDelegatedAppThread, isListedThreadLineage, isOrchestrationV2WorkActive, OrchestrationV2StopWorkflowError, OrchestrationV2ForceStopThreadError } from "@t2code/contracts/orchestrationV2";
+import {
+  type OrchestrationV2SearchThreadInput,
+  type OrchestrationV2SearchThreadResult,
+  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2StopWorkflowInput,
+  type OrchestrationV2ForceStopThreadInput,
+  type OrchestrationV2ForceStopThreadResult,
+  type OrchestrationV2Actor,
+  type OrchestrationV2Command,
+  type OrchestrationV2GetTurnItemResult,
+  type OrchestrationV2ServerCommand,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2CreationSource,
+  type OrchestrationV2LinkedSender,
+  type OrchestrationV2ThreadReference,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadShellSnapshot,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadTranscript,
+  type OrchestrationV2TurnItem,
+  isCompactionCommandMessage,
+  isDelegatedAppThread,
+  isListedThreadLineage,
+  isOrchestrationV2WorkActive,
+  OrchestrationV2StopWorkflowError,
+  OrchestrationV2ForceStopThreadError,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { resolveProjectProviderInstanceEnabled } from "@t2code/contracts/settings";
-import type { ActiveThreadListEntry, ProjectionRecordField, ProjectionRecordFilter, ProjectionRecords, ShellSnapshotOptions } from "./ProjectionStore.ts";
-import { delegatedTaskProgress, delegatedTaskReportRuns } from "@t2code/provider-core/server/subagentProjection";
+import type {
+  ActiveThreadListEntry,
+  ProjectionRecordField,
+  ProjectionRecordFilter,
+  ProjectionRecords,
+  ShellSnapshotOptions,
+} from "./ProjectionStore.ts";
+import {
+  delegatedTaskProgress,
+  delegatedTaskReportRuns,
+} from "@t2code/provider-core/server/subagentProjection";
 import { derivePendingBackgroundWork } from "@t2code/shared/orchestrationV2PendingBackgroundWork";
 import { latestUnheldRun, runRanAfter } from "@t2code/shared/orchestrationV2ThreadError";
 import { threadTranscriptHeader } from "@t2code/shared/threadTranscript";
@@ -39,7 +88,12 @@ import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { DispatchModeLimit, exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
 import { isToolOutputExpired, projectTurnItemForDetail } from "./WireProjection.ts";
-import { cancelledBeforeStart, carriesAwaitedWorkOf, latestRestartContinuation, neverStarted } from "./RestartBackgroundNote.ts";
+import {
+  cancelledBeforeStart,
+  carriesAwaitedWorkOf,
+  latestRestartContinuation,
+  neverStarted,
+} from "./RestartBackgroundNote.ts";
 import { contextBoundaryOrdinal } from "./contextBoundary.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -135,7 +189,7 @@ export interface ThreadManagementSendInput {
   readonly linkedSender?: OrchestrationV2LinkedSender;
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
-  readonly context?: import("@t2code/contracts").OrchestrationMessageContext;
+  readonly context?: import("@t2code/contracts/composerContext").OrchestrationMessageContext;
   readonly modelSelection?: ModelSelection;
   readonly mode: ThreadManagementSendMode;
   /** Start a new provider session; the orchestrator queues it instead of steering. */

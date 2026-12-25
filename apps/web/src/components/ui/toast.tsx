@@ -2,16 +2,39 @@ import { Spinner } from "~/components/ui/spinner";
 
 import { Toast } from "@base-ui/react/toast";
 import { msg, useGT } from "gt-react";
-import { useEffect, useState, type CSSProperties, type ComponentPropsWithoutRef, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useState,
+  type CSSProperties,
+  type ComponentPropsWithoutRef,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import type { ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
-import { CircleAlertIcon, CircleCheckIcon, InfoIcon, TriangleAlertIcon, XIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, CopyIcon } from "lucide-react";
+import {
+  CircleAlertIcon,
+  CircleCheckIcon,
+  InfoIcon,
+  TriangleAlertIcon,
+  XIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
+  CopyIcon,
+} from "lucide-react";
 
 import { cn } from "~/lib/utils";
 import { Button, buttonVariants } from "~/components/ui/button";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
-import { buildVisibleToastLayout, hasVisibleToastAction, isLongErrorToastDescription, shouldHideCollapsedToastContent, shouldRenderThreadScopedToast } from "./toast.logic";
+import {
+  buildVisibleToastLayout,
+  hasVisibleToastAction,
+  isLongErrorToastDescription,
+  shouldHideCollapsedToastContent,
+  shouldRenderThreadScopedToast,
+} from "./toast.logic";
 import { useThreadRouteTarget } from "~/hooks/useThreadRouteTarget";
 import { useWorkingThreadPopout } from "~/threadPopoutStore";
 import { PortalContainerContext } from "./portal-container";

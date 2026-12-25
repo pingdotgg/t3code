@@ -2,10 +2,28 @@ import { useGT, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
-import { canRemoveRoute, ConnectionOnboarding, type ConnectionRoute, type ConnectionRouteKind, connectionRouteAddress, connectionRouteId, connectionRouteKind, connectionRouteLabelText, connectionRoutes, isLearned, isPairedOverConnect, isRelayLearnedRoute, pendingRouteOrder, signsInThroughConnect } from "@t2code/client-runtime/connection";
+import {
+  canRemoveRoute,
+  ConnectionOnboarding,
+  type ConnectionRoute,
+  type ConnectionRouteKind,
+  connectionRouteAddress,
+  connectionRouteId,
+  connectionRouteKind,
+  connectionRouteLabelText,
+  connectionRoutes,
+  isLearned,
+  isPairedOverConnect,
+  isRelayLearnedRoute,
+  pendingRouteOrder,
+  signsInThroughConnect,
+} from "@t2code/client-runtime/connection";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import * as Option from "effect/Option";
 import { useState } from "react";
 import { Platform, Pressable, View } from "react-native";

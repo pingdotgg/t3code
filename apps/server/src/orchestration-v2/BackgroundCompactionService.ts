@@ -1,4 +1,11 @@
-import type { ProviderSessionId, ProviderThreadId, ProviderTurnId, RunAttemptId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type {
+  ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunAttemptId,
+  RunId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import type { OrchestrationV2DomainEvent } from "@t2code/contracts/orchestrationV2";
 import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import * as Cause from "effect/Cause";
@@ -14,7 +21,13 @@ import * as Stream from "effect/Stream";
 
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { invalidatesBackgroundCompaction, shouldPrepareBackgroundCompaction, type BackgroundCompactionSource, type BackgroundCompactionStart, type PreparedBackgroundCompaction } from "./BackgroundCompaction.ts";
+import {
+  invalidatesBackgroundCompaction,
+  shouldPrepareBackgroundCompaction,
+  type BackgroundCompactionSource,
+  type BackgroundCompactionStart,
+  type PreparedBackgroundCompaction,
+} from "./BackgroundCompaction.ts";
 import type { OrchestratorV2Shape } from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";

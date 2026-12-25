@@ -14,7 +14,8 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t2code/client-runtime/state/runtime";
-import type { ModelSelection, ThreadId } from "@t2code/contracts";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import type { ThreadId } from "@t2code/contracts/baseSchemas";
 import {
   SPACE_AGENT_ASK_LIMITS,
   type SpaceCommentDispatchMode,

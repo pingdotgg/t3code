@@ -1,11 +1,37 @@
 import { useAtomValue } from "@effect/atom-react";
 import { formatCompactRelativeTime } from "@t2code/client-runtime/relative-time";
-import { changeThreadSwipe, hasDefaultThreadSwipes, DEFAULT_THREAD_SWIPES, THREAD_SWIPE_ACTIONS } from "@t2code/client-runtime/state/thread-list";
+import {
+  changeThreadSwipe,
+  hasDefaultThreadSwipes,
+  DEFAULT_THREAD_SWIPES,
+  THREAD_SWIPE_ACTIONS,
+} from "@t2code/client-runtime/state/thread-list";
 import type { ThreadListProvider } from "@t2code/client-runtime/state/thread-list-environments";
 import { resolveThreadProviderInstance } from "@t2code/client-runtime/state/thread-provider-instance";
 import { resolveThreadActivityTimestamp } from "@t2code/client-runtime/state/thread-sort";
-import { findSidebarRowToken, insertSidebarRowSpacer, isDefaultSidebarRowLayout, MOBILE_DEFAULT_STORED_LAYOUT, moveSidebarRowToken, resolveSidebarRowLayout, setSidebarRowLineKept, setSidebarRowTokenForm, SIDEBAR_ROW_ITEMS, sidebarRowItemForms, sidebarRowLayoutEditedAt, storedSidebarRowLayout, withoutSidebarRowItem, type SidebarRowItemForm, type SidebarRowLayout, type SidebarRowLine, type SidebarRowToken } from "@t2code/client-runtime/thread-row-layout";
-import { previewThreads, seededPreviewRandom } from "@t2code/client-runtime/thread-row-preview-threads";
+import {
+  findSidebarRowToken,
+  insertSidebarRowSpacer,
+  isDefaultSidebarRowLayout,
+  MOBILE_DEFAULT_STORED_LAYOUT,
+  moveSidebarRowToken,
+  resolveSidebarRowLayout,
+  setSidebarRowLineKept,
+  setSidebarRowTokenForm,
+  SIDEBAR_ROW_ITEMS,
+  sidebarRowItemForms,
+  sidebarRowLayoutEditedAt,
+  storedSidebarRowLayout,
+  withoutSidebarRowItem,
+  type SidebarRowItemForm,
+  type SidebarRowLayout,
+  type SidebarRowLine,
+  type SidebarRowToken,
+} from "@t2code/client-runtime/thread-row-layout";
+import {
+  previewThreads,
+  seededPreviewRandom,
+} from "@t2code/client-runtime/thread-row-preview-threads";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { msg } from "gt-i18n";

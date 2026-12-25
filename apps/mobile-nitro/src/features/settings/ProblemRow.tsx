@@ -1,4 +1,4 @@
-import { firstSentence } from "@t3tools/client-runtime/provider-page-text";
+import { firstSentence } from "@t2code/client-runtime/provider-page-text";
 import { msg } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";

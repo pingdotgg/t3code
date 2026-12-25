@@ -1,4 +1,7 @@
-import { DesktopServerExposureModeSchema, DesktopServerExposureStateSchema } from "@t2code/contracts/ipc";
+import {
+  DesktopServerExposureModeSchema,
+  DesktopServerExposureStateSchema,
+} from "@t2code/contracts/ipc";
 import { AdvertisedEndpoint } from "@t2code/contracts/remoteAccess";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

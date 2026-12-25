@@ -3,7 +3,14 @@ import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { appAtomRegistry } from "./atom-registry";
 import { threadOutboxManager } from "./thread-outbox";
 import type { QueuedThreadMessage } from "./thread-outbox-model";
-import { clearComposerDraft, composerDraftsAtom, dropUnreadableComposerDrafts, flushComposerDrafts, scheduleUnusedComposerAttachmentCleanup, waitForComposerDraftsLoaded } from "./use-composer-drafts";
+import {
+  clearComposerDraft,
+  composerDraftsAtom,
+  dropUnreadableComposerDrafts,
+  flushComposerDrafts,
+  scheduleUnusedComposerAttachmentCleanup,
+  waitForComposerDraftsLoaded,
+} from "./use-composer-drafts";
 
 async function cleanUpRemovedMessages(
   removedMessages: ReadonlyArray<QueuedThreadMessage>,

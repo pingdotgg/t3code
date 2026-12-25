@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts/ipc";
-import type { DesktopBridge, DesktopUpdateState } from "@t2code/contracts";
+import type { DesktopBridge, DesktopUpdateState } from "@t2code/contracts/ipc";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";

@@ -1,11 +1,17 @@
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
-import { type WorkEntryIconName, toolGroupSummaryIconName, workEntryIconName } from "@t2code/client-runtime/work-log/entry-icon";
+import {
+  type WorkEntryIconName,
+  toolGroupSummaryIconName,
+  workEntryIconName,
+} from "@t2code/client-runtime/work-log/entry-icon";
 import { WorkLogButton, WorkLogList, WorkLogRow } from "./WorkLog";
 import type { ToolActivityIcon } from "@t2code/contracts/providerRuntime";
 import type { WorktreeSetupSnapshot } from "@t2code/contracts/worktreeSetup";
-import type { WorktreeSetupSnapshot } from "@t2code/contracts";
-import { type ToolActivityIcon } from "@t2code/contracts";
-import { liveThoughtLine, resolveViewedImageAsset, workEntriesViewedImagePaths } from "@t2code/client-runtime/work-log/presentation";
+import {
+  liveThoughtLine,
+  resolveViewedImageAsset,
+  workEntriesViewedImagePaths,
+} from "@t2code/client-runtime/work-log/presentation";
 import { resolveWorkGroupScrollAnchor } from "@t2code/client-runtime/work-log/scroll-anchor";
 import { useAssetUrls } from "~/assets/assetUrls";
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -22,19 +28,46 @@ import { assetMediaActionsSource } from "./ChatMarkdownMedia";
 import { ChevronDownIcon, ChevronRightIcon, Minimize2Icon, XIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
-import { liveWorkEntryLabel, resolveWorkGroupScrollIndex, shouldFollowWorkGroupAppend, workEntryIsVisibleInGroup, type MessagesTimelineRow } from "./MessagesTimeline.logic";
+import {
+  liveWorkEntryLabel,
+  resolveWorkGroupScrollIndex,
+  shouldFollowWorkGroupAppend,
+  workEntryIsVisibleInGroup,
+  type MessagesTimelineRow,
+} from "./MessagesTimeline.logic";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Spinner } from "../ui/spinner";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";
 import { cn } from "~/lib/utils";
 import { textDirection, type TextDirection } from "~/textDirection";
 import { type TimestampFormat } from "@t2code/contracts/settings";
-import { TimelineRowCtx, TimelineRowActivityCtx, WorkGroupViewCtx, type WorkGroupViewedImage, type TimelineWorkEntry, type TimelineRow } from "./timelineRowContext";
+import {
+  TimelineRowCtx,
+  TimelineRowActivityCtx,
+  WorkGroupViewCtx,
+  type WorkGroupViewedImage,
+  type TimelineWorkEntry,
+  type TimelineRow,
+} from "./timelineRowContext";
 import { ProviderStartingIcon } from "./ProviderStartingIcon";
 import { TimelineRowTimestamp, ActivityShimmerOverlay } from "./TimelineRowParts";
-import { failedToolIconClassName, toolIconAcceptsTint, ToolActivityIconView } from "./TimelineToolActivityIcon";
-import { useThreadReadTarget, threadReadLabel, ThreadReadLabel, ReasoningTraceContent, SimpleWorkEntryRow } from "./TimelineWorkEntryRow";
-import { sliceThoughtPreviewSource, thoughtPreviewDirection, thoughtPreviewMarkdown } from "./TimelineWorkEntryRow.logic";
+import {
+  failedToolIconClassName,
+  toolIconAcceptsTint,
+  ToolActivityIconView,
+} from "./TimelineToolActivityIcon";
+import {
+  useThreadReadTarget,
+  threadReadLabel,
+  ThreadReadLabel,
+  ReasoningTraceContent,
+  SimpleWorkEntryRow,
+} from "./TimelineWorkEntryRow";
+import {
+  sliceThoughtPreviewSource,
+  thoughtPreviewDirection,
+  thoughtPreviewMarkdown,
+} from "./TimelineWorkEntryRow.logic";
 import { formatWorkingTimerNow } from "./TimelineWorkGroupRows.logic";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 

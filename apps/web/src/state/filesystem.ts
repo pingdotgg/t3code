@@ -1,4 +1,7 @@
-import { createFilesystemEnvironmentAtoms, resolveFilesystemReadAccess } from "@t2code/client-runtime/state/filesystem";
+import {
+  createFilesystemEnvironmentAtoms,
+  resolveFilesystemReadAccess,
+} from "@t2code/client-runtime/state/filesystem";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 
 import { connectionAtomRuntime } from "../connection/runtime";

@@ -1,5 +1,11 @@
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { USAGE_CONTRACT_VERSION, type UsageAccessRequest, type UsageBucket, type UsageProviderKind, type UsageSummary } from "@t2code/contracts/usage";
+import {
+  USAGE_CONTRACT_VERSION,
+  type UsageAccessRequest,
+  type UsageBucket,
+  type UsageProviderKind,
+  type UsageSummary,
+} from "@t2code/contracts/usage";
 import { withoutUsageProviders } from "./usage.ts";
 import { mergeUsage, type EnvironmentUsage, type MergedUsage } from "@t2code/shared/usageMerge";
 

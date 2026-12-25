@@ -1,5 +1,26 @@
 import { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { GitActionProgressEvent, GitCommandError, GitManagerError, GitPreparePullRequestThreadResult, GitRunStackedActionInput, VcsBranchStatus, VcsListRefsInput, VcsListRefsResult, VcsRefreshStatusResponse, VcsStatusStreamEvent, VcsStatusSubscriptionInput, type GitRunStackedActionInput as GitRunStackedActionInputType, type GitRunStackedActionResult, type VcsBranchStatus as VcsBranchStatusType, type VcsListRefsInput as VcsListRefsInputType, type VcsListRefsResult as VcsListRefsResultType, type VcsStatusLocalResult, type VcsStatusResult, type VcsStatusStreamEvent as VcsStatusStreamEventType, type VcsStatusSubscriptionInput as VcsStatusSubscriptionInputType } from "@t2code/contracts/git";
+import {
+  GitActionProgressEvent,
+  GitCommandError,
+  GitManagerError,
+  GitPreparePullRequestThreadResult,
+  GitRunStackedActionInput,
+  VcsBranchStatus,
+  VcsListRefsInput,
+  VcsListRefsResult,
+  VcsRefreshStatusResponse,
+  VcsStatusStreamEvent,
+  VcsStatusSubscriptionInput,
+  type GitRunStackedActionInput as GitRunStackedActionInputType,
+  type GitRunStackedActionResult,
+  type VcsBranchStatus as VcsBranchStatusType,
+  type VcsListRefsInput as VcsListRefsInputType,
+  type VcsListRefsResult as VcsListRefsResultType,
+  type VcsStatusLocalResult,
+  type VcsStatusResult,
+  type VcsStatusStreamEvent as VcsStatusStreamEventType,
+  type VcsStatusSubscriptionInput as VcsStatusSubscriptionInputType,
+} from "@t2code/contracts/git";
 import { WS_METHODS } from "@t2code/contracts/rpc";
 import { expect } from "@effect/vitest";
 import * as Cause from "effect/Cause";
@@ -18,12 +39,28 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { createGitEnvironmentAtoms } from "../../src/state/git.ts";
 import { runAtomCommand } from "../../src/state/runtime.ts";
 import { createVcsEnvironmentAtoms, makeCachedVcsRefsChanges } from "../../src/state/vcs.ts";
-import { createVcsActionManager, createVcsActionTransportId, EMPTY_VCS_ACTION_STATE } from "../../src/state/vcsAction.ts";
+import {
+  createVcsActionManager,
+  createVcsActionTransportId,
+  EMPTY_VCS_ACTION_STATE,
+} from "../../src/state/vcsAction.ts";
 import { invalidateVcsRefs, vcsRefsCacheStateAtom } from "../../src/state/vcsRefInvalidation.ts";
 import { FakeWebSocket, type FakeHost, type FakeHostOptions } from "../FakeHost.ts";
 import type { InMemoryStorage } from "../FakePlatform.ts";
 import { Client, Host, doStep, expectStep } from "./Actors.ts";
-import { ClientStoryStepError, atomRegistry as makeAtomRegistry, awaitAtom, createHostStore, makeAtomRuntime, recordRpcStream, type ClientStoryState, type HostRef, type RecordedRpcSubscription, type RpcStreamRecorder, type StoryStep } from "./Runner.ts";
+import {
+  ClientStoryStepError,
+  atomRegistry as makeAtomRegistry,
+  awaitAtom,
+  createHostStore,
+  makeAtomRuntime,
+  recordRpcStream,
+  type ClientStoryState,
+  type HostRef,
+  type RecordedRpcSubscription,
+  type RpcStreamRecorder,
+  type StoryStep,
+} from "./Runner.ts";
 
 const encodeVcsBranchStatus = Schema.encodeSync(VcsBranchStatus);
 const encodeVcsStatusStreamEvent = Schema.encodeSync(VcsStatusStreamEvent);

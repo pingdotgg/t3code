@@ -2,7 +2,12 @@ import { resolveSidebarRowLayout, type SidebarRowLayout } from "../threadRowLayo
 import type { ThreadGroup } from "@t2code/contracts/orchestrationV2";
 import type { ProjectIconColor } from "@t2code/contracts/project";
 import { foldSearchText } from "@t2code/shared/path";
-import { legacyThreadPullRequestKey, resolveThreadCurrentPullRequestLink, threadPullRequestKeyOf, visibleThreadPullRequests } from "../threadPullRequests.ts";
+import {
+  legacyThreadPullRequestKey,
+  resolveThreadCurrentPullRequestLink,
+  threadPullRequestKeyOf,
+  visibleThreadPullRequests,
+} from "../threadPullRequests.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import type { ThreadListSection } from "./threadList.ts";
 

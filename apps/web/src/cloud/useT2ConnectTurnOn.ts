@@ -6,7 +6,7 @@ import { useManagedPolicy } from "../state/managedPolicy";
 import { useEnvironmentCanConfigureRelay, useEnvironmentScope } from "../state/session";
 import { useCloudLinkState } from "./cloudLinkState";
 import { hasCloudPublicConfig } from "./publicConfig";
-import { resolveT2ConnectTurnOn } from "@t2code/client-runtime/t3-connect-state";
+import { resolveT2ConnectTurnOn } from "@t2code/client-runtime/t2-connect-state";
 
 /** Whether this client can turn on T2 Connect for `environmentId`, and if not, why. */
 export function useT2ConnectTurnOn(environmentId: EnvironmentId | null) {

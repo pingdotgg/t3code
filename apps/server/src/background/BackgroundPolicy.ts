@@ -1,6 +1,16 @@
-import type { BackgroundPolicySnapshot, BackgroundScope, ClientActivityLease, ClientActivityReportInput, HostPowerSnapshot } from "@t2code/contracts/background";
+import type {
+  BackgroundPolicySnapshot,
+  BackgroundScope,
+  ClientActivityLease,
+  ClientActivityReportInput,
+  HostPowerSnapshot,
+} from "@t2code/contracts/background";
 import type { AuthSessionId, RpcClientId } from "@t2code/contracts/baseSchemas";
-import { getBackgroundActivityPresetSettings, resolveServerBackgroundActivitySettings, type ResolvedBackgroundActivitySettings } from "@t2code/shared/backgroundActivitySettings";
+import {
+  getBackgroundActivityPresetSettings,
+  resolveServerBackgroundActivitySettings,
+  type ResolvedBackgroundActivitySettings,
+} from "@t2code/shared/backgroundActivitySettings";
 import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

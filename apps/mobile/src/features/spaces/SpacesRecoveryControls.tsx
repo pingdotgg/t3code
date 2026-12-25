@@ -2,7 +2,7 @@ import { useGT, T, Var } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { canBrowseSpaces } from "@t2code/client-runtime/state/spaces";
 import type { SpaceRecoveryPreview, SpaceRootReorder } from "@t2code/client-runtime/spaces";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpacePageId, SpacePageSummary } from "@t2code/contracts/spaces";
 import { useState, useSyncExternalStore } from "react";
 import { LegendList } from "@legendapp/list/react-native";

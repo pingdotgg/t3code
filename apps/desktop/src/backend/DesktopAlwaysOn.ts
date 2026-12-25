@@ -1,4 +1,4 @@
-import { fetchRemoteEnvironmentDescriptor } from "@t3tools/client-runtime/environment";
+import { fetchRemoteEnvironmentDescriptor } from "@t2code/client-runtime/environment";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -13,7 +13,7 @@ export class DesktopAlwaysOn extends Context.Service<
     /** What the primary backend measured. False until it has two days, or when it cannot answer. */
     readonly isAlwaysOn: () => Effect.Effect<boolean>;
   }
->()("@t3tools/desktop/backend/DesktopAlwaysOn") {}
+>()("@t2code/desktop/backend/DesktopAlwaysOn") {}
 
 const make = Effect.gen(function* () {
   const pool = yield* DesktopBackendPool.DesktopBackendPool;

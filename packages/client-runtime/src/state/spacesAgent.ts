@@ -1,6 +1,7 @@
 import { msg } from "gt-i18n";
 import type { Marked } from "../errors/translatable.ts";
-import { WS_METHODS, type EnvironmentId } from "@t2code/contracts";
+import { WS_METHODS } from "@t2code/contracts/rpc";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import {
   SpacesUnavailableError,
   type SpaceCapability,
@@ -9,7 +10,8 @@ import {
   type SpacePageSessionsInput,
 } from "@t2code/contracts/spaces";
 import * as Effect from "effect/Effect";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { translatableMessage } from "../errors/translatable.ts";

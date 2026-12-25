@@ -23,7 +23,7 @@ On web and desktop, a file link in the chat opens in a dialog, so the right pane
 
 - Supports syntax-highlighted code/JSON, rendered and raw views for Markdown, HTML, CSV, and TSV, PDF previews, and ZIP browsing. Large files open automatically when the app and environment run on the same machine. If a remote file exceeds the preview download limit, select **Load anyway**.
 - Files outside the workspace open read-only.
-- Edits save on their own. If an agent changes the same file while you edit it, T3 Code keeps both texts and asks which one to use.
+- Edits save on their own. If an agent changes the same file while you edit it, T2 Code keeps both texts and asks which one to use.
 
 ## Inline review comments
 

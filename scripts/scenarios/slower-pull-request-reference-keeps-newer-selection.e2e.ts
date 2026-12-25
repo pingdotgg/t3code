@@ -1,6 +1,10 @@
 /// <reference lib="dom" />
 import { ProjectSnapshot } from "@t2code/contracts/project";
-import type { PullRequestDetail, PullRequestActivity, PullRequestPreview } from "@t2code/contracts/pullRequest";
+import type {
+  PullRequestDetail,
+  PullRequestActivity,
+  PullRequestPreview,
+} from "@t2code/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";

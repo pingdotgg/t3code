@@ -1,7 +1,25 @@
-import { StackActions, useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { isLinkedThreadWorking, linkedThreadFailure, type LinkedThreadFailure, type LinkedThreadTarget } from "@t2code/client-runtime/linked-thread";
-import { toolCallLines, turnItemDetailRevision, turnItemOutputText } from "@t2code/client-runtime/work-log/item-detail";
-import { INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE, transitionThreadHistoryAutoLoad, type ThreadHistoryAutoLoadState } from "@t2code/client-runtime/state/threads";
+import {
+  StackActions,
+  useIsFocused,
+  useNavigation,
+  type StaticScreenProps,
+} from "@react-navigation/native";
+import {
+  isLinkedThreadWorking,
+  linkedThreadFailure,
+  type LinkedThreadFailure,
+  type LinkedThreadTarget,
+} from "@t2code/client-runtime/linked-thread";
+import {
+  toolCallLines,
+  turnItemDetailRevision,
+  turnItemOutputText,
+} from "@t2code/client-runtime/work-log/item-detail";
+import {
+  INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
+  transitionThreadHistoryAutoLoad,
+  type ThreadHistoryAutoLoadState,
+} from "@t2code/client-runtime/state/threads";
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
@@ -15,7 +33,13 @@ import { Button } from "../../components/ui/Button";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useEnvironments } from "../../state/environments";
-import { buildThreadFeed, createThreadFeedCache, formatItemFullDetail, type ThreadFeedActivity, type ThreadFeedEntry } from "@t2code/client-runtime/work-log/thread-feed";
+import {
+  buildThreadFeed,
+  createThreadFeedCache,
+  formatItemFullDetail,
+  type ThreadFeedActivity,
+  type ThreadFeedEntry,
+} from "@t2code/client-runtime/work-log/thread-feed";
 import { useConnectLinkedEnvironment, useLinkedThreadView } from "../../state/linkedThread";
 import { peerLinkEnvironment } from "../../state/peerLinks";
 import { useEnvironmentQuery } from "../../state/query";

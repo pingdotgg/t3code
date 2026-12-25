@@ -1,7 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
 import type { ApplicationStoredEvent } from "@t2code/contracts/applicationEvent";
 import { ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { type OrchestrationV2ShellSnapshot, type OrchestrationV2ShellStreamItem, type OrchestrationV2ThreadShell, OrchestrationV2ShellStreamItem as ShellStreamItemSchema } from "@t2code/contracts/orchestrationV2";
+import {
+  type OrchestrationV2ShellSnapshot,
+  type OrchestrationV2ShellStreamItem,
+  type OrchestrationV2ThreadShell,
+  OrchestrationV2ShellStreamItem as ShellStreamItemSchema,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -16,7 +21,25 @@ import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { applyShellStreamWireOptions, bufferShellLiveStream, coalesceShellApplicationEvents, composeShellStreamWithEnrichment, dedupeShellEnrichment, diffThreadShell, guardShellChains, loadSubscriberShellSnapshot, omitIdleSubagentShells, omitOlderSettledShells, shellStreamItemFromEnrichmentRefresh, shellStreamItemFromThreadShell, shellStreamItemsFromInitialSnapshot, shellStreamItemsFromResumeSnapshot, shouldPublishShellApplicationEvent, skipUnchangedThreadShells, toShellApplicationEvent } from "./ShellStream.ts";
+import {
+  applyShellStreamWireOptions,
+  bufferShellLiveStream,
+  coalesceShellApplicationEvents,
+  composeShellStreamWithEnrichment,
+  dedupeShellEnrichment,
+  diffThreadShell,
+  guardShellChains,
+  loadSubscriberShellSnapshot,
+  omitIdleSubagentShells,
+  omitOlderSettledShells,
+  shellStreamItemFromEnrichmentRefresh,
+  shellStreamItemFromThreadShell,
+  shellStreamItemsFromInitialSnapshot,
+  shellStreamItemsFromResumeSnapshot,
+  shouldPublishShellApplicationEvent,
+  skipUnchangedThreadShells,
+  toShellApplicationEvent,
+} from "./ShellStream.ts";
 
 const emptyShellSnapshot = {
   schemaVersion: 1,

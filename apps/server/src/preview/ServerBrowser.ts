@@ -3,10 +3,58 @@
 // --disable-gpu uses cheaper software compositing while preserving SwiftShader WebGL.
 import { graphemePrefix } from "@t2code/shared/graphemes";
 import { ThreadId } from "@t2code/contracts/baseSchemas";
-import { BrowserProfile, BrowserProfileId, BUILT_IN_BROWSER_PROFILES, DEFAULT_BROWSER_PROFILE_ID, findBrowserProfile, INCOGNITO_BROWSER_PROFILE_ID, isBuiltInBrowserProfileId, resolveBrowserProfiles } from "@t2code/contracts/browserProfile";
+import {
+  BrowserProfile,
+  BrowserProfileId,
+  BUILT_IN_BROWSER_PROFILES,
+  DEFAULT_BROWSER_PROFILE_ID,
+  findBrowserProfile,
+  INCOGNITO_BROWSER_PROFILE_ID,
+  isBuiltInBrowserProfileId,
+  resolveBrowserProfiles,
+} from "@t2code/contracts/browserProfile";
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t2code/contracts/chatAttachment";
-import { DEFAULT_BROWSER_RECORDING_FRAME_RATE, FILL_PREVIEW_VIEWPORT, PreviewViewportSetting as PreviewViewportSettingSchema, PreviewClearProfileError, PREVIEW_TITLE_MAX_LENGTH, truncatePreviewTitle, type PreviewReportProfilesInput, type PreviewReportStatusInput, type PreviewEvent, type PreviewNavStatus, type PreviewSessionSnapshot, type PreviewViewportSetting, type PreviewAppearancePreference } from "@t2code/contracts/preview";
-import { PREVIEW_AUTOMATION_SERVER_OPERATIONS, SERVER_BROWSER_AUTOMATION_CLIENT_ID, type PreviewAutomationActionEvent, type PreviewAutomationClickInput, type PreviewAutomationDialogInput, type PreviewAutomationConsoleEntry, type PreviewAutomationDragInput, type PreviewAutomationEvaluateInput, type PreviewAutomationHoverInput, type PreviewAutomationLoadError, type PreviewAutomationNavigateInput, type PreviewAutomationNetworkEntry, type PreviewAutomationOpenInput, type PreviewAutomationPressInput, type PreviewAutomationRequest, type PreviewAutomationResizeInput, type PreviewAutomationScrollInput, type PreviewAutomationSelectInput, type PreviewAutomationSetColorSchemeInput, type PreviewAutomationSnapshotInput, type PreviewAutomationStatus, type PreviewAutomationTypeInput, type PreviewAutomationUploadInput, type PreviewAutomationWaitForInput } from "@t2code/contracts/previewAutomation";
+import {
+  DEFAULT_BROWSER_RECORDING_FRAME_RATE,
+  FILL_PREVIEW_VIEWPORT,
+  PreviewViewportSetting as PreviewViewportSettingSchema,
+  PreviewClearProfileError,
+  PREVIEW_TITLE_MAX_LENGTH,
+  truncatePreviewTitle,
+  type PreviewReportProfilesInput,
+  type PreviewReportStatusInput,
+  type PreviewEvent,
+  type PreviewNavStatus,
+  type PreviewSessionSnapshot,
+  type PreviewViewportSetting,
+  type PreviewAppearancePreference,
+} from "@t2code/contracts/preview";
+import {
+  PREVIEW_AUTOMATION_SERVER_OPERATIONS,
+  SERVER_BROWSER_AUTOMATION_CLIENT_ID,
+  type PreviewAutomationActionEvent,
+  type PreviewAutomationClickInput,
+  type PreviewAutomationDialogInput,
+  type PreviewAutomationConsoleEntry,
+  type PreviewAutomationDragInput,
+  type PreviewAutomationEvaluateInput,
+  type PreviewAutomationHoverInput,
+  type PreviewAutomationLoadError,
+  type PreviewAutomationNavigateInput,
+  type PreviewAutomationNetworkEntry,
+  type PreviewAutomationOpenInput,
+  type PreviewAutomationPressInput,
+  type PreviewAutomationRequest,
+  type PreviewAutomationResizeInput,
+  type PreviewAutomationScrollInput,
+  type PreviewAutomationSelectInput,
+  type PreviewAutomationSetColorSchemeInput,
+  type PreviewAutomationSnapshotInput,
+  type PreviewAutomationStatus,
+  type PreviewAutomationTypeInput,
+  type PreviewAutomationUploadInput,
+  type PreviewAutomationWaitForInput,
+} from "@t2code/contracts/previewAutomation";
 import { AgentScope, agentScopeLauncherScript } from "@t2code/shared/AgentScope";
 import { writeFileStringAtomically } from "@t2code/shared/atomicWrite";
 import * as HostProcess from "@t2code/shared/HostProcess";
@@ -45,7 +93,12 @@ import * as PreviewManager from "./Manager.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
-import { grantPreviewPermissions, pagePainting, presentAsChrome, ServerBrowserContexts } from "./ServerBrowserContexts.ts";
+import {
+  grantPreviewPermissions,
+  pagePainting,
+  presentAsChrome,
+  ServerBrowserContexts,
+} from "./ServerBrowserContexts.ts";
 import { BrowserControlInterrupted, SessionControl } from "./SessionControl.ts";
 import { installPdfDocumentNavigation, isPdfAssetUrl } from "./PdfDocumentNavigation.ts";
 import { rawAsset } from "../rawAsset.ts";

@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t2code/contracts";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { RelayAgentActivityState } from "@t2code/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
@@ -74,6 +74,7 @@ const config = {
     privateKey: Redacted.make("unused"),
   },
   clerkSecretKey: Redacted.make("unused"),
+  managedEndpointConnectorTokenKey: Redacted.make("connector-token-key"),
   clerkPublishableKey: "unused",
   clerkJwtAudience: "unused",
   apnsDeliveryJobSigningSecret: Redacted.make("unused"),
@@ -137,8 +138,7 @@ function harness() {
       clearExpiredAggregates: Effect.void,
     }),
     Layer.succeed(AgentActivityRows.AgentActivityRows, {
-      upsert: () => Effect.void,
-      remove: () => Effect.void,
+      write: () => Effect.succeed(true),
       prune: Effect.void,
       listForUser: () =>
         Effect.sync(() =>
@@ -162,6 +162,7 @@ function harness() {
     }),
     Layer.succeed(EnvironmentLinks.EnvironmentLinks, {
       upsert: () => Effect.void,
+      getWithAllocationForUser: () => Effect.succeed(null),
       updateLabel: () => Effect.void,
       listDeliveryUsersForEnvironment: (input) =>
         Effect.sync(() =>

@@ -1,8 +1,7 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- FileSystem.access has no execute check.
 import * as NodeFSP from "node:fs/promises";
 
-import type { DesktopCliCommandState } from "@t3tools/contracts/ipc";
-import type { DesktopCliCommandState } from "@t2code/contracts";
+import type { DesktopCliCommandState } from "@t2code/contracts/ipc";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";

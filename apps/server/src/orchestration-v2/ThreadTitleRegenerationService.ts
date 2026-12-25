@@ -1,10 +1,18 @@
 import { graphemePrefix } from "@t2code/shared/graphemes";
 import { resolveProjectSettings } from "@t2code/shared/projectSettings";
 import { isAttachmentOnlyBootstrapPrompt } from "@t2code/shared/composerContextReferences";
-import { CommandId, type MessageId, type RunId, type ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  CommandId,
+  type MessageId,
+  type RunId,
+  type ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import type { ChatAttachment } from "@t2code/contracts/chatAttachment";
 import { TextGenerationError } from "@t2code/contracts/git";
-import type { OrchestrationV2AppThread, OrchestrationV2ConversationMessage } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2ConversationMessage,
+} from "@t2code/contracts/orchestrationV2";
 import type { ServerSettingsError } from "@t2code/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";

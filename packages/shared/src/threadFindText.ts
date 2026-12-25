@@ -1,15 +1,37 @@
 import { shouldPreserveAssistantLineBreaks } from "./assistantInsights.ts";
 import { THREAD_FIND_BLOCK_TAGS } from "./threadFindBlockTags.ts";
-import { matchInlineSkills, formatProviderSkillDisplayName, type InlineSkill } from "./inlineSkills.ts";
-import { hasCodexDirectiveMarker, renderCodexInlineDirectivesAsMarkdown } from "./codexMarkdownDirectives.ts";
+import {
+  matchInlineSkills,
+  formatProviderSkillDisplayName,
+  type InlineSkill,
+} from "./inlineSkills.ts";
+import {
+  hasCodexDirectiveMarker,
+  renderCodexInlineDirectivesAsMarkdown,
+} from "./codexMarkdownDirectives.ts";
 import { blankCodexQuestionFences } from "./codexQuestionBlocks.ts";
-import { artifactTemplateFromHastProperties, codexArtifactTemplatePresentationLabel } from "./codexArtifactTemplates.ts";
+import {
+  artifactTemplateFromHastProperties,
+  codexArtifactTemplatePresentationLabel,
+} from "./codexArtifactTemplates.ts";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "./fileLinks.ts";
-import { classifyMarkdownImageSource, isMarkdownFileLinkLabel, encodeMarkdownLinkBoundaryWhitespace, extractMarkdownLinkHrefs, extractInlineCodeSpans, inlineCodeFilePathCandidate, resolveMarkdownFileLink, shouldRenderMarkdownImageAsFileLink } from "./markdownLinks.ts";
+import {
+  classifyMarkdownImageSource,
+  isMarkdownFileLinkLabel,
+  encodeMarkdownLinkBoundaryWhitespace,
+  extractMarkdownLinkHrefs,
+  extractInlineCodeSpans,
+  inlineCodeFilePathCandidate,
+  resolveMarkdownFileLink,
+  shouldRenderMarkdownImageAsFileLink,
+} from "./markdownLinks.ts";
 import { mediaKindFromPath } from "./mediaPreview.ts";
 import { fileBasename, isWindowsDrivePath } from "./path.ts";
 import { upgradeLegacyContextMessage } from "./composerContextLegacy.ts";
-import { isAttachmentOnlyBootstrapPrompt, parseComposerContextHref } from "./composerContextReferences.ts";
+import {
+  isAttachmentOnlyBootstrapPrompt,
+  parseComposerContextHref,
+} from "./composerContextReferences.ts";
 import { parseAssistantCitationHref } from "./assistantCitations.ts";
 import type { OrchestrationV2ConversationMessage } from "@t2code/contracts/orchestrationV2";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "./proposedPlanText.ts";
@@ -19,7 +41,16 @@ import { recoveredListItemBlocks } from "./markdownListIndentation.ts";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
-import { remarkAssistantInsights, CHAT_MARKDOWN_REHYPE_PLUGINS, CHAT_MARKDOWN_REMARK_PLUGINS, CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS, CHAT_USER_MARKDOWN_REMARK_PLUGINS, chatMarkdownImageSource, decodeMarkdownLinkEscapes, type ChatMarkdownImageProperties } from "./markdownPipeline.ts";
+import {
+  remarkAssistantInsights,
+  CHAT_MARKDOWN_REHYPE_PLUGINS,
+  CHAT_MARKDOWN_REMARK_PLUGINS,
+  CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS,
+  CHAT_USER_MARKDOWN_REMARK_PLUGINS,
+  chatMarkdownImageSource,
+  decodeMarkdownLinkEscapes,
+  type ChatMarkdownImageProperties,
+} from "./markdownPipeline.ts";
 
 // Inline wrappers (including Shiki token spans) must not split a search phrase.
 

@@ -2,9 +2,9 @@
 import {
   DESKTOP_BROWSER_HOST_REFUSED_CLOSE_CODE,
   DESKTOP_BROWSER_HOST_REPLACED_CLOSE_CODE,
-  type DesktopPreviewHostState,
-  type EnvironmentId,
-} from "@t2code/contracts";
+} from "@t2code/contracts/desktopBrowser";
+import type { DesktopPreviewHostState } from "@t2code/contracts/ipc";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

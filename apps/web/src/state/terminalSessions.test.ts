@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { TerminalSummary } from "@t2code/contracts/terminal";
-import { applyTerminalMetadataStreamEvent, selectRunningSubprocessTerminalIds } from "@t2code/client-runtime/state/terminal";
+import {
+  applyTerminalMetadataStreamEvent,
+  selectRunningSubprocessTerminalIds,
+} from "@t2code/client-runtime/state/terminal";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 

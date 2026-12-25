@@ -2,7 +2,11 @@ import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell"
 import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
 import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
-import { openFirstPullRequestListLines, threadPullRequestKeyOf, type PullRequestListLine } from "@t2code/client-runtime/thread-pull-requests";
+import {
+  openFirstPullRequestListLines,
+  threadPullRequestKeyOf,
+  type PullRequestListLine,
+} from "@t2code/client-runtime/thread-pull-requests";
 import { useGT, useMessages, select, part, plural } from "gt-react-native";
 import { memo, useMemo } from "react";
 import { Pressable, useWindowDimensions, View } from "react-native";
@@ -19,8 +23,16 @@ import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import type { LinkedPullRequestActions } from "./useLinkedPullRequestActions";
 import { pullRequestListReviewStatus } from "../pull-requests/pullRequestList";
-import { PullRequestAvatar, PullRequestConflictBadge, PullRequestDiffStats } from "../pull-requests/PullRequestPresentation";
-import { pullRequestChecksStatus, pullRequestConflict, pullRequestStatus } from "../pull-requests/pullRequestStatus";
+import {
+  PullRequestAvatar,
+  PullRequestConflictBadge,
+  PullRequestDiffStats,
+} from "../pull-requests/PullRequestPresentation";
+import {
+  pullRequestChecksStatus,
+  pullRequestConflict,
+  pullRequestStatus,
+} from "../pull-requests/pullRequestStatus";
 
 const NO_LINKS: ReadonlyArray<ThreadPullRequestLink> = [];
 

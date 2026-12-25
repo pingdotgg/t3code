@@ -6,7 +6,13 @@ import { executeConnectedEnvironmentHttpRequest } from "@t2code/client-runtime/s
 import { createEnvironmentCommand } from "@t2code/client-runtime/state/runtime";
 import { AuthRelayConfigureScope, AuthRelayWriteScope } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { EnvironmentHttpBadRequestError, EnvironmentHttpConflictError, EnvironmentHttpForbiddenError, EnvironmentHttpInternalServerError, EnvironmentHttpUnauthorizedError } from "@t2code/contracts/environmentConnectHttp";
+import {
+  EnvironmentHttpBadRequestError,
+  EnvironmentHttpConflictError,
+  EnvironmentHttpForbiddenError,
+  EnvironmentHttpInternalServerError,
+  EnvironmentHttpUnauthorizedError,
+} from "@t2code/contracts/environmentConnectHttp";
 import { EnvironmentCloudEndpointUnavailableError } from "@t2code/contracts/environmentHttp";
 import { RelayOkResponse, type RelayManagedEndpointProviderKind } from "@t2code/contracts/relay";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";

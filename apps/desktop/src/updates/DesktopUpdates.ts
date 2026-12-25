@@ -1,6 +1,16 @@
-import { DESKTOP_UPDATE_RESTART_MARKER_FILE, DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE, DESKTOP_UPDATE_IN_PROGRESS_TTL_MS } from "@t3tools/contracts/desktopBootstrap";
-import { DesktopUpdateChannelSchema, type DesktopRuntimeInfo, type DesktopUpdateActionResult, type DesktopUpdateChannel, type DesktopUpdateCheckResult, type DesktopUpdateState } from "@t3tools/contracts/ipc";
-import { DESKTOP_UPDATE_RESTART_MARKER_FILE, DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE, DESKTOP_UPDATE_IN_PROGRESS_TTL_MS, DesktopUpdateChannelSchema, type DesktopRuntimeInfo, type DesktopUpdateActionResult, type DesktopUpdateChannel, type DesktopUpdateCheckResult, type DesktopUpdateState } from "@t2code/contracts";
+import {
+  DESKTOP_UPDATE_RESTART_MARKER_FILE,
+  DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
+  DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
+} from "@t2code/contracts/desktopBootstrap";
+import {
+  DesktopUpdateChannelSchema,
+  type DesktopRuntimeInfo,
+  type DesktopUpdateActionResult,
+  type DesktopUpdateChannel,
+  type DesktopUpdateCheckResult,
+  type DesktopUpdateState,
+} from "@t2code/contracts/ipc";
 import { errorTag } from "@t2code/shared/observability";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -38,10 +48,26 @@ import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
-import { normalizeDesktopUpdateReleaseNotes, releaseNotesOfOfferedVersion } from "./releaseNotes.ts";
+import {
+  normalizeDesktopUpdateReleaseNotes,
+  releaseNotesOfOfferedVersion,
+} from "./releaseNotes.ts";
 import { desktopUpdateChannelOf } from "@t2code/shared/cliRelease";
 import { compareSemverVersions } from "@t2code/shared/semver";
-import { createInitialDesktopUpdateState, reduceDesktopUpdateStateOnCheckFailure, reduceDesktopUpdateStateOnCheckStart, reduceDesktopUpdateStateOnDownloadComplete, reduceDesktopUpdateStateOnDownloadFailure, reduceDesktopUpdateStateOnDownloadLost, reduceDesktopUpdateStateOnDownloadProgress, reduceDesktopUpdateStateOnDownloadStart, reduceDesktopUpdateStateOnInstallFailure, reduceDesktopUpdateStateOnNoUpdate, reduceDesktopUpdateStateOnUpdateAvailable, resolveNotAppliedInstallVersion } from "./updateMachine.ts";
+import {
+  createInitialDesktopUpdateState,
+  reduceDesktopUpdateStateOnCheckFailure,
+  reduceDesktopUpdateStateOnCheckStart,
+  reduceDesktopUpdateStateOnDownloadComplete,
+  reduceDesktopUpdateStateOnDownloadFailure,
+  reduceDesktopUpdateStateOnDownloadLost,
+  reduceDesktopUpdateStateOnDownloadProgress,
+  reduceDesktopUpdateStateOnDownloadStart,
+  reduceDesktopUpdateStateOnInstallFailure,
+  reduceDesktopUpdateStateOnNoUpdate,
+  reduceDesktopUpdateStateOnUpdateAvailable,
+  resolveNotAppliedInstallVersion,
+} from "./updateMachine.ts";
 
 const CHANNEL_CHANGE_RETRY_DELAY = Duration.seconds(1);
 const CHANNEL_CHANGE_RETRIES = 30;

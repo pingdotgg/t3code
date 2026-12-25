@@ -1,7 +1,11 @@
 // oxlint-disable effecttsgo/node-builtin-import -- exclusive copy and streaming hashes are filesystem boundaries missing from Effect's API.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
-import { ATTACHMENT_UPLOAD_URL_TTL_MS, AttachmentUploadSigningKeyError, type AttachmentCreateUploadUrlInput } from "@t2code/contracts/assets";
+import {
+  ATTACHMENT_UPLOAD_URL_TTL_MS,
+  AttachmentUploadSigningKeyError,
+  type AttachmentCreateUploadUrlInput,
+} from "@t2code/contracts/assets";
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t2code/contracts/chatAttachment";
 import { isSvgAttachment } from "@t2code/shared/image";
 import * as Clock from "effect/Clock";
@@ -16,7 +20,14 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 
-import { attachmentFileExtension, createPendingAttachmentId, parseThreadSegmentFromAttachmentId, PENDING_ATTACHMENT_THREAD_SEGMENT, resolveAttachmentPathById, sweepStalePendingAttachments } from "../attachmentStore.ts";
+import {
+  attachmentFileExtension,
+  createPendingAttachmentId,
+  parseThreadSegmentFromAttachmentId,
+  PENDING_ATTACHMENT_THREAD_SEGMENT,
+  resolveAttachmentPathById,
+  sweepStalePendingAttachments,
+} from "../attachmentStore.ts";
 import { attachmentStoragePaths, resolveAttachmentRelativePath } from "../attachmentPaths.ts";
 import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
 import * as AssetSigner from "./AssetSigner.ts";

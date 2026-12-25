@@ -4,7 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeModule from "node:module";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
-import { EnvironmentId } from "../../../../../packages/contracts/src/index.ts";
+import { EnvironmentId } from "../../../../../packages/contracts/src/baseSchemas.ts";
 import { SpaceBlockId } from "../../../../../packages/contracts/src/spaces.ts";
 import {
   SpaceDocumentSession,

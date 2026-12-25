@@ -1,7 +1,14 @@
 import { CommandId, ProjectId, type ThreadId } from "@t2code/contracts/baseSchemas";
 import type { OrchestrationProjectShell } from "@t2code/contracts/orchestrationProject";
 import { isListedThreadLineage } from "@t2code/contracts/orchestrationV2";
-import { PROJECT_TRACKED_FOLDERS_MAX, type Project, type ProjectCreatePayload, type ProjectTrackedFolder, type ProjectUpdatePayload, type ProjectSnapshot } from "@t2code/contracts/project";
+import {
+  PROJECT_TRACKED_FOLDERS_MAX,
+  type Project,
+  type ProjectCreatePayload,
+  type ProjectTrackedFolder,
+  type ProjectUpdatePayload,
+  type ProjectSnapshot,
+} from "@t2code/contracts/project";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as KeyedLock from "@t2code/shared/KeyedLock";
 import * as Clock from "effect/Clock";
@@ -23,7 +30,12 @@ import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import { decodeProjectCommandRejection, encodeProjectCommandRejection, planProjectCommand, type ProjectCommand } from "../orchestration-v2/ProjectCommands.ts";
+import {
+  decodeProjectCommandRejection,
+  encodeProjectCommandRejection,
+  planProjectCommand,
+  type ProjectCommand,
+} from "../orchestration-v2/ProjectCommands.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import { planThreadDeletion } from "../orchestration-v2/ThreadDeletion.ts";
@@ -34,7 +46,12 @@ import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import { makeIsWorktreeContainer } from "./worktreeContainer.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
-import { discoverFolders, mergeProjectFolders, projectFolders, sameProjectFolders } from "../workspace/WorkspaceFolders.ts";
+import {
+  discoverFolders,
+  mergeProjectFolders,
+  projectFolders,
+  sameProjectFolders,
+} from "../workspace/WorkspaceFolders.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 
 export interface ProjectCreateInput extends ProjectCreatePayload {

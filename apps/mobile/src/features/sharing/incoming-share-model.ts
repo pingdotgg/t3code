@@ -1,6 +1,13 @@
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
-import { clampFileAttachmentUploadBytes, fileAttachmentTooLargeMessage } from "@t2code/client-runtime/state/attachments";
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, PROVIDER_SEND_TURN_MAX_FILE_BYTES, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t2code/contracts/chatAttachment";
+import {
+  clampFileAttachmentUploadBytes,
+  fileAttachmentTooLargeMessage,
+} from "@t2code/client-runtime/state/attachments";
+import {
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+} from "@t2code/contracts/chatAttachment";
 import { imageMimeType } from "@t2code/shared/image";
 import * as Schema from "effect/Schema";
 import type { ResolvedSharePayload, SharePayload } from "expo-sharing";

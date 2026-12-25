@@ -2,7 +2,11 @@ import { act, render } from "../../../test/render";
 import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import type { ResolvedKeybindingsConfig } from "@t2code/contracts/keybindings";
 import type { ProjectScript } from "@t2code/contracts/project";
-import { DEFAULT_SERVER_SETTINGS, type ServerSettings, type ServerSettingsPatch } from "@t2code/contracts/settings";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  type ServerSettings,
+  type ServerSettingsPatch,
+} from "@t2code/contracts/settings";
 import { applyServerSettingsPatch } from "@t2code/shared/serverSettings";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";

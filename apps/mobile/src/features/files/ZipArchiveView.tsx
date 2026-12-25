@@ -1,21 +1,56 @@
-import { downloadError, downloadWithRetry, filePreviewResponseSize, readFilePreviewSize } from "@t2code/client-runtime/file-preview";
+import {
+  downloadError,
+  downloadWithRetry,
+  filePreviewResponseSize,
+  readFilePreviewSize,
+} from "@t2code/client-runtime/file-preview";
 import { FilePasswordPrompt } from "./FilePasswordPrompt";
-import { markedTextEnglish, type MarkedText, errorDisplayMessage, Marked } from "@t2code/client-runtime/errors";
+import {
+  markedTextEnglish,
+  type MarkedText,
+  errorDisplayMessage,
+  Marked,
+} from "@t2code/client-runtime/errors";
 import { formatAttachmentSize } from "@t2code/client-runtime/state/attachments";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
-import { ARCHIVE_ENTRY_MAX_BYTES, ARCHIVE_MAX_BYTES, boundedZip } from "@t2code/client-runtime/zip/bounded-zip";
+import {
+  ARCHIVE_ENTRY_MAX_BYTES,
+  ARCHIVE_MAX_BYTES,
+  boundedZip,
+} from "@t2code/client-runtime/zip/bounded-zip";
 import { isZipError } from "@t2code/client-runtime/zip/error";
 import { zipErrorText } from "@t2code/client-runtime/zip/error-messages";
-import { buildZipTree, flattenZipTree, zipFolderLabel, type ZipEntry, type ZipTreeRow } from "@t2code/client-runtime/zip/tree";
+import {
+  buildZipTree,
+  flattenZipTree,
+  zipFolderLabel,
+  type ZipEntry,
+  type ZipTreeRow,
+} from "@t2code/client-runtime/zip/tree";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t2code/shared/delimitedPreview";
-import { decodeFilePreviewText, isFilePreviewDecodeError, filePreviewKind, hostPreviewMimeTypeFromExtension } from "@t2code/shared/filePreview";
+import {
+  decodeFilePreviewText,
+  isFilePreviewDecodeError,
+  filePreviewKind,
+  hostPreviewMimeTypeFromExtension,
+} from "@t2code/shared/filePreview";
 import { LegendList } from "@legendapp/list/react-native";
 import * as Schema from "effect/Schema";
 import { fetch } from "expo/fetch";
 import { File } from "expo-file-system";
 import { useNavigation, usePreventRemove } from "@react-navigation/native";
-import { type M, getMessages, msg, T, useGT, useMessages, Var, plural, part } from "gt-react-native";
+import {
+  type M,
+  getMessages,
+  msg,
+  T,
+  useGT,
+  useMessages,
+  Var,
+  plural,
+  part,
+} from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Keyboard, Pressable, ScrollView, TextInput, View } from "react-native";
 
@@ -30,9 +65,16 @@ import { Progress } from "../../components/ui/Progress";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import * as Dialog from "../../components/ui/Dialog";
 import { FilePreviewModal } from "../../components/ui/FilePreviewModal";
-import { nativeViewerErrorMessage, shareGeneratedAttachment, writeGeneratedAttachmentFile } from "../../lib/attachmentDownload";
+import {
+  nativeViewerErrorMessage,
+  shareGeneratedAttachment,
+  writeGeneratedAttachmentFile,
+} from "../../lib/attachmentDownload";
 import { attachmentDocumentPresentation } from "../../lib/attachmentDocumentPresentation";
-import { createComposerFileAttachment, removePersistedComposerAttachmentFile } from "../../lib/composerImages";
+import {
+  createComposerFileAttachment,
+  removePersistedComposerAttachmentFile,
+} from "../../lib/composerImages";
 import { useNewSession } from "../../state/assets";
 import { appendComposerDraftAttachments } from "../../state/use-composer-drafts";
 import { AttachmentDocumentBody, nativeViewerKind } from "./AttachmentDocumentBody";

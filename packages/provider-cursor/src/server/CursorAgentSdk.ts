@@ -1,4 +1,14 @@
-import type { AgentMessage, AgentOptions, InteractionUpdate, Run, RunRecord, RunResult, SDKUserMessage, SendOptions, SteerAckOutcome } from "@cursor/sdk";
+import type {
+  AgentMessage,
+  AgentOptions,
+  InteractionUpdate,
+  Run,
+  RunRecord,
+  RunResult,
+  SDKUserMessage,
+  SendOptions,
+  SteerAckOutcome,
+} from "@cursor/sdk";
 import * as NodeAsyncHooks from "node:async_hooks";
 import { NonNegativeInt, type ThreadId } from "@t2code/contracts/baseSchemas";
 import type { OrchestrationV2ProviderSession } from "@t2code/contracts/orchestrationV2";
@@ -545,7 +555,7 @@ function listeningForPromptReady<A>(listener: () => Promise<void>, start: () => 
   return promptReadyListener.run(listener, start);
 }
 
-// The SDK keeps shells alive between turns but only the patch exposes their handles to T3.
+// The SDK keeps shells alive between turns but only the patch exposes their handles to T2.
 const BACKGROUND_SHELL_HOOK = Symbol.for("@cursor/sdk.backgroundShell");
 const backgroundShellListeners = new Map<string, (event: CursorBackgroundShellEvent) => void>();
 

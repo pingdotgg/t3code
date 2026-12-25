@@ -6,8 +6,17 @@ import { msg } from "gt-i18n";
 import { dpopFailureText, relayProtectedErrorText } from "../relay/errorPresentation.ts";
 import type { RemoteEnvironmentAuthError } from "../authorization/remote.ts";
 import { NETWORK_BLOCKING_HINT } from "../errors/network.ts";
-import { detailFromError, errorI18nMessage, markedTextEnglish, translatableDetail } from "../errors/translatable.ts";
-import { ConnectionBlockedError, type ConnectionAttemptError, ConnectionTransientError } from "./model.ts";
+import {
+  detailFromError,
+  errorI18nMessage,
+  markedTextEnglish,
+  translatableDetail,
+} from "../errors/translatable.ts";
+import {
+  ConnectionBlockedError,
+  type ConnectionAttemptError,
+  ConnectionTransientError,
+} from "./model.ts";
 
 export function profileMissingError(connectionId: string): ConnectionBlockedError {
   return new ConnectionBlockedError({

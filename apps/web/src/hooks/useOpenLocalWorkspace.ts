@@ -1,5 +1,8 @@
 import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
-import { findProjectByPath, inferProjectTitleFromPath } from "@t2code/client-runtime/state/projects";
+import {
+  findProjectByPath,
+  inferProjectTitleFromPath,
+} from "@t2code/client-runtime/state/projects";
 import { useAtomValue } from "@effect/atom-react";
 import type { DesktopAppActivationRequest } from "@t2code/contracts/desktopAppActivation";
 import { useMessages, msg } from "gt-react";

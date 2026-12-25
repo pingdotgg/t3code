@@ -8,7 +8,16 @@ import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { appearanceTypographyAtom, useAppearanceTypography } from "../../ui/fonts.ts";
 import { type Theme, useTheme } from "../../ui/theme.ts";
-import { androidMathJson, joinLinksJson, type MarkdownImage, markdownLinksJson, markdownCitationRange, markdownParts, markdownWithoutFileLinks, preparedMarkdown } from "./markdownDocument.ts";
+import {
+  androidMathJson,
+  joinLinksJson,
+  type MarkdownImage,
+  markdownLinksJson,
+  markdownCitationRange,
+  markdownParts,
+  markdownWithoutFileLinks,
+  preparedMarkdown,
+} from "./markdownDocument.ts";
 import { fileLinkColor, markdownStyleJson, type MarkdownStyleVariant } from "./markdownStyle.ts";
 
 interface NativeMarkdownProps extends SharedViewProps {

@@ -1,8 +1,12 @@
 import type { UsageSource } from "@t2code/contracts/usage";
-import { msg, plural, part, mSource } from "gt-i18n";
+import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import { formatRelativeHourShort as formatRelativeHourShortWith, formatUsd, usageSourceMessages as usageSourceMessagesWith } from "./usageFormat.ts";
+import {
+  formatRelativeHourShort as formatRelativeHourShortWith,
+  formatUsd,
+  usageSourceMessages as usageSourceMessagesWith,
+} from "./usageFormat.ts";
 import type { CostQuality, UsageContractMismatch } from "./usageMerge.ts";
 
 /** @public */

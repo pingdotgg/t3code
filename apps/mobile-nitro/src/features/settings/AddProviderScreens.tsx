@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { environmentFormProblem } from "@t3tools/client-runtime/environment-form";
+import { environmentFormProblem } from "@t2code/client-runtime/environment-form";
 import {
   applyNewProviderInstance,
   chooseAcpAgent,
@@ -25,9 +25,9 @@ import {
   updateNewProvider,
   updateNewProviderSecret,
   updateNewProviderText,
-} from "@t3tools/client-runtime/new-provider";
-import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import { acpAgentChoices, acpAgentSearchKey } from "@t3tools/client-runtime/acp-agents";
+} from "@t2code/client-runtime/new-provider";
+import { normalizeProviderAccentColor } from "@t2code/client-runtime/state/provider-instance-display";
+import { acpAgentChoices, acpAgentSearchKey } from "@t2code/client-runtime/acp-agents";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
@@ -385,7 +385,7 @@ function ProviderDetails(
         draft.driver === "claudeAgent" && !fixed
           ? m(msg("To use an account that is already signed in, enter its config folder below."))
           : undefined,
-        chatGpt ? m(msg("T3 Code downloads and manages Codex for you.")) : undefined,
+        chatGpt ? m(msg("T2 Code downloads and manages Codex for you.")) : undefined,
         !view.downloads || fixed
           ? undefined
           : view.picked.length === 1
@@ -446,7 +446,7 @@ function ProviderDetails(
       <GroupedSection key="accounts">
         <TextBlock
           lines={[
-            m(msg`We do not recommend managing multiple ${{ provider }} accounts in T3 Code.`),
+            m(msg`We do not recommend managing multiple ${{ provider }} accounts in T2 Code.`),
           ]}
         />
         <ActionRow

@@ -1,32 +1,67 @@
-import type { ThreadStructure, ThreadStructureRuntime } from "@t2code/client-runtime/state/shell";
+import type {
+  ThreadStructure,
+  ThreadStructureRuntime,
+  ThreadRunSummary,
+  ThreadRuntimeSummary,
+} from "@t2code/client-runtime/state/shell";
 import { mSource, msg, plural, part } from "gt-react";
 import { resolveThreadWorkingStartedAt } from "@t2code/client-runtime/state/models";
 import type { AssetResource } from "@t2code/contracts/assets";
-import type { RunId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2Checkpoint, OrchestrationV2ExecutionNode, OrchestrationV2PlanArtifact, OrchestrationV2ProjectedTurnItem, OrchestrationV2RunAttempt, OrchestrationV2TurnItem, OrchestrationV2RunStatus } from "@t2code/contracts/orchestrationV2";
-import type { ToolActivitySurface, ToolActivityIcon, ToolActivitySource } from "@t2code/contracts/providerRuntime";
-import { type PlanId } from "@t2code/contracts";
+import type { RunId, ThreadId, TurnItemId, PlanId } from "@t2code/contracts/baseSchemas";
+import type {
+  OrchestrationV2Checkpoint,
+  OrchestrationV2ExecutionNode,
+  OrchestrationV2PlanArtifact,
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2RunAttempt,
+  OrchestrationV2TurnItem,
+  OrchestrationV2RunStatus,
+} from "@t2code/contracts/orchestrationV2";
+import type {
+  ToolActivitySurface,
+  ToolActivityIcon,
+  ToolActivitySource,
+} from "@t2code/contracts/providerRuntime";
 import { extractToolActivityPresentation } from "@t2code/client-runtime/work-log/tool-presentation";
 import { classifyToolActivity, collectToolFilePaths } from "@t2code/shared/toolActivity";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t2code/shared/toolActivityCopy";
 import type { HtmlRenderReference } from "@t2code/shared/htmlRender";
 import { turnItemDetailRevision } from "@t2code/client-runtime/work-log/item-detail";
 import type { McpAppReference } from "@t2code/shared/mcpApp";
-import { homeWidgetIdFromToolItem, htmlRenderFromToolItem, mcpAppFromToolItem, sentMessageFromToolItem } from "@t2code/shared/toolOutput";
-import { contextCompactionLabel, providerErrorPresentation, workEntryIndicatesToolFailure } from "@t2code/client-runtime/work-log/presentation";
+import {
+  homeWidgetIdFromToolItem,
+  htmlRenderFromToolItem,
+  mcpAppFromToolItem,
+  sentMessageFromToolItem,
+} from "@t2code/shared/toolOutput";
+import {
+  contextCompactionLabel,
+  providerErrorPresentation,
+  workEntryIndicatesToolFailure,
+} from "@t2code/client-runtime/work-log/presentation";
 import type { ThreadCheckpointSummary } from "@t2code/client-runtime/state/thread-checkpoints";
 import type { ThreadHistoryGapSeam } from "@t2code/client-runtime/state/threads";
-import type { ThreadPendingApproval, ThreadPendingUserInput } from "@t2code/client-runtime/state/thread-requests";
-import type { ThreadRunSummary, ThreadRuntimeSummary } from "@t2code/client-runtime/state/shell";
+import type {
+  ThreadPendingApproval,
+  ThreadPendingUserInput,
+} from "@t2code/client-runtime/state/thread-requests";
 import { threadRuntimeHasInterruptibleRun } from "@t2code/client-runtime/state/thread-execution";
-import { turnItemIsWithdrawnReply, turnItemIsWorkspacePreparation } from "@t2code/client-runtime/state/turn-item-presentation";
-
-import { isImageAttachment, type ChatAttachment, type ChatMessage, type ProposedPlan, type SessionPhase, type TurnDiffSummary } from "./types";
+import {
+  turnItemIsWithdrawnReply,
+  turnItemIsWorkspacePreparation,
+} from "@t2code/client-runtime/state/turn-item-presentation";
+import {
+  isImageAttachment,
+  type ChatAttachment,
+  type ChatMessage,
+  type ProposedPlan,
+  type SessionPhase,
+  type TurnDiffSummary,
+} from "./types";
 import type { MessageResolver } from "./i18n/messages";
 import * as DateTime from "effect/DateTime";
 import * as Equal from "effect/Equal";
 import { shallow } from "zustand/vanilla/shallow";
-
 export { workEntryDisplayIndicatesToolFailure } from "@t2code/client-runtime/work-log/presentation";
 
 export type WorkLogToolLifecycleStatus =

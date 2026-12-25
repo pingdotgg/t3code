@@ -14,11 +14,35 @@ import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 import * as CursorSdk from "@t2code/provider-cursor/server/CursorSdk";
 
-import { recordCursorAgentSdkReplayTranscript, type CursorAgentSdkReplayTranscript } from "../src/orchestration-v2/Adapters/CursorAdapter.testkit.ts";
+import {
+  recordCursorAgentSdkReplayTranscript,
+  type CursorAgentSdkReplayTranscript,
+} from "../src/orchestration-v2/Adapters/CursorAdapter.testkit.ts";
 import { checkpointWorkspace } from "@t2code/provider-testing/replayWorkspace";
-import { CURSOR_MODEL_SELECTION, MESSAGE_STEERING_INITIAL_PROMPT, MESSAGE_STEERING_STEER_PROMPT, MULTI_TURN_FIRST_PROMPT, MULTI_TURN_SECOND_PROMPT, PROVIDER_THREAD_RESUME_FIRST_PROMPT, PROVIDER_THREAD_RESUME_SECOND_PROMPT, PROPOSED_PLAN_PROMPT, READ_ONLY_NEVER_POLICY, SIMPLE_PROMPT, SKILL_INVOCATION_CURSOR_MESSAGE, SUBAGENT_PROMPT, TODO_LIST_PROMPT, TOOL_CALL_READ_ONLY_PROMPT, TURN_INTERRUPT_MID_TOOL_PROMPT, WORKSPACE_NEVER_POLICY } from "../testkit/fixtures/shared.ts";
+import {
+  CURSOR_MODEL_SELECTION,
+  MESSAGE_STEERING_INITIAL_PROMPT,
+  MESSAGE_STEERING_STEER_PROMPT,
+  MULTI_TURN_FIRST_PROMPT,
+  MULTI_TURN_SECOND_PROMPT,
+  PROVIDER_THREAD_RESUME_FIRST_PROMPT,
+  PROVIDER_THREAD_RESUME_SECOND_PROMPT,
+  PROPOSED_PLAN_PROMPT,
+  READ_ONLY_NEVER_POLICY,
+  SIMPLE_PROMPT,
+  SKILL_INVOCATION_CURSOR_MESSAGE,
+  SUBAGENT_PROMPT,
+  TODO_LIST_PROMPT,
+  TOOL_CALL_READ_ONLY_PROMPT,
+  TURN_INTERRUPT_MID_TOOL_PROMPT,
+  WORKSPACE_NEVER_POLICY,
+} from "../testkit/fixtures/shared.ts";
 import { skillInvocationInput } from "../testkit/fixtures/skill_invocation/input.ts";
-import { cursorReplayPromptsForWorkspace, cursorReplayTranscriptCwd, shouldSeedCursorReplayWorkspace } from "./cursorReplayRecordingWorkspace.ts";
+import {
+  cursorReplayPromptsForWorkspace,
+  cursorReplayTranscriptCwd,
+  shouldSeedCursorReplayWorkspace,
+} from "./cursorReplayRecordingWorkspace.ts";
 
 const RECORDINGS = {
   simple: {

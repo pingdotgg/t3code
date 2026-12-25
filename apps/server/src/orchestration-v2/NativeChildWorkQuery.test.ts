@@ -1,7 +1,14 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { EventId, NodeId, ProviderThreadId, RunAttemptId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  EventId,
+  NodeId,
+  ProviderThreadId,
+  RunAttemptId,
+  RunId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import type { OrchestrationV2DomainEvent } from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
@@ -10,13 +17,29 @@ import * as Layer from "effect/Layer";
 
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { ANTIGRAVITY_SUBAGENT_BATCH_TITLE, describeAntigravitySubagentLaunches } from "../provider/acp/AntigravityChildWork.ts";
-import { CHILD, invokeStep, LAUNCH, makeProfile, ROOT } from "../provider/acp/AntigravityChildWork.testkit.ts";
+import {
+  ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
+  describeAntigravitySubagentLaunches,
+} from "../provider/acp/AntigravityChildWork.ts";
+import {
+  CHILD,
+  invokeStep,
+  LAUNCH,
+  makeProfile,
+  ROOT,
+} from "../provider/acp/AntigravityChildWork.testkit.ts";
 import { resolveAntigravityInstanceDirectories } from "../provider/antigravityAuthSupport.ts";
 import * as EventSink from "./EventSink.ts";
 import * as NativeChildWorkQuery from "./NativeChildWorkQuery.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import { makeProviderThread, makeRun, makeThread, providerThreadUpdatedEvent, runEvent, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
+import {
+  makeProviderThread,
+  makeRun,
+  makeThread,
+  providerThreadUpdatedEvent,
+  runEvent,
+  threadCreatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 const instanceId = ProviderInstanceId.make("antigravity");

@@ -17,7 +17,7 @@ const DIRECT_TOOLS: ReadonlySet<string> = new Set([
 const PROXY_DIRECT_TOOLS: ReadonlySet<string> = new Set([
   ...DIRECT_TOOLS,
   TOOL_CALL,
-  "t3_submit_output",
+  "t2_submit_output",
 ]);
 
 const MAX_RESULTS = 10;

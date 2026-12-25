@@ -3,8 +3,15 @@ import { describe, expect, it } from "vite-plus/test";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ServerProvider } from "@t2code/contracts/server";
 
-import { canOneClickUpdateProviderCandidate, isProviderUpdateCandidate, type ProviderUpdateCandidate } from "@t2code/client-runtime/provider-update-all";
-import { getProviderUpdateSidebarPillView, reuseProviderUpdateCandidates } from "./ProviderUpdateLaunchNotification.logic";
+import {
+  canOneClickUpdateProviderCandidate,
+  isProviderUpdateCandidate,
+  type ProviderUpdateCandidate,
+} from "@t2code/client-runtime/provider-update-all";
+import {
+  getProviderUpdateSidebarPillView,
+  reuseProviderUpdateCandidates,
+} from "./ProviderUpdateLaunchNotification.logic";
 
 const checkedAt = "2026-04-23T10:00:00.000Z";
 const sessionStartedAt = "2026-04-23T09:59:00.000Z";

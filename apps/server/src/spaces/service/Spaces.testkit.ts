@@ -1,5 +1,6 @@
 import { assert } from "@effect/vitest";
-import { EnvironmentId, PageContextRecord, BlockContextRecord } from "@t2code/contracts";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { PageContextRecord, BlockContextRecord } from "@t2code/contracts/composerContext";
 import * as C from "@t2code/contracts/spaces";
 import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";

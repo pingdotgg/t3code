@@ -1,4 +1,4 @@
-package com.margelo.nitro.app.t3uikit
+package com.margelo.nitro.app.t2uikit
 
 import android.content.Context
 import android.content.res.ColorStateList

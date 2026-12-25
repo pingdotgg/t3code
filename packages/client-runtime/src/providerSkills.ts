@@ -1,9 +1,15 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ProjectReadFileResult } from "@t3tools/contracts/project";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { isProviderWorkspaceSnapshotCurrent, isProviderWorkspaceSnapshotPending, PROVIDER_WORKSPACE_SNAPSHOT_TTL_MS, type ServerProvider, type ServerProviderSkill, type ServerProviderSlashCommand } from "@t3tools/contracts/server";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ProjectReadFileResult } from "@t2code/contracts/project";
+import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import {
+  isProviderWorkspaceSnapshotCurrent,
+  isProviderWorkspaceSnapshotPending,
+  PROVIDER_WORKSPACE_SNAPSHOT_TTL_MS,
+  type ServerProvider,
+  type ServerProviderSkill,
+  type ServerProviderSlashCommand,
+} from "@t2code/contracts/server";
 import * as Atom from "effect/reactivity/Atom";
-import { type EnvironmentId, type ProjectReadFileResult, isProviderWorkspaceSnapshotCurrent, isProviderWorkspaceSnapshotPending, PROVIDER_WORKSPACE_SNAPSHOT_TTL_MS, type ProviderInstanceId, type ServerProvider, type ServerProviderSkill, type ServerProviderSlashCommand } from "@t2code/contracts";
 
 import { deadlineStore } from "./clock.ts";
 import { maskMarkdownFrontmatter } from "@t2code/shared/markdownFrontmatter";

@@ -1,13 +1,20 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scheduledTaskBaseBranches, scheduledTaskWorktreeBaseRef } from "@t2code/client-runtime/scheduled-task-worktree";
 import { scheduledTaskDestinationRows } from "@t2code/client-runtime/scheduled-task-destination";
+import {
+  scheduledTaskBaseBranches,
+  scheduledTaskWorktreeBaseRef,
+} from "@t2code/client-runtime/scheduled-task-worktree";
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
-import { trimAsciiWhitespace, type EnvironmentId, type ThreadId } from "@t2code/contracts/baseSchemas";
+import { quietThreadShellList } from "@t2code/client-runtime/state/threads";
+import {
+  trimAsciiWhitespace,
+  type EnvironmentId,
+  type ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import type { VcsListRefsResult, VcsRef } from "@t2code/contracts/git";
 import { sanitizeNewRefName } from "@t2code/shared/git";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { quietThreadShellList } from "@t2code/client-runtime/state/threads";
 import { msg } from "gt-i18n";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";
@@ -16,7 +23,11 @@ import { Text, View } from "nitro-ui-renderer";
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { useThreadSearch } from "../../state/threadList.ts";
-import { environmentProjects, environmentThreadShells, threadFamilies } from "../../state/threads.ts";
+import {
+  environmentProjects,
+  environmentThreadShells,
+  threadFamilies,
+} from "../../state/threads.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";

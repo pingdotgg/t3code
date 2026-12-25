@@ -7,8 +7,20 @@ import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import type { StartThreadTurnInput } from "@t2code/client-runtime/operations";
-import { type AtomCommandResult, isAtomCommandInterrupted, isAtomCommandOutcomeUnknown, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
-import { FORGET_SIDE_CHAT_ATTEMPT, FORGET_SIDE_CHAT_WARNING, SIDE_CHAT_UNCONFIRMED, makeUnconfirmedSideChatForks, sideChatHasStarted, sideChatTurnKey } from "@t2code/client-runtime/unconfirmed-side-chat-fork";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  isAtomCommandOutcomeUnknown,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
+import {
+  FORGET_SIDE_CHAT_ATTEMPT,
+  FORGET_SIDE_CHAT_WARNING,
+  SIDE_CHAT_UNCONFIRMED,
+  makeUnconfirmedSideChatForks,
+  sideChatHasStarted,
+  sideChatTurnKey,
+} from "@t2code/client-runtime/unconfirmed-side-chat-fork";
 import { useRef } from "react";
 
 import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";

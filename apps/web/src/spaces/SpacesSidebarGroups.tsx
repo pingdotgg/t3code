@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Link, useParams } from "@tanstack/react-router";
 import { ChevronRightIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceCursor, SpacePageSummary } from "@t2code/contracts/spaces";
 import { useEnvironmentQuery } from "../state/query";
 import { useEnvironment } from "../state/environments";

@@ -6,10 +6,42 @@ import { ScopedSwitch } from "./ScopedSwitch";
 import { DeviceSourcesSettings } from "./DeviceSourcesSettings";
 import { AuthSettingsWriteScope } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { BrowserImportFailureReason, type BrowserImportSource } from "@t2code/contracts/browserImport";
-import { BROWSER_PROFILE_MAX_COUNT, BROWSER_PROFILE_NAME_MAX_LENGTH, DEFAULT_BROWSER_PROFILE_ID, findBrowserProfile, isBuiltInBrowserProfileId, resolveBrowserProfiles, type BrowserProfile } from "@t2code/contracts/browserProfile";
-import { BROWSER_RECORDING_FRAME_RATES, DEFAULT_BROWSER_RECORDING_FRAME_RATE, DEFAULT_PREVIEW_APPEARANCE, DEFAULT_PREVIEW_ZOOM_FACTOR, FILL_PREVIEW_VIEWPORT, PREVIEW_VIEWPORT_MAX_AREA, PREVIEW_VIEWPORT_MAX_DIMENSION, PREVIEW_VIEWPORT_MIN_DIMENSION, PREVIEW_ZOOM_LEVELS, type PreviewAppearancePreference, type PreviewViewportSetting } from "@t2code/contracts/preview";
-import { type BrowserLinkTarget, BrowserSearchEngine, BROWSER_CUSTOM_SEARCH_URL_MAX_LENGTH, DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW, DEFAULT_BROWSER_LINK_TARGET, DEFAULT_BROWSER_SEARCH_ENGINE, DEFAULT_BROWSER_VIEWPORT, DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
+import {
+  BrowserImportFailureReason,
+  type BrowserImportSource,
+} from "@t2code/contracts/browserImport";
+import {
+  BROWSER_PROFILE_MAX_COUNT,
+  BROWSER_PROFILE_NAME_MAX_LENGTH,
+  DEFAULT_BROWSER_PROFILE_ID,
+  findBrowserProfile,
+  isBuiltInBrowserProfileId,
+  resolveBrowserProfiles,
+  type BrowserProfile,
+} from "@t2code/contracts/browserProfile";
+import {
+  BROWSER_RECORDING_FRAME_RATES,
+  DEFAULT_BROWSER_RECORDING_FRAME_RATE,
+  DEFAULT_PREVIEW_APPEARANCE,
+  DEFAULT_PREVIEW_ZOOM_FACTOR,
+  FILL_PREVIEW_VIEWPORT,
+  PREVIEW_VIEWPORT_MAX_AREA,
+  PREVIEW_VIEWPORT_MAX_DIMENSION,
+  PREVIEW_VIEWPORT_MIN_DIMENSION,
+  PREVIEW_ZOOM_LEVELS,
+  type PreviewAppearancePreference,
+  type PreviewViewportSetting,
+} from "@t2code/contracts/preview";
+import {
+  type BrowserLinkTarget,
+  BrowserSearchEngine,
+  BROWSER_CUSTOM_SEARCH_URL_MAX_LENGTH,
+  DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW,
+  DEFAULT_BROWSER_LINK_TARGET,
+  DEFAULT_BROWSER_SEARCH_ENGINE,
+  DEFAULT_BROWSER_VIEWPORT,
+  DEFAULT_SERVER_SETTINGS,
+} from "@t2code/contracts/settings";
 import { usePrimaryManagedPolicy } from "~/state/managedPolicy";
 import { isValidSearchUrlTemplate } from "@t2code/shared/preview";
 import { PREVIEW_VIEWPORT_PRESETS } from "@t2code/shared/previewViewport";
@@ -31,23 +63,63 @@ import { formatEnvironmentQueryError } from "~/state/query";
 import { previewEnvironment } from "~/state/preview";
 import { useServerConfigs } from "~/state/entities";
 import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
-import { AgentDeviceSetupStatus, DeviceHubSetupStatus, deviceHubReadiness } from "~/components/device/DeviceSetup";
+import {
+  AgentDeviceSetupStatus,
+  DeviceHubSetupStatus,
+  deviceHubReadiness,
+} from "~/components/device/DeviceSetup";
 import { isElectron } from "../../env";
 
 import { Badge } from "../ui/badge";
-import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import {
+  Menu,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+} from "../ui/menu";
 import { readLocalApi } from "~/localApi";
 
 import { toastManager } from "../ui/toast";
-import { AlertDialog, AlertDialogClose, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogPopup, AlertDialogTitle } from "../ui/alert-dialog";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
-import { Select, SelectGroup, SelectGroupLabel, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import {
+  Select,
+  SelectGroup,
+  SelectGroupLabel,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "../ui/select";
 import { Switch } from "../ui/switch";
-import { getClientSettings, persistClientSettingsUpdate, useClientSettings, useClientSettingsHydrated, useUpdatePrimarySettings } from "~/hooks/useSettings";
+import {
+  getClientSettings,
+  persistClientSettingsUpdate,
+  useClientSettings,
+  useClientSettingsHydrated,
+  useUpdatePrimarySettings,
+} from "~/hooks/useSettings";
 
-import { SettingsUnavailableGroup, SettingResetButton, SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import {
+  SettingsUnavailableGroup,
+  SettingResetButton,
+  SettingsPageContainer,
+  SettingsRow,
+  SettingsSection,
+} from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";

@@ -3,7 +3,12 @@ import { speechLanguageLabel } from "@t2code/client-runtime/speech-model-search"
 import { useMessages, T, useGT, useLocale, Var } from "gt-react-native";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { useIsFocused, useNavigation } from "@react-navigation/native";
-import { cancelEnvironmentSpeechModelDownload, installEnvironmentSpeechModel, selectEnvironmentSpeechModel, unloadEnvironmentSpeechModel } from "@t2code/client-runtime/voice-input";
+import {
+  cancelEnvironmentSpeechModelDownload,
+  installEnvironmentSpeechModel,
+  selectEnvironmentSpeechModel,
+  unloadEnvironmentSpeechModel,
+} from "@t2code/client-runtime/voice-input";
 import { AuthSettingsWriteScope } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { EnvironmentSpeechModel, SpeechBenchmarkTier } from "@t2code/contracts/speech";
@@ -24,7 +29,13 @@ import { Progress } from "../../components/ui/Progress";
 import { formatBytes } from "@t2code/shared/formatBytes";
 import { useEnvironmentScope } from "../../state/session";
 import { SettingsSection } from "./components/SettingsSection";
-import { runSpeech, voiceConnectionAtom, voiceSpeechBenchmarksAtom, voiceSpeechModelsAtom, voiceSpeechStatusAtom } from "../voice-input/voiceDestination";
+import {
+  runSpeech,
+  voiceConnectionAtom,
+  voiceSpeechBenchmarksAtom,
+  voiceSpeechModelsAtom,
+  voiceSpeechStatusAtom,
+} from "../voice-input/voiceDestination";
 
 const isDownloading = (model: EnvironmentSpeechModel) =>
   model.state === "downloading" || model.state === "verifying";

@@ -1,4 +1,9 @@
-import { normalizeProviderAccentColor, providerAccentForegroundColor, providerInstanceInitials, providerInstanceTabMetrics } from "@t2code/client-runtime/state/provider-instance-display";
+import {
+  normalizeProviderAccentColor,
+  providerAccentForegroundColor,
+  providerInstanceInitials,
+  providerInstanceTabMetrics,
+} from "@t2code/client-runtime/state/provider-instance-display";
 import { resolveOfficialAcpRegistryIconUrl } from "@t2code/contracts/acpRegistry";
 import { memo } from "react";
 import { Image, type ImageStyleProps, Text, View } from "nitro-ui-renderer";

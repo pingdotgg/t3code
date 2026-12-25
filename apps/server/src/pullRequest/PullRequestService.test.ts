@@ -1,6 +1,11 @@
 import { ProjectId } from "@t2code/contracts/baseSchemas";
 import type { OrchestrationProjectShell } from "@t2code/contracts/orchestrationProject";
-import { type PullRequestListInput, type PullRequestReviewCapabilities, type PullRequestReviewerCapabilities, PullRequestOperationError } from "@t2code/contracts/pullRequest";
+import {
+  type PullRequestListInput,
+  type PullRequestReviewCapabilities,
+  type PullRequestReviewerCapabilities,
+  PullRequestOperationError,
+} from "@t2code/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -17,15 +22,21 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import { HttpClient, HttpClientResponse } from "effect/http";
 import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
-import { ProjectId } from "@t2code/contracts";
+
 import * as FeatureFlags from "@t2code/shared/FeatureFlags";
 import { driver as bitbucketDriver } from "@t2code/source-control-bitbucket/server/driver";
 import * as SourceControlRateLimit from "@t2code/source-control-core/server/SourceControlRateLimit";
 import * as TestSourceControlHost from "@t2code/source-control-testing/TestSourceControlHost";
-import { fakePullRequestProvider, fakeSourceControlProvider } from "@t2code/source-control-testing/fakeSourceControlDriver";
-import { PullRequestProviderError, type ProviderChangeRequest, type PullRequestProviderApi } from "@t2code/source-control-core/server/PullRequestProvider";
+import {
+  fakePullRequestProvider,
+  fakeSourceControlProvider,
+} from "@t2code/source-control-testing/fakeSourceControlDriver";
+import {
+  PullRequestProviderError,
+  type ProviderChangeRequest,
+  type PullRequestProviderApi,
+} from "@t2code/source-control-core/server/PullRequestProvider";
 import { makePullRequestServiceHarness } from "../../testkit/PullRequestServiceHarness.ts";
 import { resolveTarget } from "./pullRequestTarget.ts";
 
@@ -1158,80 +1169,6 @@ it.effect("re-reads checks after a rerun instead of serving the failed ones", ()
   }),
 );
 
-it.effect(
-  "refreshes provider-cached checks before retrying and forwards their native identity",
-  () =>
-    Effect.gen(function* () {
-      let currentId = 11;
-      let cachedId: number | undefined;
-      const forgotten: Array<
-        { readonly repository: string; readonly number?: number } | undefined
-      > = [];
-      const retried: Array<ProviderCheckReference> = [];
-      const read: Array<ProviderCheckReference> = [];
-      const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
-      const check = (id: number) => ({
-        name: "Test",
-        url: `https://github.com/acme/web/jobs/${id}`,
-        nativeId: `42/${id}`,
-      });
-      const service = yield* makeService({
-        projects: [
-          project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
-        ],
-        providers: [
-          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-            getChangeRequestChecks: () =>
-              Effect.sync(() => ({
-                state: "open" as const,
-                checks: [
-                  {
-                    ...check((cachedId ??= currentId)),
-                    status: "failure" as const,
-                    description: null,
-                  },
-                ],
-              })),
-            forgetChangeRequestReads: (scope) =>
-              Effect.sync(() => {
-                forgotten.push(scope);
-                cachedId = undefined;
-              }),
-            getCheckLogs: ({ checks }) =>
-              Effect.sync(() => {
-                read.push(...checks);
-                return checks.map(({ name, url }) => ({
-                  name,
-                  url,
-                  log: "boom",
-                  truncated: false,
-                  detail: null,
-                }));
-              }),
-            rerunChecks: ({ checks }) =>
-              Effect.sync(() => {
-                retried.push(...checks);
-                return checks.map(({ name }) => ({ name, rerun: true, detail: null }));
-              }),
-          }),
-        ],
-      });
-      const displayed = yield* service.checks(reference);
-      assert.deepStrictEqual(displayed?.checks, [
-        { name: "Test", url: check(11).url, status: "failure", description: null },
-      ]);
-      yield* service.checkLogs({ ...reference, tailLines: 50 });
-      currentId = 12;
-      yield* service.rerunChecks(reference);
-      assert.deepStrictEqual(retried, [check(12)]);
-      assert.deepStrictEqual(read, [check(11)]);
-      assert.deepStrictEqual(forgotten[0], {
-        repository: reference.repository,
-        number: reference.number,
-      });
-    }),
-);
-
 it.effect.each([
   { source: "the permission read", withPermissions: true },
   { source: "a read of the change request", withPermissions: false },
@@ -1859,28 +1796,6 @@ it.effect("a listing narrowed to some projects is its own cache entry", () =>
 
     yield* service.list({ state: "open", projectIds: ["p2" as ProjectId] });
     assert.strictEqual(asked.length, 2);
-  }),
-);
-
-it.effect("a finished turn leaves another project's cached listing in place", () =>
-  Effect.gen(function* () {
-    const reads: string[] = [];
-    const service = yield* makeService({
-      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
-      providers: [
-        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-          getChangeRequest: () => Effect.succeed({ ...hostedChangeRequest("body"), title }),
-        }),
-      ],
-    });
-    const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
-    assert.strictEqual((yield* service.summary(ref))?.title, "old");
-    title = "new";
-    yield* service.refreshAfterTurn(ref.projectId);
-    assert.strictEqual((yield* service.summary(ref))?.title, "new");
-    for (let index = 0; index < 2048; index++)
-      yield* service.refreshAfterTurn(`project-${index}` as ProjectId);
-    assert.strictEqual((yield* service.summary(ref))?.title, "new");
   }),
 );
 

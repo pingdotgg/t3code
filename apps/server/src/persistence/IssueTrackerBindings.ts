@@ -5,9 +5,17 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
 import { ProjectId } from "@t2code/contracts/baseSchemas";
-import { IssueTrackerAccountId, IssueTrackerKind, IssueTrackerProjectBinding } from "@t2code/contracts/issue";
+import {
+  IssueTrackerAccountId,
+  IssueTrackerKind,
+  IssueTrackerProjectBinding,
+} from "@t2code/contracts/issue";
 
-import { PersistenceDecodeError, PersistenceSqlError, type IssueTrackerBindingsRepositoryError } from "./Errors.ts";
+import {
+  PersistenceDecodeError,
+  PersistenceSqlError,
+  type IssueTrackerBindingsRepositoryError,
+} from "./Errors.ts";
 
 const BindingRow = Schema.Struct({
   projectId: ProjectId,

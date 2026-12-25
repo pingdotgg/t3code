@@ -1,12 +1,11 @@
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
-import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
 import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
+import { getThreadListOrderedSection } from "@t2code/client-runtime/state/thread-list";
 import * as ThreadUndo from "@t2code/client-runtime/state/thread-undo";
 import { showThreadUndoNotice } from "./thread-undo-notice";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { canSnooze } from "@t2code/client-runtime/state/thread-settled";
-import { AuthOrchestrationOperateScope } from "@t2code/contracts";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
 import * as Cause from "effect/Cause";
 import * as Haptics from "expo-haptics";
 import { type M, useMessages, msg, part, plural } from "gt-react-native";
@@ -22,11 +21,25 @@ import { environmentServerConfigsAtom } from "../../state/server";
 import { connectedEnvironmentIdsAtom } from "../../state/presentation";
 import { readEnvironmentScope, readEnvironmentScopeDenied } from "../../state/session";
 import { clearComposerDraft } from "../../state/use-composer-drafts";
-import { environmentThreadShells, showLatestThreadRows, steadyNavigationThreadShellsAtom, steadyShellsHoldingAtom, threadEnvironment } from "../../state/threads";
+import {
+  environmentThreadShells,
+  showLatestThreadRows,
+  steadyNavigationThreadShellsAtom,
+  steadyShellsHoldingAtom,
+  threadEnvironment,
+} from "../../state/threads";
 import { queuedThreadKeysAtom } from "../../state/use-thread-outbox";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { beginPendingThreadOrder, getPendingThreadOrder, threadDropBusyAtom } from "../../state/thread-order";
-import { createPendingThreadOrder, createThreadMovePlanner, threadDropLifecycle } from "../threads/threadOrder";
+import {
+  beginPendingThreadOrder,
+  getPendingThreadOrder,
+  threadDropBusyAtom,
+} from "../../state/thread-order";
+import {
+  createPendingThreadOrder,
+  createThreadMovePlanner,
+  threadDropLifecycle,
+} from "../threads/threadOrder";
 import { threadCanArchive } from "./threadArchive";
 import { resolveThreadTitleRename } from "../threads/thread-title-rename";
 import { useStableCallback } from "../../lib/useStableCallback";

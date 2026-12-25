@@ -1,9 +1,25 @@
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it } from "@effect/vitest";
 import * as Option from "effect/Option";
-import { BearerConnectionProfile, type ConnectionCatalogEntry, type ConnectionRoute } from "./catalog.ts";
-import { BearerConnectionTarget, ConnectionTransientError, PrimaryConnectionTarget, RelayConnectionTarget, type SupervisorConnectionState } from "./model.ts";
-import { connectionStatusText, connectionStatusTitle, environmentMcpUrl, localEnvironmentMcpUrl, presentConnectionState } from "./presentation.ts";
+import {
+  BearerConnectionProfile,
+  type ConnectionCatalogEntry,
+  type ConnectionRoute,
+} from "./catalog.ts";
+import {
+  BearerConnectionTarget,
+  ConnectionTransientError,
+  PrimaryConnectionTarget,
+  RelayConnectionTarget,
+  type SupervisorConnectionState,
+} from "./model.ts";
+import {
+  connectionStatusText,
+  connectionStatusTitle,
+  environmentMcpUrl,
+  localEnvironmentMcpUrl,
+  presentConnectionState,
+} from "./presentation.ts";
 
 const TARGET = new BearerConnectionTarget({
   environmentId: EnvironmentId.make("environment-1"),

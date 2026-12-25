@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 import { SecretProviderId } from "@t2code/contracts/secretReference";
 
-import { editProviderEnvironmentVariable, nextProviderEnvironmentWithFieldSecret, nextProviderEnvironmentWithFieldValue } from "./providerEnvironmentVariables.ts";
+import {
+  editProviderEnvironmentVariable,
+  nextProviderEnvironmentWithFieldSecret,
+  nextProviderEnvironmentWithFieldValue,
+} from "./providerEnvironmentVariables.ts";
 
 describe("provider environment helpers", () => {
   const cursorApiKeyField = {

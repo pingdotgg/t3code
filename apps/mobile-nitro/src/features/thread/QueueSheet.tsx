@@ -1,14 +1,32 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { collectComposerModelMentions, composerModelMentionsToPlainText } from "@t2code/client-runtime/composer-model-mentions";
+import {
+  collectComposerModelMentions,
+  composerModelMentionsToPlainText,
+} from "@t2code/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t2code/client-runtime/queued-run-edit";
-import { resolveUserMessagePresentation, withoutVoiceReferences } from "@t2code/client-runtime/user-message";
-import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
-import type { EnvironmentId, RunId, ScheduledTaskId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { queuedRunMoves } from "@t2code/client-runtime/state/thread-workflows";
-import { AuthOrchestrationOperateScope, type EnvironmentId, type RunId, type ScheduledTaskId, type ThreadId } from "@t2code/contracts";
+import {
+  resolveUserMessagePresentation,
+  withoutVoiceReferences,
+} from "@t2code/client-runtime/user-message";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
+import type {
+  EnvironmentId,
+  RunId,
+  ScheduledTaskId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import { assistantCitationsToPlainText } from "@t2code/shared/assistantCitations";
-import { isAttachmentOnlyBootstrapPrompt, replaceComposerContextReferences, stripAttachmentOnlyBootstrapPrompt } from "@t2code/shared/composerContextReferences";
-import { collectComposerInlineTokens, composerFileLinksToPlainText, restoreTrailingTokenSpace } from "@t2code/shared/composerInlineTokens";
+import {
+  isAttachmentOnlyBootstrapPrompt,
+  replaceComposerContextReferences,
+  stripAttachmentOnlyBootstrapPrompt,
+} from "@t2code/shared/composerContextReferences";
+import {
+  collectComposerInlineTokens,
+  composerFileLinksToPlainText,
+  restoreTrailingTokenSpace,
+} from "@t2code/shared/composerInlineTokens";
 import { markdownMathRanges } from "@t2code/shared/markdownMath";
 import { T2UIKit } from "app-t2uikit";
 import * as Cause from "effect/Cause";
@@ -20,7 +38,16 @@ import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope, useScheduledTaskTitle } from "../../state/server.ts";
-import { beginQueuedRunEdit, isQueuedRunEditSaving, removeQueuedRun, reorderQueuedRun, resumeQueue, sendQueuedRunNow, useQueuedRunEdit, useQueuedRunEditSaving } from "../../state/threadRun.ts";
+import {
+  beginQueuedRunEdit,
+  isQueuedRunEditSaving,
+  removeQueuedRun,
+  reorderQueuedRun,
+  resumeQueue,
+  sendQueuedRunNow,
+  useQueuedRunEdit,
+  useQueuedRunEditSaving,
+} from "../../state/threadRun.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";

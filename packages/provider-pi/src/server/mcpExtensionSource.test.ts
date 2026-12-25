@@ -8,7 +8,13 @@ import { assert, describe, it } from "@effect/vitest";
 import { t2CodeOrchestrationSections } from "@t2code/provider-core/server/orchestrationInstructions";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t2code/provider-core/server/runtimeInstructions";
 
-import { PI_T2_COMPACTION_EXTENSION_SOURCE, PI_T2_COMPACTION_POINT_COMMAND, PI_T2_COMPACTION_POINT_STATUS, PI_T2_PREPARED_COMPACTION_COMMAND, PI_T2_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
+import {
+  PI_T2_COMPACTION_EXTENSION_SOURCE,
+  PI_T2_COMPACTION_POINT_COMMAND,
+  PI_T2_COMPACTION_POINT_STATUS,
+  PI_T2_PREPARED_COMPACTION_COMMAND,
+  PI_T2_SERVICE_TIER_COMMAND,
+} from "./mcpExtensionSource.ts";
 import { loadMcpBridge, mcpExtensionScript } from "./mcpBridge.testkit.ts";
 
 type RequestHook = (

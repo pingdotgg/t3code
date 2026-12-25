@@ -1,4 +1,9 @@
-import { DesktopServerExposureModeSchema, DesktopUpdateChannelSchema, type DesktopServerExposureMode, type DesktopUpdateChannel } from "@t2code/contracts/ipc";
+import {
+  DesktopServerExposureModeSchema,
+  DesktopUpdateChannelSchema,
+  type DesktopServerExposureMode,
+  type DesktopUpdateChannel,
+} from "@t2code/contracts/ipc";
 import { fromLenientJson } from "@t2code/shared/schemaJson";
 import { resolveSymlinkTarget } from "@t2code/shared/symlink";
 import * as Context from "effect/Context";
@@ -14,7 +19,11 @@ import * as Schema from "effect/Schema";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
-import { DEFAULT_LINUX_PASSWORD_STORE, normalizeLinuxPasswordStorePreference, type LinuxPasswordStorePreference } from "../linuxSecretStorage.ts";
+import {
+  DEFAULT_LINUX_PASSWORD_STORE,
+  normalizeLinuxPasswordStorePreference,
+  type LinuxPasswordStorePreference,
+} from "../linuxSecretStorage.ts";
 import { desktopUpdateChannelOf } from "@t2code/shared/cliRelease";
 import { isValidDistroName } from "../wsl/wslPathParsing.ts";
 

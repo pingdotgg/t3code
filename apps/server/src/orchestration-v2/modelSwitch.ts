@@ -1,5 +1,9 @@
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import { isCompactionCommandMessage, type OrchestrationV2ThreadProjection, type OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import {
+  isCompactionCommandMessage,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import { modelSelectionsEqual } from "@t2code/shared/model";
 import { runRanAfter } from "@t2code/shared/orchestrationV2ThreadError";
 

@@ -1,7 +1,20 @@
 import { assert, it } from "@effect/vitest";
-import { CommandId, EventId, MessageId, NodeId, ProjectId, ProviderSessionId, ProviderThreadId, ProviderTurnId, RunAttemptId, RunId, ScheduledTaskId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import {
+  CommandId,
+  EventId,
+  MessageId,
+  NodeId,
+  ProjectId,
+  ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunAttemptId,
+  RunId,
+  ScheduledTaskId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { ScheduledTaskId } from "@t2code/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

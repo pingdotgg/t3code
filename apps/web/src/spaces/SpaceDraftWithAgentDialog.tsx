@@ -5,7 +5,8 @@ import { useContext, useState } from "react";
 import { draftPageTitle, spaceAskErrorMessage } from "@t2code/client-runtime/spaces";
 import type { SpaceRootReorder } from "@t2code/client-runtime/spaces";
 import { runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
-import type { EnvironmentId, ModelSelection, ProjectId } from "@t2code/contracts";
+import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import {
   SPACE_AGENT_ASK_LIMITS,
   type SpaceAgentAskInput,

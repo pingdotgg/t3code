@@ -1,13 +1,16 @@
 import { scopedThreadKey } from "@t2code/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/models";
+import { threadCanChangeProject } from "@t2code/client-runtime/state/peerLinks";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { ThreadWorkspaceDestination } from "@t2code/contracts/rpc";
 import * as Atom from "effect/reactivity/Atom";
-import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/models";
-import { threadCanChangeProject } from "@t2code/client-runtime/state/peerLinks";
-import type { EnvironmentId, ProjectId, ScopedThreadRef, ThreadWorkspaceDestination } from "@t2code/contracts";
 
-import { dispatchCommandPalette, isCommandPaletteMounted, useCommandPaletteStore } from "../commandPaletteStore";
+import {
+  dispatchCommandPalette,
+  isCommandPaletteMounted,
+  useCommandPaletteStore,
+} from "../commandPaletteStore";
 import { registerThreadOverlay } from "../components/chat/threadOverlayRetention";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { projectEnvironment } from "./projects";

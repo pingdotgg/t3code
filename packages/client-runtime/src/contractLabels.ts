@@ -3,12 +3,22 @@
  * English; apps call these instead of the contracts helpers so the text follows the UI language.
  */
 import type { BrowserImportFailureReason } from "@t2code/contracts/browserImport";
-import { managedCapabilityDenial as contractsManagedCapabilityDenial, managedUpdatesDenial as contractsManagedUpdatesDenial, type ManagedPolicySummary } from "@t2code/contracts/managedPolicy";
-import { RUN_STOPPED_BY_PROVIDER_REASON, RUN_STOPPED_BY_USER_REASON } from "@t2code/contracts/orchestrationV2";
+import {
+  managedCapabilityDenial as contractsManagedCapabilityDenial,
+  managedUpdatesDenial as contractsManagedUpdatesDenial,
+  type ManagedPolicySummary,
+} from "@t2code/contracts/managedPolicy";
+import {
+  RUN_STOPPED_BY_PROVIDER_REASON,
+  RUN_STOPPED_BY_USER_REASON,
+} from "@t2code/contracts/orchestrationV2";
 import type { ProjectCloneSnapshot, ProjectCloneStage } from "@t2code/contracts/projectClone";
 import { isRuntimeModeAbove, type RuntimeMode } from "@t2code/contracts/providerPolicy";
 import type { ProviderRuntimeModeLimit } from "@t2code/contracts/server";
-import { type WorktreeSetupStageId, worktreeSetupStageLabel as contractsWorktreeSetupStageLabel } from "@t2code/contracts/worktreeSetup";
+import {
+  type WorktreeSetupStageId,
+  worktreeSetupStageLabel as contractsWorktreeSetupStageLabel,
+} from "@t2code/contracts/worktreeSetup";
 import type { IdleCompactionMode } from "@t2code/contracts/settings";
 import { mSource, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";

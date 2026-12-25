@@ -2,30 +2,74 @@ import { useMessages, msg } from "gt-react";
 
 import { getFormattingLocale } from "~/i18n/runtime";
 import type { ChatComposerProps } from "./ChatComposer";
-import { type ChatFileAttachment, PROVIDER_SEND_TURN_MAX_ATTACHMENTS, PROVIDER_SEND_TURN_MAX_FILE_BYTES, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t2code/contracts/chatAttachment";
-import { type ChatFileAttachment, PROVIDER_SEND_TURN_MAX_ATTACHMENTS, PROVIDER_SEND_TURN_MAX_FILE_BYTES, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t2code/contracts";
-import { type ComposerContextReference, collectInlineContextIds, stripInlineContextReferences } from "@t2code/client-runtime/composer-editor/inline-context-references";
-import { type ComposerFileAttachment, type ComposerImageAttachment, type DraftId, composerFileDedupKey, composerFileMatchesReattachMarker, composerFileNeedsReattach, composerTargetKey, useComposerDraftStore } from "../../composerDraftStore";
+import {
+  type ChatFileAttachment,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+} from "@t2code/contracts/chatAttachment";
+import {
+  type ComposerContextReference,
+  collectInlineContextIds,
+  stripInlineContextReferences,
+} from "@t2code/client-runtime/composer-editor/inline-context-references";
+import {
+  type ComposerFileAttachment,
+  type ComposerImageAttachment,
+  type DraftId,
+  composerFileDedupKey,
+  composerFileMatchesReattachMarker,
+  composerFileNeedsReattach,
+  composerTargetKey,
+  useComposerDraftStore,
+} from "../../composerDraftStore";
 import { type ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
 import type { PendingUserInputProgress } from "../../pendingUserInput";
 import type { ComposerAttachmentInsertion } from "@t2code/client-runtime/composer-editor/attachment-insertion";
 import { type PendingUserInput } from "../../session-logic";
 import { changeQuestionAttachmentPreparation } from "../../questionAttachments";
-import { classifyComposerAttachmentFile, composerFileAttachmentMimeType, composerFilesHaveSameBytes, composerImageSourceKey, readComposerImageBytes, normalizeComposerImageFileMimeType, rememberComposerImageSource } from "./composerAttachmentFiles";
-import { uploadTooLargeMessage } from "@t2code/client-runtime/state/attachments";
-import { fileAttachmentTooLargeMessage, formatAttachmentSize } from "@t2code/client-runtime/state/attachments";
+import {
+  classifyComposerAttachmentFile,
+  composerFileAttachmentMimeType,
+  composerFilesHaveSameBytes,
+  composerImageSourceKey,
+  readComposerImageBytes,
+  normalizeComposerImageFileMimeType,
+  rememberComposerImageSource,
+} from "./composerAttachmentFiles";
+import {
+  fileAttachmentTooLargeMessage,
+  formatAttachmentSize,
+  uploadTooLargeMessage,
+} from "@t2code/client-runtime/state/attachments";
 import { fileContextReference, imageContextReference } from "~/lib/composerContextRecords";
 import { isMacPlatform, randomUUID } from "~/lib/utils";
 import type { IndirectUploadRoute } from "@t2code/client-runtime/connection";
-import { nextPastedTextFileName, pastedTextDisposition, wouldTextPasteExceedLimit } from "@t2code/client-runtime/text-paste";
+import {
+  nextPastedTextFileName,
+  pastedTextDisposition,
+  wouldTextPasteExceedLimit,
+} from "@t2code/client-runtime/text-paste";
 import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
-import { inheritComposerImageThumbnail, MAX_COMPRESSIBLE_SOURCE_BYTES, prepareImageForAttachment } from "../../lib/imageCompression";
+import {
+  inheritComposerImageThumbnail,
+  MAX_COMPRESSIBLE_SOURCE_BYTES,
+  prepareImageForAttachment,
+} from "../../lib/imageCompression";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { toastManager } from "../ui/toast";
 import type { RefObject } from "react";
 import { serializeComposerImages } from "./composerImagePersistence";
 import { pendingDraftWork } from "./pendingDraftWork";
-import { addPreparingComposerImages, getPreparingComposerImages, isPreparingComposerImage, joinPreparedImagesToDraft, movedPreparingImageThread, removePreparingComposerImages } from "./preparingComposerImages";
+import {
+  addPreparingComposerImages,
+  getPreparingComposerImages,
+  isPreparingComposerImage,
+  joinPreparedImagesToDraft,
+  movedPreparingImageThread,
+  removePreparingComposerImages,
+} from "./preparingComposerImages";
 
 export interface LocalFilePathFallbackEntry {
   readonly path: string;

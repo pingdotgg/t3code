@@ -4,7 +4,15 @@ import * as NodeURL from "node:url";
 import type { ChatAttachment } from "@t2code/contracts/chatAttachment";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import type { ProviderApprovalDecision } from "@t2code/contracts/providerPolicy";
-import type { Agent, Command, FilePartInput, OpencodeClient, ProviderListResponse, QuestionAnswer, QuestionRequest } from "@opencode-ai/sdk/v2";
+import type {
+  Agent,
+  Command,
+  FilePartInput,
+  OpencodeClient,
+  ProviderListResponse,
+  QuestionAnswer,
+  QuestionRequest,
+} from "@opencode-ai/sdk/v2";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -34,7 +42,10 @@ import * as NetService from "@t2code/shared/Net";
 import { trackAgentProcess, AgentScope } from "@t2code/shared/AgentScope";
 import { imageMimeTypeFromBytes } from "@t2code/shared/image";
 import * as HostProcess from "@t2code/shared/HostProcess";
-import { DEFAULT_VARIANT_CHOICE_ID, getModelSelectionStringOptionValue } from "@t2code/shared/model";
+import {
+  DEFAULT_VARIANT_CHOICE_ID,
+  getModelSelectionStringOptionValue,
+} from "@t2code/shared/model";
 import { parseSemver } from "@t2code/shared/semver";
 import { resolveSpawnCommand } from "@t2code/shared/shell";
 const encodeUnknownJsonStringExit = Schema.encodeUnknownExit(Schema.fromJsonString(Schema.Unknown));

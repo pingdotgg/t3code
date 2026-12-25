@@ -3,7 +3,7 @@ import {
   type ArgumentRow,
   editArgumentRow,
   newArgumentRow,
-} from "@t3tools/client-runtime/argument-rows";
+} from "@t2code/client-runtime/argument-rows";
 import { T, useGT } from "gt-react";
 import { PlusIcon, XIcon } from "lucide-react";
 import { type ClipboardEvent, type ReactNode, useState } from "react";

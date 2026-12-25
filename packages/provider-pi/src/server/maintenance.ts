@@ -5,7 +5,13 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { makeManualOnlyProviderMaintenanceCapabilities, makePackageManagedProviderMaintenanceResolver, readWrapperScript, type ProviderMaintenanceCapabilitiesResolver, type ProviderMaintenanceResolutionContext } from "@t2code/provider-core/server/maintenanceResolver";
+import {
+  makeManualOnlyProviderMaintenanceCapabilities,
+  makePackageManagedProviderMaintenanceResolver,
+  readWrapperScript,
+  type ProviderMaintenanceCapabilitiesResolver,
+  type ProviderMaintenanceResolutionContext,
+} from "@t2code/provider-core/server/maintenanceResolver";
 import { expandHomePath } from "@t2code/provider-core/server/pathExpansion";
 import * as HostProcess from "@t2code/shared/HostProcess";
 

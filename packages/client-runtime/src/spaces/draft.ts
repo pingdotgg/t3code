@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { NonNegativeInt } from "@t2code/contracts";
+import { NonNegativeInt } from "@t2code/contracts/baseSchemas";
 import {
   SpaceBlock,
   SpaceBlockId,

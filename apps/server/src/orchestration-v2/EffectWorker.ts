@@ -15,7 +15,12 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlError from "effect/sql/SqlError";
 
-import { increment, metricAttributes, orchestrationEffectClaimsTotal, orchestrationEffectQueueWait } from "../observability/Metrics.ts";
+import {
+  increment,
+  metricAttributes,
+  orchestrationEffectClaimsTotal,
+  orchestrationEffectQueueWait,
+} from "../observability/Metrics.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import { DelegateLaunches, type LaunchSlot } from "./DelegateLaunches.ts";

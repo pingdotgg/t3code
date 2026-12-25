@@ -1,4 +1,4 @@
-import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
+import { isProviderAvailable, type ServerProvider } from "@t2code/contracts/server";
 import { mSource, msg, type M } from "gt-i18n";
 
 import { isProviderCheckPending } from "./state/providerInstanceDisplay.ts";
@@ -48,7 +48,7 @@ export function getProviderSummary(provider: ServerProvider | undefined, resolve
       headline: resolve(msg({ context: "provider status" })`Disabled`),
       detail:
         provider.message ??
-        resolve(msg("This provider is installed but disabled for new sessions in T3 Code.")),
+        resolve(msg("This provider is installed but disabled for new sessions in T2 Code.")),
     };
   }
   // An ACP agent that is not prepared reports the same fields as one still being checked.

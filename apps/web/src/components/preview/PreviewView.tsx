@@ -1,21 +1,45 @@
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
-
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t2code/client-runtime/environment";
-import { settlePromise } from "@t2code/client-runtime/state/runtime";
+import {
+  settlePromise,
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
-import { DEFAULT_BROWSER_PROFILE_ID, INCOGNITO_BROWSER_PROFILE_ID } from "@t2code/contracts/browserProfile";
+import {
+  DEFAULT_BROWSER_PROFILE_ID,
+  INCOGNITO_BROWSER_PROFILE_ID,
+} from "@t2code/contracts/browserProfile";
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t2code/contracts/chatAttachment";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
-import type { DesktopPreviewAnnotationVoiceConfig, DesktopPreviewScreenshotArtifact, PreviewAnnotationPayload } from "@t2code/contracts/ipc";
-import { FILL_PREVIEW_VIEWPORT, DEFAULT_PREVIEW_ZOOM_FACTOR, PREVIEW_ZOOM_LEVELS, type PreviewAdjustInput } from "@t2code/contracts/preview";
+import type {
+  DesktopPreviewAnnotationVoiceConfig,
+  DesktopPreviewScreenshotArtifact,
+  PreviewAnnotationPayload,
+} from "@t2code/contracts/ipc";
+import {
+  FILL_PREVIEW_VIEWPORT,
+  DEFAULT_PREVIEW_ZOOM_FACTOR,
+  PREVIEW_ZOOM_LEVELS,
+  type PreviewAdjustInput,
+} from "@t2code/contracts/preview";
 import { previewStreamDownloadUrl } from "@t2code/client-runtime/preview/server-browser-stream";
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
-import { normalizePreviewUrl, isPreviewUrlNormalizationError, resolveAddressBarInput, previewPdfAssetUrl, resolveSearchUrlTemplate } from "@t2code/shared/preview";
+import {
+  normalizePreviewUrl,
+  isPreviewUrlNormalizationError,
+  resolveAddressBarInput,
+  previewPdfAssetUrl,
+  resolveSearchUrlTemplate,
+} from "@t2code/shared/preview";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-
-import { BROWSER_HISTORY_MAX_ENTRIES_PER_PROJECT, recordVisitForThread, removeUrlForThread, useThreadRecentHistory } from "~/browserHistoryStore";
+import {
+  BROWSER_HISTORY_MAX_ENTRIES_PER_PROJECT,
+  recordVisitForThread,
+  removeUrlForThread,
+  useThreadRecentHistory,
+} from "~/browserHistoryStore";
 import { type ComposerImageAttachment, useComposerDraftStore } from "~/composerDraftStore";
 import { capturePreviewAnnotationScreenshot } from "~/lib/previewAnnotation";
 import { readComposerImageBytes } from "../chat/composerAttachmentFiles";
@@ -23,21 +47,32 @@ import { ensureLocalApi } from "~/localApi";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { getClientSettings } from "~/hooks/useSettings";
 import { textDirection } from "~/textDirection";
-import { previewNavStatus, rememberPreviewUrl, updatePreviewServerSnapshot, useThreadPreviewState } from "~/previewStateStore";
-import { resolveDiscoveredServerUrl, resolveExternalServerUrl } from "~/browser/browserTargetResolver";
+import {
+  previewNavStatus,
+  rememberPreviewUrl,
+  updatePreviewServerSnapshot,
+  useThreadPreviewState,
+} from "~/previewStateStore";
+import {
+  resolveDiscoveredServerUrl,
+  resolveExternalServerUrl,
+} from "~/browser/browserTargetResolver";
 import { environmentCatalog } from "~/connection/catalog";
 import { isElectron } from "~/env";
 import { useEnvironmentSupportsServerBrowser } from "~/state/entities";
-import { useEnvironmentHttpBaseUrl, useEnvironmentMachine, usePrimaryEnvironmentId } from "~/state/environments";
+import {
+  useEnvironmentHttpBaseUrl,
+  useEnvironmentMachine,
+  usePrimaryEnvironmentId,
+} from "~/state/environments";
 import { previewEnvironment } from "~/state/preview";
 import { usePreviewStreamAccess } from "~/state/previewStream";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { browserMiniPlayerSource, usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { startPanelOpen, useRightPanelStore } from "~/rightPanelStore";
-
 import { effectiveShortcutsForCommand, shortcutLabelForCommand } from "~/keybindings";
-import { randomUUID } from "~/lib/utils";
+import { randomUUID, cn } from "~/lib/utils";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { PreviewAnnotationSpeech } from "./PreviewAnnotationSpeech";
 import { previewBridge } from "./previewBridge";
@@ -62,24 +97,38 @@ import type { MessageResolver } from "~/i18n/messages";
 import { revealInFileExplorerLabel } from "./fileExplorerLabel";
 import { EnvironmentMachineIcon } from "~/components/EnvironmentMachineIcon";
 import { Badge } from "~/components/ui/badge";
-import { PreviewHostBadge } from "~/browser/previewHostBadge";
 import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
 import { toggleDesktopTabDevTools } from "~/browser/desktopTabLifetime";
-import { alternatePreviewRuntime, rendersServerTabNatively, useDesktopLoadsLoopback, useRendersServerTabNatively } from "~/browser/previewRuntime";
+import {
+  alternatePreviewRuntime,
+  rendersServerTabNatively,
+  useDesktopLoadsLoopback,
+  useRendersServerTabNatively,
+} from "~/browser/previewRuntime";
 import { ServerBrowserSurface, type ServerBrowserHandle } from "~/browser/ServerBrowserSurface";
-import { cn } from "~/lib/utils";
 import { useBrowserSurfaceStore } from "~/browser/browserSurfaceStore";
 import { usePreviewSession } from "./usePreviewSession";
 import { ZoomIndicator } from "./ZoomIndicator";
 import { AgentBrowserCursor } from "./AgentBrowserCursor";
 import { PreviewFindBar } from "./PreviewFindBar";
-import { findActiveBrowserRecordingRuntimeTabId, isBrowserRecordingStartCancelledError, startBrowserRecording, stopBrowserRecording, type SavedBrowserRecording, useActiveBrowserRecordingTabIds } from "~/browser/browserRecording";
+import {
+  findActiveBrowserRecordingRuntimeTabId,
+  isBrowserRecordingStartCancelledError,
+  startBrowserRecording,
+  stopBrowserRecording,
+  type SavedBrowserRecording,
+  useActiveBrowserRecordingTabIds,
+} from "~/browser/browserRecording";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { useComposerHandleContext } from "~/composerHandleContext";
-import { fileAttachmentTooLargeMessage, uploadTooLargeMessage } from "@t2code/client-runtime/state/attachments";
+import {
+  fileAttachmentTooLargeMessage,
+  uploadTooLargeMessage,
+} from "@t2code/client-runtime/state/attachments";
 import { observeResize } from "~/lib/observeResize";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { PreviewHostBadge } from "~/browser/previewHostBadge";
 
 type SavedCaptureArtifact = Pick<
   DesktopPreviewScreenshotArtifact | SavedBrowserRecording,
@@ -1040,22 +1089,25 @@ export function PreviewView({
             : undefined
         }
         leadingActions={
-          activeProfileId !== browserDefaults.profileId || hasTabInOtherBrowser ? (
-            <SharedTooltipTrigger
-              render={<Badge variant="outline" className="max-w-28 shrink-0" />}
-              label={profileLabel}
-            >
-              <span className="truncate" dir={textDirection(activeProfileName)}>
-                {activeProfileName}
-              </span>
-              {isElectron && isServerTab ? (
-                <EnvironmentMachineIcon aria-hidden kind={environmentMachine} />
-              ) : null}
-              {profileLocation === null ? null : (
-                <span className="sr-only">, {profileLocation}</span>
-              )}
-            </SharedTooltipTrigger>
-          ) : null
+          <>
+            <PreviewHostBadge environmentId={threadRef.environmentId} />
+            {activeProfileId !== browserDefaults.profileId || hasTabInOtherBrowser ? (
+              <SharedTooltipTrigger
+                render={<Badge variant="outline" className="max-w-28 shrink-0" />}
+                label={profileLabel}
+              >
+                <span className="truncate" dir={textDirection(activeProfileName)}>
+                  {activeProfileName}
+                </span>
+                {isElectron && isServerTab ? (
+                  <EnvironmentMachineIcon aria-hidden kind={environmentMachine} />
+                ) : null}
+                {profileLocation === null ? null : (
+                  <span className="sr-only">, {profileLocation}</span>
+                )}
+              </SharedTooltipTrigger>
+            ) : null}
+          </>
         }
         trailingActions={
           moreMenuActions ? (

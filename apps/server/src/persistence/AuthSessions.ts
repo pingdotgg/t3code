@@ -7,10 +7,19 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
 
-import { AuthClientMetadataDeviceType, AuthEnvironmentScopes, ServerAuthSessionMethod } from "@t2code/contracts/auth";
+import {
+  AuthClientMetadataDeviceType,
+  AuthEnvironmentScopes,
+  ServerAuthSessionMethod,
+} from "@t2code/contracts/auth";
 import { AuthSessionId } from "@t2code/contracts/baseSchemas";
 
-import { type AuthSessionRepositoryError, PersistenceDecodeError, type PersistenceErrorCorrelation, PersistenceSqlError } from "./Errors.ts";
+import {
+  type AuthSessionRepositoryError,
+  PersistenceDecodeError,
+  type PersistenceErrorCorrelation,
+  PersistenceSqlError,
+} from "./Errors.ts";
 
 export const AuthSessionClientMetadataRecord = Schema.Struct({
   label: Schema.NullOr(Schema.String),

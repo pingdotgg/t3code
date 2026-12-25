@@ -1,7 +1,8 @@
 import type { SpaceCapability, SpacePageId } from "@t2code/contracts/spaces";
-import { WS_METHODS, type EnvironmentId } from "@t2code/contracts";
+import { WS_METHODS } from "@t2code/contracts/rpc";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Stream from "effect/Stream";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {

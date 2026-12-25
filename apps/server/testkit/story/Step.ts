@@ -1,5 +1,10 @@
 import type { ThreadId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2DomainEvent, OrchestrationV2Run, OrchestrationV2ThreadProjection, OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2Run,
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadShell,
+} from "@t2code/contracts/orchestrationV2";
 import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import type * as Duration from "effect/Duration";
 import type * as Effect from "effect/Effect";
@@ -10,7 +15,14 @@ import type { CallMatcher, CallOutcome, Calls } from "./Calls.ts";
 import { summarize } from "./Match.ts";
 import { type ProviderEventBuilder, ProviderEvents } from "./ProviderEvents.ts";
 import type { StepFailed } from "./Report.ts";
-import { type CallReply, type CallView, makeProviderOps, type ProviderOp, type ProviderOpName, type ProviderOps } from "./ProviderOps.ts";
+import {
+  type CallReply,
+  type CallView,
+  makeProviderOps,
+  type ProviderOp,
+  type ProviderOpName,
+  type ProviderOps,
+} from "./ProviderOps.ts";
 import { type CommandBuilder, Thread } from "./ThreadCommands.ts";
 
 export type RunStatusSpec = OrchestrationV2Run["status"] | `${OrchestrationV2Run["status"]}:held`;

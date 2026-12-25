@@ -3,7 +3,12 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/provid
 import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
 import { describe, expect, it } from "vite-plus/test";
 
-import { findPromptLinkProjects, findPromptLinkPullRequestThread, parseNewThreadLink, resolvePromptLinkModelSelection } from "./promptLinks.ts";
+import {
+  findPromptLinkProjects,
+  findPromptLinkPullRequestThread,
+  parseNewThreadLink,
+  resolvePromptLinkModelSelection,
+} from "./promptLinks.ts";
 
 const github = (path: string) => ({
   host: "github.com",

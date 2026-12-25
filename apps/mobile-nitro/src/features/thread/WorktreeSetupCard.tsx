@@ -1,11 +1,19 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { type HeldWorktreeSetup, resolveVisibleWorktreeSetup, worktreeSetupAgentStarted } from "@t2code/client-runtime/worktree-setup";
+import {
+  type HeldWorktreeSetup,
+  resolveVisibleWorktreeSetup,
+  worktreeSetupAgentStarted,
+} from "@t2code/client-runtime/worktree-setup";
 import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { WORKTREE_SETUP_STAGE_ORDER, type WorktreeSetupSnapshot, type WorktreeSetupStage } from "@t2code/contracts/worktreeSetup";
+import {
+  WORKTREE_SETUP_STAGE_ORDER,
+  type WorktreeSetupSnapshot,
+  type WorktreeSetupStage,
+} from "@t2code/contracts/worktreeSetup";
 import { formatDuration, formatLiveDuration } from "@t2code/shared/orchestrationTimingCopy";
+import { T2UIKit } from "app-t2uikit";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { T2UIKit } from "app-t2uikit";
 import { msg, type Msg } from "gt-i18n";
 import { useState } from "react";
 import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";

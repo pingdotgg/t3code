@@ -9,7 +9,10 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
-import { DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS, currentDesktopBootstrapToken } from "@t2code/shared/desktopBootstrapToken";
+import {
+  DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS,
+  currentDesktopBootstrapToken,
+} from "@t2code/shared/desktopBootstrapToken";
 
 import * as ServerConfig from "../config.ts";
 import { MCP_APPROVAL_SUBJECT_PREFIX } from "../persistence/AuthPairingLinks.ts";

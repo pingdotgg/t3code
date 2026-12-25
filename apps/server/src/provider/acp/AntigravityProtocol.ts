@@ -1,20 +1,43 @@
-import type { ProviderApprovalOption, ProviderUserInputAnswers } from "@t2code/contracts/providerPolicy";
+import type {
+  ProviderApprovalOption,
+  ProviderUserInputAnswers,
+} from "@t2code/contracts/providerPolicy";
 import type { UserInputQuestion } from "@t2code/contracts/providerRuntime";
 import { isWorkspaceImagePreviewPath } from "@t2code/shared/filePreview";
 import { resolveT2McpToolId } from "@t2code/shared/t2McpToolPresentation";
-import { MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH, MAX_TOOL_OUTPUT_IMAGES } from "@t2code/shared/toolOutput";
+import {
+  MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
+  MAX_TOOL_OUTPUT_IMAGES,
+} from "@t2code/shared/toolOutput";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as AcpWireSchema from "effect-acp/schema-v1";
 
-import { ACP_RAW_INPUT_PATH_KEYS, acpChangedPathsOfToolCall } from "@t2code/provider-acp/server/clientPolicy";
-import type { AcpAdapterFlavor, AcpApprovalPresentation, AcpPromptSteerBoundary } from "@t2code/provider-acp/server/adapter";
+import {
+  ACP_RAW_INPUT_PATH_KEYS,
+  acpChangedPathsOfToolCall,
+} from "@t2code/provider-acp/server/clientPolicy";
+import type {
+  AcpAdapterFlavor,
+  AcpApprovalPresentation,
+  AcpPromptSteerBoundary,
+} from "@t2code/provider-acp/server/adapter";
 import { parseElicitationForm } from "@t2code/provider-acp/server/elicitationForm";
-import { extractMcpToolCallIdentity, extractPermissionFilePaths, type AcpPermissionRequest, type AcpToolCallState } from "@t2code/provider-acp/server/runtimeModel";
+import {
+  extractMcpToolCallIdentity,
+  extractPermissionFilePaths,
+  type AcpPermissionRequest,
+  type AcpToolCallState,
+} from "@t2code/provider-acp/server/runtimeModel";
 
-import { ANTIGRAVITY_EDIT_DIFF_OMITTED, antigravityEditPatch, isAntigravitySnippetPatch, readAntigravityPreEditFile } from "./AntigravityEditLocation.ts";
+import {
+  ANTIGRAVITY_EDIT_DIFF_OMITTED,
+  antigravityEditPatch,
+  isAntigravitySnippetPatch,
+  readAntigravityPreEditFile,
+} from "./AntigravityEditLocation.ts";
 
 const TOOL_TEXT_LIMIT = 8_000;
 const TOOL_TEXT_TRUNCATED = "[Earlier output truncated]\n\n";

@@ -1,5 +1,5 @@
 import { spaceAgentChanges, withSeenRevision } from "@t2code/client-runtime/spaces";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceActor, SpaceBlockId, SpacePageId } from "@t2code/contracts/spaces";
 import * as Schema from "effect/Schema";
 import { useEffect, useState } from "react";

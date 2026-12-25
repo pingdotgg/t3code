@@ -1,10 +1,27 @@
 import { ProjectId } from "@t2code/contracts/baseSchemas";
-import type { ThreadPullRequestLink, ThreadPullRequestSnapshot } from "@t2code/contracts/threadPullRequest";
-import { ProjectId, type ThreadPullRequestLink, type ThreadPullRequestSnapshot } from "@t2code/contracts";
+import type {
+  ThreadPullRequestLink,
+  ThreadPullRequestSnapshot,
+} from "@t2code/contracts/threadPullRequest";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 import { threadSearchPullRequests } from "@t2code/shared/threadPullRequests";
 
-import { applyThreadPullRequestLinkUpdate, isBranchPullRequestLinkedElsewhere, legacyThreadPullRequestKey, linkedPullRequestMenuIcon, linkedPullRequestMenuTitle, openFirstPullRequestListLines, pullRequestListLines, selectInlineLinkedPullRequests, threadPullRequestSearchTerms, resolveThreadCurrentPullRequest, resolveThreadPullRequestChains, resolveThreadPullRequestBadge, threadPullRequestKeysEqual, truncateEnd } from "./threadPullRequests.ts";
+import {
+  applyThreadPullRequestLinkUpdate,
+  isBranchPullRequestLinkedElsewhere,
+  legacyThreadPullRequestKey,
+  linkedPullRequestMenuIcon,
+  linkedPullRequestMenuTitle,
+  openFirstPullRequestListLines,
+  pullRequestListLines,
+  selectInlineLinkedPullRequests,
+  threadPullRequestSearchTerms,
+  resolveThreadCurrentPullRequest,
+  resolveThreadPullRequestChains,
+  resolveThreadPullRequestBadge,
+  threadPullRequestKeysEqual,
+  truncateEnd,
+} from "./threadPullRequests.ts";
 
 // Remove ES2023 array methods to match Hermes on mobile.
 beforeEach(() => {

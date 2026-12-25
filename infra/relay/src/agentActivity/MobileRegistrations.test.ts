@@ -8,7 +8,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import * as Devices from "./Devices.ts";
 import * as AgentActivityRows from "./AgentActivityRows.ts";
@@ -82,8 +82,7 @@ function makeAgentActivityRows(
   overrides: Partial<AgentActivityRows.AgentActivityRows["Service"]> = {},
 ): AgentActivityRows.AgentActivityRows["Service"] {
   return {
-    upsert: () => Effect.void,
-    remove: () => Effect.void,
+    write: () => Effect.succeed(true),
     prune: Effect.void,
     listForUser: () => {
       const activeState: RelayAgentActivityState = {
@@ -120,6 +119,7 @@ function makeEnvironmentLinks(
       ]),
     listForUser: () => Effect.succeed([]),
     getForUser: () => Effect.succeed(null),
+    getWithAllocationForUser: () => Effect.succeed(null),
     findActiveManagedForEnvironment: () => Effect.succeed([]),
     updateLiveActivityPreference: () => Effect.die("unexpected Live Activity preference update"),
     setHoldWebhooksWhileOffline: () => Effect.void,
@@ -151,6 +151,7 @@ const config = RelayConfiguration.RelayConfiguration.of({
     privateKey: Redacted.make("apns-private-key"),
   },
   clerkSecretKey: Redacted.make("clerk-secret"),
+  managedEndpointConnectorTokenKey: Redacted.make("connector-token-key"),
   clerkPublishableKey: "pk_test_test",
   clerkJwtAudience: "t2-code-relay",
   apnsDeliveryJobSigningSecret: Redacted.make("apns-job-secret"),

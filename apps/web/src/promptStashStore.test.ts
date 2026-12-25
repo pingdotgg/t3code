@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, MessageId, ThreadId } from "@t2code/contracts";
+import { EnvironmentId, MessageId, ThreadId } from "@t2code/contracts/baseSchemas";
 import {
   collectAssistantCitations,
   serializeAssistantCitation,

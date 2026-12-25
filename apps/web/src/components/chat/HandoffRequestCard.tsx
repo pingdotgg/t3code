@@ -1,7 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
-import { HANDOFF_LINK_DEFAULT_ACCESS, handoffLinkCandidates, handoffRequestDisplay, type HandoffRequestItem, handoffRequestTarget } from "@t2code/client-runtime/handoff-request";
+import {
+  HANDOFF_LINK_DEFAULT_ACCESS,
+  handoffLinkCandidates,
+  handoffRequestDisplay,
+  type HandoffRequestItem,
+  handoffRequestTarget,
+} from "@t2code/client-runtime/handoff-request";
 import { linkRequestFailureMessage } from "@t2code/client-runtime/link-request";
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { AuthAccessWriteScope, type AuthMcpClientAccess } from "@t2code/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import type { OrchestrationV2ProjectedTurnItem } from "@t2code/contracts/orchestrationV2";

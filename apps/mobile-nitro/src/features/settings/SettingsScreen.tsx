@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { languageSearchTerms } from "@t3tools/client-runtime/locales";
+import { languageSearchTerms } from "@t2code/client-runtime/locales";
 import { msg, type Msg } from "gt-i18n";
 import { useMemo, useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";

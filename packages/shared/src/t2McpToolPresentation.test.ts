@@ -140,6 +140,12 @@ describe("resolveT2McpSummaryAction", () => {
       "thread-transfers",
     );
     expect(resolveT2McpSummaryAction("t2_thread_configure", {})).toBe("thread-configuration");
+    expect(
+      resolveT2McpSummaryAction("t2_thread_configure", {
+        toolName: "t2_thread_configure",
+        args: { modelSelection: { provider: "codex", model: "gpt-5" } },
+      }),
+    ).toBe("thread-configure");
     expect(resolveT2McpSummaryAction("schedule_task", { scheduledTaskId: "task-1" })).toBe(
       "schedule-update",
     );

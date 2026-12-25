@@ -24,8 +24,20 @@ import * as ServerConfig from "../config.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
-import { connectSubcommands, disconnectCloud, headlessFlag, linkEnvironmentForConnect, requireConnectAllowed, runCloudCommand, waitForReachability } from "./connect.ts";
-import { connectRequestCommand, hostRequestFlags, requestHostEnrollment } from "./connectRequest.ts";
+import {
+  connectSubcommands,
+  disconnectCloud,
+  headlessFlag,
+  linkEnvironmentForConnect,
+  requireConnectAllowed,
+  runCloudCommand,
+  waitForReachability,
+} from "./connect.ts";
+import {
+  connectRequestCommand,
+  hostRequestFlags,
+  requestHostEnrollment,
+} from "./connectRequest.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
 import * as CliService from "./service.ts";
 import { createUpdateProgress } from "./updateProgress.ts";

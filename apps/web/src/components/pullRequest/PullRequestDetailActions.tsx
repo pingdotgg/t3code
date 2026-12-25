@@ -1,7 +1,19 @@
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import type { PullRequestAction, PullRequestMergeMethod, PullRequestRef, PullRequestUpdateMethod } from "@t2code/contracts/pullRequest";
+import type {
+  PullRequestAction,
+  PullRequestMergeMethod,
+  PullRequestRef,
+  PullRequestUpdateMethod,
+} from "@t2code/contracts/pullRequest";
 import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
-import { CheckIcon, ChevronDownIcon, FolderGit2Icon, GitBranchIcon, MessageSquareIcon, PlayIcon } from "lucide-react";
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  FolderGit2Icon,
+  GitBranchIcon,
+  MessageSquareIcon,
+  PlayIcon,
+} from "lucide-react";
 import { useMessages, msg, Select, T, useGT } from "gt-react";
 import { useId, useState, type ReactNode } from "react";
 
@@ -13,14 +25,26 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { Menu, MenuItem, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger } from "../ui/menu";
+import {
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSeparator,
+  MenuTrigger,
+} from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
 import { readableFailure, type resolvePullRequestPrimaryControl } from "./pullRequestDetail.logic";
 import { PullRequestGlyph } from "./pullRequestIcons";
 import { ApprovalNote, type resolvePullRequestState } from "./pullRequestPresentation";
 import type { PickableEnvironment } from "./pullRequestProjectAssignment.logic";
-import { pullRequestReviewKey, usePendingReviewComments, usePullRequestReviewStore } from "./pullRequestReviewStore";
+import {
+  pullRequestReviewKey,
+  usePendingReviewComments,
+  usePullRequestReviewStore,
+} from "./pullRequestReviewStore";
 import { useInlineActionConfirm } from "./useInlineActionConfirm";
 
 import type { ChangeRequestTermKind } from "./changeRequestTerm";

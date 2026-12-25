@@ -42,24 +42,53 @@ Tools that act as a running T2 thread (`delegate_task`, `create_threads`, `reque
 - Pass `projectId` or `threadId` explicitly (or `allProjects: true` on `t2_thread_list`).
 - **MCP Events (`io.modelcontextprotocol/events`)**: Bots can poll, stream, or subscribe via HTTPS webhooks (up to 1-hour leases; latest 1,000 milestones buffered in memory) for turn, approval, guest, PR watch, and workflow events. For local webhook testing, set `T2CODE_MCP_WEBHOOK_ALLOWED_HOSTS=localhost,127.0.0.1` on the server.
 
-## Host scripts (`T2 thread`)
+## Host scripts (`t2code thread`)
 
 On the server machine itself, drive threads directly without OAuth:
 
 ```sh
-id=$(t3 thread start . "Find why the tests are slow")
-t3 thread send "$id" "Now fix it" --wait
-t3 thread send "$id" "Start over: review the diff" --fresh
-t3 thread show "$id"
-t3 thread configure "$id" --provider codex --model gpt-5.5
-t3 thread settle "$id"
-t3 thread list
+id=$(t2code thread start . "Find why the tests are slow")
+t2code thread send "$id" "Now fix it" --wait
+t2code thread send "$id" "Start over: review the diff" --fresh
+t2code thread show "$id"
+t2code thread configure "$id" --provider codex --model gpt-5.5
+t2code thread settle "$id"
+t2code thread list
 ```
 
 - Pass `--worktree <base-branch>`, `--title` / `--generate-title`, `--provider <id> --model <slug>`, `--option id=value` (e.g. `reasoningEffort=high` for Codex, `effort=high` for Claude), or `-` to read the prompt from stdin.
 - `--wait` prints the reply and exits `1` on failure/stop or `2` when waiting for user input. Add `--json` for structured output including the thread ID.
-- `t3 thread configure` prints a thread's provider and model. With `--provider` and `--model` (and `--option`), it saves them right away, as the `t2_thread_configure` tool does. A running turn keeps its model, and the next turn uses the new one. A running turn blocks a provider change.
-- To start a fresh provider session in the same thread, pass `--fresh` to `t3 thread send`. The composer's `/clear` does not work here: `t3 thread send` passes it to the provider as ordinary message text.
-- `t3 thread list` shows a thread that asked a question as `needs input`. `t3 thread send` answers that question instead of queuing a new turn. With `--fresh` it exits with an error until the question is answered.
-- `t3 thread settle` moves a finished thread out of the active list, as Settle does in the app. A new message brings it back, or run `t3 thread unsettle`.
-- `t3 thread show --json` gives each message `createdBy` (`user`, `agent`, or `system`), `creationSource`, and `senderThreadId`. `creationSource` records how the message reached the thread (`web`, `mobile`, `mcp`, `provider`, or `server`). For messages sent from the composer, the web and desktop apps use `web` and the mobile app uses `mobile`. The Nitro mobile trial uses `mobile` for new chats and `web` for follow-ups. `mcp` covers sends from another thread, an outside agent, or a `t3 thread` command. A person's answer to an agent's question can have `creationSource` set to `server`. A `null` `createdBy` or `creationSource` means that detail is unknown. A `null` `senderThreadId` means no thread on this machine is recorded as the sender. A sender on a linked machine is not shown.
+- `t2code thread configure` prints a thread's provider and model. With `--provider` and `--model` (and `--option`), it saves them right away, as the `t2_thread_configure` tool does. A running turn keeps its model, and the next turn uses the new one. A running turn blocks a provider change.
+- To start a fresh provider session in the same thread, pass `--fresh` to `t2code thread send`. The composer's `/clear` does not work here: `t2code thread send` passes it to the provider as ordinary message text.
+- `t2code thread list` shows a thread that asked a question as `needs input`. `t2code thread send` answers that question instead of queuing a new turn. With `--fresh` it exits with an error until the question is answered.
+- `t2code thread settle` moves a finished thread out of the active list, as Settle does in the app. A new message brings it back, or run `t2code thread unsettle`.
+- `t2code thread show --json` gives each message `createdBy` (`user`, `agent`, or `system`), `creationSource`, and `senderThreadId`. `creationSource` records how the message reached the thread (`web`, `mobile`, `mcp`, `provider`, or `server`). For messages sent from the composer, the web and desktop apps use `web` and the mobile app uses `mobile`. The Nitro mobile trial uses `mobile` for new chats and `web` for follow-ups. `mcp` covers sends from another thread, an outside agent, or a `t2code thread` command. A person's answer to an agent's question can have `creationSource` set to `server`. A `null` `createdBy` or `creationSource` means that detail is unknown. A `null` `senderThreadId` means no thread on this machine is recorded as the sender. A sender on a linked machine is not shown.
+
+## Spaces
+
+Enable **Spaces** in **Settings → Labs** on the destination environment. A connected
+agent with Spaces access can search, read pages and blocks, resolve their current
+locations and capture bounded context. Read-only clients can inspect content and
+ready media; they cannot create or change documents, reserve uploads or finalize
+them. Editing requires a client allowed to write. If another editor changes the
+same revision, inspect the returned conflict and current content before choosing a
+new change. An uncertain write should be checked by its receipt before retrying.
+Edits an outside client makes are shown as edited by that client's name on the page, and the page owner can review them block by block and reject some. Agents can also add **Run agent** buttons to a database, which you click to start a session on a row.
+
+For an image, PDF or video, ask the agent to prepare a staged upload, then POST the
+original bytes to the returned relative URL on that environment's HTTP address.
+The upload needs the exact Content-Length; file bytes and server filesystem paths
+are not MCP arguments. Keep the same agent sign-in for upload creation, status and
+finalization. Reuse the same request ID for a retry of the same upload, check its
+status and finalize it before using the ready asset in a page. Finalization does
+not insert a block automatically. Upload grants expire after ten minutes, and the
+server enforces file-type, size and storage limits.
+
+Ready media can return metadata or a signed read URL, resolved against that same
+environment's HTTP address. Signed reads support downloads and byte ranges. Keep
+these bearer links private: anyone holding one can use it until it expires or the
+resource becomes unavailable. Revoking the agent's sign-in does not cancel an
+already issued link. Disabling Spaces or removing media can make a link unavailable
+before expiry. These links and context snapshots do not retain deleted media.
+
+For chat selection scope and child-page opt-in, see [Spaces context](./spaces.md#use-a-page-or-block-in-chat).

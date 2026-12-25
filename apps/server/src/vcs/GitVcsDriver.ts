@@ -19,17 +19,54 @@ import type * as Scope from "effect/Scope";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import type { WorktreeSubmodules } from "@t2code/contracts/environment";
-import { GitCommandError, type VcsSwitchRefInput, type VcsSwitchRefResult, type VcsCreateRefInput, type VcsCreateRefResult, type VcsCreateWorktreeInput, type VcsCreateWorktreeResult, type VcsInitInput, type VcsListRefsInput, type VcsListRefsResult, type VcsPullResult, type VcsRemoveWorktreeInput, type VcsStatusInput, type VcsStatusResult } from "@t2code/contracts/git";
-import type { ReviewBranchCommitsInput, ReviewBranchCommitsResult, ReviewDiffPreviewInput, ReviewDiffPreviewResult, ReviewDiffFileContentsInput, ReviewDiffFileContentsResult } from "@t2code/contracts/review";
-import { VcsCheckpointStorageError, VcsProcessExitError, VcsRepositoryDetectionError, VcsUnsupportedOperationError, type VcsError } from "@t2code/contracts/vcs";
+import {
+  GitCommandError,
+  type VcsSwitchRefInput,
+  type VcsSwitchRefResult,
+  type VcsCreateRefInput,
+  type VcsCreateRefResult,
+  type VcsCreateWorktreeInput,
+  type VcsCreateWorktreeResult,
+  type VcsInitInput,
+  type VcsListRefsInput,
+  type VcsListRefsResult,
+  type VcsPullResult,
+  type VcsRemoveWorktreeInput,
+  type VcsStatusInput,
+  type VcsStatusResult,
+} from "@t2code/contracts/git";
+import type {
+  ReviewBranchCommitsInput,
+  ReviewBranchCommitsResult,
+  ReviewDiffPreviewInput,
+  ReviewDiffPreviewResult,
+  ReviewDiffFileContentsInput,
+  ReviewDiffFileContentsResult,
+} from "@t2code/contracts/review";
+import {
+  VcsCheckpointStorageError,
+  VcsProcessExitError,
+  VcsRepositoryDetectionError,
+  VcsUnsupportedOperationError,
+  type VcsError,
+} from "@t2code/contracts/vcs";
 import { isMissingExecutable } from "@t2code/source-control-core/server/discovery";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { quoteGitPatchPath, unquoteGitPatchPath } from "@t2code/shared/gitPatchPath";
 import { parseGitfileTarget } from "../project/worktreeContainer.ts";
-import { makeGitVcsDriverCore, PATCH_RENDER_PREFIX_ARGS, splitNullSeparatedGitStdoutPaths } from "./GitVcsDriverCore.ts";
+import {
+  makeGitVcsDriverCore,
+  PATCH_RENDER_PREFIX_ARGS,
+  splitNullSeparatedGitStdoutPaths,
+} from "./GitVcsDriverCore.ts";
 import * as CheckoutCloner from "./CheckoutCloner.ts";
 import * as CheckpointCaptureIndex from "./checkpointCaptureIndex.ts";
-import { IN_PROCESS_INDEX_DIFF_MAX_BYTES, IN_PROCESS_INDEX_MAX_BYTES, indexHasAdditionalEntries, indexHasFlaggedEntries } from "./gitIndexStat.ts";
+import {
+  IN_PROCESS_INDEX_DIFF_MAX_BYTES,
+  IN_PROCESS_INDEX_MAX_BYTES,
+  indexHasAdditionalEntries,
+  indexHasFlaggedEntries,
+} from "./gitIndexStat.ts";
 import { releaseIndexLock } from "./gitIndexLock.ts";
 import * as VcsDriver from "./VcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
@@ -633,7 +670,7 @@ const CHECKPOINT_RECOVERY_MAX_CANDIDATES = 64;
 const CHECKPOINT_RECOVERY_TIMEOUT = "5 seconds";
 const CHECKPOINT_PREPARATION_TIMEOUT_MS = 5 * 60_000;
 const STALE_CHECKPOINT_SCRATCH_MAX_AGE_MS = 60 * 60_000;
-const CHECKPOINT_INDEX_PREFIX = "t3-checkpoint-index-t";
+const CHECKPOINT_INDEX_PREFIX = "t2-checkpoint-index-t";
 const parseCheckpointIndexCreatedAt = (name: string): number | null => {
   if (!name.startsWith(CHECKPOINT_INDEX_PREFIX)) return null;
   const rest = name.slice(CHECKPOINT_INDEX_PREFIX.length);
@@ -1592,7 +1629,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         Effect.orElseSucceed(() => false),
       );
     for (const [dir, prefix, recursive] of [
-      [sharedObjects, "tmp_objdir-t3-checkpoint-", true],
+      [sharedObjects, "tmp_objdir-t2-checkpoint-", true],
       [gitCommonDir, CHECKPOINT_INDEX_PREFIX, false],
     ] as const) {
       const entries = yield* fileSystem
@@ -3255,7 +3292,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           located.stdout.replace(/\n$/, ""),
         );
         const directory = yield* Effect.acquireRelease(
-          fileSystem.makeTempDirectory({ directory: path.dirname(index), prefix: "t3-index-" }),
+          fileSystem.makeTempDirectory({ directory: path.dirname(index), prefix: "t2-index-" }),
           (created) =>
             fileSystem.remove(created, { recursive: true }).pipe(Effect.ignore({ log: "Warn" })),
         );

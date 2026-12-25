@@ -2,7 +2,10 @@ import { AuthFilesystemReadScope } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { readEnvironmentScope } from "../../state/session";
 import { executeAtomQuery } from "@t2code/client-runtime/state/runtime";
-import { isWorkspaceBrowserPreviewPath, isWorkspaceImagePreviewPath } from "@t2code/shared/filePreview";
+import {
+  isWorkspaceBrowserPreviewPath,
+  isWorkspaceImagePreviewPath,
+} from "@t2code/shared/filePreview";
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import { projectEnvironment } from "../../state/projects";

@@ -1,5 +1,5 @@
 import { useGT, T } from "gt-react-native";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceBlock } from "@t2code/contracts/spaces";
 import type { SpacePageNavigationTarget } from "@t2code/client-runtime/spaces";
 import { View } from "react-native";

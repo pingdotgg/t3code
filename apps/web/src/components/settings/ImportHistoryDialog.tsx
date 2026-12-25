@@ -5,7 +5,8 @@ import { useGT, T, Var, useMessages } from "gt-react";
 import { CheckIcon } from "lucide-react";
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
 import { useRef, useState } from "react";
-import type { AgentSessionProjectCandidate, EnvironmentId } from "@t2code/contracts";
+import type { AgentSessionProjectCandidate } from "@t2code/contracts/agentSessions";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 
 import { readProjects } from "../../state/entities";
 import { agentSessionImport, agentSessionScan } from "../../state/agentSessions";

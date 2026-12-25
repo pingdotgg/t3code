@@ -5,8 +5,6 @@ import { Notice } from "../../components/ui/Notice";
 import { AuthSettingsWriteScope } from "@t2code/contracts/auth";
 import { isManagedSettingPath } from "@t2code/contracts/managedPolicy";
 import { type ServerSettingsPatch, DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
-import { SymbolView } from "../../components/ui/AppSymbol";
-import { AuthSettingsWriteScope, isManagedSettingPath, type ServerSettingsPatch } from "@t2code/contracts";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { AutoSettleDaysField } from "./components/AutoSettleDaysField";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -15,8 +13,6 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { ComponentProps } from "react";
 import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-
-import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts";
 import { supportsSharedSettingsSync } from "@t2code/client-runtime/state/shared-settings";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useEnvironments } from "../../state/environments";
@@ -28,7 +24,11 @@ import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { planAutoSettleSettingsSync, type AutoSettleSettings } from "./autoSettleSettingsSync";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
-import { managedSettingReason, resolveMobileSettingsTargets, uniformMobileSetting } from "./settings-scoped-server";
+import {
+  managedSettingReason,
+  resolveMobileSettingsTargets,
+  uniformMobileSetting,
+} from "./settings-scoped-server";
 
 export function SettingsLabsRouteScreen() {
   const m = useMessages();
@@ -117,6 +117,36 @@ export function SettingsLabsRouteScreen() {
         />
       </ScrollView>
     </SettingsScreen>
+  );
+}
+
+function LegacySettingsSection() {
+  const gt = useGT();
+
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const planModeEnabled =
+    AsyncResult.isSuccess(preferences) && preferences.value.planModeEnabled === true;
+
+  return (
+    <View className="gap-3">
+      <SettingsSection title={gt`Legacy`}>
+        <SettingsSwitchRow
+          icon="hammer"
+          label={gt`Plan Mode`}
+          value={planModeEnabled}
+          onValueChange={(value) => {
+            void savePreferences({ planModeEnabled: value });
+          }}
+        />
+      </SettingsSection>
+      <Text className="px-2 text-sm text-foreground-muted">
+        <T>
+          Opt into retired interfaces kept for compatibility. Plan Mode restores the Build/Plan
+          control; otherwise every task runs in Build mode.
+        </T>
+      </Text>
+    </View>
   );
 }
 

@@ -7,7 +7,11 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { TextGenerationError } from "@t2code/contracts/git";
 import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
 import { getModelSelectionStringOptionValue } from "@t2code/shared/model";
-import { brokenVersionDetail, noCompatibilityPolicy, type ProviderCompatibilityLookup } from "@t2code/provider-core/server/compatibility";
+import {
+  brokenVersionDetail,
+  noCompatibilityPolicy,
+  type ProviderCompatibilityLookup,
+} from "@t2code/provider-core/server/compatibility";
 import { parseGenericCliVersion } from "@t2code/provider-core/server/snapshotProbe";
 import type { PiSettings } from "../settings.ts";
 

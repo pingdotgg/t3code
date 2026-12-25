@@ -1,7 +1,6 @@
 import { useMessages } from "gt-react";
-import { AuthEnvironmentMaintainScope } from "@t2code/contracts/auth";
 import { hasFeatureFlag } from "@t2code/client-runtime/state/server";
-import { AuthEnvironmentMaintainScope } from "@t2code/contracts";
+import { AuthEnvironmentMaintainScope } from "@t2code/contracts/auth";
 
 import { usePrimaryCloudLinkState } from "~/cloud/cloudLinkState";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
@@ -14,7 +13,10 @@ import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
 import { isWslSettingsRowVisible } from "./ConnectionsSettings.logic";
 import { isProviderSettingsEnvironmentAvailable } from "@t2code/client-runtime/provider-instance-settings";
-import { filterAvailableSettingsSearchItems, getThreadAutoSettlementSearchAvailability } from "./settingsSearch";
+import {
+  filterAvailableSettingsSearchItems,
+  getThreadAutoSettlementSearchAvailability,
+} from "./settingsSearch";
 
 /** Any environment whose server enables secret providers; gates the Secrets page, nav and search. */
 export function useHasSecretProvidersEnvironment() {

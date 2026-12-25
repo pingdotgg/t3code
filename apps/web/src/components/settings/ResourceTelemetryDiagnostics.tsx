@@ -3,19 +3,46 @@ import { ProcessSignalActions } from "./ProcessSignalActions";
 import { AuthEnvironmentMaintainScope } from "@t2code/contracts/auth";
 import type { BackgroundBooleanState } from "@t2code/contracts/background";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import type { ResourceAttributionEntry, ResourceTelemetryAggregate, ResourceTelemetryHistoryBucket, ResourceTelemetryIoSemantics, ResourceTelemetryProcess, ResourceTelemetryProcessCategory, ResourceTelemetryProcessSummary, ResourceTelemetrySourceHealth, ResourceTelemetrySourceStatus } from "@t2code/contracts/resourceTelemetry";
+import type {
+  ResourceAttributionEntry,
+  ResourceTelemetryAggregate,
+  ResourceTelemetryHistoryBucket,
+  ResourceTelemetryIoSemantics,
+  ResourceTelemetryProcess,
+  ResourceTelemetryProcessCategory,
+  ResourceTelemetryProcessSummary,
+  ResourceTelemetrySourceHealth,
+  ResourceTelemetrySourceStatus,
+} from "@t2code/contracts/resourceTelemetry";
 import type { ServerProcessSignal } from "@t2code/contracts/server";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
-import { ActivityIcon, AlertTriangleIcon, BatteryIcon, CpuIcon, DatabaseIcon, GaugeIcon, HardDriveIcon, MemoryStickIcon, ChevronDownIcon, ChevronRightIcon } from "lucide-react";
+import {
+  ActivityIcon,
+  AlertTriangleIcon,
+  BatteryIcon,
+  CpuIcon,
+  DatabaseIcon,
+  GaugeIcon,
+  HardDriveIcon,
+  MemoryStickIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+} from "lucide-react";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { RegistryContext } from "@effect/atom-react";
 import { useContext, useRef, useState, type ReactNode } from "react";
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { mSource, msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 
-import { useResourceTelemetry, useResourceTelemetryHistory } from "../../lib/resourceTelemetryState";
+import {
+  useResourceTelemetry,
+  useResourceTelemetryHistory,
+} from "../../lib/resourceTelemetryState";
 import { cn } from "../../lib/utils";
 import { formatBytes, formatFixed } from "../../lib/formatBytes";
 import { ensureLocalApi } from "../../localApi";
@@ -27,7 +54,19 @@ import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { toastManager } from "../ui/toast";
-import { formatCpuPercent, formatCpuTime, formatDurationMicros, formatDurationSeconds, formatHistoryWindowLabel, formatSamplingStatus, processIdentityKey, resourceHistoryBarHeight, resourceHistoryCpuScaleMax, shouldShowResourceMonitorRetry, visibleResourceTelemetryProcesses } from "./ResourceTelemetryDiagnostics.logic";
+import {
+  formatCpuPercent,
+  formatCpuTime,
+  formatDurationMicros,
+  formatDurationSeconds,
+  formatHistoryWindowLabel,
+  formatSamplingStatus,
+  processIdentityKey,
+  resourceHistoryBarHeight,
+  resourceHistoryCpuScaleMax,
+  shouldShowResourceMonitorRetry,
+  visibleResourceTelemetryProcesses,
+} from "./ResourceTelemetryDiagnostics.logic";
 import { SettingsSection } from "./settingsLayout";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 

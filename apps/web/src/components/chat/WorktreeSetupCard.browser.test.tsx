@@ -1,4 +1,5 @@
-import { ThreadId, type WorktreeSetupSnapshot } from "@t2code/contracts";
+import { ThreadId } from "@t2code/contracts/baseSchemas";
+import type { WorktreeSetupSnapshot } from "@t2code/contracts/worktreeSetup";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, fakeTimers, render } from "../../../test/render";

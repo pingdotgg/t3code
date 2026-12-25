@@ -1,8 +1,18 @@
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import { ProviderReplayEntry, type ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
+import {
+  ProviderReplayEntry,
+  type ProviderReplayTranscript,
+} from "@t2code/contracts/orchestrationV2";
 import type { ProviderApprovalDecision } from "@t2code/contracts/providerPolicy";
 import { ClaudeSettings } from "@t2code/contracts/settings";
-import { query, type CanUseTool, type PermissionResult, type SDKAssistantMessage, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import {
+  query,
+  type CanUseTool,
+  type PermissionResult,
+  type SDKAssistantMessage,
+  type SDKMessage,
+  type SDKUserMessage,
+} from "@anthropic-ai/claude-agent-sdk";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t2code/shared/HostProcess";
@@ -19,7 +29,10 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../../config.ts";
-import { isWindowsClaudeLauncherShimPath, resolveClaudeSdkExecutablePath } from "../../provider/Drivers/ClaudeExecutable.ts";
+import {
+  isWindowsClaudeLauncherShimPath,
+  resolveClaudeSdkExecutablePath,
+} from "../../provider/Drivers/ClaudeExecutable.ts";
 import * as ClaudeAdapter from "./ClaudeAdapter.ts";
 import { claudeTaskOutputRoot } from "./ClaudeTaskOutputTail.ts";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
@@ -27,7 +40,10 @@ import * as ProviderInstallationGate from "../../provider/ProviderInstallationGa
 import { ProviderAdapterDriverCreateError } from "@t2code/provider-core/server/adapterDriver";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import { randomUuidV4 } from "@t2code/provider-core/server/randomUuid";
-import { makeReplayServerConfig, type OrchestratorV2ProviderReplayHarness } from "../../../testkit/ProviderReplayHarness.ts";
+import {
+  makeReplayServerConfig,
+  type OrchestratorV2ProviderReplayHarness,
+} from "../../../testkit/ProviderReplayHarness.ts";
 import type { ProviderReplayGate } from "@t2code/provider-testing/replayGate";
 
 export const CLAUDE_AGENT_SDK_REPLAY_PROTOCOL = "claude-agent-sdk.query" as const;

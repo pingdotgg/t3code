@@ -4,7 +4,19 @@ import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
 import { expect, it } from "vite-plus/test";
 
 import { composerTargetKey, useComposerDraftStore } from "../../composerDraftStore";
-import { addPreparingComposerImages, cancelHeldComposerSend, cancelPreparingComposerImages, getPreparingComposerImages, holdComposerSend, joinPreparedImagesToDraft, movedPreparingImageThread, movePreparingComposerImagesToThread, removePreparingComposerImages, returnPreparingComposerImagesFromThread, watchComposerSendEdits } from "./preparingComposerImages";
+import {
+  addPreparingComposerImages,
+  cancelHeldComposerSend,
+  cancelPreparingComposerImages,
+  getPreparingComposerImages,
+  holdComposerSend,
+  joinPreparedImagesToDraft,
+  movedPreparingImageThread,
+  movePreparingComposerImagesToThread,
+  removePreparingComposerImages,
+  returnPreparingComposerImagesFromThread,
+  watchComposerSendEdits,
+} from "./preparingComposerImages";
 
 function preparingImage(id: string) {
   return { id, name: `${id}.png`, file: new File(["png"], `${id}.png`), hidden: false };

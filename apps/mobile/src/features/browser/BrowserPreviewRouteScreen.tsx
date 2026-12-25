@@ -22,7 +22,11 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import { BrowserChrome } from "./BrowserBar";
 import { BrowserTabMenu } from "./BrowserTabMenu";
 import { browserTabTitle, browserTabUrl, latestBrowserTab } from "./browserTabs";
-import { PreviewStreamWebView, type PreviewPictureInPictureState, type PreviewStreamRef } from "./PreviewStreamWebView";
+import {
+  PreviewStreamWebView,
+  type PreviewPictureInPictureState,
+  type PreviewStreamRef,
+} from "./PreviewStreamWebView";
 
 const NO_PICTURE_IN_PICTURE: PreviewPictureInPictureState = { supported: false, active: false };
 

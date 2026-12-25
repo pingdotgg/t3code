@@ -9,15 +9,18 @@ import {
   type SpacePageGetResult,
   type SpacePageSummary,
 } from "@t2code/contracts/spaces";
-import { EnvironmentId, WS_METHODS } from "@t2code/contracts";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { WS_METHODS } from "@t2code/contracts/rpc";
 import * as Deferred from "effect/Deferred";
-import { MixedScheduler } from "effect/Scheduler";
+import * as Scheduler from "effect/Scheduler";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import {
   AVAILABLE_CONNECTION_STATE,
   PrimaryConnectionTarget,
@@ -281,7 +284,7 @@ const setupLocationRuntime = Effect.fn("SpacePageLocationTest.setupRuntime")(fun
     followStream,
     stateChanges: () => SubscriptionRef.changes(state),
   } as unknown as EnvironmentRegistry["Service"]);
-  const cleanup = new MixedScheduler("async").makeDispatcher();
+  const cleanup = new Scheduler.MixedScheduler("async").makeDispatcher();
   const registry = AtomRegistry.make({
     scheduleTask: (task) => {
       let active = true;

@@ -1,16 +1,37 @@
 import { PositiveInt, TrimmedNonEmptyString, ThreadId } from "@t2code/contracts/baseSchemas";
 import { GitCommandFailureReason, GitManagerFailureReason } from "@t2code/contracts/git";
-import { OrchestratorMcpEnvironmentTarget, OrchestratorMcpFailure } from "@t2code/contracts/orchestratorMcp";
+import {
+  OrchestratorMcpEnvironmentTarget,
+  OrchestratorMcpFailure,
+} from "@t2code/contracts/orchestratorMcp";
 import { McpCapabilityUnavailableError } from "@t2code/contracts/previewAutomation";
-import { PullRequestCheck, PullRequestCommentKind, PullRequestChecksState, PullRequestInvolvement, PullRequestListState, PullRequestMergeability, PullRequestMergeMethod, PullRequestReviewVerdict, PullRequestReviewDecision, PullRequestState, PullRequestUnavailableError, PullRequestVisibility } from "@t2code/contracts/pullRequest";
-import { PullRequestReviewGuide, PullRequestReviewGuideRun } from "@t2code/contracts/pullRequestReviewGuide";
+import {
+  PullRequestCheck,
+  PullRequestCommentKind,
+  PullRequestChecksState,
+  PullRequestInvolvement,
+  PullRequestListState,
+  PullRequestMergeability,
+  PullRequestMergeMethod,
+  PullRequestReviewVerdict,
+  PullRequestReviewDecision,
+  PullRequestState,
+  PullRequestUnavailableError,
+  PullRequestVisibility,
+} from "@t2code/contracts/pullRequest";
+import {
+  PullRequestReviewGuide,
+  PullRequestReviewGuideRun,
+} from "@t2code/contracts/pullRequestReviewGuide";
 import { SourceControlFailureReason } from "@t2code/contracts/sourceControl";
-import { PullRequestWatchUntil, ThreadPullRequestLinkSource } from "@t2code/contracts/threadPullRequest";
+import {
+  PullRequestWatchUntil,
+  ThreadPullRequestLinkSource,
+} from "@t2code/contracts/threadPullRequest";
 import * as Schema from "effect/Schema";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
-
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as ToolFailures from "../../ToolFailures.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
@@ -18,7 +39,14 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 import * as GitManager from "../../../git/GitManager.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
-import { PullRequestBranchHasNoneError, PullRequestUrlInvalidError, PullRequestTargetIncompleteError, PullRequestHostRequiredError, PullRequestUrlUnavailableError, PullRequestRepositoryInvalidError } from "../../../pullRequest/pullRequestTarget.ts";
+import {
+  PullRequestBranchHasNoneError,
+  PullRequestUrlInvalidError,
+  PullRequestTargetIncompleteError,
+  PullRequestHostRequiredError,
+  PullRequestUrlUnavailableError,
+  PullRequestRepositoryInvalidError,
+} from "../../../pullRequest/pullRequestTarget.ts";
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
 

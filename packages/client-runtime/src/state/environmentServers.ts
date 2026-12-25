@@ -1,7 +1,16 @@
 import { type EnvironmentId, TrimmedNonEmptyString } from "@t2code/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { WS_METHODS } from "@t2code/contracts/rpc";
-import { isProviderWorkspaceSnapshotPending, type ServerConfig, type ServerConfigStreamEvent, type ServerLifecycleLegacyThreadMigrationPayload, type ServerLifecycleReadyPayload, type ServerLifecycleWelcomePayload, type ServerSelfUpdateOutcome, type ServerProviderWorkspaceSnapshot } from "@t2code/contracts/server";
+import {
+  isProviderWorkspaceSnapshotPending,
+  type ServerConfig,
+  type ServerConfigStreamEvent,
+  type ServerLifecycleLegacyThreadMigrationPayload,
+  type ServerLifecycleReadyPayload,
+  type ServerLifecycleWelcomePayload,
+  type ServerSelfUpdateOutcome,
+  type ServerProviderWorkspaceSnapshot,
+} from "@t2code/contracts/server";
 import { SERVER_SETTINGS_DEFAULTS_DIGEST } from "@t2code/contracts/settings";
 import { KEYBINDINGS_DEFAULTS_DIGEST } from "@t2code/shared/keybindings";
 import * as Clock from "effect/Clock";
@@ -30,7 +39,12 @@ import { runCachePersistence } from "./cachePersistence.ts";
 import * as EnvironmentSessions from "./environmentSessions.ts";
 import { followStreamInEnvironment, removedEnvironmentIds } from "./environmentStreams.ts";
 import { persistQuery } from "./queryPersistence.ts";
-import { applyServerConfigProjection, reuseUnchanged, type ServerConfigProjection, withoutEnvironmentThemes } from "./serverConfigProjection.ts";
+import {
+  applyServerConfigProjection,
+  reuseUnchanged,
+  type ServerConfigProjection,
+  withoutEnvironmentThemes,
+} from "./serverConfigProjection.ts";
 
 const cachedConfigSnapshotEvent = (config: ServerConfig): ServerConfigStreamEvent => ({
   version: 1,

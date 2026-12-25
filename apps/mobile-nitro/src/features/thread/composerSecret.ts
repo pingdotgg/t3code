@@ -1,4 +1,9 @@
-import { pastedSecretReference, pastedSecretReferenceFiles, type pastedSecretsInEdit, uniquePastedSecretName } from "@t2code/client-runtime/secret-request";
+import {
+  pastedSecretReference,
+  pastedSecretReferenceFiles,
+  type pastedSecretsInEdit,
+  uniquePastedSecretName,
+} from "@t2code/client-runtime/secret-request";
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { msg } from "gt-i18n";

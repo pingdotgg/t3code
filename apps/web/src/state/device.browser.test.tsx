@@ -9,7 +9,10 @@ import { page } from "vite-plus/test/browser";
 import { useEffect } from "react";
 
 import { act, render } from "../../test/render";
-import { startAgentOpenedPreviews, resetDeviceSessionBaselinesForTests } from "../components/preview/agentOpenedPreviews";
+import {
+  startAgentOpenedPreviews,
+  resetDeviceSessionBaselinesForTests,
+} from "../components/preview/agentOpenedPreviews";
 import { usePreviewMiniPlayerStore } from "../previewMiniPlayerStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { deviceEnvironment, useDeviceState } from "./device";

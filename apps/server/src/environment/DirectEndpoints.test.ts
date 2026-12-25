@@ -553,6 +553,7 @@ describe("DirectEndpoints over T2 Connect", () => {
             })),
           ).pipe(Layer.provide(layerServeConfig("127.0.0.1"))),
           Layer.succeed(ServerEnvironment.ServerEnvironment, {
+            setEnvironmentLabel: () => Effect.die("unused"),
             getEnvironmentId: Effect.succeed(EnvironmentId.make("connect-test")),
             getDescriptor: Effect.die("unused"),
           }),
@@ -600,7 +601,7 @@ describe("DirectEndpoints over T2 Connect", () => {
       yield* Queue.offer(tunnelWanted, true);
       expect(yield* Queue.take(listened)).toEqual(["192.168.1.10", "100.101.102.103"]);
       expect(yield* service.resolve()).toEqual([
-        { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
+        { kind: "lan", httpBaseUrl: "http://192.168.1.10:3772/" },
       ]);
       yield* Queue.take(listened);
 

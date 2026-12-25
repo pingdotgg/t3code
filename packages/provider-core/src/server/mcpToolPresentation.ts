@@ -1,5 +1,8 @@
 import type { ToolActivityIcon, ToolActivitySource } from "@t2code/contracts/providerRuntime";
-import { isT2McpServerName, resolveT2McpToolDefinition } from "@t2code/shared/t2McpToolPresentation";
+import {
+  isT2McpServerName,
+  resolveT2McpToolDefinition,
+} from "@t2code/shared/t2McpToolPresentation";
 
 export function normalizeMcpText(value: unknown, maxLength = 160): string | undefined {
   if (typeof value !== "string") return undefined;

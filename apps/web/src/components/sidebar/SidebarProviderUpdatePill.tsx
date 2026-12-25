@@ -6,8 +6,14 @@ import { CircleCheckIcon, DownloadIcon, TriangleAlertIcon, XIcon } from "lucide-
 import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useState, type CSSProperties } from "react";
 
-import { primaryServerProvidersAtom, primaryServerProvidersIgnoringCheckedAtAtom } from "../../state/server";
-import { getProviderUpdateSidebarPillView, type ProviderUpdateSidebarPillView } from "../ProviderUpdateLaunchNotification.logic";
+import {
+  primaryServerProvidersAtom,
+  primaryServerProvidersIgnoringCheckedAtAtom,
+} from "../../state/server";
+import {
+  getProviderUpdateSidebarPillView,
+  type ProviderUpdateSidebarPillView,
+} from "../ProviderUpdateLaunchNotification.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 // Matches the pill's `duration-180` class.

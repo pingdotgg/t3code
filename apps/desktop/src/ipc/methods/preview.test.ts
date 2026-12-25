@@ -1,5 +1,8 @@
 import { it as effectIt } from "@effect/vitest";
-import { DEFAULT_BROWSER_PROFILE_ID, INCOGNITO_BROWSER_PROFILE_ID } from "@t2code/contracts/browserProfile";
+import {
+  DEFAULT_BROWSER_PROFILE_ID,
+  INCOGNITO_BROWSER_PROFILE_ID,
+} from "@t2code/contracts/browserProfile";
 import { PreviewCaptureFailure } from "@t2code/contracts/previewCapture";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

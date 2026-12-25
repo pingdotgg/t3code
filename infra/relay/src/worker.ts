@@ -10,7 +10,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as HttpMiddleware from "effect/http/HttpMiddleware";
-
 import * as AccountEmails from "./accounts/AccountEmails.ts";
 import * as AgentActivityPublisher from "./agentActivity/AgentActivityPublisher.ts";
 import * as ApnsDeliveries from "./agentActivity/ApnsDeliveries.ts";
@@ -233,9 +232,6 @@ export const layer = Api.make(
         legacyManagedEndpointCleanupMode,
         ...(legacyTunnelGraceMinutes === undefined ? {} : { legacyTunnelGraceMinutes }),
         managedEndpointConnectorTokenKey: yield* connectorTokenKey,
-        ...(t3ChatLinkSecret
-          ? { t3Chat: { baseUrl: t3ChatBaseUrl, linkSecret: t3ChatLinkSecret } }
-          : {}),
       });
     });
 

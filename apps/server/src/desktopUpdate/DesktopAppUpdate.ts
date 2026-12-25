@@ -1,6 +1,10 @@
 import type { DesktopUpdateState } from "@t2code/contracts/ipc";
 import type { DesktopUpdateStatusReport } from "@t2code/contracts/resourceTelemetry";
-import { ServerSelfUpdateError, type ServerSelfUpdateProgressStage, type ServerSelfUpdateResult } from "@t2code/contracts/server";
+import {
+  ServerSelfUpdateError,
+  type ServerSelfUpdateProgressStage,
+  type ServerSelfUpdateResult,
+} from "@t2code/contracts/server";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";

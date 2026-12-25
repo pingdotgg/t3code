@@ -1,5 +1,5 @@
 import { type Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { Schema } from "effect";
+import * as Schema from "effect/Schema";
 import { isKnownSpaceBlock, type SpaceMutation } from "@t2code/client-runtime/spaces";
 import {
   SpaceBlock,

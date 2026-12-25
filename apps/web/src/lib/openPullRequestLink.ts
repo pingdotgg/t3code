@@ -8,7 +8,10 @@ import { useNavigate, useRouter } from "@tanstack/react-router";
 import { type MouseEvent } from "react";
 import { useMessages, msg } from "gt-react";
 
-import { resolveChangeRequestLinkTarget, resolvePullRequestPreviewTarget } from "@t2code/client-runtime/change-request-links";
+import {
+  resolveChangeRequestLinkTarget,
+  resolvePullRequestPreviewTarget,
+} from "@t2code/client-runtime/change-request-links";
 
 import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
 
@@ -18,7 +21,11 @@ import { useClientSettings } from "../hooks/useSettings";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 
 import { PULL_REQUESTS_PANEL_REF, rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
-import { selectThreadBranchBaseRef, selectThreadDiffPanelSelection, useDiffPanelStore } from "../diffPanelStore";
+import {
+  selectThreadBranchBaseRef,
+  selectThreadDiffPanelSelection,
+  useDiffPanelStore,
+} from "../diffPanelStore";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readProject, readProjects, readThreadShell, useProjects } from "../state/entities";

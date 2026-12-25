@@ -1,4 +1,5 @@
-import { SPACE_PAGE_SHARE_PAGE_PATH, type ScopedThreadRef } from "@t2code/contracts";
+import { SPACE_PAGE_SHARE_PAGE_PATH } from "@t2code/contracts/spacePageShare";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { useNavigate, useRouter, type AnyRouter } from "@tanstack/react-router";
 
 import { GUEST_PAGE_PATH } from "../../guestPage";

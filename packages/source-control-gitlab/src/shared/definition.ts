@@ -1,5 +1,17 @@
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
-import { buildCommitUrl, changeRequestUrlBelow, defineSourceControl, isChangeRequestInProjectRepository, isChangeRequestOnProjectHost, parseChangeRequestPath, parseIssuePath, parseCommitPath, repositoryUrlFromPagePath, projectChangeRequestHost, remoteWebOrigin } from "@t2code/source-control-core/shared/definition";
+import {
+  buildCommitUrl,
+  changeRequestUrlBelow,
+  defineSourceControl,
+  isChangeRequestInProjectRepository,
+  isChangeRequestOnProjectHost,
+  parseChangeRequestPath,
+  parseIssuePath,
+  parseCommitPath,
+  repositoryUrlFromPagePath,
+  projectChangeRequestHost,
+  remoteWebOrigin,
+} from "@t2code/source-control-core/shared/definition";
 import { gitLabMediaUrl, isGitLabProjectRelativePath } from "./gitLabMedia.ts";
 import { icon } from "./icon.ts";
 import { gitLabReferenceAutolinks } from "./referenceAutolinks.ts";

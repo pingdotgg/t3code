@@ -3,7 +3,11 @@ import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { RelayAgentActivityState } from "@t2code/contracts/relay";
 import { makeAggregateState } from "./agentActivityAggregate.ts";
 import * as AgentActivityAlerts from "./agentActivityAlerts.ts";
-import { attentionTransitionRows, terminalTransitionRows, shouldAlertForActivity } from "./agentActivityAlerts.ts";
+import {
+  attentionTransitionRows,
+  terminalTransitionRows,
+  shouldAlertForActivity,
+} from "./agentActivityAlerts.ts";
 import { androidActivityData, fitFcmData } from "./fcmPayloads.ts";
 
 const state: RelayAgentActivityState = {

@@ -1,7 +1,10 @@
 import { RegistryContext } from "@effect/atom-react";
 import { AuthStandardClientScopes } from "@t2code/contracts/auth";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { managedCapabilityDenial, type ManagedPolicySummary } from "@t2code/contracts/managedPolicy";
+import {
+  managedCapabilityDenial,
+  type ManagedPolicySummary,
+} from "@t2code/contracts/managedPolicy";
 import type * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -152,7 +155,7 @@ describe("PairingLinkListRow", () => {
   it("confirms only the button whose value was copied", async () => {
     using _write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
     await using screen = await renderRow({
-      endpointUrl: "http://192.168.1.5:3773",
+      endpointUrl: "http://192.168.1.5:3772",
       shareOpen: true,
     });
 
@@ -167,7 +170,7 @@ describe("PairingLinkListRow", () => {
       .spyOn(navigator.clipboard, "writeText")
       .mockRejectedValue(new DOMException("Denied", "NotAllowedError"));
     using execCommand = vi.spyOn(document, "execCommand").mockReturnValue(true);
-    const options = { endpointUrl: "http://192.168.1.5:3773", shareOpen: false };
+    const options = { endpointUrl: "http://192.168.1.5:3772", shareOpen: false };
     await using screen = await renderRow(options);
     await expect.element(screen.getByRole("button", { name: "Copy link" })).not.toBeInTheDocument();
 

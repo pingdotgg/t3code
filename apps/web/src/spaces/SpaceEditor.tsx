@@ -11,7 +11,7 @@ import {
 } from "react";
 import { Plugin } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
-import type { ScopedThreadRef } from "@t2code/contracts";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { SpaceAtomContext, SpaceMediaWritableContext } from "./SpaceAtomView";
 import { type SpaceBlock, type SpaceBlockId } from "@t2code/contracts/spaces";
 import { Button } from "~/components/ui/button";

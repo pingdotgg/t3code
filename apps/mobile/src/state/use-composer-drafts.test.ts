@@ -1,22 +1,99 @@
 import { PrimaryConnectionTarget } from "@t2code/client-runtime/connection";
 import { createEnvironmentThreadShellAtoms } from "@t2code/client-runtime/state/threads";
-import { applyShellStreamEvent, createEnvironmentSnapshotAtom, EMPTY_SHELL_STATE, type EnvironmentShellState, type EnvironmentShellStatus } from "@t2code/client-runtime/state/shell";
-import { v2ShellSnapshot, v2ThreadShell } from "../../../../packages/client-runtime/src/state/orchestrationV2TestFixtures";
+import {
+  applyShellStreamEvent,
+  createEnvironmentSnapshotAtom,
+  EMPTY_SHELL_STATE,
+  type EnvironmentShellState,
+  type EnvironmentShellStatus,
+} from "@t2code/client-runtime/state/shell";
+import {
+  v2ShellSnapshot,
+  v2ThreadShell,
+} from "../../../../packages/client-runtime/src/state/orchestrationV2TestFixtures";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, describe, expect, it } from "@effect/vitest";
-import { CommandId, EnvironmentId, MessageId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ThreadId,
+  RunId,
+} from "@t2code/contracts/baseSchemas";
 import { ComposerContextId } from "@t2code/contracts/composerContext";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import type { OrchestrationV2ThreadShell, OrchestrationV2ShellSnapshot } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2ThreadShell,
+  OrchestrationV2ShellSnapshot,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { RunId } from "@t2code/contracts";
 import { onTestFinished, vi } from "vite-plus/test";
-
 import { buildIncomingShareDraft } from "../features/sharing/incoming-share-model";
 import { composerContextSendBlockReason } from "../lib/composerContext";
+import type { DraftComposerAttachment } from "../lib/composerImages";
+import {
+  formatComposerContextReference,
+  collectComposerContextReferences,
+} from "@t2code/shared/composerContextReferences";
+import { appAtomRegistry } from "./atom-registry";
+import { moveQuestionAttachmentsToThread } from "./question-attachment-preparation";
+import { threadOutboxManager } from "./thread-outbox";
+import {
+  appendComposerDraftAttachments,
+  captureComposerDraftInsertion,
+  countComposerDraftAttachmentsAfterSelection,
+  getComposerDraftAfterSelection,
+  archiveCloudComposerDrafts,
+  clearComposerDraftContent,
+  clearComposerDraftContentState,
+  subscribeComposerDraftModelReconciliation,
+  clearComposerDraftsEnvironment,
+  composerDraftsAtom,
+  composerCloudDraftsAtom,
+  createNewTaskDraft,
+  createComposerDraftContextHistory,
+  findLocalComposerClipboardAttachment,
+  setComposerDraftContext,
+  decodePersistedComposerState,
+  ensureComposerDraftsLoaded,
+  type ComposerDraft,
+  findNewTaskDraftKeys,
+  flushComposerDrafts,
+  getComposerCloudAccountId,
+  getComposerDraftSnapshot,
+  mergeComposerDraftContentState,
+  migrateLegacyNewTaskDraft,
+  modelOptionMemoryAtom,
+  releaseUnusedComposerAttachmentFiles,
+  removeComposerDraftsForEnvironment,
+  replaceComposerDraftAttachments,
+  resetComposerDraftsLoadState,
+  restoreCloudComposerDrafts,
+  retargetNewTaskDraft,
+  setComposerDraftText,
+  cutComposerDraftImageIds,
+  insertComposerDraftContext,
+  rememberComposerDraftSelection,
+  setComposerDraftAttachmentUpload,
+  waitForComposerDraftsLoaded,
+  stickyComposerModelSelectionAtom,
+  undoComposerDraftMergeState,
+  updateComposerDraftSettings,
+  ComposerDraftPersistenceError,
+  mergeComposerDraftContent,
+  sameComposerDraftState,
+  setComposerDraftContextDraft,
+  setComposerDraftSpaceIncludeChildPages,
+} from "./use-composer-drafts";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import { SpacePageId } from "@t2code/contracts/spaces";
+import { beginQueuedRunEdit, getQueuedRunEdit, queuedEditDraftKey } from "./queued-run-edit";
+import { retainComposerAttachmentFileForPreview } from "../lib/composerAttachmentPreviewRetention";
 
 const composerDraftFileMocks = vi.hoisted(() => {
   let document = JSON.stringify({ schemaVersion: 1, drafts: {} });
@@ -168,18 +245,6 @@ vi.mock("../lib/attachmentUpload", () => ({
 vi.mock("../features/sharing/incoming-share-storage", () => ({
   loadIncomingShareDrafts: incomingShareStorageMocks.load,
 }));
-
-import type { DraftComposerAttachment } from "../lib/composerImages";
-import { collectComposerContextReferences, formatComposerContextReference } from "@t2code/shared/composerContextReferences";
-import { appAtomRegistry } from "./atom-registry";
-import { moveQuestionAttachmentsToThread } from "./question-attachment-preparation";
-import { threadOutboxManager } from "./thread-outbox";
-import { appendComposerDraftAttachments, captureComposerDraftInsertion, countComposerDraftAttachmentsAfterSelection, getComposerDraftAfterSelection, archiveCloudComposerDrafts, clearComposerDraftContent, clearComposerDraftContentState, subscribeComposerDraftModelReconciliation, clearComposerDraftsEnvironment, composerDraftsAtom, composerCloudDraftsAtom, createNewTaskDraft, createComposerDraftContextHistory, findLocalComposerClipboardAttachment, setComposerDraftContext, decodePersistedComposerState, ensureComposerDraftsLoaded, type ComposerDraft, findNewTaskDraftKeys, flushComposerDrafts, getComposerCloudAccountId, getComposerDraftSnapshot, mergeComposerDraftContentState, migrateLegacyNewTaskDraft, modelOptionMemoryAtom, releaseUnusedComposerAttachmentFiles, removeComposerDraftsForEnvironment, replaceComposerDraftAttachments, resetComposerDraftsLoadState, restoreCloudComposerDrafts, retargetNewTaskDraft, setComposerDraftText, insertComposerDraftContext, rememberComposerDraftSelection, setComposerDraftAttachmentUpload, waitForComposerDraftsLoaded, stickyComposerModelSelectionAtom, undoComposerDraftMergeState, updateComposerDraftSettings, ComposerDraftPersistenceError, mergeComposerDraftContent, setComposerDraftContextDraft, setComposerDraftSpaceIncludeChildPages, sameComposerDraftState, cutComposerDraftImageIds } from "./use-composer-drafts";
-import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
-import { SpacePageId } from "@t2code/contracts/spaces";
-import { beginQueuedRunEdit, getQueuedRunEdit, queuedEditDraftKey } from "./queued-run-edit";
-import { retainComposerAttachmentFileForPreview } from "../lib/composerAttachmentPreviewRetention";
 
 const DRAFT: ComposerDraft = {
   text: "hello",
@@ -2001,7 +2066,7 @@ describe("mobile composer drafts", () => {
       name: "plan.pdf",
       mimeType: "application/pdf",
       sizeBytes: 42,
-      fileUri: "file:///documents/t3-composer-attachments/plan.pdf",
+      fileUri: "file:///documents/t2-composer-attachments/plan.pdf",
     };
     const unreadable = {
       text: "Saved by another build",

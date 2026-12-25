@@ -1,10 +1,22 @@
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { PullRequestListEntry, PullRequestSummary } from "@t2code/contracts/pullRequest";
 import { textDirection } from "~/textDirection";
-import { ArrowLeftIcon, ChevronRightIcon, EllipsisIcon, ExternalLinkIcon, PanelRightIcon, TagIcon, UserPlusIcon, UsersIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ChevronRightIcon,
+  EllipsisIcon,
+  ExternalLinkIcon,
+  PanelRightIcon,
+  TagIcon,
+  UserPlusIcon,
+  UsersIcon,
+} from "lucide-react";
 import { msg, T, useGT, useMessages, Var, select, plural, part } from "gt-react";
 import type { ReactNode } from "react";
-import { sourceControlClients, type ChangeRequestTerminology } from "@t2code/client-runtime/source-control-clients";
+import {
+  sourceControlClients,
+  type ChangeRequestTerminology,
+} from "@t2code/client-runtime/source-control-clients";
 
 import { useOpenLink } from "~/browser/useOpenLink";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -14,8 +26,19 @@ import { RelativeTime } from "~/components/RelativeTime";
 import { Button, InlineButton } from "../ui/button";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { PullRequestCopyableCode } from "./PullRequestCopyableCode";
-import { PullRequestChecksStatusLine, PullRequestDetailHeaderBody, PullRequestDetailTabBar, PullRequestDetailTitleRow } from "./PullRequestDetailLayout";
-import { PullRequestActorLabel, PullRequestDiffStat, PullRequestLabelChip, pullRequestChecksStatePresentation, resolvePullRequestState } from "./pullRequestPresentation";
+import {
+  PullRequestChecksStatusLine,
+  PullRequestDetailHeaderBody,
+  PullRequestDetailTabBar,
+  PullRequestDetailTitleRow,
+} from "./PullRequestDetailLayout";
+import {
+  PullRequestActorLabel,
+  PullRequestDiffStat,
+  PullRequestLabelChip,
+  pullRequestChecksStatePresentation,
+  resolvePullRequestState,
+} from "./pullRequestPresentation";
 import { resolveFilterOptions } from "./pullRequestListOptions";
 
 import { changeRequestTermKind } from "./changeRequestTerm";

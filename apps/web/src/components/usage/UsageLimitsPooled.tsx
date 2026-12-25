@@ -1,14 +1,41 @@
-import { CHATGPT_USAGE_URL, collectHttpQuotaSources, collectLimitAccounts, collectLimitPools, displayLimitWindows, type LimitAccount, type LimitPool, type LimitPoolMember, type LimitPoolWindow, paceRemainingPercent, remainingPercent, usageLimitDisplayPercent, type ResetCreditChoice } from "@t2code/shared/usageLimits";
+import {
+  CHATGPT_USAGE_URL,
+  collectHttpQuotaSources,
+  collectLimitAccounts,
+  collectLimitPools,
+  displayLimitWindows,
+  type LimitAccount,
+  type LimitPool,
+  type LimitPoolMember,
+  type LimitPoolWindow,
+  paceRemainingPercent,
+  remainingPercent,
+  usageLimitDisplayPercent,
+  type ResetCreditChoice,
+} from "@t2code/shared/usageLimits";
 import { T, Var, useGT, useMessages, plural, part } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { normalizeProviderAccentColor } from "@t2code/client-runtime/state/provider-instance-display";
 import { AlertTriangleIcon, ExternalLinkIcon, InfoIcon, TicketIcon } from "lucide-react";
-import { createContext, Fragment, type ReactNode, type RefObject, use, useLayoutEffect, useRef, useState } from "react";
+import {
+  createContext,
+  Fragment,
+  type ReactNode,
+  type RefObject,
+  use,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { ensureLocalApi } from "../../localApi";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
-import { deriveProviderInstanceEntries, resolveProviderInstanceInitials, sortProviderInstanceEntries } from "../../providerInstances";
 import { cn } from "../../lib/utils";
+import {
+  deriveProviderInstanceEntries,
+  resolveProviderInstanceInitials,
+  sortProviderInstanceEntries,
+} from "../../providerInstances";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { providerClients } from "../settings/providerDriverMeta";
@@ -18,7 +45,14 @@ import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
-import { collectExternalUsageLinks, collectLimitNotices, cursorUsageWindowDetails, formatDuration, formatResetsIn, resetCreditChoices } from "@t2code/shared/usageLimitsCopy";
+import {
+  collectExternalUsageLinks,
+  collectLimitNotices,
+  cursorUsageWindowDetails,
+  formatDuration,
+  formatResetsIn,
+  resetCreditChoices,
+} from "@t2code/shared/usageLimitsCopy";
 
 export function accountInitials(email: string): string {
   const [local = "", domain = ""] = email.split("@");

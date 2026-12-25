@@ -4,7 +4,12 @@ import { type Dispatch, type SetStateAction, useEffect } from "react";
 import { selectHandoffImageResources } from "../../session-logic";
 import type { useQuietThreadVisibleTurnItems } from "../../state/entities";
 import { useAssetUrls } from "../../assets/assetUrls";
-import { dropOptimisticHandoff, loadedHandoffMessageIdsAtom, type OptimisticBlobPreviews, type OptimisticUserMessages } from "./optimisticUserMessages";
+import {
+  dropOptimisticHandoff,
+  loadedHandoffMessageIdsAtom,
+  type OptimisticBlobPreviews,
+  type OptimisticUserMessages,
+} from "./optimisticUserMessages";
 
 interface AttachmentPreviewHandoffInput {
   readonly environmentId: EnvironmentId;

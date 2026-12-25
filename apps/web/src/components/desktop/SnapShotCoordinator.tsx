@@ -1,12 +1,29 @@
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t2code/contracts/chatAttachment";
+import {
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+} from "@t2code/contracts/chatAttachment";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
-import type { DesktopBridge, DesktopPendingSnapShot, DesktopSnapShotEvent } from "@t2code/contracts/ipc";
+import type {
+  DesktopBridge,
+  DesktopPendingSnapShot,
+  DesktopSnapShotEvent,
+} from "@t2code/contracts/ipc";
 import { getMessages, useMessages, msg } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
-import { type ComposerImageAttachment, type DraftId, type PersistedComposerImageAttachment, useComposerDraftStore } from "../../composerDraftStore";
-import { LAST_USED_PROJECT_STORAGE_KEY, lastUsedProjectKeySchema, readLastUsedProjectKey, useHandleNewThread } from "../../hooks/useHandleNewThread";
+import {
+  type ComposerImageAttachment,
+  type DraftId,
+  type PersistedComposerImageAttachment,
+  useComposerDraftStore,
+} from "../../composerDraftStore";
+import {
+  LAST_USED_PROJECT_STORAGE_KEY,
+  lastUsedProjectKeySchema,
+  readLastUsedProjectKey,
+  useHandleNewThread,
+} from "../../hooks/useHandleNewThread";
 import { scopedProjectKey } from "@t2code/client-runtime/environment";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import { useThreadRouteTarget } from "../../hooks/useThreadRouteTarget";
@@ -17,11 +34,22 @@ import { getClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { readThreadShell, useThreadWorkspace } from "../../state/entities";
 import { resolveThreadActionProjectRef } from "../../lib/chatThreadActions";
 import { readNewThreadProjectRef } from "../../lib/newThreadProject";
-import { beginSnapShotAnimation, dismissAllSnapShotAnimations, dismissSnapShotAnimation, finishSnapShotAnimation, getPendingSnapShotAnimations, updateSnapShotAnimationSource, waitForSnapShotAnimationDestination } from "../../lib/snapShotAnimation";
+import {
+  beginSnapShotAnimation,
+  dismissAllSnapShotAnimations,
+  dismissSnapShotAnimation,
+  finishSnapShotAnimation,
+  getPendingSnapShotAnimations,
+  updateSnapShotAnimationSource,
+  waitForSnapShotAnimationDestination,
+} from "../../lib/snapShotAnimation";
 import { resizeSnapShotSource } from "../../lib/snapShotSource";
 import { playSnapShotSound } from "../../lib/snapShotSound";
 import { dispatchSnapShotComposerFocus, getDesktopSnapShotBridge } from "../../lib/desktopSnapShot";
-import { countQuestionRequestAttachments, openQuestionAttachmentDraft } from "../../questionAttachments";
+import {
+  countQuestionRequestAttachments,
+  openQuestionAttachmentDraft,
+} from "../../questionAttachments";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { readComposerImageBytes } from "../chat/composerAttachmentFiles";
 

@@ -5,7 +5,11 @@ import { CheckIcon, MessageSquareIcon, XCircleIcon } from "lucide-react";
 import { getMessages, msg, useGT, useMessages, type Msg } from "gt-react";
 import { useEffect, useState, type ReactNode, type RefObject } from "react";
 
-import { TextFieldDictationCover, TextFieldSpeechControls, useTextFieldSpeech } from "~/speech/useTextFieldSpeech";
+import {
+  TextFieldDictationCover,
+  TextFieldSpeechControls,
+  useTextFieldSpeech,
+} from "~/speech/useTextFieldSpeech";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 
@@ -14,8 +18,15 @@ import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger } from "../ui/select";
 import { toastManager } from "../ui/toast";
 import { readableFailure } from "./pullRequestDetail.logic";
-import { pullRequestReviewKey, usePendingReviewComments, usePullRequestReviewStore } from "./pullRequestReviewStore";
-import { PullRequestMarkdownTextarea, type PullRequestCompletionScope } from "./PullRequestMarkdownTextarea";
+import {
+  pullRequestReviewKey,
+  usePendingReviewComments,
+  usePullRequestReviewStore,
+} from "./pullRequestReviewStore";
+import {
+  PullRequestMarkdownTextarea,
+  type PullRequestCompletionScope,
+} from "./PullRequestMarkdownTextarea";
 
 import { ApprovalNote } from "./pullRequestPresentation";
 

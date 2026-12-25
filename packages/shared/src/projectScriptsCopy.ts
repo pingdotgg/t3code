@@ -1,5 +1,5 @@
 import type { ProjectScript } from "@t2code/contracts/project";
-import { msg, mSource } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 /** @public */

@@ -2,7 +2,10 @@ import { ProviderThreadId, RunId } from "@t2code/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ServerProvider } from "@t2code/contracts/server";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t2code/contracts/settings";
-import { CLAUDE_RESUME_COMPACTION_NEVER_ANSWER, formatClaudeResumeCompactionQuestion } from "@t2code/shared/claudeCompaction";
+import {
+  CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
+  formatClaudeResumeCompactionQuestion,
+} from "@t2code/shared/claudeCompaction";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 

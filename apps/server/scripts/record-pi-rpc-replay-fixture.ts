@@ -1,7 +1,10 @@
 import * as Function from "effect/Function";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type { ProviderReplayEntry, ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
+import type {
+  ProviderReplayEntry,
+  ProviderReplayTranscript,
+} from "@t2code/contracts/orchestrationV2";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -14,15 +17,26 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { makePiRecordingSpawner, PI_REPLAY_ANY, PI_RPC_REPLAY_PROTOCOL, PiOrchestratorReplayHarness } from "../src/orchestration-v2/Adapters/PiAdapter.testkit.ts";
+import {
+  makePiRecordingSpawner,
+  PI_REPLAY_ANY,
+  PI_RPC_REPLAY_PROTOCOL,
+  PiOrchestratorReplayHarness,
+} from "../src/orchestration-v2/Adapters/PiAdapter.testkit.ts";
 import * as PiAdapterTestkit from "../src/orchestration-v2/Adapters/PiAdapter.testkit.ts";
 import { PI_PROVIDER } from "@t2code/provider-pi/server";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import { provideDeterministicTestRuntime } from "../testkit/DeterministicRuntime.ts";
 import { ORCHESTRATOR_REPLAY_FIXTURES } from "../testkit/fixtures/index.ts";
 import { materializeFixtureInput } from "../testkit/fixtures/shared.ts";
-import { enabledInstanceSettings, runOrchestratorV2ProviderReplayScenario } from "../testkit/ProviderReplayHarness.ts";
-import { checkpointWorkspace, makeCheckpointWorkspace } from "@t2code/provider-testing/replayWorkspace";
+import {
+  enabledInstanceSettings,
+  runOrchestratorV2ProviderReplayScenario,
+} from "../testkit/ProviderReplayHarness.ts";
+import {
+  checkpointWorkspace,
+  makeCheckpointWorkspace,
+} from "@t2code/provider-testing/replayWorkspace";
 
 // Exclude user context; --approve lets the throwaway workspace's `.pi/settings.json` load.
 const HERMETIC_LAUNCH_ARGS =

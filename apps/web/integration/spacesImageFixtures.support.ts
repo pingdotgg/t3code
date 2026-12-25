@@ -1,4 +1,4 @@
-import { WS_METHODS } from "@t2code/contracts";
+import { WS_METHODS } from "@t2code/contracts/rpc";
 import * as Schema from "effect/Schema";
 import * as C from "@t2code/contracts/spaces";
 import {

@@ -1,4 +1,4 @@
-import type { SpaceSharedFormQuestion } from "@t2code/contracts";
+import type { SpaceSharedFormQuestion } from "@t2code/contracts/spacePageShareForm";
 import type { SpaceDataSource, SpaceKnownDatabaseView } from "@t2code/contracts/spaces";
 import { describe, expect, it } from "vite-plus/test";
 

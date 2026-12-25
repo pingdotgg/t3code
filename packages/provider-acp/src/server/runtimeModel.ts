@@ -1,15 +1,27 @@
 import * as EffectAcpSchema from "effect-acp/compat";
 import { deriveToolActivityPresentation, mergeToolActivityData } from "@t2code/shared/toolActivity";
 import { T2_MCP_TOOL_NAMES } from "@t2code/shared/t2McpToolPresentation";
-import { acpChangedPathsOfToolCall, mergeAcpChangedPaths, type AcpChangedPaths } from "./clientPolicy.ts";
+import {
+  acpChangedPathsOfToolCall,
+  mergeAcpChangedPaths,
+  type AcpChangedPaths,
+} from "./clientPolicy.ts";
 import type { OrchestrationV2ProviderThreadNativeMetadata } from "@t2code/contracts/orchestrationV2";
-import type { ThreadTokenUsageSnapshot, ToolLifecycleItemType } from "@t2code/contracts/providerRuntime";
+import type {
+  ThreadTokenUsageSnapshot,
+  ToolLifecycleItemType,
+} from "@t2code/contracts/providerRuntime";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-import { parseSessionModeState, type AcpSessionMode, type AcpSessionModeState, type AcpSessionSetupResponse } from "./sessionConfig.ts";
+import {
+  parseSessionModeState,
+  type AcpSessionMode,
+  type AcpSessionModeState,
+  type AcpSessionSetupResponse,
+} from "./sessionConfig.ts";
 export { parseSessionModeState, type AcpSessionMode, type AcpSessionModeState };
 
 export interface AcpToolCallState {

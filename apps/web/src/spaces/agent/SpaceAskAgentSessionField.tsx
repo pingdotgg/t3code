@@ -1,6 +1,6 @@
 import { T } from "gt-react";
 import type { SpaceAskTarget } from "@t2code/client-runtime/spaces";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { useState } from "react";
 
 import { Button } from "~/components/ui/button";

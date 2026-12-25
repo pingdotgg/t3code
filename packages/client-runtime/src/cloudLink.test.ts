@@ -9,7 +9,13 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as HttpClient from "effect/http/HttpClient";
 import { afterEach, vi } from "vite-plus/test";
-import { AVAILABLE_CONNECTION_STATE, type PreparedConnection, BearerConnectionTarget, PrimaryConnectionTarget, EnvironmentSupervisor } from "./connection/index.ts";
+import {
+  AVAILABLE_CONNECTION_STATE,
+  type PreparedConnection,
+  BearerConnectionTarget,
+  PrimaryConnectionTarget,
+  EnvironmentSupervisor,
+} from "./connection/index.ts";
 import { type RpcSession } from "./rpc/index.ts";
 import { EnvironmentRegistry } from "./connection/index.ts";
 import { ManagedRelay } from "./relay/index.ts";

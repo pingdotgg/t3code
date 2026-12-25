@@ -2,7 +2,20 @@ import { mSource, msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { IssueRef } from "@t2code/contracts/issue";
 import type { PullRequestRef } from "@t2code/contracts/pullRequest";
-import { WorkflowIssueAddress, WorkflowPullRequestAddress, WorkflowReferenceKind, type WorkflowQuestion, type WorkflowRun, type WorkflowRunDetail, type WorkflowRunReference, type WorkflowRunsAboutInput, type WorkflowRunsSnapshot, type WorkflowRunSubject, type WorkflowStep, type WorkflowSummary } from "@t2code/contracts/workflow";
+import {
+  WorkflowIssueAddress,
+  WorkflowPullRequestAddress,
+  WorkflowReferenceKind,
+  type WorkflowQuestion,
+  type WorkflowRun,
+  type WorkflowRunDetail,
+  type WorkflowRunReference,
+  type WorkflowRunsAboutInput,
+  type WorkflowRunsSnapshot,
+  type WorkflowRunSubject,
+  type WorkflowStep,
+  type WorkflowSummary,
+} from "@t2code/contracts/workflow";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { markdownLinkDestinationScanner } from "@t2code/shared/markdownLinks";

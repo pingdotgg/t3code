@@ -2,8 +2,8 @@ import {
   type AccessEnvironment,
   permissionDetails,
   permissionRows,
-} from "@t3tools/client-runtime/access-matrix";
-import type { MatrixRow } from "@t3tools/client-runtime/environment-matrix";
+} from "@t2code/client-runtime/access-matrix";
+import type { MatrixRow } from "@t2code/client-runtime/environment-matrix";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { alert } from "../../ui/uikit.ts";

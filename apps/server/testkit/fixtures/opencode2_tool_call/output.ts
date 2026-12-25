@@ -2,7 +2,16 @@ import { assert } from "@effect/vitest";
 import type { ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import { assertAssistantTextIncludes, assertBaseProjection, assertSemanticProjectionIntegrity, assertTurnItemTypeSequence, assertUserMessagesInclude, assertVisibleTurnItemsMirrorLocalTurnItems, OPENCODE2_TOOL_CALL_PROMPT, projectionFor } from "../shared.ts";
+import {
+  assertAssistantTextIncludes,
+  assertBaseProjection,
+  assertSemanticProjectionIntegrity,
+  assertTurnItemTypeSequence,
+  assertUserMessagesInclude,
+  assertVisibleTurnItemsMirrorLocalTurnItems,
+  OPENCODE2_TOOL_CALL_PROMPT,
+  projectionFor,
+} from "../shared.ts";
 
 export function assertOpenCode2ToolCallOutput(
   result: OrchestratorV2ScenarioResult,

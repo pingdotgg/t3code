@@ -3,7 +3,11 @@ import { ThreadId } from "@t2code/contracts/baseSchemas";
 import type { WorktreeSetupSnapshot } from "@t2code/contracts/worktreeSetup";
 import { describe, expect, it } from "@effect/vitest";
 
-import { resolveWorktreeSetupAnchorIndex, resolveWorktreeSetupSnapshot, worktreeSetupCardMode } from "./worktreeSetupState.ts";
+import {
+  resolveWorktreeSetupAnchorIndex,
+  resolveWorktreeSetupSnapshot,
+  worktreeSetupCardMode,
+} from "./worktreeSetupState.ts";
 
 const hold = (value: WorktreeSetupSnapshot) => ({ snapshot: value, released: false });
 

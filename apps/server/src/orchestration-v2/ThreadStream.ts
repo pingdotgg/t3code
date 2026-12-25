@@ -1,5 +1,12 @@
 import type { MessageId, PlanId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import { OrchestrationV2ConversationMessage, OrchestrationV2PlanArtifact, OrchestrationV2TurnItem, type OrchestrationV2ThreadProjection, type OrchestrationV2ThreadStreamItem, type OrchestrationV2ThreadTextDelta } from "@t2code/contracts/orchestrationV2";
+import {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2PlanArtifact,
+  OrchestrationV2TurnItem,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadStreamItem,
+  type OrchestrationV2ThreadTextDelta,
+} from "@t2code/contracts/orchestrationV2";
 import type * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -10,8 +17,16 @@ import { dedupeSnapshotBodies } from "@t2code/shared/orchestrationV2DedupedBodie
 
 import { extendsPrefix } from "./assistantStreaming.ts";
 import { estimateSerializedBytes } from "./LiveStreamBudget.ts";
-import { buildBoundedThreadProjection, type BoundedProjectionResult, type DetachedPrompt } from "./threadHistoryPaging.ts";
-import { capProjectionCheckpointFilesForWire, compactProjectionItemBodiesForWire, projectThreadProjectionForWire } from "./WireProjection.ts";
+import {
+  buildBoundedThreadProjection,
+  type BoundedProjectionResult,
+  type DetachedPrompt,
+} from "./threadHistoryPaging.ts";
+import {
+  capProjectionCheckpointFilesForWire,
+  compactProjectionItemBodiesForWire,
+  projectThreadProjectionForWire,
+} from "./WireProjection.ts";
 
 export const THREAD_RESUME_MAX_REPLAY_EVENTS = 128;
 

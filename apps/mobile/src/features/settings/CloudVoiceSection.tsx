@@ -6,12 +6,23 @@ import { OpenRouterSignIn } from "./OpenRouterSignIn";
 import { VoiceStatusRow } from "./VoiceModelSection";
 import { CatalogPicker } from "./CatalogPicker";
 import { hasFeatureFlag } from "@t2code/client-runtime/state/server";
-import { configuredSecretSources, secretRequestReference } from "@t2code/client-runtime/secret-request";
+import {
+  configuredSecretSources,
+  secretRequestReference,
+} from "@t2code/client-runtime/secret-request";
 import { AuthProvidersManageScope, AuthSettingsWriteScope } from "@t2code/contracts/auth";
 import type { SecretProviderId } from "@t2code/contracts/secretReference";
 import type { VoiceTranscriptionDestination } from "@t2code/contracts/settings";
 import { isSecretReference, type SettingsSecretValue } from "@t2code/contracts/settingsSecretValue";
-import { CLOUD_SPEECH_LABELS, CLOUD_SPEECH_PROVIDER_NAMES, CloudSpeechProvider, CloudSpeechApiKey, DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL, type CloudSpeechModelId, type CloudSpeechModel } from "@t2code/contracts/speech";
+import {
+  CLOUD_SPEECH_LABELS,
+  CLOUD_SPEECH_PROVIDER_NAMES,
+  CloudSpeechProvider,
+  CloudSpeechApiKey,
+  DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
+  type CloudSpeechModelId,
+  type CloudSpeechModel,
+} from "@t2code/contracts/speech";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { type ReactNode, useState } from "react";
@@ -26,7 +37,14 @@ import { Chip } from "../../components/ui/Chip";
 import { ListSection } from "../../components/ui/ListSection";
 import type { EnvironmentPresentation } from "../../state/environments";
 import { useEnvironmentScope } from "../../state/session";
-import { chooseVoiceDestination, pendingCloudVoiceChoice, cloudVoiceConnectionAtom, cloudVoiceKeysAtom, cloudVoiceModelsAtom, runSpeech } from "../voice-input/voiceDestination";
+import {
+  chooseVoiceDestination,
+  pendingCloudVoiceChoice,
+  cloudVoiceConnectionAtom,
+  cloudVoiceKeysAtom,
+  cloudVoiceModelsAtom,
+  runSpeech,
+} from "../voice-input/voiceDestination";
 
 type CloudDestination = Extract<VoiceTranscriptionDestination, { kind: "cloud" }>;
 type Props = { environment: EnvironmentPresentation; active: CloudDestination | null };

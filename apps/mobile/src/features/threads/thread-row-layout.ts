@@ -1,7 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import { MOBILE_DEFAULT_STORED_LAYOUT, resolveSidebarRowLayout, withoutSidebarRowItem } from "@t2code/client-runtime/thread-row-layout";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
+import {
+  MOBILE_DEFAULT_STORED_LAYOUT,
+  resolveSidebarRowLayout,
+  withoutSidebarRowItem,
+} from "@t2code/client-runtime/thread-row-layout";
 import { DEFAULT_THREAD_SWIPES } from "@t2code/client-runtime/state/thread-list";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMemo } from "react";
 
 import { mobilePreferencesAtom } from "../../state/preferences";

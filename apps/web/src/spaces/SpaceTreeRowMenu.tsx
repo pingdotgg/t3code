@@ -2,7 +2,7 @@ import { useGT, T } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { CopyIcon, EllipsisIcon, FolderInputIcon, Trash2Icon } from "lucide-react";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpacePageId, SpacePageSummary } from "@t2code/contracts/spaces";
 import { Button } from "../components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../components/ui/menu";

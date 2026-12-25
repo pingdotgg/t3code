@@ -1,14 +1,30 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId, GitRefName, ProjectId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  GitRefName,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import type { OrchestrationProjectShell } from "@t2code/contracts/orchestrationProject";
 import type { OrchestrationV2ServerCommand as OrchestrationCommand } from "@t2code/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
-import { PullRequestOperationError, type PullRequestActionInput, type PullRequestActivity, type PullRequestDetail, type PullRequestDiffResult, type PullRequestListInput, type PullRequestRef, type PullRequestSubmitReviewInput, type PullRequestSummary, type PullRequestThreadComment } from "@t2code/contracts/pullRequest";
+import {
+  PullRequestOperationError,
+  type PullRequestActionInput,
+  type PullRequestActivity,
+  type PullRequestDetail,
+  type PullRequestDiffResult,
+  type PullRequestListInput,
+  type PullRequestRef,
+  type PullRequestSubmitReviewInput,
+  type PullRequestSummary,
+  type PullRequestThreadComment,
+} from "@t2code/contracts/pullRequest";
 import type { PullRequestReviewGuideResult } from "@t2code/contracts/pullRequestReviewGuide";
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
-import { EnvironmentId, GitRefName, ProjectId, ProviderInstanceId, PullRequestOperationError, RunId, SourceControlProviderKind, ThreadId, type OrchestrationProjectShell, type OrchestrationV2ServerCommand as OrchestrationCommand, type PullRequestActionInput, type PullRequestActivity, type PullRequestDetail, type PullRequestDiffResult, type PullRequestListInput, type PullRequestRef, type PullRequestReviewGuideResult, type PullRequestSubmitReviewInput, type PullRequestSummary, type PullRequestThreadComment, type RuntimeMode, type ThreadPullRequestLink } from "@t2code/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
 import * as Effect from "effect/Effect";
@@ -20,9 +36,13 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as McpSchema from "effect/ai/McpSchema";
 import type * as Tool from "effect/ai/Tool";
-
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
-import { gitManagerTestLayer, pullRequestServiceTestLayer, type PullRequestTestThread, v2PullRequestThread } from "../../../../testkit/PullRequestFixtures.ts";
+import {
+  gitManagerTestLayer,
+  pullRequestServiceTestLayer,
+  type PullRequestTestThread,
+  v2PullRequestThread,
+} from "../../../../testkit/PullRequestFixtures.ts";
 import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as PullRequestSyncReactor from "../../../orchestration-v2/PullRequestSyncReactor.ts";
@@ -33,13 +53,13 @@ import * as PullRequestService from "../../../pullRequest/PullRequestService.ts"
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as WorkspaceFolders from "../../../workspace/WorkspaceFolders.ts";
+import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import * as PullRequestsHandlers from "./handlers.ts";
-import { listThreadPullRequests } from "./handlers.ts";
 import { PullRequestsToolkit } from "./tools.ts";
-import * as McpClientInput from "../../McpClientInput.ts";
+import { listThreadPullRequests } from "./handlers.ts";
 
 const PROJECT_ID = ProjectId.make("project-1");
 const THREAD_ID = ThreadId.make("thread-1");
@@ -868,7 +888,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           "started",
         ]);
         expect(result.guides[0]?.detail).toContain("not a recognised pull request URL");
-        expect(result.guides[1]?.detail).toContain("Pass either url");
+        expect(result.guides[1]?.detail).toContain("Pass url, or number and repository");
         expect((yield* Ref.get(harness.guideRequests)).map((ref) => ref.number)).toEqual([5]);
       }),
     );
@@ -1406,7 +1426,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       Effect.gen(function* () {
         const harness = yield* makeHarness({ thread: branchThread });
         expect(yield* harness.call("read_pull_request_guide", {})).toMatchObject({
-          repository: "t3tools/t3code",
+          repository: "ashutoshpw/t2code",
           number: 42,
         });
 
@@ -2471,12 +2491,12 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           truncated: true,
         });
         expect(first.patch).toBeUndefined();
-        expect(first.patchFile).toMatch(/t3tools-t3code-42-abc123\.patch$/);
+        expect(first.patchFile).toMatch(/ashutoshpw-t2code-42-abc123\.patch$/);
         expect(yield* fs.readFileString(first.patchFile!)).toBe(large);
         expect((yield* fs.stat(first.patchFile!)).mode & 0o777).toBe(0o600);
         const second = (yield* harness.call("pull_request_read", { cursor: first.nextCursor! }))
           .diff!;
-        expect(second.patchFile).toMatch(/t3tools-t3code-42-abc123-from-2\.patch$/);
+        expect(second.patchFile).toMatch(/ashutoshpw-t2code-42-abc123-from-2\.patch$/);
         const last = yield* harness.call("pull_request_read", { cursor: second.nextCursor! });
         expect(last.diff).toEqual({ patch: small, truncated: false, nextCursor: null });
       }),

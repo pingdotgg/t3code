@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId } from "@t2code/contracts";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceDocumentDraft, SpaceDraftStore } from "@t2code/client-runtime/spaces";
 import {
   SpaceBlockId,

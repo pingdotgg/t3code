@@ -1,8 +1,23 @@
 import { assert } from "@effect/vitest";
-import type { OrchestrationV2ThreadProjection, ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2ThreadProjection,
+  ProviderReplayTranscript,
+} from "@t2code/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import { assertAssistantTextIncludes, assertBaseProjection, assertRuntimeRequestCounts, assertSemanticProjectionIntegrity, assertTurnItemTypes, assertUserMessageInputIntents, assertUserMessagesInclude, assertVisibleTurnItemsMirrorLocalTurnItems, MESSAGE_STEERING_INITIAL_PROMPT, MESSAGE_STEERING_STEER_PROMPT, projectionFor } from "../shared.ts";
+import {
+  assertAssistantTextIncludes,
+  assertBaseProjection,
+  assertRuntimeRequestCounts,
+  assertSemanticProjectionIntegrity,
+  assertTurnItemTypes,
+  assertUserMessageInputIntents,
+  assertUserMessagesInclude,
+  assertVisibleTurnItemsMirrorLocalTurnItems,
+  MESSAGE_STEERING_INITIAL_PROMPT,
+  MESSAGE_STEERING_STEER_PROMPT,
+  projectionFor,
+} from "../shared.ts";
 
 type Attempt = OrchestrationV2ThreadProjection["attempts"][number];
 type ProviderTurn = OrchestrationV2ThreadProjection["providerTurns"][number];

@@ -1,20 +1,38 @@
 import { useAtomValue } from "@effect/atom-react";
-import { refreshUsage, usageSummaryInput, withoutUsageProviders } from "@t2code/client-runtime/state/usage";
-import { mayAskForUsageAccess, resolveUsageAccess, unansweredUsageAccessRequests } from "@t2code/client-runtime/state/usage-access";
+import {
+  refreshUsage,
+  usageSummaryInput,
+  withoutUsageProviders,
+} from "@t2code/client-runtime/state/usage";
+import {
+  mayAskForUsageAccess,
+  resolveUsageAccess,
+  unansweredUsageAccessRequests,
+} from "@t2code/client-runtime/state/usage-access";
 import { AuthDiagnosticsReadScope, AuthProvidersManageScope } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { USAGE_CONTRACT_VERSION, type UsageAccessRequest, type UsageProviderKind, type UsageSummary, type UsageSummaryInput } from "@t2code/contracts/usage";
-import { type UsageProviderKind } from "@t2code/contracts";
+import {
+  USAGE_CONTRACT_VERSION,
+  type UsageAccessRequest,
+  type UsageProviderKind,
+  type UsageSummary,
+  type UsageSummaryInput,
+} from "@t2code/contracts/usage";
 import { mergeUsage, type EnvironmentUsage, type MergedUsage } from "@t2code/shared/usageMerge";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { msg, mSource } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import { useMemo } from "react";
 
 import { useMessages } from "../i18n/messages.ts";
 import { environmentPresentations } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
-import { environmentSession, readEnvironmentScope, serverEnvironment, sessionHasScope } from "./server.ts";
+import {
+  environmentSession,
+  readEnvironmentScope,
+  serverEnvironment,
+  sessionHasScope,
+} from "./server.ts";
 
 export interface EnvironmentUsageStatus {
   readonly environmentId: EnvironmentId;

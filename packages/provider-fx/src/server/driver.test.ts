@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@t2code/contracts";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@t2code/provider-core/server/ProviderEventLoggers";

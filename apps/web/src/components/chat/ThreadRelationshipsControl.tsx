@@ -7,21 +7,59 @@ import { SectionHeaderStatus } from "../ui/collapsible-section-header";
 import { SubagentTooltipContent } from "./SubagentTooltipContent";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { scopedThreadKey, scopeThreadRef } from "@t2code/client-runtime/environment";
-import { deriveWorkflowGroups, projectedSubagentsToRuntime } from "@t2code/client-runtime/state/subagentRuntime";
+import {
+  deriveWorkflowGroups,
+  projectedSubagentsToRuntime,
+} from "@t2code/client-runtime/state/subagentRuntime";
 import { formatSubagentDisplayTitle } from "@t2code/client-runtime/state/subagent-display";
 import { deriveProviderSubagentStatus } from "@t2code/client-runtime/state/thread-execution";
-import { deriveThreadRelationshipGraph, immediateThreadRelationships, isParentThreadRelationship, threadRelationshipRowStatus, orderWebThreadLineageRows, resolveMergeBackTargetThreadId, selectLatestSubagentsByChildThread, type ThreadRelationshipEdge, type ThreadRelationshipWalkRow } from "@t2code/client-runtime/state/thread-relationships";
-import { isPreferredRemoteSubagent, partitionProjectionSubagents } from "@t2code/client-runtime/state/thread-subagents";
-import { canDetachThreadProviderSession, resolveLatestMergeBackRun } from "@t2code/client-runtime/state/thread-workflows";
+import {
+  deriveThreadRelationshipGraph,
+  immediateThreadRelationships,
+  isParentThreadRelationship,
+  threadRelationshipRowStatus,
+  orderWebThreadLineageRows,
+  resolveMergeBackTargetThreadId,
+  selectLatestSubagentsByChildThread,
+  type ThreadRelationshipEdge,
+  type ThreadRelationshipWalkRow,
+} from "@t2code/client-runtime/state/thread-relationships";
+import {
+  isPreferredRemoteSubagent,
+  partitionProjectionSubagents,
+} from "@t2code/client-runtime/state/thread-subagents";
+import {
+  canDetachThreadProviderSession,
+  resolveLatestMergeBackRun,
+} from "@t2code/client-runtime/state/thread-workflows";
 import { NodeId, type EnvironmentId, type ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
-import { canStopNativeSubagent, isProviderNativeSubagentThread, type OrchestrationV2DelegatedFrom, type OrchestrationV2RemoteTaskChild, type OrchestrationV2Subagent, type OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
+import {
+  canStopNativeSubagent,
+  isProviderNativeSubagentThread,
+  type OrchestrationV2DelegatedFrom,
+  type OrchestrationV2RemoteTaskChild,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadShell,
+} from "@t2code/contracts/orchestrationV2";
 import type { ServerProvider } from "@t2code/contracts/server";
 import { deriveSubagentElapsedMs } from "@t2code/shared/orchestrationTiming";
 import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import { useNavigate, useRouter } from "@tanstack/react-router";
-import { ArrowRightIcon, BotIcon, ChevronDownIcon, CornerLeftUpIcon, GitForkIcon, MessagesSquareIcon, MoreHorizontalIcon, PanelRightIcon, PlusIcon, SquareIcon, UnplugIcon } from "lucide-react";
+import {
+  ArrowRightIcon,
+  BotIcon,
+  ChevronDownIcon,
+  CornerLeftUpIcon,
+  GitForkIcon,
+  MessagesSquareIcon,
+  MoreHorizontalIcon,
+  PanelRightIcon,
+  PlusIcon,
+  SquareIcon,
+  UnplugIcon,
+} from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { MessageResolver } from "~/i18n/messages";
@@ -30,10 +68,27 @@ import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import type { SideThreadOpenIntent } from "@t2code/client-runtime/side-thread";
 import { readLinkedThreadOpen, useLinkedThreadOpener } from "../../state/linkedThreadView";
-import { useProjects, useQuietThreadProjection, useQuietThreadShellSelector, useThreadRelationshipShells, useReopenedRemoteTasks, useHiddenThreadKeys, useAnyEnvironmentHiding, useThreadHasSubagents } from "../../state/entities";
-import { useEnvironmentConnected, useEnvironmentLabel, useEnvironmentProvidersIgnoringCheckedAt } from "../../state/environments";
+import {
+  useProjects,
+  useQuietThreadProjection,
+  useQuietThreadShellSelector,
+  useThreadRelationshipShells,
+  useReopenedRemoteTasks,
+  useHiddenThreadKeys,
+  useAnyEnvironmentHiding,
+  useThreadHasSubagents,
+} from "../../state/entities";
+import {
+  useEnvironmentConnected,
+  useEnvironmentLabel,
+  useEnvironmentProvidersIgnoringCheckedAt,
+} from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
-import { applyProviderInstanceSettings, deriveProviderInstanceEntries, hasInstanceBadge } from "../../providerInstances";
+import {
+  applyProviderInstanceSettings,
+  deriveProviderInstanceEntries,
+  hasInstanceBadge,
+} from "../../providerInstances";
 import { threadEnvironment } from "../../state/threads";
 import { orchestrationEnvironment, threadTitlesRead } from "../../state/orchestration";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -47,7 +102,12 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
-import { rightPanelHostRef, selectThreadRightPanelState, useRightPanelStore, withoutConversationSurfaces } from "../../rightPanelStore";
+import {
+  rightPanelHostRef,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+  withoutConversationSurfaces,
+} from "../../rightPanelStore";
 
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
@@ -56,7 +116,14 @@ import { toastManager } from "../ui/toast";
 import { Spinner } from "../ui/spinner";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
-import { THREAD_DETAILS_PANEL_CHEVRON_CLASS, THREAD_DETAILS_PANEL_ICON_CLASS, THREAD_DETAILS_PANEL_LABEL_CLASS, THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS, THREAD_DETAILS_PANEL_ROW_CONTENT_CLASS, THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS } from "./threadDetailsPanelStyles";
+import {
+  THREAD_DETAILS_PANEL_CHEVRON_CLASS,
+  THREAD_DETAILS_PANEL_ICON_CLASS,
+  THREAD_DETAILS_PANEL_LABEL_CLASS,
+  THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS,
+  THREAD_DETAILS_PANEL_ROW_CONTENT_CLASS,
+  THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS,
+} from "./threadDetailsPanelStyles";
 
 const THREAD_LINEAGE_INITIAL_COUNT = 6;
 const THREAD_LINEAGE_PAGE_COUNT = 12;

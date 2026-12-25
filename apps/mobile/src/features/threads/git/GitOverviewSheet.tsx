@@ -1,12 +1,22 @@
 import * as Dialog from "../../../components/ui/Dialog";
 import { useOpenPullRequest } from "../../../native/useOpenPullRequest";
-import { type GitActionRequestInput, buildMenuItems, getGitActionDisabledReason, requiresDefaultBranchConfirmation } from "@t2code/client-runtime/state/vcs";
+import {
+  type GitActionRequestInput,
+  buildMenuItems,
+  getGitActionDisabledReason,
+  requiresDefaultBranchConfirmation,
+} from "@t2code/client-runtime/state/vcs";
 import type { ThreadRepositorySection } from "@t2code/client-runtime/state/thread-repositories";
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
 import { resolveCheckoutBranch } from "@t2code/client-runtime/checkout-branch";
 import { changeRequestTermKind } from "../../../lib/changeRequestTerm";
-import { CommonActions, StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import {
+  CommonActions,
+  StackActions,
+  useNavigation,
+  type StaticScreenProps,
+} from "@react-navigation/native";
 import { useGT, useMessages, plural, part, select } from "gt-react-native";
 import { use, useEffect, useState } from "react";
 import { RefreshControl } from "../../../components/ui/RefreshControl";
@@ -23,8 +33,15 @@ import { InspectorSheetContext } from "../../layout/workspace-inspector-sheet";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { filesystemEnvironment } from "../../../state/filesystem";
 import { useEnvironmentQuery } from "../../../state/query";
-import { gitRepositoryRouteParams, gitRepositoryTargetFromRoute, type GitRepositoryRouteParams } from "../../../state/thread-git-target";
-import { unpinRepositoryFromThread, useThreadRepositoryPins } from "../../../state/thread-repository-pins";
+import {
+  gitRepositoryRouteParams,
+  gitRepositoryTargetFromRoute,
+  type GitRepositoryRouteParams,
+} from "../../../state/thread-git-target";
+import {
+  unpinRepositoryFromThread,
+  useThreadRepositoryPins,
+} from "../../../state/thread-repository-pins";
 import { useThreadSelection } from "../../../state/use-thread-selection";
 import { useSelectedThreadGitActions } from "../../../state/use-selected-thread-git-actions";
 import { useSelectedThreadGitState } from "../../../state/use-selected-thread-git-state";
@@ -32,7 +49,11 @@ import { useSelectedThreadWorktree } from "../../../state/use-selected-thread-wo
 import { vcsEnvironment } from "../../../state/vcs";
 import { menuItemIconName, statusSummary } from "./gitSheetComponents";
 import { ThreadRepositoryRows } from "./ThreadRepositoryRows";
-import { LinkedPullRequestRow, linkedPullRequestKey, useLinkedPullRequestLines } from "../LinkedPullRequestList";
+import {
+  LinkedPullRequestRow,
+  linkedPullRequestKey,
+  useLinkedPullRequestLines,
+} from "../LinkedPullRequestList";
 import { useLinkedPullRequestActions } from "../useLinkedPullRequestActions";
 
 type GitOverviewSheetProps = StaticScreenProps<

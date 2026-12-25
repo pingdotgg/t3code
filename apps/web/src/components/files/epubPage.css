@@ -36,7 +36,7 @@ html:where([data-image][data-fixed]),
   height: auto;
   object-fit: contain;
 }
-:where(html[data-narration]) .t3-epub-narration-active {
+:where(html[data-narration]) .t2-epub-narration-active {
   outline: 2px solid #3195ac !important;
   outline-offset: 2px;
 }

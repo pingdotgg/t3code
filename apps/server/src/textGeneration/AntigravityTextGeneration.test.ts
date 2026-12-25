@@ -20,7 +20,11 @@ import type * as AcpSessionRuntime from "@t2code/provider-acp/server/AcpSessionR
 import { symlinksSupported } from "@t2code/shared/testing/symlinks";
 import { removeAntigravitySessionFiles } from "../provider/acp/AntigravitySessionFiles.ts";
 
-import { type AntigravityTextGenerationOptions, isAntigravityTextGenerationAvailable, makeAntigravityTextGeneration } from "./AntigravityTextGeneration.ts";
+import {
+  type AntigravityTextGenerationOptions,
+  isAntigravityTextGenerationAvailable,
+  makeAntigravityTextGeneration,
+} from "./AntigravityTextGeneration.ts";
 
 type TextRuntime = Effect.Success<ReturnType<AntigravityTextGenerationOptions["makeRuntime"]>>;
 

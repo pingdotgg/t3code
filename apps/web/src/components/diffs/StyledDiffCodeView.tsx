@@ -80,7 +80,7 @@ export function StyledDiffCodeView<LAnnotation = undefined>({
   // Typed once for files and once for diffs, and a wrapper is called with either.
   const onPostRender = options?.onPostRender as ((...args: unknown[]) => unknown) | undefined;
   const [selection] = useState(() => new DiffTextSelection<LAnnotation>());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops the document listeners a press added
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- drops the document listeners a press added
   useEffect(() => () => selection.stop(), [selection]);
   return (
     <div

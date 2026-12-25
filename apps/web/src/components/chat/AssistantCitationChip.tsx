@@ -1,18 +1,39 @@
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import type { AssistantCitation } from "@t2code/contracts/assistantCitations";
 import type { ResponseContextRecord } from "@t2code/contracts/composerContext";
-import { assistantCitationLabel, serializeAssistantCitation } from "@t2code/shared/assistantCitations";
+import {
+  assistantCitationLabel,
+  serializeAssistantCitation,
+} from "@t2code/shared/assistantCitations";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { PencilIcon, QuoteIcon } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
-import { findAssistantCitationSourceAnchor, type AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
-import { assistantCitationRoute, openAssistantCitation, useSideChatParentId } from "../../lib/assistantCitationNavigation";
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+} from "react";
+import {
+  findAssistantCitationSourceAnchor,
+  type AssistantCitationSourceAnchor,
+} from "~/lib/assistantTextSelection";
+import {
+  assistantCitationRoute,
+  openAssistantCitation,
+  useSideChatParentId,
+} from "../../lib/assistantCitationNavigation";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { ContextChip, ContextChipAction, ContextChipLabel } from "../ContextChip";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { AssistantCitationCommentEditor, type AssistantCitationCommentEditorHandle, type AssistantCitationSpeechTarget } from "./AssistantCitationCommentEditor";
+import {
+  AssistantCitationCommentEditor,
+  type AssistantCitationCommentEditorHandle,
+  type AssistantCitationSpeechTarget,
+} from "./AssistantCitationCommentEditor";
 import { resolveAssistantCitationCommentDismissal } from "./assistantCitationCommentDismissal";
 import { observeAssistantCitationCommentSource } from "./AssistantCitationSource";
 import { composerFloatingLayerProps } from "./composerEventScope";

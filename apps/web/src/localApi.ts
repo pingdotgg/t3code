@@ -1,4 +1,9 @@
-import type { ConfirmDialogOptions, ContextMenuItem, ContextMenuSource, LocalApi } from "@t2code/contracts/ipc";
+import type {
+  ConfirmDialogOptions,
+  ContextMenuItem,
+  ContextMenuSource,
+  LocalApi,
+} from "@t2code/contracts/ipc";
 import { getMessages, msg } from "gt-react";
 
 import { isWebUrl } from "@t2code/shared/url";

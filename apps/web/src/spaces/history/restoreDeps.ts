@@ -1,11 +1,11 @@
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import {
   executeAtomQuery,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t2code/client-runtime/state/runtime";
 import type { SpacePageRestoreRevisionInput } from "@t2code/contracts/spaces";
-import type { AtomRegistry } from "effect/reactivity";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { randomUUID } from "~/lib/utils";
 import { spacesEnvironment } from "~/state/spaces";

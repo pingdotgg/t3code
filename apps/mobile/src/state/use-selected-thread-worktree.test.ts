@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({

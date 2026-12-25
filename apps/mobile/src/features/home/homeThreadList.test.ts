@@ -1,4 +1,7 @@
-import type { EnvironmentProject, EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t2code/client-runtime/state/shell";
 import { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";

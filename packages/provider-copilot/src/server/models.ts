@@ -1,7 +1,7 @@
-import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { ServerProviderModel } from "@t3tools/contracts/server";
-import { createModelCapabilities, getModelSelectionStringOptionValue } from "@t3tools/shared/model";
+import type { ProviderOptionDescriptor } from "@t2code/contracts/model";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import type { ServerProviderModel } from "@t2code/contracts/server";
+import { createModelCapabilities, getModelSelectionStringOptionValue } from "@t2code/shared/model";
 
 import type { CopilotAgent, CopilotAutoTier, CopilotModel } from "./sdk.ts";
 

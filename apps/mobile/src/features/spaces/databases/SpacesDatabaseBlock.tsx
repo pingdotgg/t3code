@@ -2,7 +2,7 @@ import { useGT, T } from "gt-react-native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useNavigation } from "@react-navigation/native";
 import { resolveBlockViews } from "@t2code/client-runtime/spaces";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type {
   SpaceDatabaseBlock,
   SpaceDatabaseRow,

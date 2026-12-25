@@ -1,26 +1,61 @@
-import { BrowserImportResult, BrowserImportSource, DesktopPreviewImportCookiesInputSchema } from "@t2code/contracts/browserImport";
-import { DEFAULT_BROWSER_PROFILE_ID, INCOGNITO_BROWSER_PROFILE_ID } from "@t2code/contracts/browserProfile";
-import { DesktopPreviewAnnotationSendEnabledInputSchema, DesktopPreviewAnnotationThemeInputSchema, DesktopPreviewAnnotationVoiceStateSchema, DesktopPreviewPickElementInputSchema, DesktopPreviewArtifactInputSchema, DesktopPreviewConfigInputSchema, DesktopPreviewFindInPageInputSchema, DesktopPreviewNavigateInputSchema, DesktopPreviewRecordingArtifactSchema, DesktopPreviewReadArtifactInputSchema, DesktopPreviewRecordingSaveInputSchema, DesktopPreviewRegisterWebviewInputSchema, DesktopPreviewScreenshotArtifactSchema, DesktopPreviewSetAudioMutedInputSchema, DesktopPreviewSetShownInputSchema, DesktopPreviewSetCaptureDrawnInputSchema, DesktopPreviewSetColorSchemeInputSchema, DesktopPreviewSetZoomFactorInputSchema, DesktopPreviewClearDataInputSchema, DesktopPreviewCreateTabInputSchema, DesktopPreviewTabInputSchema, DesktopPreviewTunnelAccessResolutionInputSchema, DesktopPortForwardInputSchema, DesktopPortForwardSchema, DesktopSharesLoopbackInputSchema, DesktopPreviewWebviewConfigSchema, PreviewAnnotationSubmissionResultSchema } from "@t2code/contracts/ipc";
+import {
+  BrowserImportResult,
+  BrowserImportSource,
+  DesktopPreviewImportCookiesInputSchema,
+} from "@t2code/contracts/browserImport";
+import {
+  DEFAULT_BROWSER_PROFILE_ID,
+  INCOGNITO_BROWSER_PROFILE_ID,
+} from "@t2code/contracts/browserProfile";
+import {
+  DesktopPreviewAnnotationSendEnabledInputSchema,
+  DesktopPreviewAnnotationThemeInputSchema,
+  DesktopPreviewAnnotationVoiceStateSchema,
+  DesktopPreviewPickElementInputSchema,
+  DesktopPreviewArtifactInputSchema,
+  DesktopPreviewConfigInputSchema,
+  DesktopPreviewFindInPageInputSchema,
+  DesktopPreviewNavigateInputSchema,
+  DesktopPreviewRecordingArtifactSchema,
+  DesktopPreviewReadArtifactInputSchema,
+  DesktopPreviewRecordingSaveInputSchema,
+  DesktopPreviewRegisterWebviewInputSchema,
+  DesktopPreviewScreenshotArtifactSchema,
+  DesktopPreviewSetAudioMutedInputSchema,
+  DesktopPreviewSetShownInputSchema,
+  DesktopPreviewSetCaptureDrawnInputSchema,
+  DesktopPreviewSetColorSchemeInputSchema,
+  DesktopPreviewSetZoomFactorInputSchema,
+  DesktopPreviewClearDataInputSchema,
+  DesktopPreviewCreateTabInputSchema,
+  DesktopPreviewTabInputSchema,
+  DesktopPreviewTunnelAccessResolutionInputSchema,
+  DesktopPortForwardInputSchema,
+  DesktopPortForwardSchema,
+  DesktopSharesLoopbackInputSchema,
+  DesktopPreviewWebviewConfigSchema,
+  PreviewAnnotationSubmissionResultSchema,
+  DesktopPreviewHostStartInputSchema,
+  DesktopPreviewHostStopInputSchema,
+} from "@t2code/contracts/ipc";
 import { PreviewForwardedShortcut, MAX_KEYBINDINGS_COUNT } from "@t2code/contracts/keybindings";
 import { PreviewCaptureFailure } from "@t2code/contracts/previewCapture";
-import { DesktopPreviewHostStartInputSchema, DesktopPreviewHostStopInputSchema } from "@t2code/contracts";
 import * as Effect from "effect/Effect";
-import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import * as NodeURL from "node:url";
-
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as BrowserImport from "../../preview/BrowserImport/BrowserImport.ts";
 import * as LoopbackTunnel from "../../preview/LoopbackTunnel.ts";
-import * as PreviewHostClient from "../../preview/PreviewHostClient.ts";
 import * as PreviewManager from "../../preview/Manager.ts";
 import { normalizeCaptureFailure } from "../../preview/captureErrors.ts";
 import * as DesktopClientSettings from "../../settings/DesktopClientSettings.ts";
 import { PREVIEW_WEBVIEW_PREFERENCES } from "../../preview/WebviewPreferences.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
+import * as Stream from "effect/Stream";
+import * as PreviewHostClient from "../../preview/PreviewHostClient.ts";
 
 export const installPreviewEventForwarding = Effect.fn(
   "desktop.ipc.preview.installEventForwarding",

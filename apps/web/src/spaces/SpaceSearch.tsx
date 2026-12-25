@@ -4,7 +4,7 @@ import { useContext, useEffect, useState } from "react";
 import { SearchIcon } from "lucide-react";
 import * as Cause from "effect/Cause";
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceId, SpaceSearchResult } from "@t2code/contracts/spaces";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../components/ui/input-group";
 import { useEnvironment } from "../state/environments";

@@ -1,9 +1,22 @@
-import { HTML_RENDER_CITE_HEIGHT, htmlRenderCitation, htmlRenderCiteTop } from "@t2code/client-runtime/html-render-citation";
+import {
+  HTML_RENDER_CITE_HEIGHT,
+  htmlRenderCitation,
+  htmlRenderCiteTop,
+} from "@t2code/client-runtime/html-render-citation";
 import { insertComposerCitation, useComposerQuoteLocked } from "./Composer.tsx";
 import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t2code/contracts/assistantCitations";
 import type { AssetResource } from "@t2code/contracts/assets";
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import { HTML_RENDER_NATIVE_SELECTION_SCRIPT, readHtmlRenderSelection, htmlRenderFileName, htmlRenderFrameHeight, htmlRenderThemeFragment, htmlRenderThemeMessage, type HtmlRenderReference, type HtmlRenderTheme } from "@t2code/shared/htmlRender";
+import {
+  HTML_RENDER_NATIVE_SELECTION_SCRIPT,
+  readHtmlRenderSelection,
+  htmlRenderFileName,
+  htmlRenderFrameHeight,
+  htmlRenderThemeFragment,
+  htmlRenderThemeMessage,
+  type HtmlRenderReference,
+  type HtmlRenderTheme,
+} from "@t2code/shared/htmlRender";
 import { themeColorWithAlpha } from "@t2code/shared/mobileTheme";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";

@@ -11,13 +11,17 @@ import {
   type SpacePageShareResponsesInput,
   type SpacePageShareResponsesResult,
   type SpacePageShareStopInput,
-  type SpaceSharedDatabase,
-  type SpaceSharedDatabaseRowPage,
-  type SpaceSharedDatabaseWindow,
-  type SpaceSharedForm,
-  type SpaceSharedFormSubmission,
   type SpaceSharedPage,
-} from "@t2code/contracts";
+} from "@t2code/contracts/spacePageShare";
+import type {
+  SpaceSharedDatabase,
+  SpaceSharedDatabaseRowPage,
+  SpaceSharedDatabaseWindow,
+} from "@t2code/contracts/spacePageShareDatabase";
+import type {
+  SpaceSharedForm,
+  SpaceSharedFormSubmission,
+} from "@t2code/contracts/spacePageShareForm";
 import type * as C from "@t2code/contracts/spaces";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

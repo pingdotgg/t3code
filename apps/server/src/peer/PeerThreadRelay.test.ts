@@ -1,10 +1,23 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId, EventId, MessageId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import { type OrchestrationV2DomainEvent, OrchestrationV2ThreadStreamItem, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
-import { type PeerLinkThreadReadError, PEER_LINK_THREAD_HISTORY_ROUTE, PEER_LINK_THREAD_STREAM_ROUTE } from "@t2code/contracts/peerLink";
-import { PEER_LINK_THREAD_ITEM_ROUTE, type OrchestrationV2DomainEvent } from "@t2code/contracts";
+import {
+  EnvironmentId,
+  EventId,
+  MessageId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
+import {
+  type OrchestrationV2DomainEvent,
+  OrchestrationV2ThreadStreamItem,
+  OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
+import {
+  type PeerLinkThreadReadError,
+  PEER_LINK_THREAD_HISTORY_ROUTE,
+  PEER_LINK_THREAD_STREAM_ROUTE,
+} from "@t2code/contracts/peerLink";
 import * as ProviderContinuationRequests from "@t2code/provider-core/server/ProviderContinuationRequests";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
@@ -18,6 +31,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { boundedSnapshotProjection } from "@t2code/shared/orchestrationV2BoundedSnapshot";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -25,8 +39,14 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as TestClock from "effect/testing/TestClock";
-import { makeTurnItem, threadCreatedEvent, turnItemUpdatedEvent } from "../../testkit/PersistenceFixtures.ts";
+
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import {
+  makeTurnItem,
+  threadCreatedEvent,
+  turnItemUpdatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
+import * as ServerHttp from "../http.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";

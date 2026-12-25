@@ -1,12 +1,21 @@
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t2code/contracts/environment";
-import type { SidebarProjectGroupingMode, SidebarProjectSortOrder } from "@t2code/contracts/settings";
+import type {
+  SidebarProjectGroupingMode,
+  SidebarProjectSortOrder,
+} from "@t2code/contracts/settings";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 import { mSource, type M } from "gt-i18n";
 
 import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
-import { buildProjectGroups, memberIconFallbacks, pickableProjectGroups, projectDisplayNamesByKey, resolveScratchProjectScopeKey } from "./projectGrouping.ts";
+import {
+  buildProjectGroups,
+  memberIconFallbacks,
+  pickableProjectGroups,
+  projectDisplayNamesByKey,
+  resolveScratchProjectScopeKey,
+} from "./projectGrouping.ts";
 import { getThreadSortTimestamp, toSortableTimestamp } from "./threadSort.ts";
 
 /** The project choices of a mobile thread list's filter: one per project group. */

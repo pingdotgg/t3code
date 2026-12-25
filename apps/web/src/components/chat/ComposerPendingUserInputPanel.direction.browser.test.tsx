@@ -1,4 +1,4 @@
-import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t2code/contracts";
+import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
 
 vi.mock(import("../ChatMarkdown"), () => ({

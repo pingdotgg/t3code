@@ -1,5 +1,11 @@
-import { appendTrackedFolders, suggestedTrackedFolders } from "@t2code/client-runtime/state/projects";
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  appendTrackedFolders,
+  suggestedTrackedFolders,
+} from "@t2code/client-runtime/state/projects";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
 import { AuthFilesystemReadScope, AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
 import { PROJECT_TRACKED_FOLDERS_MAX, type ProjectTrackedFolder } from "@t2code/contracts/project";

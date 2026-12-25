@@ -1,6 +1,10 @@
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { ComposerContextId } from "@t2code/contracts/composerContext";
-import { COMPOSER_CONTEXT_CLIPBOARD_MIME, decodeComposerContextClipboardHtml, encodeComposerContextFragment } from "@t2code/shared/composerContextClipboard";
+import {
+  COMPOSER_CONTEXT_CLIPBOARD_MIME,
+  decodeComposerContextClipboardHtml,
+  encodeComposerContextFragment,
+} from "@t2code/shared/composerContextClipboard";
 import { expect, it } from "vite-plus/test";
 
 import { copySnapshot } from "./copySnapshot";

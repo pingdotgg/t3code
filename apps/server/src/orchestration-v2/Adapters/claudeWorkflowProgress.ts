@@ -1,4 +1,9 @@
-import type { OrchestrationV2SubagentWorkflow, OrchestrationV2WorkflowAgent, OrchestrationV2WorkflowPhase, OrchestrationV2WorkflowRunHandles } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2SubagentWorkflow,
+  OrchestrationV2WorkflowAgent,
+  OrchestrationV2WorkflowPhase,
+  OrchestrationV2WorkflowRunHandles,
+} from "@t2code/contracts/orchestrationV2";
 
 import { field, text } from "../unknownField.ts";
 

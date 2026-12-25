@@ -2,7 +2,14 @@ import { assert } from "@effect/vitest";
 import type { ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import { assertBaseProjection, assertSemanticProjectionIntegrity, assertUserMessagesInclude, assertVisibleTurnItemsMirrorLocalTurnItems, OPENCODE2_PERMISSION_PROMPT, projectionFor } from "../shared.ts";
+import {
+  assertBaseProjection,
+  assertSemanticProjectionIntegrity,
+  assertUserMessagesInclude,
+  assertVisibleTurnItemsMirrorLocalTurnItems,
+  OPENCODE2_PERMISSION_PROMPT,
+  projectionFor,
+} from "../shared.ts";
 
 export function assertOpenCode2PermissionOutput(
   result: OrchestratorV2ScenarioResult,

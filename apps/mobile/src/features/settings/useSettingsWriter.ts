@@ -1,7 +1,10 @@
 import { useGT } from "gt-react-native";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ServerSettingsPatch } from "@t2code/contracts/settings";
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { serverEnvironment } from "../../state/server";

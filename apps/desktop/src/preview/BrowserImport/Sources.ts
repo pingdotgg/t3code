@@ -1,4 +1,7 @@
-import type { BrowserImportSourceId, BrowserImportSourceProfile } from "@t2code/contracts/browserImport";
+import type {
+  BrowserImportSourceId,
+  BrowserImportSourceProfile,
+} from "@t2code/contracts/browserImport";
 import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { directoryCandidateNames } from "@t2code/shared/directoryEntries";

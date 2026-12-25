@@ -1,11 +1,24 @@
 import * as DateTime from "effect/DateTime";
 import type { EnvironmentId, NodeId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { canStopNativeSubagent, isOrchestrationV2WorkActive, type OrchestrationV2Subagent, type OrchestrationV2ThreadProjection, type OrchestrationV2ThreadShell, type OrchestrationV2TurnItemStatus } from "@t2code/contracts/orchestrationV2";
+import {
+  canStopNativeSubagent,
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadShell,
+  type OrchestrationV2TurnItemStatus,
+} from "@t2code/contracts/orchestrationV2";
 import { copySorted } from "@t2code/shared/Array";
 
 import { resolveLinkedThreadOpen } from "../linkedThread.ts";
 import { sideThreadKindOf } from "../sideThread.ts";
-import { deriveWorkflowGroups, isActiveSubagentStatus, isTerminalSubagentStatus, projectedSubagentsToRuntime, type SubagentWorkflowGroup } from "./subagentRuntime.ts";
+import {
+  deriveWorkflowGroups,
+  isActiveSubagentStatus,
+  isTerminalSubagentStatus,
+  projectedSubagentsToRuntime,
+  type SubagentWorkflowGroup,
+} from "./subagentRuntime.ts";
 import { selectLatestSubagentsByChildThread } from "./threadRelationships.ts";
 import { resolveActiveThreadRun } from "./threadWorkflows.ts";
 import { mSource, msg, plural, part } from "gt-i18n";

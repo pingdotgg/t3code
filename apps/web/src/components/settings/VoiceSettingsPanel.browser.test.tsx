@@ -1,4 +1,9 @@
-import { BearerConnectionTarget, PrimaryConnectionTarget, RelayConnectionTarget, type PreparedConnection } from "@t2code/client-runtime/connection";
+import {
+  BearerConnectionTarget,
+  PrimaryConnectionTarget,
+  RelayConnectionTarget,
+  type PreparedConnection,
+} from "@t2code/client-runtime/connection";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { EnvironmentSpeechModel, EnvironmentSpeechStatus } from "@t2code/contracts/speech";
 import { useState } from "react";
@@ -9,10 +14,17 @@ import { render } from "../../../test/render";
 import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useSettings";
 import { readBrowserClientSettings } from "../../clientPersistenceStorage";
 import { chooseRecordingMicrophone } from "../../speech/browserMicrophones";
-import { useEnvironmentSpeechInput, useVoiceTranscriptionDestination } from "../../speech/useEnvironmentSpeechInput";
+import {
+  useEnvironmentSpeechInput,
+  useVoiceTranscriptionDestination,
+} from "../../speech/useEnvironmentSpeechInput";
 import { useEnvironmentScope } from "../../state/session";
 import { toastManager } from "../ui/toast";
-import { SettingsScopeProvider, useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
+import {
+  SettingsScopeProvider,
+  useOptionalSettingsScope,
+  useSettingsScope,
+} from "./SettingsScopeContext";
 import { VoiceSettingsPanel } from "./VoiceSettingsPanel";
 
 vi.mock(import("../../speech/useEnvironmentSpeechInput"), { spy: true });

@@ -3,10 +3,26 @@ import { getMessages, msg } from "gt-react-native";
 
 import { scopedThreadKey } from "../lib/scopedEntities";
 import { appAtomRegistry } from "./atom-registry";
-import { confirmThreadOutboxMessageQueued, threadOutboxRevision, type QueuedThreadMessage } from "./thread-outbox";
+import {
+  confirmThreadOutboxMessageQueued,
+  threadOutboxRevision,
+  type QueuedThreadMessage,
+} from "./thread-outbox";
 import { removeThreadOutboxMessage } from "./thread-outbox-removal";
-import { flushComposerDrafts, getComposerDraftSnapshot, mergeComposerDraftContent, undoComposerDraftMerge, updateComposerDraftSettings, waitForComposerDraftsLoaded } from "./use-composer-drafts";
-import { dispatchingQueuedMessageIdsAtom, editingQueuedMessageIdsAtom, holdEditingQueuedMessage, releaseEditingQueuedMessage } from "./use-thread-outbox";
+import {
+  flushComposerDrafts,
+  getComposerDraftSnapshot,
+  mergeComposerDraftContent,
+  undoComposerDraftMerge,
+  updateComposerDraftSettings,
+  waitForComposerDraftsLoaded,
+} from "./use-composer-drafts";
+import {
+  dispatchingQueuedMessageIdsAtom,
+  editingQueuedMessageIdsAtom,
+  holdEditingQueuedMessage,
+  releaseEditingQueuedMessage,
+} from "./use-thread-outbox";
 
 /** Take delivery ownership before any await; the durable draft then takes ownership of the files. */
 export async function editPendingThreadMessage(message: QueuedThreadMessage): Promise<boolean> {

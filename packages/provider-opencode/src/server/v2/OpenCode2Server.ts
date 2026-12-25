@@ -24,7 +24,7 @@ export interface OpenCode2Connection extends OpenCode2Client.OpenCode2Api {
   readonly url: string;
   readonly version: string;
   readonly external: boolean;
-  /** What a server T3 started inherits. An external one has its own. */
+  /** What a server T2 started inherits. An external one has its own. */
   readonly environment: NodeJS.ProcessEnv;
   /** Only owned processes have an authoritative lifetime signal. */
   readonly processExit?: Effect.Effect<void>;

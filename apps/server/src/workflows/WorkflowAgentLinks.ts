@@ -1,7 +1,17 @@
 // Agent steps in a linked environment: the same three operations, as that environment's T2 tools.
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { OrchestratorMcpFailure, OrchestratorMcpThreadInterruptResult, OrchestratorMcpThreadReadResult, OrchestratorMcpThreadSendResult, OrchestratorMcpThreadWaitResult } from "@t2code/contracts/orchestratorMcp";
-import { fileBasename, isWindowsDrivePath, normalizeProjectPathForComparison } from "@t2code/shared/path";
+import {
+  OrchestratorMcpFailure,
+  OrchestratorMcpThreadInterruptResult,
+  OrchestratorMcpThreadReadResult,
+  OrchestratorMcpThreadSendResult,
+  OrchestratorMcpThreadWaitResult,
+} from "@t2code/contracts/orchestratorMcp";
+import {
+  fileBasename,
+  isWindowsDrivePath,
+  normalizeProjectPathForComparison,
+} from "@t2code/shared/path";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -12,7 +22,14 @@ import type * as Schema from "effect/Schema";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
-import { type AgentResult, type AgentTurn, isProjectPath, launchOnContinue, WorkflowAgentError, type WorkflowAgents } from "./WorkflowAgents.ts";
+import {
+  type AgentResult,
+  type AgentTurn,
+  isProjectPath,
+  launchOnContinue,
+  WorkflowAgentError,
+  type WorkflowAgents,
+} from "./WorkflowAgents.ts";
 
 // A run acts for whoever owns this environment, not for an agent with modes of its own, so the
 // only ceiling on what it starts there is the access the link was paired with.

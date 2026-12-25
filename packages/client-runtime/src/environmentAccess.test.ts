@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -66,15 +66,15 @@ describe("canRevokeOtherClients", () => {
 
 describe("resolveCurrentOriginPairingUrl", () => {
   it.each([
-    ["t3code://app/settings/connections", null],
+    ["t2code://app/settings/connections", null],
     ["http://127.0.0.1:3774/settings", null],
-    ["http://127.0.0.2:3773/settings", null],
-    ["http://[::ffff:127.0.0.1]:3773/settings", null],
-    ["http://0.0.0.0:3773/settings", null],
-    ["http://[::]:3773/settings", null],
-    ["http://[::ffff:0.0.0.0]:3773/settings", null],
-    ["http://t3.localhost:3773/settings/connections", null],
-    ["http://t3.localhost.:3773/settings", null],
+    ["http://127.0.0.2:3772/settings", null],
+    ["http://[::ffff:127.0.0.1]:3772/settings", null],
+    ["http://0.0.0.0:3772/settings", null],
+    ["http://[::]:3772/settings", null],
+    ["http://[::ffff:0.0.0.0]:3772/settings", null],
+    ["http://t2.localhost:3772/settings/connections", null],
+    ["http://t2.localhost.:3772/settings", null],
     ["https://host.example.ts.net/settings", "https://host.example.ts.net/pair#token=abc"],
   ])("from %s", (href, expected) => {
     expect(resolveCurrentOriginPairingUrl("abc", href)).toBe(expected);
@@ -136,39 +136,39 @@ describe("connectedPairingEndpoints", () => {
     pairingShareOptions({
       endpoints: connectedPairingEndpoints(input),
       credential: "CODE",
-      hostedAppUrl: "https://app.t3.codes",
+      hostedAppUrl: "https://app.t2.codes",
     }).map(({ url }) => url);
 
   it("offers the address in use first, then each other address once", () => {
-    const saved = bearer("http://192.168.1.5:3773/");
+    const saved = bearer("http://192.168.1.5:3772/");
     expect(
       share({
         entry: {
           ...saved,
           enabled: true,
-          alternateRoutes: [bearer("http://10.9.9.9:3773/", true)],
+          alternateRoutes: [bearer("http://10.9.9.9:3772/", true)],
         },
         directEndpoints: [
-          { kind: "lan", httpBaseUrl: "http://192.168.1.5:3773/" },
-          { kind: "tailnet", httpBaseUrl: "http://100.80.1.2:3773/" },
+          { kind: "lan", httpBaseUrl: "http://192.168.1.5:3772/" },
+          { kind: "tailnet", httpBaseUrl: "http://100.80.1.2:3772/" },
         ],
-        prepared: { target: relayTarget, httpBaseUrl: "https://host.t3.example/" },
-        connectHttpBaseUrl: "https://host.t3.example/",
+        prepared: { target: relayTarget, httpBaseUrl: "https://host.t2.example/" },
+        connectHttpBaseUrl: "https://host.t2.example/",
       }),
     ).toEqual([
-      "https://app.t3.codes/pair?host=https%3A%2F%2Fhost.t3.example%2F#token=CODE",
-      "http://192.168.1.5:3773/pair#token=CODE",
-      "http://100.80.1.2:3773/pair#token=CODE",
+      "https://app.t2.codes/pair?host=https%3A%2F%2Fhost.t2.example%2F#token=CODE",
+      "http://192.168.1.5:3772/pair#token=CODE",
+      "http://100.80.1.2:3772/pair#token=CODE",
     ]);
   });
 
   it("offers nothing when the environment is only known by a loopback address", () => {
-    const saved = bearer("http://127.0.0.1:3773/");
+    const saved = bearer("http://127.0.0.1:3772/");
     expect(
       share({
         entry: { ...saved, enabled: true },
         directEndpoints: undefined,
-        prepared: { target: saved.target, httpBaseUrl: "http://127.0.0.1:3773/" },
+        prepared: { target: saved.target, httpBaseUrl: "http://127.0.0.1:3772/" },
         connectHttpBaseUrl: undefined,
       }),
     ).toEqual([]);

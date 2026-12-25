@@ -1,19 +1,36 @@
-import { EventId, MessageId, ProjectId, RunId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import { type GitActionProgressEvent, type GitPreparePullRequestThreadInput, GitCommandError, TextGenerationError } from "@t2code/contracts/git";
+import {
+  EventId,
+  MessageId,
+  ProjectId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
+import {
+  type GitActionProgressEvent,
+  type GitPreparePullRequestThreadInput,
+  GitCommandError,
+  TextGenerationError,
+} from "@t2code/contracts/git";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { type PullRequestActionInput, type PullRequestDetail, type PullRequestSummary, PullRequestOperationError } from "@t2code/contracts/pullRequest";
+import {
+  type PullRequestActionInput,
+  type PullRequestDetail,
+  type PullRequestSummary,
+  PullRequestOperationError,
+} from "@t2code/contracts/pullRequest";
 import type { ServerProvider } from "@t2code/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
-import { SourceControlProviderKind, SourceControlProviderError as SourceControlProviderFailure, type ChangeRequest } from "@t2code/contracts/sourceControl";
-import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
-import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
-import { type PullRequestSummary } from "@t2code/contracts";
+import {
+  SourceControlProviderKind,
+  SourceControlProviderError as SourceControlProviderFailure,
+  type ChangeRequest,
+} from "@t2code/contracts/sourceControl";
 // oxlint-disable effecttsgo/node-builtin-import -- builds real git repositories on disk with synchronous writes and git child processes
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeChildProcess from "node:child_process";
-
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, it } from "@effect/vitest";
@@ -22,7 +39,6 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Deferred from "effect/Deferred";
-import * as Duration from "effect/Duration";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -35,7 +51,6 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Clock from "effect/Clock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { expect } from "vite-plus/test";
-
 import * as DateTime from "effect/DateTime";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import { fromRunner, decodeJsonReply } from "@t2code/provider-core/server/textGenerationOperations";
@@ -44,8 +59,15 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProjectConfig from "../vcs/VcsProjectConfig.ts";
 import * as GitWorkflowService from "./GitWorkflowService.ts";
-import { withGitCheckoutLease, withWorkspaceLease, withTurnStartLease } from "../workspace/workspaceLease.ts";
-import type { SourceControlProvider, SourceControlRefSelector } from "@t2code/source-control-core/server/SourceControlProvider";
+import {
+  withGitCheckoutLease,
+  withWorkspaceLease,
+  withTurnStartLease,
+} from "../workspace/workspaceLease.ts";
+import type {
+  SourceControlProvider,
+  SourceControlRefSelector,
+} from "@t2code/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@t2code/source-control-core/server/SourceControlRateLimit";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as ServerConfig from "../config.ts";
@@ -58,6 +80,9 @@ import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.t
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitManager from "./GitManager.ts";
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
+import * as Duration from "effect/Duration";
 import * as Stream from "effect/Stream";
 
 /** A change request the fake host reports. Omitted fields read as an open, undated request. */
@@ -3165,7 +3190,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     "creates a feature branch and initial commit from unborn $initialBranch",
     ({ initialBranch, expectedBranch }) =>
       Effect.gen(function* () {
-        const repoDir = yield* makeTempDir("t3code-git-manager-");
+        const repoDir = yield* makeTempDir("t2code-git-manager-");
         yield* runGit(repoDir, ["init", "-b", initialBranch]);
         yield* runGit(repoDir, ["config", "user.name", "Test User"]);
         yield* runGit(repoDir, ["config", "user.email", "test@example.com"]);
@@ -3198,7 +3223,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
   it.effect("does not create a feature branch when an unborn repository gains a commit first", () =>
     Effect.gen(function* () {
-      const cwd = yield* makeTempDir("t3code-git-manager-");
+      const cwd = yield* makeTempDir("t2code-git-manager-");
       yield* runGit(cwd, ["init", "-b", "main"]);
       yield* runGit(cwd, ["config", "user.name", "Test User"]);
       yield* runGit(cwd, ["config", "user.email", "test@example.com"]);
@@ -6830,7 +6855,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           reference: "88",
           mode: "worktree",
         });
-        const unmountedPath = NodePath.join(yield* makeTempDir("t3code-git-manager-"), "unmounted");
+        const unmountedPath = NodePath.join(yield* makeTempDir("t2code-git-manager-"), "unmounted");
         if (localBranch === "deleted-worktree") {
           const deleted = yield* prepare;
           NodeFS.rmSync(deleted.worktreePath as string, { recursive: true });

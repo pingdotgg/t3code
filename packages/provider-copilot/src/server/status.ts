@@ -1,13 +1,13 @@
-import type { ServerProvider, ServerProviderSkill } from "@t3tools/contracts/server";
-import { causeErrorTag } from "@t3tools/shared/observability";
+import type { ServerProvider, ServerProviderSkill } from "@t2code/contracts/server";
+import { causeErrorTag } from "@t2code/shared/observability";
 import {
   brokenVersionDetail,
   type ProviderCompatibilityLookup,
-} from "@t3tools/provider-core/server/compatibility";
+} from "@t2code/provider-core/server/compatibility";
 import {
   enrichProviderSnapshotWithVersionAdvisory,
   type ProviderMaintenanceCapabilities,
-} from "@t3tools/provider-core/server/maintenanceResolver";
+} from "@t2code/provider-core/server/maintenanceResolver";
 import {
   buildServerProvider,
   COMPACT_SLASH_COMMAND,
@@ -15,7 +15,7 @@ import {
   type ProviderProbeResult,
   providerProbeEnvironment,
   resolveProviderProbeTimeoutMs,
-} from "@t3tools/provider-core/server/snapshotProbe";
+} from "@t2code/provider-core/server/snapshotProbe";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -116,7 +116,7 @@ export const makePendingCopilotProvider = Effect.fn("makePendingCopilotProvider"
     auth: { status: "unknown" },
     message: settings.enabled
       ? "Checking GitHub Copilot CLI availability..."
-      : "GitHub Copilot is disabled in T3 Code settings.",
+      : "GitHub Copilot is disabled in T2 Code settings.",
   });
 });
 

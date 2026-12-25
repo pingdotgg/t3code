@@ -1,8 +1,11 @@
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ResolvedKeybindingsConfig } from "@t2code/contracts/keybindings";
-import { msg, useMessages } from "gt-react";
+import { useMessages, msg } from "gt-react";
 import type { KeyboardEvent } from "react";
 
 import { isProjectPinShortcut } from "../components/ProjectPinButton";

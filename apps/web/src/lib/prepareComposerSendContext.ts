@@ -4,12 +4,12 @@ import {
   supportsSpaceContextCapture,
 } from "@t2code/client-runtime/spaces";
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
-import {
-  AuthOrchestrationReadScope,
-  type ComposerContextDraft,
-  type EnvironmentId,
-  type OrchestrationMessageContext,
-} from "@t2code/contracts";
+import { AuthOrchestrationReadScope } from "@t2code/contracts/auth";
+import type {
+  ComposerContextDraft,
+  OrchestrationMessageContext,
+} from "@t2code/contracts/composerContext";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { collectComposerContextReferences } from "@t2code/shared/composerContextReferences";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { scopeProjectRef } from "@t2code/client-runtime/environment";

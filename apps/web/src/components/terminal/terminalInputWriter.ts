@@ -1,5 +1,9 @@
 import type { AtomCommandResult } from "@t2code/client-runtime/state/runtime";
-import { chunkTerminalWrite, terminalWritePhase, type TerminalWriteInput } from "@t2code/contracts/terminal";
+import {
+  chunkTerminalWrite,
+  terminalWritePhase,
+  type TerminalWriteInput,
+} from "@t2code/contracts/terminal";
 
 // v0.1.12 ignores plainWrite, so it holds no paste. Its RPC decoder rejects empty
 // data with this exact string defect before the terminal handler runs.

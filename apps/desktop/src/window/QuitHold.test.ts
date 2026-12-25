@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { makeQuitShortcutHandler, QUIT_DOUBLE_PRESS_MS, QUIT_HOLD_DURATION_MS } from "./QuitHold.ts";
+import {
+  makeQuitShortcutHandler,
+  QUIT_DOUBLE_PRESS_MS,
+  QUIT_HOLD_DURATION_MS,
+} from "./QuitHold.ts";
 import type { QuitHoldKeyInput } from "./QuitHold.ts";
 import type { QuitShortcutHintEvent } from "@t2code/contracts/ipc";
 import type { QuitConfirmationMode } from "@t2code/contracts/settings";

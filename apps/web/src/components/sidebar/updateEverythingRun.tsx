@@ -1,7 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AVAILABLE_CONNECTION_STATE } from "@t2code/client-runtime/connection";
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
-import { ServerUpdateTerminalError, nudgeReconnectDuringUpdateRestart, serverUpdateStateAtom, splitMoreInfoLink } from "@t2code/client-runtime/state/server";
+import {
+  ServerUpdateTerminalError,
+  nudgeReconnectDuringUpdateRestart,
+  serverUpdateStateAtom,
+  splitMoreInfoLink,
+} from "@t2code/client-runtime/state/server";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ServerConfig } from "@t2code/contracts/server";
 import * as Effect from "effect/Effect";
@@ -19,9 +24,21 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { desktopUpdateStateAtom } from "~/state/desktopUpdate";
 import { serverEnvironment } from "~/state/server";
 import { resolveVersionMismatch } from "~/versionSkew";
-import { ServerUpdateErrorText, type ServerUpdateOutcome, type ServerUpdateTarget } from "../ServerUpdateAction";
+import {
+  ServerUpdateErrorText,
+  type ServerUpdateOutcome,
+  type ServerUpdateTarget,
+} from "../ServerUpdateAction";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { closeFinishedUpdateRun, getUpdateEverythingToastView, isServerUpdateHandedOff, type RestoredRetry, type UpdateEverythingResult, type UpdateEverythingRun, type UpdateRunMachine } from "./updateEverything.logic";
+import {
+  closeFinishedUpdateRun,
+  getUpdateEverythingToastView,
+  isServerUpdateHandedOff,
+  type RestoredRetry,
+  type UpdateEverythingResult,
+  type UpdateEverythingRun,
+  type UpdateRunMachine,
+} from "./updateEverything.logic";
 
 const updateEverythingRunAtom = Atom.make<UpdateEverythingRun | null>(null).pipe(
   Atom.keepAlive,

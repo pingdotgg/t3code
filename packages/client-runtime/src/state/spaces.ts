@@ -4,9 +4,12 @@ import {
   type SpaceAssetUploadInput,
   type SpaceAssetGetInput,
 } from "@t2code/contracts/spaces";
-import { WS_METHODS, type EnvironmentId, type SpacePageShareLink } from "@t2code/contracts";
+import { WS_METHODS } from "@t2code/contracts/rpc";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { SpacePageShareLink } from "@t2code/contracts/spacePageShare";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";

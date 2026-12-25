@@ -21,7 +21,7 @@ export function ThemedSwitch(props: ThemedSwitchProps) {
  */
 function IosSwitch(props: ThemedSwitchProps) {
   const [picked, setPicked] = useState<{ readonly value: boolean } | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends the picked value once its commit reached the native switch, so a refused change shows
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- ends the picked value once its commit reached the native switch, so a refused change shows
   useLayoutEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- The next commit must take the caller's value again.
     if (picked !== null) setPicked(null);

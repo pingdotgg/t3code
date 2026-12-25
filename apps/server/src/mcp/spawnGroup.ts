@@ -3,7 +3,6 @@ import * as NodeCrypto from "node:crypto";
 
 import { CommandId, type ThreadId } from "@t2code/contracts/baseSchemas";
 import { sameThreadGroup, type ThreadGroup } from "@t2code/contracts/orchestrationV2";
-import { sameThreadGroup } from "@t2code/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

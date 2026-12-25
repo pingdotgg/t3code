@@ -1,5 +1,10 @@
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { DEFAULT_READ_ALOUD_SETTINGS, EMPTY_SPEECH_SYNTHESIS_CATALOG, READ_ALOUD_LABELS, type ReadAloudSettings } from "@t2code/contracts/readAloud";
+import {
+  DEFAULT_READ_ALOUD_SETTINGS,
+  EMPTY_SPEECH_SYNTHESIS_CATALOG,
+  READ_ALOUD_LABELS,
+  type ReadAloudSettings,
+} from "@t2code/contracts/readAloud";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Option from "effect/Option";
 import { act, type ReactNode } from "react";

@@ -1,6 +1,9 @@
-import type { SpeechUpload } from "@t3tools/shared/speech";
-import { VoiceTranscriptionError, throwIfVoiceTranscriptionAborted, type VoiceTranscriber } from "@t2code/client-runtime/voice-input";
-import type { SpeechPcm } from "@t2code/shared/speech";
+import {
+  VoiceTranscriptionError,
+  throwIfVoiceTranscriptionAborted,
+  type VoiceTranscriber,
+} from "@t2code/client-runtime/voice-input";
+import type { SpeechUpload } from "@t2code/shared/speech";
 import { msg } from "gt-i18n";
 
 import { translatableMessage } from "@t2code/client-runtime/errors";

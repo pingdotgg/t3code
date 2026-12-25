@@ -14,7 +14,10 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ProviderLatestVersions from "@t2code/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t2code/provider-core/server/ProviderHost";
 import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
-import { makeLazyProviderAdapter, makeLazyProviderTextGeneration } from "@t2code/provider-core/server/lazyAdapter";
+import {
+  makeLazyProviderAdapter,
+  makeLazyProviderTextGeneration,
+} from "@t2code/provider-core/server/lazyAdapter";
 import { turnScopedSelectionTransition } from "@t2code/provider-core/server/selectionTransition";
 import { expandHomePath } from "@t2code/provider-core/server/pathExpansion";
 import { ProviderDriverError } from "@t2code/provider-core/server/errors";
@@ -29,10 +32,21 @@ import { makeUsageLimits } from "@t2code/provider-core/server/usageLimits";
 import { enrichMuseSnapshot, latestMuseVersion, museMaintenance } from "./maintenance.ts";
 import { museUsageReader } from "./usage.ts";
 import type * as MuseUsageHome from "./MuseUsageHome.ts";
-import { defaultProviderContinuationIdentity, type ProviderDriver, type ProviderInstance } from "@t2code/provider-core/server/driver";
+import {
+  defaultProviderContinuationIdentity,
+  type ProviderDriver,
+  type ProviderInstance,
+} from "@t2code/provider-core/server/driver";
 import { mergeProviderInstanceEnvironment } from "@t2code/provider-core/server/instanceEnvironment";
-import { makeCachedProviderMaintenanceResolution, resolveProviderMaintenanceCapabilitiesEffect } from "@t2code/provider-core/server/maintenanceResolver";
-import { haveProviderSnapshotSettingsChanged, makeProviderSnapshotSettingsSource, type ProviderSnapshotSettings } from "@t2code/provider-core/server/snapshotSettings";
+import {
+  makeCachedProviderMaintenanceResolution,
+  resolveProviderMaintenanceCapabilitiesEffect,
+} from "@t2code/provider-core/server/maintenanceResolver";
+import {
+  haveProviderSnapshotSettingsChanged,
+  makeProviderSnapshotSettingsSource,
+  type ProviderSnapshotSettings,
+} from "@t2code/provider-core/server/snapshotSettings";
 import { withInstanceIdentity } from "@t2code/provider-core/server/instanceIdentity";
 
 const DRIVER_KIND = ProviderDriverKind.make("muse");

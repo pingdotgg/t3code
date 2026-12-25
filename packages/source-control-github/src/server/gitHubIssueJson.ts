@@ -1,7 +1,16 @@
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { TrimmedNonEmptyString } from "@t2code/contracts/baseSchemas";
-import type { IssueActor, IssueComment, IssueEvent, IssueLabel, IssueLinkedPullRequest, IssueState, IssueTemplate, IssueViewerPermissions } from "@t2code/contracts/issue";
+import type {
+  IssueActor,
+  IssueComment,
+  IssueEvent,
+  IssueLabel,
+  IssueLinkedPullRequest,
+  IssueState,
+  IssueTemplate,
+  IssueViewerPermissions,
+} from "@t2code/contracts/issue";
 import type { PullRequestState } from "@t2code/contracts/pullRequest";
 import { decodeJsonResult } from "@t2code/shared/schemaJson";
 import type { TrackerIssueSummary } from "@t2code/source-control-core/server/IssueTracker";

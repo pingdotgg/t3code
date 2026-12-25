@@ -12,7 +12,10 @@ import { findModelConfigOption } from "@t2code/provider-acp/server/runtimeModel"
 import { flattenSelectChoices } from "@t2code/provider-acp/server/sessionConfig";
 
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
-import { makeAcpRegistryManagementRuntime, type AcpRegistryConfigurationProbeInput } from "./probe.ts";
+import {
+  makeAcpRegistryManagementRuntime,
+  type AcpRegistryConfigurationProbeInput,
+} from "./probe.ts";
 
 const TIMEOUT = "3 minutes";
 const isTextGenerationError = Schema.is(TextGenerationError);

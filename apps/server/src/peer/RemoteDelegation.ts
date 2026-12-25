@@ -1,7 +1,29 @@
-import { CommandId, MessageId, NodeId, RuntimeRequestId, type EnvironmentId, type ProjectId, type RunId, type ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  CommandId,
+  MessageId,
+  NodeId,
+  RuntimeRequestId,
+  type EnvironmentId,
+  type ProjectId,
+  type RunId,
+  type ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import { canonicalJsonDigest } from "@t2code/contracts/canonicalDigest";
-import type { OrchestrationV2RemoteTaskChild, OrchestrationV2Subagent } from "@t2code/contracts/orchestrationV2";
-import { OrchestratorMcpCapabilitiesInput, OrchestratorMcpCapabilitiesResult, OrchestratorMcpFailure, type OrchestratorMcpDelegateTaskInput, type OrchestratorMcpTaskCancelResult, type OrchestratorMcpThreadRun, type OrchestratorMcpThreadSendInput, type OrchestratorMcpThreadSendResult, type OrchestratorMcpThreadTimelineItem } from "@t2code/contracts/orchestratorMcp";
+import type {
+  OrchestrationV2RemoteTaskChild,
+  OrchestrationV2Subagent,
+} from "@t2code/contracts/orchestrationV2";
+import {
+  OrchestratorMcpCapabilitiesInput,
+  OrchestratorMcpCapabilitiesResult,
+  OrchestratorMcpFailure,
+  type OrchestratorMcpDelegateTaskInput,
+  type OrchestratorMcpTaskCancelResult,
+  type OrchestratorMcpThreadRun,
+  type OrchestratorMcpThreadSendInput,
+  type OrchestratorMcpThreadSendResult,
+  type OrchestratorMcpThreadTimelineItem,
+} from "@t2code/contracts/orchestratorMcp";
 import { type ProviderInstanceId, ProviderDriverKind } from "@t2code/contracts/providerInstance";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -20,7 +42,13 @@ import * as KeyedLock from "@t2code/shared/KeyedLock";
 
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
-import { providerOptionDescriptors, resolveInteractionMode, resolveRuntimeMode, taskPrompt, withoutAgentModePicks } from "../mcp/delegatedTaskModes.ts";
+import {
+  providerOptionDescriptors,
+  resolveInteractionMode,
+  resolveRuntimeMode,
+  taskPrompt,
+  withoutAgentModePicks,
+} from "../mcp/delegatedTaskModes.ts";
 import { followUpOwnerRun } from "../orchestration-v2/CommandPolicy.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -30,7 +58,11 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
-import { REMOTE_QUESTION_MESSAGE_PREFIX, remoteQuestionNotice, remoteQuestionPrefix } from "./remoteQuestion.ts";
+import {
+  REMOTE_QUESTION_MESSAGE_PREFIX,
+  remoteQuestionNotice,
+  remoteQuestionPrefix,
+} from "./remoteQuestion.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 
 /** How long one follow of a remote task waits on its thread there before checking again. */

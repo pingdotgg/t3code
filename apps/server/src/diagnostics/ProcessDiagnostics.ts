@@ -1,5 +1,10 @@
 import type { ResourceTelemetryProcessCategory } from "@t2code/contracts/resourceTelemetry";
-import type { ServerProcessDiagnosticsEntry, ServerProcessDiagnosticsResult, ServerProcessSignal, ServerSignalProcessResult } from "@t2code/contracts/server";
+import type {
+  ServerProcessDiagnosticsEntry,
+  ServerProcessDiagnosticsResult,
+  ServerProcessSignal,
+  ServerSignalProcessResult,
+} from "@t2code/contracts/server";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

@@ -12,7 +12,11 @@ import { useRef, useState } from "react";
 import { openCommandPalette } from "~/commandPaletteBus";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { useAnyEnvironmentHiding, useEnvironmentThreadRefs, useQuietThreadShellSelector } from "~/state/entities";
+import {
+  useAnyEnvironmentHiding,
+  useEnvironmentThreadRefs,
+  useQuietThreadShellSelector,
+} from "~/state/entities";
 import { issueEnvironment } from "~/state/issues";
 import { environmentPresentations } from "~/state/presentation";
 import { useEnvironmentQuery } from "~/state/query";

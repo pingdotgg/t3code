@@ -2,9 +2,9 @@ import { it, expect } from "@effect/vitest";
 import {
   DESKTOP_BROWSER_HOST_REFUSED_CLOSE_CODE,
   DESKTOP_BROWSER_HOST_REPLACED_CLOSE_CODE,
-  EnvironmentId,
-  type DesktopPreviewHostState,
-} from "@t2code/contracts";
+} from "@t2code/contracts/desktopBrowser";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { DesktopPreviewHostState } from "@t2code/contracts/ipc";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -74,6 +74,8 @@ const makeHarness = Effect.gen(function* () {
     loadFailed: () => undefined,
     isShown: () => true,
     setShown: () => undefined,
+    setRecording: () => {},
+    personTookPage: () => {},
     setCaptureDrawn: () => undefined,
     humanStartedDownload: () => false,
     agentLedPage: () => false,

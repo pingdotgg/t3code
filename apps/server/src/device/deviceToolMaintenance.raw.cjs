@@ -1,4 +1,4 @@
-// oxlint-disable t3code/no-global-process-runtime -- This script runs on the device host without T3 dependencies.
+// oxlint-disable t2code/no-global-process-runtime -- This script runs on the device host without T2 dependencies.
 const maintenanceFs = require("node:fs");
 const maintenancePath = require("node:path");
 const maintenanceAlive = (pid) => {
@@ -82,7 +82,7 @@ async function withToolMaintenance(root, operation) {
 // oxlint-disable-next-line no-unused-vars -- The command appended by the device host calls this function.
 function pruneTools(root, specs, flat) {
   return withToolMaintenance(root, () => {
-    // Keep installs used by any running helper, including older T3 releases.
+    // Keep installs used by any running helper, including older T2 releases.
     const scan =
       process.platform === "win32"
         ? require("node:child_process").spawnSync(

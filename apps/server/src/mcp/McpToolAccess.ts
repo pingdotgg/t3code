@@ -1,6 +1,9 @@
 import type { EnvironmentId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { OrchestrationV2LinkOrigin } from "@t2code/contracts/orchestrationV2";
-import { OrchestratorMcpEnvironmentTarget, OrchestratorMcpFailure } from "@t2code/contracts/orchestratorMcp";
+import {
+  OrchestratorMcpEnvironmentTarget,
+  OrchestratorMcpFailure,
+} from "@t2code/contracts/orchestratorMcp";
 import type { ProviderInteractionMode, RuntimeMode } from "@t2code/contracts/providerPolicy";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -15,14 +18,31 @@ import * as McpSchema from "effect/ai/McpSchema";
 import type * as Tool from "effect/ai/Tool";
 import type * as Toolkit from "effect/ai/Toolkit";
 
-import { DispatchModeLimit, type DispatchModeRefusal } from "../orchestration-v2/DispatchModeLimit.ts";
+import {
+  DispatchModeLimit,
+  type DispatchModeRefusal,
+} from "../orchestration-v2/DispatchModeLimit.ts";
 import * as ProviderContinuationRequests from "@t2code/provider-core/server/ProviderContinuationRequests";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as ToolFailures from "./ToolFailures.ts";
-import { assertFullAccessNamingLink, assertNotLinked, assertSameLink, callerLinkOrigin } from "./linkOrigin.ts";
+import {
+  assertFullAccessNamingLink,
+  assertNotLinked,
+  assertSameLink,
+  callerLinkOrigin,
+} from "./linkOrigin.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
-import { assertBroadestAccess, assertFullAccess, assertLiveCaller, assertTargetWithinLimits, type Caller, loadCaller, readCaller, unavailable } from "./threadAccess.ts";
+import {
+  assertBroadestAccess,
+  assertFullAccess,
+  assertLiveCaller,
+  assertTargetWithinLimits,
+  type Caller,
+  loadCaller,
+  readCaller,
+  unavailable,
+} from "./threadAccess.ts";
 
 /** Private constructors only enforce types; the token also blocks runtime construction. */
 const builtHere: unique symbol = Symbol("t2/mcp/McpToolAccess/builtHere");

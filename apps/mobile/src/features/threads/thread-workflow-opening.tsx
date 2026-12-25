@@ -1,6 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
-import { resolveWorkflowOpening, workflowMemberCachedLabel, workflowMemberModelSelection, workflowOpeningHeadline, workflowOpeningParentThreadId, type RuntimeSubagent } from "@t2code/client-runtime/state/subagentRuntime";
+import {
+  resolveWorkflowOpening,
+  workflowMemberCachedLabel,
+  workflowMemberModelSelection,
+  workflowOpeningHeadline,
+  workflowOpeningParentThreadId,
+  type RuntimeSubagent,
+} from "@t2code/client-runtime/state/subagentRuntime";
 import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { EnvironmentThread } from "@t2code/client-runtime/state/shell";

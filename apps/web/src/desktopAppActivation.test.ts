@@ -1,7 +1,10 @@
 import { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { handleDesktopAppActivationRequest, type DesktopAppActivationDependencies } from "./desktopAppActivation";
+import {
+  handleDesktopAppActivationRequest,
+  type DesktopAppActivationDependencies,
+} from "./desktopAppActivation";
 
 const environmentId = EnvironmentId.make("primary");
 const existingProjectId = ProjectId.make("project-existing");

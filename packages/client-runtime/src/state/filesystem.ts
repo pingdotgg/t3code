@@ -1,4 +1,8 @@
-import { AuthFilesystemReadScope, sessionGrantsScope, type SessionGrantInput } from "@t2code/contracts/auth";
+import {
+  AuthFilesystemReadScope,
+  sessionGrantsScope,
+  type SessionGrantInput,
+} from "@t2code/contracts/auth";
 import type { FilesystemBrowseEntry } from "@t2code/contracts/filesystem";
 import { WS_METHODS } from "@t2code/contracts/rpc";
 import { request } from "../rpc/client.ts";
@@ -10,10 +14,26 @@ import * as Atom from "effect/reactivity/Atom";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import { connectionErrorText, type EnvironmentConnectionPhase, type EnvironmentConnectionPresentation } from "../connection/presentation.ts";
+import {
+  connectionErrorText,
+  type EnvironmentConnectionPhase,
+  type EnvironmentConnectionPresentation,
+} from "../connection/presentation.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
-import { canNavigateUp, collapsePosixRoot, getBrowseDirectoryPath, getBrowseLeafPathSegment, getBrowseParentPath, hasTrailingPathSeparator, isFilesystemBrowseQuery } from "./projects.ts";
-import { createEnvironmentQueryAtomFamily, createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily } from "./runtime.ts";
+import {
+  canNavigateUp,
+  collapsePosixRoot,
+  getBrowseDirectoryPath,
+  getBrowseLeafPathSegment,
+  getBrowseParentPath,
+  hasTrailingPathSeparator,
+  isFilesystemBrowseQuery,
+} from "./projects.ts";
+import {
+  createEnvironmentQueryAtomFamily,
+  createEnvironmentRpcCommand,
+  createEnvironmentRpcQueryAtomFamily,
+} from "./runtime.ts";
 
 const BROWSE_IDLE_TTL_MS = 5_000;
 

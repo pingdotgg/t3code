@@ -5,7 +5,7 @@ import {
   rowDaySpan,
   startOfMonth,
 } from "@t2code/client-runtime/spaces";
-import type { SpaceSharedDatabaseRow } from "@t2code/contracts";
+import type { SpaceSharedDatabaseRow } from "@t2code/contracts/spacePageShareDatabase";
 
 const DAY_MS = 86_400_000;
 

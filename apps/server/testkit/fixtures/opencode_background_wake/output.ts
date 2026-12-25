@@ -2,7 +2,14 @@ import { assert } from "@effect/vitest";
 import type { ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import { assertBaseProjection, assertSemanticProjectionIntegrity, assertUserMessagesInclude, OPENCODE_BACKGROUND_WAKE_PROMPT, projectionFor, runTexts } from "../shared.ts";
+import {
+  assertBaseProjection,
+  assertSemanticProjectionIntegrity,
+  assertUserMessagesInclude,
+  OPENCODE_BACKGROUND_WAKE_PROMPT,
+  projectionFor,
+  runTexts,
+} from "../shared.ts";
 
 export function assertOpenCodeBackgroundWakeOutput(
   result: OrchestratorV2ScenarioResult,

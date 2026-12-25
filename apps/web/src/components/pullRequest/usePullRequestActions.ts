@@ -1,17 +1,33 @@
 import { useAtomCommand } from "~/state/use-atom-command";
 import { type EnvironmentPullRequestEntry } from "@t2code/client-runtime/pull-request-list-merge";
 import { scopeProjectRef } from "@t2code/client-runtime/environment";
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t2code/contracts/environment";
-import type { PullRequestAction, PullRequestDetail, PullRequestMergeMethod, PullRequestRef, PullRequestSummary } from "@t2code/contracts/pullRequest";
+import type {
+  PullRequestAction,
+  PullRequestDetail,
+  PullRequestMergeMethod,
+  PullRequestRef,
+  PullRequestSummary,
+} from "@t2code/contracts/pullRequest";
 import { useMessages, msg, select, plural, part } from "gt-react";
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { sourceControlClients, type ChangeRequestTerminology } from "@t2code/client-runtime/source-control-clients";
+import {
+  sourceControlClients,
+  type ChangeRequestTerminology,
+} from "@t2code/client-runtime/source-control-clients";
 import { resolveProjectSettings } from "@t2code/shared/projectSettings";
 import { useClientSettings, useEnvironmentSettings } from "~/hooks/useSettings";
-import { deriveLogicalProjectKeyFromSettings, derivePhysicalProjectKey, selectProjectGroupingSettings } from "@t2code/client-runtime/state/project-grouping";
+import {
+  deriveLogicalProjectKeyFromSettings,
+  derivePhysicalProjectKey,
+  selectProjectGroupingSettings,
+} from "@t2code/client-runtime/state/project-grouping";
 import { buildPhysicalToLogicalProjectKeyMap } from "~/sidebarProjectGrouping";
 import { useProjects } from "~/state/entities";
 import { usePrimaryEnvironmentId } from "~/state/environments";
@@ -27,7 +43,12 @@ import type { MessageResolver } from "~/i18n/messages";
 
 import { toastManager } from "../ui/toast";
 import { offHeadPullRequestCheckoutToast } from "./pullRequestCheckoutToast";
-import { checkoutFailureDescription, appendHandoff, mergeHeadPin, readableFailure } from "./pullRequestDetail.logic";
+import {
+  checkoutFailureDescription,
+  appendHandoff,
+  mergeHeadPin,
+  readableFailure,
+} from "./pullRequestDetail.logic";
 import { pullRequestEntryKey } from "./pullRequestList.logic";
 
 import { changeRequestTermKind, type ChangeRequestTermKind } from "./changeRequestTerm";

@@ -1,11 +1,6 @@
-import {
-  type CommandId,
-  type MessageId,
-  type ModelSelection,
-  type OrchestrationMessageContext,
-  type ProjectId,
-  type ThreadId,
-} from "@t2code/contracts";
+import type { CommandId, MessageId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import type { OrchestrationMessageContext } from "@t2code/contracts/composerContext";
 import * as C from "@t2code/contracts/spaces";
 import * as Effect from "effect/Effect";
 import * as ThreadLaunch from "../../orchestration-v2/ThreadLaunchService.ts";

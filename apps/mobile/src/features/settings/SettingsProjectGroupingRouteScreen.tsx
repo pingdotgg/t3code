@@ -6,7 +6,10 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SettingsScreen } from "./components/SettingsScreen";
-import { mobileProjectGroupingModePatch, resolveMobileProjectGroupingSettings } from "../../state/project-grouping";
+import {
+  mobileProjectGroupingModePatch,
+  resolveMobileProjectGroupingSettings,
+} from "../../state/project-grouping";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";

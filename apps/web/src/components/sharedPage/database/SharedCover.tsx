@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { SpaceSharedDatabaseRow } from "@t2code/contracts";
+import type { SpaceSharedDatabaseRow } from "@t2code/contracts/spacePageShareDatabase";
 
 import { cn } from "~/lib/utils";
 import { coverOf } from "~/spaces/databases/primitives/coverSource";

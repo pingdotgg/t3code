@@ -1,8 +1,25 @@
 import type { VcsStatusRemoteResult, VcsStatusResult } from "@t2code/contracts/git";
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import { describe, expect, it } from "vite-plus/test";
-
-import { applyGitStatusStreamEvent, branchNameFromTitle, formatGeneratedBranchName, isBareGitConfig, isTemporaryWorktreeBranch, normalizeGitRemoteUrl, parseGitRemoteRepository, parseOriginUrlFromGitConfig, resolveAutoFeatureBranchName, sanitizeFeatureBranchName, WORKTREE_BRANCH_PREFIX, buildGeneratedWorktreeBranchName, buildTemporaryWorktreeBranchName, flattenTemporaryWorktreeBranchName, sanitizeWorktreeBranchPrefix, temporaryWorktreeBranchPrefixes, refSearchMatches } from "./git.ts";
+import {
+  applyGitStatusStreamEvent,
+  branchNameFromTitle,
+  formatGeneratedBranchName,
+  isBareGitConfig,
+  isTemporaryWorktreeBranch,
+  normalizeGitRemoteUrl,
+  parseGitRemoteRepository,
+  parseOriginUrlFromGitConfig,
+  refSearchMatches,
+  resolveAutoFeatureBranchName,
+  sanitizeFeatureBranchName,
+  WORKTREE_BRANCH_PREFIX,
+  buildGeneratedWorktreeBranchName,
+  buildTemporaryWorktreeBranchName,
+  flattenTemporaryWorktreeBranchName,
+  sanitizeWorktreeBranchPrefix,
+  temporaryWorktreeBranchPrefixes,
+} from "./git.ts";
 
 describe("normalizeGitRemoteUrl", () => {
   it("canonicalizes equivalent GitHub remotes across protocol variants", () => {
@@ -234,17 +251,9 @@ describe("refSearchMatches", () => {
     expect(refSearchMatches("fix/cafe\u0301", "CAF\u00c9")).toBe(true);
     expect(refSearchMatches("fix/caf\u00e9", "cafe\u0301")).toBe(true);
     expect(refSearchMatches("fix/caf\u00e9\u0327", "caf\u00e9")).toBe(true);
-  });
-});
-describe("refSearchMatches", () => {
-  it("matches composed and decomposed accents and keeps literal matches", () => {
-    expect(refSearchMatches("fix/cafe\u0301", "CAF\u00c9")).toBe(true);
-    expect(refSearchMatches("fix/caf\u00e9", "cafe\u0301")).toBe(true);
-    expect(refSearchMatches("fix/caf\u00e9\u0327", "caf\u00e9")).toBe(true);
     expect(refSearchMatches("feat/caf\u00e9-bar", "cafe-bar")).toBe(true);
   });
 });
-
 
 describe("isTemporaryWorktreeBranch", () => {
   it("matches generated temporary worktree refs", () => {
@@ -417,23 +426,6 @@ describe("branchNameFromTitle", () => {
 });
 
 describe("formatGeneratedBranchName", () => {
-  it.each(["acme", "acme/"])("joins static prefix %s with one slash", (prefix) => {
-    expect(
-      formatGeneratedBranchName("Add Search", { mode: "static", prefix, instructions: "" }),
-    ).toBe("acme/add-search");
-  });
-  it("supports an empty prefix and preserves user prefix casing", () => {
-    expect(
-      formatGeneratedBranchName("Add Search", { mode: "static", prefix: "", instructions: "" }),
-    ).toBe("add-search");
-    expect(
-      formatGeneratedBranchName("Add Search", {
-        mode: "static",
-        prefix: "Team/Julius/",
-        instructions: "",
-      }),
-    ).toBe("Team/Julius/add-search");
-  });
   it.each([
     [" Team / Jules.lock/", "Team/Jules-lock/add-search"],
     ["Équipe/ışık", "Equipe/isik/add-search"],

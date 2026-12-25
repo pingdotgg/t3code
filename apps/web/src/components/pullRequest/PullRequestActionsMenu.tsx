@@ -1,11 +1,31 @@
 import { useAtomValue } from "@effect/atom-react";
-import { canEditPullRequestMaintainerEdits, maintainerEditsChoiceInForce, type MaintainerEditsChoice } from "@t2code/client-runtime/pull-request-editing";
+import {
+  canEditPullRequestMaintainerEdits,
+  maintainerEditsChoiceInForce,
+  type MaintainerEditsChoice,
+} from "@t2code/client-runtime/pull-request-editing";
 import type { ChangeRequestTerminology } from "@t2code/client-runtime/source-control-clients";
 import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
-import type { PullRequestAction, PullRequestDetail, PullRequestMergeMethod, PullRequestRef } from "@t2code/contracts/pullRequest";
-import { ArrowUpRightIcon, BookOpenIcon, CopyIcon, HammerIcon, LinkIcon, MessageCircleQuestionIcon, MoreHorizontalIcon, RotateCcwIcon, ScrollTextIcon, Trash2Icon } from "lucide-react";
+import type {
+  PullRequestAction,
+  PullRequestDetail,
+  PullRequestMergeMethod,
+  PullRequestRef,
+} from "@t2code/contracts/pullRequest";
+import {
+  ArrowUpRightIcon,
+  BookOpenIcon,
+  CopyIcon,
+  HammerIcon,
+  LinkIcon,
+  MessageCircleQuestionIcon,
+  MoreHorizontalIcon,
+  RotateCcwIcon,
+  ScrollTextIcon,
+  Trash2Icon,
+} from "lucide-react";
 import { Select, msg, T, useGT, useMessages, select } from "gt-react";
 import { useId, useState } from "react";
 
@@ -16,11 +36,25 @@ import { pullRequestEnvironment } from "~/state/pullRequests";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
-import { Menu, MenuCheckboxItem, MenuItem, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuShortcut, MenuTrigger } from "../ui/menu";
+import {
+  Menu,
+  MenuCheckboxItem,
+  MenuItem,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSeparator,
+  MenuShortcut,
+  MenuTrigger,
+} from "../ui/menu";
 import { RefreshIcon } from "../ui/refresh-icon";
 import { toastManager } from "../ui/toast";
 import { ActOnEnvironmentPicker, type PerformPullRequestAction } from "./PullRequestDetailActions";
-import { PULL_REQUEST_MERGE_METHOD_LABELS, pullRequestActionMenuHasGroup, readableFailure } from "./pullRequestDetail.logic";
+import {
+  PULL_REQUEST_MERGE_METHOD_LABELS,
+  pullRequestActionMenuHasGroup,
+  readableFailure,
+} from "./pullRequestDetail.logic";
 import { PullRequestGlyph } from "./pullRequestIcons";
 import type { PickableEnvironment } from "./pullRequestProjectAssignment.logic";
 import { PullRequestThreadLinks } from "./PullRequestThreadLinks";

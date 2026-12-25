@@ -4,7 +4,7 @@ import type {
   BlockContextRecord,
   PageContextRecord,
   SpaceContextSelector,
-} from "@t2code/contracts";
+} from "@t2code/contracts/composerContext";
 import type { SpacePageNavigationTarget } from "@t2code/client-runtime/spaces";
 import { useRouter } from "@tanstack/react-router";
 import { FileTextIcon } from "lucide-react";

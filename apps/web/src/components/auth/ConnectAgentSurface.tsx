@@ -1,4 +1,11 @@
-import { type AuthMcpApprovalDecision, type AuthMcpApprovalDetails, AuthMcpApprovalError, AuthMcpClientAccess, AuthMcpAuthorizationRequest, parseMcpApprovalCode } from "@t2code/contracts/auth";
+import {
+  type AuthMcpApprovalDecision,
+  type AuthMcpApprovalDetails,
+  AuthMcpApprovalError,
+  AuthMcpClientAccess,
+  AuthMcpAuthorizationRequest,
+  parseMcpApprovalCode,
+} from "@t2code/contracts/auth";
 import { isRuntimeModeAbove } from "@t2code/contracts/providerPolicy";
 import { managedRuntimeModeCeilingMessage } from "@t2code/client-runtime/contract-labels";
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
@@ -15,7 +22,11 @@ import type { MessageResolver } from "../../i18n/messages";
 import { PrimaryEnvironmentHttpClient } from "~/environments/primary/httpClient";
 import { runPrimaryHttp } from "~/lib/runtime";
 import { cn } from "~/lib/utils";
-import { agentRedirectUrl, resolveApprovalDecision, resolveMcpAccess } from "./ConnectAgentSurface.logic";
+import {
+  agentRedirectUrl,
+  resolveApprovalDecision,
+  resolveMcpAccess,
+} from "./ConnectAgentSurface.logic";
 import { runtimeModeConfig } from "../chat/runtimeModeConfig";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
@@ -258,7 +269,7 @@ export function McpConsent({
               On a device already connected to this environment, open Settings → Sharing & access
               and approve the code. Or run{" "}
               <code>
-                t3 auth connect-device approve <Var>{loaded.deviceCode}</Var>
+                t2 auth connect-device approve <Var>{loaded.deviceCode}</Var>
               </code>{" "}
               on the environment's machine. Then reload this page.
             </T>

@@ -3,7 +3,14 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/provid
 import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 import { createModelSelection } from "./model.ts";
-import { clearProjectSettingsOverrides, hasProjectSettingsOverrides, resolveNewThreadEnvMode, resolveProjectSettings, resolveSendEnvMode, resolveWorktreeCleanup } from "./projectSettings.ts";
+import {
+  clearProjectSettingsOverrides,
+  hasProjectSettingsOverrides,
+  resolveNewThreadEnvMode,
+  resolveProjectSettings,
+  resolveSendEnvMode,
+  resolveWorktreeCleanup,
+} from "./projectSettings.ts";
 import { applyServerSettingsPatch } from "./serverSettings.ts";
 
 const projectId = ProjectId.make("project-a");

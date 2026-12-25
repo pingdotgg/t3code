@@ -1,5 +1,6 @@
 import { withDeviceHubQuery } from "@t2code/client-runtime/device/hub-access";
-import type { DesktopPreviewHostState, EnvironmentId } from "@t2code/contracts";
+import type { DesktopPreviewHostState } from "@t2code/contracts/ipc";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { useEffect } from "react";
 import { create } from "zustand";
 

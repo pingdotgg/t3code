@@ -3,7 +3,23 @@ import type { PeerLinkSummary } from "@t2code/contracts/peerLink";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildFleetGraph, FLEET_CLIENT_NODE_ID, fleetEnvironmentNodeId, FLEET_STACK_SHOWN_MAX, fleetLinkAction, fleetLinkOffer, fleetNameMatches, fleetSearch, fleetStacks, isRouteEdge, layoutFleetGraph, type FleetConnectMachineInput, type FleetEnvironmentInput, type FleetLayout, type FleetRect } from "./environmentsMap.ts";
+import {
+  buildFleetGraph,
+  FLEET_CLIENT_NODE_ID,
+  fleetEnvironmentNodeId,
+  FLEET_STACK_SHOWN_MAX,
+  fleetLinkAction,
+  fleetLinkOffer,
+  fleetNameMatches,
+  fleetSearch,
+  fleetStacks,
+  isRouteEdge,
+  layoutFleetGraph,
+  type FleetConnectMachineInput,
+  type FleetEnvironmentInput,
+  type FleetLayout,
+  type FleetRect,
+} from "./environmentsMap.ts";
 
 const now = DateTime.makeUnsafe("2026-11-19T12:00:00.000Z");
 const id = (value: string) => EnvironmentId.make(value);

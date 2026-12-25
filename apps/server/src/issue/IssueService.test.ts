@@ -7,11 +7,19 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { EventId, type ProjectId } from "@t2code/contracts/baseSchemas";
 import type { RepositoryIdentity } from "@t2code/contracts/environment";
-import { IssueTrackerAccountId, IssueTrackerKind, type IssueTrackerProjectBinding } from "@t2code/contracts/issue";
+import {
+  IssueTrackerAccountId,
+  IssueTrackerKind,
+  type IssueTrackerProjectBinding,
+} from "@t2code/contracts/issue";
 import type { OrchestrationProjectShell } from "@t2code/contracts/orchestrationProject";
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
-import { IssueTrackerAccountId, IssueTrackerKind, type IssueTrackerProjectBinding, SourceControlProviderKind, type OrchestrationProjectShell, type ProjectId, EventId, type RepositoryIdentity } from "@t2code/contracts";
-import { IssueTrackerError, type IssueTrackerApi, type StandaloneIssueTrackerApi, type TrackerIssueDetail } from "@t2code/source-control-core/server/IssueTracker";
+import {
+  IssueTrackerError,
+  type IssueTrackerApi,
+  type StandaloneIssueTrackerApi,
+  type TrackerIssueDetail,
+} from "@t2code/source-control-core/server/IssueTracker";
 import { IssueTrackerAccount } from "@t2code/source-control-core/server/IssueTrackerHost";
 
 import * as ServerConfig from "../config.ts";

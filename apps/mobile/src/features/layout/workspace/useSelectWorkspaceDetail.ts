@@ -2,7 +2,11 @@ import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { useNavigation } from "@react-navigation/native";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
 import { startOpeningEnvironmentThread } from "../../../state/threads";
-import { selectWorkspaceDetail, type WorkspaceDetail, type WorkspaceDetailSheet } from "./workspace-detail-selection";
+import {
+  selectWorkspaceDetail,
+  type WorkspaceDetail,
+  type WorkspaceDetailSheet,
+} from "./workspace-detail-selection";
 
 const first = (value: string | readonly string[] | undefined) =>
   typeof value === "string" ? value : value?.[0];

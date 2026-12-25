@@ -6,10 +6,10 @@ import {
   type McpServerConfig,
   type Settings,
 } from "@anthropic-ai/claude-agent-sdk";
-import { mcpServerVariableRecord } from "@t3tools/contracts/agentTools";
-import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import { mcpServerVariableRecord } from "@t2code/contracts/agentTools";
+import type { McpProviderSessionConfig } from "@t2code/provider-core/server/mcpSession";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { resolveSpawnCommand } from "@t2code/shared/shell";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -65,7 +65,7 @@ const claudeEnvironment = Effect.fn("ClaudeAdapter.claudeEnvironment")(function*
   }
   // The SDK resolves managed files, drop-ins, remote settings and OS policy in CLI order.
   const resolved = yield* Effect.tryPromise({
-    // The CLI may use a different home from the T3 process. Read its user files below.
+    // The CLI may use a different home from the T2 process. Read its user files below.
     try: () =>
       resolveSettings({
         cwd,
@@ -199,7 +199,7 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
         ...source.environment,
         CLAUDE_CODE_SESSION_ID: options.sessionId ?? options.resume,
         ...mcpServerVariableRecord(transport.env),
-        ...(input.cliMarker && { T3CODE_CLAUDE_CLI: input.cliMarker }),
+        ...(input.cliMarker && { T2CODE_CLAUDE_CLI: input.cliMarker }),
       };
       const command = yield* resolveSpawnCommand(transport.command, transport.args, {
         env: environment,
@@ -219,7 +219,7 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
                   ? [
                       "-c",
                       joinScope,
-                      "t3-mcp",
+                      "t2-mcp",
                       String(input.pid()),
                       unit,
                       command.command,

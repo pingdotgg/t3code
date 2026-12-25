@@ -1,9 +1,22 @@
-import { EnvironmentId, MessageId, NodeId, ProviderThreadId, RunId, RuntimeRequestId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  MessageId,
+  NodeId,
+  ProviderThreadId,
+  RunId,
+  RuntimeRequestId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
 import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { formatWorkingDurationLabel, presentThreadShell, resolveThreadWorkingStartedAt, workingDurationShownMs } from "./models.ts";
+import {
+  formatWorkingDurationLabel,
+  presentThreadShell,
+  resolveThreadWorkingStartedAt,
+  workingDurationShownMs,
+} from "./models.ts";
 import { v2Projection, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { deriveLatestThreadRun, deriveThreadRuntime } from "./threadExecution.ts";
 import { isThreadWorking } from "./threadInbox.ts";

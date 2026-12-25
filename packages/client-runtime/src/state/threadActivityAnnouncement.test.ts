@@ -3,7 +3,12 @@ import type { OrchestrationV2Run } from "@t2code/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { nextThreadAnnouncement, offeredPromptSuggestion, type ThreadActivitySnapshot, type ThreadAnnouncementMemory } from "./threadActivityAnnouncement.ts";
+import {
+  nextThreadAnnouncement,
+  offeredPromptSuggestion,
+  type ThreadActivitySnapshot,
+  type ThreadAnnouncementMemory,
+} from "./threadActivityAnnouncement.ts";
 
 const firstRun = RunId.make("run-1");
 const secondRun = RunId.make("run-2");

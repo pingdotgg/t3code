@@ -191,7 +191,7 @@ private final class ComposerBackGestureBlocker: UIPanGestureRecognizer, UIGestur
 /// Where a paste waits for JS to import it: an image as `pasted-<uuid>.<extension>`, a document
 /// as `<uuid>-<name>`, which JS reads the attachment's name back from.
 enum ComposerPasteStaging {
-  static let directoryName = "t3-composer-paste"
+  static let directoryName = "t2-composer-paste"
   static let imagePrefix = "pasted-"
 
   static func isDocument(_ url: URL) -> Bool {

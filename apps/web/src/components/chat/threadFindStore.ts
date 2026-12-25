@@ -2,7 +2,14 @@ import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { OrchestrationV2SearchThreadResult } from "@t2code/contracts/orchestrationV2";
 import type { OrchestrationThreadSearchMatch } from "@t2code/contracts/threadSearch";
 import { parseScopedThreadKey, scopedThreadKey } from "@t2code/client-runtime/environment";
-import { findMessagePhrase, findSearchTokenRanges, isMessagePhraseMatch, isMessageWordAt, isMessageWordStartAt, messageSearchTokens } from "@t2code/shared/paletteSearch";
+import {
+  findMessagePhrase,
+  findSearchTokenRanges,
+  isMessagePhraseMatch,
+  isMessageWordAt,
+  isMessageWordStartAt,
+  messageSearchTokens,
+} from "@t2code/shared/paletteSearch";
 import { create, useStore } from "zustand";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import type { ThemeAppearance } from "~/themePalette";

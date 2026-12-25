@@ -15,7 +15,11 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { hostShellWord } from "../cli/invocation.ts";
 import { servicePreflightCommand, trialUnderLauncher } from "../cli/servicePreflight.ts";
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
-import { BUILD_MIGRATION_HEAD, LATEST_DEADLINE_BREAKING_MIGRATION_ID, migrationManifest } from "../persistence/Migrations.ts";
+import {
+  BUILD_MIGRATION_HEAD,
+  LATEST_DEADLINE_BREAKING_MIGRATION_ID,
+  migrationManifest,
+} from "../persistence/Migrations.ts";
 
 import * as ProcessRunner from "../processRunner.ts";
 import { runServicePreflight, runStagedServicePreflight } from "./servicePreflight.ts";
@@ -110,18 +114,18 @@ it.each([
     {
       runningLauncherVersion: "0.1.17-nightly.20261217.6347",
       nextLauncherVersion: "0.1.18-nightly.20261223.6656",
-      restartCommand: "t3 service restart --base-dir /home/me/.t3",
+      restartCommand: "t2 service restart --base-dir /home/me/.t2",
     },
-    "Run `t3 service restart --base-dir /home/me/.t3`",
+    "Run `t2 service restart --base-dir /home/me/.t2`",
   ],
   [
     "an old launcher whose service would start an old launcher again",
     {
       runningLauncherVersion: "0.1.17-nightly.20261217.6347",
       nextLauncherVersion: "0.1.17-nightly.20261217.6347",
-      restartCommand: "t3 service restart --base-dir /home/me/.t3",
+      restartCommand: "t2 service restart --base-dir /home/me/.t2",
     },
-    "The running t3@0.1.17-nightly.20261217.6347 service launcher cannot update safely.",
+    "The running t2@0.1.17-nightly.20261217.6347 service launcher cannot update safely.",
   ],
   [
     "an unverified running launcher",

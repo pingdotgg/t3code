@@ -1,11 +1,10 @@
+import { ThreadSwipePreferences } from "@t2code/client-runtime/state/thread-list";
 import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import { IssueInvolvement, IssueListSort, IssueListState } from "@t2code/contracts/issue";
 import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { PullRequestMergeMethod } from "@t2code/contracts/pullRequest";
 import { ReadAloudSettings } from "@t2code/contracts/readAloud";
 import { type SidebarProjectGroupingMode, ToolCallVisibility } from "@t2code/contracts/settings";
-import { ThreadSwipePreferences } from "@t2code/client-runtime/state/thread-list";
-import { ReadAloudSettings } from "@t2code/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -14,13 +13,17 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { SavedViewIdentity } from "@t2code/client-runtime/saved-views";
-import { ReviewPromptHistory } from "@t2code/client-runtime/app-store";
 import { readSearchQueryHistory } from "@t2code/client-runtime/search-query-history";
 import { type SpacesPreferencesMemory, sanitizeSpacesMemory } from "./spacesPreferencesMemory.ts";
-import { PullRequestListControls, PullRequestSavedView } from "@t2code/client-runtime/pull-request-list";
-import { HostPressureDismissal, type HostPressureDismissals } from "@t2code/client-runtime/host-pressure-dismissals";
-import { EnvironmentId, IssueInvolvement, IssueListSort, IssueListState, ProjectId, type ProviderInstanceId, PullRequestMergeMethod, type SidebarProjectGroupingMode } from "@t2code/contracts";
-import { ToolCallVisibility } from "@t2code/contracts/settings";
+import {
+  PullRequestListControls,
+  PullRequestSavedView,
+} from "@t2code/client-runtime/pull-request-list";
+import { ReviewPromptHistory } from "@t2code/client-runtime/app-store";
+import {
+  HostPressureDismissal,
+  type HostPressureDismissals,
+} from "@t2code/client-runtime/host-pressure-dismissals";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
 import type { MobileFontId, MobileMonoFontId } from "../lib/fontFamilies";
 import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";

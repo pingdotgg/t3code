@@ -1,4 +1,7 @@
-import type { SpaceSharedDatabaseRowPage, SpaceSharedDatabaseWindow } from "@t2code/contracts";
+import type {
+  SpaceSharedDatabaseRowPage,
+  SpaceSharedDatabaseWindow,
+} from "@t2code/contracts/spacePageShareDatabase";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { agendaSections, monthRange } from "./agenda";

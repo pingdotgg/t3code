@@ -1,13 +1,44 @@
-import { ThreadId, CheckpointRef, NodeId, ProviderTurnId, RunAttemptId, TurnItemId, RuntimeRequestId, MessageId, RunId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2ProjectedTurnItem, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import {
+  ThreadId,
+  CheckpointRef,
+  NodeId,
+  ProviderTurnId,
+  RunAttemptId,
+  TurnItemId,
+  RuntimeRequestId,
+  MessageId,
+  RunId,
+} from "@t2code/contracts/baseSchemas";
+import type {
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { WorktreeSetupSnapshot } from "@t2code/contracts/worktreeSetup";
 import * as DateTime from "effect/DateTime";
-import { deriveTimelineEntriesFromVisibleTurnItems, deriveTimelineEntriesFromVisibleTurnItemsWithState, workEntryDisplayIndicatesToolFailure, type TimelineEntry, type WorkLogEntry } from "../../session-logic";
-import { makeStreamingTimelineFixture, makeStreamingWorkTimelineFixture, withStreamedText } from "../../test-fixtures";
+import {
+  deriveTimelineEntriesFromVisibleTurnItems,
+  deriveTimelineEntriesFromVisibleTurnItemsWithState,
+  workEntryDisplayIndicatesToolFailure,
+  type TimelineEntry,
+  type WorkLogEntry,
+} from "../../session-logic";
+import {
+  makeStreamingTimelineFixture,
+  makeStreamingWorkTimelineFixture,
+  withStreamedText,
+} from "../../test-fixtures";
 import type { TurnDiffSummary } from "../../types";
 import { describe, expect, it } from "vite-plus/test";
-import { computeStableMessagesTimelineRows, deriveMessagesTimelineRows, liveAnswerPreview, deriveMessagesTimelineRowsWithState, type MessagesTimelineRow, workEntryDisplayLabel, workEntryIsVisibleInGroup } from "./MessagesTimeline.logic";
+import {
+  computeStableMessagesTimelineRows,
+  deriveMessagesTimelineRows,
+  liveAnswerPreview,
+  deriveMessagesTimelineRowsWithState,
+  type MessagesTimelineRow,
+  workEntryDisplayLabel,
+  workEntryIsVisibleInGroup,
+} from "./MessagesTimeline.logic";
 
 describe("deriveMessagesTimelineRows", () => {
   it.each(["waiting"] as const)(

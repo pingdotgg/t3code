@@ -1,11 +1,20 @@
-import { AuthFilesystemReadScope, AuthOrchestrationOperateScope, AuthSettingsWriteScope, type AuthEnvironmentScope } from "@t2code/contracts/auth";
-import { EnvironmentAuthenticatedPrincipal, EnvironmentHttpApi, EnvironmentVoiceBodyLimit } from "@t2code/contracts/environmentHttp";
+import {
+  AuthFilesystemReadScope,
+  AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
+  type AuthEnvironmentScope,
+} from "@t2code/contracts/auth";
+import {
+  EnvironmentAuthenticatedPrincipal,
+  EnvironmentHttpApi,
+  EnvironmentVoiceBodyLimit,
+} from "@t2code/contracts/environmentHttp";
 import { TextGenerationError } from "@t2code/contracts/git";
 import { SpeechSynthesisError, type SpeechSynthesisCatalog } from "@t2code/contracts/readAloud";
 import { requiredScopesForServerSettingsPatch } from "@t2code/contracts/settings";
 import type { EnvironmentSpeechModels } from "@t2code/contracts/speech";
 import { hasM4aHeader } from "@t2code/shared/m4a";
-import { decodeSpeechUpload, decodeSpeechPcmRequestRaw } from "@t2code/shared/speech";
+import { decodeSpeechUpload } from "@t2code/shared/speech";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -16,7 +25,12 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
-import { annotateEnvironmentRequest, failEnvironmentInternal, failEnvironmentInvalidRequest, requireEnvironmentScope } from "../auth/http.ts";
+import {
+  annotateEnvironmentRequest,
+  failEnvironmentInternal,
+  failEnvironmentInvalidRequest,
+  requireEnvironmentScope,
+} from "../auth/http.ts";
 import * as SpeechPostProcessing from "./postProcessing.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
 import * as OpenRouterSignIn from "./OpenRouterSignIn.ts";

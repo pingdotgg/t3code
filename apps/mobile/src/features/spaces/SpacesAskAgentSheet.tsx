@@ -11,7 +11,8 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t2code/client-runtime/state/runtime";
-import type { EnvironmentId, ModelSelection, ThreadId } from "@t2code/contracts";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import type {
   SpaceAgentAskAction,
   SpaceBlockId,

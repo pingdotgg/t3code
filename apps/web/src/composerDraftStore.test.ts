@@ -1,12 +1,24 @@
 import { PrimaryConnectionTarget } from "@t2code/client-runtime/connection";
 import { createEnvironmentThreadShellAtoms } from "@t2code/client-runtime/state/threads";
-import { applyShellStreamEvent, createEnvironmentSnapshotAtom, EMPTY_SHELL_STATE, type EnvironmentShellState, type EnvironmentShellStatus, type EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
+import {
+  applyShellStreamEvent,
+  createEnvironmentSnapshotAtom,
+  EMPTY_SHELL_STATE,
+  type EnvironmentShellState,
+  type EnvironmentShellStatus,
+  type EnvironmentThreadShell,
+} from "@t2code/client-runtime/state/shell";
 import { makeThreadProjectionFixture } from "./test-fixtures";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { scopedProjectKey, scopedThreadKey, scopeProjectRef, scopeThreadRef } from "@t2code/client-runtime/environment";
+import {
+  scopedProjectKey,
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t2code/client-runtime/environment";
 import { DEFAULT_UNIFIED_SETTINGS } from "@t2code/contracts/settings";
 import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t2code/contracts/chatAttachment";
@@ -14,8 +26,15 @@ import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { PreviewAnnotationPayload } from "@t2code/contracts/ipc";
 import { DEFAULT_MODEL_BY_PROVIDER, type ProviderOptionSelection } from "@t2code/contracts/model";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import type { OrchestrationV2ThreadShell, OrchestrationV2ShellSnapshot } from "@t2code/contracts/orchestrationV2";
-import { defaultInstanceIdForDriver, ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type {
+  OrchestrationV2ThreadShell,
+  OrchestrationV2ShellSnapshot,
+} from "@t2code/contracts/orchestrationV2";
+import {
+  defaultInstanceIdForDriver,
+  ProviderDriverKind,
+  ProviderInstanceId,
+} from "@t2code/contracts/providerInstance";
 import type { ServerProvider } from "@t2code/contracts/server";
 import { createModelSelection } from "@t2code/shared/model";
 
@@ -37,14 +56,42 @@ function toSelections(
   return result;
 }
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
-import { clearAllComposerDraftHistory, getOrCreateComposerDraftPayloads } from "@t2code/client-runtime/composer-editor/draft-history-cache";
+import {
+  clearAllComposerDraftHistory,
+  getOrCreateComposerDraftPayloads,
+} from "@t2code/client-runtime/composer-editor/draft-history-cache";
 import { createMemoryStorage } from "./lib/storage";
 
-import { COMPOSER_DRAFT_STORAGE_KEY, subscribeComposerDraftModelReconciliation, deriveEffectiveComposerModelState, checkoutPullRequestUrlToLink, clearComposerDraftsEnvironment, composerTargetKey, beginBackgroundDraftSubmissionByRef, clearBackgroundDraftSubmissionByRef, markPromotedDraftThreadByRef, resolveDraftPromotionNavigationTarget, restoreFailedDraftThread, subscribeDraftThreadPromotion, subscribeMovedComposerDrafts, type ComposerFileAttachment, type ComposerImageAttachment, composerFileNeedsReattach, hydrateImagesFromPersisted, partializeComposerDraftStoreState, queuedRunEditDraftId, useComposerDraftStore, DraftId } from "./composerDraftStore";
+import {
+  COMPOSER_DRAFT_STORAGE_KEY,
+  subscribeComposerDraftModelReconciliation,
+  deriveEffectiveComposerModelState,
+  checkoutPullRequestUrlToLink,
+  clearComposerDraftsEnvironment,
+  composerTargetKey,
+  beginBackgroundDraftSubmissionByRef,
+  clearBackgroundDraftSubmissionByRef,
+  markPromotedDraftThreadByRef,
+  resolveDraftPromotionNavigationTarget,
+  restoreFailedDraftThread,
+  subscribeDraftThreadPromotion,
+  subscribeMovedComposerDrafts,
+  type ComposerFileAttachment,
+  type ComposerImageAttachment,
+  composerFileNeedsReattach,
+  hydrateImagesFromPersisted,
+  partializeComposerDraftStoreState,
+  queuedRunEditDraftId,
+  useComposerDraftStore,
+  DraftId,
+} from "./composerDraftStore";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
 import { insertInlineContextReference } from "@t2code/client-runtime/composer-editor/inline-context-references";
 import { buildMessageContext, terminalContextReference } from "./lib/composerContextRecords";
-import { environmentContextRecord, threadContextRecord } from "@t2code/shared/composerContextReferences";
+import {
+  environmentContextRecord,
+  threadContextRecord,
+} from "@t2code/shared/composerContextReferences";
 import { formatTerminalContextReference, type TerminalContextDraft } from "./lib/terminalContext";
 import { createDeferredStorage } from "./lib/storage";
 import { questionAttachmentDraftId } from "./questionAttachments";

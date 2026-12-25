@@ -1,9 +1,19 @@
 // oxlint-disable effecttsgo/global-timers -- Accessibility timeouts run outside Effect fibers.
 
-import { SNAP_SHOT_ACCESSIBLE_TEXT_MAX_CHARS, type SnapShotAccessibility } from "@t2code/contracts/chatAttachment";
+import {
+  SNAP_SHOT_ACCESSIBLE_TEXT_MAX_CHARS,
+  type SnapShotAccessibility,
+} from "@t2code/contracts/chatAttachment";
 import type * as Electron from "electron";
 
-import { accessibleWindowElementTree, accessibleWindowText, compactAccessibilityTree, findAccessibleWindow, isWaylandSession, MAX_ACCESSIBILITY_TREE_DEPTH } from "./snapShot.ts";
+import {
+  accessibleWindowElementTree,
+  accessibleWindowText,
+  compactAccessibilityTree,
+  findAccessibleWindow,
+  isWaylandSession,
+  MAX_ACCESSIBILITY_TREE_DEPTH,
+} from "./snapShot.ts";
 
 const ACCESSIBILITY_TIMEOUT_MS = 3_000;
 

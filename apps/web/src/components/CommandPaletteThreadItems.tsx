@@ -1,11 +1,19 @@
 import { scopedThreadKey, scopeThreadRef } from "@t2code/client-runtime/environment";
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
-import { leadFor } from "@t2code/client-runtime/state/thread-search";
-import { isMessageWordMatch } from "@t2code/shared/paletteSearch";
+import {
+  leadFor,
+  nextShownOrder,
+  type EnvironmentThreadSearchMatch,
+  type ShownOrder,
+} from "@t2code/client-runtime/state/thread-search";
+import {
+  foldSearchQuery,
+  isMessageWordMatch,
+  PALETTE_MESSAGE_LIMIT,
+  pickedQuery,
+  rankMessageMatches,
+} from "@t2code/shared/paletteSearch";
 import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { nextShownOrder, type EnvironmentThreadSearchMatch, type ShownOrder } from "@t2code/client-runtime/state/thread-search";
-import { foldSearchQuery, PALETTE_MESSAGE_LIMIT, pickedQuery, rankMessageMatches } from "@t2code/shared/paletteSearch";
-import type { EnvironmentId, ThreadId } from "@t2code/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import * as Atom from "effect/reactivity/Atom";
@@ -13,9 +21,17 @@ import { MessageSquareIcon } from "lucide-react";
 import { createContext, use, useState } from "react";
 import { useGT, useMessages } from "gt-react";
 
-import { applyProviderInstanceSettings, deriveProviderInstanceEntries, type ProviderInstanceEntry } from "../providerInstances";
+import {
+  applyProviderInstanceSettings,
+  deriveProviderInstanceEntries,
+  type ProviderInstanceEntry,
+} from "../providerInstances";
 import { isShownUnderParent } from "@t2code/client-runtime/state/threads";
-import { readThreadShell, useDelegatedUnderParent, usePaletteThreadShells } from "../state/entities";
+import {
+  readThreadShell,
+  useDelegatedUnderParent,
+  usePaletteThreadShells,
+} from "../state/entities";
 import { useEnvironments } from "../state/environments";
 import { environmentPresentations } from "../state/presentation";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
@@ -30,7 +46,11 @@ import type { SidebarThreadSummary } from "../types";
 import { buildThreadActionItems, ITEM_ICON_CLASS } from "./CommandPalette.logic";
 import { useEnvironmentLookups, useProjectLookups } from "./CommandPaletteLookups";
 import { ThreadCommandSubtitle } from "./ThreadCommandSubtitle";
-import { ThreadRowLeadingStatus, ThreadRowTrailingStatus, ThreadSearchPullRequestNumber } from "./ThreadStatusIndicators";
+import {
+  ThreadRowLeadingStatus,
+  ThreadRowTrailingStatus,
+  ThreadSearchPullRequestNumber,
+} from "./ThreadStatusIndicators";
 import { threadOpens } from "~/state/threadOpens";
 
 type PaletteProviderEntry = Pick<

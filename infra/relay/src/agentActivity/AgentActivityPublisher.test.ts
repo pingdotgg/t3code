@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import * as RelayConfiguration from "../Config.ts";
 import * as ApnsClient from "./ApnsClient.ts";
@@ -96,8 +96,7 @@ function makeAgentActivityRows(
   overrides: Partial<AgentActivityRows.AgentActivityRows["Service"]> = {},
 ): AgentActivityRows.AgentActivityRows["Service"] {
   return {
-    upsert: () => Effect.void,
-    remove: () => Effect.void,
+    write: () => Effect.succeed(true),
     prune: Effect.void,
     listForUser: () => Effect.succeed([state]),
     getForUserThread: () => Effect.succeed(state),
@@ -120,6 +119,7 @@ function makeEnvironmentLinks(
       ]),
     listForUser: () => Effect.succeed([]),
     getForUser: () => Effect.succeed(null),
+    getWithAllocationForUser: () => Effect.succeed(null),
     findActiveManagedForEnvironment: () => Effect.succeed([]),
     updateLiveActivityPreference: () => Effect.die("unexpected Live Activity preference update"),
     setHoldWebhooksWhileOffline: () => Effect.void,
@@ -180,6 +180,7 @@ describe("AgentActivityPublisher", () => {
         environmentPublicKey: "key",
         threadId: state.threadId,
         state,
+        proofJti: "proof-1",
       });
       yield* publisher.replayForLiveActivityRegistration({
         userId: android.user_id,
@@ -244,6 +245,7 @@ describe("AgentActivityPublisher", () => {
         environmentPublicKey: "key",
         threadId: state.threadId,
         state,
+        proofJti: "proof-2",
       });
       expect(listed).toBe(listCalls);
       expect(hasAggregate).toEqual([listCalls > 0]);
@@ -434,6 +436,7 @@ describe("AgentActivityPublisher", () => {
           },
           apnsDeliveryJobSigningSecret: Redacted.make("job-signing-secret"),
           clerkSecretKey: Redacted.make("clerk-secret"),
+          managedEndpointConnectorTokenKey: Redacted.make("connector-token-key"),
           clerkPublishableKey: "pk_test_test",
           clerkJwtAudience: "t2-code-relay",
           cloudMintPrivateKey: Redacted.make("cloud-private-key"),
@@ -461,6 +464,7 @@ describe("AgentActivityPublisher", () => {
             environmentPublicKey: "environment-public-key",
             threadId: state.threadId,
             state: publishedState,
+            proofJti: "proof-3",
           });
         expect((yield* publish()).deliveries).toMatchObject([
           { deviceId: "device-1", kind: "push_notification", queued: true },

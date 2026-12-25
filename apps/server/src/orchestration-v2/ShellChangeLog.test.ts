@@ -3,7 +3,13 @@ import type { ApplicationStoredEvent } from "@t2code/contracts/applicationEvent"
 import * as Effect from "effect/Effect";
 
 import { makeShellChangeLog, shellReplayFromChanges } from "./ShellChangeLog.ts";
-import { SHELL_EVENT_BATCH_SIZE, coalesceShellApplicationEvents, planShellResume, shouldPublishShellApplicationEvent, toShellApplicationEvent } from "./ShellStream.ts";
+import {
+  SHELL_EVENT_BATCH_SIZE,
+  coalesceShellApplicationEvents,
+  planShellResume,
+  shouldPublishShellApplicationEvent,
+  toShellApplicationEvent,
+} from "./ShellStream.ts";
 
 const threadEvent = (sequence: number, threadId: string, type: string, payload: object = {}) =>
   ({ sequence, commandId: null, event: { threadId, type, payload } }) as ApplicationStoredEvent;

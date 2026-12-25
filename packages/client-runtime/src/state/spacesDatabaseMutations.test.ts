@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId } from "@t2code/contracts";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import {
   SpaceDataSourceId,
   SpaceMutationAdmissionError,
@@ -7,7 +7,8 @@ import {
   type SpaceMutationAdmission,
 } from "@t2code/contracts/spaces";
 import * as Effect from "effect/Effect";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { createDatabaseMutations, PREPARE_FAILED } from "./spacesDatabaseMutations.ts";
 import type { SpacesDatabaseAtoms } from "./spacesDatabases.ts";

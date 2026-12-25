@@ -4,14 +4,9 @@ import { useComposerMenuState } from "../chat/useComposerMenuState";
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SidebarProjectGroupingMode } from "@t2code/contracts/settings";
-import { AuthOrchestrationOperateScope } from "@t2code/contracts";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { useProjectGroupUpdate, type ProjectGroupUpdate } from "../../hooks/useProjectGroupUpdate";
 import { useRemoveProjectMembers } from "../../hooks/useRemoveProjectMembers";
-import { mapAtomCommandResult, settlePromise } from "@t2code/client-runtime/state/runtime";
-import { scopeProjectRef, scopeThreadRef } from "@t2code/client-runtime/environment";
-import { planProjectRemoval } from "@t2code/client-runtime/state/projects";
-import { type EnvironmentId, type SidebarProjectGroupingMode } from "@t2code/contracts";
 import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
 import { InfoIcon, Trash2Icon } from "lucide-react";
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
@@ -20,7 +15,12 @@ import { T, useGT, useMessages, plural, part } from "gt-react";
 import { persistClientSettingsUpdate, useClientSettings } from "../../hooks/useSettings";
 import { derivePhysicalProjectKey } from "@t2code/client-runtime/state/project-grouping";
 import { SCRATCH_PROJECT_TITLE } from "@t2code/client-runtime/state/scratch-project-title";
-import { PROJECT_GROUPING_MODE_LABELS, withProjectGroupingOverride, type SidebarProjectGroupMember, type SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
+import {
+  PROJECT_GROUPING_MODE_LABELS,
+  withProjectGroupingOverride,
+  type SidebarProjectGroupMember,
+  type SidebarProjectSnapshot,
+} from "../../sidebarProjectGrouping";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import { refreshProjectFaviconUrl } from "../../state/assets";
 import { ProjectFavicon } from "../ProjectFavicon";
@@ -30,13 +30,26 @@ import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { SettingResetButton, SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
-import { canPickExternalProjectFavicon, ProjectFaviconPickerDialog } from "./ProjectFaviconPickerDialog";
+import {
+  SettingResetButton,
+  SettingsPageContainer,
+  SettingsRow,
+  SettingsSection,
+} from "./settingsLayout";
+import {
+  canPickExternalProjectFavicon,
+  ProjectFaviconPickerDialog,
+} from "./ProjectFaviconPickerDialog";
 import { ProjectActionsSettings } from "./ProjectActionsSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ProjectRepositoriesSettings } from "./ProjectRepositoriesSettings";
 import { ProjectWorktreeLayoutSettings } from "./ProjectWorktreeLayoutSettings";
-import { defaultProjectIcon, hasDefaultProjectIcon, projectGroupTitleNeedsUpdate, scopeProjectSettingsGroup } from "./ProjectSettingsPanel.logic";
+import {
+  defaultProjectIcon,
+  hasDefaultProjectIcon,
+  projectGroupTitleNeedsUpdate,
+  scopeProjectSettingsGroup,
+} from "./ProjectSettingsPanel.logic";
 import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";

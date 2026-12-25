@@ -1,4 +1,7 @@
-import { createMcpApprovalCodeCommand, createPeerPairingCodeCommand } from "@t2code/client-runtime/state/peerPairingCode";
+import {
+  createMcpApprovalCodeCommand,
+  createPeerPairingCodeCommand,
+} from "@t2code/client-runtime/state/peerPairingCode";
 import { runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import type { AuthMcpClientAccess, AuthPairingCredentialResult } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";

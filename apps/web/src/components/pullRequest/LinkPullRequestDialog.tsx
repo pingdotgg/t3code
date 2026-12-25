@@ -1,7 +1,10 @@
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
-import { pullRequestLinkProject, resolveLinkPullRequestInput } from "@t2code/client-runtime/pull-request-link-input";
+import {
+  pullRequestLinkProject,
+  resolveLinkPullRequestInput,
+} from "@t2code/client-runtime/pull-request-link-input";
 import { scopedThreadKey } from "@t2code/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
 import { settlePromise, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
@@ -23,7 +26,15 @@ import { threadPopoutWindow } from "~/threadPopoutStore";
 import { registerChatOverlay } from "../chat/threadOverlayRetention";
 import * as Atom from "effect/reactivity/Atom";
 import { Button } from "../ui/button";
-import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { resolvePullRequestState } from "./pullRequestPresentation";

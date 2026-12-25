@@ -1,7 +1,11 @@
 import type * as React from "react";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
-import type { PullRequestCheck, PullRequestChecksState, PullRequestRef } from "@t2code/contracts/pullRequest";
+import type {
+  PullRequestCheck,
+  PullRequestChecksState,
+  PullRequestRef,
+} from "@t2code/contracts/pullRequest";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
@@ -16,7 +20,13 @@ import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
 import { toastManager } from "../ui/toast";
 import { groupPullRequestChecks } from "./pullRequestDetail.logic";
-import { PullRequestCheckStatusIcon, pullRequestChecksCountLabel, pullRequestCheckStatusLabel, pullRequestChecksStatePresentation, summarizePullRequestChecks } from "./pullRequestPresentation";
+import {
+  PullRequestCheckStatusIcon,
+  pullRequestChecksCountLabel,
+  pullRequestCheckStatusLabel,
+  pullRequestChecksStatePresentation,
+  summarizePullRequestChecks,
+} from "./pullRequestPresentation";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 // Fetch only on open to avoid per-row requests.

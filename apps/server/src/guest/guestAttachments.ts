@@ -1,4 +1,7 @@
-import { GUEST_MESSAGE_MAX_ATTACHMENT_BYTES, GUEST_MESSAGE_MAX_ATTACHMENTS } from "@t2code/contracts/guestShare";
+import {
+  GUEST_MESSAGE_MAX_ATTACHMENT_BYTES,
+  GUEST_MESSAGE_MAX_ATTACHMENTS,
+} from "@t2code/contracts/guestShare";
 import { splitsSurrogatePair } from "@t2code/shared/assistantCitations";
 import { imageMimeType } from "@t2code/shared/image";
 import { markdownDestinationHostPath } from "@t2code/shared/markdownLinks";

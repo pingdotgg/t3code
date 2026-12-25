@@ -26,23 +26,23 @@ Threads from the retired Grok Build ACP integration remain readable in T2 Code. 
 
 ## Sandbox blocked on Ubuntu
 
-Ubuntu 23.10 and later use AppArmor to block the sandbox that restricted modes need, so turns fail with "Grok Build could not start its command sandbox on this host". Allow it once on the machine that runs T3 Code:
+Ubuntu 23.10 and later use AppArmor to block the sandbox that restricted modes need, so turns fail with "Grok Build could not start its command sandbox on this host". Allow it once on the machine that runs T2 Code:
 
-1. Save this as `/etc/apparmor.d/t3-cursor-sandbox`:
+1. Save this as `/etc/apparmor.d/t2-cursor-sandbox`:
 
    ```text
    abi <abi/4.0>,
    include <tunables/global>
 
-   profile t3-cursor-sandbox /**/node_modules/@cursor/sdk-linux-*/bin/cursorsandbox flags=(unconfined) {
+   profile t2-cursor-sandbox /**/node_modules/@cursor/sdk-linux-*/bin/cursorsandbox flags=(unconfined) {
      userns,
    }
    ```
 
-2. Load it: `sudo apparmor_parser -r /etc/apparmor.d/t3-cursor-sandbox`
-3. Restart T3 Code. Until then, turns keep failing.
+2. Load it: `sudo apparmor_parser -r /etc/apparmor.d/t2-cursor-sandbox`
+3. Restart T2 Code. Until then, turns keep failing.
 
-The profile keeps working after T3 Code updates and leaves Ubuntu's restriction on for other programs. It matches by path, so any program saved at a matching path is allowed too. To avoid the setup, use **Full access**, which runs without the sandbox.
+The profile keeps working after T2 Code updates and leaves Ubuntu's restriction on for other programs. It matches by path, so any program saved at a matching path is allowed too. To avoid the setup, use **Full access**, which runs without the sandbox.
 
 ## MCP servers and plugins
 

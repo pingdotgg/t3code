@@ -5,7 +5,13 @@ import type { PreviewEvent } from "@t2code/contracts/preview";
 import type { ReviewDiffPreviewInput, ReviewDiffPreviewResult } from "@t2code/contracts/review";
 import { WS_METHODS } from "@t2code/contracts/rpc";
 import type { ServerConfig } from "@t2code/contracts/server";
-import { DEFAULT_MAX_TERMINAL_BUFFER_BYTES, type TerminalAttachInput, type TerminalAttachStreamEvent, type TerminalMetadataStreamEvent, type TerminalSummary } from "@t2code/contracts/terminal";
+import {
+  DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+  type TerminalAttachInput,
+  type TerminalAttachStreamEvent,
+  type TerminalMetadataStreamEvent,
+  type TerminalSummary,
+} from "@t2code/contracts/terminal";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -23,7 +29,13 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
-import { AVAILABLE_CONNECTION_STATE, ConnectionTransientError, PrimaryConnectionTarget, type PreparedConnection, type SupervisorConnectionState } from "../connection/model.ts";
+import {
+  AVAILABLE_CONNECTION_STATE,
+  ConnectionTransientError,
+  PrimaryConnectionTarget,
+  type PreparedConnection,
+  type SupervisorConnectionState,
+} from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
@@ -32,7 +44,16 @@ import { createReviewEnvironmentAtoms } from "./review.ts";
 import { createPreviewEnvironmentAtoms } from "./preview.ts";
 import type { QueryPersistence } from "./queryPersistence.ts";
 import { createTerminalEnvironmentAtoms } from "./terminal.ts";
-import { atomCommandFailureMessage, createAtomCommandScheduler, createEnvironmentQueryAtomFamily, selectEnvironmentQueryData, createEnvironmentSubscriptionAtomFamily, createRuntimeCommand, squashAtomCommandFailure, type QueryAnswerHandler } from "./runtime.ts";
+import {
+  atomCommandFailureMessage,
+  createAtomCommandScheduler,
+  createEnvironmentQueryAtomFamily,
+  selectEnvironmentQueryData,
+  createEnvironmentSubscriptionAtomFamily,
+  createRuntimeCommand,
+  squashAtomCommandFailure,
+  type QueryAnswerHandler,
+} from "./runtime.ts";
 
 const QUERY_ENVIRONMENT = new PrimaryConnectionTarget({
   environmentId: EnvironmentId.make("query-environment"),

@@ -1,5 +1,14 @@
 import type { ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import { McpAppRequestError, type McpAppCallToolInput, type McpAppCallToolResult, type McpAppReadResourceInput, type McpAppReadResourceResult, type McpAppToolInfo, type McpAppToolInfoInput, type McpAppUpdateModelContextInput } from "@t2code/contracts/mcpApps";
+import {
+  McpAppRequestError,
+  type McpAppCallToolInput,
+  type McpAppCallToolResult,
+  type McpAppReadResourceInput,
+  type McpAppReadResourceResult,
+  type McpAppToolInfo,
+  type McpAppToolInfoInput,
+  type McpAppUpdateModelContextInput,
+} from "@t2code/contracts/mcpApps";
 import type { OrchestrationV2AppThread } from "@t2code/contracts/orchestrationV2";
 import { mcpAppToolCallableByApp, type McpAppReference } from "@t2code/shared/mcpApp";
 import { mcpAppFromToolItem } from "@t2code/shared/toolOutput";

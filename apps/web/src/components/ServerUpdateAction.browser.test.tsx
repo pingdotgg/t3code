@@ -60,7 +60,11 @@ vi.mock(import("./ui/toast"), async (original) => {
 
 import { resetConfirmDialogForTests } from "~/confirmDialog";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { ServerUpdateAction, ServerUpdatesAction, type ServerUpdateTarget } from "./ServerUpdateAction";
+import {
+  ServerUpdateAction,
+  ServerUpdatesAction,
+  type ServerUpdateTarget,
+} from "./ServerUpdateAction";
 
 const decodeSessionState = Schema.decodeUnknownSync(AuthSessionState);
 

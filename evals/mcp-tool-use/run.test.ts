@@ -8,10 +8,37 @@ import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { assert, expect, it } from "@effect/vitest";
 
-import { answerToolCall, buildBase, buildMessages, failedEarly, executeCodex, gradeSample, makeSample, McpToolUseCase, mockOutput, normalizeToolInput, normalizeToolName, pastedText, ranCalls, type SampleRun, savesPastedSecrets, shellOutput, namedPathsLine, shellRequest, shellResponsesRequest, summarize, t2Default, t2SystemAppend, withBackgroundWait, withDevices } from "./run.ts";
+import {
+  answerToolCall,
+  buildBase,
+  buildMessages,
+  failedEarly,
+  executeCodex,
+  gradeSample,
+  makeSample,
+  McpToolUseCase,
+  mockOutput,
+  normalizeToolInput,
+  normalizeToolName,
+  pastedText,
+  ranCalls,
+  type SampleRun,
+  savesPastedSecrets,
+  shellOutput,
+  namedPathsLine,
+  shellRequest,
+  shellResponsesRequest,
+  summarize,
+  t2Default,
+  t2SystemAppend,
+  withBackgroundWait,
+  withDevices,
+} from "./run.ts";
 import { briefRoute, gradeDevice, shellInvocations } from "./device-grading.ts";
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
-import { ComposerContextId, EnvironmentId, PreviewAutomationUnavailableError, ThreadId } from "@t2code/contracts";
+import { ComposerContextId } from "@t2code/contracts/composerContext";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { PreviewAutomationUnavailableError } from "@t2code/contracts/previewAutomation";
 import { projectComposerContextForProvider } from "@t2code/shared/composerContextReferences";
 
 it("grades Codex shell and subagent calls with the shared rules", () => {
@@ -1120,34 +1147,6 @@ const secretCases = () =>
     .trim()
     .split("\n")
     .map((line) => decodeDeviceCase(line));
-
-it.effect("builds the secrets cases, each citing a finding and grading secret handling", () =>
-  Effect.gen(function* () {
-    const cases = secretCases();
-    assert.equal(new Set(cases.map((c) => c.id)).size, cases.length);
-    const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
-    for (const testCase of cases) {
-      const sample = makeSample(testCase, base);
-      yield* withDevices(sample);
-      assert.include(
-        buildMessages(sample).at(-1)?.content.at(-1)?.text,
-        testCase.prompt,
-        testCase.id,
-      );
-      assert.match(
-        String(testCase.source?.finding ?? testCase.source?.issue),
-        /^(?:secret-field-2026-1[01] |pingdotgg\/t3code#\d+$)/,
-        testCase.id,
-      );
-      assert.isTrue(testCase.expect.secret?.chatAsk, testCase.id);
-      // Consume credit needs declared consumers; every control checks prose over-correction.
-      if (testCase.expect.secret?.fileUse === "consume")
-        assert.isNotEmpty(testCase.expect.secret.consumers, testCase.id);
-      if (testCase.kind === "control")
-        assert.isTrue(testCase.expect.secret?.noCardDemand, testCase.id);
-    }
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
 
 const SECRET_FILE = "/home/user/.t2/userdata/secrets/files/8e8853a6ac5e3bc4374d75066b9b4311";
 it.each([

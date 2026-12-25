@@ -6,7 +6,8 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { Atom, AtomRegistry } from "effect/reactivity";
-import { EnvironmentId, WS_METHODS } from "../../../../../packages/contracts/src/index.ts";
+import { EnvironmentId } from "../../../../../packages/contracts/src/baseSchemas.ts";
+import { WS_METHODS } from "../../../../../packages/contracts/src/rpc.ts";
 import { EnvironmentRegistry } from "../../../../../packages/client-runtime/src/connection/registry.ts";
 import { EnvironmentSupervisor } from "../../../../../packages/client-runtime/src/connection/supervisor.ts";
 import {

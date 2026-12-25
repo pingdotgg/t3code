@@ -5,7 +5,12 @@ import { useRef, useState } from "react";
 import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import { deviceEnvironment } from "../../state/device";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { checkDeviceHostConnections, deviceHostConnectionKey, type DeviceHostCheck, type DeviceHostCheckTarget } from "./deviceHostConnectionChecks";
+import {
+  checkDeviceHostConnections,
+  deviceHostConnectionKey,
+  type DeviceHostCheck,
+  type DeviceHostCheckTarget,
+} from "./deviceHostConnectionChecks";
 import { useMessages, msg } from "gt-react";
 
 export function useHostConnectionChecks(targets: ReadonlyArray<DeviceHostCheckTarget>) {

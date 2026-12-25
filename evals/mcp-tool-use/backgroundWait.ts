@@ -3,8 +3,16 @@
  * Only the adapter is the eval's: like Claude's, it matches task IDs against the session's
  * running background work, which the case lists in `world.backgroundTasks`.
  */
-import { EnvironmentId, ProviderSessionId, ProviderThreadId, ThreadId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2ProviderThread, OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
+import {
+  EnvironmentId,
+  ProviderSessionId,
+  ProviderThreadId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
+import type {
+  OrchestrationV2ProviderThread,
+  OrchestrationV2ThreadProjection,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import * as Context from "effect/Context";

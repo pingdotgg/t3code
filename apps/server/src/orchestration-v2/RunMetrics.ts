@@ -1,12 +1,20 @@
 import type { RunId, ThreadId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2Run, OrchestrationV2StoredEvent } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2Run,
+  OrchestrationV2StoredEvent,
+} from "@t2code/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Metric from "effect/Metric";
 
 import { normalizeModelMetricLabel } from "../observability/Attributes.ts";
-import { metricAttributes, runDuration, runQueueWait, runsTotal } from "../observability/Metrics.ts";
+import {
+  metricAttributes,
+  runDuration,
+  runQueueWait,
+  runsTotal,
+} from "../observability/Metrics.ts";
 
 const REMEMBERED_RUNS = 4096;
 // A rollback rewrites runs that already finished, stamping the rollback time as their completion,

@@ -1,7 +1,11 @@
 import { resolveProviderProbeTimeoutMs } from "@t2code/provider-core/server/snapshotProbe";
 import type { ModelCapabilities } from "@t2code/contracts/model";
 import type { ServerProviderResetCredits } from "@t2code/contracts/providerUsageLimits";
-import type { ServerProvider, ServerProviderModel, ServerProviderSlashCommand } from "@t2code/contracts/server";
+import type {
+  ServerProvider,
+  ServerProviderModel,
+  ServerProviderSlashCommand,
+} from "@t2code/contracts/server";
 import type { ClaudeSettings } from "@t2code/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -23,16 +27,60 @@ import { expandHomePath } from "@t2code/provider-core/server/pathExpansion";
 import * as LaunchedChild from "../process/launchedChild.ts";
 import * as SpawnWorker from "../process/SpawnWorker.ts";
 import { resolveSpawnCommand } from "@t2code/shared/shell";
-import type { ModelInfo as ClaudeModelInfo, Options as ClaudeQueryOptions, SlashCommand as ClaudeSlashCommand, SDKControlGetUsageResponse, SDKUserMessage, SettingSource, SpawnOptions as ClaudeSpawnOptions } from "@anthropic-ai/claude-agent-sdk";
+import type {
+  ModelInfo as ClaudeModelInfo,
+  Options as ClaudeQueryOptions,
+  SlashCommand as ClaudeSlashCommand,
+  SDKControlGetUsageResponse,
+  SDKUserMessage,
+  SettingSource,
+  SpawnOptions as ClaudeSpawnOptions,
+} from "@anthropic-ai/claude-agent-sdk";
 
-import { buildServerProvider, COMPACT_SLASH_COMMAND, DEFAULT_TIMEOUT_MS, isCommandMissingCause, parseCliVersionResult, providerModelsFromSettings, providerProbeEnvironment, spawnAndCollect, type ServerProviderDraft } from "@t2code/provider-core/server/snapshotProbe";
+import {
+  buildServerProvider,
+  COMPACT_SLASH_COMMAND,
+  DEFAULT_TIMEOUT_MS,
+  isCommandMissingCause,
+  parseCliVersionResult,
+  providerModelsFromSettings,
+  providerProbeEnvironment,
+  spawnAndCollect,
+  type ServerProviderDraft,
+} from "@t2code/provider-core/server/snapshotProbe";
 import { resolveClaudeSdkExecutablePath } from "./Drivers/ClaudeExecutable.ts";
-import { claudeSignedOutMessage, hasClaudeManagedMcpConfig, makeClaudeEnvironment } from "./Drivers/ClaudeHome.ts";
-import { claudeLaunchArgParseOptions, customClaudeApiEndpointHost, discoverClaudeSkills, readClaudeLaunchArgSettings, readClaudeSettingsEnv } from "./Drivers/ClaudeSkills.ts";
+import {
+  claudeSignedOutMessage,
+  hasClaudeManagedMcpConfig,
+  makeClaudeEnvironment,
+} from "./Drivers/ClaudeHome.ts";
+import {
+  claudeLaunchArgParseOptions,
+  customClaudeApiEndpointHost,
+  discoverClaudeSkills,
+  readClaudeLaunchArgSettings,
+  readClaudeSettingsEnv,
+} from "./Drivers/ClaudeSkills.ts";
 import type { ProviderWorkspaceSnapshot } from "@t2code/provider-core/server/driver";
 import { makeUnavailableUsageLimits } from "@t2code/provider-core/server/usageLimits";
-import { type ClaudeScopedLimitNames, claudeUsageResponseToLimits, recordClaudeUsageResponse } from "./claudeUsageLimits.ts";
-import { BUNDLED_CLAUDE_MODEL_CATALOG, CLAUDE_EFFORT_LEVELS, capClaudeCatalogEffort, type ClaudeEffortCapSource, type ClaudeEffortLevel, type ClaudeModelCatalog, claudeReportedModels, formatClaudeVersionUpgradeMessage, resolveClaudeModelsForVersion, resolveClaudeUpdateRequiredModels, withUltracodeToggle } from "./ClaudeModelCatalog.ts";
+import {
+  type ClaudeScopedLimitNames,
+  claudeUsageResponseToLimits,
+  recordClaudeUsageResponse,
+} from "./claudeUsageLimits.ts";
+import {
+  BUNDLED_CLAUDE_MODEL_CATALOG,
+  CLAUDE_EFFORT_LEVELS,
+  capClaudeCatalogEffort,
+  type ClaudeEffortCapSource,
+  type ClaudeEffortLevel,
+  type ClaudeModelCatalog,
+  claudeReportedModels,
+  formatClaudeVersionUpgradeMessage,
+  resolveClaudeModelsForVersion,
+  resolveClaudeUpdateRequiredModels,
+  withUltracodeToggle,
+} from "./ClaudeModelCatalog.ts";
 
 const DEFAULT_CLAUDE_MODEL_CAPABILITIES: ModelCapabilities = createModelCapabilities({
   optionDescriptors: [],

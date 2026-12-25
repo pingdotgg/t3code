@@ -1,4 +1,4 @@
-import { SpaceSharedForm } from "@t2code/contracts";
+import { SpaceSharedForm } from "@t2code/contracts/spacePageShareForm";
 import * as C from "@t2code/contracts/spaces";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

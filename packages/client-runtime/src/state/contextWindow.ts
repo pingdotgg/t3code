@@ -1,9 +1,17 @@
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import type { OrchestrationV2ProviderTurn, OrchestrationV2ProviderTurnTokenUsage, OrchestrationV2ProviderThread } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2ProviderTurn,
+  OrchestrationV2ProviderTurnTokenUsage,
+  OrchestrationV2ProviderThread,
+} from "@t2code/contracts/orchestrationV2";
 import type { ThreadTokenUsageSnapshot } from "@t2code/contracts/providerRuntime";
 import type { ServerProvider } from "@t2code/contracts/server";
 import { resolveIdleCompaction, type ServerSettings } from "@t2code/contracts/settings";
-import { CLAUDE_RESUME_COMPACTION_NEVER_ANSWER, COMPACTION_SUGGESTION_MIN_TOKENS, isClaudeResumeCompactionQuestion } from "@t2code/shared/claudeCompaction";
+import {
+  CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
+  COMPACTION_SUGGESTION_MIN_TOKENS,
+  isClaudeResumeCompactionQuestion,
+} from "@t2code/shared/claudeCompaction";
 import * as DateTime from "effect/DateTime";
 
 import { resolvePendingHandoff } from "../handoff.ts";

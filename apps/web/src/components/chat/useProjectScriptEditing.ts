@@ -6,15 +6,30 @@ import type { ProjectId, EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { KeybindingCommand } from "@t2code/contracts/keybindings";
 import type { ProjectScript } from "@t2code/contracts/project";
 import type { ServerSettings, UnifiedSettings } from "@t2code/contracts/settings";
-import { isAtomCommandInterrupted, mapAtomCommandResult, squashAtomCommandFailure, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  mapAtomCommandResult,
+  squashAtomCommandFailure,
+  type AtomCommandResult,
+} from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
 import { resolveProjectScripts } from "@t2code/shared/projectScripts";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useRef } from "react";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { decodeProjectScriptKeybindingRule, keybindingValueForCommand } from "../../lib/projectScriptKeybindings";
-import { buildProjectScript, commandForProjectScript, nextProjectScriptId, projectScriptIdFromCommand, projectScriptIdsInEnvironment, releaseClaimedRoles } from "../../projectScripts";
+import {
+  decodeProjectScriptKeybindingRule,
+  keybindingValueForCommand,
+} from "../../lib/projectScriptKeybindings";
+import {
+  buildProjectScript,
+  commandForProjectScript,
+  nextProjectScriptId,
+  projectScriptIdFromCommand,
+  projectScriptIdsInEnvironment,
+  releaseClaimedRoles,
+} from "../../projectScripts";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";

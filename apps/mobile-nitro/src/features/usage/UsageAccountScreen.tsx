@@ -4,8 +4,19 @@ import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import { resetCreditFailureText } from "@t2code/client-runtime/state/usage";
 import { AuthProvidersManageScope } from "@t2code/contracts/auth";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import type { ProviderConsumeResetCreditInput, ProviderConsumeResetCreditOutcome, ServerProviderResetCredits } from "@t2code/contracts/providerUsageLimits";
-import { collectLimitAccounts, collectLimitPools, paceRemainingPercent, remainingPercent, usageLimitDisplayPercent, type ResetCreditChoice } from "@t2code/shared/usageLimits";
+import type {
+  ProviderConsumeResetCreditInput,
+  ProviderConsumeResetCreditOutcome,
+  ServerProviderResetCredits,
+} from "@t2code/contracts/providerUsageLimits";
+import {
+  collectLimitAccounts,
+  collectLimitPools,
+  paceRemainingPercent,
+  remainingPercent,
+  usageLimitDisplayPercent,
+  type ResetCreditChoice,
+} from "@t2code/shared/usageLimits";
 import { resetCreditChoices } from "@t2code/shared/usageLimitsCopy";
 import { msg } from "gt-i18n";
 import { type ReactNode, useState } from "react";
@@ -17,7 +28,12 @@ import type { UsageRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { environmentSession, readEnvironmentScope, serverEnvironment, sessionHasScope } from "../../state/server.ts";
+import {
+  environmentSession,
+  readEnvironmentScope,
+  serverEnvironment,
+  sessionHasScope,
+} from "../../state/server.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";

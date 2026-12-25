@@ -49,7 +49,7 @@ window.addEventListener("message",function(e){
   unconfirmed.set(probe,e.data);
   port.postMessage({alive:probe++});
 });
-window.__t3McpAppReceive=function(m){if(live&&port)port.postMessage({message:m,origin:location.origin});};
+window.__t2McpAppReceive=function(m){if(live&&port)port.postMessage({message:m,origin:location.origin});};
 frame.setAttribute("sandbox","allow-scripts allow-forms");
 frame.setAttribute("allow",${scriptValue(allow)});
 frame.setAttribute("referrerpolicy","no-referrer");

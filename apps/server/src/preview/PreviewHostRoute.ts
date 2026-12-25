@@ -1,10 +1,12 @@
+import { AuthPreviewOperateScope } from "@t2code/contracts/auth";
 import {
-  AuthPreviewOperateScope,
   DESKTOP_BROWSER_HOST_REFUSED_CLOSE_CODE,
   DESKTOP_BROWSER_HOST_REPLACED_CLOSE_CODE,
-} from "@t2code/contracts";
+} from "@t2code/contracts/desktopBrowser";
 import * as Effect from "effect/Effect";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Option from "effect/Option";
 import * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";

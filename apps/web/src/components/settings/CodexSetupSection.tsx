@@ -2,17 +2,32 @@ import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
-import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ChatGptHandoffInput, ChatGptTransferredProfile } from "@t3tools/contracts/providerSetup";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import { AuthProvidersManageScope } from "@t2code/contracts";
+import { AuthProvidersManageScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type {
+  ChatGptHandoffInput,
+  ChatGptTransferredProfile,
+} from "@t2code/contracts/providerSetup";
+import type { ServerProvider } from "@t2code/contracts/server";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
-import { isProviderInstallActive, managedCodexStatus, managedCodexUpdateAvailable } from "@t3tools/client-runtime/provider-install";
-import { CHATGPT_METHOD, chatGptSignInHint, chatGptSignOutWarning, OTHER_CHATGPT_ACCOUNT_METHOD, savedChatGptAccounts } from "@t3tools/client-runtime/chatgpt-accounts";
-import { isAtomCommandInterrupted, squashAtomCommandFailure, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
-import type { ChatGptHandoffInput, ChatGptTransferredProfile, EnvironmentId, ProviderInstanceId, ServerProvider } from "@t2code/contracts";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+  type AtomCommandResult,
+} from "@t2code/client-runtime/state/runtime";
+import {
+  isProviderInstallActive,
+  managedCodexStatus,
+  managedCodexUpdateAvailable,
+} from "@t2code/client-runtime/provider-install";
+import {
+  CHATGPT_METHOD,
+  chatGptSignInHint,
+  chatGptSignOutWarning,
+  OTHER_CHATGPT_ACCOUNT_METHOD,
+  savedChatGptAccounts,
+} from "@t2code/client-runtime/chatgpt-accounts";
 import { codexAuthHandoffUrl } from "@t2code/shared/codexAuthHandoff";
 import { providerAuthReturnUrl } from "@t2code/shared/providerAuthReturnUrl";
 import { ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
@@ -33,8 +48,16 @@ import { Input } from "../ui/input";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SettingsRow } from "./settingsLayout";
 import { AddCodexAccountDialog } from "./AddCodexAccountDialog";
-import { isLocalConnection, prefersClientCallback, readChatGptSignInRouting } from "./providerSignInRouting";
-import { settleAuthorizationPage, settleHandoffAuthorizationPage, settleProviderInstall } from "./CodexSetupSection.logic";
+import {
+  isLocalConnection,
+  prefersClientCallback,
+  readChatGptSignInRouting,
+} from "./providerSignInRouting";
+import {
+  settleAuthorizationPage,
+  settleHandoffAuthorizationPage,
+  settleProviderInstall,
+} from "./CodexSetupSection.logic";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 
 const noop = () => undefined;

@@ -14,8 +14,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import type { ShellEnvironmentPatch } from "@t3tools/contracts/resourceTelemetry";
-import type { ShellEnvironmentPatch } from "@t2code/contracts";
+import type { ShellEnvironmentPatch } from "@t2code/contracts/resourceTelemetry";
 import * as HostProcess from "./HostProcess.ts";
 import * as Context from "effect/Context";
 import { routineSpan } from "./observability.ts";
@@ -63,7 +62,7 @@ export type PosixProbe = (
  * would otherwise use up the timeout of a command that has already finished.
  */
 export const PosixProbeTimeoutStart = Context.Reference<Effect.Effect<void>>(
-  "@t3tools/shared/shell/PosixProbeTimeoutStart",
+  "@t2code/shared/shell/PosixProbeTimeoutStart",
   { defaultValue: () => Effect.void },
 );
 

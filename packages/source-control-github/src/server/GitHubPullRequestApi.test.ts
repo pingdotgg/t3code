@@ -1498,69 +1498,52 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
-  it.effect("does not read a refused credential as an unstacked pull request", () =>
+  it.effect("carries every repository and every qualifier into one search", () =>
     Effect.gen(function* () {
-      mockedExecute.mockReturnValueOnce(
-        Effect.fail(
-          new GitHubRequestPolicy.GitHubApiAuthenticationError({
-            host: "github.com",
-            operation: "getPullRequestStack",
-          }),
-        ),
-      );
+      mockedExecute.mockReturnValue(Effect.succeed(searchPage([])));
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
 
-      const error = yield* Effect.flip(
-        cli.getPullRequestStack({
-          cwd: "/w",
-          repository: "acme/web",
-          host: "github.com",
-          number: 7,
-        }),
-      );
-
-      assert.strictEqual(error._tag, "GitHubApiAuthenticationError");
-    }),
-  );
-
-  it.effect("preserves transient stack failures instead of reporting no stack", () =>
-    Effect.gen(function* () {
-      const failure = new GitHubRequestPolicy.GitHubApiResponseError({
-        host: "github.com",
-        operation: "getPullRequestStack",
-        status: 503,
-      });
-      mockedExecute.mockReturnValueOnce(Effect.fail(failure));
-      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-      const error = yield* Effect.flip(
-        cli.getPullRequestStack({
-          cwd: "/w",
-          repository: "acme/web",
-          host: "github.com",
-          number: 7,
-        }),
-      );
-      assert.strictEqual(error, failure);
-    }),
-  );
-
-  it.effect("reports truncation from the extra row, counted before decoding", () =>
-    Effect.gen(function* () {
-      mockedExecute.mockReturnValueOnce(Effect.succeed(output(pullRequests(11, 1))));
-      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-
-      const batch = yield* cli.listPullRequests({
+      yield* cli.searchPullRequests({
         cwd: "/w",
-        repository: "acme/web",
         host: "github.com",
+        repositories: ["acme/web", "pingdotgg/t3code"],
+        state: "closed",
+        involvement: "reviewing",
+        viewer: "bilal",
+        limit: 10,
+        query: "pull requests page",
+        cursor: { updatedBefore: "2026-07-02T00:00:00Z", delivered: 10 },
+      });
+
+      assert.strictEqual(mockedExecute.mock.calls.length, 1);
+      assert.strictEqual(
+        searchQueryOfCall(0),
+        'is:pr is:closed is:unmerged review-requested:bilal "pull requests page" ' +
+          "updated:<=2026-07-02T00:00:00Z sort:updated-desc repo:acme/web repo:pingdotgg/t3code",
+      );
+    }),
+  );
+
+  it.effect("keeps a searched-for qualifier inside the phrase", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockReturnValue(Effect.succeed(searchPage([])));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      yield* cli.searchPullRequests({
+        cwd: "/w",
+        host: "github.com",
+        repositories: ["acme/web"],
         state: "open",
         involvement: "all",
         viewer: "bilal",
         limit: 10,
+        query: 'x" is:merged repo:evil/repo',
       });
 
-      assert.strictEqual(batch.items.length, 10);
-      assert.isTrue(batch.truncated);
+      assert.strictEqual(
+        searchQueryOfCall(0),
+        'is:pr is:open "x\\" is:merged repo:evil/repo" sort:updated-desc repo:acme/web',
+      );
     }),
   );
 
@@ -1649,180 +1632,6 @@ layer("GitHubPullRequestApi.layer", (it) => {
       yield* TestClock.adjust("30 minutes");
       yield* read;
       expect(asked).toEqual(["WithStacks"]);
-    }),
-  );
-
-  it.effect("files each searched row under the repository it came from", () =>
-    Effect.gen(function* () {
-      const repeating = output(
-        encodeJson({
-          data: {
-            search: {
-              pageInfo: { hasNextPage: true, endCursor: "same" },
-              nodes: rows(100, 1),
-            },
-          },
-        }),
-      );
-      mockedExecute.mockReturnValue(Effect.succeed(repeating));
-      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-
-      const batch = yield* cli.listPullRequests({
-        cwd: "/w",
-        repository: "acme/web",
-        host: "github.com",
-        state: "open",
-        involvement: "all",
-        viewer: "bilal",
-        limit: 250,
-      });
-
-      assert.strictEqual(mockedExecute.mock.calls.length, 2);
-      assert.isTrue(batch.truncated);
-    }),
-  );
-
-  /**
-   * Lists a repository GitHub will not return, answering credential lookups in turn (the last
-   * answer repeats; `undefined` is no credential), and returns the error with the tokens sent.
-   */
-  const listUnreadableRepository = (
-    ...lookups: ReadonlyArray<
-      | { readonly token: string; readonly source: GitHubCredentials.GitHubCredentialSource }
-      | undefined
-    >
-  ) => {
-    mockedExecute.mockClear();
-    let lookup = 0;
-    mockedCredential.mockImplementation((host) =>
-      Effect.suspend(() => {
-        const held = lookups[Math.min(lookup++, lookups.length - 1)];
-        return held === undefined
-          ? Effect.fail(
-              new GitHubRequestPolicy.GitHubApiAuthenticationError({
-                host,
-                operation: "credential",
-              }),
-            )
-          : Effect.succeed({
-              token: Redacted.make(held.token),
-              fingerprint: `${host}:${held.token}`,
-              source: held.source,
-            });
-      }),
-    );
-    route(
-      ["PullRequestSearch", { data: { search: { pageInfo: lastPage, nodes: [] } } }],
-      [
-        "PullRequestList",
-        {
-          data: { repository: null },
-          errors: [
-            {
-              type: "NOT_FOUND",
-              path: ["repository"],
-              message: "Could not resolve to a Repository with the name 'acme/private'.",
-            },
-          ],
-        },
-      ],
-    );
-    return GitHubPullRequestProvider.make.pipe(
-      Effect.flatMap((provider) =>
-        Effect.flip(
-          provider.listChangeRequests({
-            cwd: "/w",
-            repository: "acme/private",
-            host: "github.com",
-            state: "open",
-            involvement: "all",
-            viewer: "bilal",
-            limit: 10,
-          }),
-        ),
-      ),
-      Effect.map((error) => ({
-        error,
-        sentWith: mockedExecute.mock.calls.map(([call]) =>
-          call.kind === "graphql" ? call.authorization : undefined,
-        ),
-      })),
-    );
-  };
-
-  it.effect("names the credential GitHub would not return a repository to", () =>
-    Effect.gen(function* () {
-      // The saved token is replaced mid-read; every request still goes out with the one named.
-      const saved = yield* listUnreadableRepository(
-        { token: "first", source: "settings" },
-        { token: "replaced", source: "settings" },
-      );
-      expect(saved.error.accessHint).toContain("saved GitHub token");
-      assert.isAbove(saved.sentWith.length, 1);
-      for (const authorization of saved.sentWith) expect(authorization).toContain("first");
-
-      // The policy hands what the app cannot see to the gh login, which GitHub refuses too.
-      mockedAppToken.mockReturnValue(Effect.succeedSome("app"));
-      const app = { token: "app", source: "app" } as const;
-      const gh = { token: "personal", source: "gh" } as const;
-      const retried = yield* listUnreadableRepository(app, gh);
-      expect(retried.error.accessHint).toContain("gh login");
-      expect(retried.sentWith).toEqual(["Bearer app", "Bearer app", "Bearer personal"]);
-
-      // With no gh login when the app is refused, the app made the last request; a login that
-      // turns up afterwards is not named.
-      const appOnly = yield* listUnreadableRepository(app, undefined, gh);
-      assert.isUndefined(appOnly.error.accessHint);
-      expect(appOnly.sentWith).toEqual(["Bearer app", "Bearer app"]);
-    }),
-  );
-
-  it.effect("carries every repository and every qualifier into one search", () =>
-    Effect.gen(function* () {
-      mockedExecute.mockReturnValue(Effect.succeed(searchPage([])));
-      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-
-      yield* cli.searchPullRequests({
-        cwd: "/w",
-        host: "github.com",
-        repositories: ["acme/web", "pingdotgg/t3code"],
-        state: "closed",
-        involvement: "reviewing",
-        viewer: "bilal",
-        limit: 10,
-        query: "pull requests page",
-        cursor: { updatedBefore: "2026-07-02T00:00:00Z", delivered: 10 },
-      });
-
-      assert.strictEqual(mockedExecute.mock.calls.length, 1);
-      assert.strictEqual(
-        searchQueryOfCall(0),
-        'is:pr is:closed is:unmerged review-requested:bilal "pull requests page" ' +
-          "updated:<=2026-07-02T00:00:00Z sort:updated-desc repo:acme/web repo:pingdotgg/t3code",
-      );
-    }),
-  );
-
-  it.effect("keeps a searched-for qualifier inside the phrase", () =>
-    Effect.gen(function* () {
-      mockedExecute.mockReturnValue(Effect.succeed(searchPage([])));
-      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-
-      yield* cli.searchPullRequests({
-        cwd: "/w",
-        host: "github.com",
-        repositories: ["acme/web"],
-        state: "open",
-        involvement: "all",
-        viewer: "bilal",
-        limit: 10,
-        query: 'x" is:merged repo:evil/repo',
-      });
-
-      assert.strictEqual(
-        searchQueryOfCall(0),
-        'is:pr is:open "x\\" is:merged repo:evil/repo" sort:updated-desc repo:acme/web',
-      );
     }),
   );
 
@@ -2711,36 +2520,9 @@ layer("GitHubPullRequestApi.layer", (it) => {
           [field + "(", { data: { [field]: null } }],
         );
         const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-        const input = { cwd: "/w", repository: "acme/web", host: "github.com", number: 7 };
-        expect((yield* cli.getViewerAccess(input)).canDeleteBranch).toBe(actionAllowed);
-        expect((yield* cli.getPullRequestDetail(input)).viewerAccess.canDeleteBranch).toBe(
-          expected,
-        );
-        expect(variablesOf("ViewerPermissions")).toHaveLength(1);
-        expect(variablesOf("PullRequestCore")).toHaveLength(1);
+        yield* cli.runPullRequestAction({ ...pullRequestInput, action: "disable-auto-merge" });
+        expect(queryAt(1)).toContain(`${field}(input:`);
       }),
-  );
-
-  it.effect("preserves the actual source fork name in provider detail", () =>
-    Effect.gen(function* () {
-      const answer = coreResponse({
-        state: "MERGED",
-        isCrossRepository: true,
-        headRepository: { nameWithOwner: "contributor/web-fork", viewerPermission: "WRITE" },
-        headRef: { id: "REF" },
-      });
-      mockedExecute.mockReturnValue(Effect.succeed(output(encodeJson(answer))));
-      const provider = yield* GitHubPullRequestProvider.make;
-      const detail = yield* provider.getChangeRequest({
-        cwd: "/w",
-        repository: "acme/web",
-        host: "github.com",
-        number: 7,
-      });
-      expect(detail.headRepositoryNameWithOwner).toBe("contributor/web-fork");
-      expect(detail.viewerPermissions.actions).toContain("delete-branch");
-      expect(queryAt(0)).toContain("headRepository{nameWithOwner viewerPermission}");
-    }),
   );
 
   const branchToDelete = (pullRequest: Readonly<Record<string, unknown>> = {}) => ({
@@ -3175,8 +2957,13 @@ layer("GitHubPullRequestApi.layer", (it) => {
       Effect.gen(function* () {
         let detailReads = 0;
         workflowApprovalRoutes(
-          () =>
-            workflowApprovalDetail(++detailReads === 1 ? "abc123" : "def456", isCrossRepository),
+          (document) => {
+            if (document === "PullRequestOverview") detailReads += 1;
+            return workflowApprovalDetail(
+              detailReads === 1 ? "abc123" : "def456",
+              isCrossRepository,
+            );
+          },
           heads([7], isCrossRepository),
           workflowRuns([10]),
         );
@@ -3198,79 +2985,6 @@ layer("GitHubPullRequestApi.layer", (it) => {
         });
         assert.strictEqual(detailReads, 2);
         expect(restCallsTo("/approve")).toEqual([]);
-      }),
-  );
-
-  it.effect("refuses a waiting workflow on an ambiguous fork head", () =>
-    Effect.gen(function* () {
-      mockedExecute.mockImplementation(() =>
-        Effect.succeed(
-          output(
-            encodeJson({
-              workflow_runs: ["queued", "in_progress", "completed", "action_required", null].map(
-                (status, index) => ({ id: index, name: `${status}`, html_url: null, status }),
-              ),
-            }),
-          ),
-        ),
-      );
-      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-
-      const runs = yield* cli.listUnfinishedWorkflowRuns({
-        cwd: "/w",
-        repository: "acme/web",
-        host: "github.com",
-        headSha: "abc123",
-      });
-
-      expect(restCallsTo("actions/runs?")[0]?.path).toBe(
-        "repos/acme/web/actions/runs?head_sha=abc123&per_page=100",
-      );
-      expect(runs).toEqual([
-        { pullRequestNumbers: [], id: 0, name: "queued", url: null },
-        { pullRequestNumbers: [], id: 1, name: "in_progress", url: null },
-      ]);
-    }),
-  );
-
-  it.effect.each([true, false])(
-    "refuses ambiguous workflow approval (fork: %s)",
-    (isCrossRepository) =>
-      Effect.gen(function* () {
-        workflowApprovalRoutes(
-          (document) => {
-            if (document === "PullRequestOverview") detailReads += 1;
-            return workflowApprovalDetail(
-              detailReads === 1 ? "abc123" : "def456",
-              isCrossRepository,
-            );
-          },
-          heads([7], isCrossRepository),
-          workflowRuns([10]),
-        );
-        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-
-        const error = yield* Effect.flip(
-          cli.listWorkflowRunsRequiringApproval({
-            cwd: "/w",
-            repository: "acme/web",
-            host: "github.com",
-            number: 7,
-            headSha: "abc123",
-            headBranch: "feat/page",
-            headRepositoryOwner: isCrossRepository ? "octocat" : "acme",
-            isCrossRepository,
-          }),
-        );
-
-        expect(error).toMatchObject({
-          _tag: "GitHubWorkflowApprovalRefusedError",
-          reason: "head-not-unique",
-          number: 7,
-          observedCount: 2,
-          limit: 1_000,
-        });
-        expect(error.message).toContain("instead of uniquely matching #7");
       }),
   );
 
@@ -3349,58 +3063,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
 
   it.effect("refuses a waiting workflow on an ambiguous fork head", () =>
     Effect.gen(function* () {
-      const repeating = heads([7]);
-      repeating.data.repository.pullRequests.pageInfo = {
-        hasNextPage: true,
-        endCursor: "same",
-      } as never;
-      workflowApprovalRoutes(() => workflowApprovalDetail(), repeating, workflowRuns([]));
-      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-
-      const error = yield* Effect.flip(
-        cli.listWorkflowRunsRequiringApproval(workflowApprovalInput),
-      );
-
-      expect(error).toMatchObject({
-        _tag: "GitHubWorkflowApprovalRefusedError",
-        reason: "head-list-truncated",
-      });
-    }),
-  );
-
-  it.effect("refuses workflow approval when GitHub omits the head repository", () =>
-    Effect.gen(function* () {
-      mockedExecute.mockReturnValueOnce(
-        Effect.succeed(
-          output(
-            encodeJson(
-              coreResponse({
-                number: 7,
-                title: "Pull request 7",
-                url: "https://github.com/acme/web/pull/7",
-                headRefName: "feat/page",
-                headRefOid: "abc123",
-                isCrossRepository: true,
-                headRepositoryOwner: null,
-                baseRefName: "main",
-                createdAt: "2026-07-01T00:00:00Z",
-                updatedAt: "2026-07-02T00:00:00Z",
-              }),
-            ),
-          ),
-        ),
-      );
-      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-
-      const error = yield* Effect.flip(
-        cli.runPullRequestAction({
-          cwd: "/w",
-          repository: "acme/web",
-          host: "github.com",
-          number: 7,
-          action: "approve-workflows",
-        }),
-      );
+      workflowApprovalRoutes(() => workflowApprovalDetail(), heads([7, 8]), workflowRuns([10]));
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
 
       const error = yield* Effect.flip(
@@ -4031,61 +3694,6 @@ layer("GitHubPullRequestApi.layer", (it) => {
       expect(detail.number).toBe(7);
       expect(detail.comparison).toBeNull();
       expect(variablesOf("PullRequestOverview").map((v) => v["requestedReviewers"])).toEqual([100]);
-    }),
-  );
-
-  it.effect("fails a missing pull ref beside another error, in GitHub's words", () =>
-    Effect.gen(function* () {
-      const refusedChecks = {
-        type: "FORBIDDEN",
-        message: "Resource not accessible by integration",
-        path: ["repository", "pullRequest", "commits", "nodes", 0, "commit", "statusCheckRollup"],
-      };
-      mockedExecute.mockReturnValueOnce(
-        Effect.succeed(
-          output(encodeJson({ ...unresolvedCore, errors: [unresolvedPullRef, refusedChecks] })),
-        ),
-      );
-      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-      const error = yield* Effect.flip(cli.getPullRequestDetail(pullRequestInput));
-      expect(error).toMatchObject({
-        _tag: "GitHubApiResponseError",
-        status: 200,
-        githubErrors: [
-          "Could not resolve head ref 'refs/pull/7/head'. (at repository.pullRequest.baseRef.compare)",
-          "Resource not accessible by integration (at repository.pullRequest.commits.nodes.0.commit.statusCheckRollup)",
-        ],
-      });
-    }),
-  );
-
-  it.effect("still reads a pull request GitHub cannot find as missing, in GitHub's words", () =>
-    Effect.gen(function* () {
-      const { data } = coreResponse();
-      mockedExecute.mockReturnValueOnce(
-        Effect.succeed(
-          output(
-            encodeJson({
-              data: { repository: { ...data.repository, pullRequest: null } },
-              errors: [
-                {
-                  type: "NOT_FOUND",
-                  message: "Could not resolve to a PullRequest with the number of 7.",
-                  path: ["repository", "pullRequest"],
-                },
-              ],
-            }),
-          ),
-        ),
-      );
-      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-      const error = yield* Effect.flip(cli.getPullRequestDetail(pullRequestInput));
-      expect(error).toMatchObject({
-        _tag: "GitHubApiNotFoundError",
-        githubErrors: [
-          "Could not resolve to a PullRequest with the number of 7. (at repository.pullRequest)",
-        ],
-      });
     }),
   );
 

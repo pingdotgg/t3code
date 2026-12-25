@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
-import { DEFAULT_SERVER_SETTINGS, EnvironmentId, ProjectId } from "@t2code/contracts";
+import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
+import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import { DEFAULT_SIGNAL_EXPORT } from "@t2code/shared/observability";
 import * as OtelEnvironment from "@t2code/shared/otelEnvironment";
 import * as Deferred from "effect/Deferred";
@@ -9,7 +10,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
-import { HttpServer } from "effect/http";
+import * as HttpServer from "effect/http/HttpServer";
 import * as NetAddress from "effect/net/NetAddress";
 
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";

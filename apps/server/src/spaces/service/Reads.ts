@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- stable IDs are allocated by the platform cryptographic generator.
 import * as NodeCrypto from "node:crypto";
-import { SpaceContextCaptureInput } from "@t2code/contracts";
+import { SpaceContextCaptureInput } from "@t2code/contracts/composerContext";
 import * as C from "@t2code/contracts/spaces";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

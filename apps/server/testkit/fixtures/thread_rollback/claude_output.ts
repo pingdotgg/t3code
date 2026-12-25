@@ -3,7 +3,11 @@ import type { ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
 import { projectionFor } from "../shared.ts";
-import { assertThreadRollbackOutput, ROLLBACK_REASONING_TURN, ROLLBACK_TURN } from "./codex_output.ts";
+import {
+  assertThreadRollbackOutput,
+  ROLLBACK_REASONING_TURN,
+  ROLLBACK_TURN,
+} from "./codex_output.ts";
 
 export function assertClaudeThreadRollbackOutput(
   result: OrchestratorV2ScenarioResult,

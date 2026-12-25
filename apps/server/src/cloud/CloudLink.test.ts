@@ -28,7 +28,17 @@ import * as CliTokenManager from "./CliTokenManager.ts";
 import * as CloudLink from "./CloudLink.ts";
 import * as ConnectReachability from "./ConnectReachability.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
-import { AGENT_ACTIVITY_PENDING_REMOVALS_SECRET, CLOUD_LINKED_USER_ID, CLOUD_MINT_PUBLIC_KEY, HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET, PUBLISH_AGENT_ACTIVITY_SECRET, RELAY_ENVIRONMENT_CREDENTIAL_SECRET, RELAY_URL_SECRET } from "./config.ts";
+import {
+  AGENT_ACTIVITY_PENDING_REMOVALS_SECRET,
+  CLOUD_ENDPOINT_RUNTIME_CONFIG,
+  CLOUD_HOST_REQUEST_SECRET,
+  CLOUD_LINKED_USER_ID,
+  CLOUD_MINT_PUBLIC_KEY,
+  HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET,
+  PUBLISH_AGENT_ACTIVITY_SECRET,
+  RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+  RELAY_URL_SECRET,
+} from "./config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
@@ -83,7 +93,7 @@ const makeEndpointRuntimeLayer = (appliedConfigs: Array<unknown>) =>
   );
 
 const makeBaseLayer = (policy?: ManagedPolicyDocument) => {
-  const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix: "t3-cloud-link-" }).pipe(
+  const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix: "t2-cloud-link-" }).pipe(
     Layer.provide(NodeServices.layer),
   );
   return Layer.mergeAll(
@@ -422,7 +432,7 @@ it.effect("clears and cancels pending host enrollment on unlink and skips stale 
 
         // An in-flight host enrollment step that lost the race to unlink must not contact the relay.
         assert.isFalse(
-          yield* link.linkFromHostRequest("http://127.0.0.1:3773", {
+          yield* link.linkFromHostRequest("http://127.0.0.1:3772", {
             relayUrl: "https://relay.test",
             requestId: "hr_pending_1",
             challenge: "stale-challenge",
@@ -433,7 +443,7 @@ it.effect("clears and cancels pending host enrollment on unlink and skips stale 
         // If unlink removes the request while `/link` is in flight, local credentials must not be installed.
         yield* secrets.set(CLOUD_HOST_REQUEST_SECRET, makeRecord("hr_pending_2"));
         assert.isFalse(
-          yield* link.linkFromHostRequest("http://127.0.0.1:3773", {
+          yield* link.linkFromHostRequest("http://127.0.0.1:3772", {
             relayUrl: "https://relay.test",
             requestId: "hr_pending_2",
             challenge: "in-flight-challenge",
@@ -456,7 +466,7 @@ it.effect("keeps a new link retryable when the tunnel config cannot be saved", (
         .applyRelayConfig({
           relayUrl: "https://relay.test",
           cloudUserId: "cloud-user-2",
-          environmentCredential: "t2env_new_credential",
+          environmentCredential: "t3env_new_credential",
           cloudMintPublicKey: cloudMintKeys.publicKey,
           endpointRuntime: { providerKind: "cloudflare_tunnel", connectorToken: "test-token" },
         })
@@ -467,5 +477,3 @@ it.effect("keeps a new link retryable when the tunnel config cannot be saved", (
     }),
   ),
 );
-
-

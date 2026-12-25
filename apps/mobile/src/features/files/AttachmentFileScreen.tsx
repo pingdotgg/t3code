@@ -1,9 +1,11 @@
-import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
+import { htmlRenderCitation } from "@t2code/client-runtime/html-render-citation";
 import * as Dialog from "../../components/ui/Dialog";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { EnvironmentId, ThreadId } from "@t2code/contracts";
-import { clampFileAttachmentUploadBytes, formatAttachmentSize } from "@t2code/client-runtime/state/attachments";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  clampFileAttachmentUploadBytes,
+  formatAttachmentSize,
+} from "@t2code/client-runtime/state/attachments";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
@@ -17,11 +19,19 @@ import { useAttachmentDocument } from "../../lib/attachmentDocument";
 import { nativeViewerErrorMessage } from "../../lib/attachmentDownload";
 import { isFileBackedComposerAttachment } from "../../lib/composerImages";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
-import { insertComposerCitation, removeComposerDraftAttachment, useComposerDraft } from "../../state/use-composer-drafts";
+import {
+  insertComposerCitation,
+  removeComposerDraftAttachment,
+  useComposerDraft,
+} from "../../state/use-composer-drafts";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { useRefreshAssetUrl } from "../../state/assets";
 import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
-import { queuedEditDraftKey, useQueuedRunEdit, useQueuedRunEditSaving } from "../../state/queued-run-edit";
+import {
+  queuedEditDraftKey,
+  useQueuedRunEdit,
+  useQueuedRunEditSaving,
+} from "../../state/queued-run-edit";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { isZipFile, ZipArchiveView } from "./ZipArchiveView";

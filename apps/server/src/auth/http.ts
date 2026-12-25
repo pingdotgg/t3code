@@ -1,7 +1,33 @@
-import { authScopeRequiredResponse, AuthAccessTokenType, AuthAccessWriteScope, AuthStandardClientScopes, AuthGrantScope, mcpClientScopes, type AuthEnvironmentScope } from "@t2code/contracts/auth";
+import {
+  authScopeRequiredResponse,
+  AuthAccessTokenType,
+  AuthAccessWriteScope,
+  AuthStandardClientScopes,
+  AuthGrantScope,
+  mcpClientScopes,
+  type AuthEnvironmentScope,
+} from "@t2code/contracts/auth";
 import type { DpopFailureReason } from "@t2code/contracts/baseSchemas";
-import { EnvironmentHttpForbiddenError, EnvironmentScopeRequiredError } from "@t2code/contracts/environmentConnectHttp";
-import { EnvironmentAuthInvalidError, EnvironmentConnectApprovalPendingError, EnvironmentHttpApi, EnvironmentInternalError, EnvironmentOperationForbiddenError, EnvironmentRequestInvalidError, EnvironmentResourceNotFoundError, EnvironmentAuthenticatedAuth, EnvironmentAuthenticatedPrincipal, type EnvironmentAuthCredentialFailureReason, type EnvironmentAuthInvalidReason, type EnvironmentInternalErrorReason, type EnvironmentRequestInvalidReason, type EnvironmentResourceNotFoundReason } from "@t2code/contracts/environmentHttp";
+import {
+  EnvironmentHttpForbiddenError,
+  EnvironmentScopeRequiredError,
+} from "@t2code/contracts/environmentConnectHttp";
+import {
+  EnvironmentAuthInvalidError,
+  EnvironmentConnectApprovalPendingError,
+  EnvironmentHttpApi,
+  EnvironmentInternalError,
+  EnvironmentOperationForbiddenError,
+  EnvironmentRequestInvalidError,
+  EnvironmentResourceNotFoundError,
+  EnvironmentAuthenticatedAuth,
+  EnvironmentAuthenticatedPrincipal,
+  type EnvironmentAuthCredentialFailureReason,
+  type EnvironmentAuthInvalidReason,
+  type EnvironmentInternalErrorReason,
+  type EnvironmentRequestInvalidReason,
+  type EnvironmentResourceNotFoundReason,
+} from "@t2code/contracts/environmentHttp";
 import { parseOAuthScope } from "@t2code/shared/oauthScope";
 import { causeErrorTag } from "@t2code/shared/observability";
 import * as Cause from "effect/Cause";

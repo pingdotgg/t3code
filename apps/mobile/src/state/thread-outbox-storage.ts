@@ -2,7 +2,11 @@ import { EnvironmentId, MessageId, ThreadId } from "@t2code/contracts/baseSchema
 import * as Schema from "effect/Schema";
 
 import { writeFileAtomically } from "../lib/atomic-file";
-import { decodeQueuedThreadMessage, encodeQueuedThreadMessage, type QueuedThreadMessage } from "./thread-outbox-model";
+import {
+  decodeQueuedThreadMessage,
+  encodeQueuedThreadMessage,
+  type QueuedThreadMessage,
+} from "./thread-outbox-model";
 
 const THREAD_OUTBOX_DIRECTORY = "thread-outbox";
 

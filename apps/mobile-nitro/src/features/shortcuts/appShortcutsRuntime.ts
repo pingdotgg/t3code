@@ -8,7 +8,12 @@ import { t2Platform } from "../../platform/native.ts";
 import { environmentCatalog } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
-import { buildAppShortcutItems, createRecentThreadShortcuts, shortcutHref, type RecentThreadShortcut } from "./appShortcuts.ts";
+import {
+  buildAppShortcutItems,
+  createRecentThreadShortcuts,
+  shortcutHref,
+  type RecentThreadShortcut,
+} from "./appShortcuts.ts";
 
 const SHORTCUTS_FILE = "recent-thread-shortcuts.json";
 const INITIAL_SHORTCUT_SYNC_DELAY_MS = 800;

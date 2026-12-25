@@ -1,4 +1,4 @@
-import { ThreadId } from "@t2code/contracts";
+import { ThreadId } from "@t2code/contracts/baseSchemas";
 import type {
   RelayAgentActivityAggregateState,
   RelayAgentActivityState,
@@ -14,7 +14,10 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import {
   makeApnsDeliveryJobPayload,
@@ -41,6 +44,7 @@ const config = RelayConfiguration.RelayConfiguration.of({
   },
   apnsDeliveryJobSigningSecret: Redacted.make("job-signing-secret"),
   clerkSecretKey: Redacted.make("clerk-secret"),
+  managedEndpointConnectorTokenKey: Redacted.make("connector-token-key"),
   clerkPublishableKey: "pk_test_test",
   clerkJwtAudience: "t2-code-relay",
   cloudMintPrivateKey: Redacted.make("cloud-private-key"),
@@ -174,8 +178,7 @@ function layerFor(input: {
     Layer.provide(
       Layer.mergeAll(
         Layer.succeed(AgentActivityRows.AgentActivityRows, {
-          upsert: () => Effect.void,
-          remove: () => Effect.void,
+          write: () => Effect.succeed(true),
           prune: Effect.void,
           listForUser: () =>
             input.activityStates !== undefined

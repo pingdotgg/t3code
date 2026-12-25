@@ -1,4 +1,8 @@
-import { DATABASE_COMPACTION_RECOMMENDED_BYTES, DatabaseReclaimError, type DatabaseStorageStatus } from "@t2code/contracts/settings";
+import {
+  DATABASE_COMPACTION_RECOMMENDED_BYTES,
+  DatabaseReclaimError,
+  type DatabaseStorageStatus,
+} from "@t2code/contracts/settings";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -13,8 +17,6 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as SqlClient from "effect/sql/SqlClient";
-import * as SpacesService from "../spaces/SpacesService.ts";
-
 import { resolveHostCliCommand } from "../cli/invocation.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
@@ -22,6 +24,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
 import { WAL_SIZE_LIMIT_BYTES } from "./Sqlite.ts";
 import { forkParked } from "../serverActivation.ts";
+import * as SpacesService from "../spaces/SpacesService.ts";
 
 // Without a backlog, new writes soon reuse free pages, so return only a few each minute.
 const RECLAIM_PAGES_PER_PASS = 1024;
@@ -145,7 +148,7 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => false),
   );
 
-  const reclaim = Effect.suspend(() => {
+  const reclaimChat = Effect.suspend(() => {
     let reclaimed = 0;
     let heldMs = 0;
     // Waiting for the writer is interruptible. Once posted, count the completed write before stopping.

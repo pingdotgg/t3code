@@ -5,16 +5,46 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { recordClaudeAgentSdkReplayTranscript, CLAUDE_AGENT_SDK_REPLAY_PROTOCOL } from "../src/orchestration-v2/Adapters/ClaudeAdapter.testkit.ts";
+import {
+  recordClaudeAgentSdkReplayTranscript,
+  CLAUDE_AGENT_SDK_REPLAY_PROTOCOL,
+} from "../src/orchestration-v2/Adapters/ClaudeAdapter.testkit.ts";
 import { claudeRuntimeQueryPolicyForRuntimePolicy } from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
 import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
 import * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import type { RuntimePolicyV2Override } from "../src/orchestration-v2/RuntimePolicy.ts";
 import { makeCheckpointWorkspace } from "@t2code/provider-testing/replayWorkspace";
 import { CLAUDE_MODEL_SELECTION } from "../testkit/fixtures/shared.ts";
-import { MESSAGE_STEERING_INITIAL_PROMPT, MULTI_TURN_FIRST_PROMPT, MESSAGE_STEERING_STEER_PROMPT, READ_ONLY_NEVER_POLICY, READ_ONLY_ON_REQUEST_POLICY, RESTRICTED_GRANULAR_POLICY, MULTI_TURN_SECOND_PROMPT, SIMPLE_PROMPT, SUBAGENT_PROMPT, THREAD_ROLLBACK_AFTER_PROMPT, THREAD_ROLLBACK_FIRST_PROMPT, THREAD_ROLLBACK_SECOND_PROMPT, TOOL_CALL_READ_ONLY_PROMPT, TOOL_CALL_READ_ONLY_WORKSPACE_ROOT, TOOL_CALL_WRITE_PROMPT, TURN_INTERRUPT_MID_TOOL_PROMPT, COMMAND_OUTPUT_STREAMING_PROMPT, TURN_INTERRUPT_PROMPT, TURN_INTERRUPT_RECOVERY_PROMPT, WORKSPACE_NEVER_POLICY, WEB_SEARCH_PROMPT } from "../testkit/fixtures/shared.ts";
+import {
+  MESSAGE_STEERING_INITIAL_PROMPT,
+  MULTI_TURN_FIRST_PROMPT,
+  MESSAGE_STEERING_STEER_PROMPT,
+  READ_ONLY_NEVER_POLICY,
+  READ_ONLY_ON_REQUEST_POLICY,
+  RESTRICTED_GRANULAR_POLICY,
+  MULTI_TURN_SECOND_PROMPT,
+  SIMPLE_PROMPT,
+  SUBAGENT_PROMPT,
+  THREAD_ROLLBACK_AFTER_PROMPT,
+  THREAD_ROLLBACK_FIRST_PROMPT,
+  THREAD_ROLLBACK_SECOND_PROMPT,
+  TOOL_CALL_READ_ONLY_PROMPT,
+  TOOL_CALL_READ_ONLY_WORKSPACE_ROOT,
+  TOOL_CALL_WRITE_PROMPT,
+  TURN_INTERRUPT_MID_TOOL_PROMPT,
+  COMMAND_OUTPUT_STREAMING_PROMPT,
+  TURN_INTERRUPT_PROMPT,
+  TURN_INTERRUPT_RECOVERY_PROMPT,
+  WORKSPACE_NEVER_POLICY,
+  WEB_SEARCH_PROMPT,
+} from "../testkit/fixtures/shared.ts";
 import { CLAUDE_BACKGROUND_SUBAGENT_AFTER_ROOT_PROMPT } from "../testkit/fixtures/claude_background_subagent_after_root/input.ts";
-import { CLAUDE_BACKGROUND_SUBAGENT_LIFECYCLE_FINAL_PROMPT, CLAUDE_BACKGROUND_SUBAGENT_LIFECYCLE_LAUNCH_PROMPT, CLAUDE_BACKGROUND_SUBAGENT_LIFECYCLE_RESUME_PROMPT, CLAUDE_BACKGROUND_SUBAGENT_LIFECYCLE_STOP_PROMPT } from "../testkit/fixtures/claude_background_subagent_lifecycle/input.ts";
+import {
+  CLAUDE_BACKGROUND_SUBAGENT_LIFECYCLE_FINAL_PROMPT,
+  CLAUDE_BACKGROUND_SUBAGENT_LIFECYCLE_LAUNCH_PROMPT,
+  CLAUDE_BACKGROUND_SUBAGENT_LIFECYCLE_RESUME_PROMPT,
+  CLAUDE_BACKGROUND_SUBAGENT_LIFECYCLE_STOP_PROMPT,
+} from "../testkit/fixtures/claude_background_subagent_lifecycle/input.ts";
 import { CLAUDE_BACKGROUND_MCP_TASK_PROMPT } from "../testkit/fixtures/claude_background_mcp_task/input.ts";
 import { CLAUDE_BACKGROUND_MONITOR_WAKE_PROMPT } from "../testkit/fixtures/claude_background_monitor_wake/input.ts";
 import { CLAUDE_NESTED_BACKGROUND_SUBAGENT_WAKE_PROMPT } from "../testkit/fixtures/claude_nested_background_subagent_wake/input.ts";
@@ -23,11 +53,21 @@ import { CLAUDE_MCP_TOOL_PRESENTATION_PROMPT } from "../testkit/fixtures/claude_
 import { CLAUDE_SEND_USER_MESSAGE_PROMPT } from "../testkit/fixtures/claude_send_user_message/input.ts";
 import { CLAUDE_BACKGROUND_TASK_INTERRUPT_PROMPT } from "../testkit/fixtures/claude_background_task_interrupt/input.ts";
 import { CLAUDE_BACKGROUND_WAKE_BEFORE_QUEUED_PROMPT_LAUNCH_PROMPT } from "../testkit/fixtures/claude_background_wake_before_queued_prompt/input.ts";
-import { CLAUDE_BACKGROUND_TASK_WAKE_FOLLOW_UP_PROMPT, CLAUDE_BACKGROUND_TASK_WAKE_PROMPT } from "../testkit/fixtures/claude_background_task_wake/input.ts";
-import { DENIED_WRITE_POLICY, TOOL_CALL_DENIED_WRITE_PROMPT, TOOL_CALL_DENIED_WRITE_TARGET } from "../testkit/fixtures/tool_call_denied_write/input.ts";
+import {
+  CLAUDE_BACKGROUND_TASK_WAKE_FOLLOW_UP_PROMPT,
+  CLAUDE_BACKGROUND_TASK_WAKE_PROMPT,
+} from "../testkit/fixtures/claude_background_task_wake/input.ts";
+import {
+  DENIED_WRITE_POLICY,
+  TOOL_CALL_DENIED_WRITE_PROMPT,
+  TOOL_CALL_DENIED_WRITE_TARGET,
+} from "../testkit/fixtures/tool_call_denied_write/input.ts";
 import { CLAUDE_AUTO_MODE_PROMPT } from "../testkit/fixtures/claude_auto_mode/input.ts";
 import { CLAUDE_AUTO_MODE_UNAVAILABLE_WORKSPACE_FILES } from "../testkit/fixtures/claude_auto_mode_unavailable/input.ts";
-import { validateClaudeReplayRecordingSelection, type ClaudeRecordingQueryMode } from "./claudeReplayRecordingConfig.ts";
+import {
+  validateClaudeReplayRecordingSelection,
+  type ClaudeRecordingQueryMode,
+} from "./claudeReplayRecordingConfig.ts";
 
 const CLAUDE_RECORDINGS = {
   simple: {
@@ -158,7 +198,7 @@ const CLAUDE_RECORDINGS = {
     enableTools: true,
     backgroundWakeCounts: [1],
   },
-  // Record with T3_CLAUDE_REPLAY_CWD at a workspace that has a slow "files" MCP server and sets
+  // Record with T2_CLAUDE_REPLAY_CWD at a workspace that has a slow "files" MCP server and sets
   // CLAUDE_AUTO_BACKGROUND_TASKS=1 and CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=5000 in its settings.
   claude_background_mcp_task: {
     prompts: [CLAUDE_BACKGROUND_MCP_TASK_PROMPT],

@@ -10,7 +10,11 @@ import * as SqlSchema from "effect/sql/SqlSchema";
 import { PullRequestReviewGuide } from "@t2code/contracts/pullRequestReviewGuide";
 import { ThreadPullRequestKey } from "@t2code/contracts/threadPullRequest";
 
-import { PersistenceDecodeError, PersistenceSqlError, type PullRequestReviewGuideRepositoryError } from "./Errors.ts";
+import {
+  PersistenceDecodeError,
+  PersistenceSqlError,
+  type PullRequestReviewGuideRepositoryError,
+} from "./Errors.ts";
 
 const GuideRow = Schema.Struct({
   guide: Schema.fromJsonString(PullRequestReviewGuide),

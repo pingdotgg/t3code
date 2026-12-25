@@ -1,9 +1,9 @@
-import { placeInGroups, rowMoves, type RowPlace } from "@t3tools/client-runtime/grouped-row-drag";
+import { placeInGroups, rowMoves, type RowPlace } from "@t2code/client-runtime/grouped-row-drag";
 import {
   describeModelCapabilities,
   type ListedModel,
   type listProviderModels,
-} from "@t3tools/client-runtime/provider-models";
+} from "@t2code/client-runtime/provider-models";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 import {

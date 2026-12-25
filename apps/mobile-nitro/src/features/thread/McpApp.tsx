@@ -1,10 +1,24 @@
 import { useAtomValue } from "@effect/atom-react";
-import { makeMcpAppHost, McpAppHostRefusal, mcpAppStyleVariables, mcpResourceBytes, type McpAppCallToolResult, type McpAppHost, type McpAppHostContext } from "@t2code/client-runtime/mcp-apps";
+import {
+  makeMcpAppHost,
+  McpAppHostRefusal,
+  mcpAppStyleVariables,
+  mcpResourceBytes,
+  type McpAppCallToolResult,
+  type McpAppHost,
+  type McpAppHostContext,
+} from "@t2code/client-runtime/mcp-apps";
 import { runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
 import { turnItemDetailRevision } from "@t2code/client-runtime/work-log/item-detail";
 import { type EnvironmentId, type TurnItemId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { clampMcpAppHeight, mcpAppAllowAttribute, mcpAppFileName, mcpAppReferencesEqual, type McpAppReference } from "@t2code/shared/mcpApp";
+import {
+  clampMcpAppHeight,
+  mcpAppAllowAttribute,
+  mcpAppFileName,
+  mcpAppReferencesEqual,
+  type McpAppReference,
+} from "@t2code/shared/mcpApp";
 import { parseThreadLinkHref } from "@t2code/shared/threadLinks";
 import { mcpAppFromToolItem } from "@t2code/shared/toolOutput";
 import * as Predicate from "effect/Predicate";

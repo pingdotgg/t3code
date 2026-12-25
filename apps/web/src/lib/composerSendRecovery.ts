@@ -8,12 +8,11 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import * as Schema from "effect/Schema";
 import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  AuthFilesystemReadScope,
   ChatImageAttachment,
   ChatFileAttachment,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t2code/contracts";
+} from "@t2code/contracts/chatAttachment";
+import { AuthFilesystemReadScope } from "@t2code/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import {
   composerDraftHasUserContent,
   composerTargetKey,

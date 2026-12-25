@@ -2,7 +2,18 @@ import { assert } from "@effect/vitest";
 import type { ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import { assertAllRuntimeRequestsResolved, assertAssistantTextIncludes, assertBaseProjection, assertReplayLabelPrefixCount, assertRuntimeRequestCounts, assertRuntimeRequestKinds, assertSemanticProjectionIntegrity, assertUserMessagesInclude, assertVisibleTurnItemsMirrorLocalTurnItems, projectionFor } from "../shared.ts";
+import {
+  assertAllRuntimeRequestsResolved,
+  assertAssistantTextIncludes,
+  assertBaseProjection,
+  assertReplayLabelPrefixCount,
+  assertRuntimeRequestCounts,
+  assertRuntimeRequestKinds,
+  assertSemanticProjectionIntegrity,
+  assertUserMessagesInclude,
+  assertVisibleTurnItemsMirrorLocalTurnItems,
+  projectionFor,
+} from "../shared.ts";
 import { TOOL_CALL_DENIED_WRITE_PROMPT } from "./input.ts";
 
 export function assertToolCallDeniedWriteOutput(

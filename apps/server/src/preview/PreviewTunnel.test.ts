@@ -3,7 +3,11 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import { expect, it } from "@effect/vitest";
-import { AuthOrchestrationReadScope, AuthTerminalOperateScope, type AuthEnvironmentScope } from "@t2code/contracts/auth";
+import {
+  AuthOrchestrationReadScope,
+  AuthTerminalOperateScope,
+  type AuthEnvironmentScope,
+} from "@t2code/contracts/auth";
 import type { ManagedPolicySummary } from "@t2code/contracts/managedPolicy";
 import * as NodeNet from "node:net";
 import * as Context from "effect/Context";

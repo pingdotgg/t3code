@@ -1,9 +1,21 @@
-import { type AgentToolsList, type AgentToolsMcpServer, type AgentToolsSkill, type ResolvedMcpServer, type ThreadToolOverrides, mcpServerTransportSummary } from "@t2code/contracts/agentTools";
+import {
+  type AgentToolsList,
+  type AgentToolsMcpServer,
+  type AgentToolsSkill,
+  type ResolvedMcpServer,
+  type ThreadToolOverrides,
+  mcpServerTransportSummary,
+} from "@t2code/contracts/agentTools";
 import type { ProjectId } from "@t2code/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ServerProvider } from "@t2code/contracts/server";
 import type { ServerSettings } from "@t2code/contracts/settings";
-import { applyThreadToolOverrides, isSkillDisabled, isT2McpServer, mcpServerStartsEagerly } from "@t2code/shared/agentTools";
+import {
+  applyThreadToolOverrides,
+  isSkillDisabled,
+  isT2McpServer,
+  mcpServerStartsEagerly,
+} from "@t2code/shared/agentTools";
 import { resolveProjectSettings } from "@t2code/shared/projectSettings";
 
 import type { McpProviderSessionTools } from "@t2code/provider-core/server/mcpSession";

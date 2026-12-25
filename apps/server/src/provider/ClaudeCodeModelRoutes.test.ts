@@ -7,7 +7,10 @@ import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 
 import { makeClaudeCodeModelRoutes } from "./ClaudeCodeModelRoutes.ts";
-import { BUNDLED_CLAUDE_MODEL_CATALOG, resolveClaudeCatalogApiModelId } from "./ClaudeModelCatalog.ts";
+import {
+  BUNDLED_CLAUDE_MODEL_CATALOG,
+  resolveClaudeCatalogApiModelId,
+} from "./ClaudeModelCatalog.ts";
 
 describe("Claude Code model routes", () => {
   it.effect(

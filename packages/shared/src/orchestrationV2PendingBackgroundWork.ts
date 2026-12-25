@@ -1,5 +1,12 @@
 import { type ThreadId, RunId } from "@t2code/contracts/baseSchemas";
-import { type OrchestrationV2PendingBackgroundTask, type OrchestrationV2ProviderThread, type OrchestrationV2Run, type OrchestrationV2ThreadShell, type OrchestrationV2TurnItem, isOrchestrationV2WorkActive } from "@t2code/contracts/orchestrationV2";
+import {
+  type OrchestrationV2PendingBackgroundTask,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadShell,
+  type OrchestrationV2TurnItem,
+  isOrchestrationV2WorkActive,
+} from "@t2code/contracts/orchestrationV2";
 import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
 import * as Predicate from "effect/Predicate";
 

@@ -1,6 +1,9 @@
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import type { OrchestrationProjectShell } from "@t2code/contracts/orchestrationProject";
-import type { OrchestrationV2TurnItemStatus, OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2TurnItemStatus,
+  OrchestrationV2ThreadShell,
+} from "@t2code/contracts/orchestrationV2";
 import type { ServerProvider } from "@t2code/contracts/server";
 import { formatModelSlugName, resolveSelectableModel } from "@t2code/shared/model";
 import { fileDisplayName } from "@t2code/shared/path";

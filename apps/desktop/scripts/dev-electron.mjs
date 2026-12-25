@@ -56,7 +56,7 @@ const quickExitWindowMs = 10_000;
 const maxQuickExits = 3;
 const quickExitBackoffMs = 1_000;
 // Tags our launches; the app's second-instance handler does not focus the running window for them.
-const devSupervisedLaunchFlag = "--t3code-dev-supervised";
+const devSupervisedLaunchFlag = "--t2code-dev-supervised";
 // DesktopLifecycle exits with this code in development to ask us for a relaunch.
 const devRelaunchExitCode = 75;
 const childTreeGracePeriodMs = 1_200;

@@ -5,7 +5,10 @@ import { isProviderDriverKind } from "@t2code/contracts/providerInstance";
 import type { ServerProvider } from "@t2code/contracts/server";
 import { resolveReportedProviderEnabled, type ServerSettings } from "@t2code/contracts/settings";
 import { normalizeSelectionOptions } from "@t2code/shared/model";
-import { resolveProjectSettings, type LegacyProjectSettingsFields } from "@t2code/shared/projectSettings";
+import {
+  resolveProjectSettings,
+  type LegacyProjectSettingsFields,
+} from "@t2code/shared/projectSettings";
 
 export type ScheduledTaskModelSource = {
   readonly settings: ServerSettings;

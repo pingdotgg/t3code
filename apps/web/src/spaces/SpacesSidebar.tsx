@@ -2,7 +2,7 @@ import { T, useGT } from "gt-react";
 import { lazy, Suspense, useState } from "react";
 import { useAtomMount } from "@effect/atom-react";
 import { Link, useParams, useSearch } from "@tanstack/react-router";
-import { EnvironmentId } from "@t2code/contracts";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { SpaceId, type SpaceCursor, type SpaceSummary } from "@t2code/contracts/spaces";
 import { useEnvironmentQuery } from "../state/query";
 import { spacesEnvironment, useSpacesEnvironments } from "../state/spaces";

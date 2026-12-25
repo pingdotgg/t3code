@@ -35,7 +35,11 @@ export class ClientStoryStepError extends Schema.TaggedError<ClientStoryStepErro
 
 import * as RemoteEnvironmentAuthorization from "../../src/authorization/service.ts";
 import * as ConnectionLayer from "../../src/connection/layer.ts";
-import type { NetworkStatus, PreparedConnection, SupervisorConnectionState } from "../../src/connection/model.ts";
+import type {
+  NetworkStatus,
+  PreparedConnection,
+  SupervisorConnectionState,
+} from "../../src/connection/model.ts";
 import * as ConnectionOnboarding from "../../src/connection/onboarding.ts";
 import * as ConnectionProfileStore from "../../src/connection/profileStore.ts";
 import { PullRequestRoutingPermissions } from "../../src/connection/pullRequestRoutingPermissions.ts";
@@ -54,9 +58,27 @@ import * as ShellSnapshotLoader from "../../src/state/shellSnapshotHttp.ts";
 import * as ThreadHistoryController from "../../src/state/threadHistoryController.ts";
 import * as ThreadSnapshotLoader from "../../src/state/threadSnapshotHttp.ts";
 import * as ClientState from "../../src/state/clientState.ts";
-import { FakeWebSocket, makeFakeHost, type FakeHost, type FakeHostOptions, type FakeRpcRequestFrame } from "../FakeHost.ts";
-import { layerDeterministicRandom, makeFakePlatform, makeInMemoryStorage, type FakePlatform, type InMemoryStorage } from "../FakePlatform.ts";
-import { makeFakeDpopSigner, makeFakeRelay, TEST_RELAY_URL, type FakeDpopSigner, type FakeRelay } from "../FakeRelay.ts";
+import {
+  FakeWebSocket,
+  makeFakeHost,
+  type FakeHost,
+  type FakeHostOptions,
+  type FakeRpcRequestFrame,
+} from "../FakeHost.ts";
+import {
+  layerDeterministicRandom,
+  makeFakePlatform,
+  makeInMemoryStorage,
+  type FakePlatform,
+  type InMemoryStorage,
+} from "../FakePlatform.ts";
+import {
+  makeFakeDpopSigner,
+  makeFakeRelay,
+  TEST_RELAY_URL,
+  type FakeDpopSigner,
+  type FakeRelay,
+} from "../FakeRelay.ts";
 
 export interface HostRef {
   readonly _tag: "HostRef";

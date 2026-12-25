@@ -1,5 +1,8 @@
 import { knownProperty } from "@t2code/client-runtime/spaces";
-import type { SpaceSharedDataSource, SpaceSharedOption } from "@t2code/contracts";
+import type {
+  SpaceSharedDataSource,
+  SpaceSharedOption,
+} from "@t2code/contracts/spacePageShareDatabase";
 import type { SpaceDatabaseProperty, SpaceKnownDatabaseProperty } from "@t2code/contracts/spaces";
 
 import { isDatabaseColor } from "~/spaces/databases/primitives/colors";

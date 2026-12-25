@@ -1,4 +1,8 @@
-import { sessionGrantsScope, type AuthSessionState, type AuthEnvironmentScope } from "@t2code/contracts/auth";
+import {
+  sessionGrantsScope,
+  type AuthSessionState,
+  type AuthEnvironmentScope,
+} from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { clientRpcRequiredScopes } from "@t2code/contracts/clientRpcPermissions";
 import * as Effect from "effect/Effect";

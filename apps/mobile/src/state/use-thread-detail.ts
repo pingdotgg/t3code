@@ -1,8 +1,17 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { PendingThreadRequests } from "@t2code/client-runtime/state/thread-requests";
-import type { EnvironmentThreadOutline, EnvironmentThreadStructure, ThreadStructure, ThreadStructureVisibleTurnItem } from "@t2code/client-runtime/state/models";
+import type {
+  EnvironmentThreadOutline,
+  EnvironmentThreadStructure,
+  ThreadStructure,
+  ThreadStructureVisibleTurnItem,
+} from "@t2code/client-runtime/state/models";
 import type { EnvironmentThread } from "@t2code/client-runtime/state/shell";
-import { EMPTY_ENVIRONMENT_THREAD_STATE, type EnvironmentThreadState, type ThreadSyncError } from "@t2code/client-runtime/state/threads";
+import {
+  EMPTY_ENVIRONMENT_THREAD_STATE,
+  type EnvironmentThreadState,
+  type ThreadSyncError,
+} from "@t2code/client-runtime/state/threads";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
 import * as Option from "effect/Option";

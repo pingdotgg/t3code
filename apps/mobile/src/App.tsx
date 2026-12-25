@@ -10,7 +10,15 @@ import { AppState, Platform, StatusBar } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { CommonActions, createPathConfigForStaticNavigation, createStaticNavigation, getActionFromState, getStateFromPath, type NavigationAction, type NavigationState } from "@react-navigation/native";
+import {
+  CommonActions,
+  createPathConfigForStaticNavigation,
+  createStaticNavigation,
+  getActionFromState,
+  getStateFromPath,
+  type NavigationAction,
+  type NavigationState,
+} from "@react-navigation/native";
 import * as Function from "effect/Function";
 import { DEFAULT_HOSTED_APP_URL } from "@t2code/shared/connectAuth";
 
@@ -26,43 +34,110 @@ import { AccountSheetHost } from "./features/layout/account-presentation";
 import { CloudAuthProvider } from "./features/cloud/CloudAuthProvider";
 import { prepareNativeShowcaseCapture } from "./features/showcase/nativeShowcaseScene";
 import { installShowcaseCapture } from "./features/showcase/ShowcaseCaptureCoordinator";
-import { presentPendingIncomingShare, pruneIncomingShareImports, startIncomingShareInbox } from "./features/sharing/IncomingShareProvider";
-import { installAgentNotificationNavigation, setAgentNotificationPathname } from "./features/agent-awareness/notificationNavigation";
-import { installAppShortcuts, republishAppShortcuts, recordAppShortcutNavigationState } from "./features/shortcuts/appShortcutsRuntime";
-import { AppearancePreferencesProvider, installAppearanceRuntime, useAppearancePreferences } from "./features/settings/appearance/AppearancePreferencesProvider";
+import {
+  presentPendingIncomingShare,
+  pruneIncomingShareImports,
+  startIncomingShareInbox,
+} from "./features/sharing/IncomingShareProvider";
+import {
+  installAgentNotificationNavigation,
+  setAgentNotificationPathname,
+} from "./features/agent-awareness/notificationNavigation";
+import {
+  installAppShortcuts,
+  republishAppShortcuts,
+  recordAppShortcutNavigationState,
+} from "./features/shortcuts/appShortcutsRuntime";
+import {
+  AppearancePreferencesProvider,
+  installAppearanceRuntime,
+  useAppearancePreferences,
+} from "./features/settings/appearance/AppearancePreferencesProvider";
 import { installAgentThreadRowLayout } from "./features/threads/agentThreadRowLayout";
 import { RootStack, rootPathnameFromState, workspaceLocationFromState } from "./Stack";
 import { I18nProvider } from "./i18n/I18nProvider";
 import { DEFAULT_LOCALE } from "./i18n/locales";
 import { appAtomRegistry } from "./state/atom-registry";
-import { moveComposerDraftContent, subscribeComposerDraftModelReconciliation, unsentComposerDraftKeysAtom } from "./state/use-composer-drafts";
-import { environmentThreadShells, foregroundReturnsAtom, installIdleThreadPages, threadEnvironment } from "./state/threads";
+import {
+  moveComposerDraftContent,
+  subscribeComposerDraftModelReconciliation,
+  unsentComposerDraftKeysAtom,
+} from "./state/use-composer-drafts";
+import {
+  environmentThreadShells,
+  foregroundReturnsAtom,
+  installIdleThreadPages,
+  threadEnvironment,
+} from "./state/threads";
 import { environmentShell, shellCachesReadAtom } from "./state/shell";
 import { OverlayPortalHost } from "./components/ui/OverlayPortal";
 import { useControlTheme } from "./components/ui/useControlTheme";
 import { preloadWelcomeArt } from "./components/ui/WelcomeIntro";
-import { consumeInitialAppURL, restoreDraftLinkState, shouldHandleAppLink, takeCachedAndroidNotificationPath } from "./lib/appLinking";
+import {
+  consumeInitialAppURL,
+  restoreDraftLinkState,
+  shouldHandleAppLink,
+  takeCachedAndroidNotificationPath,
+} from "./lib/appLinking";
 import { consumeAndroidLaunchIntent } from "./native/androidLaunchIntent";
 import { hasCloudPublicConfig } from "./features/cloud/publicConfig";
 import { WelcomeAfterSignOut } from "./features/connection/WelcomeRouteScreen";
 import { takeScheduledTaskNewLink } from "./features/settings/scheduled-task-editor-state";
-import { pairingFormLinkAction, startDevAutoConnect, withoutPairingTarget } from "./features/connection/devAutoConnect";
-import { resolvePendingNewTaskPromptLink, takeNewTaskPromptLink } from "./features/prompt-links/newTaskPromptLink";
-import { resolvePendingThreadPromptLink, takeThreadPromptLink } from "./features/prompt-links/threadPromptLink";
-import { disposeOnFoundationReplace, type FoundationHotModule } from "./lib/foundation-fast-refresh";
-import { holdLaunchSplashForWelcome, launchSplashWelcomeHeld, markLaunchSplashHidden, useLaunchSplashWelcomeHeld } from "./lib/launch-splash";
+import {
+  pairingFormLinkAction,
+  startDevAutoConnect,
+  withoutPairingTarget,
+} from "./features/connection/devAutoConnect";
+import {
+  resolvePendingNewTaskPromptLink,
+  takeNewTaskPromptLink,
+} from "./features/prompt-links/newTaskPromptLink";
+import {
+  resolvePendingThreadPromptLink,
+  takeThreadPromptLink,
+} from "./features/prompt-links/threadPromptLink";
+import {
+  disposeOnFoundationReplace,
+  type FoundationHotModule,
+} from "./lib/foundation-fast-refresh";
+import {
+  holdLaunchSplashForWelcome,
+  launchSplashWelcomeHeld,
+  markLaunchSplashHidden,
+  useLaunchSplashWelcomeHeld,
+} from "./lib/launch-splash";
 import { useMobileNavigationTheme } from "./lib/useMobileNavigationTheme";
 import { installUiRuntimeMemoryWarningGc } from "./lib/useUiRuntimeMemoryWarningGc";
 import { SubscriptionUsageCoordinator } from "./widgets/SubscriptionUsageCoordinator";
 import { ConnectDeviceApprovalCoordinator } from "./features/connection/ConnectDeviceApprovalCoordinator";
 import { installSubscriptionUsageRefresh } from "./widgets/useSubscriptionUsage";
 import { GlobalVoiceInputControl } from "./features/voice-input/GlobalVoiceInputControl";
-import { launchSplashHomeRowsPending, settleLaunchSplashHomeRows, splashCanHide, useLaunchSplashHomeRowsPending } from "./features/home/home-launch-splash";
-import { restoreSettingsLinkState, settingsLinkAction } from "./features/settings/settings-navigation";
-import { hydrateWorkspaceSelections, launchWorkspaceURL, markWorkspaceThreadReopened, recordWorkspaceSelections, settingsLinkPage } from "./features/layout/workspace/workspace-selection-store";
+import {
+  launchSplashHomeRowsPending,
+  settleLaunchSplashHomeRows,
+  splashCanHide,
+  useLaunchSplashHomeRowsPending,
+} from "./features/home/home-launch-splash";
+import {
+  restoreSettingsLinkState,
+  settingsLinkAction,
+} from "./features/settings/settings-navigation";
+import {
+  hydrateWorkspaceSelections,
+  launchWorkspaceURL,
+  markWorkspaceThreadReopened,
+  recordWorkspaceSelections,
+  settingsLinkPage,
+} from "./features/layout/workspace/workspace-selection-store";
 import { workspaceDetailLinkAction } from "./features/layout/workspace/workspace-detail-selection";
 import { NativeLayoutMetricsProvider } from "./native/native-layout-metrics";
-import { attachRootNavigation, flushRootNavigationQueue, linkToRootPath, rootNavigationRef, whenRootNavigationReady } from "./lib/rootNavigation";
+import {
+  attachRootNavigation,
+  flushRootNavigationQueue,
+  linkToRootPath,
+  rootNavigationRef,
+  whenRootNavigationReady,
+} from "./lib/rootNavigation";
 import { pruneNewTaskFlowStates } from "./features/threads/new-task-flow-state";
 import { pruneNewTaskBranchCheckouts } from "./features/threads/NewTaskDraftRouteScreen";
 import { installAppUpdateChecks } from "./features/updates/app-updates";

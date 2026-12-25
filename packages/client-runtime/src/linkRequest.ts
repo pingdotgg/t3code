@@ -3,12 +3,20 @@ import type { AuthMcpClientAccess } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t2code/contracts/environment";
 import type { OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
-import type { PeerLinkRequestAnswerInput, PeerLinkName, PeerLinkSummary } from "@t2code/contracts/peerLink";
+import type {
+  PeerLinkRequestAnswerInput,
+  PeerLinkName,
+  PeerLinkSummary,
+} from "@t2code/contracts/peerLink";
 import { resolveEnvironmentMachineKind, type ServerConfig } from "@t2code/contracts/server";
 import { isLocalLoopbackHost } from "@t2code/shared/hostClassification";
 import * as Option from "effect/Option";
 
-import { connectionErrorText, type EnvironmentConnectionPresentation, type EnvironmentPresentation } from "./connection/presentation.ts";
+import {
+  connectionErrorText,
+  type EnvironmentConnectionPresentation,
+  type EnvironmentPresentation,
+} from "./connection/presentation.ts";
 import { connectionRoutes, routeHttpBaseUrl } from "./connection/routes.ts";
 import type { RelayDiscoveredEnvironment } from "./relay/discovery.ts";
 import { mSource, msg } from "gt-i18n";

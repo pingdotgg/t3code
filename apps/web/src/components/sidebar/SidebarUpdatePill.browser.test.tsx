@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => {
     isElectron: true,
     update: null as DesktopUpdateState | null,
     hasUpdates: false,
+    appRailEnabled: true,
     rows: [] as ReadonlyArray<UpdateEverythingRow>,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
@@ -48,6 +49,10 @@ vi.mock("../../state/environments", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../state/environments")>()),
   usePullRequestsSupported: () => true,
   useIssuesSupported: () => true,
+}));
+vi.mock("../../hooks/useSettings", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../hooks/useSettings")>()),
+  useAppRailEnabled: () => mocks.appRailEnabled,
 }));
 vi.mock("./useUpdateEverything", async () => {
   const { useSyncExternalStore } = await import("react");
@@ -222,6 +227,8 @@ describe("SidebarChromeFooter at the narrowest sidebar", () => {
   ] as const)("keeps every button inside with %s", async (_, status, count) => {
     await page.viewport(1280, 800);
     setup({ ...nightlyUpdate([]), status }, { hasUpdates: true });
+    // The footer carries its most buttons while the app rail is off.
+    mocks.appRailEnabled = false;
     await using screen = await render(
       <SidebarProvider style={{ "--sidebar-width": "13rem" } as CSSProperties}>
         <Sidebar>

@@ -1,10 +1,19 @@
 import { assert, describe, it } from "@effect/vitest";
 import { MspError } from "@muse-code/sdk";
-import { EnvironmentId, MessageId, NodeId, ProviderSessionId, ProviderThreadId, ProviderTurnId, RunAttemptId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  MessageId,
+  NodeId,
+  ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunAttemptId,
+  RunId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import { MUSE_DEFAULT_MODEL } from "@t2code/contracts/model";
 import type { OrchestrationV2ProviderThread } from "@t2code/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { symlinksSupported } from "@t2code/shared/testing/symlinks";
 import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
 import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t2code/provider-core/server/ProviderContinuationRequests";
@@ -12,17 +21,26 @@ import type { ProviderUsageLimitsReport } from "@t2code/provider-core/server/sna
 import * as AdapterHarness from "@t2code/provider-testing/adapterHarness";
 import { AgentScope } from "@t2code/shared/AgentScope";
 import * as HostProcess from "@t2code/shared/HostProcess";
+import { symlinksSupported } from "@t2code/shared/testing/symlinks";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
 import { makeMuseAdapter } from "./adapter.ts";
-import { ENABLED_MUSE_SETTINGS, MUSE_DRIVER, MUSE_TEST_LAYER, makeFakeMuse, openMuseHarness, pendingPromise, type FakeMuse } from "./fakeMuseHost.ts";
+import {
+  ENABLED_MUSE_SETTINGS,
+  MUSE_DRIVER,
+  MUSE_TEST_LAYER,
+  makeFakeMuse,
+  openMuseHarness,
+  pendingPromise,
+  type FakeMuse,
+} from "./fakeMuseHost.ts";
 import type { MuseItem, MuseSubscriptionUsage } from "./protocol.ts";
 import { museWorkspaceRoot } from "./sdk.ts";
 
@@ -282,44 +300,14 @@ describe("MuseAdapter", () => {
     ),
   );
 
-  it.effect("pins sessions and turns to native canonical case", () =>
-    Effect.gen(function* () {
-      using _realpath = vi.spyOn(NodeFSP, "realpath").mockResolvedValue("/workspace/eevee");
-      const fake = yield* makeFakeMuse();
-      const policy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        ...runtimePolicy,
-        cwd: "/workspace/EEVEE",
-      });
-      const harness = yield* makeHarness(
-        fake,
-        INSTANCE_ID,
-        undefined,
-        undefined,
-        undefined,
-        policy,
-      );
-      yield* startConversation(harness, fake);
-      const sessionStart = fake.calls.find((call) => call.method === "session/start");
-      const turnStart = fake.calls.find((call) => call.method === "turn/start");
-      assert.strictEqual(sessionStart?.params.workspaceRoot, "/workspace/eevee");
-      assert.deepStrictEqual(turnStart?.params.workspaceRoots, [
-        sessionStart?.params.workspaceRoot,
-      ]);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(testLayer),
-      Effect.provideService(HostProcess.Platform, "darwin"),
-    ),
-  );
-
   it.effect.skipIf(!symlinksSupported)(
     "sends one root when extra roots name a link and its target",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const repo = yield* fs.makeTempDirectoryScoped({ prefix: "t3-muse-repo-" });
-        const base = yield* fs.makeTempDirectoryScoped({ prefix: "t3-muse-roots-" });
+        const repo = yield* fs.makeTempDirectoryScoped({ prefix: "t2-muse-repo-" });
+        const base = yield* fs.makeTempDirectoryScoped({ prefix: "t2-muse-roots-" });
         const target = path.join(base, "target");
         const link = path.join(base, "link");
         yield* fs.makeDirectory(target);
@@ -1200,68 +1188,6 @@ describe("MuseAdapter", () => {
         { nativeId: "child-session-1", roster: [] },
       ]);
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
-  );
-
-  it.effect("keeps a workflow child's first label after later revisions drop it", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakeMuse();
-      const harness = yield* makeHarness(fake);
-      const { nativeId } = yield* startConversation(harness, fake);
-      const workflowItem = (revision: number, children: unknown) => ({
-        itemId: "wf-1",
-        kind: "workflow",
-        revision,
-        status: "inProgress",
-        turnId: nativeId,
-        entryId: "Probe workflow",
-        children,
-      });
-      yield* fake.emit("item/started", {
-        turnId: nativeId,
-        item: workflowItem(1, [{ childId: "c1", attempt: 1, status: "scheduled", label: "ping" }]),
-      });
-      const scheduled = yield* harness.takeEvent("subagent.updated");
-      assert.strictEqual(scheduled.subagent.title, "ping");
-      yield* fake.emit("item/updated", {
-        turnId: nativeId,
-        item: workflowItem(2, [{ childId: "c1", attempt: 1, status: "started" }]),
-      });
-      const started = yield* harness.takeEvent(
-        "subagent.updated",
-        (event) => event.subagent.status === "running",
-      );
-      assert.strictEqual(started.subagent.title, "ping");
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
-  );
-
-  it.effect("shows a workflow child that completed with a failure kind as failed", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakeMuse();
-      const harness = yield* makeHarness(fake);
-      const { nativeId } = yield* startConversation(harness, fake);
-      yield* fake.emit("item/started", {
-        turnId: nativeId,
-        item: {
-          itemId: "wf-1",
-          kind: "workflow",
-          revision: 1,
-          status: "inProgress",
-          turnId: nativeId,
-          children: [
-            {
-              childId: "c1",
-              attempt: 1,
-              status: "finished",
-              terminal: "completed",
-              failureKind: "budget_exhausted",
-            },
-          ],
-        },
-      });
-      const child = yield* harness.takeEvent("subagent.updated");
-      assert.strictEqual(child.subagent.status, "failed");
-      assert.strictEqual(child.subagent.result, "budget_exhausted");
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.effect(

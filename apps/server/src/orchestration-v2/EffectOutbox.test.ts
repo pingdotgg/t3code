@@ -1,5 +1,17 @@
 import { assert, it } from "@effect/vitest";
-import { CheckpointId, CheckpointScopeId, CommandId, EventId, NodeId, ProviderSessionId, ProviderThreadId, ProviderTurnId, RunAttemptId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  CheckpointId,
+  CheckpointScopeId,
+  CommandId,
+  EventId,
+  NodeId,
+  ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunAttemptId,
+  RunId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -19,7 +31,17 @@ import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
-import { makeProviderSession, makeProviderThread, makeRun, makeThread, providerThreadUpdatedEvent, runEvent, TEST_PROVIDER_DRIVER, TEST_PROVIDER_INSTANCE_ID, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
+import {
+  makeProviderSession,
+  makeProviderThread,
+  makeRun,
+  makeThread,
+  providerThreadUpdatedEvent,
+  runEvent,
+  TEST_PROVIDER_DRIVER,
+  TEST_PROVIDER_INSTANCE_ID,
+  threadCreatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import { makePersistenceLayers } from "../../testkit/PersistenceLayers.ts";
 
 const { layerDatabase, layerEffectOutbox, layerAll: layerTest } = makePersistenceLayers();

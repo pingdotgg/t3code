@@ -38,12 +38,21 @@ import * as Tracer from "effect/Tracer";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as CommandLine from "effect/process/CommandLine";
+
 import type { WorktreeSubmodules } from "@t2code/contracts/environment";
 import { GitCommandError, VcsRef, VcsListRefsResult } from "@t2code/contracts/git";
-import { ReviewDiffPreviewInput, type ReviewDiffFileContentsInput, type ReviewDiffPreviewResult } from "@t2code/contracts/review";
+import {
+  ReviewDiffPreviewInput,
+  type ReviewDiffFileContentsInput,
+  type ReviewDiffPreviewResult,
+} from "@t2code/contracts/review";
 import { symlinksSupported } from "@t2code/shared/testing/symlinks";
 import * as ServerConfig from "../config.ts";
-import { defaultCheckoutWorkers, isNonRepositoryGitStderr, makeGitVcsDriverCore } from "./GitVcsDriverCore.ts";
+import {
+  defaultCheckoutWorkers,
+  isNonRepositoryGitStderr,
+  makeGitVcsDriverCore,
+} from "./GitVcsDriverCore.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 
@@ -8923,7 +8932,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
               cwd,
               path: path.join(folder, name),
               refName: initialBranch,
-              newRefName: `t3/${name}`,
+              newRefName: `t2/${name}`,
             }),
           );
         const { worktree } = yield* create("next");

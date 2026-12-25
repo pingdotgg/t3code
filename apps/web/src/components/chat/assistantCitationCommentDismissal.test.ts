@@ -1,9 +1,17 @@
 import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH } from "@t2code/contracts/assistantCitations";
 import { EnvironmentId, MessageId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { serializeAssistantCitation, withAssistantCitationComment } from "@t2code/shared/assistantCitations";
+import {
+  serializeAssistantCitation,
+  withAssistantCitationComment,
+} from "@t2code/shared/assistantCitations";
 import { describe, expect, it } from "vite-plus/test";
 
-import { findAssistantCitationOccurrence, readStoredAssistantCitationComment, resolveAssistantCitationCommentDismissal, writeStoredAssistantCitationComment } from "./assistantCitationCommentDismissal";
+import {
+  findAssistantCitationOccurrence,
+  readStoredAssistantCitationComment,
+  resolveAssistantCitationCommentDismissal,
+  writeStoredAssistantCitationComment,
+} from "./assistantCitationCommentDismissal";
 
 describe("resolveAssistantCitationCommentDismissal", () => {
   it("commits typed text when the popover is dismissed by clicking away", () => {

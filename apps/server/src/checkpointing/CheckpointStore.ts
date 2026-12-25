@@ -7,7 +7,11 @@ import * as Semaphore from "effect/Semaphore";
 
 import type { CheckpointStoreError } from "./Errors.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
-import type { VcsCaptureCheckpointInput, VcsCheckpointOps, VcsCheckpointRange } from "../vcs/VcsDriver.ts";
+import type {
+  VcsCaptureCheckpointInput,
+  VcsCheckpointOps,
+  VcsCheckpointRange,
+} from "../vcs/VcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 

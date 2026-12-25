@@ -5,7 +5,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { mergeProviderInstanceEnvironment, withVendorCliInstallPath } from "@t2code/provider-core/server/instanceEnvironment";
+import {
+  mergeProviderInstanceEnvironment,
+  withVendorCliInstallPath,
+} from "@t2code/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t2code/provider-core/server/pathExpansion";
 import * as HostProcess from "@t2code/shared/HostProcess";
 

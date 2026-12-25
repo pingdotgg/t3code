@@ -1,13 +1,20 @@
 import { scopedThreadKey, scopeThreadRef } from "@t2code/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
-import type { PreviewEvent, PreviewListResult, PreviewSessionSnapshot } from "@t2code/contracts/preview";
+import type {
+  PreviewEvent,
+  PreviewListResult,
+  PreviewSessionSnapshot,
+} from "@t2code/contracts/preview";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { readThreadPreviewState, resetPreviewStateForTests } from "~/previewStateStore";
-import { createPreviewSessionSyncAtom, PREVIEW_SESSION_SYNC_IDLE_TTL_MS } from "./usePreviewSession";
+import {
+  createPreviewSessionSyncAtom,
+  PREVIEW_SESSION_SYNC_IDLE_TTL_MS,
+} from "./usePreviewSession";
 
 const ENV = EnvironmentId.make("env-preview-sync");
 const THREAD_A = scopeThreadRef(ENV, ThreadId.make("thread-a"));

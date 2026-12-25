@@ -9,7 +9,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { SpaceBlockId, type SpaceBlock, type SpacePageId } from "@t2code/contracts/spaces";
 
 import { Button } from "~/components/ui/button";

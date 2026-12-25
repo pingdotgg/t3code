@@ -6,7 +6,7 @@ import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
-import { cast } from "effect/Function";
+import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
@@ -14,7 +14,7 @@ import * as Ref from "effect/Ref";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import * as Tracer from "effect/Tracer";
-import type { OtlpTracer } from "effect/observability";
+import type * as OtlpTracer from "effect/observability/OtlpTracer";
 
 import {
   compactTraceAttributes,
@@ -494,7 +494,7 @@ describe("observability", () => {
 describe("decodeOtlpTraceRecords", () => {
   it("decodes spans when OTLP/JSON omits unset and empty fields", () => {
     // Protobuf JSON leaves out unset and empty fields, so this batch is valid.
-    const payload = cast<unknown, OtlpTracer.TraceData>({
+    const payload = Function.cast<unknown, OtlpTracer.TraceData>({
       resourceSpans: [
         {},
         {
@@ -517,7 +517,10 @@ describe("decodeOtlpTraceRecords", () => {
       ],
     });
 
-    assert.deepStrictEqual(decodeOtlpTraceRecords(cast<unknown, OtlpTracer.TraceData>({})), []);
+    assert.deepStrictEqual(
+      decodeOtlpTraceRecords(Function.cast<unknown, OtlpTracer.TraceData>({})),
+      [],
+    );
     assert.deepStrictEqual(decodeOtlpTraceRecords(payload), [
       {
         type: "otlp-span",

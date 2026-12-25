@@ -2,13 +2,11 @@ import "~/index.css";
 
 import { RegistryContext } from "@effect/atom-react";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
-import {
-  type DeviceServiceState,
-  type EnvironmentId,
-  type ScopedThreadRef,
-  ThreadId,
-} from "@t2code/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import type { DeviceServiceState } from "@t2code/contracts/device";
+import { type EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 

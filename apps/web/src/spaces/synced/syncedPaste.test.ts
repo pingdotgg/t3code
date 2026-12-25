@@ -1,5 +1,5 @@
 import { encodeSyncedClipboard } from "@t2code/client-runtime/spaces";
-import { EnvironmentId } from "@t2code/contracts";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { caretIn, id, paragraph, setup, syncedBlocks, target } from "../test/adapterHarness";

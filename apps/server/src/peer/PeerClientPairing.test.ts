@@ -1,6 +1,15 @@
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { AuthAccessWriteScope, AuthOrchestrationOperateScope, AuthOrchestrationReadScope, AuthRelayConfigureScope, AuthStandardClientScopes, AuthTerminalOperateScope, type AuthEnvironmentScope, type AuthMcpClientAccess } from "@t2code/contracts/auth";
+import {
+  AuthAccessWriteScope,
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  AuthRelayConfigureScope,
+  AuthStandardClientScopes,
+  AuthTerminalOperateScope,
+  type AuthEnvironmentScope,
+  type AuthMcpClientAccess,
+} from "@t2code/contracts/auth";
 import { ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ExecutionEnvironmentDescriptor } from "@t2code/contracts/environment";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
@@ -24,7 +33,14 @@ import * as McpToolAccess from "../mcp/McpToolAccess.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PeerClientPairing from "./PeerClientPairing.ts";
 import * as PeerLinks from "./PeerLinks.ts";
-import { descriptorOf, layerEnvironmentAuth, layerLinkingEnvironment, linkTo, type ServedPeer, servePeer } from "./PeerLinks.testkit.ts";
+import {
+  descriptorOf,
+  layerEnvironmentAuth,
+  layerLinkingEnvironment,
+  linkTo,
+  type ServedPeer,
+  servePeer,
+} from "./PeerLinks.testkit.ts";
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
 const box = descriptorOf("environment-box", "Box", {

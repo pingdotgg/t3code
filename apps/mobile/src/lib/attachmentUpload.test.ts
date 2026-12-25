@@ -131,7 +131,10 @@ vi.mock("expo-file-system", () => ({
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
-import { prepareTurnAttachments as prepareWithUploads, uploadComposerAttachment } from "./attachmentUpload";
+import {
+  prepareTurnAttachments as prepareWithUploads,
+  uploadComposerAttachment,
+} from "./attachmentUpload";
 
 /** Uploads each attachment directly, as the shared registry does for one holder. */
 function prepare(

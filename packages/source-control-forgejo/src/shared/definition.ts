@@ -1,6 +1,20 @@
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import { canonicalRepositoryPath } from "@t2code/shared/git";
-import { buildCommitUrl, changeRequestUrlBelow, type ChangeRequestHostIdentity, defineSourceControl, isChangeRequestAuthorityOfProject, isChangeRequestInProjectRepository, isChangeRequestOnProjectHost, parseChangeRequestPath, parseIssuePath, parseCommitPath, repositoryUrlFromPagePath, projectChangeRequestHost, remoteWebOrigin } from "@t2code/source-control-core/shared/definition";
+import {
+  buildCommitUrl,
+  changeRequestUrlBelow,
+  type ChangeRequestHostIdentity,
+  defineSourceControl,
+  isChangeRequestAuthorityOfProject,
+  isChangeRequestInProjectRepository,
+  isChangeRequestOnProjectHost,
+  parseChangeRequestPath,
+  parseIssuePath,
+  parseCommitPath,
+  repositoryUrlFromPagePath,
+  projectChangeRequestHost,
+  remoteWebOrigin,
+} from "@t2code/source-control-core/shared/definition";
 import { icon } from "./icon.ts";
 
 const CHECKOUT_COMMAND = /^(?:(?:fj|gt)\s+pr|tea\s+(?:pr|pulls?))\s+(?:checkout|co)\s+(.+)$/i;

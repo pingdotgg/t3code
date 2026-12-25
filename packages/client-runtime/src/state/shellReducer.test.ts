@@ -8,8 +8,20 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { v2Now, v2Project, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
-import { decodeShellSnapshotDeferringPullRequests, type DeferredShellSnapshot } from "./shellPullRequests.ts";
-import { applyShellStreamEvent, applyShellStreamEvents, applyShellStreamEventsWithStatus, applyShellStreamThreadPatch, getShellArrayReplacementIndex, type ShellStreamEvent, mergeShellSnapshotProjects, reuseUnchangedThreadShells } from "./shellReducer.ts";
+import {
+  decodeShellSnapshotDeferringPullRequests,
+  type DeferredShellSnapshot,
+} from "./shellPullRequests.ts";
+import {
+  applyShellStreamEvent,
+  applyShellStreamEvents,
+  applyShellStreamEventsWithStatus,
+  applyShellStreamThreadPatch,
+  getShellArrayReplacementIndex,
+  type ShellStreamEvent,
+  mergeShellSnapshotProjects,
+  reuseUnchangedThreadShells,
+} from "./shellReducer.ts";
 
 const repositoryIdentity = {
   canonicalKey: "github.com/example/repo",

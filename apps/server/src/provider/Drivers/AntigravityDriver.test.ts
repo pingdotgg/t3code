@@ -1,7 +1,16 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, MessageId, NodeId, ProjectId, ProviderSessionId, RunAttemptId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  MessageId,
+  NodeId,
+  ProjectId,
+  ProviderSessionId,
+  RunAttemptId,
+  RunId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t2code/contracts/model";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ProviderInstallState } from "@t2code/contracts/providerSetup";
@@ -28,8 +37,14 @@ import * as HostPowerMonitor from "../../background/HostPowerMonitor.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
-import { ANTIGRAVITY_AUTH_STDOUT_PREFIX, resolveAntigravityInstanceDirectories } from "../antigravityAuthSupport.ts";
-import { resolveProviderStatusCachePath, writeProviderStatusCache } from "../providerStatusCache.ts";
+import {
+  ANTIGRAVITY_AUTH_STDOUT_PREFIX,
+  resolveAntigravityInstanceDirectories,
+} from "../antigravityAuthSupport.ts";
+import {
+  resolveProviderStatusCachePath,
+  writeProviderStatusCache,
+} from "../providerStatusCache.ts";
 import * as ProviderEventLoggers from "@t2code/provider-core/server/ProviderEventLoggers";
 import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
 import * as ModelCatalog from "@t2code/provider-core/server/ModelCatalog";

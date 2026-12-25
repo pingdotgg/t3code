@@ -1,9 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { formulaSchemaOf, relationTargetIds } from "@t2code/client-runtime/spaces";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceDataSource, SpaceDatabaseId } from "@t2code/contracts/spaces";
 import type { FormulaSchema } from "@t2code/shared/formula";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import { useDataSourceHomes } from "../data/useDataSourceHomes";
 import { databasePorts } from "../data/ports";

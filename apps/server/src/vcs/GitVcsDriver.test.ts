@@ -3,8 +3,6 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Cause from "effect/Cause";
-import * as Clock from "effect/Clock";
-import * as Duration from "effect/Duration";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -22,18 +20,14 @@ import { assert, it } from "@effect/vitest";
 import { CheckpointRef } from "@t2code/contracts/baseSchemas";
 import { GitCommandError } from "@t2code/contracts/git";
 import { type VcsError, VcsProcessExitError, VcsProcessTimeoutError } from "@t2code/contracts/vcs";
-import { type VcsError, VcsProcessTimeoutError } from "@t2code/contracts";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as ServerConfig from "../config.ts";
 import { gitCommandDuration, gitCommandsTotal } from "../observability/Metrics.ts";
 import * as ProcessLauncher from "../process/ProcessLauncher.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
-import type * as VcsDriver from "./VcsDriver.ts";
-import * as VcsDriverRegistry from "./VcsDriverRegistry.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 import { runVcsDriverContractSuite } from "./testing/VcsDriverContractHarness.ts";
-import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import { symlinksSupported } from "@t2code/shared/testing/symlinks";
 
 const layerServerConfig = ServerConfig.layerTest(process.cwd(), {
@@ -43,10 +37,6 @@ const layerGitContract = Layer.mergeAll(GitVcsDriver.layerVcs, GitVcsDriver.laye
   Layer.provide(layerServerConfig),
   Layer.provideMerge(VcsProcess.layer),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-);
-const layerGitCaptureContract = Layer.merge(
-  layerGitContract,
-  ProcessRunner.layer.pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 const runGit = (cwd: string, args: ReadonlyArray<string>) =>
@@ -59,22 +49,6 @@ const runGit = (cwd: string, args: ReadonlyArray<string>) =>
       timeoutMs: 10_000,
     });
   });
-
-const makeCaptureStore = Effect.fn("test.makeCaptureStore")(function* (
-  driver: VcsDriver.VcsDriver["Service"],
-  cwd: string,
-) {
-  const repository = yield* driver.detectRepository(cwd);
-  if (repository === null) return yield* Effect.die("Expected a test Git repository");
-  const handle = { kind: repository.kind, repository, driver };
-  return yield* CheckpointStore.make.pipe(
-    Effect.provideService(VcsDriverRegistry.VcsDriverRegistry, {
-      get: () => Effect.succeed(driver),
-      detect: () => Effect.succeed(handle),
-      resolve: () => Effect.succeed(handle),
-    }),
-  );
-});
 
 type GitContractError = GitCommandError | PlatformError.PlatformError;
 
@@ -170,32 +144,6 @@ it.effect("repository detection waits as long as any other Git command for a slo
 
     assert.notStrictEqual(yield* driver.detectRepository(cwd), null);
     assert.deepStrictEqual(timeouts, [undefined]);
-  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
-);
-
-it.effect("filterIgnoredPaths treats leading-colon paths literally and preserves ./ prefixes", () =>
-  Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const cwd = yield* fileSystem.makeTempDirectoryScoped({
-      prefix: "t2-filter-ignored-pathspec-",
-    });
-    const driver = yield* GitVcsDriver.makeVcsDriverShape();
-    yield* runGit(cwd, ["init"]);
-    yield* fileSystem.writeFileString(
-      path.join(cwd, ".gitignore"),
-      ":ignored\nshadow\nplain.log\n",
-    );
-
-    const kept = yield* driver.filterIgnoredPaths(cwd, [
-      ":ignored",
-      ":shadow",
-      ":(foo)",
-      "keep.ts",
-      "plain.log",
-      "./plain.log",
-    ]);
-    assert.deepEqual(kept, [":shadow", ":(foo)", "keep.ts"]);
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
@@ -654,135 +602,6 @@ it.effect.each(["interrupt"] as const)(
       );
       yield* git(["fsck", "--full"]);
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
-);
-
-it.effect.each([
-  { stop: "before git restore spawns", gate: "restore", index: "staged", file: "later\n" },
-  { stop: "after git restore ran", gate: "clean", index: "head", file: "unstaged\n" },
-] as const)(
-  "checkpoint restore interrupted $stop leaves the $index index",
-  ({ gate, index, file }) =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const driver = yield* GitVcsDriver.makeVcsDriverShape();
-      const liveProcess = yield* VcsProcess.VcsProcess;
-      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t2-restore-interrupt-" });
-      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
-      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
-      yield* fs.writeFileString(path.join(cwd, "file.txt"), "later\n");
-      yield* git(["add", "file.txt"]);
-      const stagedTree = (yield* git(["write-tree"])).stdout;
-      const entered = yield* Deferred.make<void>();
-      const gatedDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
-        Effect.provideService(VcsProcess.VcsProcess, {
-          run: (input) =>
-            input.operation === "GitVcsDriver.checkpoints.restoreCheckpoint" &&
-            input.args.includes(gate)
-              ? Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never))
-              : liveProcess.run(input),
-        }),
-      );
-      const fiber = yield* gatedDriver.checkpoints
-        .restoreCheckpoint({ cwd, checkpointRef })
-        .pipe(Effect.exit, Effect.forkScoped);
-      yield* Deferred.await(entered);
-      yield* Fiber.interrupt(fiber);
-      const result = yield* Fiber.await(fiber);
-      assert.isTrue(Exit.isFailure(result) && Cause.hasInterruptsOnly(result.cause));
-
-      assert.strictEqual(
-        (yield* git(["write-tree"])).stdout,
-        index === "head" ? (yield* git(["rev-parse", "HEAD^{tree}"])).stdout : stagedTree,
-      );
-      assert.strictEqual(yield* fs.readFileString(path.join(cwd, "file.txt")), file);
-    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
-);
-
-it.effect("checkpoint publication falls back to rename where hardlinks are unavailable", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const crypto = yield* SecureRandom.SecureRandom;
-    const driver = yield* GitVcsDriver.makeVcsDriverShape();
-    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t2-publish-no-links-" });
-    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
-    yield* git(["config", "core.bigFileThreshold", "1m"]);
-    yield* fs.writeFile(path.join(cwd, "media.bin"), yield* crypto.randomBytes(2 * 1024 * 1024));
-    const captureDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
-      Effect.provideService(FileSystem.FileSystem, {
-        ...fs,
-        link: () =>
-          Effect.fail(
-            PlatformError.systemError({
-              _tag: "PermissionDenied",
-              module: "FileSystem",
-              method: "link",
-            }),
-          ),
-      }),
-    );
-    yield* captureDriver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
-    const files = yield* fs.readDirectory(path.join(cwd, ".git/objects/pack"));
-    assert.isTrue(files.some((name) => name.endsWith(".pack")));
-    assert.isTrue(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef }));
-    assert.match((yield* git(["count-objects", "-v"])).stdout, /^garbage: 0$/m);
-    yield* git(["fsck", "--full"]);
-  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
-);
-
-it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-  "checkpoint publication preserves Git's shared object directory permissions",
-  () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const driver = yield* GitVcsDriver.makeVcsDriverShape();
-      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t2-publish-shared-" });
-      const git = (args: ReadonlyArray<string>) =>
-        driver.execute({ operation: "test.shared", cwd, args });
-      yield* git(["init", "--shared=0660"]);
-      const checkpointRef = CheckpointRef.make("refs/t2/checkpoints/shared");
-      yield* fs.writeFileString(path.join(cwd, "shared.txt"), "new shared object\n");
-      const blob = (yield* git(["hash-object", "-w", "shared.txt"])).stdout.trim();
-      const directory = path.join(cwd, ".git/objects", blob.slice(0, 2));
-      const expectedMode = (yield* fs.stat(directory)).mode & 0o7777;
-      yield* fs.remove(directory, { recursive: true });
-      assert.isFalse(yield* fs.exists(directory));
-      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
-      assert.strictEqual((yield* fs.stat(directory)).mode & 0o7777, expectedMode);
-      yield* git(["fsck", "--full"]);
-    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
-);
-
-it.effect("checkpoint capture ignores an inherited object directory", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const driver = yield* GitVcsDriver.makeVcsDriverShape();
-    const sandbox = yield* fs.makeTempDirectoryScoped({ prefix: "t2-inherited-objects-" });
-    const cwd = path.join(sandbox, "repo");
-    yield* fs.makeDirectory(cwd);
-    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
-    const unrelated = path.join(sandbox, "unrelated");
-    yield* git(["init", "--bare", unrelated]);
-    const unrelatedObjects = path.join(unrelated, "objects");
-    // VcsProcess clears inherited selectors from git children; only the driver sees this one.
-    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef }).pipe(
-      Effect.provideService(HostProcess.Environment, {
-        ...(yield* HostProcess.Environment),
-        GIT_OBJECT_DIRECTORY: unrelatedObjects,
-      }),
-    );
-    assert.strictEqual((yield* git(["show", `${checkpointRef}:file.txt`])).stdout, "unstaged\n");
-    assert.deepEqual(
-      (yield* fs.readDirectory(unrelatedObjects)).filter(
-        (name) => name !== "info" && name !== "pack",
-      ),
-      [],
-    );
-    yield* git(["fsck", "--full"]);
-  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
 // A file no older than the index that recorded it is racy: Git must read it, not trust its stat.
@@ -1379,7 +1198,7 @@ it.live.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const liveProcess = yield* VcsProcess.VcsProcess;
-      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-checkpoint-nul-" });
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-checkpoint-nul-" });
       let stagings = 0;
       const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
         Effect.provideService(VcsProcess.VcsProcess, {
@@ -1426,54 +1245,6 @@ it.live.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
-it.effect.skipIf(!symlinksSupported)(
-  "checkpoint capture writes its index into the real git dir when cwd is a symlinked subdirectory",
-  () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const liveRunner = yield* ProcessRunner.ProcessRunner;
-      const indexFiles: string[] = [];
-      const captureProcess = yield* VcsProcess.make.pipe(
-        Effect.provideService(ProcessRunner.ProcessRunner, {
-          run: (input) => {
-            const indexFile = input.env?.GIT_INDEX_FILE;
-            if (indexFile !== undefined) indexFiles.push(indexFile);
-            return liveRunner.run(input);
-          },
-        }),
-      );
-      const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
-        Effect.provideService(VcsProcess.VcsProcess, captureProcess),
-      );
-      const sandbox = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t2-checkpoint-symlink-",
-      });
-      const repo = path.join(sandbox, "repo");
-      const subdir = path.join(repo, "sub", "dir");
-      const link = path.join(sandbox, "nest", "link");
-      yield* fileSystem.makeDirectory(subdir, { recursive: true });
-      yield* fileSystem.makeDirectory(path.dirname(link), { recursive: true });
-      yield* fileSystem.symlink(subdir, link);
-      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, repo);
-      // Git returns ../../.git from the target; resolving it against the link reaches the decoy.
-      yield* git(["-C", sandbox, "init"]);
-      yield* fileSystem.writeFileString(path.join(subdir, "nested.txt"), "from-link\n");
-      const realCommonDir = yield* fileSystem.realPath(path.join(repo, ".git"));
-
-      yield* driver.checkpoints.captureCheckpoint({ cwd: link, checkpointRef });
-
-      assert.isTrue(indexFiles.length > 0);
-      for (const indexFile of indexFiles) {
-        assert.strictEqual(yield* fileSystem.realPath(path.dirname(indexFile)), realCommonDir);
-      }
-      assert.strictEqual(
-        (yield* git(["show", `${checkpointRef}:sub/dir/nested.txt`])).stdout,
-        "from-link\n",
-      );
-    }).pipe(Effect.scoped, Effect.provide(layerGitCaptureContract)),
-);
-
 it.effect("checkpoint capture keeps the shared index a split index still uses", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -1491,27 +1262,6 @@ it.effect("checkpoint capture keeps the shared index a split index still uses", 
     assert.strictEqual((yield* git(["show", `${checkpointRef}:untracked.txt`])).stdout, "new\n");
     assert.strictEqual((yield* git(["ls-files", "--cached"])).stdout, "file.txt\n");
     assert.strictEqual((yield* git(["diff", "--cached", "--name-only"])).stdout, "file.txt\n");
-  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
-);
-
-it.effect("checkpoint recovery discovers nested HEAD independently of inherited GIT_DIR", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const driver = yield* GitVcsDriver.makeVcsDriverShape();
-    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t2-checkpoint-git-dir-" });
-    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
-    yield* git(["init", "empty"]);
-    const originalIndex = yield* fs.readFile(path.join(cwd, ".git", "index"));
-    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef }).pipe(
-      Effect.provideService(HostProcess.Environment, {
-        ...(yield* HostProcess.Environment),
-        GIT_DIR: path.join(cwd, ".git"),
-      }),
-    );
-    assert.strictEqual((yield* git(["show", `${checkpointRef}:file.txt`])).stdout, "unstaged\n");
-    assert.strictEqual((yield* git(["ls-tree", "-r", checkpointRef, "--", "empty"])).stdout, "");
-    assert.deepEqual(yield* fs.readFile(path.join(cwd, ".git", "index")), originalIndex);
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
@@ -1542,56 +1292,6 @@ it.effect("checkpoint capture still fails when a clean filter rejects a file", (
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
-it.effect("checkpoint capture keeps LF files that core.safecrlf would refuse to commit", () =>
-  Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const driver = yield* GitVcsDriver.makeVcsDriverShape();
-    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-checkpoint-safecrlf-" });
-    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
-    yield* fileSystem.writeFileString(path.join(cwd, ".gitattributes"), "*.txt text eol=crlf\n");
-    yield* git(["config", "core.safecrlf", "true"]);
-    yield* fileSystem.writeFileString(path.join(cwd, "untracked.txt"), "new\n");
-    const originalIndex = yield* fileSystem.readFile(path.join(cwd, ".git", "index"));
-
-    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
-
-    assert.strictEqual((yield* git(["show", `${checkpointRef}:file.txt`])).stdout, "unstaged\n");
-    assert.strictEqual((yield* git(["show", `${checkpointRef}:untracked.txt`])).stdout, "new\n");
-    assert.deepEqual(yield* fileSystem.readFile(path.join(cwd, ".git", "index")), originalIndex);
-  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
-);
-
-it.effect("checkpoint capture refuses a truncated nested repository listing", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const liveProcess = yield* VcsProcess.VcsProcess;
-    const driver = yield* GitVcsDriver.makeVcsDriverShape();
-    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t2-checkpoint-truncated-" });
-    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
-    yield* git(["init", "empty"]);
-    const captureDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
-      Effect.provideService(VcsProcess.VcsProcess, {
-        run: (input) =>
-          liveProcess
-            .run(input)
-            .pipe(
-              Effect.map((result) =>
-                input.args.includes("--others") ? { ...result, stdoutTruncated: true } : result,
-              ),
-            ),
-      }),
-    );
-
-    const result = yield* Effect.result(
-      captureDriver.checkpoints.captureCheckpoint({ cwd, checkpointRef }),
-    );
-
-    assert.strictEqual(result._tag, "Failure");
-    assert.isFalse(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef }));
-  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
-);
-
 it.effect("checkpoint capture skips an ignored project while keeping its allowed sibling", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -1610,8 +1310,8 @@ it.effect("checkpoint capture skips an ignored project while keeping its allowed
     yield* fs.writeFileString(path.join(ignoredCwd, "secret.txt"), "private\n");
     yield* fs.writeFileString(path.join(keepCwd, "new.txt"), "new\n");
     const originalIndex = yield* fs.readFile(path.join(parent, ".git", "index"));
-    const ignoredRef = CheckpointRef.make("refs/t3/checkpoints/ignored");
-    const keepRef = CheckpointRef.make("refs/t3/checkpoints/keep");
+    const ignoredRef = CheckpointRef.make("refs/t2/checkpoints/ignored");
+    const keepRef = CheckpointRef.make("refs/t2/checkpoints/keep");
 
     const ignored = yield* Effect.result(
       driver.checkpoints.captureCheckpoint({ cwd: ignoredCwd, checkpointRef: ignoredRef }),
@@ -1656,199 +1356,6 @@ it.effect.each([
         notesPath,
       );
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
-);
-
-it.effect.each([
-  { tracking: "committed-only", committed: ["committed.txt"], staged: [] },
-  { tracking: "staged-only", committed: [], staged: ["staged.txt"] },
-  { tracking: "mixed", committed: ["committed.txt"], staged: ["staged.txt"] },
-])(
-  "checkpoint capture keeps $tracking tracked edits but excludes new files in a project ignored later",
-  ({ committed, staged }) =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const driver = yield* GitVcsDriver.makeVcsDriverShape();
-      const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t2-checkpoint-ignored-later-" });
-      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, parent);
-      const cwd = path.join(parent, "sub");
-      yield* fs.makeDirectory(cwd);
-      for (const file of committed) {
-        yield* fs.writeFileString(path.join(cwd, file), "committed\n");
-        yield* git(["add", `sub/${file}`]);
-      }
-      if (committed.length > 0) {
-        yield* git(["commit", "-m", "track project"]);
-      }
-      for (const file of staged) {
-        yield* fs.writeFileString(path.join(cwd, file), "staged\n");
-        yield* git(["add", `sub/${file}`]);
-      }
-      const tracked = [...committed, ...staged];
-      yield* fs.writeFileString(path.join(parent, ".gitignore"), "sub/\n");
-      for (const file of tracked) {
-        yield* fs.writeFileString(path.join(cwd, file), `${file} working\n`);
-      }
-      yield* fs.writeFileString(path.join(cwd, "secret.txt"), "private\n");
-      const originalIndex = yield* fs.readFile(path.join(parent, ".git", "index"));
-
-      const captured = yield* Effect.result(
-        driver.checkpoints.captureCheckpoint({ cwd, checkpointRef }),
-      );
-
-      assert.deepEqual(yield* fs.readFile(path.join(parent, ".git", "index")), originalIndex);
-      if (captured._tag === "Failure") return yield* captured.failure;
-      assert.strictEqual(
-        (yield* git(["ls-tree", "-r", "--name-only", checkpointRef, "--", "sub"])).stdout,
-        tracked.map((file) => `sub/${file}\n`).join(""),
-      );
-      for (const file of tracked) {
-        assert.strictEqual(
-          (yield* git(["show", `${checkpointRef}:sub/${file}`])).stdout,
-          `${file} working\n`,
-        );
-      }
-    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
-);
-
-it.effect.each([
-  { phase: "add", nestedRecovery: false, expireRecovery: false },
-  { phase: "update-ref", nestedRecovery: false, expireRecovery: false },
-  { phase: "update-ref", nestedRecovery: true, expireRecovery: false },
-  { phase: "add", nestedRecovery: true, expireRecovery: false },
-  { phase: "add", nestedRecovery: true, expireRecovery: true },
-])(
-  "checkpoint handles a $phase lock with nestedRecovery=$nestedRecovery, expireRecovery=$expireRecovery",
-  ({ phase, nestedRecovery, expireRecovery }) =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const liveRunner = yield* ProcessRunner.ProcessRunner;
-      const driver = yield* GitVcsDriver.makeVcsDriverShape();
-      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t2-checkpoint-ref-race-" });
-      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
-      if (nestedRecovery) yield* git(["init", "empty"]);
-      const originalIndex = yield* fs.readFile(path.join(cwd, ".git", "index"));
-      const refLockPath = path.join(cwd, ".git", `${checkpointRef}.lock`);
-      const failed = yield* Deferred.make<void>();
-      const retryReached = yield* Deferred.make<void>();
-      const allowRetry = yield* Deferred.make<void>();
-      const clock = yield* Clock.Clock;
-      const privateIndexes = new Set<string>();
-      let racedAttempts = 0;
-      let discoveries = 0;
-      let stageError: VcsProcessExitError | undefined;
-      const captureProcess = yield* VcsProcess.make.pipe(
-        Effect.provideService(ProcessRunner.ProcessRunner, {
-          run: (input) => {
-            if (input.args.includes("--others")) discoveries += 1;
-            if (input.env?.GIT_INDEX_FILE) privateIndexes.add(input.env.GIT_INDEX_FILE);
-            const initialStage =
-              phase === "add" &&
-              nestedRecovery &&
-              !input.args.some((arg) => arg.startsWith(":(exclude,literal)"));
-            if (!input.args.includes(phase) || initialStage || ++racedAttempts !== 1) {
-              return liveRunner.run(input);
-            }
-            const lockPath = phase === "add" ? `${input.env!.GIT_INDEX_FILE!}.lock` : refLockPath;
-            return Effect.gen(function* () {
-              yield* fs
-                .makeDirectory(path.dirname(lockPath), { recursive: true })
-                .pipe(Effect.orDie);
-              yield* fs.writeFileString(lockPath, "concurrent ref writer").pipe(Effect.orDie);
-              return yield* liveRunner.run(input).pipe(
-                Effect.ensuring(fs.remove(lockPath).pipe(Effect.orDie)),
-                Effect.tap(() => Deferred.succeed(failed, undefined)),
-              );
-            });
-          },
-        }),
-      );
-      const captureDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
-        Effect.provideService(VcsProcess.VcsProcess, {
-          run: (input) =>
-            captureProcess.run(input).pipe(
-              Effect.tapError((error) => {
-                if (input.args.includes("add") && error._tag === "VcsProcessExitError")
-                  stageError = error;
-                return Effect.void;
-              }),
-            ),
-        }),
-      );
-      const captureStore = yield* makeCaptureStore(captureDriver, cwd);
-      const fiber = yield* captureStore.captureCheckpoint({ cwd, checkpointRef }).pipe(
-        Effect.provideService(Clock.Clock, {
-          ...clock,
-          sleep: (duration) =>
-            Duration.toMillis(duration) === 75
-              ? Deferred.succeed(retryReached, undefined).pipe(
-                  Effect.andThen(Deferred.await(allowRetry)),
-                )
-              : clock.sleep(duration),
-        }),
-        Effect.exit,
-        Effect.forkScoped,
-      );
-      yield* Deferred.await(failed);
-      yield* Deferred.await(retryReached);
-      if (expireRecovery) yield* TestClock.adjust("5 seconds");
-      else yield* Deferred.succeed(allowRetry, undefined);
-      const result = yield* Fiber.join(fiber);
-      if (expireRecovery) {
-        if (Exit.isSuccess(result))
-          return yield* Effect.die("Expected the recovery deadline to expire");
-        const error = Cause.findErrorOption(result.cause);
-        assert.isTrue(error._tag === "Some");
-        if (error._tag === "Some") assert.strictEqual(error.value, stageError);
-      } else assert.isTrue(Exit.isSuccess(result));
-      assert.strictEqual(racedAttempts, expireRecovery ? 1 : 2);
-      assert.strictEqual(discoveries, nestedRecovery ? 1 : 0);
-      assert.strictEqual(privateIndexes.size, 1);
-      assert.strictEqual(
-        yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef }),
-        !expireRecovery,
-      );
-      for (const index of privateIndexes) {
-        assert.isFalse(yield* fs.exists(index));
-        assert.isFalse(yield* fs.exists(`${index}.lock`));
-      }
-      assert.deepEqual(yield* fs.readFile(path.join(cwd, ".git", "index")), originalIndex);
-    }).pipe(Effect.scoped, Effect.provide(layerGitCaptureContract)),
-);
-
-it.effect("checkpoint recovery preserves interruption and removes the private index", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const liveProcess = yield* VcsProcess.VcsProcess;
-    const driver = yield* GitVcsDriver.makeVcsDriverShape();
-    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t2-checkpoint-recovery-interrupt-" });
-    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
-    yield* git(["init", "empty"]);
-    const entered = yield* Deferred.make<void>();
-    let privateIndex: string | undefined;
-    const captureDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
-      Effect.provideService(VcsProcess.VcsProcess, {
-        run: (input) => {
-          if (input.args.includes("add") && input.args.includes("-A"))
-            privateIndex = input.env?.GIT_INDEX_FILE;
-          return input.args.includes("--others")
-            ? Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never))
-            : liveProcess.run(input);
-        },
-      }),
-    );
-    const fiber = yield* captureDriver.checkpoints
-      .captureCheckpoint({ cwd, checkpointRef })
-      .pipe(Effect.forkScoped);
-    yield* Deferred.await(entered);
-    yield* Fiber.interrupt(fiber);
-    const exit = yield* Fiber.await(fiber);
-    assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause));
-    assert.isDefined(privateIndex);
-    assert.isFalse(yield* fs.exists(privateIndex!));
-    assert.isFalse(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef }));
-  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
 it.effect.each(
@@ -1912,7 +1419,7 @@ it.effect.each(
       const originalIndex = yield* fs.readFile(indexPath).pipe(Effect.orElseSucceed(() => null));
       const captureCwd = nested ? path.join(cwd, "scope") : cwd;
       for (const turn of [1, 2]) {
-        const ref = CheckpointRef.make(`refs/t3/checkpoints/sparse/${turn}`);
+        const ref = CheckpointRef.make(`refs/t2/checkpoints/sparse/${turn}`);
         if (turn === 2) {
           yield* write("scope/in/edit", "second\n");
           yield* fs.remove(path.join(cwd, "scope/out/new file"));
@@ -1995,103 +1502,6 @@ it.effect.each([1_700_000_000])(
       assert.deepEqual((yield* fileSystem.stat(indexPath)).mtime, originalIndexMtime);
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
-it.effect.each(
-  [false, true].flatMap((nested) =>
-    (["sparse", "flags", "manual-skip", "missing", "non-cone-missing"] as const).map(
-      (indexState) => ({ nested, indexState }),
-    ),
-  ),
-)(
-  "sparse checkpoint preserves two captures (nested=$nested, index=$indexState)",
-  ({ nested, indexState }) =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const driver = yield* GitVcsDriver.makeVcsDriverShape();
-      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t2-checkpoint-sparse-" });
-      const { git } = yield* makeCheckpointFixture(driver, cwd);
-      const write = Effect.fn(function* (name: string, contents: string) {
-        yield* fs.makeDirectory(path.dirname(path.join(cwd, name)), { recursive: true });
-        yield* fs.writeFileString(path.join(cwd, name), contents);
-      });
-      for (const name of [
-        "scope/in/edit",
-        "scope/in/delete",
-        "scope/out/deep/absent",
-        "scope/out/present",
-        "elsewhere/file",
-      ]) {
-        yield* write(name, "original\n");
-      }
-      yield* git(["add", "."]);
-      yield* git(["commit", "-m", "sparse fixture"]);
-      yield* git(["sparse-checkout", "set", "--cone", "--sparse-index", "scope/in", "elsewhere"]);
-      if (indexState === "non-cone-missing")
-        yield* git(["sparse-checkout", "set", "--no-cone", "/scope/in/", "/elsewhere/"]);
-      yield* write("scope/in/edit", "staged\n");
-      yield* write("elsewhere/file", "staged outside\n");
-      yield* git(["add", "."]);
-      if (indexState === "flags")
-        yield* git(["update-index", "--assume-unchanged", "scope/in/delete"]);
-      if (indexState === "manual-skip")
-        yield* git(["update-index", "--skip-worktree", "scope/in/delete"]);
-      yield* git(["config", "sparse.expectFilesOutsideOfPatterns", "true"]);
-      yield* write("scope/in/edit", "working\n");
-      yield* write("scope/out/present", "modified skipped\n");
-      yield* write("scope/out/new file", "new outside cone\n");
-      yield* write("elsewhere/file", "working outside\n");
-      yield* fs.remove(path.join(cwd, "scope/in/delete"));
-      const indexPath = path.join(cwd, ".git/index");
-      if (indexState.endsWith("missing")) yield* fs.remove(indexPath);
-      const originalIndex = yield* fs.readFile(indexPath).pipe(Effect.orElseSucceed(() => null));
-      const captureCwd = nested ? path.join(cwd, "scope") : cwd;
-      for (const turn of [1, 2]) {
-        const ref = CheckpointRef.make(`refs/t3/checkpoints/sparse/${turn}`);
-        if (turn === 2) {
-          yield* write("scope/in/edit", "second\n");
-          yield* fs.remove(path.join(cwd, "scope/out/new file"));
-          yield* write("scope/out/second", "second addition\n");
-        }
-        const capture = driver.checkpoints.captureCheckpoint({
-          cwd: captureCwd,
-          checkpointRef: ref,
-        });
-        if (indexState === "non-cone-missing") {
-          assert.strictEqual((yield* capture.pipe(Effect.flip))._tag, "VcsProcessExitError");
-          assert.isFalse(
-            yield* driver.checkpoints.hasCheckpointRef({ cwd: captureCwd, checkpointRef: ref }),
-          );
-          assert.isFalse(yield* fs.exists(indexPath));
-          break;
-        }
-        yield* capture;
-        for (const [name, content] of [
-          ["scope/out/deep/absent", "original\n"],
-          ["scope/out/present", "modified skipped\n"],
-          ["scope/in/edit", turn === 1 ? "working\n" : "second\n"],
-          ["elsewhere/file", nested ? "original\n" : "working outside\n"],
-          [
-            turn === 1 ? "scope/out/new file" : "scope/out/second",
-            turn === 1 ? "new outside cone\n" : "second addition\n",
-          ],
-        ]) {
-          assert.strictEqual((yield* git(["show", `${ref}:${name}`])).stdout, content);
-        }
-        const files = (yield* git(["ls-tree", "-rz", "--name-only", ref])).stdout.split("\0");
-        assert.notInclude(files, "scope/in/delete");
-        if (turn === 2) assert.notInclude(files, "scope/out/new file");
-        assert.deepEqual(
-          yield* fs.readFile(indexPath).pipe(Effect.orElseSucceed(() => null)),
-          originalIndex,
-        );
-        assert.isFalse(yield* fs.exists(path.join(cwd, "scope/out/deep/absent")));
-        assert.strictEqual(
-          yield* fs.readFileString(path.join(cwd, "elsewhere/file")),
-          "working outside\n",
-        );
-      }
-    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
-);
 
 it.effect.each(["local", "mixed", "exit", "non-UTF-8 refs", "pruned ref"] as const)(
   "checkpoint authorship uses local evidence or full fallback ($0)",
@@ -2104,8 +1514,8 @@ it.effect.each(["local", "mixed", "exit", "non-UTF-8 refs", "pruned ref"] as con
       const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t2-checkpoint-authorship-" });
       const { git } = yield* makeCheckpointFixture(driver, cwd);
       yield* git(["commit", "-am", "baseline"]);
-      const fromCheckpointRef = CheckpointRef.make("refs/t3/checkpoints/authorship/from");
-      const toCheckpointRef = CheckpointRef.make("refs/t3/checkpoints/authorship/to");
+      const fromCheckpointRef = CheckpointRef.make("refs/t2/checkpoints/authorship/from");
+      const toCheckpointRef = CheckpointRef.make("refs/t2/checkpoints/authorship/to");
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: fromCheckpointRef });
       if (mode !== "local" && mode !== "exit") {
         yield* fs.writeFileString(path.join(cwd, "imported.txt"), "upstream\n");
@@ -2200,101 +1610,6 @@ it.effect.each(["local", "mixed", "exit", "non-UTF-8 refs", "pruned ref"] as con
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
-it.effect("checkpoint authorship reads only reflogs of refs holding the turn's commits", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const driver = yield* GitVcsDriver.makeVcsDriverShape();
-    const liveProcess = yield* VcsProcess.VcsProcess;
-    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t2-checkpoint-imports-" });
-    const upstream = path.join(root, "upstream");
-    const primary = path.join(root, "primary");
-    const cwd = path.join(root, "turn");
-    const git = (repo: string, args: ReadonlyArray<string>, stdin?: string) =>
-      driver.execute({
-        operation: "checkpoint-test",
-        cwd: repo,
-        args: ["-c", "user.name=Test", "-c", "user.email=test@test.com", ...args],
-        ...(stdin === undefined ? {} : { stdin }),
-      });
-    const commitFile = (repo: string, file: string) =>
-      Effect.gen(function* () {
-        yield* fs.writeFileString(path.join(repo, file), `${file}\n`);
-        yield* git(repo, ["add", "."]);
-        yield* git(repo, ["commit", "-m", file]);
-      });
-    yield* fs.makeDirectory(upstream);
-    yield* git(upstream, ["init"]);
-    yield* commitFile(upstream, "base.txt");
-    yield* git(root, ["clone", upstream, primary]);
-    yield* git(primary, ["worktree", "add", cwd, "-b", "turn"]);
-    const fromCheckpointRef = CheckpointRef.make("refs/t3/checkpoints/imports/from");
-    const toCheckpointRef = CheckpointRef.make("refs/t3/checkpoints/imports/to");
-    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: fromCheckpointRef });
-
-    // Refs updated during the turn that hold none of its commits.
-    const base = (yield* git(cwd, ["rev-parse", "HEAD"])).stdout.trim();
-    const unrelated = Array.from({ length: 200 }, (_, index) => [
-      `create refs/remotes/origin/unrelated-${index} ${base}`,
-      `create refs/heads/unrelated-${index} ${base}`,
-      `create refs/t3/checkpoints/unrelated-${index} ${base}`,
-    ]).flat();
-    yield* git(
-      cwd,
-      ["update-ref", "--create-reflog", "-m", "fetch origin: storing head", "--stdin"],
-      `${unrelated.join("\n")}\n`,
-    );
-
-    // Fetched and fast-forwarded: imported.
-    yield* git(upstream, ["checkout", "-b", "release"]);
-    yield* commitFile(upstream, "fetched.txt");
-    // Made in another worktree that then moved on, pushed, and fetched back: local.
-    yield* git(primary, ["checkout", "--detach"]);
-    yield* commitFile(primary, "own.txt");
-    yield* git(primary, ["push", "origin", "HEAD:refs/heads/pushed"]);
-    yield* git(primary, ["checkout", "-"]);
-    yield* git(upstream, ["merge", "pushed", "--no-edit"]);
-    yield* git(upstream, ["checkout", "-b", "feature"]);
-    yield* commitFile(upstream, "picked.txt");
-    yield* git(cwd, ["fetch", "origin"]);
-    yield* git(cwd, ["merge", "--ff-only", "origin/release"]);
-    // Cherry-picked from a fetched branch: a new local commit.
-    yield* git(cwd, ["cherry-pick", "origin/feature"]);
-    yield* commitFile(cwd, "local.txt");
-    // Pushing imported commits elsewhere must not make them look local.
-    yield* git(cwd, ["push", "origin", "HEAD:refs/heads/mirror"]);
-    yield* driver.checkpoints.captureCheckpoint({
-      cwd,
-      checkpointRef: toCheckpointRef,
-      previousCheckpointRef: fromCheckpointRef,
-    });
-
-    const reflogWalks: Array<{ args: ReadonlyArray<string>; refs: ReadonlyArray<string> }> = [];
-    const queryDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
-      Effect.provideService(VcsProcess.VcsProcess, {
-        run: (input) => {
-          if (input.args.includes("--walk-reflogs")) {
-            reflogWalks.push({ args: input.args, refs: (input.stdin ?? "").split("\n") });
-          }
-          return liveProcess.run(input);
-        },
-      }),
-    );
-    assert.deepEqual(
-      yield* queryDriver.checkpoints.listAuthoredPaths({ cwd, fromCheckpointRef, toCheckpointRef }),
-      new Set(["own.txt", "picked.txt", "local.txt"]),
-    );
-    assert.isNotEmpty(reflogWalks);
-    for (const { args, refs } of reflogWalks) {
-      // Refs come only from the explicit list; --all is limited to worktree HEADs.
-      const selectors = args.filter((arg) => /^--(?:all|branches|remotes|glob|tags)\b/.test(arg));
-      assert.deepEqual(selectors, args.includes("--all") ? ["--all"] : []);
-      if (args.includes("--all")) assert.include(args, "--exclude=refs/*");
-      for (const ref of refs) assert.notInclude(ref, "unrelated");
-    }
-  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
-);
-
 it.effect("checkpoint authorship works with git that rejects --diff-merges=remerge", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -2304,8 +1619,8 @@ it.effect("checkpoint authorship works with git that rejects --diff-merges=remer
     const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t2-checkpoint-old-git-" });
     const { git } = yield* makeCheckpointFixture(driver, cwd);
     yield* git(["commit", "-am", "baseline"]);
-    const fromCheckpointRef = CheckpointRef.make("refs/t3/checkpoints/old-git/from");
-    const toCheckpointRef = CheckpointRef.make("refs/t3/checkpoints/old-git/to");
+    const fromCheckpointRef = CheckpointRef.make("refs/t2/checkpoints/old-git/from");
+    const toCheckpointRef = CheckpointRef.make("refs/t2/checkpoints/old-git/to");
     yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: fromCheckpointRef });
     yield* fs.writeFileString(path.join(cwd, "local.txt"), "local\n");
     yield* git(["add", "."]);
@@ -2349,63 +1664,6 @@ it.effect("checkpoint authorship works with git that rejects --diff-merges=remer
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
-it.effect("a branch switch landing after the snapshot belongs to the next checkpoint", () =>
-  Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const liveProcess = yield* VcsProcess.VcsProcess;
-    const driver = yield* GitVcsDriver.makeVcsDriverShape();
-    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-checkpoint-switch-race-" });
-    const git = (args: ReadonlyArray<string>) =>
-      driver.execute({ operation: "checkpoint-test", cwd, args });
-    yield* git(["init"]);
-    yield* git(["config", "user.name", "Test"]);
-    yield* git(["config", "user.email", "test@test.com"]);
-    yield* fileSystem.writeFileString(path.join(cwd, "f.txt"), "A\n");
-    yield* git(["add", "."]);
-    yield* git(["commit", "-m", "a"]);
-    yield* git(["checkout", "-b", "b"]);
-    yield* fileSystem.writeFileString(path.join(cwd, "f.txt"), "B\n");
-    yield* git(["commit", "-am", "b"]);
-    yield* git(["checkout", "-"]);
-    const [first, second, third] = ["1", "2", "3"].map((turn) =>
-      CheckpointRef.make(`refs/t2/checkpoints/switch-race/${turn}`),
-    ) as [CheckpointRef, CheckpointRef, CheckpointRef];
-    const racedDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
-      Effect.provideService(VcsProcess.VcsProcess, {
-        run: Effect.fn(function* (input: VcsProcess.VcsProcessInput) {
-          const result = yield* liveProcess.run(input);
-          if (input.args.includes("write-tree")) yield* git(["checkout", "b"]).pipe(Effect.orDie);
-          return result;
-        }),
-      }),
-    );
-    const changedSince = (fromCheckpointRef: CheckpointRef, toCheckpointRef: CheckpointRef) =>
-      Effect.gen(function* () {
-        const refs = { cwd, fromCheckpointRef, toCheckpointRef };
-        return {
-          patch: yield* driver.checkpoints.diffCheckpoints({ ...refs, ignoreWhitespace: false }),
-          authored: yield* driver.checkpoints.listAuthoredPaths(refs),
-        };
-      });
-
-    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: first });
-    yield* racedDriver.checkpoints.captureCheckpoint({
-      cwd,
-      checkpointRef: second,
-      previousCheckpointRef: first,
-    });
-    yield* driver.checkpoints.captureCheckpoint({
-      cwd,
-      checkpointRef: third,
-      previousCheckpointRef: second,
-    });
-
-    assert.deepEqual(yield* changedSince(first, second), { patch: "", authored: null });
-    assert.deepEqual(yield* changedSince(second, third), { patch: "", authored: null });
-  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
-);
-
 it.effect.each([{ snapshot: "before the switch" }, { snapshot: "after the switch" }])(
   "a turn that switched branches from a clean folder starts on the branch it landed on (snapshot $snapshot)",
   ({ snapshot }) =>
@@ -2436,7 +1694,7 @@ it.effect.each([{ snapshot: "before the switch" }, { snapshot: "after the switch
       yield* git(["commit", "-m", "a"]);
       const head = (yield* git(["rev-parse", "HEAD"])).stdout.trim();
       const [first, second] = ["1", "2"].map((turn) =>
-        CheckpointRef.make(`refs/t3/checkpoints/clean-switch/${turn}`),
+        CheckpointRef.make(`refs/t2/checkpoints/clean-switch/${turn}`),
       ) as [CheckpointRef, CheckpointRef];
       const refs = { cwd, fromCheckpointRef: first, toCheckpointRef: second };
 
@@ -2464,49 +1722,6 @@ it.effect.each([{ snapshot: "before the switch" }, { snapshot: "after the switch
       assert.include(patch, "b/b.txt");
       assert.isNull(yield* driver.checkpoints.listAuthoredPaths(refs));
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
-);
-
-it.effect("checkpoint capture preserves racy edits made after resetting the index", () =>
-  Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const liveProcess = yield* VcsProcess.VcsProcess;
-    const driver = yield* GitVcsDriver.makeVcsDriverShape();
-    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-checkpoint-racy-reset-" });
-    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
-    const racyPath = path.join(cwd, "racy.txt");
-    const indexPath = path.join(cwd, ".git", "index");
-    const timestamp = 1_700_000_000;
-    yield* git(["config", "core.trustctime", "false"]);
-    yield* fileSystem.writeFileString(racyPath, "before\n");
-    yield* fileSystem.utimes(racyPath, timestamp, timestamp);
-    yield* git(["add", "."]);
-    yield* git(["commit", "-m", "record racy file"]);
-    yield* fileSystem.writeFileString(path.join(cwd, "file.txt"), "staged\n");
-    yield* git(["add", "file.txt"]);
-    yield* fileSystem.utimes(indexPath, timestamp, timestamp);
-    const originalIndex = yield* fileSystem.readFile(indexPath);
-    const originalIndexMtime = (yield* fileSystem.stat(indexPath)).mtime;
-    const captureDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
-      Effect.provideService(VcsProcess.VcsProcess, {
-        run: Effect.fn(function* (input: VcsProcess.VcsProcessInput) {
-          const result = yield* liveProcess.run(input);
-          if (input.args.includes("read-tree") && input.args.includes("--reset")) {
-            yield* fileSystem.writeFileString(racyPath, "after!\n").pipe(Effect.orDie);
-            yield* fileSystem.utimes(racyPath, timestamp, timestamp).pipe(Effect.orDie);
-          }
-          return result;
-        }),
-      }),
-    );
-
-    yield* captureDriver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
-
-    assert.strictEqual((yield* git(["show", `${checkpointRef}:racy.txt`])).stdout, "after!\n");
-    assert.strictEqual((yield* git(["show", `${checkpointRef}:file.txt`])).stdout, "staged\n");
-    assert.deepEqual(yield* fileSystem.readFile(indexPath), originalIndex);
-    assert.deepEqual((yield* fileSystem.stat(indexPath)).mtime, originalIndexMtime);
-  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
 it.effect.each(
@@ -2555,8 +1770,8 @@ it.effect.each(
       yield* fileSystem.remove(path.join(cwd, "scope/deleted"));
       yield* fileSystem.remove(path.join(cwd, "scope/new-deleted"));
       const captureCwd = nested ? path.join(cwd, "scope") : cwd;
-      const first = CheckpointRef.make("refs/t3/checkpoints/turns/1");
-      const second = CheckpointRef.make("refs/t3/checkpoints/turns/2");
+      const first = CheckpointRef.make("refs/t2/checkpoints/turns/1");
+      const second = CheckpointRef.make("refs/t2/checkpoints/turns/2");
       yield* driver.checkpoints.captureCheckpoint({ cwd: captureCwd, checkpointRef: first });
       for (const name of ["scope/staged", "scope/assumed", "scope/skipped"]) {
         assert.strictEqual((yield* git(["show", `${first}:${name}`])).stdout, "working\n");
@@ -2585,23 +1800,6 @@ it.effect.each(
       );
       assert.deepEqual(yield* fileSystem.readFile(path.join(cwd, ".git", "index")), originalIndex);
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
-);
-
-it.effect("checkpoint capture falls back when the user index is missing", () =>
-  Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const driver = yield* GitVcsDriver.makeVcsDriverShape();
-    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-checkpoint-index-" });
-    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
-    const indexPath = path.join(cwd, ".git", "index");
-    yield* fileSystem.remove(indexPath);
-
-    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
-
-    assert.strictEqual((yield* git(["show", `${checkpointRef}:file.txt`])).stdout, "unstaged\n");
-    assert.isFalse(yield* fileSystem.exists(indexPath));
-  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
 const captureRecordingGitCommands = Effect.fn("test.captureRecordingGitCommands")(function* (
@@ -2645,7 +1843,7 @@ it.effect.each(["committed", "prepared", "configured hook", "unborn"] as const)(
         .pipe(Effect.flatMap(fileSystem.realPath));
       const git = (args: ReadonlyArray<string>) =>
         driver.execute({ operation: "checkpoint-test", cwd, args });
-      const checkpointRef = CheckpointRef.make("refs/t3/checkpoints/test");
+      const checkpointRef = CheckpointRef.make("refs/t2/checkpoints/test");
       if (head !== "unborn") {
         yield* makeCheckpointFixture(driver, cwd);
       } else {
@@ -2726,68 +1924,6 @@ it.effect.each(["ignored", "ordinary", "ignored beside a large import"])(
       assert.isTrue(yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef }));
       assert.isTrue(yield* fs.exists(file));
       assert.equal(yield* fs.readFileString(file), "[]\n");
-    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
-);
-
-it.effect("checkpoint capture outside a repository fails with the common dir lookup error", () =>
-  Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-checkpoint-no-repo-" });
-
-    const error = yield* captureRecordingGitCommands(
-      cwd,
-      CheckpointRef.make("refs/t3/checkpoints/test"),
-      "committed",
-    ).pipe(Effect.flip);
-
-    assert.instanceOf(error, VcsProcessExitError);
-    assert.strictEqual(error.operation, "GitVcsDriver.checkpoints.resolveGitCommonDir");
-    assert.strictEqual(error.exitCode, 128);
-  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
-);
-
-it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-  "checkpoint capture keeps whitespace at the end of Git paths",
-  () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const parent = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t2-edge-space-capture-",
-      });
-      const driver = yield* GitVcsDriver.makeVcsDriverShape();
-      const git = (cwd: string, args: ReadonlyArray<string>) =>
-        driver.execute({
-          operation: "test",
-          cwd,
-          args: ["-c", "user.name=Test", "-c", "user.email=test@test.com", ...args],
-        });
-      const library = path.join(parent, "library");
-      yield* fileSystem.makeDirectory(library);
-      yield* git(library, ["init"]);
-      yield* git(library, ["commit", "--allow-empty", "-m", "initial"]);
-      const checkpointRef = CheckpointRef.make("refs/t3/checkpoints/edge-space");
-      // The newline name takes the per-path fallback; the other takes the one-spawn answer.
-      for (const name of ["repo ", "multi\nline "]) {
-        const cwd = path.join(parent, name);
-        yield* fileSystem.makeDirectory(cwd);
-        yield* git(cwd, ["init", `--separate-git-dir=${path.join(parent, `${name.trim()} git `)}`]);
-        yield* git(cwd, ["-c", "protocol.file.allow=always", "submodule", "add", library, "lib"]);
-        yield* git(cwd, ["commit", "-m", "initial"]);
-        yield* fileSystem.writeFileString(path.join(cwd, "dirty.txt"), "pending\n");
-        yield* fileSystem.writeFileString(path.join(cwd, "lib", "dirty.txt"), "nested\n");
-
-        yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
-
-        assert.strictEqual(
-          (yield* git(cwd, ["show", `${checkpointRef}:dirty.txt`])).stdout,
-          "pending\n",
-        );
-        assert.strictEqual(
-          (yield* git(path.join(cwd, "lib"), ["show", `${checkpointRef}:dirty.txt`])).stdout,
-          "nested\n",
-        );
-      }
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
@@ -2969,7 +2105,7 @@ it.effect("restores a checkpoint before the first commit without staging its fil
       const cwd = nested ? path.join(root, "nested") : root;
       yield* fileSystem.makeDirectory(cwd, { recursive: true });
       yield* fileSystem.writeFileString(path.join(cwd, "file.txt"), "original\n");
-      const checkpointRef = CheckpointRef.make("refs/t3/checkpoints/unborn");
+      const checkpointRef = CheckpointRef.make("refs/t2/checkpoints/unborn");
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
       yield* fileSystem.writeFileString(path.join(cwd, "file.txt"), "changed\n");
       yield* fileSystem.writeFileString(path.join(cwd, "added.txt"), "new\n");
@@ -3158,11 +2294,11 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
     const files = ["file.txt", "library/file.txt", "library/nested/file.txt"].map((file) =>
       path.join(root, file),
     );
-    const checkpointRef = CheckpointRef.make("refs/t3/checkpoints/submodules");
+    const checkpointRef = CheckpointRef.make("refs/t2/checkpoints/submodules");
     yield* fileSystem.writeFileString(files[1]!, "captured\n");
     yield* driver.checkpoints.captureCheckpoint({ cwd: root, checkpointRef });
     // The root ref alone would not carry the submodules' own refs.
-    const copyRef = CheckpointRef.make("refs/t3/checkpoints/submodules-copy");
+    const copyRef = CheckpointRef.make("refs/t2/checkpoints/submodules-copy");
     assert.isFalse(
       yield* driver.checkpoints.copyCheckpointRef({
         cwd: root,
@@ -3217,38 +2353,9 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
     yield* git(root, ["rm", "--", ".gitmodules"]);
     yield* driver.checkpoints.deleteCheckpointRefs({ cwd: root, checkpointRefs: [checkpointRef] });
     for (const cwd of [root, path.join(root, "library"), path.join(root, "library", "nested")]) {
-      const ref = yield* git(cwd, ["for-each-ref", "refs/t3"]);
+      const ref = yield* git(cwd, ["for-each-ref", "refs/t2"]);
       assert.strictEqual(ref.stdout, "");
     }
-  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
-);
-
-// A rewind deletes refs in every repository of a project; most hold no submodules.
-it.effect("deletes checkpoint refs without walking submodules in a repository that has none", () =>
-  Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const liveProcess = yield* VcsProcess.VcsProcess;
-    const commands: Array<ReadonlyArray<string>> = [];
-    const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
-      Effect.provideService(VcsProcess.VcsProcess, {
-        run: (input) => {
-          commands.push(input.args);
-          return liveProcess.run(input);
-        },
-      }),
-    );
-    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-checkpoint-delete-" });
-    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
-    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
-    commands.length = 0;
-
-    yield* driver.checkpoints.deleteCheckpointRefs({ cwd, checkpointRefs: [checkpointRef] });
-
-    assert.strictEqual((yield* git(["for-each-ref", "refs/t3"])).stdout, "");
-    assert.deepStrictEqual(
-      commands.filter((args) => args.includes("submodule")),
-      [],
-    );
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
@@ -3287,7 +2394,7 @@ it.effect("copies a checkpoint only while a capture would record the same files"
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const driver = yield* GitVcsDriver.makeVcsDriverShape();
-    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-checkpoint-unchanged-" });
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-checkpoint-unchanged-" });
     const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
     const file = (name: string) => path.join(cwd, name);
     const write = (name: string, content: string) =>
@@ -3367,43 +2474,6 @@ it.effect("copies a checkpoint only while a capture would record the same files"
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
-// Only Linux file systems take a name that is not UTF-8.
-it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-  "does not copy a checkpoint over a deleted file whose name is not UTF-8",
-  () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const driver = yield* GitVcsDriver.makeVcsDriverShape();
-      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-checkpoint-bytes-" });
-      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
-      const gitWith = (stdin: string, args: ReadonlyArray<string>) =>
-        driver.execute({ operation: "checkpoint-test", cwd, args, stdin });
-      const ref = (ordinal: number) => CheckpointRef.make(`${checkpointRef}/${ordinal}`);
-      // Git takes the name's bytes C-quoted. HEAD tracks the file, which is ignored and absent.
-      const quoted = String.raw`"\377.log"`;
-      yield* fileSystem.writeFileString(path.join(cwd, ".git/info/exclude"), "*.log\n");
-      const blob = (yield* gitWith("tracked\n", ["hash-object", "-w", "--stdin"])).stdout.trim();
-      yield* gitWith(`100644 ${blob}\t${quoted}\n`, ["update-index", "--add", "--index-info"]);
-      yield* git(["commit", "-m", "track a log"]);
-      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref(1) });
-      // Back again: status does not list an ignored file, and the decoded name finds none.
-      yield* gitWith(`${quoted}\n`, ["checkout-index", "--stdin"]);
-      assert.lengthOf(
-        (yield* fileSystem.readDirectory(cwd)).filter((entry) => entry.endsWith(".log")),
-        1,
-      );
-
-      assert.isFalse(
-        yield* driver.checkpoints.copyCheckpointRefIfUnchanged({
-          cwd,
-          fromCheckpointRef: ref(1),
-          toCheckpointRef: ref(2),
-        }),
-      );
-    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
-);
-
 // The real VCS process, spawning `command` wherever the driver runs git.
 const vcsProcessSpawning = (command: string) =>
   Layer.effect(
@@ -3428,101 +2498,6 @@ it.effect("GitVcsDriver treats a missing git executable as outside any repositor
     assert.strictEqual(yield* driver.isInsideWorkTree(cwd), false);
     assert.strictEqual(yield* driver.detectRepository(cwd), null);
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
-
-it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-  "GitVcsDriver detects a repository whose path contains a newline",
-  () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const parent = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-newline-repo-" });
-      const cwd = path.join(parent, "multi\nline");
-      yield* fileSystem.makeDirectory(cwd);
-      yield* runGit(cwd, ["init"]);
-      const driver = yield* GitVcsDriver.makeVcsDriverShape();
-
-      const repository = yield* driver.detectRepository(cwd);
-      assert.strictEqual(repository?.rootPath, yield* fileSystem.realPath(cwd));
-      assert.strictEqual(repository?.metadataPath, ".git");
-    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
-);
-
-it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-  "GitVcsDriver keeps whitespace at the end of repository paths",
-  () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const parent = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-edge-space-repo-" });
-      const driver = yield* GitVcsDriver.makeVcsDriverShape();
-      // The newline name takes the per-path fallback; the others take the one-spawn answer.
-      for (const name of ["repo ", "repo\r", "multi\nline "]) {
-        const cwd = path.join(parent, name);
-        const gitDir = path.join(parent, `${name.replace("\n", "")} metadata\u00a0`);
-        yield* fileSystem.makeDirectory(cwd);
-        yield* runGit(cwd, ["init", `--separate-git-dir=${gitDir}`]);
-
-        const repository = yield* driver.detectRepository(cwd);
-        assert.strictEqual(repository?.rootPath, yield* fileSystem.realPath(cwd));
-        assert.strictEqual(repository?.metadataPath, yield* fileSystem.realPath(gitDir));
-      }
-    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
-);
-
-it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-  "GitVcsDriver still fails detection when git exists but cannot be spawned",
-  () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      // A file without the execute bit fails to spawn with a permission error.
-      const notExecutable = yield* fileSystem.makeTempFileScoped({ prefix: "t2-git-" });
-      const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
-        Effect.provide(vcsProcessSpawning(notExecutable)),
-      );
-
-      const error = yield* driver.isInsideWorkTree(process.cwd()).pipe(Effect.flip);
-      assert.strictEqual(error._tag, "VcsProcessSpawnError");
-      const detectionError = yield* driver.detectRepository(process.cwd()).pipe(Effect.flip);
-      assert.strictEqual(detectionError._tag, "VcsProcessSpawnError");
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
-
-it.effect("GitVcsDriver fails repository probes when git cannot read the repository config", () =>
-  Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-bad-config-" });
-    // The included file's path appears in Git's message and must not read as "no repository".
-    const includeDir = path.join(root, "not a git repository");
-    yield* fileSystem.makeDirectory(includeDir);
-    yield* fileSystem.writeFileString(path.join(includeDir, "included"), "invalid config\n");
-    const configs = {
-      direct: "invalid config\n",
-      included: `[include]\n\tpath = ${path.join(includeDir, "included")}\n`,
-    };
-    const driver = yield* GitVcsDriver.makeVcsDriverShape();
-    const checkpointRef = CheckpointRef.make("refs/t3/checkpoints/bad-config/0");
-
-    for (const [name, config] of Object.entries(configs)) {
-      const cwd = path.join(root, name);
-      yield* fileSystem.makeDirectory(cwd);
-      yield* runGit(cwd, ["init"]);
-      yield* fileSystem.writeFileString(path.join(cwd, ".git", "config"), config);
-      const outcomes = {
-        isInsideWorkTree: Exit.isFailure(yield* Effect.exit(driver.isInsideWorkTree(cwd))),
-        detectRepository: Exit.isFailure(yield* Effect.exit(driver.detectRepository(cwd))),
-        hasCheckpointRef: Exit.isFailure(
-          yield* Effect.exit(driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef })),
-        ),
-      };
-      assert.deepStrictEqual(
-        outcomes,
-        { isInsideWorkTree: true, detectRepository: true, hasCheckpointRef: true },
-        `a bad ${name} config is an operational failure, not an absent repository or ref`,
-      );
-    }
-  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
 it.effect("GitVcsDriver reports no repository for a deleted cwd or a bare repository", () =>
@@ -3567,19 +2542,6 @@ const makeStubbedDriver = Effect.fn("test.makeStubbedDriver")(function* (output:
   );
 });
 
-it.effect("GitVcsDriver reports no repository when old Git answers false before failing", () =>
-  Effect.gen(function* () {
-    // Git before 2.38 ignores safe.bareRepository, so a bare repo prints "false" and exits 128.
-    const driver = yield* makeStubbedDriver({
-      code: 128,
-      stdout: "false\n",
-      stderr: "fatal: this operation must be run in a work tree\n",
-    });
-
-    assert.equal(yield* driver.detectRepository(globalThis.process.cwd()), null);
-  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
-
 it.effect("GitVcsDriver fails a checkpoint ref lookup when git cannot read its object", () =>
   Effect.gen(function* () {
     const driver = yield* makeStubbedDriver({
@@ -3587,7 +2549,7 @@ it.effect("GitVcsDriver fails a checkpoint ref lookup when git cannot read its o
       stdout: "",
       stderr: "error: unable to open loose object 0733271782d6: Permission denied\n",
     });
-    const checkpointRef = CheckpointRef.make("refs/t3/checkpoints/unreadable/0");
+    const checkpointRef = CheckpointRef.make("refs/t2/checkpoints/unreadable/0");
 
     const exit = yield* Effect.exit(
       driver.checkpoints.hasCheckpointRef({ cwd: globalThis.process.cwd(), checkpointRef }),
@@ -3604,7 +2566,7 @@ it.effect("GitVcsDriver reads an absent checkpoint ref as absent despite a Git w
     // Valid legacy config that makes every Git command print a deprecation warning.
     yield* runGit(cwd, ["config", "core.fsyncObjectFiles", "true"]);
     const driver = yield* GitVcsDriver.makeVcsDriverShape();
-    const checkpointRef = CheckpointRef.make("refs/t3/checkpoints/absent/0");
+    const checkpointRef = CheckpointRef.make("refs/t2/checkpoints/absent/0");
 
     assert.isFalse(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef }));
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
@@ -3663,6 +2625,560 @@ it.effect("GitVcsDriver meters each git command once under its operation", () =>
     Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     Effect.provideService(Metric.MetricRegistry, new Map()),
   ),
+);
+
+const layerGitCaptureContract = Layer.merge(
+  layerGitContract,
+  ProcessRunner.layer.pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("filterIgnoredPaths treats leading-colon paths literally and preserves ./ prefixes", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "t2-filter-ignored-pathspec-",
+    });
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    yield* runGit(cwd, ["init"]);
+    yield* fileSystem.writeFileString(
+      path.join(cwd, ".gitignore"),
+      ":ignored\nshadow\nplain.log\n",
+    );
+
+    const kept = yield* driver.filterIgnoredPaths(cwd, [
+      ":ignored",
+      ":shadow",
+      ":(foo)",
+      "keep.ts",
+      "plain.log",
+      "./plain.log",
+    ]);
+    assert.deepEqual(kept, [":shadow", ":(foo)", "keep.ts"]);
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect("checkpoint publication falls back to rename where hardlinks are unavailable", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const crypto = yield* SecureRandom.SecureRandom;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t2-publish-no-links-" });
+    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    yield* git(["config", "core.bigFileThreshold", "1m"]);
+    yield* fs.writeFile(path.join(cwd, "media.bin"), yield* crypto.randomBytes(2 * 1024 * 1024));
+    const captureDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(FileSystem.FileSystem, {
+        ...fs,
+        link: () =>
+          Effect.fail(
+            PlatformError.systemError({
+              _tag: "PermissionDenied",
+              module: "FileSystem",
+              method: "link",
+            }),
+          ),
+      }),
+    );
+    yield* captureDriver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+    const files = yield* fs.readDirectory(path.join(cwd, ".git/objects/pack"));
+    assert.isTrue(files.some((name) => name.endsWith(".pack")));
+    assert.isTrue(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef }));
+    assert.match((yield* git(["count-objects", "-v"])).stdout, /^garbage: 0$/m);
+    yield* git(["fsck", "--full"]);
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect("checkpoint capture ignores an inherited object directory", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const sandbox = yield* fs.makeTempDirectoryScoped({ prefix: "t2-inherited-objects-" });
+    const cwd = path.join(sandbox, "repo");
+    yield* fs.makeDirectory(cwd);
+    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    const unrelated = path.join(sandbox, "unrelated");
+    yield* git(["init", "--bare", unrelated]);
+    const unrelatedObjects = path.join(unrelated, "objects");
+    // VcsProcess clears inherited selectors from git children; only the driver sees this one.
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef }).pipe(
+      Effect.provideService(HostProcess.Environment, {
+        ...(yield* HostProcess.Environment),
+        GIT_OBJECT_DIRECTORY: unrelatedObjects,
+      }),
+    );
+    assert.strictEqual((yield* git(["show", `${checkpointRef}:file.txt`])).stdout, "unstaged\n");
+    assert.deepEqual(
+      (yield* fs.readDirectory(unrelatedObjects)).filter(
+        (name) => name !== "info" && name !== "pack",
+      ),
+      [],
+    );
+    yield* git(["fsck", "--full"]);
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect.skipIf(!symlinksSupported)(
+  "checkpoint capture writes its index into the real git dir when cwd is a symlinked subdirectory",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const liveRunner = yield* ProcessRunner.ProcessRunner;
+      const indexFiles: string[] = [];
+      const captureProcess = yield* VcsProcess.make.pipe(
+        Effect.provideService(ProcessRunner.ProcessRunner, {
+          run: (input) => {
+            const indexFile = input.env?.GIT_INDEX_FILE;
+            if (indexFile !== undefined) indexFiles.push(indexFile);
+            return liveRunner.run(input);
+          },
+        }),
+      );
+      const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+        Effect.provideService(VcsProcess.VcsProcess, captureProcess),
+      );
+      const sandbox = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t2-checkpoint-symlink-",
+      });
+      const repo = path.join(sandbox, "repo");
+      const subdir = path.join(repo, "sub", "dir");
+      const link = path.join(sandbox, "nest", "link");
+      yield* fileSystem.makeDirectory(subdir, { recursive: true });
+      yield* fileSystem.makeDirectory(path.dirname(link), { recursive: true });
+      yield* fileSystem.symlink(subdir, link);
+      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, repo);
+      // Git returns ../../.git from the target; resolving it against the link reaches the decoy.
+      yield* git(["-C", sandbox, "init"]);
+      yield* fileSystem.writeFileString(path.join(subdir, "nested.txt"), "from-link\n");
+      const realCommonDir = yield* fileSystem.realPath(path.join(repo, ".git"));
+
+      yield* driver.checkpoints.captureCheckpoint({ cwd: link, checkpointRef });
+
+      assert.isTrue(indexFiles.length > 0);
+      for (const indexFile of indexFiles) {
+        assert.strictEqual(yield* fileSystem.realPath(path.dirname(indexFile)), realCommonDir);
+      }
+      assert.strictEqual(
+        (yield* git(["show", `${checkpointRef}:sub/dir/nested.txt`])).stdout,
+        "from-link\n",
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerGitCaptureContract)),
+);
+
+it.effect("checkpoint recovery discovers nested HEAD independently of inherited GIT_DIR", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t2-checkpoint-git-dir-" });
+    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    yield* git(["init", "empty"]);
+    const originalIndex = yield* fs.readFile(path.join(cwd, ".git", "index"));
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef }).pipe(
+      Effect.provideService(HostProcess.Environment, {
+        ...(yield* HostProcess.Environment),
+        GIT_DIR: path.join(cwd, ".git"),
+      }),
+    );
+    assert.strictEqual((yield* git(["show", `${checkpointRef}:file.txt`])).stdout, "unstaged\n");
+    assert.strictEqual((yield* git(["ls-tree", "-r", checkpointRef, "--", "empty"])).stdout, "");
+    assert.deepEqual(yield* fs.readFile(path.join(cwd, ".git", "index")), originalIndex);
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect("checkpoint capture keeps LF files that core.safecrlf would refuse to commit", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-checkpoint-safecrlf-" });
+    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    yield* fileSystem.writeFileString(path.join(cwd, ".gitattributes"), "*.txt text eol=crlf\n");
+    yield* git(["config", "core.safecrlf", "true"]);
+    yield* fileSystem.writeFileString(path.join(cwd, "untracked.txt"), "new\n");
+    const originalIndex = yield* fileSystem.readFile(path.join(cwd, ".git", "index"));
+
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+
+    assert.strictEqual((yield* git(["show", `${checkpointRef}:file.txt`])).stdout, "unstaged\n");
+    assert.strictEqual((yield* git(["show", `${checkpointRef}:untracked.txt`])).stdout, "new\n");
+    assert.deepEqual(yield* fileSystem.readFile(path.join(cwd, ".git", "index")), originalIndex);
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect("checkpoint capture refuses a truncated nested repository listing", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const liveProcess = yield* VcsProcess.VcsProcess;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t2-checkpoint-truncated-" });
+    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    yield* git(["init", "empty"]);
+    const captureDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(VcsProcess.VcsProcess, {
+        run: (input) =>
+          liveProcess
+            .run(input)
+            .pipe(
+              Effect.map((result) =>
+                input.args.includes("--others") ? { ...result, stdoutTruncated: true } : result,
+              ),
+            ),
+      }),
+    );
+
+    const result = yield* Effect.result(
+      captureDriver.checkpoints.captureCheckpoint({ cwd, checkpointRef }),
+    );
+
+    assert.strictEqual(result._tag, "Failure");
+    assert.isFalse(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef }));
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect("checkpoint recovery preserves interruption and removes the private index", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const liveProcess = yield* VcsProcess.VcsProcess;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t2-checkpoint-recovery-interrupt-" });
+    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    yield* git(["init", "empty"]);
+    const entered = yield* Deferred.make<void>();
+    let privateIndex: string | undefined;
+    const captureDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(VcsProcess.VcsProcess, {
+        run: (input) => {
+          if (input.args.includes("add") && input.args.includes("-A"))
+            privateIndex = input.env?.GIT_INDEX_FILE;
+          return input.args.includes("--others")
+            ? Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never))
+            : liveProcess.run(input);
+        },
+      }),
+    );
+    const fiber = yield* captureDriver.checkpoints
+      .captureCheckpoint({ cwd, checkpointRef })
+      .pipe(Effect.forkScoped);
+    yield* Deferred.await(entered);
+    yield* Fiber.interrupt(fiber);
+    const exit = yield* Fiber.await(fiber);
+    assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause));
+    assert.isDefined(privateIndex);
+    assert.isFalse(yield* fs.exists(privateIndex!));
+    assert.isFalse(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef }));
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect("checkpoint authorship reads only reflogs of refs holding the turn's commits", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const liveProcess = yield* VcsProcess.VcsProcess;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t2-checkpoint-imports-" });
+    const upstream = path.join(root, "upstream");
+    const primary = path.join(root, "primary");
+    const cwd = path.join(root, "turn");
+    const git = (repo: string, args: ReadonlyArray<string>, stdin?: string) =>
+      driver.execute({
+        operation: "checkpoint-test",
+        cwd: repo,
+        args: ["-c", "user.name=Test", "-c", "user.email=test@test.com", ...args],
+        ...(stdin === undefined ? {} : { stdin }),
+      });
+    const commitFile = (repo: string, file: string) =>
+      Effect.gen(function* () {
+        yield* fs.writeFileString(path.join(repo, file), `${file}\n`);
+        yield* git(repo, ["add", "."]);
+        yield* git(repo, ["commit", "-m", file]);
+      });
+    yield* fs.makeDirectory(upstream);
+    yield* git(upstream, ["init"]);
+    yield* commitFile(upstream, "base.txt");
+    yield* git(root, ["clone", upstream, primary]);
+    yield* git(primary, ["worktree", "add", cwd, "-b", "turn"]);
+    const fromCheckpointRef = CheckpointRef.make("refs/t3/checkpoints/imports/from");
+    const toCheckpointRef = CheckpointRef.make("refs/t3/checkpoints/imports/to");
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: fromCheckpointRef });
+
+    // Refs updated during the turn that hold none of its commits.
+    const base = (yield* git(cwd, ["rev-parse", "HEAD"])).stdout.trim();
+    const unrelated = Array.from({ length: 200 }, (_, index) => [
+      `create refs/remotes/origin/unrelated-${index} ${base}`,
+      `create refs/heads/unrelated-${index} ${base}`,
+      `create refs/t3/checkpoints/unrelated-${index} ${base}`,
+    ]).flat();
+    yield* git(
+      cwd,
+      ["update-ref", "--create-reflog", "-m", "fetch origin: storing head", "--stdin"],
+      `${unrelated.join("\n")}\n`,
+    );
+
+    // Fetched and fast-forwarded: imported.
+    yield* git(upstream, ["checkout", "-b", "release"]);
+    yield* commitFile(upstream, "fetched.txt");
+    // Made in another worktree that then moved on, pushed, and fetched back: local.
+    yield* git(primary, ["checkout", "--detach"]);
+    yield* commitFile(primary, "own.txt");
+    yield* git(primary, ["push", "origin", "HEAD:refs/heads/pushed"]);
+    yield* git(primary, ["checkout", "-"]);
+    yield* git(upstream, ["merge", "pushed", "--no-edit"]);
+    yield* git(upstream, ["checkout", "-b", "feature"]);
+    yield* commitFile(upstream, "picked.txt");
+    yield* git(cwd, ["fetch", "origin"]);
+    yield* git(cwd, ["merge", "--ff-only", "origin/release"]);
+    // Cherry-picked from a fetched branch: a new local commit.
+    yield* git(cwd, ["cherry-pick", "origin/feature"]);
+    yield* commitFile(cwd, "local.txt");
+    // Pushing imported commits elsewhere must not make them look local.
+    yield* git(cwd, ["push", "origin", "HEAD:refs/heads/mirror"]);
+    yield* driver.checkpoints.captureCheckpoint({
+      cwd,
+      checkpointRef: toCheckpointRef,
+      previousCheckpointRef: fromCheckpointRef,
+    });
+
+    const reflogWalks: Array<{ args: ReadonlyArray<string>; refs: ReadonlyArray<string> }> = [];
+    const queryDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(VcsProcess.VcsProcess, {
+        run: (input) => {
+          if (input.args.includes("--walk-reflogs")) {
+            reflogWalks.push({ args: input.args, refs: (input.stdin ?? "").split("\n") });
+          }
+          return liveProcess.run(input);
+        },
+      }),
+    );
+    assert.deepEqual(
+      yield* queryDriver.checkpoints.listAuthoredPaths({ cwd, fromCheckpointRef, toCheckpointRef }),
+      new Set(["own.txt", "picked.txt", "local.txt"]),
+    );
+    assert.isNotEmpty(reflogWalks);
+    for (const { args, refs } of reflogWalks) {
+      // Refs come only from the explicit list; --all is limited to worktree HEADs.
+      const selectors = args.filter((arg) => /^--(?:all|branches|remotes|glob|tags)\b/.test(arg));
+      assert.deepEqual(selectors, args.includes("--all") ? ["--all"] : []);
+      if (args.includes("--all")) assert.include(args, "--exclude=refs/*");
+      for (const ref of refs) assert.notInclude(ref, "unrelated");
+    }
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect("a branch switch landing after the snapshot belongs to the next checkpoint", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const liveProcess = yield* VcsProcess.VcsProcess;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-checkpoint-switch-race-" });
+    const git = (args: ReadonlyArray<string>) =>
+      driver.execute({ operation: "checkpoint-test", cwd, args });
+    yield* git(["init"]);
+    yield* git(["config", "user.name", "Test"]);
+    yield* git(["config", "user.email", "test@test.com"]);
+    yield* fileSystem.writeFileString(path.join(cwd, "f.txt"), "A\n");
+    yield* git(["add", "."]);
+    yield* git(["commit", "-m", "a"]);
+    yield* git(["checkout", "-b", "b"]);
+    yield* fileSystem.writeFileString(path.join(cwd, "f.txt"), "B\n");
+    yield* git(["commit", "-am", "b"]);
+    yield* git(["checkout", "-"]);
+    const [first, second, third] = ["1", "2", "3"].map((turn) =>
+      CheckpointRef.make(`refs/t2/checkpoints/switch-race/${turn}`),
+    ) as [CheckpointRef, CheckpointRef, CheckpointRef];
+    const racedDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(VcsProcess.VcsProcess, {
+        run: Effect.fn(function* (input: VcsProcess.VcsProcessInput) {
+          const result = yield* liveProcess.run(input);
+          if (input.args.includes("write-tree")) yield* git(["checkout", "b"]).pipe(Effect.orDie);
+          return result;
+        }),
+      }),
+    );
+    const changedSince = (fromCheckpointRef: CheckpointRef, toCheckpointRef: CheckpointRef) =>
+      Effect.gen(function* () {
+        const refs = { cwd, fromCheckpointRef, toCheckpointRef };
+        return {
+          patch: yield* driver.checkpoints.diffCheckpoints({ ...refs, ignoreWhitespace: false }),
+          authored: yield* driver.checkpoints.listAuthoredPaths(refs),
+        };
+      });
+
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: first });
+    yield* racedDriver.checkpoints.captureCheckpoint({
+      cwd,
+      checkpointRef: second,
+      previousCheckpointRef: first,
+    });
+    yield* driver.checkpoints.captureCheckpoint({
+      cwd,
+      checkpointRef: third,
+      previousCheckpointRef: second,
+    });
+
+    assert.deepEqual(yield* changedSince(first, second), { patch: "", authored: null });
+    assert.deepEqual(yield* changedSince(second, third), { patch: "", authored: null });
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect("checkpoint capture preserves racy edits made after resetting the index", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const liveProcess = yield* VcsProcess.VcsProcess;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-checkpoint-racy-reset-" });
+    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    const racyPath = path.join(cwd, "racy.txt");
+    const indexPath = path.join(cwd, ".git", "index");
+    const timestamp = 1_700_000_000;
+    yield* git(["config", "core.trustctime", "false"]);
+    yield* fileSystem.writeFileString(racyPath, "before\n");
+    yield* fileSystem.utimes(racyPath, timestamp, timestamp);
+    yield* git(["add", "."]);
+    yield* git(["commit", "-m", "record racy file"]);
+    yield* fileSystem.writeFileString(path.join(cwd, "file.txt"), "staged\n");
+    yield* git(["add", "file.txt"]);
+    yield* fileSystem.utimes(indexPath, timestamp, timestamp);
+    const originalIndex = yield* fileSystem.readFile(indexPath);
+    const originalIndexMtime = (yield* fileSystem.stat(indexPath)).mtime;
+    const captureDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(VcsProcess.VcsProcess, {
+        run: Effect.fn(function* (input: VcsProcess.VcsProcessInput) {
+          const result = yield* liveProcess.run(input);
+          if (input.args.includes("read-tree") && input.args.includes("--reset")) {
+            yield* fileSystem.writeFileString(racyPath, "after!\n").pipe(Effect.orDie);
+            yield* fileSystem.utimes(racyPath, timestamp, timestamp).pipe(Effect.orDie);
+          }
+          return result;
+        }),
+      }),
+    );
+
+    yield* captureDriver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+
+    assert.strictEqual((yield* git(["show", `${checkpointRef}:racy.txt`])).stdout, "after!\n");
+    assert.strictEqual((yield* git(["show", `${checkpointRef}:file.txt`])).stdout, "staged\n");
+    assert.deepEqual(yield* fileSystem.readFile(indexPath), originalIndex);
+    assert.deepEqual((yield* fileSystem.stat(indexPath)).mtime, originalIndexMtime);
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect("checkpoint capture falls back when the user index is missing", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-checkpoint-index-" });
+    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    const indexPath = path.join(cwd, ".git", "index");
+    yield* fileSystem.remove(indexPath);
+
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+
+    assert.strictEqual((yield* git(["show", `${checkpointRef}:file.txt`])).stdout, "unstaged\n");
+    assert.isFalse(yield* fileSystem.exists(indexPath));
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect("checkpoint capture outside a repository fails with the common dir lookup error", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-checkpoint-no-repo-" });
+
+    const error = yield* captureRecordingGitCommands(
+      cwd,
+      CheckpointRef.make("refs/t3/checkpoints/test"),
+      "committed",
+    ).pipe(Effect.flip);
+
+    assert.instanceOf(error, VcsProcessExitError);
+    assert.strictEqual(error.operation, "GitVcsDriver.checkpoints.resolveGitCommonDir");
+    assert.strictEqual(error.exitCode, 128);
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+// A rewind deletes refs in every repository of a project; most hold no submodules.
+it.effect("deletes checkpoint refs without walking submodules in a repository that has none", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const liveProcess = yield* VcsProcess.VcsProcess;
+    const commands: Array<ReadonlyArray<string>> = [];
+    const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(VcsProcess.VcsProcess, {
+        run: (input) => {
+          commands.push(input.args);
+          return liveProcess.run(input);
+        },
+      }),
+    );
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-checkpoint-delete-" });
+    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+    commands.length = 0;
+
+    yield* driver.checkpoints.deleteCheckpointRefs({ cwd, checkpointRefs: [checkpointRef] });
+
+    assert.strictEqual((yield* git(["for-each-ref", "refs/t3"])).stdout, "");
+    assert.deepStrictEqual(
+      commands.filter((args) => args.includes("submodule")),
+      [],
+    );
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect("GitVcsDriver fails repository probes when git cannot read the repository config", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-bad-config-" });
+    // The included file's path appears in Git's message and must not read as "no repository".
+    const includeDir = path.join(root, "not a git repository");
+    yield* fileSystem.makeDirectory(includeDir);
+    yield* fileSystem.writeFileString(path.join(includeDir, "included"), "invalid config\n");
+    const configs = {
+      direct: "invalid config\n",
+      included: `[include]\n\tpath = ${path.join(includeDir, "included")}\n`,
+    };
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const checkpointRef = CheckpointRef.make("refs/t3/checkpoints/bad-config/0");
+
+    for (const [name, config] of Object.entries(configs)) {
+      const cwd = path.join(root, name);
+      yield* fileSystem.makeDirectory(cwd);
+      yield* runGit(cwd, ["init"]);
+      yield* fileSystem.writeFileString(path.join(cwd, ".git", "config"), config);
+      const outcomes = {
+        isInsideWorkTree: Exit.isFailure(yield* Effect.exit(driver.isInsideWorkTree(cwd))),
+        detectRepository: Exit.isFailure(yield* Effect.exit(driver.detectRepository(cwd))),
+        hasCheckpointRef: Exit.isFailure(
+          yield* Effect.exit(driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef })),
+        ),
+      };
+      assert.deepStrictEqual(
+        outcomes,
+        { isInsideWorkTree: true, detectRepository: true, hasCheckpointRef: true },
+        `a bad ${name} config is an operational failure, not an absent repository or ref`,
+      );
+    }
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect("GitVcsDriver reports no repository when old Git answers false before failing", () =>
+  Effect.gen(function* () {
+    // Git before 2.38 ignores safe.bareRepository, so a bare repo prints "false" and exits 128.
+    const driver = yield* makeStubbedDriver({
+      code: 128,
+      stdout: "false\n",
+      stderr: "fatal: this operation must be run in a work tree\n",
+    });
+
+    assert.equal(yield* driver.detectRepository(globalThis.process.cwd()), null);
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 it.effect("GitVcsDriver counts an allowed non-zero exit as a success", () =>

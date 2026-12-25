@@ -111,8 +111,15 @@ vi.mock("../components/ui/FilePreviewModal", () => ({ FilePreviewModal: () => nu
 vi.mock("../components/ui/VideoPreviewModal", () => ({ VideoPreviewModal: () => null }));
 vi.mock("../features/threads/ThreadMarkdownImage", () => ({ ThreadMarkdownImageView: () => null }));
 
-import { ThreadMarkdownVideo, ThreadMediaVisibleContext } from "../features/threads/ThreadMarkdownVideo";
-import { PullRequestMedia, PullRequestMediaContext, PullRequestMediaVisibleContext } from "../features/pull-requests/PullRequestMedia";
+import {
+  ThreadMarkdownVideo,
+  ThreadMediaVisibleContext,
+} from "../features/threads/ThreadMarkdownVideo";
+import {
+  PullRequestMedia,
+  PullRequestMediaContext,
+  PullRequestMediaVisibleContext,
+} from "../features/pull-requests/PullRequestMedia";
 import { MediaVideoPlayer } from "../components/MediaVideoPlayer";
 
 function createPlayer() {

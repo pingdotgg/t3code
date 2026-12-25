@@ -1,8 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
 import { deviceRowKey } from "@t2code/client-runtime/access-matrix";
-import { mergeUnseenConnectDevices, unseenConnectDevices } from "@t2code/client-runtime/connect-device-notices";
+import {
+  mergeUnseenConnectDevices,
+  unseenConnectDevices,
+} from "@t2code/client-runtime/connect-device-notices";
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
-import { AuthAccessWriteScope, type AuthConnectDevice, type AuthPairingLink } from "@t2code/contracts/auth";
+import {
+  AuthAccessWriteScope,
+  type AuthConnectDevice,
+  type AuthPairingLink,
+} from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, part, plural } from "gt-i18n";
@@ -17,7 +24,12 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { showAlert } from "../../ui/uikit.ts";
 import { selectAllSettingsEnvironments } from "../settings/EnvironmentPicker.tsx";
-import { type ConnectDeviceApprovalPrompt, connectDeviceApprovalPrompts, createApprovalPromptQueue, describeConnectDevice } from "./connectDeviceApproval.ts";
+import {
+  type ConnectDeviceApprovalPrompt,
+  connectDeviceApprovalPrompts,
+  createApprovalPromptQueue,
+  describeConnectDevice,
+} from "./connectDeviceApproval.ts";
 
 /**
  * apps/mobile's ConnectDeviceApprovalCoordinator: asks to approve T2 Connect devices waiting on

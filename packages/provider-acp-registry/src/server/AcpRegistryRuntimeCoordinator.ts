@@ -1,4 +1,7 @@
-import type { AcpRegistryAcceptUrlAuthInput, AcpRegistryUrlAuthAction } from "@t2code/contracts/acpRegistry";
+import type {
+  AcpRegistryAcceptUrlAuthInput,
+  AcpRegistryUrlAuthAction,
+} from "@t2code/contracts/acpRegistry";
 import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";

@@ -1,18 +1,24 @@
 import type { ProviderMentionSkill } from "@t2code/client-runtime/providerSkills";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
-import { type RuntimeRequestId, type EnvironmentId, type MessageId, type RunAttemptId, type RunId, type TurnItemId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
-import type { ResponseContextRecord } from "@t3tools/contracts/composerContext";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
-import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
-import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
-import type * as AsyncResult from "effect/reactivity/AsyncResult";
-import type * as Atom from "effect/reactivity/Atom";
 import type { SideThreadOpenIntent } from "@t2code/client-runtime/side-thread";
 import type { ThreadRunSummary } from "@t2code/client-runtime/state/models";
-import type { ProviderApprovalDecision, ResponseContextRecord, RuntimeRequestId, WorktreeSetupSnapshot } from "@t2code/contracts";
-import { type EnvironmentId, type MessageId, type OrchestrationV2TurnItem, type RunAttemptId, type ScopedThreadRef, type RunId, ThreadId, type TurnItemId } from "@t2code/contracts";
+import {
+  type RuntimeRequestId,
+  type EnvironmentId,
+  type MessageId,
+  type RunAttemptId,
+  type RunId,
+  type TurnItemId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
+import type { AssistantCitation } from "@t2code/contracts/assistantCitations";
+import type { ResponseContextRecord } from "@t2code/contracts/composerContext";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import type { ProviderApprovalDecision } from "@t2code/contracts/providerPolicy";
+import type { WorktreeSetupSnapshot } from "@t2code/contracts/worktreeSetup";
+import type * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
 import type { CommandOutputView } from "@t2code/client-runtime/state/command-output";
 import type { WorkflowOpening } from "@t2code/client-runtime/state/subagentRuntime";
 import { createContext, type MouseEvent, type ReactNode } from "react";

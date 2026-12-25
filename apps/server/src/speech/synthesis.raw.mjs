@@ -17,12 +17,12 @@ const loadKoffi = () => {
   return createRequire(koffiPath)(dirname(koffiPath));
 };
 let cancelled = false;
-const reply = (message) => process.send({ type: "t3-synthesis-reply", ...message });
+const reply = (message) => process.send({ type: "t2-synthesis-reply", ...message });
 // lamejs returns Int8Array, which the parent would not recognize as audio bytes.
 const chunk = (bytes) => {
   if (bytes.length)
     process.send({
-      type: "t3-synthesis-chunk",
+      type: "t2-synthesis-chunk",
       bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.length),
     });
 };
@@ -64,7 +64,7 @@ process.on("message", async (message) => {
       const emit = async (samples) => {
         const pcm = pcm16Mono(samples, format.channels);
         if (pcm.length)
-          process.send({ type: "t3-synthesis-pcm", pcm, rate: format.sampleRate, span });
+          process.send({ type: "t2-synthesis-pcm", pcm, rate: format.sampleRate, span });
         // Encoding a text chunk takes longer than synthesizing it, so send it slice by slice.
         for (let start = 0; start < pcm.length && !cancelled; start += ENCODE_SLICE_SAMPLES) {
           chunk(encoder.encodeBuffer(pcm.subarray(start, start + ENCODE_SLICE_SAMPLES)));

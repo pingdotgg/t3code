@@ -8,7 +8,10 @@ import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { ManagedRelay } from "@t2code/client-runtime/relay";
 
 import type { SavedRemoteConnection } from "../../lib/connection";
-import { MobilePreferencesSaveError, MobilePreferencesStore } from "../../persistence/mobile-preferences";
+import {
+  MobilePreferencesSaveError,
+  MobilePreferencesStore,
+} from "../../persistence/mobile-preferences";
 import { MobileStorage } from "../../persistence/mobile-storage";
 import { CloudEnvironmentLinkError } from "../cloud/linkEnvironment";
 import { setLiveActivityUpdatesEnabled } from "./liveActivityPreferences";

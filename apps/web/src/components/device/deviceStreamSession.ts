@@ -1,6 +1,11 @@
 import { createCanvasFrameSink } from "@t2code/client-runtime/device/frame";
 import type { DuoControlState } from "@t2code/client-runtime/device/duo-control";
-import { createDeviceStreamClient, type DeviceScreenSize, type DeviceStreamClient, type DeviceStreamStatus } from "@t2code/client-runtime/device/stream";
+import {
+  createDeviceStreamClient,
+  type DeviceScreenSize,
+  type DeviceStreamClient,
+  type DeviceStreamStatus,
+} from "@t2code/client-runtime/device/stream";
 import type { DeviceHubAccess } from "@t2code/client-runtime/state/deviceHubAccess";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { DevicePlatform } from "@t2code/contracts/device";

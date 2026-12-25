@@ -1,4 +1,7 @@
-import { findProjectByPath, normalizeProjectPathForComparison } from "@t2code/client-runtime/state/projects";
+import {
+  findProjectByPath,
+  normalizeProjectPathForComparison,
+} from "@t2code/client-runtime/state/projects";
 import type { AgentSessionProjectCandidate } from "@t2code/contracts/agentSessions";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 

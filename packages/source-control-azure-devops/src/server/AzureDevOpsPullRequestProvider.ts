@@ -1,4 +1,8 @@
-import { resolvePullRequestAuthorFilter, type PullRequestCapabilities, type PullRequestViewerPermissions } from "@t2code/contracts/pullRequest";
+import {
+  resolvePullRequestAuthorFilter,
+  type PullRequestCapabilities,
+  type PullRequestViewerPermissions,
+} from "@t2code/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -7,9 +11,35 @@ import * as Semaphore from "effect/Semaphore";
 import { rollupCheckStatuses } from "@t2code/source-control-core/server/pullRequestChecks";
 
 import * as AzureDevOpsPullRequestCli from "./AzureDevOpsPullRequestCli.ts";
-import { azureDevOpsFilePatch, azureDevOpsUnreadableFilePatch, formatAzureDevOpsDiffCursor, parseAzureDevOpsDiffCursor, MAX_DIFF_SLICE_BYTES, MAX_DIFF_SLICE_EDITS, MAX_DIFF_SLICE_FILES, byteLength, MAX_FILE_DIFF_EDITS, type AzureDevOpsFileTexts } from "./azureDevOpsDiff.ts";
-import { PullRequestProviderError, type PullRequestProviderFailure, type ProviderChangeRequest, type ProviderChangeRequestActivity, type ProviderChangeRequestDetail, type ProviderChangeRequestSummary, type ProviderDiffSlice, type PullRequestProviderApi } from "@t2code/source-control-core/server/PullRequestProvider";
-import type { AzureDevOpsChangeEntry, AzureDevOpsItemContent, AzureDevOpsIteration, AzureDevOpsPullRequest, AzureDevOpsRepositoryLocation } from "./azureDevOpsPullRequestJson.ts";
+import {
+  azureDevOpsFilePatch,
+  azureDevOpsUnreadableFilePatch,
+  formatAzureDevOpsDiffCursor,
+  parseAzureDevOpsDiffCursor,
+  MAX_DIFF_SLICE_BYTES,
+  MAX_DIFF_SLICE_EDITS,
+  MAX_DIFF_SLICE_FILES,
+  byteLength,
+  MAX_FILE_DIFF_EDITS,
+  type AzureDevOpsFileTexts,
+} from "./azureDevOpsDiff.ts";
+import {
+  PullRequestProviderError,
+  type PullRequestProviderFailure,
+  type ProviderChangeRequest,
+  type ProviderChangeRequestActivity,
+  type ProviderChangeRequestDetail,
+  type ProviderChangeRequestSummary,
+  type ProviderDiffSlice,
+  type PullRequestProviderApi,
+} from "@t2code/source-control-core/server/PullRequestProvider";
+import type {
+  AzureDevOpsChangeEntry,
+  AzureDevOpsItemContent,
+  AzureDevOpsIteration,
+  AzureDevOpsPullRequest,
+  AzureDevOpsRepositoryLocation,
+} from "./azureDevOpsPullRequestJson.ts";
 import { definition } from "../shared/definition.ts";
 
 /** A file the blob batch missed pays for two Python startups. */
@@ -475,7 +505,7 @@ export const make = Effect.gen(function* () {
           mergeCapabilities: {
             merge: forbidden?.has("noFastForward") !== true,
             squash: forbidden?.has("squash") !== true,
-            // T3's rebase stands for both of Azure's, with and without a merge commit.
+            // T2's rebase stands for both of Azure's, with and without a merge commit.
             rebase: !(forbidden?.has("rebase") && forbidden.has("rebaseMerge")),
           },
           viewerPermissions: AZURE_DEVOPS_VIEWER_PERMISSIONS,

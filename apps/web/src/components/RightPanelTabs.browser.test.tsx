@@ -1,7 +1,6 @@
 import "~/index.css";
 
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { ThreadId } from "@t2code/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t2code/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";

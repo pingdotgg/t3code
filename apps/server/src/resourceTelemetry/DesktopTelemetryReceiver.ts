@@ -5,7 +5,16 @@ import * as NodeTls from "node:tls";
 
 import * as NodeStream from "@effect/platform-node/NodeStream";
 import type { DesktopUpdateChannel } from "@t2code/contracts/ipc";
-import { DesktopHostTelemetryMessage, DesktopTelemetryControlMessage, type DesktopHostTelemetryMessage as DesktopHostTelemetryMessageValue, type DesktopHostTelemetrySnapshot, type DesktopShellEnvironmentSnapshot, type DesktopRendererGoneReport, type DesktopUpdateStatusReport, type ResourceTelemetrySourceStatus } from "@t2code/contracts/resourceTelemetry";
+import {
+  DesktopHostTelemetryMessage,
+  DesktopTelemetryControlMessage,
+  type DesktopHostTelemetryMessage as DesktopHostTelemetryMessageValue,
+  type DesktopHostTelemetrySnapshot,
+  type DesktopShellEnvironmentSnapshot,
+  type DesktopRendererGoneReport,
+  type DesktopUpdateStatusReport,
+  type ResourceTelemetrySourceStatus,
+} from "@t2code/contracts/resourceTelemetry";
 import { resolveServerBackgroundActivitySettings } from "@t2code/shared/backgroundActivitySettings";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { applyShellEnvironment } from "@t2code/shared/shell";

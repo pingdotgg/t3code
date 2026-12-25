@@ -1,7 +1,33 @@
-import { T2_CODE_DARK_THEME_COLORS, T2_CODE_LIGHT_THEME_COLORS, type ThemeAppearance, type ThemeColors } from "./themePalettes.ts";
+import {
+  T2_CODE_DARK_THEME_COLORS,
+  T2_CODE_LIGHT_THEME_COLORS,
+  type ThemeAppearance,
+  type ThemeColors,
+} from "./themePalettes.ts";
 import { GENERIC_MIME_TYPES } from "./image.ts";
-import { HOST_CONTEXT_CHANGED_METHOD, OPEN_LINK_METHOD, SIZE_CHANGED_METHOD, SHORTCUTS_METHOD, KEY_DOWN_METHOD, OPEN_IMAGE_METHOD, SELECTION_METHOD, THEME_FRAGMENT_KEY, CONTAIN_SCROLL_FRAGMENT_KEY, INERT_LINKS_FRAGMENT_KEY, FILE_PREVIEW_SCROLL_METHOD, FILE_PREVIEW_RESTORE_SCROLL_METHOD, FILE_PREVIEW_SCROLL_RESTORED_METHOD } from "./htmlRender/protocol.ts";
-import { base as baseCss, bootstrap, escape, nativeOpenImage, selection, filePreviewScroll } from "./htmlRender/assets.generated.ts";
+import {
+  HOST_CONTEXT_CHANGED_METHOD,
+  OPEN_LINK_METHOD,
+  SIZE_CHANGED_METHOD,
+  SHORTCUTS_METHOD,
+  KEY_DOWN_METHOD,
+  OPEN_IMAGE_METHOD,
+  SELECTION_METHOD,
+  THEME_FRAGMENT_KEY,
+  CONTAIN_SCROLL_FRAGMENT_KEY,
+  INERT_LINKS_FRAGMENT_KEY,
+  FILE_PREVIEW_SCROLL_METHOD,
+  FILE_PREVIEW_RESTORE_SCROLL_METHOD,
+  FILE_PREVIEW_SCROLL_RESTORED_METHOD,
+} from "./htmlRender/protocol.ts";
+import {
+  base as baseCss,
+  bootstrap,
+  escape,
+  nativeOpenImage,
+  selection,
+  filePreviewScroll,
+} from "./htmlRender/assets.generated.ts";
 import { graphemeCutIndex } from "./String.ts";
 
 export const HTML_RENDER_TOOL_NAME = "html_render";
@@ -607,7 +633,7 @@ export function filePreviewRestoreScrollMessage(scroll: FilePreviewScroll) {
   } as const;
 }
 
-export const HTML_RENDER_SELECTION_PARAM = "t3-selection";
+export const HTML_RENDER_SELECTION_PARAM = "t2-selection";
 export const HTML_RENDER_SELECTION_SCRIPT = `<script>${selection}</script>`;
 export const HTML_RENDER_NATIVE_SELECTION_SCRIPT = `${selection}true;`;
 

@@ -1,13 +1,26 @@
 import { scopeThreadRef, scopedThreadKey } from "@t2code/client-runtime/environment";
 import { EnvironmentId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { useClosedViewStore } from "./closedViewStore";
+import {
+  hostRightPanel,
+  isPreviewFileSurface,
+  migratePersistedRightPanelState,
+  openPanelInPlace,
+  pullRequestSurface,
+  pullRequestSurfaceId,
+  withPullRequestUrlHost,
+  selectActiveRightPanel,
+  selectActiveRightPanelSurface,
+  selectThreadPanelOpen,
+  selectThreadRightPanelState,
+  showPanelOnPage,
+  startPanelOpen,
+  useRightPanelStore,
+} from "./rightPanelStore";
 import { SpaceId, SpacePageId, SpaceBlockId } from "@t2code/contracts/spaces";
 import { spacePageSurfaceId } from "@t2code/client-runtime/spaces";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
-
-import { useClosedViewStore } from "./closedViewStore";
-import { openPanelInPlace, showPanelOnPage, startPanelOpen } from "./rightPanelStore";
 import { reopenClosedView } from "./reopenClosedView";
-import { hostRightPanel, isPreviewFileSurface, migratePersistedRightPanelState, pullRequestSurface, pullRequestSurfaceId, withPullRequestUrlHost, selectActiveRightPanel, selectActiveRightPanelSurface, selectThreadPanelOpen, selectThreadRightPanelState, useRightPanelStore } from "./rightPanelStore";
 
 const refA = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-A"));
 const refB = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-B"));

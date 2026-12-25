@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { Button } from "../../components/ui/Button";
 import { useAudioPlayerStatus } from "expo-audio";
 import { T, useGT } from "gt-react-native";
@@ -33,7 +33,7 @@ export function AudioFilePreview(props: {
     if (!isLoaded) props.onRetry();
   });
   const handleLoaded = useEffectEvent((loaded: boolean) => props.onLoaded?.(loaded));
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports the native player's status, which has no event for it
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- reports the native player's status, which has no event for it
   useEffect(() => handleLoaded(isLoaded), [isLoaded]);
   // Video teardown deactivates the shared iOS session, which would stop this player.
   useMediaAudioSessionHold(status.playing);

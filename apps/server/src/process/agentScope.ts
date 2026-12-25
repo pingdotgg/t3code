@@ -1,7 +1,14 @@
 // oxlint-disable effecttsgo/node-builtin-import -- unit names and RAM size come from the host.
 import * as NodeCrypto from "node:crypto";
 
-import { type AgentControlGroups, type AgentProcess, AgentScope, agentScopeCommand, type AgentScopeShape, type AgentSystemdScope } from "@t2code/shared/AgentScope";
+import {
+  type AgentControlGroups,
+  type AgentProcess,
+  AgentScope,
+  agentScopeCommand,
+  type AgentScopeShape,
+  type AgentSystemdScope,
+} from "@t2code/shared/AgentScope";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { resolveCommandPath } from "@t2code/shared/shell";
 import * as Clock from "effect/Clock";
@@ -572,7 +579,7 @@ export const make = Effect.gen(function* () {
   });
 
   const stop: AgentScopeShape["stop"] = Effect.fn("AgentScope.stop")(function* (unit, options) {
-    if (!unit.startsWith("t3code-") || !unit.endsWith(".scope")) return;
+    if (!unit.startsWith("t2code-") || !unit.endsWith(".scope")) return;
     const scope = yield* systemd;
     if (scope === undefined) return;
     if (yield* stopExited(scope, unit, options)) return;
@@ -706,7 +713,7 @@ export const make = Effect.gen(function* () {
       return {
         ...agentScopeCommand({
           ...(owned && continuing
-            ? { command: shell, args: ["-c", HOLD_SCRIPT, "t3-agent", anchor(resolved), ...args] }
+            ? { command: shell, args: ["-c", HOLD_SCRIPT, "t2-agent", anchor(resolved), ...args] }
             : { command: anchor(resolved), args }),
           scope: systemdScope,
           shell,

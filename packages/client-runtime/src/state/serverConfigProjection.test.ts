@@ -1,13 +1,26 @@
-import { compactProviderModelCapabilities, type ServerConfig, type ServerConfigStreamEvent } from "@t2code/contracts/server";
-import { DEFAULT_SERVER_SETTINGS, diffServerSettingsWire, encodeSparseServerSettings } from "@t2code/contracts/settings";
-import { ServerConfigStreamSettingsUpdatedEvent } from "@t2code/contracts";
-import * as Schema from "effect/Schema";
+import {
+  compactProviderModelCapabilities,
+  type ServerConfig,
+  type ServerConfigStreamEvent,
+  ServerConfigStreamSettingsUpdatedEvent,
+} from "@t2code/contracts/server";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  diffServerSettingsWire,
+  encodeSparseServerSettings,
+} from "@t2code/contracts/settings";
+import {
+  DEFAULT_RESOLVED_KEYBINDINGS,
+  compileResolvedKeybindingsConfig,
+} from "@t2code/shared/keybindings";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
-import { applyServerConfigProjection, reuseUnchanged } from "./serverConfigProjection.ts";
-import { compactProviderModelCapabilities, diffServerSettingsWire, encodeSparseServerSettings } from "@t2code/contracts";
-import { DEFAULT_RESOLVED_KEYBINDINGS, compileResolvedKeybindingsConfig } from "@t2code/shared/keybindings";
-import { expandServerConfigStreamEvent } from "./serverConfigProjection.ts";
+import {
+  applyServerConfigProjection,
+  expandServerConfigStreamEvent,
+  reuseUnchanged,
+} from "./serverConfigProjection.ts";
+import * as Schema from "effect/Schema";
 
 describe("reuseUnchanged", () => {
   const provider = (checkedAt: string, skills: ReadonlyArray<string>) => ({

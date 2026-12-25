@@ -1,6 +1,5 @@
 import type { SpeechUpload } from "@t2code/shared/speech";
 import { expect, it, vi } from "vite-plus/test";
-import type { SpeechPcm } from "@t2code/shared/speech";
 import { createEnvironmentTranscriber } from "./environmentTranscriber";
 
 it("never uploads a recording whose grant changed while the phone decoded it", async () => {

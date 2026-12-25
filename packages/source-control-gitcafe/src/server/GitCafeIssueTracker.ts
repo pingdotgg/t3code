@@ -4,7 +4,12 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { IsoDateTime, PositiveInt, TrimmedNonEmptyString } from "@t2code/contracts/baseSchemas";
 import { IssueTrackerKind, type IssueComment, type IssueState } from "@t2code/contracts/issue";
-import { IssueTrackerError, type IssueScopeTarget, type IssueTrackerApi, type TrackerIssueSummary } from "@t2code/source-control-core/server/IssueTracker";
+import {
+  IssueTrackerError,
+  type IssueScopeTarget,
+  type IssueTrackerApi,
+  type TrackerIssueSummary,
+} from "@t2code/source-control-core/server/IssueTracker";
 
 import * as GitCafeApi from "./GitCafeApi.ts";
 import * as GitCafeHosts from "./gitCafeHosts.ts";

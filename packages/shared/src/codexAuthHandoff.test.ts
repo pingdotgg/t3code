@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { codexAuthorizationRequest, codexAuthDeliveryUrl, codexAuthHandoffUrl, codexCallbackUrl, readCodexAuthDelivery, readCodexAuthHandoff } from "./codexAuthHandoff.ts";
+import {
+  codexAuthorizationRequest,
+  codexAuthDeliveryUrl,
+  codexAuthHandoffUrl,
+  codexCallbackUrl,
+  readCodexAuthDelivery,
+  readCodexAuthHandoff,
+} from "./codexAuthHandoff.ts";
 
 const authorizationUrl = () => {
   const url = new URL("https://auth.openai.com/api/accounts/authorize");

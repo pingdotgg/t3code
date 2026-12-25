@@ -1,7 +1,9 @@
 import type { AssistantCitation } from "@t2code/contracts/assistantCitations";
 import { EnvironmentId, MessageId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { type AssistantCitation, EnvironmentId, MessageId, ThreadId } from "@t2code/contracts";
-import { serializeAssistantCitation, withAssistantCitationComment } from "@t2code/shared/assistantCitations";
+import {
+  serializeAssistantCitation,
+  withAssistantCitationComment,
+} from "@t2code/shared/assistantCitations";
 import { createRef, useState, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
@@ -10,7 +12,10 @@ import * as Option from "effect/Option";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import "~/index.css";
 import { act, render } from "../../../test/render";
-import { ComposerPromptEditorTiptap, type ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
+import {
+  ComposerPromptEditorTiptap,
+  type ComposerPromptEditorHandle,
+} from "../ComposerPromptEditorTiptap";
 import { ComposerContextActionsContext } from "../composerContextActions";
 import { chooseAudioDestination } from "../../speech/voiceConsent";
 import { HiddenThreadContext } from "./backgroundThread";

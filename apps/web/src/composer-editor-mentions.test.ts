@@ -5,7 +5,10 @@ import { serializeAssistantCitation } from "@t2code/shared/assistantCitations";
 import { composerMathRanges } from "@t2code/shared/composerInlineTokens";
 import { describe, expect, it } from "vite-plus/test";
 
-import { selectionTouchesMentionBoundary, splitPromptIntoComposerSegments } from "@t2code/client-runtime/composer-editor/mentions";
+import {
+  selectionTouchesMentionBoundary,
+  splitPromptIntoComposerSegments,
+} from "@t2code/client-runtime/composer-editor/mentions";
 import { formatTerminalContextReference } from "./lib/terminalContext";
 import { markdownMathRanges } from "./markdown/wordsHast";
 

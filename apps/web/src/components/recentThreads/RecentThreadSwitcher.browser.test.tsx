@@ -5,7 +5,15 @@ import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t2code/contracts/bas
 import type { EnvironmentMachineKind } from "@t2code/contracts/environment";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { compileResolvedKeybindingsConfig } from "@t2code/shared/keybindings";
-import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, redirect, RouterProvider } from "@tanstack/react-router";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  redirect,
+  RouterProvider,
+} from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";

@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- stable IDs are allocated by the platform cryptographic generator.
 import * as NodeCrypto from "node:crypto";
-import { EnvironmentId } from "@t2code/contracts";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as C from "@t2code/contracts/spaces";
 import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";

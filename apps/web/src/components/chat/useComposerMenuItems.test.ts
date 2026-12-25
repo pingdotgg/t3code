@@ -1,5 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
-import { ComposerContextId, EnvironmentId, ProviderDriverKind } from "@t2code/contracts";
+import { ComposerContextId } from "@t2code/contracts/composerContext";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
 import { SpaceBlockId, SpaceCursor, SpaceId, SpacePageId } from "@t2code/contracts/spaces";
 import { SpaceReferenceController, type SpaceSearchWindow } from "@t2code/client-runtime/spaces";
 const state = vi.hoisted(() => ({

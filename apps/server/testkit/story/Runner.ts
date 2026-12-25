@@ -1,6 +1,9 @@
 import { CommandId, MessageId, ProjectId, type ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import type { OrchestrationV2DomainEvent, OrchestrationV2StoredEvent } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2StoredEvent,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as Quiescence from "@t2code/shared/Quiescence";
 import * as Cause from "effect/Cause";

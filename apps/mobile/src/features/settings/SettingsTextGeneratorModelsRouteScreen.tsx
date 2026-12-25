@@ -9,7 +9,7 @@ import {
   type TextGeneratorModelRow,
   textGeneratorModelRows,
   textGeneratorModelsKey,
-} from "@t3tools/client-runtime/text-generators";
+} from "@t2code/client-runtime/text-generators";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Platform, View } from "react-native";

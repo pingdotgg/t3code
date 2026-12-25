@@ -16,7 +16,13 @@ import * as TestProviderHost from "@t2code/provider-testing/TestProviderHost";
 import type { ProviderReplayGate } from "@t2code/provider-testing/replayGate";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import type { OrchestratorV2ProviderReplayHarness } from "../../../testkit/ProviderReplayHarness.ts";
-import { type AcpReplayTranscript, AcpReplayTranscriptDecodeError, decodeAcpReplayTranscript, makeAcpReplayCompletenessAssertion, makeAcpReplayRuntime } from "./AcpAdapter.testkit.ts";
+import {
+  type AcpReplayTranscript,
+  AcpReplayTranscriptDecodeError,
+  decodeAcpReplayTranscript,
+  makeAcpReplayCompletenessAssertion,
+  makeAcpReplayRuntime,
+} from "./AcpAdapter.testkit.ts";
 
 const DEFAULT_FX_SETTINGS = Schema.decodeSync(FxSettings)({});
 const FX_INSTANCE_ID = ProviderInstanceId.make("fx");

@@ -1,14 +1,9 @@
-import {
-  MessageId,
-  type ModelSelection,
-  type OrchestrationMessageContext,
-  type OrchestrationV2Run,
-  ProjectId,
-  type ProviderInstanceId,
-  RunId,
-  ThreadId,
-  type Project,
-} from "@t2code/contracts";
+import { MessageId, ProjectId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import type { OrchestrationMessageContext } from "@t2code/contracts/composerContext";
+import type { OrchestrationV2Run } from "@t2code/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { Project } from "@t2code/contracts/project";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

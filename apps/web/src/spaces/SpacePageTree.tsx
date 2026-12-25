@@ -14,7 +14,7 @@ import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { Link, useParams } from "@tanstack/react-router";
 import { ChevronRightIcon } from "lucide-react";
 import { SpacePageGlyph } from "./SpacePageGlyph";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceId, SpacePageId } from "@t2code/contracts/spaces";
 import { canBrowseSpaces } from "@t2code/client-runtime/state/spaces";
 import { useEnvironment } from "../state/environments";

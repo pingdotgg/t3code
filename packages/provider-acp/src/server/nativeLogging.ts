@@ -7,7 +7,10 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import type * as ProviderEventLoggers from "@t2code/provider-core/server/ProviderEventLoggers";
-import { structuralProtocolMethod, summarizeNativeProtocolPayload } from "@t2code/provider-core/server/nativeProtocolLogging";
+import {
+  structuralProtocolMethod,
+  summarizeNativeProtocolPayload,
+} from "@t2code/provider-core/server/nativeProtocolLogging";
 import type * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
 
 function formatRequestLogPayload(event: AcpSessionRuntime.AcpSessionRequestLogEvent) {

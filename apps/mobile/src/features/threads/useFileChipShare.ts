@@ -11,7 +11,10 @@ import { useMessages, msg, useGT } from "gt-react-native";
 import { useEffect, useRef } from "react";
 import { AccessibilityInfo, Platform, ToastAndroid } from "react-native";
 
-import { downloadAndShareAttachment, downloadAttachmentForPreview } from "../../lib/attachmentDownload";
+import {
+  downloadAndShareAttachment,
+  downloadAttachmentForPreview,
+} from "../../lib/attachmentDownload";
 import { mediaLibraryKind, saveToMediaLibrary } from "../../lib/saveToMediaLibrary";
 import { assetEnvironment } from "../../state/assets";
 import { usePreparedConnection } from "../../state/session";

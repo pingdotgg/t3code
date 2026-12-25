@@ -1,6 +1,18 @@
 import { EasDeviceHostConfig, SimlockDeviceHostConfig } from "@t2code/contracts/device";
-import type { ProviderInstanceConfig, ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { AntigravitySettings, ClaudeSettings, CloudSpeechCredentials, CodexSettings, TextGeneratorConfig, UsageLimitSourceConfig, secretSettingsFields, type ServerSettings } from "@t2code/contracts/settings";
+import type {
+  ProviderInstanceConfig,
+  ProviderInstanceId,
+} from "@t2code/contracts/providerInstance";
+import {
+  AntigravitySettings,
+  ClaudeSettings,
+  CloudSpeechCredentials,
+  CodexSettings,
+  TextGeneratorConfig,
+  UsageLimitSourceConfig,
+  secretSettingsFields,
+  type ServerSettings,
+} from "@t2code/contracts/settings";
 import { type SettingsSecretValue, isSecretReference } from "@t2code/contracts/settingsSecretValue";
 import type { UsageLimitSourceId } from "@t2code/contracts/usageLimitSourceId";
 import * as Predicate from "effect/Predicate";
@@ -10,7 +22,12 @@ import { kiroClient } from "@t2code/provider-kiro/client";
 import { museClient } from "@t2code/provider-muse/client";
 import { openCodeClient } from "@t2code/provider-opencode/client";
 import { piClient } from "@t2code/provider-pi/client";
-import { readSecretFieldValues, SOURCE_CONTROL_HOST_SECRET_FIELDS, sourceControlHostSecretName, writeSecretFieldValues } from "./sourceControl/sourceControlHostSecrets.ts";
+import {
+  readSecretFieldValues,
+  SOURCE_CONTROL_HOST_SECRET_FIELDS,
+  sourceControlHostSecretName,
+  writeSecretFieldValues,
+} from "./sourceControl/sourceControlHostSecrets.ts";
 
 export const SECRET_REDACTED = "\u2022\u2022\u2022\u2022\u2022\u2022";
 

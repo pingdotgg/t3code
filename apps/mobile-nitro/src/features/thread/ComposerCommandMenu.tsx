@@ -1,29 +1,72 @@
 import { MACHINE_SYMBOLS } from "@t2code/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import { appThreadOpens } from "@t2code/client-runtime/state/thread-search";
-import { type ComposerEnvironmentCandidate, matchComposerEnvironmentItems, matchComposerProjectItems, matchComposerThreadItems } from "@t2code/client-runtime/composerThreadItems";
+import {
+  type ComposerEnvironmentCandidate,
+  matchComposerEnvironmentItems,
+  matchComposerProjectItems,
+  matchComposerThreadItems,
+} from "@t2code/client-runtime/composerThreadItems";
 import { offersLinkedEnvironments } from "@t2code/client-runtime/link-request";
 import { projectPanelPath } from "@t2code/client-runtime/project-entry-path";
 import { pullRequestComposerContext } from "@t2code/client-runtime/pull-request-agent-tasks";
 import { threadPullRequestKeyOf } from "@t2code/client-runtime/thread-pull-requests";
-import { formatComposerModelMention, rankComposerModelMentions } from "@t2code/client-runtime/composer-model-mentions";
-import { dedupeProviderSkillsByName, getProviderSkillsForSlashMenu, getProviderSlashCommandsForSlashMenu, isProviderSkillUserInvocable, providerSkillHasFile, providerSkillSearchText, type ProviderSkillSourceKind, resolveProviderSkillSourceKind, resolveProviderSkillsForCwd, resolveProviderSlashCommandsForCwd, dedupeSlashMenuItems } from "@t2code/client-runtime/providerSkills";
+import {
+  formatComposerModelMention,
+  rankComposerModelMentions,
+} from "@t2code/client-runtime/composer-model-mentions";
+import {
+  dedupeProviderSkillsByName,
+  dedupeSlashMenuItems,
+  getProviderSkillsForSlashMenu,
+  getProviderSlashCommandsForSlashMenu,
+  isProviderSkillUserInvocable,
+  providerSkillHasFile,
+  providerSkillSearchText,
+  type ProviderSkillSourceKind,
+  resolveProviderSkillSourceKind,
+  resolveProviderSkillsForCwd,
+  resolveProviderSlashCommandsForCwd,
+} from "@t2code/client-runtime/providerSkills";
 import { AuthFilesystemReadScope } from "@t2code/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
-import type { ComposerContextRecord, PullRequestContextMetadata } from "@t2code/contracts/composerContext";
+import type {
+  ComposerContextRecord,
+  PullRequestContextMetadata,
+} from "@t2code/contracts/composerContext";
 import type { EnvironmentMachineKind, ScopedThreadRef } from "@t2code/contracts/environment";
 import type { ProjectSearchEntriesResult } from "@t2code/contracts/project";
 import type { PullRequestListResult } from "@t2code/contracts/pullRequest";
-import { resolveEnvironmentMachineKind, type ServerProvider, type ServerProviderSkill, type ServerProviderSlashCommand } from "@t2code/contracts/server";
+import {
+  resolveEnvironmentMachineKind,
+  type ServerProvider,
+  type ServerProviderSkill,
+  type ServerProviderSlashCommand,
+} from "@t2code/contracts/server";
 import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
-import { composerPullRequestsFromLinks, filterComposerPullRequestMatches, withLinkedComposerPullRequestsFirst } from "@t2code/shared/composerPullRequestMatches";
-import { formatComposerContextReference, threadContextRecord } from "@t2code/shared/composerContextReferences";
-import { type ComposerTrigger, type ComposerTriggerKind, serializeComposerFileLink } from "@t2code/shared/composerTrigger";
+import {
+  composerPullRequestsFromLinks,
+  filterComposerPullRequestMatches,
+  withLinkedComposerPullRequestsFirst,
+} from "@t2code/shared/composerPullRequestMatches";
+import {
+  formatComposerContextReference,
+  threadContextRecord,
+} from "@t2code/shared/composerContextReferences";
+import {
+  type ComposerTrigger,
+  type ComposerTriggerKind,
+  serializeComposerFileLink,
+} from "@t2code/shared/composerTrigger";
 import { sanitizeComposerContextLabel } from "@t2code/shared/composerContextReferences";
 import { formatProviderSkillDisplayName } from "@t2code/shared/inlineSkills";
 import { foldSearchText } from "@t2code/shared/path";
 import { foldPullRequestCompletionSearch } from "@t2code/shared/pullRequestComposerTrigger";
-import { insertRankedSearchResult, normalizeSearchQuery, scoreQueryMatch } from "@t2code/shared/searchRanking";
+import {
+  insertRankedSearchResult,
+  normalizeSearchQuery,
+  scoreQueryMatch,
+} from "@t2code/shared/searchRanking";
 import { USAGE_LIMITS_COMMAND } from "@t2code/shared/usageLimits";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -41,7 +84,12 @@ import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { randomUUID } from "../../platform/native.ts";
 import { draftImportsPending, readDraftAttachments } from "../../state/composerAttachments.ts";
-import { addComposerDraftRecord, composerDraftContext, readComposerDraft, setFreshSessionPending } from "../../state/composerDrafts.ts";
+import {
+  addComposerDraftRecord,
+  composerDraftContext,
+  readComposerDraft,
+  setFreshSessionPending,
+} from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { formatQueryError, pullRequests } from "../../state/forge.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
@@ -49,7 +97,11 @@ import { projectEnvironment } from "../../state/projects.ts";
 import { providerWorkspaceSnapshotRefresh } from "../../state/providerWorkspace.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
-import { environmentProjects, environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
+import {
+  environmentProjects,
+  environmentThreadDetails,
+  environmentThreadShells,
+} from "../../state/threads.ts";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";

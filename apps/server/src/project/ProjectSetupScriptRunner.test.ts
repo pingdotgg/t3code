@@ -5,7 +5,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
 import { ProjectId } from "@t2code/contracts/baseSchemas";
 import type { TerminalEvent, TerminalSessionSnapshot } from "@t2code/contracts/terminal";
-import { ProjectId, type TerminalEvent, type TerminalSessionSnapshot } from "@t2code/contracts";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as PtyAdapter from "@t2code/shared/PtyAdapter";
 import { SpawnExecutableResolution } from "@t2code/shared/shell";
@@ -21,7 +20,6 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
-
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import * as ServerConfig from "../config.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
@@ -671,12 +669,12 @@ describe.skipIf(!pwshAvailable)("PowerShell setup completion", () => {
     { name: "an explicit exit", command: "Write-Output started\r\nexit 5", exitCode: 5 },
     {
       name: "a missing command before an exit",
-      command: "t3-missing-command\r\nexit $LASTEXITCODE",
+      command: "t2-missing-command\r\nexit $LASTEXITCODE",
       exitCode: 1,
     },
     {
       name: "a failed cmdlet beside an exit not taken",
-      command: "if ($false) { exit 2 }\r\nGet-Item ./.t3-missing-path",
+      command: "if ($false) { exit 2 }\r\nGet-Item ./.t2-missing-path",
       exitCode: 1,
     },
     {

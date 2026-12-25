@@ -1,6 +1,10 @@
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { ClaudeSettings, CodexSettings } from "@t2code/contracts/settings";
-import { AcpProviderCapabilities, makeAcpAdapter, type AcpAdapterFlavor } from "@t2code/provider-acp/server/adapter";
+import {
+  AcpProviderCapabilities,
+  makeAcpAdapter,
+  type AcpAdapterFlavor,
+} from "@t2code/provider-acp/server/adapter";
 import { AcpScript, makeAcpContractDriver } from "@t2code/provider-acp/testing";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import * as AdapterContract from "@t2code/provider-testing/adapterContract";
@@ -18,10 +22,18 @@ import * as ServerSettings from "../../serverSettings.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { makeAntigravityAdapter } from "./AntigravityAdapter.ts";
 import * as ClaudeAdapter from "./ClaudeAdapter.ts";
-import { claudeRunnerError, makeFakeClaudeQueryRunner, type FakeClaudeQueryOptions } from "./ClaudeQueryFake.ts";
+import {
+  claudeRunnerError,
+  makeFakeClaudeQueryRunner,
+  type FakeClaudeQueryOptions,
+} from "./ClaudeQueryFake.ts";
 import { CODEX_DEFAULT_INSTANCE_ID, CODEX_DRIVER_KIND } from "./CodexAdapterSupport.ts";
 import * as CodexAdapter from "./CodexAdapter.ts";
-import { codexTransportError, makeFakeCodexClient, type FakeCodexClientOptions } from "./CodexFakeClient.ts";
+import {
+  codexTransportError,
+  makeFakeCodexClient,
+  type FakeCodexClientOptions,
+} from "./CodexFakeClient.ts";
 
 const GENERIC_ACP_DRIVER = ProviderDriverKind.make("acpRegistry");
 

@@ -1,6 +1,16 @@
 import { MACHINE_SYMBOLS } from "@t2code/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
-import { connectionCatalogDisplayUrl, connectionDiagnosisText, type ConnectionDiagnosis, type EnvironmentConnectionPhase, type EnvironmentPresentation, hasRelayRoute, hasSavedBearerRoute, hostFreezeNotice, orchestrationProtocolCompatibilityError } from "@t2code/client-runtime/connection";
+import {
+  connectionCatalogDisplayUrl,
+  connectionDiagnosisText,
+  type ConnectionDiagnosis,
+  type EnvironmentConnectionPhase,
+  type EnvironmentPresentation,
+  hasRelayRoute,
+  hasSavedBearerRoute,
+  hostFreezeNotice,
+  orchestrationProtocolCompatibilityError,
+} from "@t2code/client-runtime/connection";
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import { Discovery, relayOfflineReasonMessage } from "@t2code/client-runtime/relay";
 import { runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
@@ -14,15 +24,29 @@ import { Text, TextInput, View } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
-import { availableRelayEnvironmentsAtom, cloudAccountAtom, connectRelayEnvironment, relayEnvironmentDiscovery } from "../../state/cloud.ts";
-import { environmentCatalog, environmentPresentations, updateBearerConnection } from "../../state/environments.ts";
+import {
+  availableRelayEnvironmentsAtom,
+  cloudAccountAtom,
+  connectRelayEnvironment,
+  relayEnvironmentDiscovery,
+} from "../../state/cloud.ts";
+import {
+  environmentCatalog,
+  environmentPresentations,
+  updateBearerConnection,
+} from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
-import { connectionDiagnosis, connectionState, environmentStatusText, phaseColor } from "./environmentStatus.ts";
+import {
+  connectionDiagnosis,
+  connectionState,
+  environmentStatusText,
+  phaseColor,
+} from "./environmentStatus.ts";
 import { openAccount } from "./T2ConnectProfilePage.tsx";
 
 export function StatusDot(props: {

@@ -1,7 +1,13 @@
 import type { PreviewAnnotationPoint } from "@t2code/contracts/ipc";
 import { describe, expect, it } from "vite-plus/test";
 
-import { addStrokePoint, openStrokePath, startStroke, strokeBounds, STROKE_SEGMENTS_PER_PATH } from "./AnnotationStroke.ts";
+import {
+  addStrokePoint,
+  openStrokePath,
+  startStroke,
+  strokeBounds,
+  STROKE_SEGMENTS_PER_PATH,
+} from "./AnnotationStroke.ts";
 
 // The Draw tool used to rebuild the whole path and rescan every point on each move.
 const fullPath = (points: ReadonlyArray<PreviewAnnotationPoint>): string => {

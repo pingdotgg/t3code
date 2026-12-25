@@ -1,11 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import { ProviderContinuationRequests } from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
+import { ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
+import { ProviderContinuationRequests } from "@t2code/provider-core/server/ProviderContinuationRequests";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import * as AdapterHarness from "@t2code/provider-testing/adapterHarness";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Redacted from "effect/Redacted";
@@ -583,7 +583,7 @@ describe("CopilotAdapter", () => {
           );
           assert.equal(steer.status, "cancelled");
 
-          // Copilot then reads it anyway, but T3 has already sent it again as the next turn.
+          // Copilot then reads it anyway, but T2 has already sent it again as the next turn.
           copilot.session.emit("user.message", { content: "Also this", clientTurnId: messageId });
           copilot.session.say("Late answer");
           copilot.session.idle();

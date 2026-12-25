@@ -16,31 +16,38 @@ import * as WorkspacePaths from "./WorkspacePaths.ts";
 import { fileContentRevision } from "@t2code/shared/fileContentRevision";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { symlinksSupported } from "@t2code/shared/testing/symlinks";
-// oxlint-disable effecttsgo/node-builtin-import -- vi-mocks the real fs/promises reads to fake short reads
+// oxlint-disable effecttsgo/node-builtin-import -- patches node:fs/promises to fake disk behavior
 import * as NodeChildProcess from "node:child_process";
-import * as NodeFSP from "node:fs/promises";
+import type * as NodeFSP from "node:fs/promises";
 import { makeFakeWslHost } from "../testUtils/fakeWsl.ts";
-import { vi } from "vite-plus/test";
 
-vi.mock("node:fs/promises", async (importOriginal) => {
-  const actual = await importOriginal<typeof NodeFSP>();
-  return { ...actual, realpath: vi.fn(actual.realpath), open: vi.fn(actual.open) };
-});
-
+// Short reads are faked through node:fs/promises, whose ESM exports follow the CommonJS object.
 const injectShortReads = Effect.fn("injectShortReads")(function* (target: string) {
-  const native = yield* Effect.promise(() => vi.importActual<typeof NodeFSP>("node:fs/promises"));
-  const open = vi.mocked(NodeFSP.open).mockImplementation(async (path, flags, mode) => {
-    const handle = await native.open(path, flags, mode);
-    if (path === target) {
-      const read = handle.read.bind(handle);
-      Object.defineProperty(handle, "read", {
-        value: (buffer: Uint8Array, offset: number, length: number, position: number) =>
-          read(buffer, offset, Math.min(length, 2), position),
-      });
-    }
-    return handle;
-  });
-  yield* Effect.addFinalizer(() => Effect.sync(() => open.mockImplementation(native.open)));
+  const fsPromises: { open: typeof NodeFSP.open } = NodeModule.createRequire(import.meta.url)(
+    "node:fs/promises",
+  );
+  const { open } = fsPromises;
+  yield* Effect.acquireRelease(
+    Effect.sync(() => {
+      fsPromises.open = async (path, flags, mode) => {
+        const handle = await open(path, flags, mode);
+        if (path === target) {
+          const read = handle.read.bind(handle);
+          Object.defineProperty(handle, "read", {
+            value: (buffer: Uint8Array, offset: number, length: number, position: number) =>
+              read(buffer, offset, Math.min(length, 2), position),
+          });
+        }
+        return handle;
+      };
+      NodeModule.syncBuiltinESMExports();
+    }),
+    () =>
+      Effect.sync(() => {
+        fsPromises.open = open;
+        NodeModule.syncBuiltinESMExports();
+      }),
+  );
 });
 
 const whitespaceFilePaths =

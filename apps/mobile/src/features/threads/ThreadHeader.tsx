@@ -1,18 +1,26 @@
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
-import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
-import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { useState } from "react";
 import { View } from "react-native";
 import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
-import { threadTitleSnoozes, threadTitleActions, threadTitleDeadline } from "@t2code/client-runtime/state/thread-list";
+import {
+  threadTitleSnoozes,
+  threadTitleActions,
+  threadTitleDeadline,
+} from "@t2code/client-runtime/state/thread-list";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { serverEnvironment } from "../../state/server";
 import { shellEnvironment } from "../../state/shell";
-import { readEnvironmentScope, useEnvironmentScope, useEnvironmentScopeDenied } from "../../state/session";
+import {
+  readEnvironmentScope,
+  useEnvironmentScope,
+  useEnvironmentScopeDenied,
+} from "../../state/session";
 import { useNowAfter } from "../../lib/clock";
 import { useThreadListActions } from "../home/useThreadListActions";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
@@ -21,10 +29,17 @@ import { useAtomCommand } from "../../state/use-atom-command";
 
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarAction, AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
-import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../layout/AdaptiveWorkspaceLayout";
+import {
+  useAdaptiveWorkspaceLayout,
+  useWorkspacePaneState,
+} from "../layout/AdaptiveWorkspaceLayout";
 import type { ThreadInspectorMode } from "./thread-inspector-navigation";
 import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
-import { threadTerminalMenu, useThreadGitMenuDefinition, type ThreadGitControlsProps } from "./ThreadGitControls";
+import {
+  threadTerminalMenu,
+  useThreadGitMenuDefinition,
+  type ThreadGitControlsProps,
+} from "./ThreadGitControls";
 
 export function ThreadHeader(props: {
   readonly thread?: EnvironmentThreadShell;

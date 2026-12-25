@@ -16,7 +16,7 @@ import {
   SpacePropertyId,
   type SpaceDataSource,
 } from "@t2code/contracts/spaces";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type {
   SpaceDatabaseQueryInput,
   SpaceDatabaseRow,

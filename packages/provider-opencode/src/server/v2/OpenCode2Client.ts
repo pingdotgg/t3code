@@ -15,7 +15,20 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
-import { EXECUTION_ENDS, imagePreviewMime, NativeImageJob, OpenCode2Client, OpenCode2ImageError, OpenCode2SilentStreamError, ScriptJobs, ShellJobs, type OpenCode2Api, type OpenCode2StreamEvent, type OpenCode2UnreadableStart, type OpenCode2UnreadableTerminal } from "./OpenCode2ClientService.ts";
+import {
+  EXECUTION_ENDS,
+  imagePreviewMime,
+  NativeImageJob,
+  OpenCode2Client,
+  OpenCode2ImageError,
+  OpenCode2SilentStreamError,
+  ScriptJobs,
+  ShellJobs,
+  type OpenCode2Api,
+  type OpenCode2StreamEvent,
+  type OpenCode2UnreadableStart,
+  type OpenCode2UnreadableTerminal,
+} from "./OpenCode2ClientService.ts";
 export {
   imagePreviewMime,
   OpenCode2Client,

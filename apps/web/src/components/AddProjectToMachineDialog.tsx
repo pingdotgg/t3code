@@ -2,13 +2,23 @@ import { pastedSecretReferenceFiles } from "@t2code/client-runtime/secret-reques
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import { useParams } from "@tanstack/react-router";
 import { scopeProjectRef } from "@t2code/client-runtime/environment";
-import { getAddProjectInitialQuery, getCloneDestinationPath, getCloneDirectoryPath, projectSubdirectory } from "@t2code/client-runtime/operations/projects";
+import {
+  getAddProjectInitialQuery,
+  getCloneDestinationPath,
+  getCloneDirectoryPath,
+  projectSubdirectory,
+} from "@t2code/client-runtime/operations/projects";
 import { resolvePastedPath } from "@t2code/shared/path";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t2code/contracts/environment";
 import type { ProjectIgnoredFile } from "@t2code/contracts/project";
 import { resolveEnvironmentMachineKind } from "@t2code/contracts/server";
-import { type CloneProtocol, cloneUrlForProtocol, cloneUrlProtocol, withoutRemoteUrlCredentials } from "@t2code/shared/cloneUrl";
+import {
+  type CloneProtocol,
+  cloneUrlForProtocol,
+  cloneUrlProtocol,
+  withoutRemoteUrlCredentials,
+} from "@t2code/shared/cloneUrl";
 import { ArrowRightIcon } from "lucide-react";
 import { useId, useState } from "react";
 import { useMessages, T, useGT, Var, plural, part } from "gt-react";
@@ -18,7 +28,12 @@ import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { useAddProjectTargets } from "../hooks/useAddProjectTargets";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
-import { COPIED_FILES_MAX_COUNT, COPYABLE_FILE_MAX_BYTES, addProjectToMachine, isDefaultCopiedFile } from "../lib/addProjectToMachine";
+import {
+  COPIED_FILES_MAX_COUNT,
+  COPYABLE_FILE_MAX_BYTES,
+  addProjectToMachine,
+  isDefaultCopiedFile,
+} from "../lib/addProjectToMachine";
 import { formatBytes } from "../lib/formatBytes";
 import { seedDraftModelSelection } from "../lib/seedDraftModelSelection";
 import { newProjectId } from "../lib/utils";
@@ -31,7 +46,15 @@ import { useEnvironmentQuery } from "../state/query";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
-import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "./ui/dialog";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "./ui/dialog";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
 import { MiddleTruncate } from "./ui/middle-truncate";

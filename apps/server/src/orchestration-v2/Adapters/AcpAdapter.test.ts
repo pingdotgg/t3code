@@ -4,16 +4,54 @@ import * as NodePath from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";
 import { McpServerName } from "@t2code/contracts/agentTools";
-import { CheckpointId, EnvironmentId, ProviderSessionId, ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  CheckpointId,
+  EnvironmentId,
+  ProviderSessionId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import type { OrchestrationV2ProviderThread, OrchestrationV2TurnItem, OrchestrationV2UserInputQuestion } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2ProviderThread,
+  OrchestrationV2TurnItem,
+  OrchestrationV2UserInputQuestion,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ProviderUserInputAnswers, RuntimeMode } from "@t2code/contracts/providerPolicy";
-import { ACP_EMPTY_OPTION_VALUE, ACP_LITERAL_EMPTY_OPTION_VALUE } from "@t2code/provider-acp/server/sessionConfig";
+import {
+  ACP_EMPTY_OPTION_VALUE,
+  ACP_LITERAL_EMPTY_OPTION_VALUE,
+} from "@t2code/provider-acp/server/sessionConfig";
 import type * as AcpSessionRuntime from "@t2code/provider-acp/server/AcpSessionRuntime";
-import { AcpProviderCapabilities, type AcpAdapterExtensionContext, type AcpAdapterFlavor, type AcpAdapterOptions, type AcpPromptBackgroundActivity, acpPerTurnPromptUsage, acpScopedNativeId, acpToolCallDiffPatch, makeAcpAdapter } from "@t2code/provider-acp/server/adapter";
-import { acpRequestError, acpTransportError, defaultAcpInitializeResult, makeFakeAcpRuntime, type FakeAcpRuntimeAttachment, type FakeAcpRuntimeController, type FakeAcpRuntimeOptions } from "@t2code/provider-acp/testing";
-import { acpRegistryPromptFailure, extractCopilotSubagentUpdate, extractDevinSubagentUpdate, makeCopilotSubagentRouting, normalizeDevinSessionUpdate, normalizeDevinToolCall, registerMistralVibeAcpExtensions } from "@t2code/provider-acp-registry/testing";
+import {
+  AcpProviderCapabilities,
+  type AcpAdapterExtensionContext,
+  type AcpAdapterFlavor,
+  type AcpAdapterOptions,
+  type AcpPromptBackgroundActivity,
+  acpPerTurnPromptUsage,
+  acpScopedNativeId,
+  acpToolCallDiffPatch,
+  makeAcpAdapter,
+} from "@t2code/provider-acp/server/adapter";
+import {
+  acpRequestError,
+  acpTransportError,
+  defaultAcpInitializeResult,
+  makeFakeAcpRuntime,
+  type FakeAcpRuntimeAttachment,
+  type FakeAcpRuntimeController,
+  type FakeAcpRuntimeOptions,
+} from "@t2code/provider-acp/testing";
+import {
+  acpRegistryPromptFailure,
+  extractCopilotSubagentUpdate,
+  extractDevinSubagentUpdate,
+  makeCopilotSubagentRouting,
+  normalizeDevinSessionUpdate,
+  normalizeDevinToolCall,
+  registerMistralVibeAcpExtensions,
+} from "@t2code/provider-acp-registry/testing";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import { t2AcpPromptWithInstructions } from "@t2code/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t2code/provider-core/server/runtimeInstructions";
@@ -48,7 +86,10 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import { makeTurnInput } from "./AcpAdapter.testkit.ts";
-import { antigravityApprovalPresentation, normalizeAntigravityToolCall } from "../../provider/acp/AntigravityProtocol.ts";
+import {
+  antigravityApprovalPresentation,
+  normalizeAntigravityToolCall,
+} from "../../provider/acp/AntigravityProtocol.ts";
 
 const layerTest = AdapterHarness.testLayer();
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -3266,7 +3307,7 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("does not resend delivered T3 instructions when the native session is reopened", () =>
+  it.effect("does not resend delivered T2 instructions when the native session is reopened", () =>
     Effect.gen(function* () {
       const open = (initialNativeThreadId?: string) =>
         openAcpHarness({
@@ -3277,7 +3318,7 @@ describe("AcpAdapter", () => {
       const delivered = yield* Effect.gen(function* () {
         const acp = yield* open();
         yield* acp.thread.turn("Say hi");
-        assert.include(promptText(acp.controller().prompts().at(-1)), "<t3_code_instructions>");
+        assert.include(promptText(acp.controller().prompts().at(-1)), "<t2_code_instructions>");
         return acp.thread.currentProviderThread();
       }).pipe(Effect.scoped);
 
@@ -3294,7 +3335,7 @@ describe("AcpAdapter", () => {
       yield* reopened.harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 2);
       const prompt = promptText(reopened.controller().prompts().at(-1));
       assert.include(prompt, "Say bye");
-      assert.notInclude(prompt, "<t3_code_instructions>");
+      assert.notInclude(prompt, "<t2_code_instructions>");
       assert.notInclude(prompt, "<runtime_info>");
 
       // A compaction before the reopened session's first prompt must survive the next reopen too.
@@ -3315,7 +3356,7 @@ describe("AcpAdapter", () => {
       );
       yield* afterCompaction.harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 3);
       const resent = promptText(afterCompaction.controller().prompts().at(-1));
-      assert.include(resent, "<t3_code_instructions>");
+      assert.include(resent, "<t2_code_instructions>");
     }).pipe(Effect.provide(layerTest)),
   );
 

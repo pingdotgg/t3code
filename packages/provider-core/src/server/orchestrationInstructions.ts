@@ -114,7 +114,7 @@ export interface T2AcpInstructionState {
   readonly toolExposure?: McpToolExposureMode | undefined;
 }
 
-export function t3AcpInstructions(state: T2AcpInstructionState): string {
+export function t2AcpInstructions(state: T2AcpInstructionState): string {
   return [
     state.interactionMode === "plan"
       ? T2_CODE_ACP_PLAN_MODE_INSTRUCTIONS
@@ -148,7 +148,7 @@ export function t2AcpPromptWithInstructions(input: {
   ) {
     return input.prompt;
   }
-  return `<t2_code_instructions>\n${t3AcpInstructions(input.state)}\n</t2_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
+  return `<t2_code_instructions>\n${t2AcpInstructions(input.state)}\n</t2_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
 }
 
 const T2_PROMPT_START = /^<t2_code(?:_orchestration)?_instructions>/;

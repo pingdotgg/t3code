@@ -19,6 +19,7 @@ const config: RelayConfiguration.RelayConfiguration["Service"] = {
     environment: "sandbox",
   },
   clerkSecretKey: Redacted.make("clerk-secret"),
+  managedEndpointConnectorTokenKey: Redacted.make("connector-token-key"),
   clerkPublishableKey: "pk_test_test",
   clerkJwtAudience: "t2-code-relay",
   apnsDeliveryJobSigningSecret: Redacted.make("apns-job-secret"),

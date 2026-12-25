@@ -1,7 +1,14 @@
 import { AuthStandardClientScopes } from "@t2code/contracts/auth";
 import { CommandId, ProjectId } from "@t2code/contracts/baseSchemas";
-import { EnvironmentHttpCommonError, EnvironmentRequestInvalidError } from "@t2code/contracts/environmentHttp";
-import { PROJECT_TRACKED_FOLDERS_MAX, type ProjectMutation, type ProjectSnapshot } from "@t2code/contracts/project";
+import {
+  EnvironmentHttpCommonError,
+  EnvironmentRequestInvalidError,
+} from "@t2code/contracts/environmentHttp";
+import {
+  PROJECT_TRACKED_FOLDERS_MAX,
+  type ProjectMutation,
+  type ProjectSnapshot,
+} from "@t2code/contracts/project";
 import { expandHomePath } from "@t2code/provider-core/server/pathExpansion";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { normalizeFileMetadataPath } from "@t2code/shared/path";

@@ -1,12 +1,25 @@
 import type { AssetResource } from "@t2code/contracts/assets";
 import type { ThreadId } from "@t2code/contracts/baseSchemas";
-import { audioMimeTypeFromExtension, mediaMimeType, mediaMimeTypeFromExtension } from "@t2code/shared/mediaPreview";
+import {
+  audioMimeTypeFromExtension,
+  mediaMimeType,
+  mediaMimeTypeFromExtension,
+} from "@t2code/shared/mediaPreview";
 
-import { classifyMarkdownImageSource, markdownImageSourceFragment, type MarkdownImageSource } from "./markdownImages.ts";
+import {
+  classifyMarkdownImageSource,
+  markdownImageSourceFragment,
+  type MarkdownImageSource,
+} from "./markdownImages.ts";
 import { fileBasename } from "@t2code/shared/path";
 import { splitFilePathPosition } from "@t2code/shared/fileLinks";
 import { splitMarkdownLinkSearchAndHash } from "@t2code/shared/markdownLinks";
-import { mediaFileReference, mediaReferenceFileName, mediaUrlReference, type MediaReference } from "./mediaReference.ts";
+import {
+  mediaFileReference,
+  mediaReferenceFileName,
+  mediaUrlReference,
+  type MediaReference,
+} from "./mediaReference.ts";
 
 export type MediaSourceResource = Extract<AssetResource, { readonly _tag: "media-file" }>;
 

@@ -3,7 +3,10 @@ import type { ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
 import { assertSemanticProjectionIntegrity, projectionFor, runTexts } from "../shared.ts";
-import { CLAUDE_BACKGROUND_SUBAGENT_LIFECYCLE_RESUME_PROMPT, CLAUDE_BACKGROUND_SUBAGENT_LIFECYCLE_STOP_PROMPT } from "../claude_background_subagent_lifecycle/input.ts";
+import {
+  CLAUDE_BACKGROUND_SUBAGENT_LIFECYCLE_RESUME_PROMPT,
+  CLAUDE_BACKGROUND_SUBAGENT_LIFECYCLE_STOP_PROMPT,
+} from "../claude_background_subagent_lifecycle/input.ts";
 
 export function assertClaudeBackgroundWakeBeforeQueuedPromptNoEchoOutput(
   result: OrchestratorV2ScenarioResult,

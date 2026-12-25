@@ -13,7 +13,11 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as EnvironmentRegistry from "../connection/registry.ts";
-import { EnvironmentRpcSubscriptionObserver, type EnvironmentRpcSubscriptionObservation, request } from "./client.ts";
+import {
+  EnvironmentRpcSubscriptionObserver,
+  type EnvironmentRpcSubscriptionObservation,
+  request,
+} from "./client.ts";
 
 const REPORT_INTERVAL_MS = 75_000;
 // Capped tightly so a stalled lookup cannot push renewals past the 120s lease.

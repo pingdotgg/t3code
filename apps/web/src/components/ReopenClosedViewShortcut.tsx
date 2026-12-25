@@ -1,6 +1,10 @@
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
-import { scopeProjectRef, scopedThreadKey, scopeThreadRef } from "@t2code/client-runtime/environment";
+import {
+  scopeProjectRef,
+  scopedThreadKey,
+  scopeThreadRef,
+} from "@t2code/client-runtime/environment";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { OrchestrationV2ThreadFamily } from "@t2code/contracts/orchestrationV2";
@@ -20,8 +24,20 @@ import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
-import { planNextReopen, issuesSearchForRestore, pullRequestsSearchForRestore, reopenClosedView } from "../reopenClosedView";
-import { ISSUES_PANEL_REF, PULL_REQUESTS_PANEL_REF, selectActiveRightPanel, selectSelectedRightPanelSurface, selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
+import {
+  planNextReopen,
+  issuesSearchForRestore,
+  pullRequestsSearchForRestore,
+  reopenClosedView,
+} from "../reopenClosedView";
+import {
+  ISSUES_PANEL_REF,
+  PULL_REQUESTS_PANEL_REF,
+  selectActiveRightPanel,
+  selectSelectedRightPanelSurface,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "../rightPanelStore";
 import { blockConfirmationShortcut } from "../shortcuts/dispatcher";
 import { serverEnvironment } from "../state/server";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -32,7 +48,11 @@ import { environmentShell } from "../state/shell";
 import { threadFamilies } from "../state/threads";
 import { useAtomCommand } from "../state/use-atom-command";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
-import { buildDraftThreadRouteParams, buildThreadRouteParams, resolveThreadRouteTarget } from "../threadRoutes";
+import {
+  buildDraftThreadRouteParams,
+  buildThreadRouteParams,
+  resolveThreadRouteTarget,
+} from "../threadRoutes";
 import { toastManager } from "./ui/toast";
 import { readIssueListPreferences } from "./issue/issueListPreferences";
 import { readPullRequestListPreferences } from "./pullRequest/pullRequestListPreferences";

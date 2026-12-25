@@ -3,7 +3,12 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- FileSystem.realPath is Node's JS realpath; museCanonicalPath needs the native one.
 import * as NodeFSP from "node:fs/promises";
 
-import { spawnMspConnection, type Connection, type ProcessExit, type SpawnedMspConnection } from "@muse-code/sdk";
+import {
+  spawnMspConnection,
+  type Connection,
+  type ProcessExit,
+  type SpawnedMspConnection,
+} from "@muse-code/sdk";
 import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
 import { envTrampoline, supportsEnvChdir } from "@t2code/shared/envTrampoline";
 import * as HostProcess from "@t2code/shared/HostProcess";

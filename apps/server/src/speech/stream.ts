@@ -1,5 +1,11 @@
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
-import { SPEECH_STREAM_PATH, SPEECH_STREAM_MAX_CHUNK_BYTES, SpeechStreamCommand, SPEECH_MAX_OPTIONS_BYTES, type SpeechStreamEvent } from "@t2code/contracts/speech";
+import {
+  SPEECH_STREAM_PATH,
+  SPEECH_STREAM_MAX_CHUNK_BYTES,
+  SpeechStreamCommand,
+  SPEECH_MAX_OPTIONS_BYTES,
+  type SpeechStreamEvent,
+} from "@t2code/contracts/speech";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";

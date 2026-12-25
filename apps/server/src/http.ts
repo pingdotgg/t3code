@@ -1,19 +1,31 @@
 import * as NodeZlib from "node:zlib";
-
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
-import * as SpacesService from "./spaces/SpacesService.ts";
-import { UPLOAD_ROUTE_PREFIX as SPACES_UPLOAD_ROUTE_PREFIX } from "./spaces/assets/Tokens.ts";
 import * as Mime from "effect/http/Mime";
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t2code/contracts/auth";
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t2code/contracts/chatAttachment";
 import { EnvironmentHttpApi } from "@t2code/contracts/environmentHttp";
-import { SPACE_PAGE_SHARE_ROUTE_PREFIX, PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t2code/contracts";
 import { isDevProxiedPath } from "@t2code/shared/devProxy";
-import { injectMcpAppCookieBootstrap, injectMcpAppDocumentBootstrap, injectMcpAppThemeBootstrap, MCP_APP_MAX_HTML_BYTES } from "@t2code/shared/mcpApp";
-import { FILE_PREVIEW_SCROLL_SCRIPT, HTML_RENDER_ESCAPE_SCRIPT, HTML_RENDER_FULLSCREEN_PARAM, HTML_RENDER_SELECTION_PARAM, HTML_RENDER_SELECTION_SCRIPT } from "@t2code/shared/htmlRender";
+import {
+  injectMcpAppCookieBootstrap,
+  injectMcpAppDocumentBootstrap,
+  injectMcpAppThemeBootstrap,
+  MCP_APP_MAX_HTML_BYTES,
+} from "@t2code/shared/mcpApp";
+import {
+  FILE_PREVIEW_SCROLL_SCRIPT,
+  HTML_RENDER_ESCAPE_SCRIPT,
+  HTML_RENDER_FULLSCREEN_PARAM,
+  HTML_RENDER_SELECTION_PARAM,
+  HTML_RENDER_SELECTION_SCRIPT,
+} from "@t2code/shared/htmlRender";
 import { hostPreviewMimeTypeFromExtension } from "@t2code/shared/filePreview";
 import { mediaMimeTypeFromExtension } from "@t2code/shared/mediaPreview";
-import { DESKTOP_READINESS_CHALLENGE_MAX_LENGTH, DESKTOP_READINESS_CHALLENGE_PARAM, DESKTOP_READINESS_PROOF_PATH, desktopReadinessProof } from "@t2code/shared/desktopReadinessProof";
+import {
+  DESKTOP_READINESS_CHALLENGE_MAX_LENGTH,
+  DESKTOP_READINESS_CHALLENGE_PARAM,
+  DESKTOP_READINESS_PROOF_PATH,
+  desktopReadinessProof,
+} from "@t2code/shared/desktopReadinessProof";
 import { decodeOtlpTraceRecords } from "@t2code/shared/observability";
 import * as HttpObservability from "@t2code/shared/httpObservability";
 import * as ByteSize from "effect/ByteSize";
@@ -45,23 +57,44 @@ import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as OtlpTracer from "effect/observability/OtlpTracer";
 import * as OtlpSerialization from "effect/observability/OtlpSerialization";
-
 import * as ServerConfig from "./config.ts";
 import { ASSET_ROUTE_PREFIX, readMcpAppHtml, resolveAsset } from "./assets/AssetAccess.ts";
 import { sourceControlMediaResponse } from "./assets/sourceControlMediaResponse.ts";
 import { statMediaFile, streamMediaFile, type OpenMediaFile } from "./assets/MediaFile.ts";
-import { ATTACHMENT_UPLOAD_ROUTE_PREFIX, storeAttachmentUpload, validateAttachmentUploadToken } from "./assets/AttachmentUpload.ts";
-import { PROJECT_FILE_UPLOAD_ROUTE_PREFIX, storeProjectFileUpload, validateProjectFileUploadToken } from "./workspace/WorkspaceFileUpload.ts";
+import {
+  ATTACHMENT_UPLOAD_ROUTE_PREFIX,
+  storeAttachmentUpload,
+  validateAttachmentUploadToken,
+} from "./assets/AttachmentUpload.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import { isDirectRouteRequest } from "./auth/utils.ts";
 import { traceRelayRequest } from "./cloud/traceRelayRequest.ts";
-import { annotateEnvironmentRequest, failEnvironmentScopeRequired, failEnvironmentAuthInvalid, failEnvironmentInternal } from "./auth/http.ts";
+import {
+  annotateEnvironmentRequest,
+  failEnvironmentScopeRequired,
+  failEnvironmentAuthInvalid,
+  failEnvironmentInternal,
+} from "./auth/http.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
-import { browserApiCorsAllowedHeaders, browserApiCorsAllowedMethods, browserApiCorsExposedHeaders, DESKTOP_RENDERER_ORIGINS, MCP_HTTP_PATH } from "./httpCors.ts";
+import {
+  browserApiCorsAllowedHeaders,
+  browserApiCorsAllowedMethods,
+  browserApiCorsExposedHeaders,
+  DESKTOP_RENDERER_ORIGINS,
+  MCP_HTTP_PATH,
+} from "./httpCors.ts";
 import { matchesConditionalHeaders, matchesIfNoneMatch, weakFileEtag } from "./httpConditional.ts";
 import { allowLongUpload } from "./httpResponseErrorGuard.ts";
 import { requestUrl } from "./requestUrl.ts";
+import * as SpacesService from "./spaces/SpacesService.ts";
+import { UPLOAD_ROUTE_PREFIX as SPACES_UPLOAD_ROUTE_PREFIX } from "./spaces/assets/Tokens.ts";
+import { SPACE_PAGE_SHARE_ROUTE_PREFIX } from "@t2code/contracts/spacePageShare";
+import {
+  PROJECT_FILE_UPLOAD_ROUTE_PREFIX,
+  storeProjectFileUpload,
+  validateProjectFileUploadToken,
+} from "./workspace/WorkspaceFileUpload.ts";
 
 const OTLP_TRACES_PROXY_PATH = "/api/observability/v1/traces";
 const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "::1", "localhost"]);
@@ -254,6 +287,8 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     readonly file?: OpenMediaFile;
     readonly renderIntent?: "mcp-app" | "file-preview";
     readonly mcpAppDocumentProof?: string;
+    readonly forwardHtmlEscape?: boolean;
+    readonly immutableDigest?: string;
     readonly htmlRenderScript?: string;
   },
   rangeHeader?: string,
@@ -321,7 +356,7 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     const info = yield* fs.stat(asset.path);
     const modifiedAt = Option.getOrUndefined(info.mtime);
     if (modifiedAt !== undefined) {
-      // The page is the file plus the script, so a T3 update that changes the script must miss.
+      // The page is the file plus the script, so a T2 update that changes the script must miss.
       const scriptHash = Hash.string(asset.htmlRenderScript).toString(16);
       headers.ETag = weakFileEtag(info.size, modifiedAt.getTime(), `${scriptHash}-`);
     }

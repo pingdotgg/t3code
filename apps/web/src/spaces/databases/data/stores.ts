@@ -1,8 +1,8 @@
 import { mSource as m, msg } from "gt-react";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { DatabaseWriter, type PendingCellEdit } from "@t2code/client-runtime/spaces";
 import { SPACE_TITLE_PROPERTY_ID, type SpaceViewId } from "@t2code/contracts/spaces";
-import type { AtomRegistry } from "effect/reactivity";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { toastManager } from "../../../components/ui/toast";
 import { environmentPresentations } from "../../../state/presentation";

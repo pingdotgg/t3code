@@ -3,20 +3,52 @@ import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeStream from "node:stream";
-
 import * as ClaudeSdk from "@anthropic-ai/claude-agent-sdk";
-import type { ElicitationRequest, ElicitationResult, Query as ClaudeQuery, SDKMessage, SessionCronSummary, SpawnedProcess, SpawnOptions } from "@anthropic-ai/claude-agent-sdk";
-import type { TaskCreateInput, TaskCreateOutput, TaskListOutput, TaskUpdateInput, TaskUpdateOutput } from "@anthropic-ai/claude-agent-sdk/sdk-tools";
+import type {
+  ElicitationRequest,
+  ElicitationResult,
+  Query as ClaudeQuery,
+  SDKMessage,
+  SessionCronSummary,
+  SpawnedProcess,
+  SpawnOptions,
+} from "@anthropic-ai/claude-agent-sdk";
+import type {
+  TaskCreateInput,
+  TaskCreateOutput,
+  TaskListOutput,
+  TaskUpdateInput,
+  TaskUpdateOutput,
+} from "@anthropic-ai/claude-agent-sdk/sdk-tools";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { CheckpointId, EnvironmentId, MessageId, NodeId, ProviderSessionId, ProviderTurnId, RunAttemptId, RunId, ScheduledTaskId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { ChatAttachmentId, ChatFileAttachment, ChatImageAttachment, type ChatAttachment } from "@t2code/contracts/chatAttachment";
+import {
+  CheckpointId,
+  EnvironmentId,
+  MessageId,
+  NodeId,
+  ProviderSessionId,
+  ProviderTurnId,
+  RunAttemptId,
+  RunId,
+  ScheduledTaskId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
+import {
+  ChatAttachmentId,
+  ChatFileAttachment,
+  ChatImageAttachment,
+  type ChatAttachment,
+} from "@t2code/contracts/chatAttachment";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import { type OrchestrationV2AppThread, type OrchestrationV2PendingBackgroundTask, OrchestrationV2ProviderThread } from "@t2code/contracts/orchestrationV2";
-import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
+import {
+  type OrchestrationV2AppThread,
+  type OrchestrationV2PendingBackgroundTask,
+  OrchestrationV2ProviderThread,
+} from "@t2code/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { ClaudeSettings } from "@t2code/contracts/settings";
-import { ProviderInstanceId } from "@t2code/contracts";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
@@ -24,6 +56,10 @@ import type * as ProviderContinuationRequests from "@t2code/provider-core/server
 import * as ProviderEventLoggers from "@t2code/provider-core/server/ProviderEventLoggers";
 import { makeProviderFailure } from "@t2code/provider-core/server/failure";
 import type * as McpProviderSession from "@t2code/provider-core/server/mcpSession";
+import {
+  T2_CODE_BROWSER_TOOL_INSTRUCTIONS,
+  T2_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
+} from "@t2code/provider-core/server/orchestrationInstructions";
 import * as AdapterHarness from "@t2code/provider-testing/adapterHarness";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { formatClaudeResumeCompactionQuestion } from "@t2code/shared/claudeCompaction";
@@ -48,13 +84,11 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as TestClock from "effect/testing/TestClock";
-
 import { attachmentRelativePath } from "../../attachmentStore.ts";
 import { agentTools } from "../../mcp/resolveAgentTools.ts";
 import { StdioRoutes } from "../../mcp/StdioMcp.ts";
 import { prepareClaudeStdio } from "./ClaudeStdio.ts";
 import { EnvironmentToolkit } from "../../mcp/toolkits/environment/tools.ts";
-import { T2_CODE_BROWSER_TOOL_INSTRUCTIONS, T2_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH } from "@t2code/provider-core/server/orchestrationInstructions";
 import { HtmlToolkit } from "../../mcp/toolkits/html/tools.ts";
 import { MessageToolkit } from "../../mcp/toolkits/message/tools.ts";
 import { OrchestratorToolkit } from "../../mcp/toolkits/orchestrator/tools.ts";
@@ -65,15 +99,32 @@ import { HomeWidgetToolkit } from "../../mcp/toolkits/homeWidgets/tools.ts";
 import { ThreadToolkit } from "../../mcp/toolkits/thread/tools.ts";
 import { WorktreeToolkit } from "../../mcp/toolkits/worktree/tools.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
-import { BUNDLED_CLAUDE_MODEL_CATALOG, type ClaudeModelCatalog, resolveClaudeModelCatalog, withClaudeCodeModelRoutes } from "../../provider/ClaudeModelCatalog.ts";
+import {
+  BUNDLED_CLAUDE_MODEL_CATALOG,
+  type ClaudeModelCatalog,
+  resolveClaudeModelCatalog,
+  withClaudeCodeModelRoutes,
+} from "../../provider/ClaudeModelCatalog.ts";
 import { ClaudeSettingsLaunchArgError } from "../../provider/Drivers/ClaudeSkills.ts";
 import { resolveProviderCatalog } from "../../provider/ModelManifest.ts";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
 import { withInlineContext } from "../ContextHandoffDelivery.ts";
 import { WorkflowAgentTranscriptReadObserver } from "../workflowAgentTranscript.ts";
 import * as ClaudeAdapter from "./ClaudeAdapter.ts";
-import { ClaudeSdkFrames, claudeRunnerError, makeFakeClaudeQueryRunner, type FakeClaudeQueryController, type FakeClaudeQueryOptions } from "./ClaudeQueryFake.ts";
-import { claudeCompactionCutPoint, claudePreparedCompactionTail, CLAUDE_COMPACTION_TITLE, isUnusedClaudeCompaction, readClaudeTranscriptText } from "./claudePreparedCompaction.ts";
+import {
+  ClaudeSdkFrames,
+  claudeRunnerError,
+  makeFakeClaudeQueryRunner,
+  type FakeClaudeQueryController,
+  type FakeClaudeQueryOptions,
+} from "./ClaudeQueryFake.ts";
+import {
+  claudeCompactionCutPoint,
+  claudePreparedCompactionTail,
+  CLAUDE_COMPACTION_TITLE,
+  isUnusedClaudeCompaction,
+  readClaudeTranscriptText,
+} from "./claudePreparedCompaction.ts";
 
 const layerAdapterTest = AdapterHarness.testLayer();
 
@@ -2912,7 +2963,7 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
         wakeTurnInit,
         F.assistantToolUse({ id: toolUseID, name: toolName, input: toolInput }),
       ]);
-      // Claude asks before T3 opens the run.
+      // Claude asks before T2 opens the run.
       const answer = yield* h.claude
         .requestToolPermission({ toolName, toolInput, toolUseID })
         .pipe(Effect.forkScoped);
@@ -2926,7 +2977,7 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       );
       const turn = h.lastProviderTurn();
       assert.equal(request.providerTurnId, turn.id);
-      // T3 stores a turn's request only after it knows the turn.
+      // T2 stores a turn's request only after it knows the turn.
       const events = h.harness.events();
       assert.isBelow(
         events.findIndex(
@@ -4414,7 +4465,7 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skill-dispatch-" });
+      const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "t2-claude-skill-dispatch-" });
       for (const [name, userOnly] of [
         ["interrogate", true],
         ["implement", true],
@@ -4662,8 +4713,8 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  // regression: #63203 Claude Code reports T3's own move as "manually backgrounded by user"
-  it.effect("tells Claude that T3 can cause a move reported as backgrounded by the user", () =>
+  // regression: #63203 Claude Code reports T2's own move as "manually backgrounded by user"
+  it.effect("tells Claude that T2 can cause a move reported as backgrounded by the user", () =>
     Effect.gen(function* () {
       const moves: Array<string> = [];
       const h = yield* makeClaudeHarness({

@@ -3,11 +3,27 @@ import { deadlineStore, minuteTick } from "@t2code/client-runtime/clock";
 import { enabledEnvironmentIds } from "@t2code/client-runtime/state/connections";
 import { createOrchestrationEnvironmentAtoms } from "@t2code/client-runtime/state/orchestration";
 import { createEnvironmentSummaryAtoms } from "@t2code/client-runtime/state/presentation";
-import { createEnvironmentServerConfigsAtom, createEnvironmentShellSummaryAtom } from "@t2code/client-runtime/state/shell";
+import {
+  createEnvironmentServerConfigsAtom,
+  createEnvironmentShellSummaryAtom,
+} from "@t2code/client-runtime/state/shell";
 import { nextSnoozeWakeAfter } from "@t2code/client-runtime/state/thread-list";
 import { createThreadListEnvironmentsAtom } from "@t2code/client-runtime/state/thread-list-environments";
-import { createThreadSearchResultsAtomFamily, makeThreadSearchKey, THREAD_SEARCH_SETTLE_MS, visibleThreadSearch, type EnvironmentThreadSearchMatch, type SettledThreadSearch, type ThreadSearchResultsState, type ThreadSearchScope } from "@t2code/client-runtime/state/thread-search";
-import { createWorkspaceConnectionAtoms, isEnvironmentShellPending, projectWorkspaceState } from "@t2code/client-runtime/state/workspace";
+import {
+  createThreadSearchResultsAtomFamily,
+  makeThreadSearchKey,
+  THREAD_SEARCH_SETTLE_MS,
+  visibleThreadSearch,
+  type EnvironmentThreadSearchMatch,
+  type SettledThreadSearch,
+  type ThreadSearchResultsState,
+  type ThreadSearchScope,
+} from "@t2code/client-runtime/state/thread-search";
+import {
+  createWorkspaceConnectionAtoms,
+  isEnvironmentShellPending,
+  projectWorkspaceState,
+} from "@t2code/client-runtime/state/workspace";
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { messageSearchTokens } from "@t2code/shared/paletteSearch";

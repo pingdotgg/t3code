@@ -7,7 +7,11 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { getClientSettings } from "~/hooks/useSettings";
 import { observedPullRequestTitle, pullRequestEnvironment } from "~/state/pullRequests";
-import { hasDesktopNotifications, hasNotificationSound, playNotificationSound } from "~/threadNotifications";
+import {
+  hasDesktopNotifications,
+  hasNotificationSound,
+  playNotificationSound,
+} from "~/threadNotifications";
 
 import { toastManager } from "../../ui/toast";
 import { readPullRequestListPreferences } from "../pullRequestListPreferences";

@@ -9,7 +9,6 @@ import { assert, it } from "@effect/vitest";
 import { ProviderSessionId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
-import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts";
 import type { OpenCodeSettings } from "../settings.ts";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
@@ -35,7 +34,11 @@ import * as ProviderMaintenance from "@t2code/provider-core/server/maintenanceRe
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import * as OpenCode2Client from "./v2/OpenCode2ClientService.ts";
 import { OpenCodeDriver, openCodeUpdateFor, isLocalOpenCodeServerUrl } from "./driver.ts";
-import { OPENCODE_2_RESPONSES, OPENCODE_2_WORKSPACE_RESPONSES, replayOpenCodeServer } from "./probeResponses.fixture.ts";
+import {
+  OPENCODE_2_RESPONSES,
+  OPENCODE_2_WORKSPACE_RESPONSES,
+  replayOpenCodeServer,
+} from "./probeResponses.fixture.ts";
 import * as TestProviderHost from "@t2code/provider-testing/TestProviderHost";
 import * as OpenCodeServerLedger from "./OpenCodeServerLedger.ts";
 

@@ -9,8 +9,26 @@ import { clampFileAttachmentUploadBytes } from "@t2code/client-runtime/state/att
 import { nextPastedTextFileName } from "@t2code/client-runtime/text-paste";
 import { imageMimeType, isHeicImage } from "@t2code/shared/image";
 import type { ComposerTextPaste } from "../components/ComposerEditor";
-import { convertPastedFilesToAttachments, convertPastedImagesToAttachments, createComposerFileAttachment, createPastedTextComposerAttachment, isPastedFileUri, pickComposerFiles, pickComposerMedia, type ComposerMediaSource, removePersistedComposerAttachmentFile, type DraftComposerAttachment } from "../lib/composerImages";
-import { appendComposerDraftAttachments, captureComposerDraftInsertion, countComposerDraftAttachmentsAfterSelection, getComposerDraftAfterSelection, getComposerDraftSnapshot, type ComposerDraftInsertion } from "./use-composer-drafts";
+import {
+  convertPastedFilesToAttachments,
+  convertPastedImagesToAttachments,
+  createComposerFileAttachment,
+  createPastedTextComposerAttachment,
+  isPastedFileUri,
+  pickComposerFiles,
+  pickComposerMedia,
+  type ComposerMediaSource,
+  removePersistedComposerAttachmentFile,
+  type DraftComposerAttachment,
+} from "../lib/composerImages";
+import {
+  appendComposerDraftAttachments,
+  captureComposerDraftInsertion,
+  countComposerDraftAttachmentsAfterSelection,
+  getComposerDraftAfterSelection,
+  getComposerDraftSnapshot,
+  type ComposerDraftInsertion,
+} from "./use-composer-drafts";
 import { startComposerDraftOperation } from "./composerDraftOperations";
 import { getQueuedRunEdit, keptQueuedEditAttachments } from "./queued-run-edit";
 import { loadResizeImageAttachments } from "./preferences";

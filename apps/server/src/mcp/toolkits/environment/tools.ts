@@ -1,9 +1,17 @@
 import { McpServerName } from "@t2code/contracts/agentTools";
 import { ProjectId, SecretRef, TrimmedNonEmptyString } from "@t2code/contracts/baseSchemas";
 import { ExecutionEnvironmentDescriptor } from "@t2code/contracts/environment";
-import { OrchestratorMcpEnvironmentTarget, OrchestratorMcpFailure } from "@t2code/contracts/orchestratorMcp";
+import {
+  OrchestratorMcpEnvironmentTarget,
+  OrchestratorMcpFailure,
+} from "@t2code/contracts/orchestratorMcp";
 import { HostPressureLevel } from "@t2code/contracts/resourceTelemetry";
-import { BackgroundActivityProfile, BackgroundActivityProfileSelection, ServerSettings, ServerSettingsPatch } from "@t2code/contracts/settings";
+import {
+  BackgroundActivityProfile,
+  BackgroundActivityProfileSelection,
+  ServerSettings,
+  ServerSettingsPatch,
+} from "@t2code/contracts/settings";
 import * as Schema from "effect/Schema";
 import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";

@@ -1,53 +1,96 @@
 import { useMessages, msg, plural, part } from "gt-react";
 import { pastedSecretReferenceFiles } from "@t2code/client-runtime/secret-request";
-import { readLocalApi } from "../../localApi";
-import { isQueuedEditDraftOwned } from "./queuedRunEditState";
-import { restoreComposerSendRecovery } from "../../lib/composerSendRecovery";
-import { useNavigate } from "@tanstack/react-router";
-import { scopeThreadRef } from "@t2code/client-runtime/environment";
-import { buildThreadRouteParams } from "../../threadRoutes";
-import type { SpaceContextSelector } from "@t2code/contracts";
 import type { ChatComposerProps } from "./ChatComposer";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t2code/contracts/chatAttachment";
-import type { ComposerContextRecord, ThreadContextRecord } from "@t2code/contracts/composerContext";
+import type {
+  ComposerContextRecord,
+  ThreadContextRecord,
+  SpaceContextSelector,
+} from "@t2code/contracts/composerContext";
 import type { PreviewAnnotationPayload } from "@t2code/contracts/ipc";
-import { type ComposerContextRecord, type EnvironmentId, PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type PreviewAnnotationPayload, type ThreadContextRecord } from "@t2code/contracts";
-import { type ComposerFileAttachment, type ComposerThreadDraftState, type PersistedComposerFileAttachment, type PersistedComposerImageAttachment, composerFileDedupKey, composerFileMatchesReattachMarker, composerFileNeedsReattach, composerTargetKey, hydrateImagesFromPersisted, useComposerDraftStore } from "../../composerDraftStore";
-import { type ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
-import { MAX_STASH_ENTRIES, type PromptStashEntry, partitionStashAttachments, usePromptStashStore } from "../../promptStashStore";
+import {
+  type ComposerFileAttachment,
+  type ComposerThreadDraftState,
+  type PersistedComposerFileAttachment,
+  type PersistedComposerImageAttachment,
+  composerFileDedupKey,
+  composerFileMatchesReattachMarker,
+  composerFileNeedsReattach,
+  composerTargetKey,
+  hydrateImagesFromPersisted,
+  useComposerDraftStore,
+} from "../../composerDraftStore";
+import type { ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
+import {
+  MAX_STASH_ENTRIES,
+  type PromptStashEntry,
+  partitionStashAttachments,
+  usePromptStashStore,
+} from "../../promptStashStore";
 import type { PendingUserInputProgress } from "../../pendingUserInput";
-import { type PendingUserInput } from "../../session-logic";
-import { type ReviewCommentContext } from "../../reviewCommentContext";
+import type { PendingUserInput } from "../../session-logic";
+import type { ReviewCommentContext } from "../../reviewCommentContext";
 import { collapseExpandedComposerCursor } from "../../composer-logic";
 import { restoreTrailingTokenSpace } from "@t2code/shared/composerInlineTokens";
 import { collectComposerPromptInlineTokens } from "@t2code/client-runtime/composer-editor/mentions";
 import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
 import { compressImageForStash } from "../../lib/imageCompression";
-import { formatInlineContextReference, removeInlineContextReference } from "@t2code/client-runtime/composer-editor/inline-context-references";
+import {
+  formatInlineContextReference,
+  removeInlineContextReference,
+} from "@t2code/client-runtime/composer-editor/inline-context-references";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { isContextMenuOpen } from "../../contextMenuFallback";
 import { pendingDraftWork } from "./pendingDraftWork";
 import { countPreparingComposerImages } from "./preparingComposerImages";
-import { asKnownContextRecord, isResponseContextRecord, previewAnnotationContextRecord, reviewCommentContextRecord, terminalContextRecord } from "~/lib/composerContextRecords";
+import {
+  asKnownContextRecord,
+  isResponseContextRecord,
+  previewAnnotationContextRecord,
+  reviewCommentContextRecord,
+  terminalContextRecord,
+} from "~/lib/composerContextRecords";
 import { randomUUID } from "~/lib/utils";
-import { readAttachmentUpload, releaseAttachmentUpload, releasePersistedAttachmentUpload, verifyStashedAttachmentUpload } from "../../lib/attachmentUploadQueue";
+import {
+  readAttachmentUpload,
+  releaseAttachmentUpload,
+  releasePersistedAttachmentUpload,
+  verifyStashedAttachmentUpload,
+} from "../../lib/attachmentUploadQueue";
 import { forgetVoiceRecording, readVoiceRecording } from "../../lib/voiceRecordingStore";
 import { remainingComposerAttachmentSlots } from "./composerThreadImport";
 import { composerImageDedupKey } from "./composerAttachmentFiles";
-import { replaceComposerContextReferences, toKindScopedComposerContextId } from "@t2code/shared/composerContextReferences";
+import {
+  replaceComposerContextReferences,
+  toKindScopedComposerContextId,
+} from "@t2code/shared/composerContextReferences";
 import { resizeSnapShotSource } from "../../lib/snapShotSource";
 import { registerCommands } from "../../shortcuts/dispatcher";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../../terminalUiStateStore";
 import { toastManager } from "../ui/toast";
 import type { useComposerTriggerState } from "./useComposerTriggerState";
-import { type Dispatch, type RefObject, type SetStateAction, use, useEffect, useRef, useState } from "react";
+import {
+  type Dispatch,
+  type RefObject,
+  type SetStateAction,
+  use,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 import { isInsideRestingComposerControlScope } from "./composerEventScope";
 import { isEditableFocused } from "../../lib/editableFocus";
 import { isSideChatCommandTarget, isSideChatShortcutTarget } from "./useChatShortcuts";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { readLocalApi } from "../../localApi";
+import { isQueuedEditDraftOwned } from "./queuedRunEditState";
+import { restoreComposerSendRecovery } from "../../lib/composerSendRecovery";
+import { useNavigate } from "@tanstack/react-router";
+import { scopeThreadRef } from "@t2code/client-runtime/environment";
+import { buildThreadRouteParams } from "../../threadRoutes";
 
 const OPEN_MODAL_DIALOG_SELECTOR =
   ':is([data-slot="dialog-popup"], [data-slot="media-dialog-popup"], [data-slot="alert-dialog-popup"], [data-slot="command-dialog-popup"], [data-slot="sidebar"][data-mobile="true"]):is([data-open],[data-ending-style])';

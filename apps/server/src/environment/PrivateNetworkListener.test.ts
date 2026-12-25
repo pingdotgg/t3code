@@ -9,7 +9,7 @@ import * as PrivateNetworkListener from "./PrivateNetworkListener.ts";
 
 const listenOnIpv6Loopback = Effect.acquireRelease(
   Effect.callback<NodeHttp.Server>((resume) => {
-    const server = NodeHttp.createServer((_request, response) => response.end("t3"));
+    const server = NodeHttp.createServer((_request, response) => response.end("t2"));
     server.listen(0, "::1", () => resume(Effect.succeed(server)));
   }),
   (server) =>
@@ -40,7 +40,7 @@ describe("PrivateNetworkListener", () => {
       if (socket === "refused") throw new Error("Expected the private address to accept");
       const response = yield* Effect.callback<string>((resume) => {
         socket.once("data", (chunk) => resume(Effect.succeed(chunk.toString())));
-        socket.write("GET / HTTP/1.1\r\nHost: t3\r\n\r\n");
+        socket.write("GET / HTTP/1.1\r\nHost: t2\r\n\r\n");
       });
       expect(response).toContain("200 OK");
 

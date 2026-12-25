@@ -1,7 +1,6 @@
-import { graphemePrefixByCodePoints } from "@t3tools/shared/graphemes";
-import type { RunId } from "@t3tools/contracts/baseSchemas";
-import type { ScreenReaderAnnouncements } from "@t3tools/contracts/settings";
-import type { RunId, ScreenReaderAnnouncements } from "@t2code/contracts";
+import { graphemePrefixByCodePoints } from "@t2code/shared/graphemes";
+import type { RunId } from "@t2code/contracts/baseSchemas";
+import type { ScreenReaderAnnouncements } from "@t2code/contracts/settings";
 import * as DateTime from "effect/DateTime";
 import { workEntryFileAction } from "@t2code/client-runtime/work-log/presentation";
 import { searchToolLabelParts } from "@t2code/shared/toolActivity";

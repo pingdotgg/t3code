@@ -16,11 +16,33 @@ import { resolveSpawnCommand } from "@t2code/shared/shell";
 import { deepMerge } from "@t2code/shared/Struct";
 
 import * as TextGenerationOperations from "@t2code/provider-core/server/textGenerationOperations";
-import { normalizeCliError, toJsonSchemaObject } from "@t2code/provider-core/server/textGenerationUtils";
-import { getModelSelectionBooleanOptionValue, getModelSelectionStringOptionValue, getProviderOptionDescriptors } from "@t2code/shared/model";
-import { BUNDLED_CLAUDE_MODEL_CATALOG, type ClaudeModelCatalog, getClaudeCatalogModelCapabilities, normalizeClaudeCatalogEffort, resolveClaudeCatalogApiModelId, resolveClaudeCatalogEffort, resolveClaudeModelSlug, scopeClaudeModelCatalog } from "../provider/ClaudeModelCatalog.ts";
-import { hasClaudeManagedMcpConfig, makeClaudeEnvironment } from "../provider/Drivers/ClaudeHome.ts";
-import { readClaudeLaunchArgSettings, readClaudeUserSettings } from "../provider/Drivers/ClaudeSkills.ts";
+import {
+  normalizeCliError,
+  toJsonSchemaObject,
+} from "@t2code/provider-core/server/textGenerationUtils";
+import {
+  getModelSelectionBooleanOptionValue,
+  getModelSelectionStringOptionValue,
+  getProviderOptionDescriptors,
+} from "@t2code/shared/model";
+import {
+  BUNDLED_CLAUDE_MODEL_CATALOG,
+  type ClaudeModelCatalog,
+  getClaudeCatalogModelCapabilities,
+  normalizeClaudeCatalogEffort,
+  resolveClaudeCatalogApiModelId,
+  resolveClaudeCatalogEffort,
+  resolveClaudeModelSlug,
+  scopeClaudeModelCatalog,
+} from "../provider/ClaudeModelCatalog.ts";
+import {
+  hasClaudeManagedMcpConfig,
+  makeClaudeEnvironment,
+} from "../provider/Drivers/ClaudeHome.ts";
+import {
+  readClaudeLaunchArgSettings,
+  readClaudeUserSettings,
+} from "../provider/Drivers/ClaudeSkills.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 

@@ -15,7 +15,13 @@ import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import type { ProviderReplayGate } from "@t2code/provider-testing/replayGate";
 import type { OrchestratorV2ProviderReplayHarness } from "../../../testkit/ProviderReplayHarness.ts";
-import { type AcpReplayTranscript, AcpReplayTranscriptDecodeError, decodeAcpReplayTranscript, makeAcpReplayCompletenessAssertion, makeAcpReplayRuntime } from "./AcpAdapter.testkit.ts";
+import {
+  type AcpReplayTranscript,
+  AcpReplayTranscriptDecodeError,
+  decodeAcpReplayTranscript,
+  makeAcpReplayCompletenessAssertion,
+  makeAcpReplayRuntime,
+} from "./AcpAdapter.testkit.ts";
 import { KIRO_PROVIDER, makeKiroAdapter } from "@t2code/provider-kiro/testing";
 
 const KIRO_REPLAY_SETTINGS = Schema.decodeSync(KiroSettings)({ enabled: true });

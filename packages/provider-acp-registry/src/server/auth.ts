@@ -1,7 +1,6 @@
-import { graphemePrefix } from "@t3tools/shared/graphemes";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { ProviderSetupError, type ProviderAuthMethod } from "@t3tools/contracts/providerSetup";
-import { ProviderSetupError, type ProviderAuthMethod, type ProviderInstanceId } from "@t2code/contracts";
+import { graphemePrefix } from "@t2code/shared/graphemes";
+import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { ProviderSetupError, type ProviderAuthMethod } from "@t2code/contracts/providerSetup";
 import type { AcpRegistrySettings } from "../settings.ts";
 import * as NodeUtil from "node:util";
 import * as Cause from "effect/Cause";

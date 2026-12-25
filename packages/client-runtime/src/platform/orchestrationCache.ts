@@ -1,5 +1,9 @@
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { OrchestrationV2ShellSnapshotJson, OrchestrationV2ThreadDetailSnapshot, OrchestrationV2ThreadProjectionJson } from "@t2code/contracts/orchestrationV2";
+import {
+  OrchestrationV2ShellSnapshotJson,
+  OrchestrationV2ThreadDetailSnapshot,
+  OrchestrationV2ThreadProjectionJson,
+} from "@t2code/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

@@ -2,7 +2,18 @@ import { assert } from "@effect/vitest";
 import type { ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import { assertAssistantTextIncludes, assertBaseProjection, assertReplayLabelPrefixCount, assertRuntimeRequestCounts, assertSemanticProjectionIntegrity, assertTurnItemTypes, assertUserMessagesInclude, assertVisibleTurnItemsMirrorLocalTurnItems, projectionFor, TOOL_CALL_READ_ONLY_PROMPT } from "../shared.ts";
+import {
+  assertAssistantTextIncludes,
+  assertBaseProjection,
+  assertReplayLabelPrefixCount,
+  assertRuntimeRequestCounts,
+  assertSemanticProjectionIntegrity,
+  assertTurnItemTypes,
+  assertUserMessagesInclude,
+  assertVisibleTurnItemsMirrorLocalTurnItems,
+  projectionFor,
+  TOOL_CALL_READ_ONLY_PROMPT,
+} from "../shared.ts";
 
 export function assertToolCallReadOnlyClaudeOutput(
   result: OrchestratorV2ScenarioResult,

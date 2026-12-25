@@ -1,6 +1,10 @@
 import { graphemePrefixByCodePoints } from "@t2code/shared/graphemes";
 
-import type { McpServerConfig, McpServerProjectOverride, McpServerVariable } from "@t2code/contracts/agentTools";
+import type {
+  McpServerConfig,
+  McpServerProjectOverride,
+  McpServerVariable,
+} from "@t2code/contracts/agentTools";
 import type { ProjectId, SecretRef } from "@t2code/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t2code/contracts/managedPolicy";
 import { OrchestratorMcpFailure } from "@t2code/contracts/orchestratorMcp";

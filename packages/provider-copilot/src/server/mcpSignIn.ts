@@ -1,7 +1,7 @@
-import type { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
-import { ProviderMcpSignInError } from "@t3tools/contracts/provider";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { oauthCallbackUrl } from "@t3tools/shared/oauthCallback";
+import type { OrchestrationV2ProviderThread } from "@t2code/contracts/orchestrationV2";
+import { ProviderMcpSignInError } from "@t2code/contracts/provider";
+import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
+import { oauthCallbackUrl } from "@t2code/shared/oauthCallback";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";

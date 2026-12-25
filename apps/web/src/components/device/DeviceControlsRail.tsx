@@ -1,9 +1,36 @@
 import type { DeviceHostSummary, DevicePlatform } from "@t2code/contracts/device";
-import { Camera, ChevronLeft, Home, Keyboard, Box, Maximize, MoreHorizontal, PictureInPicture2, Power, RotateCcw, SlidersHorizontal, Smartphone, Square, Type, X, MoonIcon, SunIcon } from "lucide-react";
+import {
+  Camera,
+  ChevronLeft,
+  Home,
+  Keyboard,
+  Box,
+  Maximize,
+  MoreHorizontal,
+  PictureInPicture2,
+  Power,
+  RotateCcw,
+  SlidersHorizontal,
+  Smartphone,
+  Square,
+  Type,
+  X,
+  MoonIcon,
+  SunIcon,
+} from "lucide-react";
 import { T, useGT, useMessages, msg } from "gt-react";
 import type { ReactNode } from "react";
 import { Button } from "~/components/ui/button";
-import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger, MenuRadioGroup, MenuRadioItem, MenuRadioItemIndicator } from "~/components/ui/menu";
+import {
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuRadioItemIndicator,
+} from "~/components/ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { preloadThreadPreviewMiniPlayer } from "../preview/ThreadPreviewMiniPlayerHost";
 import type { DeviceStreamHandle, DeviceViewControls } from "./DeviceStreamView";

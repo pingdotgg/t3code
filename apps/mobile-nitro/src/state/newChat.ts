@@ -1,11 +1,20 @@
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
 import { managedRuntimeModeDenial } from "@t2code/client-runtime/contract-labels";
 import { deriveThreadTitleSeed } from "@t2code/client-runtime/operations";
-import { CommandId, EnvironmentId, MessageId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import type { OrchestrationMessageContext } from "@t2code/contracts/composerContext";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import { DEFAULT_PROVIDER_INTERACTION_MODE, type RuntimeMode } from "@t2code/contracts/providerPolicy";
+import {
+  DEFAULT_PROVIDER_INTERACTION_MODE,
+  type RuntimeMode,
+} from "@t2code/contracts/providerPolicy";
 import type { ServerConfig } from "@t2code/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
 import { resolveProjectSettings } from "@t2code/shared/projectSettings";
@@ -17,15 +26,30 @@ import { buildModelOptions, findModelOption } from "../features/modelPicker/mode
 import { armLiveActivityForLocalWork } from "../features/notifications/pushRegistration.ts";
 import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
-import { type DraftAttachment, draftAttachmentsAtom, readDraftAttachments, restoreDraftAttachments } from "./composerAttachments.ts";
-import { type ComposerDraft, composerDraftsAtom, forgetNewChatTarget, waitForComposerDraftsLoaded } from "./composerDrafts.ts";
+import {
+  type DraftAttachment,
+  draftAttachmentsAtom,
+  readDraftAttachments,
+  restoreDraftAttachments,
+} from "./composerAttachments.ts";
+import {
+  type ComposerDraft,
+  composerDraftsAtom,
+  forgetNewChatTarget,
+  waitForComposerDraftsLoaded,
+} from "./composerDrafts.ts";
 import { isScratchProject } from "@t2code/client-runtime/state/projects";
 import { readNewChatSeed } from "./newThreadProject.ts";
 import { readPreferences, savePreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
 import { takeReviewComments, waitForReviewCommentsLoaded } from "./reviewComments.ts";
-import { enqueueNewChat, pendingTasksAtom as queuedTasksAtom, startThreadOutbox, threadPendingMessageAtom } from "./threadOutbox.ts";
+import {
+  enqueueNewChat,
+  pendingTasksAtom as queuedTasksAtom,
+  startThreadOutbox,
+  threadPendingMessageAtom,
+} from "./threadOutbox.ts";
 import { composerSettingsAtom, environmentProjects, environmentThreadShells } from "./threads.ts";
 
 /**

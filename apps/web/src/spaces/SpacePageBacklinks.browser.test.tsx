@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t2code/contracts";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { SpaceId, SpacePageId, type SpacePageBacklink } from "@t2code/contracts/spaces";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page as browserPage } from "vite-plus/test/browser";

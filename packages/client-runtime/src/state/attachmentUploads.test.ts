@@ -6,7 +6,12 @@ import { vi } from "vite-plus/test";
 import { ConnectionTransientError } from "../connection/model.ts";
 import { translatableError } from "../errors/translatable.ts";
 
-import { attachmentUploadError, createAttachmentUploadRegistry, type AttachmentUploadError, type AttachmentUploadStatus } from "./attachmentUploads.ts";
+import {
+  attachmentUploadError,
+  createAttachmentUploadRegistry,
+  type AttachmentUploadError,
+  type AttachmentUploadStatus,
+} from "./attachmentUploads.ts";
 
 interface UploadRequest {
   readonly environmentId: EnvironmentId;

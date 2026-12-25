@@ -9,7 +9,11 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { createdPairingLinkEnded } from "../environmentAccess.ts";
-import { applyAuthAccessStreamEvent, EMPTY_AUTH_ACCESS_SNAPSHOT, rereadAuthAccess } from "./auth.ts";
+import {
+  applyAuthAccessStreamEvent,
+  EMPTY_AUTH_ACCESS_SNAPSHOT,
+  rereadAuthAccess,
+} from "./auth.ts";
 
 describe("applyAuthAccessStreamEvent", () => {
   it("accumulates rapid pairing-link and client updates into one snapshot", () => {

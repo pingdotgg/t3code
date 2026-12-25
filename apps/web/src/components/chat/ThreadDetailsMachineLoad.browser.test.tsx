@@ -1,4 +1,5 @@
-import { EnvironmentId, type HostResourcesSnapshot } from "@t2code/contracts";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { HostResourcesSnapshot } from "@t2code/contracts/resourceTelemetry";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";

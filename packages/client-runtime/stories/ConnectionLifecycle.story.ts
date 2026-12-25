@@ -847,7 +847,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   it.effect(
     "keeps the relay session until a better LAN has connected, and reconnects over the last route",
     () => {
-      const lan = "http://192.168.1.62:3773";
+      const lan = "http://192.168.1.62:3772";
       const relay = "https://relay-upgrade.example.test";
       const box = Story.Host.define("env-relay-upgrade", {
         label: "Relay Upgrade",

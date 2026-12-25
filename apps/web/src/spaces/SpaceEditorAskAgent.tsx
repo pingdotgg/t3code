@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { T } from "gt-react";
 import type { Editor } from "@tiptap/core";
 import { BotIcon } from "lucide-react";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { SPACE_AGENT_ASK_LIMITS, type SpaceBlockId } from "@t2code/contracts/spaces";
 
 import { Button } from "~/components/ui/button";

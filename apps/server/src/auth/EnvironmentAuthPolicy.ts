@@ -1,4 +1,8 @@
-import { AuthEnvironmentMaintainScope, type ServerAuthDescriptor, type ServerAuthPolicy } from "@t2code/contracts/auth";
+import {
+  AuthEnvironmentMaintainScope,
+  type ServerAuthDescriptor,
+  type ServerAuthPolicy,
+} from "@t2code/contracts/auth";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

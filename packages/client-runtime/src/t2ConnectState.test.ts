@@ -1,7 +1,7 @@
-import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts/environmentHttp";
+import type { EnvironmentCloudLinkStateResult } from "@t2code/contracts/environmentHttp";
 import { describe, expect, it } from "vite-plus/test";
 
-import { cloudChangeReplacesLink } from "./t3ConnectState.ts";
+import { cloudChangeReplacesLink } from "./t2ConnectState.ts";
 
 function linkState(input: {
   readonly linked: boolean;
@@ -29,6 +29,13 @@ describe("cloudChangeReplacesLink", () => {
       expected: true,
     },
     {
+      name: "linking publish-only",
+      state: { linked: false, tunnel: false },
+      tunnel: false,
+      publish: true,
+      expected: true,
+    },
+    {
       name: "repairing a revoked link",
       state: { linked: true, tunnel: true, revoked: true },
       tunnel: true,
@@ -39,6 +46,13 @@ describe("cloudChangeReplacesLink", () => {
       name: "dropping the tunnel but keeping publish",
       state: { linked: true, tunnel: true },
       tunnel: false,
+      publish: true,
+      expected: true,
+    },
+    {
+      name: "adding a tunnel to a publish-only link",
+      state: { linked: true, tunnel: false },
+      tunnel: true,
       publish: true,
       expected: true,
     },

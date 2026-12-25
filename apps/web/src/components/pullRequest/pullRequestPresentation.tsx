@@ -1,8 +1,27 @@
 import { Spinner } from "~/components/ui/spinner";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
-import type { PullRequestActor, PullRequestCheck, PullRequestCheckStatus, PullRequestChecksState, PullRequestLabel, PullRequestMergeability, PullRequestReviewDecision, PullRequestState } from "@t2code/contracts/pullRequest";
+import type {
+  PullRequestActor,
+  PullRequestCheck,
+  PullRequestCheckStatus,
+  PullRequestChecksState,
+  PullRequestLabel,
+  PullRequestMergeability,
+  PullRequestReviewDecision,
+  PullRequestState,
+} from "@t2code/contracts/pullRequest";
 import { formatDiffCount } from "@t2code/client-runtime/diff-count";
-import { CircleCheckIcon, CircleDashedIcon, CircleDotIcon, CircleSlashIcon, CircleXIcon, OctagonXIcon, UserCheckIcon, UserRoundIcon, UserRoundXIcon } from "lucide-react";
+import {
+  CircleCheckIcon,
+  CircleDashedIcon,
+  CircleDotIcon,
+  CircleSlashIcon,
+  CircleXIcon,
+  OctagonXIcon,
+  UserCheckIcon,
+  UserRoundIcon,
+  UserRoundXIcon,
+} from "lucide-react";
 import { mSource, msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { Children, type CSSProperties, isValidElement, type ReactNode, useState } from "react";
 
@@ -16,7 +35,12 @@ import { InlineButton } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { PullRequestReviewOutcome } from "./pullRequestDetail.logic";
 import { pullRequestLabelColor } from "./pullRequestList.logic";
-import { PULL_REQUEST_STATE_PRESENTATION, PullRequestGlyph, type PullRequestStatePresentation, type PullRequestGlyphIcon } from "./pullRequestIcons";
+import {
+  PULL_REQUEST_STATE_PRESENTATION,
+  PullRequestGlyph,
+  type PullRequestStatePresentation,
+  type PullRequestGlyphIcon,
+} from "./pullRequestIcons";
 
 export function PullRequestLabelChip({
   label,

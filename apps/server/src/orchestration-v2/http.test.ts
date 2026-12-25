@@ -1,9 +1,41 @@
 import type { AuthEnvironmentScope } from "@t2code/contracts/auth";
-import { AuthSessionId, CheckpointId, CheckpointRef, CheckpointScopeId, EnvironmentId, EventId, MessageId, NodeId, ProviderThreadId, RunId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import {
+  AuthSessionId,
+  CheckpointId,
+  CheckpointRef,
+  CheckpointScopeId,
+  EnvironmentId,
+  EventId,
+  MessageId,
+  NodeId,
+  ProviderThreadId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t2code/contracts/chatAttachment";
-import { ORCHESTRATION_PROTOCOL_HEADER, ORCHESTRATION_PROTOCOL_VERSION_TEXT } from "@t2code/contracts/environment";
-import { EnvironmentAuthenticatedAuth, EnvironmentAuthenticatedPrincipal, EnvironmentHttpApi } from "@t2code/contracts/environmentHttp";
-import { OrchestrationV2AppThread, OrchestrationV2ConversationMessage, OrchestrationV2ProviderThread, OrchestrationV2Run, OrchestrationV2ShellHttpSnapshot, OrchestrationV2Subagent, OrchestrationV2ThreadBoundedSnapshot, OrchestrationV2ThreadDetailSnapshot, OrchestrationV2ThreadHistoryPage, OrchestrationV2TurnItem, OrchestrationV2ThreadTranscript } from "@t2code/contracts/orchestrationV2";
+import {
+  ORCHESTRATION_PROTOCOL_HEADER,
+  ORCHESTRATION_PROTOCOL_VERSION_TEXT,
+} from "@t2code/contracts/environment";
+import {
+  EnvironmentAuthenticatedAuth,
+  EnvironmentAuthenticatedPrincipal,
+  EnvironmentHttpApi,
+} from "@t2code/contracts/environmentHttp";
+import {
+  OrchestrationV2AppThread,
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2ProviderThread,
+  OrchestrationV2Run,
+  OrchestrationV2ShellHttpSnapshot,
+  OrchestrationV2Subagent,
+  OrchestrationV2ThreadBoundedSnapshot,
+  OrchestrationV2ThreadDetailSnapshot,
+  OrchestrationV2ThreadHistoryPage,
+  OrchestrationV2TurnItem,
+  OrchestrationV2ThreadTranscript,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { expect, it } from "@effect/vitest";
 import { boundedSnapshotProjection } from "@t2code/shared/orchestrationV2BoundedSnapshot";
@@ -29,7 +61,10 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
-import { type ProjectEnrichmentChange, ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
+import {
+  type ProjectEnrichmentChange,
+  ProjectEnrichmentService,
+} from "../project/ProjectEnrichmentService.ts";
 import * as OrchestrationHttp from "./http.ts";
 import { OrchestratorProjectionError } from "./Orchestrator.ts";
 import { EventSinkV2 } from "./EventSink.ts";
@@ -37,7 +72,10 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import { encodeThreadHistoryCursor, THREAD_HISTORY_DETACH_MIN_ROWS } from "./threadHistoryPaging.ts";
+import {
+  encodeThreadHistoryCursor,
+  THREAD_HISTORY_DETACH_MIN_ROWS,
+} from "./threadHistoryPaging.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 class TranscriptTestApi extends HttpApi.make("environment").add(

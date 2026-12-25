@@ -1,7 +1,19 @@
 import { useAtomValue } from "@effect/atom-react";
-import { VoiceInputController, VoiceTranscriptionError, throwIfVoiceTranscriptionAborted, voiceInputBlocksSubmission, type PreparedVoiceTranscription, type VoiceDraftSnapshot, type VoiceInputPhase, type VoiceInputState, type VoiceRecorder, type VoiceTranscriber, type VoiceRecordingHandler, resolveVoiceInputState } from "@t2code/client-runtime/voice-input";
+import {
+  VoiceInputController,
+  resolveVoiceInputState,
+  VoiceTranscriptionError,
+  throwIfVoiceTranscriptionAborted,
+  voiceInputBlocksSubmission,
+  type PreparedVoiceTranscription,
+  type VoiceDraftSnapshot,
+  type VoiceRecordingHandler,
+  type VoiceInputPhase,
+  type VoiceInputState,
+  type VoiceRecorder,
+  type VoiceTranscriber,
+} from "@t2code/client-runtime/voice-input";
 import * as Atom from "effect/reactivity/Atom";
-import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
@@ -14,7 +26,12 @@ import { onFirstThreadRowsLoaded } from "../../platform/startupTrace.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { dictationEnabledAtom, getNativeVoice, voiceRouteAtom } from "../../state/voice.ts";
-import { type MicrophoneEntry, microphoneOrder, preferredMicrophoneInput, rememberMicrophones } from "./microphonePriority.ts";
+import {
+  type MicrophoneEntry,
+  microphoneOrder,
+  preferredMicrophoneInput,
+  rememberMicrophones,
+} from "./microphonePriority.ts";
 import { resolvePendingVoiceSend } from "./voiceInputPresentation.ts";
 
 const LEVEL_COUNT = 128;

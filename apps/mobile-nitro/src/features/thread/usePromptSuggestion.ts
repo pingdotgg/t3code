@@ -2,7 +2,10 @@ import { useAtomValue } from "@effect/atom-react";
 import { offeredPromptSuggestion } from "@t2code/client-runtime/state/thread-activity-announcement";
 import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/models";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2PromptSuggestion, OrchestrationV2Run } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2PromptSuggestion,
+  OrchestrationV2Run,
+} from "@t2code/contracts/orchestrationV2";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 

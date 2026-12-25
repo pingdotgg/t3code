@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t2code/contracts";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { dataSource, property, view } from "./databaseFixtures.test-support";

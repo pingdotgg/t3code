@@ -9,7 +9,12 @@ import * as HostProcess from "@t2code/shared/HostProcess";
 import { it } from "@effect/vitest";
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { PreviewTabId } from "@t2code/contracts/preview";
-import type { PreviewAutomationResizeResult, PreviewAutomationSnapshot, PreviewAutomationSnapshotMetadata, PreviewAutomationStatus } from "@t2code/contracts/previewAutomation";
+import type {
+  PreviewAutomationResizeResult,
+  PreviewAutomationSnapshot,
+  PreviewAutomationSnapshotMetadata,
+  PreviewAutomationStatus,
+} from "@t2code/contracts/previewAutomation";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

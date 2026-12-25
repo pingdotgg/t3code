@@ -1,5 +1,12 @@
 import { pullRequestReviewerEntries } from "@t2code/client-runtime/pull-request-reviewers";
-import type { PullRequestActivity, PullRequestCheck, PullRequestChecksState, PullRequestDetail, PullRequestListEntry, PullRequestMergeability } from "@t2code/contracts/pullRequest";
+import type {
+  PullRequestActivity,
+  PullRequestCheck,
+  PullRequestChecksState,
+  PullRequestDetail,
+  PullRequestListEntry,
+  PullRequestMergeability,
+} from "@t2code/contracts/pullRequest";
 import { mSource, msg, plural, part, type Msg } from "gt-react-native";
 
 import type { AppSymbolName } from "../../components/ui/AppSymbol";

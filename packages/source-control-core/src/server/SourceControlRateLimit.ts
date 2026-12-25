@@ -7,7 +7,10 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import { SourceControlProviderKind as SourceControlProviderKindSchema, type SourceControlProviderKind } from "@t2code/contracts/sourceControl";
+import {
+  SourceControlProviderKind as SourceControlProviderKindSchema,
+  type SourceControlProviderKind,
+} from "@t2code/contracts/sourceControl";
 
 const FALLBACK_COOLDOWN = Duration.seconds(30);
 const MAX_FALLBACK_COOLDOWN = Duration.minutes(15);

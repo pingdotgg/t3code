@@ -5,7 +5,10 @@ import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@t2code/contracts/keybindings";
 import { languageSearchTerms } from "@t2code/client-runtime/locales";
 import type { EnvironmentConnectionPhase } from "@t2code/client-runtime/connection";
-import { sourceControlClients, type SourceControlDefinition } from "@t2code/client-runtime/source-control-clients";
+import {
+  sourceControlClients,
+  type SourceControlDefinition,
+} from "@t2code/client-runtime/source-control-clients";
 import { DEFAULT_KEYBINDINGS } from "@t2code/shared/keybindings";
 import * as Schema from "effect/Schema";
 import { mSource, msg, useMessages, type Msg } from "gt-react";
@@ -1699,7 +1702,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: msg("T2 Connect"),
     to: "/settings/access",
     targetId: "access-settings",
-    searchTerms: [msg("managed tunnel cloud other devices remote tunnels limit t3 chat")],
+    searchTerms: [msg("managed tunnel cloud other devices remote tunnels limit")],
     desktopOnly: true,
     cloudOnly: true,
   },

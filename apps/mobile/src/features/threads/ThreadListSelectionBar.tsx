@@ -1,8 +1,24 @@
 import type { MenuAction } from "@react-native-menu/menu";
 import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
-import { resolveThreadListSnoozeMenuSelection, resolveThreadListSnoozePresets } from "@t2code/client-runtime/state/thread-list";
+import {
+  resolveThreadListSnoozeMenuSelection,
+  resolveThreadListSnoozePresets,
+} from "@t2code/client-runtime/state/thread-list";
 import type { SnoozePreset } from "@t2code/client-runtime/state/thread-settled";
-import { areAllVisibleThreadsSelected, beginThreadSelectionDelete, enterThreadSelection, exitThreadSelection, finishThreadSelectionDelete, pruneThreadSelection, resolveBulkThreadActions, threadSelectionKey, toggleSelectAllThreads, toggleThreadSelection, type BulkThreadActionsPlan, type ThreadSelectionState } from "@t2code/client-runtime/state/thread-selection";
+import {
+  areAllVisibleThreadsSelected,
+  beginThreadSelectionDelete,
+  enterThreadSelection,
+  exitThreadSelection,
+  finishThreadSelectionDelete,
+  pruneThreadSelection,
+  resolveBulkThreadActions,
+  threadSelectionKey,
+  toggleSelectAllThreads,
+  toggleThreadSelection,
+  type BulkThreadActionsPlan,
+  type ThreadSelectionState,
+} from "@t2code/client-runtime/state/thread-selection";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SnoozePresetSetting } from "@t2code/contracts/settings";
 import * as Haptics from "expo-haptics";
@@ -20,9 +36,15 @@ import { useHardwareBack } from "../../lib/backHandler";
 import { cn } from "../../lib/cn";
 import { useStableCallback } from "../../lib/useStableCallback";
 import { MOBILE_SHAPE } from "../../lib/designTokens";
-import { DEFAULT_THREAD_ROW_PERMISSIONS, type ThreadRowPermissions } from "../../state/thread-row-permissions";
+import {
+  DEFAULT_THREAD_ROW_PERMISSIONS,
+  type ThreadRowPermissions,
+} from "../../state/thread-row-permissions";
 import { useSuppressAndroidHomeFab } from "../home/FabScrollContext";
-import { useHardwareKeyboardCommand, type HardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
+import {
+  useHardwareKeyboardCommand,
+  type HardwareKeyboardCommand,
+} from "../keyboard/hardwareKeyboardCommands";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 
 export interface BulkThreadListHandlers {

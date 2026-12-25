@@ -1,7 +1,11 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { AuthTokenExchangeGrantType, AuthEnvironmentBootstrapTokenType, AuthAccessTokenType } from "@t2code/contracts/auth";
+import {
+  AuthTokenExchangeGrantType,
+  AuthEnvironmentBootstrapTokenType,
+  AuthAccessTokenType,
+} from "@t2code/contracts/auth";
 import { EnvironmentHttpApi } from "@t2code/contracts/environmentHttp";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";

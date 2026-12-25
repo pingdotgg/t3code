@@ -5,7 +5,7 @@ import {
   SpaceContextCaptureResult,
   type SpaceContextCaptureInput,
   type SpaceContextSnapshot,
-} from "@t2code/contracts";
+} from "@t2code/contracts/composerContext";
 import * as C from "@t2code/contracts/spaces";
 import {
   sanitizeComposerContextLabel,

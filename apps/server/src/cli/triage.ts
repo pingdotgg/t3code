@@ -9,31 +9,34 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeReadlinePromises from "node:readline/promises";
-
-import { TRIAGE_PROMPT_FILE_NAME } from "@t2code/contracts";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { windowsSystem32Path } from "@t2code/shared/windowsSystem";
 import { isCommandAvailable, resolveCommandPath, resolveSpawnCommand } from "@t2code/shared/shell";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
-import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
-
-import packageJson from "../../package.json" with { type: "json" };
-import * as BootService from "../cloud/bootService.ts";
 import * as ServerConfig from "../config.ts";
 import { resolveBaseDir } from "../os-jank.ts";
-import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { baseDirFlag } from "./config.ts";
 import { interactiveStdin } from "./consoleStdin.ts";
 import { resolveCliCommand, resolveHostCliHint } from "./invocation.ts";
-import { buildTriageContext, buildTriageLaunchPrompt, buildTriageSeedPrompt } from "./triagePrompt.ts";
+import { TRIAGE_PROMPT_FILE_NAME } from "@t2code/contracts/server";
+import * as DateTime from "effect/DateTime";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as BootService from "../cloud/bootService.ts";
+import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
+import {
+  buildTriageContext,
+  buildTriageLaunchPrompt,
+  buildTriageSeedPrompt,
+} from "./triagePrompt.ts";
+
+import packageJson from "../../package.json" with { type: "json" };
 
 interface TriageAgent {
   readonly id: "claude" | "codex" | "antigravity";
@@ -273,6 +276,10 @@ export const triageCommand = Command.make("triage", {
         }),
       );
 
+      // Windows .cmd shims cannot carry multiline argv; keep the playbook on disk for both launch and paste fallback.
+      const promptFilePath = path.join(scratchDir, TRIAGE_PROMPT_FILE_NAME);
+      yield* fs.writeFileString(promptFilePath, buildTriageSeedPrompt(contextFilePath));
+
       const installed: Array<TriageAgent> = [];
       for (const agent of TRIAGE_AGENTS) {
         if (yield* isCommandAvailable(agent.command)) {
@@ -309,7 +316,7 @@ export const triageCommand = Command.make("triage", {
               "Re-run with one of:",
               ...rerunCommands.map((command) => `  ${command}`),
               "",
-              ...describeTriageFiles(session),
+              ...describeTriageFiles(contextFilePath, promptFilePath),
               "",
               "Or paste the prompt file into any coding agent to run triage by hand.",
             ].join("\n"),
@@ -323,10 +330,6 @@ export const triageCommand = Command.make("triage", {
         }
         selected = picked;
       }
-
-      // Windows .cmd shims cannot carry multiline argv; keep the playbook on disk for both launch and paste fallback.
-      const promptFilePath = path.join(scratchDir, TRIAGE_PROMPT_FILE_NAME);
-      yield* fs.writeFileString(promptFilePath, buildTriageSeedPrompt(contextFilePath));
 
       if (selected === undefined) {
         yield* Console.log(

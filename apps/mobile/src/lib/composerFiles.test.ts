@@ -1,6 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t2code/contracts/chatAttachment";
 import type { ImagePickerAsset } from "expo-image-picker";
+import {
+  convertPastedFilesToAttachments,
+  isComposerImageAttachment,
+  isPastedFileUri,
+  pickComposerFiles,
+  pickComposerImages,
+  pickComposerMedia,
+  removePersistedComposerAttachmentFile,
+  persistComposerAttachmentFile,
+} from "./composerImages";
+import { isForegroundHandoffActive } from "./foreground-handoff";
+import { retainComposerAttachmentFile } from "./composerAttachmentFiles";
 
 // Bytes of image files the tests create, so stored attachments can be read back and measured.
 const imageFiles = new Map<string, string>();
@@ -96,10 +108,6 @@ vi.mock("expo-image-manipulator", () => ({
   ImageManipulator: { manipulate: mocks.manipulate },
 }));
 vi.mock("./uuid", () => ({ uuidv4: () => "attachment-id" }));
-
-import { convertPastedFilesToAttachments, isComposerImageAttachment, isPastedFileUri, pickComposerFiles, pickComposerImages, pickComposerMedia, removePersistedComposerAttachmentFile, persistComposerAttachmentFile } from "./composerImages";
-import { isForegroundHandoffActive } from "./foreground-handoff";
-import { retainComposerAttachmentFile } from "./composerAttachmentFiles";
 
 const STORED = "file:///documents/t2-composer-attachments/attachment-id";
 const ONE_PIXEL_PNG =
@@ -850,7 +858,7 @@ describe("composer file attachments", () => {
 describe("pasted files", () => {
   it("attaches a file staged by the iOS composer under its original name", async () => {
     sizeOtherFilesAs(5);
-    const directory = "file:///tmp/t3-composer-paste";
+    const directory = "file:///tmp/t2-composer-paste";
     const id = "0F4C2A52-9A31-4F0E-8C55-1B2D3E4F5A6B";
     const uri = `${directory}/${id}-Q3%20report%20100%25.pdf`;
     expect([uri, `${directory}/${id}.png`].map(isPastedFileUri)).toEqual([true, false]);

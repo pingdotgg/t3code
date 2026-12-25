@@ -2,7 +2,11 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- The scenario computes GitHub's file anchor digest.
 import * as NodeCrypto from "node:crypto";
 import { EnvironmentHttpApi } from "@t2code/contracts/environmentHttp";
-import type { PullRequestActivity, PullRequestDetail, PullRequestDiffResult } from "@t2code/contracts/pullRequest";
+import type {
+  PullRequestActivity,
+  PullRequestDetail,
+  PullRequestDiffResult,
+} from "@t2code/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";

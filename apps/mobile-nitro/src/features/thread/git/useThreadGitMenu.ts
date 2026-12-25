@@ -6,7 +6,14 @@ import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import { resolveMergeBackTargetThreadId } from "@t2code/client-runtime/state/thread-relationships";
 import { resolveLatestMergeBackRun } from "@t2code/client-runtime/state/thread-workflows";
 import { resolveQuickAction } from "@t2code/client-runtime/state/vcs";
-import { linkedPullRequestMenuIcon, linkedPullRequestMenuTitle, MAX_LINKED_PR_SUBTITLE_LENGTH, selectInlineLinkedPullRequests, threadPullRequestKeyOf, truncateEnd } from "@t2code/client-runtime/thread-pull-requests";
+import {
+  linkedPullRequestMenuIcon,
+  linkedPullRequestMenuTitle,
+  MAX_LINKED_PR_SUBTITLE_LENGTH,
+  selectInlineLinkedPullRequests,
+  threadPullRequestKeyOf,
+  truncateEnd,
+} from "@t2code/client-runtime/thread-pull-requests";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { VcsStatusResult } from "@t2code/contracts/git";
 import { msg, plural, part, select } from "gt-i18n";
@@ -19,11 +26,24 @@ import { commandError } from "../../../state/forge.ts";
 import { useReconciledThreadPullRequests } from "../../../state/pullRequestObservations.ts";
 import { appAtomRegistry } from "../../../state/registry.ts";
 import { environmentServerConfigsAtom } from "../../../state/threadList.ts";
-import { environmentThreadShells, projectAtomOrNone, threadEnvironment } from "../../../state/threads.ts";
+import {
+  environmentThreadShells,
+  projectAtomOrNone,
+  threadEnvironment,
+} from "../../../state/threads.ts";
 import type { MenuItem } from "../../../ui/NavigationBar.tsx";
 import { showAlert } from "../../../ui/uikit.ts";
-import { changeRequestTermKind, pullRequestStatus } from "../../pull-requests/pullRequestPresentation.ts";
-import { openExistingPullRequest, pullThreadBranch, runThreadGitActionWithPrompt, termKind, useThreadGit } from "./threadGit.ts";
+import {
+  changeRequestTermKind,
+  pullRequestStatus,
+} from "../../pull-requests/pullRequestPresentation.ts";
+import {
+  openExistingPullRequest,
+  pullThreadBranch,
+  runThreadGitActionWithPrompt,
+  termKind,
+  useThreadGit,
+} from "./threadGit.ts";
 
 export function compactStatus(status: VcsStatusResult | null, resolve: MessageResolver): string {
   if (status === null) return resolve(msg("Checking status"));

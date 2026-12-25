@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import type { ProviderInstanceId } from "@t2code/contracts";
+import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";

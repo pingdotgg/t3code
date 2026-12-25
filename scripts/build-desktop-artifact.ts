@@ -5,31 +5,38 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "node:crypto";
 import * as NodeModule from "node:module";
 import { macOfficeUnpackPatterns } from "./lib/mac-update-assets.ts";
-// plist is CommonJS; Node cannot load its named exports from an ES module.
 import Plist from "plist";
-
-import { createPackageWithOptions, extractAll, getRawHeader, statFile, type DirectoryRecord } from "@electron/asar";
-
+import {
+  createPackageWithOptions,
+  extractAll,
+  getRawHeader,
+  statFile,
+  type DirectoryRecord,
+} from "@electron/asar";
 import { fromYaml } from "@t2code/shared/schemaYaml";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { clerkFrontendApiHostnameFromPublishableKey } from "@t2code/shared/relayAuth";
 import { resolveSpawnCommand } from "@t2code/shared/shell";
-import { cliArchiveStem as sharedCliArchiveStem, type CliArchivePlatformKey } from "@t2code/shared/cliRelease";
-import rootPackageJson from "../package.json" with { type: "json" };
-import desktopPackageJson from "../apps/desktop/package.json" with { type: "json" };
-import gnomeCaptureBundle from "../apps/desktop/gnome-extension/bundle.json" with { type: "json" };
-import serverPackageJson from "../apps/server/package.json" with { type: "json" };
-
-import { ReleasePackageManifestError, releasePackageFiles, updateReleasePackageVersions } from "./update-release-package-versions.ts";
+import {
+  ReleasePackageManifestError,
+  releasePackageFiles,
+  updateReleasePackageVersions,
+} from "./update-release-package-versions.ts";
 import { applyWebBrandAssets } from "./apply-web-brand-assets.ts";
-import { BRAND_ASSET_PATHS, resolveWebAssetBrandForChannel, type WebAssetBrand } from "./lib/brand-assets.ts";
+import {
+  BRAND_ASSET_PATHS,
+  resolveWebAssetBrandForChannel,
+  type WebAssetBrand,
+} from "./lib/brand-assets.ts";
 import { getDefaultBuildArch } from "./lib/build-target-arch.ts";
-import { findInlinedExternalPackages, selectCliRuntimeExternalDependencies } from "./lib/cli-external-packages.ts";
+import {
+  findInlinedExternalPackages,
+  selectCliRuntimeExternalDependencies,
+} from "./lib/cli-external-packages.ts";
 import { loadRepoEnv } from "./lib/public-config.ts";
 import { selectDesktopRuntimeExternalDependencies } from "./lib/desktop-external-packages.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
 import { resolveTaggedSourceVersion } from "./lib/tagged-source-version.ts";
-
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Config from "effect/Config";
@@ -49,6 +56,12 @@ import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+// plist is CommonJS; Node cannot load its named exports from an ES module.
+
+import rootPackageJson from "../package.json" with { type: "json" };
+import desktopPackageJson from "../apps/desktop/package.json" with { type: "json" };
+import gnomeCaptureBundle from "../apps/desktop/gnome-extension/bundle.json" with { type: "json" };
+import serverPackageJson from "../apps/server/package.json" with { type: "json" };
 
 const LINUX_ICON_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512] as const;
 const DESKTOP_APP_ID = "codes.t2.desktop";
@@ -3231,7 +3244,7 @@ export const stageWslRuntimeArchive = Effect.fn("stageWslRuntimeArchive")(functi
 
 // A version here would change every tar header, so each Windows update would download the whole
 // archive again. Installers strip this directory. WSL uses the Windows host's architecture.
-export const wslRuntimeArchiveStem = (arch: typeof BuildArch.Type): string => `t3-linux-${arch}`;
+export const wslRuntimeArchiveStem = (arch: typeof BuildArch.Type): string => `t2-linux-${arch}`;
 
 export const parseWslRuntimeArchiveMembers = (listing: string): ReadonlyArray<string> =>
   listing
@@ -4332,7 +4345,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     bundlesWslRuntime({ platform: options.platform, runtimeArchivePath: options.wslRuntime })
   ) {
     // Only the file name carries the archive's version.
-    const expectedName = `t3-${appVersion}-linux-${options.arch}.tar.gz`;
+    const expectedName = `t2-${appVersion}-linux-${options.arch}.tar.gz`;
     if (path.basename(options.wslRuntime) !== expectedName) {
       return yield* new WslRuntimeArchiveNameError({
         archivePath: options.wslRuntime,

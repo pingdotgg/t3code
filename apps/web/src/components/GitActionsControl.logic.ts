@@ -1,4 +1,8 @@
-import type { GitRunStackedActionResult, GitStackedAction, VcsStatusResult } from "@t2code/contracts/git";
+import type {
+  GitRunStackedActionResult,
+  GitStackedAction,
+  VcsStatusResult,
+} from "@t2code/contracts/git";
 import type { PullRequestChangeBreakdown } from "@t2code/contracts/pullRequest";
 import type { ReviewDiffPreviewSource } from "@t2code/contracts/review";
 import { summarizeChangedFiles } from "@t2code/shared/changedFileKind";
@@ -7,9 +11,20 @@ import { mSource, msg, select } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import { changeRequestTermKind } from "./pullRequest/changeRequestTerm";
 import type { ChangeRequestTerminology } from "@t2code/client-runtime/source-control-clients";
-import { changeRequestTerminologyFor, type DefaultBranchActionDialogCopy, type DefaultBranchConfirmableAction, type GitActionIconName, type GitDialogAction, vcsActionLabelText } from "@t2code/client-runtime/state/vcs";
+import {
+  changeRequestTerminologyFor,
+  type DefaultBranchActionDialogCopy,
+  type DefaultBranchConfirmableAction,
+  type GitActionIconName,
+  type GitDialogAction,
+  vcsActionLabelText,
+} from "@t2code/client-runtime/state/vcs";
 
-export { requiresDefaultBranchConfirmation, type DefaultBranchConfirmableAction, type GitActionIconName } from "@t2code/client-runtime/state/vcs";
+export {
+  requiresDefaultBranchConfirmation,
+  type DefaultBranchConfirmableAction,
+  type GitActionIconName,
+} from "@t2code/client-runtime/state/vcs";
 
 export interface GitActionMenuItem {
   id: "commit" | "push" | "pr";

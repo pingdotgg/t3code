@@ -12,12 +12,12 @@ import {
   revokeDevice,
   revokeOnEnvironments,
   waitingDevicesNote,
-} from "@t3tools/client-runtime/access-matrix";
-import { toServerClock } from "@t3tools/client-runtime/clock";
-import { forgetEndedPairingLinks } from "@t3tools/client-runtime/created-pairing-links";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { AuthAccessWriteScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+} from "@t2code/client-runtime/access-matrix";
+import { toServerClock } from "@t2code/client-runtime/clock";
+import { forgetEndedPairingLinks } from "@t2code/client-runtime/created-pairing-links";
+import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
+import { AuthAccessWriteScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { useEffect } from "react";

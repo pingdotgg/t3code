@@ -8,7 +8,7 @@ import {
   FolderInputIcon,
   Trash2Icon,
 } from "lucide-react";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpacePageSummary } from "@t2code/contracts/spaces";
 import { Button } from "../components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../components/ui/menu";

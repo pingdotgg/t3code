@@ -5,7 +5,11 @@ import type { PreviewCloseInput, PreviewSessionSnapshot } from "@t2code/contract
 
 import { rendersServerTabNatively } from "~/browser/previewRuntime";
 import { useClosedViewStore } from "~/closedViewStore";
-import { beginPreviewSessionClose, cancelPreviewSessionClose, markPreviewSessionClosing } from "~/previewStateStore";
+import {
+  beginPreviewSessionClose,
+  cancelPreviewSessionClose,
+  markPreviewSessionClosing,
+} from "~/previewStateStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 

@@ -1,4 +1,15 @@
-import { ORCHESTRATION_CACHE_SCHEMA_VERSION, COMPACT_THREAD_CACHE_SCHEMA_VERSION, decodeStoredThreadSnapshot, Persistence, makeServerConfigReuse, makeStoredShellSnapshotEncoder, makeStoredThreadSnapshotEncoder, makeThreadCacheWriteOrder, storedThreadIsOlderThan, yieldToHostTimer } from "@t2code/client-runtime/platform";
+import {
+  ORCHESTRATION_CACHE_SCHEMA_VERSION,
+  COMPACT_THREAD_CACHE_SCHEMA_VERSION,
+  decodeStoredThreadSnapshot,
+  Persistence,
+  makeServerConfigReuse,
+  makeStoredShellSnapshotEncoder,
+  makeStoredThreadSnapshotEncoder,
+  makeThreadCacheWriteOrder,
+  storedThreadIsOlderThan,
+  yieldToHostTimer,
+} from "@t2code/client-runtime/platform";
 import { decodeStoredShellSnapshot } from "@t2code/client-runtime/state/shell";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { VcsListRefsResult } from "@t2code/contracts/git";
@@ -11,7 +22,10 @@ import * as Schema from "effect/Schema";
 import { compressText } from "../native/textCompression";
 import * as MobileDatabase from "../persistence/mobile-database";
 import { waitUntilScrollIdle } from "../lib/list-scroll-activity";
-import { attachProjectFaviconDatabase, projectFaviconDatabaseCache } from "../lib/projectFaviconDatabaseCache";
+import {
+  attachProjectFaviconDatabase,
+  projectFaviconDatabaseCache,
+} from "../lib/projectFaviconDatabaseCache";
 
 const yieldToScrollIdle = yieldToHostTimer.pipe(Effect.andThen(waitUntilScrollIdle));
 

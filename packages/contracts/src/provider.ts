@@ -1,7 +1,11 @@
 import * as Schema from "effect/Schema";
 import { IsoDateTime, ProviderThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ProjectId, ThreadId } from "./baseSchemas.ts";
-import { getProviderAttachmentLimitError, PROVIDER_SEND_TURN_MAX_INPUT_CHARS, ChatAttachment } from "./chatAttachment.ts";
+import {
+  getProviderAttachmentLimitError,
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+  ChatAttachment,
+} from "./chatAttachment.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { ProviderInteractionMode } from "./providerPolicy.ts";
 import { SignInUrl } from "./providerSetup.ts";

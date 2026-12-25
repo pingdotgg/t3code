@@ -7,9 +7,26 @@ import { plural, part, T, useGT } from "gt-react-native";
 import { ScrollView, TextInput, View } from "react-native";
 import { AuthSettingsWriteScope } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { CloudSpeechSynthesisProvider, READ_ALOUD_LABELS, READ_ALOUD_SPEEDS, EMPTY_SPEECH_SYNTHESIS_CATALOG, WORD_TIMING_MODEL_ID, type ReadAloudSettings, type SpeechSynthesisCatalog } from "@t2code/contracts/readAloud";
+import {
+  CloudSpeechSynthesisProvider,
+  READ_ALOUD_LABELS,
+  READ_ALOUD_SPEEDS,
+  EMPTY_SPEECH_SYNTHESIS_CATALOG,
+  WORD_TIMING_MODEL_ID,
+  type ReadAloudSettings,
+  type SpeechSynthesisCatalog,
+} from "@t2code/contracts/readAloud";
 import { CLOUD_SPEECH_PROVIDER_NAMES, type CloudSpeechKeys } from "@t2code/contracts/speech";
-import { cancelSpeechSynthesisModelDownload, downloadSpeechSynthesisModel, getCloudSpeechKeys, getSpeechSynthesisModels, isSpeechModelBusyError, removeSpeechSynthesisModel, setCloudSpeechKey, speechModelDownloadErrorDetail } from "@t2code/client-runtime/voice-input";
+import {
+  cancelSpeechSynthesisModelDownload,
+  downloadSpeechSynthesisModel,
+  getCloudSpeechKeys,
+  getSpeechSynthesisModels,
+  isSpeechModelBusyError,
+  removeSpeechSynthesisModel,
+  setCloudSpeechKey,
+  speechModelDownloadErrorDetail,
+} from "@t2code/client-runtime/voice-input";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";

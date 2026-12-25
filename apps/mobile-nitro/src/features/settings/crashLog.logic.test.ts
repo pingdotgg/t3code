@@ -1,6 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { compactFrame, CRASH_LOG_WINDOW_MS, createStartupCrashRecord, decodeStartupCrashRecords, encodeStartupCrashRecords, pruneStartupCrashRecords } from "./crashLog.logic.ts";
+import {
+  compactFrame,
+  CRASH_LOG_WINDOW_MS,
+  createStartupCrashRecord,
+  decodeStartupCrashRecords,
+  encodeStartupCrashRecords,
+  pruneStartupCrashRecords,
+} from "./crashLog.logic.ts";
 import { createStartupCrashLog } from "./crashLog.ts";
 
 describe("crashLog.logic", () => {

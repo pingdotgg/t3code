@@ -1,7 +1,6 @@
 import type { FileDiffMetadata, SelectedLineRange, SelectionSide } from "@pierre/diffs";
-import { PullRequestContextMetadata } from "@t3tools/contracts/composerContext";
-import type { PullRequestReviewPosition } from "@t3tools/contracts/pullRequest";
-import { PullRequestContextMetadata, type PullRequestReviewPosition } from "@t2code/contracts";
+import { PullRequestContextMetadata } from "@t2code/contracts/composerContext";
+import type { PullRequestReviewPosition } from "@t2code/contracts/pullRequest";
 import * as Schema from "effect/Schema";
 import { quoteGitPatchPath } from "@t2code/shared/gitPatchPath";
 import {

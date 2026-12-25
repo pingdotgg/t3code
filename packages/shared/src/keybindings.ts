@@ -1,7 +1,32 @@
 import { canonicalJsonDigest } from "@t2code/contracts/canonicalDigest";
-import { type KeybindingRule, type KeybindingShortcut, type KeybindingWhenNode, type ResolvedKeybindingRule, type ResolvedKeybindingsConfig, MAX_KEYBINDINGS_COUNT, MAX_WHEN_EXPRESSION_DEPTH, MODEL_PICKER_JUMP_KEYBINDING_COMMANDS, THREAD_JUMP_KEYBINDING_COMMANDS } from "@t2code/contracts/keybindings";
+import {
+  type KeybindingRule,
+  type KeybindingShortcut,
+  type KeybindingWhenNode,
+  type ResolvedKeybindingRule,
+  type ResolvedKeybindingsConfig,
+  MAX_KEYBINDINGS_COUNT,
+  MAX_WHEN_EXPRESSION_DEPTH,
+  MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
+  THREAD_JUMP_KEYBINDING_COMMANDS,
+} from "@t2code/contracts/keybindings";
 
-export { createKeybindingShortcutMatcher, ctrlShiftPunctuationKey, duplicateSymbolLetterKey, EVENT_CODE_SHORTCUT_KEYS, isMacPlatform, matchesKeybindingShortcut, matchesKeybindingShortcutModifiers, normalizeEventKey, resolveEventKeys, shiftedBracketKey, shortcutKeyFromEvent, type ShortcutEventLike, type ShortcutModifierStateLike, type ShortcutKeyboardLayoutMap } from "./keybindingMatching.ts";
+export {
+  createKeybindingShortcutMatcher,
+  ctrlShiftPunctuationKey,
+  duplicateSymbolLetterKey,
+  EVENT_CODE_SHORTCUT_KEYS,
+  isMacPlatform,
+  matchesKeybindingShortcut,
+  matchesKeybindingShortcutModifiers,
+  normalizeEventKey,
+  resolveEventKeys,
+  shiftedBracketKey,
+  shortcutKeyFromEvent,
+  type ShortcutEventLike,
+  type ShortcutModifierStateLike,
+  type ShortcutKeyboardLayoutMap,
+} from "./keybindingMatching.ts";
 
 export const US_SHIFTED_TO_UNSHIFTED_KEYS: ReadonlyMap<string, string> = new Map([
   ["!", "1"],

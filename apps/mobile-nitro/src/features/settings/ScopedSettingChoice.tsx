@@ -2,9 +2,9 @@ import {
   environmentWriteFailure,
   type MatrixEnvironment,
   writeToEnvironments,
-} from "@t3tools/client-runtime/environment-matrix";
-import { type ChoiceTarget, scopedChoice } from "@t3tools/client-runtime/scoped-choice";
-import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
+} from "@t2code/client-runtime/environment-matrix";
+import { type ChoiceTarget, scopedChoice } from "@t2code/client-runtime/scoped-choice";
+import type { AtomCommandResult } from "@t2code/client-runtime/state/runtime";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 

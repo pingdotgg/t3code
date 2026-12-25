@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { useState } from "react";
 import { Platform, Pressable, type ColorValue } from "react-native";
 

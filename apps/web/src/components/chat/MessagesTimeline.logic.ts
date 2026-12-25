@@ -1,21 +1,85 @@
 import * as DateTime from "effect/DateTime";
 import { type M, mSource, msg, plural, part } from "gt-react";
-import { selectRetainedTurnFoldAssistantIds, turnItemFoldReplyEntry, type TurnFoldReplyEntry } from "@t2code/client-runtime/turn-fold-replies";
-import { worktreeSetupAgentStarted, worktreeSetupSettledTurn } from "@t2code/client-runtime/worktree-setup";
+import {
+  selectRetainedTurnFoldAssistantIds,
+  turnItemFoldReplyEntry,
+  type TurnFoldReplyEntry,
+} from "@t2code/client-runtime/turn-fold-replies";
+import {
+  worktreeSetupAgentStarted,
+  worktreeSetupSettledTurn,
+} from "@t2code/client-runtime/worktree-setup";
 import { resolveUserMessagePresentation } from "@t2code/client-runtime/user-message";
-import { isLiveSubagentTurnItem, countLiveSubagentTurnItems, createSubagentWakeMatcher, waitingOnSubagentsLabel } from "@t2code/client-runtime/state/subagentRuntime";
+import {
+  isLiveSubagentTurnItem,
+  countLiveSubagentTurnItems,
+  createSubagentWakeMatcher,
+  waitingOnSubagentsLabel,
+} from "@t2code/client-runtime/state/subagentRuntime";
 import * as Equal from "effect/Equal";
 import { shallow } from "zustand/vanilla/shallow";
 import { claudeResumeCompactionAge } from "@t2code/shared/claudeCompaction";
-import { IDLE_COMPACTING_LABELS, IDLE_COMPACTION_TITLES } from "@t2code/client-runtime/user-message";
+import {
+  IDLE_COMPACTING_LABELS,
+  IDLE_COMPACTION_TITLES,
+} from "@t2code/client-runtime/user-message";
 import type { HandoffTimelineRun } from "@t2code/client-runtime/handoff";
 import { renderCodexDirectivesForCopy } from "~/markdown/markdownText";
-import { commandDisplayText, commandProgramName } from "@t2code/client-runtime/work-log/command-label";
-import { commandlessCommandLabel, workEntryCommandDescription, genericCommandStatusLabel, isCommandCompletion, liveActivityToolStatus, normalizeCompactToolLabel, resolveWorkEntryToolPresentation, summarizeToolGroup, toolGroupAction, workEntryFileAction, workEntryFileLabel, toolGroupSummaryKind, contextCompactionTokenCounts, latestRunningWork, workEntriesViewedImages, type ToolGroupSummaryKind, type ViewedImage, liveThoughtLine, workEntryHiddenByToolCallVisibility, workEntryIsFoldableTrailingActivity } from "@t2code/client-runtime/work-log/presentation";
-import { deriveRevertTurnCountByUserMessageId, isStreamingMessageTextUpdate, isStreamingTurnItemTextUpdate, timelineEntryIsPersistentResourceCard, workEntryDisplayIndicatesToolFailure, workEntryIndicatesToolSuccess, workEntryIndicatesToolNeutralStatus, workLogEntryIsToolLike, type TimelineEntry, type WorkLogEntry } from "../../session-logic";
+import {
+  commandDisplayText,
+  commandProgramName,
+} from "@t2code/client-runtime/work-log/command-label";
+import {
+  commandlessCommandLabel,
+  workEntryCommandDescription,
+  genericCommandStatusLabel,
+  isCommandCompletion,
+  liveActivityToolStatus,
+  normalizeCompactToolLabel,
+  resolveWorkEntryToolPresentation,
+  summarizeToolGroup,
+  toolGroupAction,
+  workEntryFileAction,
+  workEntryFileLabel,
+  toolGroupSummaryKind,
+  contextCompactionTokenCounts,
+  latestRunningWork,
+  workEntriesViewedImages,
+  type ToolGroupSummaryKind,
+  type ViewedImage,
+  liveThoughtLine,
+  workEntryHiddenByToolCallVisibility,
+  workEntryIsFoldableTrailingActivity,
+} from "@t2code/client-runtime/work-log/presentation";
+import {
+  deriveRevertTurnCountByUserMessageId,
+  isStreamingMessageTextUpdate,
+  isStreamingTurnItemTextUpdate,
+  timelineEntryIsPersistentResourceCard,
+  workEntryDisplayIndicatesToolFailure,
+  workEntryIndicatesToolSuccess,
+  workEntryIndicatesToolNeutralStatus,
+  workLogEntryIsToolLike,
+  type TimelineEntry,
+  type WorkLogEntry,
+} from "../../session-logic";
 import { type ChatMessage, type ProposedPlan, type TurnDiffSummary } from "../../types";
-import { type MessageId, type RunAttemptId, type RuntimeRequestId, type ThreadId, type TurnItemId, RunId } from "@t2code/contracts/baseSchemas";
-import { idleCompactionOf, isCompactionCommandMessage, isOrchestrationV2WorkActive, type OrchestrationV2IdleCompaction, type OrchestrationV2ThreadReference, type OrchestrationV2ProjectedTurnItem } from "@t2code/contracts/orchestrationV2";
+import {
+  type MessageId,
+  type RunAttemptId,
+  type RuntimeRequestId,
+  type ThreadId,
+  type TurnItemId,
+  RunId,
+} from "@t2code/contracts/baseSchemas";
+import {
+  idleCompactionOf,
+  isCompactionCommandMessage,
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2IdleCompaction,
+  type OrchestrationV2ThreadReference,
+  type OrchestrationV2ProjectedTurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import type { WorktreeSetupSnapshot } from "@t2code/contracts/worktreeSetup";
 import type { ThreadRunSummary } from "@t2code/client-runtime/state/shell";
 import type { ThreadHistoryGapSeam } from "@t2code/client-runtime/state/threads";
@@ -31,7 +95,11 @@ import { formatDuration } from "@t2code/shared/orchestrationTimingCopy";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import type { MessageResolver } from "../../i18n/messages";
 import { collectToolFilePaths } from "@t2code/shared/toolActivity";
-import { dynamicToolTitle, formatReadToolLabel, formatSearchToolLabel } from "@t2code/shared/toolActivityCopy";
+import {
+  dynamicToolTitle,
+  formatReadToolLabel,
+  formatSearchToolLabel,
+} from "@t2code/shared/toolActivityCopy";
 import { isHostPath } from "@t2code/shared/path";
 
 export function timelineEntryRunId(entry: TimelineEntry): RunId | null {

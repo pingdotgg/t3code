@@ -1,14 +1,41 @@
-import { CheckpointId, CheckpointRef, CheckpointScopeId, MessageId, ContextHandoffId, ProviderThreadId, NodeId, EventId, ProjectId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import { type OrchestrationV2DomainEvent, type OrchestrationV2Subagent, type OrchestrationV2ThreadProjection, type OrchestrationV2ThreadStreamItem, OrchestrationV2TurnItem, OrchestrationV2TurnItemJson } from "@t2code/contracts/orchestrationV2";
+import {
+  CheckpointId,
+  CheckpointRef,
+  CheckpointScopeId,
+  MessageId,
+  ContextHandoffId,
+  ProviderThreadId,
+  NodeId,
+  EventId,
+  ProjectId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
+import {
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadStreamItem,
+  OrchestrationV2TurnItem,
+  OrchestrationV2TurnItemJson,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { type OrchestrationV2Subagent } from "@t2code/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
 import { restoreSubagentBodies } from "@t2code/shared/orchestrationV2DedupedBodies";
 import { coalesceLiveUpdatedEvents } from "./ThreadLiveEventCoalescer.ts";
-import { compactHistoryPageForWire, capProjectionCheckpointFilesForWire, compactThreadStreamItemForWire, makeLiveBodyDeduper, projectTurnItemForWire, projectTurnItemForDetail, projectDomainEventForWire, projectThreadProjectionForWire } from "./WireProjection.ts";
+import {
+  compactHistoryPageForWire,
+  capProjectionCheckpointFilesForWire,
+  compactThreadStreamItemForWire,
+  makeLiveBodyDeduper,
+  projectTurnItemForWire,
+  projectTurnItemForDetail,
+  projectDomainEventForWire,
+  projectThreadProjectionForWire,
+} from "./WireProjection.ts";
 import { threadShellFromProjection } from "./ProjectionStore.ts";
 
 const decodeTurnItem = Schema.decodeUnknownSync(OrchestrationV2TurnItem);

@@ -2,7 +2,6 @@ import type { OptimisticProjectFile } from "@t2code/client-runtime/state/project
 import { AuthFilesystemReadScope, type AuthSessionState } from "@t2code/contracts/auth";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { ProjectReadFileError, type ProjectReadFileResult } from "@t2code/contracts/project";
-import { AuthFilesystemReadScope, EnvironmentId, type AuthSessionState, ProjectReadFileError, type ProjectReadFileResult } from "@t2code/contracts";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";

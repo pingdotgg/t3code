@@ -2,7 +2,11 @@ import { useAtomValue } from "@effect/atom-react";
 import { compactBranchLabel } from "@t2code/client-runtime/checkout-branch";
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
-import { requiresDefaultBranchConfirmation, resolveQuickAction, vcsActionLabelText } from "@t2code/client-runtime/state/vcs";
+import {
+  requiresDefaultBranchConfirmation,
+  resolveQuickAction,
+  vcsActionLabelText,
+} from "@t2code/client-runtime/state/vcs";
 import { AuthSourceControlWriteScope } from "@t2code/contracts/auth";
 import type { VcsStatusResult } from "@t2code/contracts/git";
 import * as AsyncResult from "effect/reactivity/AsyncResult";

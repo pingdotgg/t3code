@@ -1,4 +1,11 @@
-import { combineTerminalSessionState, EMPTY_TERMINAL_BUFFER_STATE, EMPTY_TERMINAL_SESSION_STATE, terminalOutputReplay, type KnownTerminalSession, type TerminalSessionState } from "@t2code/client-runtime/state/terminal";
+import {
+  combineTerminalSessionState,
+  EMPTY_TERMINAL_BUFFER_STATE,
+  EMPTY_TERMINAL_SESSION_STATE,
+  terminalOutputReplay,
+  type KnownTerminalSession,
+  type TerminalSessionState,
+} from "@t2code/client-runtime/state/terminal";
 import { AuthTerminalReadScope, AuthTerminalOperateScope } from "@t2code/contracts/auth";
 import { ThreadId, type EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { TerminalAttachInput } from "@t2code/contracts/terminal";

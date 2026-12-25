@@ -1,7 +1,10 @@
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { RelayAgentActivityAggregateState } from "@t2code/contracts/relay";
 import { describe, expect, it } from "vite-plus/test";
-import { AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS, buildAgentActivityWidgetPayload } from "./agentActivityWidgetTimeline.ts";
+import {
+  AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS,
+  buildAgentActivityWidgetPayload,
+} from "./agentActivityWidgetTimeline.ts";
 
 function makeAggregate(
   activities: RelayAgentActivityAggregateState["activities"],

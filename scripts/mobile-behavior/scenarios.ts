@@ -7,7 +7,14 @@ import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { APP_ID, SCHEME, type AxNode, type Device, type FeedSample, type ProbeState } from "./device.ts";
+import {
+  APP_ID,
+  SCHEME,
+  type AxNode,
+  type Device,
+  type FeedSample,
+  type ProbeState,
+} from "./device.ts";
 import { uuid, type EvalEnvironment } from "./environment.ts";
 import { feedMotion, frameStats, type Metrics } from "./grade.ts";
 

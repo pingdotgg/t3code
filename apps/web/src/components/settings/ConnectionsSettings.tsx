@@ -1,6 +1,11 @@
-import { delegatableScopes, endpointDefaultPreferenceKey, environmentAccessLists, isTailscaleHttpsEndpoint, selectPairingEndpoint } from "@t2code/client-runtime/environment-access";
+import {
+  delegatableScopes,
+  endpointDefaultPreferenceKey,
+  environmentAccessLists,
+  isTailscaleHttpsEndpoint,
+  selectPairingEndpoint,
+} from "@t2code/client-runtime/environment-access";
 import { errorDisplayMessage, thrownErrorMessage } from "@t2code/client-runtime/errors";
-
 import { managedCapabilityDenial } from "@t2code/client-runtime/contract-labels";
 import { SessionPermissions } from "./SessionPermissions";
 import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
@@ -8,20 +13,37 @@ import { ChevronRightIcon, EllipsisIcon, PencilIcon, PinIcon, PinOffIcon } from 
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { Fragment, type ReactNode, useState } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { AuthAccessReadScope, AuthAccessWriteScope, AuthEnvironmentMaintainScope, AuthRelayReadScope, AuthRelayWriteScope, type AuthPairingCredentialResult } from "@t2code/contracts/auth";
+import {
+  AuthAccessReadScope,
+  AuthAccessWriteScope,
+  AuthEnvironmentMaintainScope,
+  AuthRelayReadScope,
+  AuthRelayWriteScope,
+  type AuthPairingCredentialResult,
+  AuthOrchestrationOperateScope,
+} from "@t2code/contracts/auth";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { DesktopServerExposureState, DesktopWslState } from "@t2code/contracts/ipc";
 import { allowsPreviewTunnel, isManagedSettingPath } from "@t2code/contracts/managedPolicy";
 import type { AdvertisedEndpoint } from "@t2code/contracts/remoteAccess";
 import { resolveEnvironmentMachineKind } from "@t2code/contracts/server";
-import { AuthAccessReadScope, AuthAccessWriteScope, AuthEnvironmentMaintainScope, AuthRelayReadScope, AuthRelayWriteScope, allowsPreviewTunnel, isManagedSettingPath, type AuthClientSession, type AuthPairingLink, type AuthPairingCredentialResult, type AdvertisedEndpoint, type DesktopServerExposureState, type DesktopWslState, EnvironmentId, resolveEnvironmentMachineKind, AuthOrchestrationOperateScope } from "@t2code/contracts";
 import { orderPinnedEnvironmentsFirst } from "@t2code/client-runtime/state/presentation";
-import { isAtomCommandInterrupted, settlePromise, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  settlePromise,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
-
 import { isPinnedSectionBoundary } from "../../hooks/useEnvironmentPin";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
-import { applyWslEnableSelection, isServerNetworkAccessible, isWslSettingsRowVisible, isTailscaleDetectionSkipped, resolveLocalVersionStatusLabel, resolveTailscaleServeBaseUrl } from "./ConnectionsSettings.logic";
+import {
+  applyWslEnableSelection,
+  isServerNetworkAccessible,
+  isWslSettingsRowVisible,
+  isTailscaleDetectionSkipped,
+  resolveLocalVersionStatusLabel,
+  resolveTailscaleServeBaseUrl,
+} from "./ConnectionsSettings.logic";
 import { useAccessEnvironment } from "./useAccessEnvironment";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { ManagedByOrganization } from "../ManagedPolicy";
@@ -39,8 +61,25 @@ import { usePeerLinkHosts } from "~/state/peerLinks";
 import { LoadBalancingSettings } from "./LoadBalancingSettings";
 import { PullRequestRoutingSettings } from "./PullRequestRoutingSettings";
 import { Input } from "../ui/input";
-import { Dialog, DialogClose, DialogFooter, DialogDescription, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
-import { AlertDialog, AlertDialogClose, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogPopup, AlertDialogTitle } from "../ui/alert-dialog";
+import {
+  Dialog,
+  DialogClose,
+  DialogFooter,
+  DialogDescription,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "../ui/alert-dialog";
 import { Spinner } from "../ui/spinner";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -52,29 +91,68 @@ import { Button } from "../ui/button";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { useUiStateStore } from "~/uiStateStore";
-import { resolveServerConfigVersionMismatch, resolveServerSelfUpdateCapability, supportsDesktopAppUpdate } from "~/versionSkew";
+import {
+  resolveServerConfigVersionMismatch,
+  resolveServerSelfUpdateCapability,
+  supportsDesktopAppUpdate,
+} from "~/versionSkew";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { RemoveT2ConnectEnvironmentDialog } from "../clerk/RemoveT2ConnectEnvironmentDialog";
 import { authEnvironment } from "~/state/auth";
 import { environmentCatalog } from "~/connection/catalog";
-import { readEnvironmentScope, useEnvironmentScope, useEnvironmentSessionState } from "~/state/session";
+import {
+  readEnvironmentScope,
+  useEnvironmentScope,
+  useEnvironmentSessionState,
+} from "~/state/session";
 import { useEnvironmentQuery } from "~/state/query";
-import { desktopNetworkAccessStateAtom, refreshDesktopNetworkAccessState } from "~/state/desktopNetworkAccess";
-import { desktopWslAccessStateAtom, refreshDesktopWslState, setDesktopWslState } from "~/state/desktopWslState";
+import {
+  desktopNetworkAccessStateAtom,
+  refreshDesktopNetworkAccessState,
+} from "~/state/desktopNetworkAccess";
+import {
+  desktopWslAccessStateAtom,
+  refreshDesktopWslState,
+  setDesktopWslState,
+} from "~/state/desktopWslState";
 import { useDesktopUpdateState } from "~/state/desktopUpdate";
-import { type EnvironmentPresentation, useEnvironment, useEnvironments, usePrimaryEnvironment } from "~/state/environments";
+import {
+  type EnvironmentPresentation,
+  useEnvironment,
+  useEnvironments,
+  usePrimaryEnvironment,
+} from "~/state/environments";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { useSetEnvironmentPinned } from "~/hooks/useEnvironmentPin";
 import { useUpdateEnvironmentSettings } from "~/hooks/useSettings";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { environmentIdsKey } from "~/state/environmentAtomList";
 import { environmentUpdateStatesAtom, serverEnvironment } from "~/state/server";
-import { ServerUpdateAction, ServerUpdateProgress, ServerUpdatesAction, type ServerUpdateTarget } from "../ServerUpdateAction";
-import { AdvertisedEndpointListRow, CreatePairingLink, NetworkAccessDescription } from "./AuthorizedClientsSettings";
+import {
+  ServerUpdateAction,
+  ServerUpdateProgress,
+  ServerUpdatesAction,
+  type ServerUpdateTarget,
+} from "../ServerUpdateAction";
+import {
+  AdvertisedEndpointListRow,
+  CreatePairingLink,
+  NetworkAccessDescription,
+} from "./AuthorizedClientsSettings";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { ACCESS_SETTINGS_SECTION_ID, AccessSettingsSection } from "./AccessSettingsSection";
-import { AccessClientsSettings, ALL_CLIENTS_SECTION_ID, type PairingLinkSharing } from "./AccessClientsSettings";
-import { CloudLinkRow, CloudRemoteEnvironmentRows, LocalEnvironmentMcpUrlRow, SavedBackendListRow, EnvironmentLabelControl } from "./SavedEnvironmentRows";
+import {
+  AccessClientsSettings,
+  ALL_CLIENTS_SECTION_ID,
+  type PairingLinkSharing,
+} from "./AccessClientsSettings";
+import {
+  CloudLinkRow,
+  CloudRemoteEnvironmentRows,
+  LocalEnvironmentMcpUrlRow,
+  SavedBackendListRow,
+  EnvironmentLabelControl,
+} from "./SavedEnvironmentRows";
 import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
 
 const DEFAULT_TAILSCALE_SERVE_PORT = 443;

@@ -1,9 +1,31 @@
-import { type McpServerConfig, type McpServerTransport, type McpServerName, type ResolvedMcpServer, mcpServerTransportSummary, mcpServerVariableRecord } from "@t2code/contracts/agentTools";
+import {
+  type McpServerConfig,
+  type McpServerTransport,
+  type McpServerName,
+  type ResolvedMcpServer,
+  mcpServerTransportSummary,
+  mcpServerVariableRecord,
+} from "@t2code/contracts/agentTools";
 import type { ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { managedCapabilityDenial } from "@t2code/contracts/managedPolicy";
-import { type McpGatewayServerInput, type McpGatewaySignOutInput, type McpGatewayServers, type McpGatewayServersInput, type McpServerIcons as McpServerIconsResult, type McpGatewaySignInCompleteInput, type McpGatewaySignInStartResult, type ProviderMcpSignInCompleteInput, type ProviderMcpSignInCompleteResult, type ProviderMcpSignInStartInput, type ProviderMcpSignInStartResult, ProviderMcpSignInError } from "@t2code/contracts/provider";
-import type { ServerSettings as ServerSettingsValue, ServerSettingsError } from "@t2code/contracts/settings";
-import { type McpGatewayServerInput, type McpGatewayServers, type McpServerIcons as McpServerIconsResult, type McpGatewaySignInCompleteInput, type McpGatewaySignInStartResult, type McpServerConfig, type McpServerTransport, type McpServerName, type ServerSettings as ServerSettingsValue, mcpServerTransportSummary, mcpServerVariableRecord, ProviderMcpSignInError, type ResolvedMcpServer, type ProviderMcpSignInCompleteInput, type ProviderMcpSignInCompleteResult, type ProviderMcpSignInStartInput, type ProviderMcpSignInStartResult, type ServerSettingsError, type ThreadId, type McpGatewaySignOutInput, type McpGatewayServersInput, type ProjectId } from "@t2code/contracts";
+import {
+  type McpGatewayServerInput,
+  type McpGatewaySignOutInput,
+  type McpGatewayServers,
+  type McpGatewayServersInput,
+  type McpServerIcons as McpServerIconsResult,
+  type McpGatewaySignInCompleteInput,
+  type McpGatewaySignInStartResult,
+  type ProviderMcpSignInCompleteInput,
+  type ProviderMcpSignInCompleteResult,
+  type ProviderMcpSignInStartInput,
+  type ProviderMcpSignInStartResult,
+  ProviderMcpSignInError,
+} from "@t2code/contracts/provider";
+import type {
+  ServerSettings as ServerSettingsValue,
+  ServerSettingsError,
+} from "@t2code/contracts/settings";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as KeyedLock from "@t2code/shared/KeyedLock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -18,7 +40,10 @@ import * as Schema from "effect/Schema";
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpServerIcons from "../mcp/McpServerIcons.ts";
-import { environmentReferenceNames, expandEnvironmentReferences } from "../mcp/mcpEnvironmentReferences.ts";
+import {
+  environmentReferenceNames,
+  expandEnvironmentReferences,
+} from "../mcp/mcpEnvironmentReferences.ts";
 import { gatewayCandidate, gatewayStillAllows } from "../mcp/mcpGatewayPolicy.ts";
 import { readLoginShellVariables } from "../os-jank.ts";
 import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";

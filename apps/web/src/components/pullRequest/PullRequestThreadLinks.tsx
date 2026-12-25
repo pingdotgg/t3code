@@ -16,7 +16,11 @@ import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
 
 import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
 import { normalizeThreadPullRequestKey } from "@t2code/client-runtime/thread-pull-requests";
-import { useAnyEnvironmentHiding, useEnvironmentThreadRefs, useQuietThreadShellSelector } from "~/state/entities";
+import {
+  useAnyEnvironmentHiding,
+  useEnvironmentThreadRefs,
+  useQuietThreadShellSelector,
+} from "~/state/entities";
 import { environmentPresentations } from "~/state/presentation";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { environmentThreadShells } from "~/state/threads";

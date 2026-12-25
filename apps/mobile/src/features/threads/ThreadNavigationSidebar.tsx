@@ -1,15 +1,30 @@
 import { createListedThreadGroupsCache } from "@t2code/client-runtime/state/thread-groups";
-import { THREAD_LIST_SETTLED_INITIAL_COUNT, THREAD_LIST_SETTLED_PAGE_COUNT, threadGroupHeadingPermissions, threadListRowsAreEqual } from "@t2code/client-runtime/state/thread-list";
+import {
+  THREAD_LIST_SETTLED_INITIAL_COUNT,
+  THREAD_LIST_SETTLED_PAGE_COUNT,
+  threadGroupHeadingPermissions,
+  threadListRowsAreEqual,
+} from "@t2code/client-runtime/state/thread-list";
 import { useGT, useMessages } from "gt-react-native";
 import { SpacesEntry } from "../spaces/SpacesEntry";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { pickableProjectGroups } from "@t2code/client-runtime/state/project-grouping";
-import { useAppearancePreferences, useAndroidFloatingTabs } from "../settings/appearance/AppearancePreferencesProvider";
-import type { EnvironmentProject, EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
+import {
+  useAppearancePreferences,
+  useAndroidFloatingTabs,
+} from "../settings/appearance/AppearancePreferencesProvider";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t2code/client-runtime/state/shell";
 import { threadSearchMatchKey } from "@t2code/client-runtime/state/thread-search";
-import { exitThreadSelection, IDLE_THREAD_SELECTION, type ThreadSelectionState } from "@t2code/client-runtime/state/thread-selection";
+import {
+  exitThreadSelection,
+  IDLE_THREAD_SELECTION,
+  type ThreadSelectionState,
+} from "@t2code/client-runtime/state/thread-selection";
 import type { OpenThread } from "../home/HostPressurePill";
 import type { LegendListRef } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
@@ -28,18 +43,30 @@ import { Button } from "../../components/ui/Button";
 import { useBarInset } from "../../components/ui/useBarInset";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { useProjects } from "../../state/entities";
-import { searchThreadShellsAtom, steadyNavigationThreadShellsAtom, useThreadListOnScreen } from "../../state/threads";
+import {
+  searchThreadShellsAtom,
+  steadyNavigationThreadShellsAtom,
+  useThreadListOnScreen,
+} from "../../state/threads";
 import { useThreadListShelfPreferences } from "./use-thread-list-shelf-preferences";
 import { useThreadListNow } from "./use-thread-list-now";
 import { usePendingThreadOrder } from "../../state/thread-order";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
 import { threadRowPermissionsAtom } from "../../state/thread-row-permissions-atom";
 import { DEFAULT_THREAD_ROW_PERMISSIONS } from "../../state/thread-row-permissions";
-import { useLaunchingThreads, usePendingNewTasks, type PendingNewTask } from "../../state/use-pending-new-tasks";
+import {
+  useLaunchingThreads,
+  usePendingNewTasks,
+  type PendingNewTask,
+} from "../../state/use-pending-new-tasks";
 import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
 import { useWorkspaceState } from "../../state/workspace";
 import { useSavedEnvironmentLabels } from "../../state/use-remote-environment-registry";
-import { useThreadListProjectFolders, useThreadList, useThreadListSnoozePresets } from "./useThreadList";
+import {
+  useThreadListProjectFolders,
+  useThreadList,
+  useThreadListSnoozePresets,
+} from "./useThreadList";
 import { useSidebarRowThreadKey } from "./useSidebarRowThreadKey";
 import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge";
 import { useThreadJumpShortcuts } from "../keyboard/threadKeyboardShortcuts";
@@ -47,8 +74,17 @@ import { requestThreadMessageJump } from "@t2code/client-runtime/thread-message-
 import { useThreadListSearchMatches } from "./useThreadListSearchMatches";
 import { useHomeListOptions } from "../home/home-list-options";
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
-import { buildHomeListFilterMenuItems, homeListFilterEnvironments } from "../home/home-list-filter-menu";
-import { buildHomeProjectScopes, homeProjectDisplayNamesByKey, homeProjectIconFallbacksByKey, resolveHomeProjectFilterScope, sortHomeProjectScopes } from "../home/homeThreadList";
+import {
+  buildHomeListFilterMenuItems,
+  homeListFilterEnvironments,
+} from "../home/home-list-filter-menu";
+import {
+  buildHomeProjectScopes,
+  homeProjectDisplayNamesByKey,
+  homeProjectIconFallbacksByKey,
+  resolveHomeProjectFilterScope,
+  sortHomeProjectScopes,
+} from "../home/homeThreadList";
 import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "../home/thread-swipe-actions";
 import { usePendingTaskListActions } from "../home/usePendingTaskListActions";
 import { useThreadListActions } from "../home/useThreadListActions";
@@ -56,13 +92,27 @@ import { useFabScroll } from "../home/FabScrollContext";
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
 import { WorkspaceSidebarColumn } from "../layout/workspace/WorkspaceSidebarColumn";
 import { useThreadRowLayout, useThreadSwipes } from "./thread-row-layout";
-import { renderThreadListProjectFolderRow, ThreadListGroupHeader, ThreadListPendingRow, ThreadListRow, ThreadListSettledShelfHeader, ThreadListShowMoreRow, ThreadListSnoozedShelfHeader, ThreadListWorkingShelfHeader } from "./thread-list-items";
+import {
+  renderThreadListProjectFolderRow,
+  ThreadListGroupHeader,
+  ThreadListPendingRow,
+  ThreadListRow,
+  ThreadListSettledShelfHeader,
+  ThreadListShowMoreRow,
+  ThreadListSnoozedShelfHeader,
+  ThreadListWorkingShelfHeader,
+} from "./thread-list-items";
 import { useThreadRowProviderInstanceResolver } from "./thread-provider-instance";
 import type { ThreadPrPresentation } from "../../state/thread-pr-presentation";
 import { ThreadPrDemandProvider } from "../../state/thread-pr-demand";
 import { showMoreOlderSettled } from "../../state/olderSettledShelf";
 import { isThreadListRowItem, type ThreadListRowItem } from "./threadList";
-import { insertThreadListShelfSpacer, ThreadListShelfSpacer, useThreadListShelfAnchor, type ThreadListShelfSpacerItem } from "./thread-list-shelf-anchor";
+import {
+  insertThreadListShelfSpacer,
+  ThreadListShelfSpacer,
+  useThreadListShelfAnchor,
+  type ThreadListShelfSpacerItem,
+} from "./thread-list-shelf-anchor";
 import { useThreadListScrollAnchor } from "./thread-list-scroll-anchor";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";

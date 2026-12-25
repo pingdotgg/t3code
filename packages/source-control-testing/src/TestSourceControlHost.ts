@@ -1,6 +1,10 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { GitCommandError } from "@t2code/contracts/git";
-import { DEFAULT_SERVER_SETTINGS, type ServerSettings, type ServerSettingsPatch } from "@t2code/contracts/settings";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  type ServerSettings,
+  type ServerSettingsPatch,
+} from "@t2code/contracts/settings";
 import { VcsProcessExitError, VcsProcessSpawnError } from "@t2code/contracts/vcs";
 import { applyServerSettingsPatch } from "@t2code/shared/serverSettings";
 import * as SourceControlHost from "@t2code/source-control-core/server/SourceControlHost";

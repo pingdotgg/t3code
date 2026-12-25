@@ -9,7 +9,10 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
-import { EVENT_LOG_PRUNE_MARK, EVENT_LOG_PRUNED_THROUGH } from "../persistence/OrchestrationEventStore.ts";
+import {
+  EVENT_LOG_PRUNE_MARK,
+  EVENT_LOG_PRUNED_THROUGH,
+} from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { expiredOutputMark, makeStepRetention, shownThreads } from "./StepRetention.ts";
 

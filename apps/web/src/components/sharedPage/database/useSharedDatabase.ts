@@ -1,9 +1,9 @@
 import {
   SPACE_PAGE_SHARE_BLOCK_PARAM,
   SPACE_PAGE_SHARE_DATABASE_ROUTE,
-  SPACE_PAGE_SHARE_PAGE_PARAM,
   SpaceSharedDatabase,
-} from "@t2code/contracts";
+} from "@t2code/contracts/spacePageShareDatabase";
+import { SPACE_PAGE_SHARE_PAGE_PARAM } from "@t2code/contracts/spacePageShare";
 import * as Schema from "effect/Schema";
 import { useEffect, useState } from "react";
 

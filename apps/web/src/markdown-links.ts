@@ -1,7 +1,12 @@
-import { isLocalEditorFileUrl } from "@t3tools/contracts/editor";
-import { isLocalEditorFileUrl } from "@t2code/contracts";
+import { isLocalEditorFileUrl } from "@t2code/contracts/editor";
 import { fileBasename, isAbsolutePath, workspaceRelativeFilePath } from "@t2code/shared/path";
-import { inlineCodeFilePathCandidate, isRelativeFilePath, normalizeMarkdownLinkDestination, parseMarkdownFileLink, resolveMarkdownFileLink } from "@t2code/shared/markdownLinks";
+import {
+  inlineCodeFilePathCandidate,
+  isRelativeFilePath,
+  normalizeMarkdownLinkDestination,
+  parseMarkdownFileLink,
+  resolveMarkdownFileLink,
+} from "@t2code/shared/markdownLinks";
 import { parseFileUrlHref, splitFilePathPosition } from "@t2code/shared/fileLinks";
 
 import { formatWorkspaceRelativePath } from "./filePathDisplay";

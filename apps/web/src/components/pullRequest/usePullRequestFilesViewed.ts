@@ -7,7 +7,12 @@ import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
 
 import { filesViewedScope } from "./filesViewedStore";
-import { countViewedFiles, isFileViewed, isStaleViewedState, toFileViewedStates } from "./pullRequestFilesViewed.logic";
+import {
+  countViewedFiles,
+  isFileViewed,
+  isStaleViewedState,
+  toFileViewedStates,
+} from "./pullRequestFilesViewed.logic";
 
 export interface PullRequestFilesViewedView {
   readonly enabled: boolean;

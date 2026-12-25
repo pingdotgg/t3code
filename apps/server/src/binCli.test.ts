@@ -1,25 +1,27 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Exercises the CLI's real stdout and stderr through a subprocess and an HTTP fixture.
-import * as NodeHttp from "node:http";
-import * as NodeURL from "node:url";
-
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as NetService from "@t2code/shared/Net";
-import { makeCli, runCliWith } from "./binCli.ts";
 import * as Effect from "effect/Effect";
 import type * as Command from "effect/cli/Command";
-import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
-import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
-import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import * as SqlClient from "effect/sql/SqlClient";
 import * as TestConsole from "effect/testing/TestConsole";
-
+import { makeCli, runCliWith } from "./binCli.ts";
+// oxlint-disable effecttsgo/node-builtin-import -- Exercises the CLI's real stdout and stderr through a subprocess and an HTTP fixture.
+import * as NodeHttp from "node:http";
+import * as NodeURL from "node:url";
+import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
+import * as FileSystem from "effect/FileSystem";
+import * as Stream from "effect/Stream";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as SqlClient from "effect/sql/SqlClient";
 import { runMigrations } from "./persistence/Migrations.ts";
-import { makePersistedServerRuntimeState, persistServerRuntimeState } from "./serverRuntimeState.ts";
+import {
+  makePersistedServerRuntimeState,
+  persistServerRuntimeState,
+} from "./serverRuntimeState.ts";
 
 it.live("keeps migration warnings out of JSON thread output", () =>
   Effect.gen(function* () {

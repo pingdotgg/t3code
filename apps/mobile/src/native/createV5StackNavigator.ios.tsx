@@ -80,7 +80,7 @@ export function V5CardStackView(
     },
     [onNativePopChange],
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends the pop reported to the listener when this stack unmounts, since UIKit can no longer end it
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- ends the pop reported to the listener when this stack unmounts, since UIKit can no longer end it
   useEffect(
     () => () => {
       if (nativePopSource.current !== null) onNativePopChange?.(null);

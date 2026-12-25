@@ -1,6 +1,12 @@
 import { scopeProjectRef } from "@t2code/client-runtime/environment";
-import { getNewProjectRepository, type NewProjectPublishTarget } from "@t2code/client-runtime/operations/projects";
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  getNewProjectRepository,
+  type NewProjectPublishTarget,
+} from "@t2code/client-runtime/operations/projects";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t2code/contracts/environment";

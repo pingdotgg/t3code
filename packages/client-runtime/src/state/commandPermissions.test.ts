@@ -28,19 +28,19 @@ import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   AuthSourceControlWriteScope,
-  ThreadId,
-  EnvironmentId,
-  ScheduledTaskId,
-  WS_METHODS,
   type AuthSessionState,
-  type PeerLinkSummary,
-} from "@t2code/contracts";
+} from "@t2code/contracts/auth";
+import { ThreadId, EnvironmentId, ScheduledTaskId } from "@t2code/contracts/baseSchemas";
+import { WS_METHODS } from "@t2code/contracts/rpc";
+import type { PeerLinkSummary } from "@t2code/contracts/peerLink";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { EnvironmentRegistry } from "../connection/registry.ts";
 import { createCommandPermissions } from "./commandPermissions.ts";
 import { runAtomCommand } from "./runtime.ts";

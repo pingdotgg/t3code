@@ -1,35 +1,89 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { DEFAULT_ACTIVITY_FILTER, filterPullRequestActivity, type ActivityFilter } from "@t2code/client-runtime/pull-request-activity-filter";
-import { pullRequestChecksRefreshIntervalMs, resolvePullRequestDetailChecks } from "@t2code/client-runtime/pull-request-checks";
-import { maintainerEditsChoiceInForce, type MaintainerEditsChoice } from "@t2code/client-runtime/pull-request-editing";
+import {
+  DEFAULT_ACTIVITY_FILTER,
+  filterPullRequestActivity,
+  type ActivityFilter,
+} from "@t2code/client-runtime/pull-request-activity-filter";
+import {
+  pullRequestChecksRefreshIntervalMs,
+  resolvePullRequestDetailChecks,
+} from "@t2code/client-runtime/pull-request-checks";
+import {
+  maintainerEditsChoiceInForce,
+  type MaintainerEditsChoice,
+} from "@t2code/client-runtime/pull-request-editing";
 import { reviewGuideState, stopFilePaths } from "@t2code/client-runtime/review-guide-tour";
 import { pullRequestReferenceHostTarget } from "@t2code/client-runtime/change-request-links";
-import { pullRequestAuthenticationSettingsProvider, sourceControlClients } from "@t2code/client-runtime/source-control-clients";
-import { pullRequestArtifactPage, type PullRequestArtifactPage, type PullRequestArtifactSelection } from "@t2code/client-runtime/state/pull-requests";
+import {
+  pullRequestAuthenticationSettingsProvider,
+  sourceControlClients,
+} from "@t2code/client-runtime/source-control-clients";
+import {
+  pullRequestArtifactPage,
+  type PullRequestArtifactPage,
+  type PullRequestArtifactSelection,
+} from "@t2code/client-runtime/state/pull-requests";
 import { executeAtomQuery, runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import { workflowRunsAboutPullRequest } from "@t2code/client-runtime/workflows";
 import { pullRequestArtifactDocument } from "@t2code/shared/pullRequestArtifact";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import type { PullRequestActivity, PullRequestComment, PullRequestCommit, PullRequestConversationThread, PullRequestDetail, PullRequestListEntry, PullRequestStack, PullRequestSummary } from "@t2code/contracts/pullRequest";
+import type {
+  PullRequestActivity,
+  PullRequestComment,
+  PullRequestCommit,
+  PullRequestConversationThread,
+  PullRequestDetail,
+  PullRequestListEntry,
+  PullRequestStack,
+  PullRequestSummary,
+} from "@t2code/contracts/pullRequest";
 import type { PullRequestReviewGuideStop } from "@t2code/contracts/pullRequestReviewGuide";
 import type { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
+import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import type { EnvironmentId, SourceControlProviderKind } from "@t2code/contracts";
-import * as Cause from "effect/Cause";
-import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { ListDataSource, List, type ListDataSourceConfig, type ListItem, type ListRenderers, Text, View } from "nitro-ui-renderer";
+import {
+  ListDataSource,
+  List,
+  type ListDataSourceConfig,
+  type ListItem,
+  type ListRenderers,
+  Text,
+  View,
+} from "nitro-ui-renderer";
 import { msg, plural, part, select } from "gt-i18n";
 
 import { type MessageResolver, m as mNow, useMessages } from "../../i18n/messages.ts";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { WebView } from "../../ui/WebView.tsx";
-import { SplitInspector, type SplitInspectorConfig, useCanUseSplitInspector, useOptionalSplitView } from "../../navigation/splitView.ts";
+import {
+  SplitInspector,
+  type SplitInspectorConfig,
+  useCanUseSplitInspector,
+  useOptionalSplitView,
+} from "../../navigation/splitView.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { commandError, findCachedPullRequestSummary, forgeEnvironmentsAtom, formatQueryError, pullRequests } from "../../state/forge.ts";
+import {
+  commandError,
+  findCachedPullRequestSummary,
+  forgeEnvironmentsAtom,
+  formatQueryError,
+  pullRequests,
+} from "../../state/forge.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { projectAtomOrNone } from "../../state/threads.ts";
@@ -37,27 +91,73 @@ import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
-import { copyText, isListScrolling, shareUrl, showAlert, waitForScrollIdle } from "../../ui/uikit.ts";
+import {
+  copyText,
+  isListScrolling,
+  shareUrl,
+  showAlert,
+  waitForScrollIdle,
+} from "../../ui/uikit.ts";
 import { ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import { prewarmMarkdown } from "../markdown/Markdown.tsx";
 import { markdownWithReadOnlyTasks } from "../markdown/markdownDocument.ts";
 import { useTimelineEmbedWidth } from "../thread/embedWidth.ts";
 import type { ReviewRenderableFile } from "../review/reviewModel.ts";
-import { changeRequestTerm, changeRequestTermKind, PR_ACTION_ICONS, pullRequestActionLabel, refreshPullRequest, usePullRequestAction } from "./pullRequestActions.ts";
-import { pullRequestTarget, usePullRequestDiff, usePullRequestFilesViewed, type PullRequestParams } from "./pullRequestDiff.ts";
-import { OverviewContext, type OverviewContextValue, PullRequestDescription, PullRequestHeader, type PullRequestHeaderIdentity, PullRequestLabels, PullRequestOverviewLoading, PullRequestStackCard, PullRequestStatusCard, type Section } from "./PullRequestOverview.tsx";
+import {
+  changeRequestTerm,
+  changeRequestTermKind,
+  PR_ACTION_ICONS,
+  pullRequestActionLabel,
+  refreshPullRequest,
+  usePullRequestAction,
+} from "./pullRequestActions.ts";
+import {
+  pullRequestTarget,
+  usePullRequestDiff,
+  usePullRequestFilesViewed,
+  type PullRequestParams,
+} from "./pullRequestDiff.ts";
+import {
+  OverviewContext,
+  type OverviewContextValue,
+  PullRequestDescription,
+  PullRequestHeader,
+  type PullRequestHeaderIdentity,
+  PullRequestLabels,
+  PullRequestOverviewLoading,
+  PullRequestStackCard,
+  PullRequestStatusCard,
+  type Section,
+} from "./PullRequestOverview.tsx";
 import { usePullRequestStack } from "./pullRequestStack.ts";
 import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
 import { canPerformPullRequestAction } from "@t2code/client-runtime/pull-request-actions";
 import { pullRequestActivityEvents } from "./pullRequestTimeline.ts";
-import { ActivityFilters, commentPreviewMarkdown, TimelineCommentRow, TimelineCommitRow, TimelineDiscussionRow } from "./PullRequestTimeline.tsx";
+import {
+  ActivityFilters,
+  commentPreviewMarkdown,
+  TimelineCommentRow,
+  TimelineCommitRow,
+  TimelineDiscussionRow,
+} from "./PullRequestTimeline.tsx";
 import { PullRequestAgentCard } from "./PullRequestAgentCard.tsx";
 import { PullRequestFilesScreen } from "./PullRequestFilesScreen.tsx";
 import { ForgeChangeRequest, ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
 import { CardGroup, CardRow, DiffStats, PrimaryButton, SectionHeading } from "./PullRequestUI.tsx";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout.tsx";
-import { type GuideNotice, GuideNoticeCard, GuideOutlineHeader, GuideStartRow, GuideStopRow } from "./guide/PullRequestGuide.tsx";
-import { type GuideNoticeInput, guideNoticeState, useReviewGuide, useReviewGuidesEnabled } from "./guide/useReviewGuide.ts";
+import {
+  type GuideNotice,
+  GuideNoticeCard,
+  GuideOutlineHeader,
+  GuideStartRow,
+  GuideStopRow,
+} from "./guide/PullRequestGuide.tsx";
+import {
+  type GuideNoticeInput,
+  guideNoticeState,
+  useReviewGuide,
+  useReviewGuidesEnabled,
+} from "./guide/useReviewGuide.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 type Rows = {

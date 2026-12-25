@@ -6,12 +6,47 @@
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { IssueTrackerKind, type IssueCapabilities, type IssueEvent, type IssueViewerPermissions } from "@t2code/contracts/issue";
-import { IssueTrackerError, type IssueInvolvementFilter, type IssueTrackerApi, type TrackerIssueSummary } from "@t2code/source-control-core/server/IssueTracker";
+import {
+  IssueTrackerKind,
+  type IssueCapabilities,
+  type IssueEvent,
+  type IssueViewerPermissions,
+} from "@t2code/contracts/issue";
+import {
+  IssueTrackerError,
+  type IssueInvolvementFilter,
+  type IssueTrackerApi,
+  type TrackerIssueSummary,
+} from "@t2code/source-control-core/server/IssueTracker";
 
 import * as GitLabCli from "./GitLabCli.ts";
-import { decodeCreatedIssueJson, decodeUserIdsJson, decodeIssueDetailListJson, decodeIssueListJson, decodeIssueNotesJson, withMentionReference, decodeLabelEventsJson, decodeLinkedMergeRequestsJson, decodeProjectLabelsJson, decodeProjectMembersJson, decodeStateEventsJson, decodeTemplateEntriesJson, decodeTemplateJson, ISSUE_AWARD_EMOJI_GRAPHQL_QUERY, ISSUE_STATES, PAGE_SIZE, type GitLabTemplateEntry } from "./gitLabIssueJson.ts";
-import { awardReactions, decodeAwardEmojiJson, decodeAwardListJson, decodeOwnAwardIdJson, decodeViewerJson, gitLabAwardName } from "./gitLabMergeRequestJson.ts";
+import {
+  decodeCreatedIssueJson,
+  decodeUserIdsJson,
+  decodeIssueDetailListJson,
+  decodeIssueListJson,
+  decodeIssueNotesJson,
+  withMentionReference,
+  decodeLabelEventsJson,
+  decodeLinkedMergeRequestsJson,
+  decodeProjectLabelsJson,
+  decodeProjectMembersJson,
+  decodeStateEventsJson,
+  decodeTemplateEntriesJson,
+  decodeTemplateJson,
+  ISSUE_AWARD_EMOJI_GRAPHQL_QUERY,
+  ISSUE_STATES,
+  PAGE_SIZE,
+  type GitLabTemplateEntry,
+} from "./gitLabIssueJson.ts";
+import {
+  awardReactions,
+  decodeAwardEmojiJson,
+  decodeAwardListJson,
+  decodeOwnAwardIdJson,
+  decodeViewerJson,
+  gitLabAwardName,
+} from "./gitLabMergeRequestJson.ts";
 
 const KIND = IssueTrackerKind.make("gitlab");
 /** How many pages the timeline reads from each paged activity source. */

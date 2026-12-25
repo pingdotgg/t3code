@@ -1,5 +1,5 @@
 import { BearerConnectionTarget, type PreparedConnection } from "@t2code/client-runtime/connection";
-import { EnvironmentId } from "@t2code/contracts";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({

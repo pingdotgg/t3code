@@ -10,11 +10,32 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { IssueTrackerKind, type IssueCapabilities, type IssueEvent, type IssueInvolvement, type IssueLinkedPullRequest, type IssueViewerPermissions } from "@t2code/contracts/issue";
-import { IssueTrackerError, type IssueTrackerApi } from "@t2code/source-control-core/server/IssueTracker";
+import {
+  IssueTrackerKind,
+  type IssueCapabilities,
+  type IssueEvent,
+  type IssueInvolvement,
+  type IssueLinkedPullRequest,
+  type IssueViewerPermissions,
+} from "@t2code/contracts/issue";
+import {
+  IssueTrackerError,
+  type IssueTrackerApi,
+} from "@t2code/source-control-core/server/IssueTracker";
 
 import * as AzureDevOpsCli from "./AzureDevOpsCli.ts";
-import { azureDevOpsReactionType, closedStateNames, workItemStates, decodeCommentsJson, decodeUpdatesJson, decodeWorkItemJson, decodeWorkItemsJson, pullRequestNumberOf, type AzureDevOpsWorkItem, type ClosedStates } from "./azureDevOpsIssueJson.ts";
+import {
+  azureDevOpsReactionType,
+  closedStateNames,
+  workItemStates,
+  decodeCommentsJson,
+  decodeUpdatesJson,
+  decodeWorkItemJson,
+  decodeWorkItemsJson,
+  pullRequestNumberOf,
+  type AzureDevOpsWorkItem,
+  type ClosedStates,
+} from "./azureDevOpsIssueJson.ts";
 import { decodePullRequestJson } from "./azureDevOpsPullRequestJson.ts";
 
 const KIND = IssueTrackerKind.make("azure-devops");

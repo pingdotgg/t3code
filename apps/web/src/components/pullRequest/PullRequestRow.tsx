@@ -6,7 +6,10 @@ import { T, useMessages } from "gt-react";
 import { EyeIcon, SearchIcon, type LucideIcon } from "lucide-react";
 import { PullRequestChangeBreakdownStat } from "./PullRequestChangeBreakdownStat";
 import { PullRequestStackPopover } from "./PullRequestStackPopover";
-import { PullRequestSpeedActions, type PullRequestSpeedActionResult } from "./PullRequestSpeedActions";
+import {
+  PullRequestSpeedActions,
+  type PullRequestSpeedActionResult,
+} from "./PullRequestSpeedActions";
 import { memo, type ReactNode, type RefCallback } from "react";
 
 import type { MessageResolver } from "~/i18n/messages";
@@ -16,9 +19,21 @@ import { getSourceControlPresentationForKind } from "~/sourceControlPresentation
 import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
 import { pullRequestPanelReference } from "./usePullRequestDetail";
 import { openOnHostLabel, showPullRequestLinkContextMenu } from "./pullRequestLinkContextMenu";
-import { PULL_REQUEST_PAGE_ROW_CLASS, PULL_REQUEST_ROW_CLASS, PULL_REQUEST_ROW_NUMBER_CLASS, PullRequestRowAuthor, PullRequestRowGlyph, PullRequestRowLines } from "./PullRequestListRow";
+import {
+  PULL_REQUEST_PAGE_ROW_CLASS,
+  PULL_REQUEST_ROW_CLASS,
+  PULL_REQUEST_ROW_NUMBER_CLASS,
+  PullRequestRowAuthor,
+  PullRequestRowGlyph,
+  PullRequestRowLines,
+} from "./PullRequestListRow";
 import { PullRequestPrivateMark } from "./PullRequestDetailLayout";
-import { PullRequestLabelChip, resolvePullRequestConflict, resolvePullRequestState, reviewDecisionPresentation } from "./pullRequestPresentation";
+import {
+  PullRequestLabelChip,
+  resolvePullRequestConflict,
+  resolvePullRequestState,
+  reviewDecisionPresentation,
+} from "./pullRequestPresentation";
 import type { PullRequestGlyphIcon } from "./pullRequestIcons";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 

@@ -81,7 +81,10 @@ vi.mock(import("../../remoteOpen"), async (importOriginal) => ({
 
 import { OpenInPicker } from "./OpenInPicker";
 import type { FileManagerAction } from "./OpenInPicker.logic";
-import { registerOpenFavoriteEditorCommand, useOpenFavoriteEditorShortcut } from "./OpenInPickerShortcut";
+import {
+  registerOpenFavoriteEditorCommand,
+  useOpenFavoriteEditorShortcut,
+} from "./OpenInPickerShortcut";
 
 const primary = EnvironmentId.make("primary");
 const selected = EnvironmentId.make("selected");

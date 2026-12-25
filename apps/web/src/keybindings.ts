@@ -1,6 +1,29 @@
-import { type KeybindingCommand, type KeybindingShortcut, type KeybindingWhenNode, type ResolvedKeybindingRule, type ResolvedKeybindingsConfig, type ModelPickerJumpKeybindingCommand, type ThreadJumpKeybindingCommand, MODEL_PICKER_JUMP_KEYBINDING_COMMANDS, THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts/keybindings";
-import { type KeybindingCommand, type KeybindingShortcut, type KeybindingWhenNode, type ResolvedKeybindingRule, MODEL_PICKER_JUMP_KEYBINDING_COMMANDS, type ResolvedKeybindingsConfig, THREAD_JUMP_KEYBINDING_COMMANDS, type ModelPickerJumpKeybindingCommand, type ThreadJumpKeybindingCommand } from "@t2code/contracts";
-import { createKeybindingShortcutMatcher, duplicateSymbolLetterKey, EVENT_CODE_SHORTCUT_KEYS, isMacPlatform, matchesKeybindingShortcutModifiers, normalizeEventKey, resolveEventKeys, resolveShortcutForComposerModifier, type ShortcutEventLike as SharedShortcutEventLike, type ShortcutModifierStateLike, type ShortcutKeyboardLayoutMap, shiftedBracketKey, shortcutKeyFromEvent as sharedShortcutKeyFromEvent } from "@t2code/shared/keybindings";
+import {
+  type KeybindingCommand,
+  type KeybindingShortcut,
+  type KeybindingWhenNode,
+  type ResolvedKeybindingRule,
+  type ResolvedKeybindingsConfig,
+  type ModelPickerJumpKeybindingCommand,
+  type ThreadJumpKeybindingCommand,
+  MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
+  THREAD_JUMP_KEYBINDING_COMMANDS,
+} from "@t2code/contracts/keybindings";
+import {
+  createKeybindingShortcutMatcher,
+  duplicateSymbolLetterKey,
+  EVENT_CODE_SHORTCUT_KEYS,
+  isMacPlatform,
+  matchesKeybindingShortcutModifiers,
+  normalizeEventKey,
+  resolveEventKeys,
+  resolveShortcutForComposerModifier,
+  type ShortcutEventLike as SharedShortcutEventLike,
+  type ShortcutModifierStateLike,
+  type ShortcutKeyboardLayoutMap,
+  shiftedBracketKey,
+  shortcutKeyFromEvent as sharedShortcutKeyFromEvent,
+} from "@t2code/shared/keybindings";
 import { isElectron } from "./env";
 import { isEditableFocused } from "./lib/editableFocus";
 import { projectScriptIdFromCommand } from "./projectScripts";

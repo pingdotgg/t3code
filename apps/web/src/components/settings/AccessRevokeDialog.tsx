@@ -7,16 +7,16 @@ import {
   otherClientsRevocationFailure,
   revokeDevice,
   revokeOnEnvironments,
-} from "@t3tools/client-runtime/access-matrix";
-import { revokedOtherClientsMessage } from "@t3tools/client-runtime/environment-access";
+} from "@t2code/client-runtime/access-matrix";
+import { revokedOtherClientsMessage } from "@t2code/client-runtime/environment-access";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { AuthAccessWriteScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+} from "@t2code/client-runtime/state/runtime";
+import { AuthAccessWriteScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { type M, msg, T, useGT } from "gt-react";
 import { useState } from "react";
 
@@ -48,7 +48,7 @@ export interface RevokeStep {
   readonly failed: boolean;
   /**
    * Turns on approval for new devices, which the dialog offers to do first: without it a revoked
-   * T3 Connect device signs straight back in. Resolves false when the setting wasn't saved.
+   * T2 Connect device signs straight back in. Resolves false when the setting wasn't saved.
    */
   readonly requireApproval?: () => Promise<boolean>;
   /** The next step, or null once nothing is left to do. */
@@ -64,7 +64,7 @@ const revokeChecks = {
 };
 
 /**
- * Offers to require approval before a T3 Connect device is revoked, on the one environment it
+ * Offers to require approval before a T2 Connect device is revoked, on the one environment it
  * concerns. Older servers have no such setting.
  */
 export function offerApproval(

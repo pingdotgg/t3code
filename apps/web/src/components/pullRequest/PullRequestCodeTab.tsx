@@ -1,19 +1,70 @@
-import { EMPTY_PULL_REQUEST_DIFF_FOLDS, foldAllPullRequestDiffs, isFileDiffCollapsed, withFileDiffFold, withPullRequestDiffFold, type FileDiffFoldChoices, type PullRequestDiffFolds } from "@t2code/client-runtime/pull-request-diff-fold";
-import { parsePullRequestAnchor, pullRequestDiffPathMatches, pullRequestLinkCommit, resolvePullRequestAnchorRange } from "@t2code/shared/pullRequestAnchor";
+import {
+  EMPTY_PULL_REQUEST_DIFF_FOLDS,
+  foldAllPullRequestDiffs,
+  isFileDiffCollapsed,
+  withFileDiffFold,
+  withPullRequestDiffFold,
+  type FileDiffFoldChoices,
+  type PullRequestDiffFolds,
+} from "@t2code/client-runtime/pull-request-diff-fold";
+import {
+  parsePullRequestAnchor,
+  pullRequestDiffPathMatches,
+  pullRequestLinkCommit,
+  resolvePullRequestAnchorRange,
+} from "@t2code/shared/pullRequestAnchor";
 import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
 import { textDirection } from "~/textDirection";
-import type { CodeViewItem, DiffLineAnnotation, FileDiffMetadata, SelectedLineRange } from "@pierre/diffs";
+import type {
+  CodeViewItem,
+  DiffLineAnnotation,
+  FileDiffMetadata,
+  SelectedLineRange,
+} from "@pierre/diffs";
 import type { CodeViewAnnotationArgs, CodeViewDiffItem, CodeViewHandle } from "@pierre/diffs/react";
 import { SOURCE_CONTROL_MEDIA_ASSET } from "@t2code/contracts/assets";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
-import type { PullRequestDetailView, PullRequestDiffSide, PullRequestDiffResult, PullRequestOmittedFileStat, PullRequestRef, PullRequestReviewPosition, PullRequestReviewThread, PullRequestThreadCommentsResult } from "@t2code/contracts/pullRequest";
-import { ChevronDownIcon, ChevronRightIcon, Columns2Icon, FlaskConicalOffIcon, FolderTreeIcon, InfoIcon, MessageSquareOffIcon, PilcrowIcon, Rows3Icon, Settings2Icon, TextWrapIcon, TriangleAlertIcon, ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
+import type {
+  PullRequestDetailView,
+  PullRequestDiffSide,
+  PullRequestDiffResult,
+  PullRequestOmittedFileStat,
+  PullRequestRef,
+  PullRequestReviewPosition,
+  PullRequestReviewThread,
+  PullRequestThreadCommentsResult,
+} from "@t2code/contracts/pullRequest";
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  Columns2Icon,
+  FlaskConicalOffIcon,
+  FolderTreeIcon,
+  InfoIcon,
+  MessageSquareOffIcon,
+  PilcrowIcon,
+  Rows3Icon,
+  Settings2Icon,
+  TextWrapIcon,
+  TriangleAlertIcon,
+  ChevronsDownUpIcon,
+  ChevronsUpDownIcon,
+} from "lucide-react";
 import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
-import { memo, useContext, useEffect, useEffectEvent, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import {
+  memo,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { mSource, msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
 
 import { observeIntersection } from "~/lib/observeIntersection";
@@ -22,19 +73,42 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { useClientSettings, updateClientSettings } from "~/hooks/useSettings";
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import { areAllDiffFilesCollapsed } from "~/lib/diffCollapse";
-import { pullRequestFindingKey, type PullRequestChatSubject, type PullRequestFinding } from "./pullRequestDetail.logic";
-import { canEditPullRequestComment, canResolvePullRequestThread } from "@t2code/client-runtime/pull-request-editing";
+import {
+  pullRequestFindingKey,
+  type PullRequestChatSubject,
+  type PullRequestFinding,
+} from "./pullRequestDetail.logic";
+import {
+  canEditPullRequestComment,
+  canResolvePullRequestThread,
+} from "@t2code/client-runtime/pull-request-editing";
 import { fileDiffRows } from "@t2code/client-runtime/review-guide-tour";
 import { isTestChangedFile } from "@t2code/shared/changedFileKind";
 import { orderDiffFilesForReview } from "@t2code/client-runtime/diff-file-order";
 import { orderByTime } from "@t2code/client-runtime/time-order";
 import { isWorkspaceImagePreviewPath } from "@t2code/shared/mediaPreview";
-import { buildFileDiffContentVersion, buildFileDiffIdentityKey, buildFileDiffRenderKey, fnv1a32, getDiffLineStat, getRenderablePatch, useDiffThemeName, resolveFileDiffPath, resolveFileDiffPreviousPath, type RenderablePatch } from "~/lib/diffRendering";
+import {
+  buildFileDiffContentVersion,
+  buildFileDiffIdentityKey,
+  buildFileDiffRenderKey,
+  fnv1a32,
+  getDiffLineStat,
+  getRenderablePatch,
+  useDiffThemeName,
+  resolveFileDiffPath,
+  resolveFileDiffPreviousPath,
+  type RenderablePatch,
+} from "~/lib/diffRendering";
 import { APP_BASE_NAME } from "~/branding";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import { cn } from "~/lib/utils";
 import { createPullRequestDiffFileContentsLoader } from "~/lib/diffFileContents";
-import { buildDiffReviewComment, diffReviewSelectionId, resolveDiffReviewAnchor, type ReviewCommentContext } from "~/reviewCommentContext";
+import {
+  buildDiffReviewComment,
+  diffReviewSelectionId,
+  resolveDiffReviewAnchor,
+  type ReviewCommentContext,
+} from "~/reviewCommentContext";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -54,10 +128,26 @@ import { StyledDiffCodeView } from "../diffs/StyledDiffCodeView";
 import { Button, InlineButton } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
-import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/menu";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "../ui/menu";
 import { toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
-import { explainUnanchoredReviewSelection, getReviewPositionAnchor, InlineReviewThreads, PendingReviewCommentCard, ReviewThreadCard, toViewerSide } from "./PullRequestReviewAnnotation";
+import {
+  explainUnanchoredReviewSelection,
+  getReviewPositionAnchor,
+  InlineReviewThreads,
+  PendingReviewCommentCard,
+  ReviewThreadCard,
+  toViewerSide,
+} from "./PullRequestReviewAnnotation";
 import { pullRequestCompletionScope } from "./PullRequestMarkdownTextarea";
 import { getFileViewedRange, isLineInFileDiff } from "./pullRequestDiff.logic";
 import { PullRequestDiffStat, PullRequestMetaLine } from "./pullRequestPresentation";
@@ -66,7 +156,13 @@ import { usePullRequestFilesViewed } from "./usePullRequestFilesViewed";
 import { hasCutLines } from "@t2code/shared/diffCutLines";
 import pullRequestCodeTabCss from "./pullRequestCodeTab.css?inline";
 import { markCutLineNotes } from "./cutLineNotes";
-import { nextPendingReviewCommentId, pullRequestReviewKey, usePendingReviewComments, usePullRequestReviewStore, type PendingReviewComment } from "./pullRequestReviewStore";
+import {
+  nextPendingReviewCommentId,
+  pullRequestReviewKey,
+  usePendingReviewComments,
+  usePullRequestReviewStore,
+  type PendingReviewComment,
+} from "./pullRequestReviewStore";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";

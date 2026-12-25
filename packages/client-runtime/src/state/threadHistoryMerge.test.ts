@@ -1,10 +1,39 @@
-import type { OrchestrationV2ConversationMessage, OrchestrationV2ProjectedTurnItem, OrchestrationV2Subagent, OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2Subagent,
+  OrchestrationV2ThreadProjection,
+} from "@t2code/contracts/orchestrationV2";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
 import { v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
-import { INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE, resolveThreadHistoryPrefetchDistance, THREAD_HISTORY_LOAD_START_TIMEOUT_MS, THREAD_HISTORY_MAX_CONSECUTIVE_AUTO_LOADS, THREAD_HISTORY_SETTLE_TIMEOUT_MS, transitionThreadHistoryAutoLoad, type ThreadHistoryAutoLoadBoundary, type ThreadHistoryAutoLoadState, type ThreadHistoryAutoLoadViewport } from "./threadHistoryAutoLoad.ts";
-import { applyHistoryRangeMeta, EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET, EMPTY_THREAD_HISTORY_META, historyGapSeamsByRow, MAX_AUTO_CONTINUE_HISTORY_BYTES, MAX_AUTO_CONTINUE_HISTORY_ITEMS, MAX_AUTO_CONTINUE_HISTORY_PAGES, mergeOlderHistoryIntoProjection, mergeOlderMessagesIntoProjection, mergeOlderSubagentsIntoProjection, mergeRestoredHistoryMessagesIntoProjection, nextEarlierHistoryContinuationBudget, type ThreadHistoryMeta } from "./threadHistoryMerge.ts";
+import {
+  INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
+  resolveThreadHistoryPrefetchDistance,
+  THREAD_HISTORY_LOAD_START_TIMEOUT_MS,
+  THREAD_HISTORY_MAX_CONSECUTIVE_AUTO_LOADS,
+  THREAD_HISTORY_SETTLE_TIMEOUT_MS,
+  transitionThreadHistoryAutoLoad,
+  type ThreadHistoryAutoLoadBoundary,
+  type ThreadHistoryAutoLoadState,
+  type ThreadHistoryAutoLoadViewport,
+} from "./threadHistoryAutoLoad.ts";
+import {
+  applyHistoryRangeMeta,
+  EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
+  EMPTY_THREAD_HISTORY_META,
+  historyGapSeamsByRow,
+  MAX_AUTO_CONTINUE_HISTORY_BYTES,
+  MAX_AUTO_CONTINUE_HISTORY_ITEMS,
+  MAX_AUTO_CONTINUE_HISTORY_PAGES,
+  mergeOlderHistoryIntoProjection,
+  mergeOlderMessagesIntoProjection,
+  mergeOlderSubagentsIntoProjection,
+  mergeRestoredHistoryMessagesIntoProjection,
+  nextEarlierHistoryContinuationBudget,
+  type ThreadHistoryMeta,
+} from "./threadHistoryMerge.ts";
 import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
 import { derivePendingThreadRequests } from "./threadRequests.ts";
 

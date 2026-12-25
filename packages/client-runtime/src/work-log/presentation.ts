@@ -1,9 +1,23 @@
 import type { AssetImageDimensions, AssetResource } from "@t2code/contracts/assets";
 import type { ThreadId } from "@t2code/contracts/baseSchemas";
-import { isOrchestrationV2WorkActive, type OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
-import { isToolLifecycleItemType, type RuntimeItemStatus, type ToolActivitySource, type ToolActivitySurface, type ToolActivityIcon } from "@t2code/contracts/providerRuntime";
+import {
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
+import {
+  isToolLifecycleItemType,
+  type RuntimeItemStatus,
+  type ToolActivitySource,
+  type ToolActivitySurface,
+  type ToolActivityIcon,
+} from "@t2code/contracts/providerRuntime";
 import type { ToolCallVisibility } from "@t2code/contracts/settings";
-import { resolveT2McpSummaryAction, resolveT2McpToolDefinition, type T2McpToolDefinition, type T2McpToolSummaryAction } from "@t2code/shared/t2McpToolPresentation";
+import {
+  resolveT2McpSummaryAction,
+  resolveT2McpToolDefinition,
+  type T2McpToolDefinition,
+  type T2McpToolSummaryAction,
+} from "@t2code/shared/t2McpToolPresentation";
 import { classifyMarkdownImageSource } from "@t2code/client-runtime/markdown-images";
 import { formatConjunctionList } from "@t2code/client-runtime/list-format";
 import { resolveMediaSource } from "@t2code/client-runtime/media-source";
@@ -11,10 +25,20 @@ import { sourceControlClients } from "@t2code/client-runtime/source-control-clie
 import { viewedImageMarkdownSource } from "@t2code/shared/markdownLinks";
 import { viewedImagePreviewPath } from "@t2code/shared/mediaPreview";
 import { formatTokens } from "@t2code/shared/usageFormat";
-import { classifyToolActivity, collectToolFilePaths, fileChangeOperation, formatSearchToolLabel } from "@t2code/shared/toolActivity";
+import {
+  classifyToolActivity,
+  collectToolFilePaths,
+  fileChangeOperation,
+  formatSearchToolLabel,
+} from "@t2code/shared/toolActivity";
 import { toolOutputIndicatesFailure } from "@t2code/shared/toolOutput";
 
-import { summarizeT2ToolCalls, t2ToolOutcomeLabel, t2ToolResultIndicatesFailure, type T2ToolSummaryCall } from "@t2code/client-runtime/t2ToolSummary";
+import {
+  summarizeT2ToolCalls,
+  t2ToolOutcomeLabel,
+  t2ToolResultIndicatesFailure,
+  type T2ToolSummaryCall,
+} from "@t2code/client-runtime/t2ToolSummary";
 import { mSource, msg, plural, part } from "gt-i18n";
 import { t2ToolSentence } from "./t2ToolSentences.ts";
 import type { M } from "gt-i18n";

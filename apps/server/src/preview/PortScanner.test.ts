@@ -977,7 +977,7 @@ effectIt.effect.each(
       [4600, { parent: 4500, group: 4600, command: "node vite", marked: true }],
       // Default spawn options leave a dev server in the MCP server's group.
       [4700, { parent: 4500, group: 4500, command: "node server.js", marked: true }],
-      // T3 Code starts an MCP server itself where it relays the agent's calls.
+      // T2 Code starts an MCP server itself where it relays the agent's calls.
       [4800, { parent: process.pid, group: 4800, command: "node relayed mcp", marked: true }],
       [4900, { parent: 4800, group: 4800, command: "node server.js", marked: true }],
     ]);

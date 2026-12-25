@@ -2,16 +2,31 @@ import { T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import type { FileDiffContentsLoader, FileDiffMetadata } from "@pierre/diffs";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
+import { safeErrorLogAttributes } from "@t2code/client-runtime/errors";
+import { scopeThreadRef } from "@t2code/client-runtime/environment";
+import type { EnvironmentThreadStructure } from "@t2code/client-runtime/state/shell";
 import type { RunId } from "@t2code/contracts/baseSchemas";
 import { CHECKPOINT_DIFF_TRUNCATED_MARKER } from "@t2code/contracts/checkpointDiff";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { ReviewBranchCommitsResult } from "@t2code/contracts/review";
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
-import { safeErrorLogAttributes } from "@t2code/client-runtime/errors";
-import { scopeThreadRef } from "@t2code/client-runtime/environment";
-import type { EnvironmentThreadStructure } from "@t2code/client-runtime/state/shell";
-import { CHECKPOINT_DIFF_TRUNCATED_MARKER, type ReviewBranchCommitsResult, type ScopedThreadRef, type RunId } from "@t2code/contracts";
-import { ArrowRightIcon, CheckIcon, ChevronDownIcon, Columns2Icon, FlaskConicalOffIcon, FolderTreeIcon, PilcrowIcon, Rows3Icon, TextWrapIcon, ChevronRightIcon, ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
+import {
+  ArrowRightIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  Columns2Icon,
+  FlaskConicalOffIcon,
+  FolderTreeIcon,
+  PilcrowIcon,
+  Rows3Icon,
+  TextWrapIcon,
+  ChevronRightIcon,
+  ChevronsDownUpIcon,
+  ChevronsUpDownIcon,
+} from "lucide-react";
 import * as Schema from "effect/Schema";
 import { memo, type MouseEvent, useContext, useEffect, useRef, useState } from "react";
 import { useCodeViewFileReveal } from "./diffs/useCodeViewFileReveal";
@@ -20,13 +35,29 @@ import { useFilesystemReadAccess } from "~/state/filesystem";
 import { useOpenInPreferredEditor } from "../editorPreferences";
 import { useFileContextMenuHandler } from "../fileContextMenu";
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
-import { joinDiffFilePath, openDiffFilePrimaryAction, resolveDiffPathForWorkspace } from "../diffFileActions";
+import {
+  joinDiffFilePath,
+  openDiffFilePrimaryAction,
+  resolveDiffPathForWorkspace,
+} from "../diffFileActions";
 import { toolCallDiff } from "../lib/toolCallDiff";
 import { useCheckpointDiff, useTurnItemDetail } from "~/state/queries";
-import { branchChangesStatusRevision, revisionedQuery, workingTreeStatusRevision } from "@t2code/client-runtime/state/revisionedQuery";
+import {
+  branchChangesStatusRevision,
+  revisionedQuery,
+  workingTreeStatusRevision,
+} from "@t2code/client-runtime/state/revisionedQuery";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
-import { type DiffPanelSelection, resolveToolCallDiffTarget, selectThreadBranchBaseRef, selectThreadGitRepositoryPath, selectThreadDiffPanelSelection, useDiffPanelSessionStore, useDiffPanelStore } from "../diffPanelStore";
+import {
+  type DiffPanelSelection,
+  resolveToolCallDiffTarget,
+  selectThreadBranchBaseRef,
+  selectThreadGitRepositoryPath,
+  selectThreadDiffPanelSelection,
+  useDiffPanelSessionStore,
+  useDiffPanelStore,
+} from "../diffPanelStore";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { isTestChangedFile } from "@t2code/shared/changedFileKind";
 import { workspaceRelativeFilePath } from "@t2code/shared/path";
@@ -36,11 +67,28 @@ import { workspaceAssetResource } from "./files/filePreviewMode";
 import { useHideTestFiles } from "./diffs/useHideTestFiles";
 import { useRenderedAppearance } from "../hooks/useTheme";
 import { useStableCallback } from "../hooks/useStableCallback";
-import { buildFileDiffEntries, getDiffLineStat, getRenderablePatch, getRenderablePatchSections, useDiffThemeName, resolveFileDiffPath } from "../lib/diffRendering";
+import {
+  buildFileDiffEntries,
+  getDiffLineStat,
+  getRenderablePatch,
+  getRenderablePatchSections,
+  useDiffThemeName,
+  resolveFileDiffPath,
+} from "../lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "../lib/syntaxHighlighting";
-import { areAllDiffFilesCollapsed, toggleAllDiffFiles, withNewFilesFolded } from "../lib/diffCollapse";
+import {
+  areAllDiffFilesCollapsed,
+  toggleAllDiffFiles,
+  withNewFilesFolded,
+} from "../lib/diffCollapse";
 import { LIVE_REFRESH_MIN_INTERVAL_MS, useLiveRefresh } from "../hooks/useLiveRefresh";
-import { useProject, useThreadCheckpointSummaries, useThreadWorkspace, useQuietThreadVisibleTurnItems, useQuietThreadProjection } from "../state/entities";
+import {
+  useProject,
+  useThreadCheckpointSummaries,
+  useThreadWorkspace,
+  useQuietThreadVisibleTurnItems,
+  useQuietThreadProjection,
+} from "../state/entities";
 import { useClientSettings, updateClientSettings } from "../hooks/useSettings";
 import { formatRelativeTimeLabel } from "@t2code/client-runtime/relative-time";
 import { formatShortTimestamp } from "../timestampFormat";
@@ -56,8 +104,26 @@ import { getDiffHeaderClickAction } from "./diffs/diffHeaderClick";
 import { Button, InlineButton } from "./ui/button";
 import { ToggleGroup, Toggle } from "./ui/toggle-group";
 import { Switch } from "./ui/switch";
-import { Combobox, ComboboxEmpty, ComboboxSearchInput, ComboboxItem, ComboboxList, ComboboxPopup, ComboboxTrigger } from "./ui/combobox";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "./ui/menu";
+import {
+  Combobox,
+  ComboboxEmpty,
+  ComboboxSearchInput,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxPopup,
+  ComboboxTrigger,
+} from "./ui/combobox";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from "./ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "../state/query";
@@ -74,7 +140,14 @@ import { useReviewFilePatches } from "./diffs/useReviewFilePatches";
 import { DiffFileLoadingBoundary } from "./diffs/DiffFileLoadingBoundary";
 import { DiffFileStatus } from "./diffs/DiffFileStatus";
 import { projectCommitUrl } from "@t2code/client-runtime/change-request-links";
-import { isRelativePathInsideFolder, repositorySectionForPath, threadChangedRepositories, threadGitRepositories, turnDiffSections, type TurnDiffSection } from "@t2code/client-runtime/state/thread-repositories";
+import {
+  isRelativePathInsideFolder,
+  repositorySectionForPath,
+  threadChangedRepositories,
+  threadGitRepositories,
+  turnDiffSections,
+  type TurnDiffSection,
+} from "@t2code/client-runtime/state/thread-repositories";
 import { useOpenLink } from "../browser/useOpenLink";
 
 type DiffThemeType = "light" | "dark";

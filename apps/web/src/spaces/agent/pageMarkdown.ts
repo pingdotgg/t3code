@@ -7,9 +7,11 @@ import {
   spacePageMarkdownFileName,
 } from "@t2code/client-runtime/spaces-markdown";
 import { executeAtomQuery, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceBlock, SpacePageId } from "@t2code/contracts/spaces";
-import type { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import type * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { toastManager } from "~/components/ui/toast";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";

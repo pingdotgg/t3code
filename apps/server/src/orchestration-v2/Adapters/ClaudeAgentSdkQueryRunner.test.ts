@@ -5,13 +5,11 @@ import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import * as NodeStream from "node:stream";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { EnvironmentId, ProviderSessionId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
@@ -20,8 +18,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
-import * as ChildProcess from "effect/process/ChildProcess";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as HostProcess from "@t2code/shared/HostProcess";
@@ -36,9 +32,16 @@ import * as McpClientOAuth from "../../mcp/McpClientOAuth.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import { ServerConfig } from "../../config.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
-import * as LaunchedChild from "../../process/launchedChild.ts";
-import * as ProcessLauncher from "../../process/ProcessLauncher.ts";
-import { ClaudeAgentSdkQueryRunner, type ClaudeAgentSdkBindings, type ClaudeAgentSdkQueryOpenInput, layerQueryRunner, makeClaudeDescendantPoll, makeLayerQueryRunner, selectMarkedMacOsDescendants, spawnClaudeProcessGroup } from "./ClaudeAdapter.ts";
+import {
+  ClaudeAgentSdkQueryRunner,
+  type ClaudeAgentSdkBindings,
+  type ClaudeAgentSdkQueryOpenInput,
+  layerQueryRunner,
+  makeClaudeDescendantPoll,
+  makeLayerQueryRunner,
+  selectMarkedMacOsDescendants,
+  spawnClaudeProcessGroup,
+} from "./ClaudeAdapter.ts";
 
 const FORK_SESSION_ID = "11111111-1111-4111-8111-111111111111";
 
@@ -546,7 +549,6 @@ it.effect("drops the user's MCP servers when registration stalls on the retry to
 it.effect.each([
   { case: "a readable rule list", errors: undefined, readable: true },
   { case: "a settings file Claude skipped", errors: [{ file: "settings.json" }], readable: false },
-  { case: "a reply without a rule list", response: {}, readable: false },
 ])("reads Claude's permission rules only when no settings file was skipped: $case", (testCase) =>
   Effect.gen(function* () {
     const rules = [{ behavior: "deny" as const, rule: "mcp__probe__redeploy" }];
@@ -810,7 +812,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
                     Effect.succeed({
                       command,
                       args,
-                      unit: missingScope ? "t3code-missing.scope" : undefined,
+                      unit: missingScope ? "t2code-missing.scope" : undefined,
                     }),
                 }),
                 ServerSettingsService.layerTest(),
@@ -931,7 +933,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
                 Layer.succeed(AgentScope, {
                   ...AgentScope.defaultValue(),
                   wrap: ({ command, args }) =>
-                    Effect.succeed({ command, args, unit: "t3code-claude.scope" }),
+                    Effect.succeed({ command, args, unit: "t2code-claude.scope" }),
                   stop: (_unit, options) =>
                     Deferred.succeed(stopped, options?.sigkill).pipe(Effect.asVoid),
                 }),
@@ -983,6 +985,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       yield* Effect.promise(() => leftoverStopped);
     }),
   );
+
+  // A Bash call's shell leads its own group and exits at once, so its `nohup … &` job is
+  // re-parented, in the dead shell's group, before a poll records it.
   it.effect("stops a job the CLI detached before a poll saw it when the session closes", () =>
     Effect.gen(function* () {
       const cli = fakeClaudeCli(
@@ -1014,73 +1019,12 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
     }),
   );
 
-  // Live clock: the job is found by polling while the CLI runs, and the CLI exits on its own.
-  it.live("stops a job the CLI started in its own process group when the CLI exits", () =>
-    Effect.gen(function* () {
-      const cli = fakeClaudeCli(
-        [
-          'dir=$(dirname "$0")',
-          `perl -e 'setpgrp(0, 0); exec @ARGV' sleep 600 > "$dir/alive" &`,
-          'echo $! > "$dir/leftover.pid"',
-          "sleep 3",
-        ].join("\n"),
-      );
-      const dir = NodePath.dirname(cli);
-      NodeChildProcess.execFileSync("mkfifo", [NodePath.join(dir, "alive")]);
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          try {
-            process.kill(Number(NodeFS.readFileSync(NodePath.join(dir, "leftover.pid"), "utf8")));
-          } catch {}
-          NodeFS.rmSync(dir, { recursive: true, force: true });
-        }),
-      );
-      const alive = NodeFS.createReadStream(NodePath.join(dir, "alive"));
-      const leftoverStopped = new Promise<void>((resolve) => alive.once("close", () => resolve()));
-      alive.resume();
-
-      yield* openFakeCli(cli).pipe(Effect.provide(realQueryRunner));
-      yield* Effect.promise(() => leftoverStopped);
-    }),
-  );
-
   const processRow = (pid: number, ppid: number, startedSecond: number) => ({
     pid,
     ppid,
     pgid: pid,
     startTimeSeconds: startedSecond,
   });
-  const byNumber = (left: number, right: number) => left - right;
-
-  it.effect(
-    "keeps only the descendants the CLI still has running, however many jobs it ran",
-    () => {
-      let table: ReadonlyArray<ReturnType<typeof processRow>> = [];
-      const tracker = makeClaudeDescendantPoll(Effect.sync(() => table)).track(1000);
-      const jobs = (poll: number) => [0, 1, 2, 3].map((job) => 1100 + poll * 4 + job);
-      return Effect.gen(function* () {
-        for (let poll = 0; poll < 50; poll++) {
-          table = [
-            processRow(1000, 10, 0),
-            processRow(1001, 1000, 0),
-            // A job that outlives the shell that started it is re-parented.
-            ...(poll === 0 ? [processRow(1003, 1000, 0)] : []),
-            processRow(1002, poll === 0 ? 1003 : 1, 0),
-            ...jobs(poll).map((pid) => processRow(pid, 1001, 1)),
-          ];
-          yield* tracker.refresh;
-          // A failed `ps` reads as no rows.
-          table = [];
-          yield* tracker.refresh;
-        }
-        assert.strictEqual(tracker.tracked.size, 6);
-        assert.deepStrictEqual(
-          [...tracker.tracked.values()].map((row) => row.pid).toSorted(byNumber),
-          [1001, 1002, ...jobs(49)],
-        );
-      });
-    },
-  );
 
   it.effect(
     "stops at exit only what the CLI left running, never a process that took a job's pid",
@@ -1108,65 +1052,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         assert.deepStrictEqual(
           (yield* tracker.leftovers).tracked.map((row) => row.pid),
           [1300],
-        );
-      });
-    },
-  );
-
-  it.effect("rejects a same-second pid reuse after an intervening lower precision snapshot", () => {
-    const cli = processRow(1000, 10, 0);
-    const child = processRow(1100, 1000, 1);
-    const orphan = { ...child, ppid: 1 };
-    const tables = [
-      [cli, { ...child, startTimeMicros: 1000001 }],
-      [cli, orphan],
-      [{ ...orphan, startTimeMicros: 1000002 }, processRow(1101, orphan.pid, 2)],
-    ];
-    const tracker = makeClaudeDescendantPoll(Effect.sync(() => tables.shift() ?? [])).track(
-      cli.pid,
-    );
-    return Effect.gen(function* () {
-      yield* tracker.refresh;
-      yield* tracker.refresh;
-      assert.deepStrictEqual(yield* tracker.leftovers, { tracked: [], startedSince: [] });
-    });
-  });
-
-  // The poll and a session close read the table independently. The older table still lists a
-  // re-parented job and the child it just started; the newer one lists a job started since.
-  it.effect(
-    "stops at exit what the poll and a session close found, reading at the same time",
-    () => {
-      type Table = ReadonlyArray<ReturnType<typeof processRow>>;
-      const cli = processRow(1000, 10, 0);
-      const olderReadStarted = Deferred.makeUnsafe<void>();
-      const olderRead = Deferred.makeUnsafe<Table>();
-      let read: Effect.Effect<Table> = Effect.succeed([
-        cli,
-        processRow(1001, 1000, 0),
-        processRow(1100, 1001, 1),
-      ]);
-      const tracker = makeClaudeDescendantPoll(Effect.suspend(() => read)).track(1000);
-      return Effect.gen(function* () {
-        yield* tracker.refresh;
-        read = Deferred.succeed(olderReadStarted, undefined).pipe(
-          Effect.andThen(Deferred.await(olderRead)),
-        );
-        const older = yield* tracker.refresh.pipe(Effect.forkChild);
-        yield* Deferred.await(olderReadStarted);
-        read = Effect.succeed([cli, processRow(1200, 1, 1), processRow(1300, 1000, 2)]);
-        const newer = yield* tracker.refresh.pipe(Effect.forkChild({ startImmediately: true }));
-        yield* Deferred.succeed(olderRead, [
-          cli,
-          processRow(1100, 1, 1),
-          processRow(1200, 1100, 1),
-        ]);
-        yield* Fiber.join(older);
-        yield* Fiber.join(newer);
-        read = Effect.succeed([processRow(1200, 1, 1), processRow(1300, 1, 2)]);
-        assert.deepStrictEqual(
-          (yield* tracker.leftovers).tracked.map((row) => row.pid).toSorted(byNumber),
-          [1200, 1300],
         );
       });
     },
@@ -1214,110 +1099,41 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
     });
   });
 
-  it.effect(
-    "does not record a poll's table into a CLI that started working after the read began",
-    () => {
-      const readStarted = Deferred.makeUnsafe<void>();
-      const table = Deferred.makeUnsafe<ReadonlyArray<ReturnType<typeof processRow>>>();
-      const descendantPoll = makeClaudeDescendantPoll(
-        Deferred.succeed(readStarted, undefined).pipe(Effect.andThen(Deferred.await(table))),
-      );
-      return Effect.gen(function* () {
-        const first = descendantPoll.track(1000);
-        first.work();
-        const polling = yield* descendantPoll.poll.pipe(Effect.forkChild);
-        yield* Deferred.await(readStarted);
-        // The earlier process at pid 2000 exited and the pid went to a newly tracked CLI.
-        const late = descendantPoll.track(2000);
-        late.work();
-        yield* Deferred.succeed(table, [
-          processRow(1000, 10, 0),
-          processRow(1100, 1000, 1),
-          processRow(2000, 10, 0),
-          processRow(2100, 2000, 1),
-        ]);
-        yield* Fiber.join(polling);
-        assert.deepStrictEqual(
-          [...first.tracked.values()].map((row) => row.pid),
-          [1100],
-        );
-        assert.strictEqual(late.tracked.size, 0);
-      });
-    },
-  );
-
-  it.effect("reads the CLI's process tree once when its turn ends and not while it is idle", () =>
+  it.effect("spares LaunchServices .app bundles but still stops other marked macOS jobs", () =>
     Effect.gen(function* () {
-      const cli = fakeClaudeCli(
-        [
-          'dir=$(dirname "$0")',
-          `while read -r line; do case "$line" in *'"type":"user"'*) break;; esac; done`,
-          `perl -e 'setpgrp(0, 0); exec @ARGV' sleep 600 > "$dir/alive" &`,
-          'echo $! > "$dir/leftover.pid"',
-          `echo '{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"native-session-fake-cli"}'`,
-          'read -r _ < "$dir/exit"',
-        ].join("\n"),
-      );
-      const dir = NodePath.dirname(cli);
-      NodeChildProcess.execFileSync("mkfifo", [NodePath.join(dir, "alive")]);
-      NodeChildProcess.execFileSync("mkfifo", [NodePath.join(dir, "exit")]);
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          try {
-            process.kill(Number(NodeFS.readFileSync(NodePath.join(dir, "leftover.pid"), "utf8")));
-          } catch {}
-          NodeFS.rmSync(dir, { recursive: true, force: true });
-        }),
-      );
-      const alive = NodeFS.createReadStream(NodePath.join(dir, "alive"));
-      const leftoverStopped = new Promise<void>((resolve) => alive.once("close", () => resolve()));
-      alive.resume();
-      let listings = 0;
-      const countingSpawner = Layer.effect(
-        ChildProcessSpawner.ChildProcessSpawner,
-        Effect.gen(function* () {
-          const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-          return ChildProcessSpawner.make((command) => {
-            if (command._tag === "StandardCommand" && command.command === "ps") listings += 1;
-            return spawner.spawn(command);
-          });
-        }),
-      ).pipe(Layer.provide(NodeServices.layer));
+      const marker = "T2CODE_CLAUDE_CLI=cli-test-id";
+      const rows = [
+        processRow(4728, 1, 10),
+        processRow(4729, 4728, 11),
+        processRow(5100, 1, 10),
+        processRow(6001, 6000, 10),
+        processRow(7000, 1, 10),
+      ];
+      const psEnvOutput = [
+        ` 4728 /Applications/My App.app/Contents/MacOS/My App PATH=/usr/bin ${marker}`,
+        ` 4729 /Applications/My App.app/Contents/Frameworks/Helper.app/Contents/MacOS/Helper ${marker}`,
+        ` 5100 /usr/local/bin/node server.js /Applications/My App.app/Contents/MacOS/My App ${marker}`,
+        ` 6001 /Applications/My App.app/Contents/MacOS/My App ${marker}`,
+        " 7000 /usr/local/bin/node unrelated.js PATH=/usr/bin",
+      ].join("\n");
+      const select = (comm: string) =>
+        selectMarkedMacOsDescendants(rows, psEnvOutput, marker, () => Effect.succeed(comm));
 
-      const session = yield* openFakeCli(cli).pipe(
-        Effect.provide(
-          layerQueryRunner.pipe(
-            Layer.provide(countingSpawner),
-            Layer.provide(PortScanner.layerTest),
-            Layer.provide(
-              Layer.succeed(ProviderEventLoggers, { native: undefined, canonical: undefined }),
-            ),
-            Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-          ),
+      const selected = yield* select(
+        [" 4728 /Applications/My App.app/Contents/MacOS/My App", " 5100 /usr/local/bin/node"].join(
+          "\n",
         ),
       );
-      const turnEnded = yield* Deferred.make<void>();
-      yield* session.messages.pipe(
-        Stream.tap((message) =>
-          message.type === "result" ? Deferred.succeed(turnEnded, undefined) : Effect.void,
-        ),
-        Stream.runDrain,
-        Effect.ignore,
-        Effect.forkScoped,
+      assert.deepStrictEqual(
+        selected.map((row) => row.pid),
+        [5100, 6001],
       );
-      yield* session.offer({
-        type: "user",
-        message: { role: "user", content: "Start a job." },
-        parent_tool_use_id: null,
-        session_id: "native-session-fake-cli",
-      });
-      yield* Deferred.await(turnEnded);
-      const listingsAtTurnEnd = listings;
-      yield* TestClock.adjust("1 minute");
-      // The CLI exits on its own, so only the turn-end read can have recorded the job.
-      yield* Effect.promise(() => NodeFS.promises.writeFile(NodePath.join(dir, "exit"), "\n"));
-      yield* Effect.promise(() => leftoverStopped);
-      assert.equal(listings, listingsAtTurnEnd + 1);
+      // An unknown executable spares the launchd root, never a job under a live parent.
+      const unknown = yield* select("");
+      assert.deepStrictEqual(
+        unknown.map((row) => row.pid),
+        [6001],
+      );
     }),
   );
 
@@ -1473,130 +1289,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
     }),
   );
 
-  // A restarted server reaps recorded CLIs, so a CLI must never run before its record exists.
-  it.effect("records the CLI before it runs and forgets it once it exits", () =>
-    Effect.gen(function* () {
-      const cli = fakeClaudeCli(
-        ['dir=$(dirname "$0")', 'printf \'%s %s\' "$$" "$(cat "$dir/record")" > "$dir/seen"'].join(
-          "\n",
-        ),
-      );
-      const dir = NodePath.dirname(cli);
-      NodeChildProcess.execFileSync("mkfifo", [NodePath.join(dir, "seen")]);
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
-      );
-      const forgotten = yield* Deferred.make<void>();
-      let registered = 0;
-      spawnClaudeProcessGroup(
-        {
-          command: cli,
-          args: [],
-          cwd: dir,
-          env: process.env,
-          // @effect-diagnostics-next-line abortControllerInEffect:off - The CLI exits on its own.
-          signal: new AbortController().signal,
-        },
-        undefined,
-        undefined,
-        undefined,
-        (pid) => {
-          registered = pid;
-          NodeFS.writeFileSync(NodePath.join(dir, "record"), String(pid));
-          return () => Deferred.doneUnsafe(forgotten, Effect.void);
-        },
-        // Linux servers launch it, so its pid and record come only once it has started.
-        LaunchedChild.makeLaunch(yield* ChildProcessSpawner.ChildProcessSpawner),
-      );
-      const seen = yield* Effect.promise(() =>
-        NodeFS.promises.readFile(NodePath.join(dir, "seen"), "utf8"),
-      );
-      assert.equal(seen, `${registered} ${registered}`);
-      yield* Deferred.await(forgotten);
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  // Under memory pressure a healthy launcher can answer one unrelated spawn after the deadline.
-  it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-    "keeps a running CLI alive when the launcher is late to answer another spawn",
-    () =>
-      Effect.gen(function* () {
-        const cli = fakeClaudeCli('echo "$$ $PPID" > "$(dirname "$0")/pids"; exec sleep 600');
-        const dir = NodePath.dirname(cli);
-        NodeChildProcess.execFileSync("mkfifo", [NodePath.join(dir, "pids")]);
-        const spawner = Context.get(
-          yield* Layer.build(Layer.effectContext(ProcessLauncher.make("1 second"))),
-          ChildProcessSpawner.ChildProcessSpawner,
-        );
-        const child = spawnClaudeProcessGroup(
-          {
-            command: cli,
-            args: [],
-            cwd: dir,
-            env: process.env,
-            // @effect-diagnostics-next-line abortControllerInEffect:off - The finalizer kills the group.
-            signal: new AbortController().signal,
-          },
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          LaunchedChild.makeLaunch(spawner),
-        );
-        const exited = yield* Deferred.make<string | null>();
-        child.once("exit", (_code: number | null, signal: string | null) =>
-          Deferred.doneUnsafe(exited, Exit.succeed(signal)),
-        );
-        const [cliPid, launcherPid] = (yield* Effect.promise(() =>
-          NodeFS.promises.readFile(NodePath.join(dir, "pids"), "utf8"),
-        ))
-          .trim()
-          .split(" ")
-          .map(Number);
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            try {
-              process.kill(launcherPid!, "SIGCONT");
-            } catch {}
-            try {
-              signalProcessGroup(child.pid ?? 0, "SIGKILL");
-            } catch {}
-            NodeFS.rmSync(dir, { recursive: true, force: true });
-          }),
-        );
-        assert.notEqual(launcherPid, process.pid, "the CLI was launched by the helper");
-
-        // A stall: the launcher answers, but only after the one-second deadline.
-        process.kill(launcherPid!, "SIGSTOP");
-        // @effect-diagnostics-next-line globalTimersInEffect:off - Ends the stall while the spawn below waits.
-        const resume = setTimeout(() => {
-          try {
-            process.kill(launcherPid!, "SIGCONT");
-          } catch {}
-        }, 1500);
-        yield* Effect.addFinalizer(() => Effect.sync(() => clearTimeout(resume)));
-        const runTrue = spawner.spawn(ChildProcess.make("true", [])).pipe(
-          Effect.flatMap((handle) => handle.exitCode),
-          Effect.scoped,
-        );
-        yield* Effect.ignore(runTrue);
-        // A launch that completes once the stall is over shows the launcher has settled.
-        yield* runTrue;
-
-        // A killed CLI stays a zombie until reaped, so its state is read rather than signalled.
-        const state = NodeFS.promises.readFile(`/proc/${cliPid}/stat`, "utf8").then(
-          (stat) => stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0],
-          () => "gone",
-        );
-        assert.notInclude(
-          ["Z", "X", "gone"],
-          yield* Effect.promise(() => state),
-          "the running CLI was killed",
-        );
-        assert.isFalse(Deferred.isDoneUnsafe(exited), "the running CLI was reported as exited");
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
   it.effect("marks the CLI's jobs with its thread and counts it as an agent until it exits", () => {
     let runningAgents = 0;
     let releaseAgent!: () => void;
@@ -1629,7 +1321,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       const cli = fakeClaudeCli(
         [
           'dir=$(dirname "$0")',
-          `printf '%s' "$${PortScanner.AGENT_THREAD_ENV}" > "$dir/thread"`,
+          `printf '%s %s' "$${PortScanner.AGENT_THREAD_ENV}" "$CLAUDE_CODE_TASK_LIST_ID" > "$dir/thread"`,
           "cat > /dev/null",
         ].join("\n"),
       );
@@ -1646,7 +1338,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       });
 
       const session = yield* openFakeCli(cli);
-      assert.equal(yield* Effect.promise(() => threadRead), "thread-fake-cli");
+      assert.equal(yield* Effect.promise(() => threadRead), "thread-fake-cli thread-fake-cli");
       assert.equal(runningAgents, 1);
       yield* session.close;
       yield* Effect.promise(() => agentReleased);

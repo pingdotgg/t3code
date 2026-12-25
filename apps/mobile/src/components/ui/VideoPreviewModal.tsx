@@ -1,8 +1,8 @@
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import * as Dialog from "./Dialog";
 import { requireNativeModule } from "expo";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { settlePromise, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMessages, msg } from "gt-react-native";
 import { useEffect, useEffectEvent, useId } from "react";
 
@@ -13,7 +13,12 @@ import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
 import { mediaVideoPreviewUri, type VideoPreviewSource } from "../../lib/videoPreviewSource";
 import { refreshAssetUrl } from "../../state/assets";
 import { usePreparedConnection } from "../../state/session";
-import { acquireAudioSession, activateAudioSession, isAudioSessionOwner, releaseAudioSession } from "../../lib/audioSession";
+import {
+  acquireAudioSession,
+  activateAudioSession,
+  isAudioSessionOwner,
+  releaseAudioSession,
+} from "../../lib/audioSession";
 
 export type { VideoPreviewSource } from "../../lib/videoPreviewSource";
 

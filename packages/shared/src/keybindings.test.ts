@@ -1,8 +1,21 @@
 import { canonicalJsonDigest } from "@t2code/contracts/canonicalDigest";
-import { MAX_KEYBINDINGS_COUNT, type KeybindingRule, type ResolvedKeybindingsConfig } from "@t2code/contracts/keybindings";
+import {
+  MAX_KEYBINDINGS_COUNT,
+  type KeybindingRule,
+  type ResolvedKeybindingsConfig,
+} from "@t2code/contracts/keybindings";
 import { describe, expect, it } from "vite-plus/test";
 
-import { DEFAULT_KEYBINDINGS, DEFAULT_RESOLVED_KEYBINDINGS, KEYBINDINGS_DEFAULTS_DIGEST, compileResolvedKeybindingsConfig, extractKeybindingOverrides, matchesKeybindingShortcut, mergeWithDefaultKeybindings, resolveShortcutForComposerModifier } from "./keybindings.ts";
+import {
+  DEFAULT_KEYBINDINGS,
+  DEFAULT_RESOLVED_KEYBINDINGS,
+  KEYBINDINGS_DEFAULTS_DIGEST,
+  compileResolvedKeybindingsConfig,
+  extractKeybindingOverrides,
+  matchesKeybindingShortcut,
+  mergeWithDefaultKeybindings,
+  resolveShortcutForComposerModifier,
+} from "./keybindings.ts";
 
 describe("KEYBINDINGS_DEFAULTS_DIGEST", () => {
   it("computes a stable deterministic hex digest that changes when defaults change", () => {

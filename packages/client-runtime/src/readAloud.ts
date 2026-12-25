@@ -1,10 +1,36 @@
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { SPEECH_SYNTHESIS_MAX_TEXT, speechSpeedAppliedByProvider, type ReadAloudSettings, type SpeechSynthesisCatalog, type SpeechSynthesisLevel, type SpeechSynthesisTimings, type SpeechSynthesisWord } from "@t2code/contracts/readAloud";
+import {
+  SPEECH_SYNTHESIS_MAX_TEXT,
+  speechSpeedAppliedByProvider,
+  type ReadAloudSettings,
+  type SpeechSynthesisCatalog,
+  type SpeechSynthesisLevel,
+  type SpeechSynthesisTimings,
+  type SpeechSynthesisWord,
+} from "@t2code/contracts/readAloud";
 import type * as Effect from "effect/Effect";
 import type * as HttpClient from "effect/http/HttpClient";
 import type { PreparedConnection } from "./connection/model.ts";
-import { getSpeechSynthesisModels, getSpeechSynthesisTimings, prepareSpeechSynthesis, startSpeechSynthesis } from "./voice-input/index.ts";
-import { READ_ALOUD_LEVEL_INTERVAL_MS, readAloudBlockFrom, readAloudPosition, readAloudSentenceStart, readAloudSpeech, smoothReadAloudLevel, splitReadAloudSpans, spokenWordAt, type ReadAloudSpeech, type ReadAloudPosition, type ReadAloudWords, type SpeakMath } from "@t2code/shared/read-aloud";
+import {
+  getSpeechSynthesisModels,
+  getSpeechSynthesisTimings,
+  prepareSpeechSynthesis,
+  startSpeechSynthesis,
+} from "./voice-input/index.ts";
+import {
+  READ_ALOUD_LEVEL_INTERVAL_MS,
+  readAloudBlockFrom,
+  readAloudPosition,
+  readAloudSentenceStart,
+  readAloudSpeech,
+  smoothReadAloudLevel,
+  splitReadAloudSpans,
+  spokenWordAt,
+  type ReadAloudSpeech,
+  type ReadAloudPosition,
+  type ReadAloudWords,
+  type SpeakMath,
+} from "@t2code/shared/read-aloud";
 import { prepareReadAloudEmoji } from "./readAloudEmoji.ts";
 import { mSource, msg, type M } from "gt-i18n";
 

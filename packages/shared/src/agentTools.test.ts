@@ -1,13 +1,16 @@
 import type { McpServerConfig } from "@t2code/contracts/agentTools";
 import { AuthProvidersManageScope, AuthSettingsWriteScope } from "@t2code/contracts/auth";
 import { ProjectId } from "@t2code/contracts/baseSchemas";
-import { DEFAULT_SERVER_SETTINGS, requiredScopesForServerSettingsPatch, ServerSettings } from "@t2code/contracts/settings";
-import * as Schema from "effect/Schema";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  requiredScopesForServerSettingsPatch,
+  ServerSettings,
+} from "@t2code/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
-
 import { applyThreadToolOverrides } from "./agentTools.ts";
 import { resolveProjectSettings } from "./projectSettings.ts";
 import { applyServerSettingsPatch } from "./serverSettings.ts";
+import * as Schema from "effect/Schema";
 
 const projectId = ProjectId.make("project-a");
 

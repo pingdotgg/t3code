@@ -9,10 +9,24 @@ import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { readLocalApi } from "../localApi";
 import { useThreadDiscoveredPorts } from "../portDiscoveryState";
 import { useEnvironments } from "../state/environments";
-import { canForwardPorts, findPortForward, forwardedUrl, forwardPort, forwardLocalitiesAtom, stopPortForward, usePortForwards } from "../state/portForwards";
+import {
+  canForwardPorts,
+  findPortForward,
+  forwardedUrl,
+  forwardPort,
+  forwardLocalitiesAtom,
+  stopPortForward,
+  usePortForwards,
+} from "../state/portForwards";
 import { environmentIdsKey } from "../state/environmentAtomList";
 import { useEnvironmentsWithScope } from "../state/session";
-import { ADDON_ICON_CLASS, ITEM_ICON_CLASS, type CommandPaletteActionItem, type CommandPaletteGroup, type CommandPaletteSubmenuItem } from "./CommandPalette.logic";
+import {
+  ADDON_ICON_CLASS,
+  ITEM_ICON_CLASS,
+  type CommandPaletteActionItem,
+  type CommandPaletteGroup,
+  type CommandPaletteSubmenuItem,
+} from "./CommandPalette.logic";
 import { toastManager } from "./ui/toast";
 
 /** Prefix of this submenu's group values; the palette rebuilds them live while it is open. */

@@ -1,14 +1,11 @@
 #!/usr/bin/env node
 // oxlint-disable effecttsgo/node-builtin-import
 import * as NodeFS from "node:fs";
-
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Deferred from "effect/Deferred";
-
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
-
 import * as EffectAcpAgent from "effect-acp/agent";
 import * as AcpError from "effect-acp/errors";
 import type * as AcpSchema from "effect-acp/schema";
@@ -270,7 +267,7 @@ const program = Effect.gen(function* () {
       }
       return {
         protocolVersion: 2,
-        info: { name: "t2-acp-mock-agent", version: agentVersion },
+        info: { name: "t3-acp-mock-agent", version: agentVersion },
         _meta: { modelState: modelState() },
         capabilities: {
           session: {

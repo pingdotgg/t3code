@@ -19,7 +19,17 @@ import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
-import type { GitManagerServiceError, VcsStatusInput, VcsBranchStatus, VcsStatusLocalResult, VcsStatusRemoteResult, VcsRefreshStatusResult, VcsStatusResult, VcsStatusStreamEvent, VcsStatusSubscriptionInput } from "@t2code/contracts/git";
+import type {
+  GitManagerServiceError,
+  VcsStatusInput,
+  VcsBranchStatus,
+  VcsStatusLocalResult,
+  VcsStatusRemoteResult,
+  VcsRefreshStatusResult,
+  VcsStatusResult,
+  VcsStatusStreamEvent,
+  VcsStatusSubscriptionInput,
+} from "@t2code/contracts/git";
 import { DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL } from "@t2code/contracts/settings";
 import { mergeGitStatusParts } from "@t2code/shared/git";
 import * as KeyedLock from "@t2code/shared/KeyedLock";

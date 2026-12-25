@@ -1,16 +1,51 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
-import { isAtomCommandInterrupted, runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { voiceMessageDuration } from "@t2code/shared/speech";
 import { formatMessageTimestamp } from "@t2code/shared/messageTimestamp";
 import { commandNotificationLabel } from "@t2code/shared/toolActivity";
 import { notificationChildThreadId } from "@t2code/client-runtime/state/thread-execution";
-import { type SubagentThreadTarget, subagentThreadTarget } from "@t2code/client-runtime/state/thread-subagents";
-import { resolveUserMessageFileCards, resolveUserMessageDelivery, resolveUserMessagePresentation, splitUserMessageFileQuotes, withoutVoiceReferences } from "@t2code/client-runtime/user-message";
-import { isJsonToolText, threadReadTarget, toolCallLines, turnItemDetailRevision, turnItemOutputText } from "@t2code/client-runtime/work-log/item-detail";
-import { formatItemFullDetail, formatLiveThoughtPreview, isContextCompactionActivityGroup, isContextHandoffActivityGroup, type ThreadFeedActivity, type ThreadFeedEntry, type WorkRowCopyRequest, workEntryRowLabel } from "@t2code/client-runtime/work-log/thread-feed";
-import { getQuestionAnswerHistory, userInputRequestQuestions } from "@t2code/client-runtime/work-log/user-input";
-import { resolveWorkEntryToolPresentation, type ToolGroupSummaryKind, toolGroupAction } from "@t2code/client-runtime/work-log/presentation";
+import {
+  type SubagentThreadTarget,
+  subagentThreadTarget,
+} from "@t2code/client-runtime/state/thread-subagents";
+import {
+  resolveUserMessageFileCards,
+  resolveUserMessageDelivery,
+  resolveUserMessagePresentation,
+  splitUserMessageFileQuotes,
+  withoutVoiceReferences,
+} from "@t2code/client-runtime/user-message";
+import {
+  isJsonToolText,
+  threadReadTarget,
+  toolCallLines,
+  turnItemDetailRevision,
+  turnItemOutputText,
+} from "@t2code/client-runtime/work-log/item-detail";
+import {
+  formatItemFullDetail,
+  formatLiveThoughtPreview,
+  isContextCompactionActivityGroup,
+  isContextHandoffActivityGroup,
+  type ThreadFeedActivity,
+  type ThreadFeedEntry,
+  type WorkRowCopyRequest,
+  workEntryRowLabel,
+} from "@t2code/client-runtime/work-log/thread-feed";
+import {
+  getQuestionAnswerHistory,
+  userInputRequestQuestions,
+} from "@t2code/client-runtime/work-log/user-input";
+import {
+  resolveWorkEntryToolPresentation,
+  type ToolGroupSummaryKind,
+  toolGroupAction,
+} from "@t2code/client-runtime/work-log/presentation";
 import type { AssistantCitation } from "@t2code/contracts/assistantCitations";
 import { type EnvironmentId, type RunId, MessageId } from "@t2code/contracts/baseSchemas";
 import type { ChatAttachment } from "@t2code/contracts/chatAttachment";
@@ -19,8 +54,11 @@ import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { ThreadGuestMessage } from "@t2code/contracts/guestShare";
 import type { OrchestrationV2ProjectedTurnItem } from "@t2code/contracts/orchestrationV2";
 import { isThreadMoveMessage } from "@t2code/contracts/orchestratorMcp";
-import { type ChatAttachment, type ReviewCommentContextRecord } from "@t2code/contracts";
-import { assistantCitationLabel, assistantCitationsToPlainText, collectAssistantCitations } from "@t2code/shared/assistantCitations";
+import {
+  assistantCitationLabel,
+  assistantCitationsToPlainText,
+  collectAssistantCitations,
+} from "@t2code/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@t2code/shared/composerContextReferences";
 import { blankCodexQuestionFences } from "@t2code/shared/codexQuestionBlocks";
 import { formatDuration } from "@t2code/shared/orchestrationTimingCopy";
@@ -53,23 +91,45 @@ import { Shimmer } from "../../ui/Shimmer.tsx";
 import { colorWithAlpha, type Theme, useTheme } from "../../ui/theme.ts";
 import { alert, prompt } from "../../ui/uikit.ts";
 import { AgentRequestCard, isAgentRequestActivityGroup } from "./AgentRequestCards.tsx";
-import { goToCitedMessage } from "./AssistantCitationSheet.tsx";
 import { VoiceMessage } from "./AttachmentStrip.tsx";
-import { FileQuoteCard, openAssistantCitationSheet, citeSelection, openQuoteAssistantMessageSheet } from "./AssistantCitationSheet.tsx";
+import {
+  FileQuoteCard,
+  goToCitedMessage,
+  openAssistantCitationSheet,
+  citeSelection,
+  openQuoteAssistantMessageSheet,
+} from "./AssistantCitationSheet.tsx";
 import { ForkButton } from "./ForkButton.tsx";
 import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle.tsx";
 import { MessageMarkdown, useThreadLinkPress } from "./MessageMarkdown.tsx";
 import { useLinkedThreadReach } from "./ThreadAgentsScreen.tsx";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
-import { inlineReferencedAttachmentIds, userMessageMarkdown, withoutAssistantCitations, withSecretNames } from "./userMessageText.ts";
+import {
+  inlineReferencedAttachmentIds,
+  userMessageMarkdown,
+  withoutAssistantCitations,
+  withSecretNames,
+} from "./userMessageText.ts";
 import { HomeWidgetCard } from "./HomeWidgetCard.tsx";
 import { TimelineHtmlRender } from "./HtmlRender.tsx";
 import { TimelineMcpApp } from "./McpApp.tsx";
 import { useMcpSignIn } from "./McpSignInSheet.tsx";
 import { ThreadGuestPendingMessage } from "./ThreadGuestShareBar.tsx";
-import { ContextDividerLabel, ThreadHandoffRow, ThreadModelSwitchNote, ThreadMovedDivider } from "./ThreadHandoffRow.tsx";
+import {
+  ContextDividerLabel,
+  ThreadHandoffRow,
+  ThreadModelSwitchNote,
+  ThreadMovedDivider,
+} from "./ThreadHandoffRow.tsx";
 import { ViewedImages } from "./ViewedImages.tsx";
-import { AttachmentFileCard, AttachmentImage, FILE_CARD_WIDTH, isImageAttachment, isMediaAttachment, UserMessageMedia } from "./MessageAttachments.tsx";
+import {
+  AttachmentFileCard,
+  AttachmentImage,
+  FILE_CARD_WIDTH,
+  isImageAttachment,
+  isMediaAttachment,
+  UserMessageMedia,
+} from "./MessageAttachments.tsx";
 import { SubagentProviderMark, useSubagentProvider, SubagentStatusDot } from "./SubagentMeta.tsx";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation.ts";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";

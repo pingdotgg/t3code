@@ -1,10 +1,19 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AuthSettingsWriteScope } from "@t2code/contracts/auth";
-import type { EnvironmentId, ProjectId, ProviderThreadId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type {
+  EnvironmentId,
+  ProjectId,
+  ProviderThreadId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import { writeAgentMcpServerOff } from "@t2code/client-runtime/state/server";
 import { isT2McpServer } from "@t2code/shared/agentTools";
-import { type AtomCommandResult, isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import * as Haptics from "expo-haptics";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";

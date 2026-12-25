@@ -1,4 +1,7 @@
-import { resolveProviderSkillSourceKind, type ProviderSkillSourceKind } from "@t2code/client-runtime/providerSkills";
+import {
+  resolveProviderSkillSourceKind,
+  type ProviderSkillSourceKind,
+} from "@t2code/client-runtime/providerSkills";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { PullRequestContextMetadata } from "@t2code/contracts/composerContext";
 import type { EnvironmentMachineKind, ScopedThreadRef } from "@t2code/contracts/environment";
@@ -8,7 +11,6 @@ import { formatProviderSkillDisplayName } from "@t2code/shared/inlineSkills";
 import { type M, msg, useMessages } from "gt-react-native";
 import { memo } from "react";
 import { Pressable, ScrollView, StyleSheet, View, type ViewStyle } from "react-native";
-
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
@@ -20,6 +22,7 @@ import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/cn";
 import type { ModelOption } from "../../lib/modelOptions";
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
+
 export type ComposerCommandItem =
   | {
       readonly id: string;
@@ -259,35 +262,14 @@ export const ComposerCommandPopover = memo(function ComposerCommandPopover(
 
   return (
     <PopoverSurface>
-      {label ? (
-        <View className="px-3.5 pt-2.5 pb-1">
-          <Text className="text-3xs font-t2-bold tracking-[0.8px] text-foreground-muted">
-            {label.toUpperCase()}
-          </Text>
-        </View>
-      ) : null}
-      {props.items.length > 0 ? (
-        <ScrollView
-          className="max-h-[180px]"
-          keyboardShouldPersistTaps="always"
-          showsVerticalScrollIndicator={false}
-        >
-          {props.items.map((item, index) => (
-            <CommandRow
-              key={item.id}
-              item={item}
-              onPress={() => props.onSelect(item)}
-              isLast={index === props.items.length - 1}
-              isSlashSkill={props.triggerKind === "slash-command" && item.type === "skill"}
-            />
-          ))}
-        </ScrollView>
+      {props.spacePicker ? (
+        props.spacePicker
       ) : (
         <>
           {label ? (
             <View className="px-3.5 pt-2.5 pb-1">
-              <Text className="text-3xs font-t2-bold tracking-[0.8px] uppercase text-foreground-muted">
-                {label}
+              <Text className="text-3xs font-t2-bold tracking-[0.8px] text-foreground-muted">
+                {label.toUpperCase()}
               </Text>
             </View>
           ) : null}

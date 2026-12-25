@@ -3,8 +3,8 @@ import {
   providerUpdateMachines,
   providerUpdateSummary,
   updateProvidersOn,
-} from "@t3tools/client-runtime/provider-update-all";
-import type { ProvidersEnvironment } from "@t3tools/client-runtime/providers-matrix";
+} from "@t2code/client-runtime/provider-update-all";
+import type { ProvidersEnvironment } from "@t2code/client-runtime/providers-matrix";
 import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 

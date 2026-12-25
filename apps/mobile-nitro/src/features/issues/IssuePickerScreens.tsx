@@ -1,4 +1,9 @@
-import { issueAssigneeHeld, issueAssigneesAfterPicks, issueLabelsAfterPicks, matchingIssueLabels } from "@t2code/client-runtime/issue-selection";
+import {
+  issueAssigneeHeld,
+  issueAssigneesAfterPicks,
+  issueLabelsAfterPicks,
+  matchingIssueLabels,
+} from "@t2code/client-runtime/issue-selection";
 import { isSelected, toggleSelection } from "@t2code/client-runtime/pull-request-selection";
 import { foldSearchText } from "@t2code/shared/path";
 import { withTextDirectionMark } from "@t2code/shared/textDirection";

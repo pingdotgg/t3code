@@ -8,7 +8,12 @@ import { mSource, msg } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
 
-import { isAbsolutePath, resolveFileLinkPath, resolveWorkspaceFilePath, resolveWorkspaceRelativeFilePath } from "../files/filePath";
+import {
+  isAbsolutePath,
+  resolveFileLinkPath,
+  resolveWorkspaceFilePath,
+  resolveWorkspaceRelativeFilePath,
+} from "../files/filePath";
 
 export interface FileChipTarget {
   readonly fullPath?: string;

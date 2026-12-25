@@ -1,9 +1,13 @@
+import { resolveProviderProbeTimeoutMs } from "@t2code/provider-core/server/snapshotProbe";
 import type { ModelCapabilities, ProviderOptionDescriptor } from "@t2code/contracts/model";
 import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
-import type { ServerProvider, ServerProviderModel, ServerProviderSkill, ServerProviderSlashCommand } from "@t2code/contracts/server";
+import type {
+  ServerProvider,
+  ServerProviderModel,
+  ServerProviderSkill,
+  ServerProviderSlashCommand,
+} from "@t2code/contracts/server";
 import { settingsSecretLiteral } from "@t2code/contracts/settingsSecretValue";
-import { resolveProviderProbeTimeoutMs } from "@t2code/provider-core/server/snapshotProbe";
-import { ProviderDriverKind, type ModelCapabilities, type ProviderOptionDescriptor, type ServerProvider, type ServerProviderModel, type ServerProviderSkill, type ServerProviderSlashCommand, settingsSecretLiteral } from "@t2code/contracts";
 import type { OpenCodeSettings } from "../settings.ts";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
@@ -17,8 +21,18 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import { createModelCapabilities, DEFAULT_VARIANT_CHOICE_ID } from "@t2code/shared/model";
-import { brokenVersionDetail, noCompatibilityPolicy, type ProviderCompatibilityLookup } from "@t2code/provider-core/server/compatibility";
-import { buildServerProvider, COMPACT_SLASH_COMMAND, nonEmptyTrimmed, providerModelsFromSettings, type ServerProviderDraft } from "@t2code/provider-core/server/snapshotProbe";
+import {
+  brokenVersionDetail,
+  noCompatibilityPolicy,
+  type ProviderCompatibilityLookup,
+} from "@t2code/provider-core/server/compatibility";
+import {
+  buildServerProvider,
+  COMPACT_SLASH_COMMAND,
+  nonEmptyTrimmed,
+  providerModelsFromSettings,
+  type ServerProviderDraft,
+} from "@t2code/provider-core/server/snapshotProbe";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import type { ProbedOpenCode } from "./versionProbe.ts";
 import type { Agent, ProviderListResponse } from "@opencode-ai/sdk/v2";

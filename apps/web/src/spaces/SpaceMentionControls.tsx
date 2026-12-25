@@ -2,7 +2,7 @@ import { useGT, T } from "gt-react";
 import { createContext, useContext, useSyncExternalStore } from "react";
 import { MarkViewContent, type MarkViewProps } from "@tiptap/react";
 import type { SpacePageNavigationTarget } from "@t2code/client-runtime/spaces";
-import type { ScopedThreadRef } from "@t2code/contracts";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type {
   SpaceMentionController,
   SpacePageMentionMark,

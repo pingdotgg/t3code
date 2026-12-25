@@ -2,7 +2,20 @@ import { MspError, type ProcessExit, type SendUserTurnOptions } from "@muse-code
 import type { NodeId, PlanId, RuntimeRequestId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { MUSE_DEFAULT_MODEL } from "@t2code/contracts/model";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import type { OrchestrationV2AppThread, OrchestrationV2ConversationMessage, OrchestrationV2ExecutionNode, OrchestrationV2ProviderRetry, OrchestrationV2ProviderSession, OrchestrationV2ProviderThread, OrchestrationV2ProviderTurn, OrchestrationV2RuntimeRequest, OrchestrationV2Subagent, OrchestrationV2TurnItemStatus, OrchestrationV2TurnItem, OrchestrationV2PlanStep } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2ExecutionNode,
+  OrchestrationV2ProviderRetry,
+  OrchestrationV2ProviderSession,
+  OrchestrationV2ProviderThread,
+  OrchestrationV2ProviderTurn,
+  OrchestrationV2RuntimeRequest,
+  OrchestrationV2Subagent,
+  OrchestrationV2TurnItemStatus,
+  OrchestrationV2TurnItem,
+  OrchestrationV2PlanStep,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, type ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ProviderApprovalDecision } from "@t2code/contracts/providerPolicy";
 import type { ServerProviderModel } from "@t2code/contracts/server";
@@ -28,18 +41,62 @@ import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSe
 import { T2_CODE_BROWSER_TOOL_INSTRUCTIONS } from "@t2code/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t2code/provider-core/server/runtimeInstructions";
 import { museModelCapabilities, resolveMuseReasoningEffort } from "./modelCatalog.ts";
-import { MuseApproval, MuseCompactResult, MuseContextUsage, MuseDelta, MuseItemEvent, MuseSessionResult, MuseSubscriptionUsage, MuseTokenUsageEvent, MuseTodoList, MuseRetryScheduled, MuseTurnCompleted, MuseTurnStartResult, MuseUserInput, museApprovalChoices, museApprovalDecision, museApprovalOptions, type MuseItem } from "./protocol.ts";
-import { isMuseUsageLimitFailure, museUsageLimitResetAt, museUsageToLimits } from "./usageLimits.ts";
-import { createMuseSdkHostEffect, MuseSdkError, museApprovalMode, museCanonicalPath, musePermissionProfile, museWorkspaceRoot, type createMuseSdkHost, type MuseSdkHost } from "./sdk.ts";
+import {
+  MuseApproval,
+  MuseCompactResult,
+  MuseContextUsage,
+  MuseDelta,
+  MuseItemEvent,
+  MuseSessionResult,
+  MuseSubscriptionUsage,
+  MuseTokenUsageEvent,
+  MuseTodoList,
+  MuseRetryScheduled,
+  MuseTurnCompleted,
+  MuseTurnStartResult,
+  MuseUserInput,
+  museApprovalChoices,
+  museApprovalDecision,
+  museApprovalOptions,
+  type MuseItem,
+} from "./protocol.ts";
+import {
+  isMuseUsageLimitFailure,
+  museUsageLimitResetAt,
+  museUsageToLimits,
+} from "./usageLimits.ts";
+import {
+  createMuseSdkHostEffect,
+  MuseSdkError,
+  museApprovalMode,
+  museCanonicalPath,
+  musePermissionProfile,
+  museWorkspaceRoot,
+  type createMuseSdkHost,
+  type MuseSdkHost,
+} from "./sdk.ts";
 import type * as ProviderEventLoggers from "@t2code/provider-core/server/ProviderEventLoggers";
 import type { ManagedServerProvider } from "@t2code/provider-core/server/snapshot";
-import { providerMessageTextWithAttachmentPaths, isProviderNativeImageAttachment } from "@t2code/provider-core/server/attachmentPrompt";
+import {
+  providerMessageTextWithAttachmentPaths,
+  isProviderNativeImageAttachment,
+} from "@t2code/provider-core/server/attachmentPrompt";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
-import { backgroundWorkNotification, type BackgroundWorkReport } from "@t2code/provider-core/server/notification";
+import {
+  backgroundWorkNotification,
+  type BackgroundWorkReport,
+} from "@t2code/provider-core/server/notification";
 import type * as ProviderContinuationRequests from "@t2code/provider-core/server/ProviderContinuationRequests";
-import { makeProviderFailure, makeProviderRetryTurnItem } from "@t2code/provider-core/server/failure";
-import { makeSubagentChildThread, makeSubagentConversationArtifacts, subagentThreadTitle } from "@t2code/provider-core/server/subagentProjection";
+import {
+  makeProviderFailure,
+  makeProviderRetryTurnItem,
+} from "@t2code/provider-core/server/failure";
+import {
+  makeSubagentChildThread,
+  makeSubagentConversationArtifacts,
+  subagentThreadTitle,
+} from "@t2code/provider-core/server/subagentProjection";
 import { turnScopedSelectionTransition } from "@t2code/provider-core/server/selectionTransition";
 import { isMuseCommand, museItemStatus, museToolPresentation } from "./itemPresentation.ts";
 

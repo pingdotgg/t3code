@@ -1,10 +1,5 @@
-import {
-  EnvironmentId,
-  ProjectId,
-  RunId,
-  ThreadId,
-  type OrchestrationV2RunStatus,
-} from "@t2code/contracts";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2RunStatus } from "@t2code/contracts/orchestrationV2";
 import {
   SpaceBlockId,
   SpaceCommentError,

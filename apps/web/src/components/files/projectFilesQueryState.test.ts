@@ -18,7 +18,14 @@ vi.mock("~/rpc/atomRegistry", async () => {
     }),
   };
 });
-import { clearProjectFileQueryData, confirmProjectFileQueryData, getOptimisticProjectFileQueryData, getUnsavedProjectFile, resolveProjectFileQueryData, setProjectFileQueryData } from "./projectFilesQueryState";
+import {
+  clearProjectFileQueryData,
+  confirmProjectFileQueryData,
+  getOptimisticProjectFileQueryData,
+  getUnsavedProjectFile,
+  resolveProjectFileQueryData,
+  setProjectFileQueryData,
+} from "./projectFilesQueryState";
 
 const environmentId = EnvironmentId.make("environment-project-files-query-test");
 

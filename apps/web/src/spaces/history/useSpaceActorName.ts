@@ -2,7 +2,7 @@ import { useMessages } from "gt-react";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import { spaceActorLabel } from "@t2code/client-runtime/spaces";
 import { resolveProviderInstanceDisplayName } from "@t2code/client-runtime/state/provider-instance-display";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceActor } from "@t2code/contracts/spaces";
 
 import { useThreadShell } from "~/state/entities";

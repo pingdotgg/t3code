@@ -1,23 +1,51 @@
 import { useAtomValue } from "@effect/atom-react";
 import { textDirection } from "~/textDirection";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
-import { sideThreadComposer, sideThreadKindOf, type SideThreadOpenIntent } from "@t2code/client-runtime/side-thread";
+import {
+  sideThreadComposer,
+  sideThreadKindOf,
+  type SideThreadOpenIntent,
+} from "@t2code/client-runtime/side-thread";
 import { threadKey } from "@t2code/client-runtime/state/entities";
-import { formatSubagentDisplayTitle, resolveSubagentMetadata, subagentCardDetail, subagentDetailPreview, summarizeSubagentStatuses } from "@t2code/client-runtime/state/subagent-display";
-import { isTerminalSubagentStatus, promptTitle, workflowMemberModelSelection, type RuntimeSubagent } from "@t2code/client-runtime/state/subagentRuntime";
-import { deriveThreadSubagentsOverview, type ThreadSubagentOverviewRow } from "@t2code/client-runtime/state/thread-subagents";
+import {
+  formatSubagentDisplayTitle,
+  resolveSubagentMetadata,
+  subagentCardDetail,
+  subagentDetailPreview,
+  summarizeSubagentStatuses,
+} from "@t2code/client-runtime/state/subagent-display";
+import {
+  isTerminalSubagentStatus,
+  promptTitle,
+  workflowMemberModelSelection,
+  type RuntimeSubagent,
+} from "@t2code/client-runtime/state/subagentRuntime";
+import {
+  deriveThreadSubagentsOverview,
+  type ThreadSubagentOverviewRow,
+} from "@t2code/client-runtime/state/thread-subagents";
 import { subagentRequest, threadFamilyRead } from "@t2code/client-runtime/state/threads";
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
 import type { ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
-import type { OrchestrationV2Subagent, OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2Subagent,
+  OrchestrationV2ThreadShell,
+} from "@t2code/contracts/orchestrationV2";
 import type { ServerProvider } from "@t2code/contracts/server";
 import { deriveSubagentElapsedMs } from "@t2code/shared/orchestrationTiming";
 import { LegendList } from "@legendapp/list/react";
 import { useNavigate } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
-import { ArrowUpRightIcon, BotIcon, ChevronDownIcon, GitBranchIcon, GitForkIcon, SquareIcon } from "lucide-react";
+import {
+  ArrowUpRightIcon,
+  BotIcon,
+  ChevronDownIcon,
+  GitBranchIcon,
+  GitForkIcon,
+  SquareIcon,
+} from "lucide-react";
 import { createContext, Fragment, use, useState, type ReactNode } from "react";
 
 import { RelativeTime } from "~/components/RelativeTime";
@@ -27,8 +55,20 @@ import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
-import { readThreadShell, useDescendantSubagentShells, useHiddenThreadKeys, useProjects, useQuietThreadProjection, useQuietThreadShell, useReopenedRemoteTasks, useServerConfigs } from "~/state/entities";
-import { useEnvironmentConnected, useEnvironmentProvidersIgnoringCheckedAt } from "~/state/environments";
+import {
+  readThreadShell,
+  useDescendantSubagentShells,
+  useHiddenThreadKeys,
+  useProjects,
+  useQuietThreadProjection,
+  useQuietThreadShell,
+  useReopenedRemoteTasks,
+  useServerConfigs,
+} from "~/state/entities";
+import {
+  useEnvironmentConnected,
+  useEnvironmentProvidersIgnoringCheckedAt,
+} from "~/state/environments";
 import { useLinkedThreadOpener } from "~/state/linkedThreadView";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { useEnvironmentQuery } from "~/state/query";
@@ -51,7 +91,11 @@ import { SubagentTooltipContent } from "./SubagentTooltipContent";
 import { phaseElapsed } from "./ThreadLineageWorkflowRow";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
 import { EnvironmentSubagentAvatar } from "./V2LifecycleRow";
-import { resolvePanelSubagentStopTarget, toSubagentElapsedInput, type PanelSubagentStopTarget } from "./threadSubagentsPanel.logic";
+import {
+  resolvePanelSubagentStopTarget,
+  toSubagentElapsedInput,
+  type PanelSubagentStopTarget,
+} from "./threadSubagentsPanel.logic";
 
 const ROW_CLASS =
   "group/subagent-row relative flex w-full items-center gap-2.5 rounded-md py-1.5 pr-1.5 text-left transition-colors hover:bg-accent/60";

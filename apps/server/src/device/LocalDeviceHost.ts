@@ -1,10 +1,19 @@
 import { ensureDeviceDirectory } from "./DeviceDirectory.ts";
 import { pruneLocalDeviceTools } from "./deviceToolMaintenance.ts";
-import { deviceToolInstallMessage, LOCAL_DEVICE_HOST_ID, LOCAL_DEVICE_HOST_LABEL, type DeviceHostSummary, type DevicePlatform, type DevicePlatformAvailability } from "@t2code/contracts/device";
-// The hub runs at origin root; T2 strips its prefix and the Device panel derives stream URLs from it.
+import {
+  deviceToolInstallMessage,
+  LOCAL_DEVICE_HOST_ID,
+  LOCAL_DEVICE_HOST_LABEL,
+  type DeviceHostSummary,
+  type DevicePlatform,
+  type DevicePlatformAvailability,
+} from "@t2code/contracts/device";
 import { waitForHttpReady } from "@t2code/shared/httpReadiness";
 import * as HostProcess from "@t2code/shared/HostProcess";
-import { resolveNodeExecutable, type NodeRuntimeUnavailableError } from "@t2code/shared/nodeRuntime";
+import {
+  resolveNodeExecutable,
+  type NodeRuntimeUnavailableError,
+} from "@t2code/shared/nodeRuntime";
 import * as NetService from "@t2code/shared/Net";
 import { isCommandAvailable } from "@t2code/shared/shell";
 import * as Clock from "effect/Clock";
@@ -24,7 +33,6 @@ import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-
 import { writeFileStringAtomically } from "@t2code/shared/atomicWrite";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -32,7 +40,19 @@ import { releaseAgentDeviceSession } from "./AgentDeviceTarget.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 import { makeDeviceHubOperations } from "./DeviceHubOperations.ts";
 import { deviceHubNodeArgs } from "./deviceHubNodeArgs.ts";
-import { agentDeviceStateDir, type DeviceToolPaths, ensureAgentDevice, ensureDeviceHub, isAgentDeviceInstalled, isDeviceHubInstalled, deviceToolVersions, AGENT_DEVICE_VERSION, DEVICE_HUB_VERSION, installedAgentDeviceEntry } from "./DeviceToolchain.ts";
+import {
+  agentDeviceStateDir,
+  type DeviceToolPaths,
+  ensureAgentDevice,
+  ensureDeviceHub,
+  isAgentDeviceInstalled,
+  isDeviceHubInstalled,
+  deviceToolVersions,
+  AGENT_DEVICE_VERSION,
+  DEVICE_HUB_VERSION,
+  installedAgentDeviceEntry,
+} from "./DeviceToolchain.ts";
+// The hub runs at origin root; T3 strips its prefix and the Device panel derives stream URLs from it.
 
 const HUB_READY_TIMEOUT_MS = 30_000;
 const HUB_TOKEN_PATTERN = /\btoken=([\w.~-]+)/;

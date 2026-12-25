@@ -12,9 +12,15 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { type AcpError, AcpRequestError } from "effect-acp/errors";
 
-import { antigravityThinkingConfig, applyAntigravityAcpModelSelection } from "../provider/acp/AntigravityAcpSupport.ts";
+import {
+  antigravityThinkingConfig,
+  applyAntigravityAcpModelSelection,
+} from "../provider/acp/AntigravityAcpSupport.ts";
 import { removeAntigravitySessionFiles } from "../provider/acp/AntigravitySessionFiles.ts";
-import { ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE, isAntigravitySignInRequiredError } from "../provider/antigravityAuthSupport.ts";
+import {
+  ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
+  isAntigravitySignInRequiredError,
+} from "../provider/antigravityAuthSupport.ts";
 import type * as AcpSessionRuntime from "@t2code/provider-acp/server/AcpSessionRuntime";
 import { collectSessionConfigOptionValues } from "@t2code/provider-acp/server/runtimeModel";
 import * as TextGenerationOperations from "@t2code/provider-core/server/textGenerationOperations";

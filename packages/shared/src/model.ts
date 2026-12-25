@@ -1,4 +1,10 @@
-import { type CustomModelSetting, type ProviderOptionDescriptor, type ProviderOptionSelection, MODEL_SLUG_ALIASES_BY_PROVIDER, ModelCapabilities } from "@t2code/contracts/model";
+import {
+  type CustomModelSetting,
+  type ProviderOptionDescriptor,
+  type ProviderOptionSelection,
+  MODEL_SLUG_ALIASES_BY_PROVIDER,
+  ModelCapabilities,
+} from "@t2code/contracts/model";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as Option from "effect/Option";

@@ -1,23 +1,23 @@
 # GitHub Copilot
 
-Run the [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli) on your T3 Code server with your Copilot plan. GitHub Copilot is disabled by default.
+Run the [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli) on your T2 Code server with your Copilot plan. GitHub Copilot is disabled by default.
 
 ## Set up GitHub Copilot
 
 1. Install the CLI on the server machine: `npm install -g @github/copilot`.
-2. Run `copilot login` as the user running T3 Code. If you already use the GitHub CLI (`gh`), Copilot can use that login instead.
+2. Run `copilot login` as the user running T2 Code. If you already use the GitHub CLI (`gh`), Copilot can use that login instead.
 3. Open **Settings → Providers**, select the environment, enable **GitHub Copilot** (set **Binary path** if `copilot` is not on `PATH`), and refresh provider status.
 
-- **Token**: To use another account for one instance, add `COPILOT_GITHUB_TOKEN` in that instance's **Environment** settings. It overrides the saved login. T3 Code ignores GitHub tokens inherited from the server process.
+- **Token**: To use another account for one instance, add `COPILOT_GITHUB_TOKEN` in that instance's **Environment** settings. It overrides the saved login. T2 Code ignores GitHub tokens inherited from the server process.
 - **Repository accounts**: The [GitHub account you choose for a repository](./source-control.md) never changes the account Copilot runs on. An instance with its own `COPILOT_GITHUB_TOKEN` also gives the repository's account to `gh`; other instances leave `gh` on its own login.
 
 ## Models and context window
 
 - **Models**: Listed from your Copilot account. **Auto** lets Copilot choose, and offers a **Tier** when your plan has more than one. Models your organization has turned off are hidden.
-- **Context window**: Models with a larger window start on the standard one. The larger window costs more, so T3 Code uses it only when you pick it.
+- **Context window**: Models with a larger window start on the standard one. The larger window costs more, so T2 Code uses it only when you pick it.
 - **Custom agents**: Your own Copilot agents and those in the project's `.github/agents` appear under **Agent** in the model picker. The thread keeps the model you picked, even if the agent names another one.
 - **Usage** shows your allowances under **Limits**. Allow **Usage access** for GitHub Copilot to see **Tokens** and **Cost** from local Copilot sessions, including CLI sessions and subagents. Forked conversations count shared calls once. Cost estimates use API prices and can differ from the credits or premium requests charged to your plan.
-- T3 Code reads individual model calls from `~/.copilot/session-state` on the server, or from `session-state` under `COPILOT_HOME`. Sessions without those records and deleted sessions that were never scanned cannot be counted.
+- T2 Code reads individual model calls from `~/.copilot/session-state` on the server, or from `session-state` under `COPILOT_HOME`. Sessions without those records and deleted sessions that were never scanned cannot be counted.
 
 ## Permission modes
 
@@ -28,7 +28,7 @@ Run the [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-
 
 ### Your Copilot settings
 
-T3 Code follows the Copilot CLI's own `settings.json` on the server machine: its sandbox, allowed and blocked URLs, disabled skills, extra skill folders, memory, image generation, and co-author line. Changes apply on the first message you send after the current turn and any background commands and agents finish. Use **Stop** to end that work sooner.
+T2 Code follows the Copilot CLI's own `settings.json` on the server machine: its sandbox, allowed and blocked URLs, disabled skills, extra skill folders, memory, image generation, and co-author line. Changes apply on the first message you send after the current turn and any background commands and agents finish. Use **Stop** to end that work sooner.
 
 - **Sandbox**: When Copilot needs to run a command outside its sandbox, it asks first, even in **Full access**.
 - **A project's own commands**: Hooks in `.github/hooks`, language servers in `.github/lsp.json`, and MCP servers in the project's agent files run in **Full access**, or in any mode if you have trusted the repository's root folder in the Copilot CLI. Otherwise the project's agents still work, without those servers.
@@ -44,7 +44,7 @@ If your company manages Copilot, its [managed settings](https://docs.github.com/
 - **Fork, rewind, and `/compact`** are supported.
 - **Stop and resume**: **Resume** continues a stopped turn where it left off. Interrupting with a new message leaves background commands and agents running.
 - **Skills and commands**: Copilot's own skills appear in the composer's `$` menu. `/review`, `/security-review`, `/research`, `/rubber-duck`, and `/init` work as they do in the Copilot CLI.
-- **MCP servers**: Copilot loads the servers from its own config. If one needs you to sign in, T3 Code shows a sign-in link.
+- **MCP servers**: Copilot loads the servers from its own config. If one needs you to sign in, T2 Code shows a sign-in link.
 - **Images**: Images Copilot generates appear in its reply.
 - **Text generation**: Copilot can write thread titles, commit messages, and PR descriptions. Each one counts against your Copilot plan.
 

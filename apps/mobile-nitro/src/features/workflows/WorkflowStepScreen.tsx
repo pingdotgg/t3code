@@ -1,5 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import { allWorkflowRunNodes, groupWorkflowRuns, withWorkflowRun, workflowResultLines, workflowRunChildren } from "@t2code/client-runtime/workflows";
+import {
+  allWorkflowRunNodes,
+  groupWorkflowRuns,
+  withWorkflowRun,
+  workflowResultLines,
+  workflowRunChildren,
+} from "@t2code/client-runtime/workflows";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -10,7 +16,16 @@ import type { DetailRoutes } from "../../routes.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { BeatCard, Card, Facts, useWorkflowSessionId, useWorkflowThreadTarget, workflowQueryError, workflowRunFeedOf, workflowRunTitle } from "./WorkflowStepCard.tsx";
+import {
+  BeatCard,
+  Card,
+  Facts,
+  useWorkflowSessionId,
+  useWorkflowThreadTarget,
+  workflowQueryError,
+  workflowRunFeedOf,
+  workflowRunTitle,
+} from "./WorkflowStepCard.tsx";
 import { useOpenWorkflowThread } from "./WorkflowSubject.tsx";
 
 /** apps/mobile's WorkflowStepSheet: one step of a run, its facts, and its thread. */

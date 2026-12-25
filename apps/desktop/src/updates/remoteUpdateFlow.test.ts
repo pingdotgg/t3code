@@ -1,8 +1,16 @@
 import { assert, describe, it } from "@effect/vitest";
 import type { DesktopUpdateState } from "@t2code/contracts/ipc";
 
-import { MAX_REMOTE_UPDATE_DOWNLOADS, nextRemoteDesktopUpdateStep, type RemoteDesktopUpdateAttempts } from "./remoteUpdateFlow.ts";
-import { reduceDesktopUpdateStateOnCheckStart, reduceDesktopUpdateStateOnDownloadStart, reduceDesktopUpdateStateOnUpdateAvailable } from "./updateMachine.ts";
+import {
+  MAX_REMOTE_UPDATE_DOWNLOADS,
+  nextRemoteDesktopUpdateStep,
+  type RemoteDesktopUpdateAttempts,
+} from "./remoteUpdateFlow.ts";
+import {
+  reduceDesktopUpdateStateOnCheckStart,
+  reduceDesktopUpdateStateOnDownloadStart,
+  reduceDesktopUpdateStateOnUpdateAvailable,
+} from "./updateMachine.ts";
 
 const NO_ATTEMPTS: RemoteDesktopUpdateAttempts = { checks: 0, downloads: 0 };
 

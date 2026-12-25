@@ -1,20 +1,24 @@
 import { withSpaceActor } from "./Actor.ts";
 import {
   SPACE_FORM_LINK_CREDENTIAL_PREFIX,
-  SPACE_PAGE_SHARE_PAGE_PATH,
-  SPACE_PAGE_SHARE_TTL_MS,
-  SPACE_PAGE_SHARE_FORM_PARAM,
   SpaceFormLinkId,
-  SpacePageShareError,
   type SpaceFormLink,
   type SpaceFormLinkCreateInput,
   type SpaceFormLinkCreateResult,
   type SpaceFormLinkGetInput,
   type SpaceFormLinkGetResult,
   type SpaceFormLinkStopInput,
+} from "@t2code/contracts/spaceFormLink";
+import {
+  SPACE_PAGE_SHARE_PAGE_PATH,
+  SPACE_PAGE_SHARE_TTL_MS,
+  SpacePageShareError,
+} from "@t2code/contracts/spacePageShare";
+import {
+  SPACE_PAGE_SHARE_FORM_PARAM,
   type SpaceSharedForm,
   type SpaceSharedFormSubmission,
-} from "@t2code/contracts";
+} from "@t2code/contracts/spacePageShareForm";
 import type * as C from "@t2code/contracts/spaces";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

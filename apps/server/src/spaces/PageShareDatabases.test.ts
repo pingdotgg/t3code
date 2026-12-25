@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
-import { SPACE_PAGE_SHARE_TTL_MS, type SpaceSharedDatabaseWindow } from "@t2code/contracts";
+import { SPACE_PAGE_SHARE_TTL_MS } from "@t2code/contracts/spacePageShare";
+import type { SpaceSharedDatabaseWindow } from "@t2code/contracts/spacePageShareDatabase";
 import * as C from "@t2code/contracts/spaces";
 import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
 import * as Deferred from "effect/Deferred";

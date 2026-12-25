@@ -151,8 +151,8 @@ const clientApps = {
     name: "expo",
     directory: "apps/mobile",
     packageName: "@t2code/mobile",
-    bundleId: { ios: "com.t3tools.t3code.dev", android: "com.t3tools.t3code.dev" },
-    artifactNames: { ios: "T3CodeDev.app", android: "app-debug.apk" },
+    bundleId: { ios: "com.t2code.t2code.dev", android: "com.t2code.t2code.dev" },
+    artifactNames: { ios: "T2CodeDev.app", android: "app-debug.apk" },
     variant: "development",
     install: "vp run mobile:install",
     next: "start Metro with vp run dev:client",
@@ -801,7 +801,7 @@ const buildExpo = Effect.fn("nativeClient.buildExpo")(function* (
     );
   }
   yield* prebuild;
-  const output = yield* fs.makeTempDirectoryScoped({ prefix: "t3-native-client-" });
+  const output = yield* fs.makeTempDirectoryScoped({ prefix: "t2-native-client-" });
   yield* command("pod", ["install"], true, path.join(app, "ios"));
   // One device-independent arm64 simulator build installs on every iPhone and iPad simulator.
   yield* command(
@@ -809,9 +809,9 @@ const buildExpo = Effect.fn("nativeClient.buildExpo")(function* (
     [
       "xcodebuild",
       "-workspace",
-      path.join(app, "ios/T3CodeDev.xcworkspace"),
+      path.join(app, "ios/T2CodeDev.xcworkspace"),
       "-scheme",
-      "T3CodeDev",
+      "T2CodeDev",
       ...simulatorBuild,
       "-derivedDataPath",
       output,
@@ -1151,7 +1151,7 @@ export const resolveArtifact = Effect.fn("nativeClient.resolveArtifact")(functio
   const path = yield* Path.Path;
   const app = yield* ClientApp;
   const key = clientKey(app, platform, abi, fingerprint);
-  const directory = path.join(home, ".cache/t3code/native-clients/artifacts", key);
+  const directory = path.join(home, ".cache/t2code/native-clients/artifacts", key);
   const artifact = { directory, file: path.join(directory, app.artifactNames[platform]) };
   if (yield* fs.exists(artifact.file)) {
     yield* Console.error(`Using cached client ${key}.`);
@@ -1397,7 +1397,7 @@ const installIntoSession = Effect.fn("nativeClient.installIntoSession")(function
         ...(app.name === "nitro"
           ? ["--relaunch", ...server.flatMap((argument) => ["--launch-args", argument])]
           : [
-              `t3code-dev://expo-development-client/?url=${url}&disableOnboarding=1&disableFab=1&disableAutoLaunch=1`,
+              `t2code-dev://expo-development-client/?url=${url}&disableOnboarding=1&disableFab=1&disableAutoLaunch=1`,
             ]),
         ...target,
       ],
@@ -1539,7 +1539,7 @@ const main = Command.make(
       return yield* new NativeClientError({
         message: "HOME or USERPROFILE must be set to store native client records.",
       });
-    const cache = path.join(home, ".cache/t3code/native-clients");
+    const cache = path.join(home, ".cache/t2code/native-clients");
     const app = yield* ClientApp;
     const records = app.name === "expo" ? platform : `${app.name}-${platform}`;
     const recordPath = path.join(cache, records, `${yield* digest(device)}.json`);

@@ -1,5 +1,22 @@
 import * as HostProcess from "@t2code/shared/HostProcess";
-import { buildEnvironmentCaptureCommand, extractEnvironmentValues, listExistingPosixCliDirs, listLoginShellCandidates, makeWindowsPathReader, mergePathEntries, mergePathValues, type PosixProbe, readEnvironmentFromLoginShell, readPathFromLaunchctl, readUserLoginShell, resolveWindowsEnvironment, runPosixProbe, setWindowsPath, WindowsPathRegistry, WindowsShellEnvironment } from "@t2code/shared/shell";
+import {
+  buildEnvironmentCaptureCommand,
+  extractEnvironmentValues,
+  listExistingPosixCliDirs,
+  listLoginShellCandidates,
+  makeWindowsPathReader,
+  mergePathEntries,
+  mergePathValues,
+  type PosixProbe,
+  readEnvironmentFromLoginShell,
+  readPathFromLaunchctl,
+  readUserLoginShell,
+  resolveWindowsEnvironment,
+  runPosixProbe,
+  setWindowsPath,
+  WindowsPathRegistry,
+  WindowsShellEnvironment,
+} from "@t2code/shared/shell";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -37,7 +54,7 @@ const LOGIN_SHELL_ENV_NAMES = [
 const LOGIN_SHELL_TIMEOUT = Duration.seconds(5);
 const SLOW_LOGIN_SHELL_TIMEOUT = Duration.seconds(20);
 
-export const PosixShellProbe = Context.Reference<PosixProbe>("t3/os-jank/PosixShellProbe", {
+export const PosixShellProbe = Context.Reference<PosixProbe>("t2/os-jank/PosixShellProbe", {
   defaultValue: () => runPosixProbe,
 });
 

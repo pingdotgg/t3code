@@ -23,7 +23,12 @@ import type { ReviewParsedDiff, ReviewRenderableFile } from "../review/reviewMod
 import { PR_ROW_ENTER, PR_ROW_EXIT, PR_ROW_LAYOUT } from "./pullRequestAnimations";
 import { PullRequestDiffStats, PullRequestReadStatus } from "./PullRequestPresentation";
 import { PullRequestSectionHeading } from "./PullRequestSectionHeading";
-import { pullRequestTarget, usePullRequestDiff, type PullRequestDiffParams, type PullRequestParams } from "./usePullRequestDiff";
+import {
+  pullRequestTarget,
+  usePullRequestDiff,
+  type PullRequestDiffParams,
+  type PullRequestParams,
+} from "./usePullRequestDiff";
 import { usePullRequestFileFilter } from "./usePullRequestFileFilter";
 import { usePullRequestFilesViewed } from "./usePullRequestFilesViewed";
 import { usePullRequestReviewDraft } from "./usePullRequestReviewDraft";

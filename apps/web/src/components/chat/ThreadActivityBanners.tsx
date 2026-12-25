@@ -1,15 +1,36 @@
 import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2PendingBackgroundTask, OrchestrationV2ProviderGoal, OrchestrationV2ProviderSession } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2PendingBackgroundTask,
+  OrchestrationV2ProviderGoal,
+  OrchestrationV2ProviderSession,
+} from "@t2code/contracts/orchestrationV2";
 import type { ProviderDriverKind } from "@t2code/contracts/providerInstance";
-import type { EnvironmentId, OrchestrationV2PendingBackgroundTask, OrchestrationV2ProviderGoal, OrchestrationV2ProviderSession, ProviderDriverKind, ThreadId } from "@t2code/contracts";
 import type { EnvironmentThreadShell, ThreadStructure } from "@t2code/client-runtime/state/shell";
-import { sideThreadOpenIntentOf, type SideThreadOpenIntent } from "@t2code/client-runtime/side-thread";
-import { compactBackgroundWorkLabels, presentPendingBackgroundWork, presentProviderGoal, providerGoalControls, type RunStopPresentation } from "@t2code/client-runtime/state/thread-execution";
+import {
+  sideThreadOpenIntentOf,
+  type SideThreadOpenIntent,
+} from "@t2code/client-runtime/side-thread";
+import {
+  compactBackgroundWorkLabels,
+  presentPendingBackgroundWork,
+  presentProviderGoal,
+  providerGoalControls,
+  type RunStopPresentation,
+} from "@t2code/client-runtime/state/thread-execution";
 import { childThreadInputsTitle } from "@t2code/client-runtime/state/threads";
 import { commandDisplayText } from "@t2code/client-runtime/work-log/command-label";
 import * as DateTime from "effect/DateTime";
 import { mSource, msg, T, Var } from "gt-react";
-import { CircleDashedIcon, CircleStopIcon, GitBranchIcon, MessageCircleIcon, ShieldQuestionIcon, TargetIcon, TerminalIcon, TriangleAlertIcon } from "lucide-react";
+import {
+  CircleDashedIcon,
+  CircleStopIcon,
+  GitBranchIcon,
+  MessageCircleIcon,
+  ShieldQuestionIcon,
+  TargetIcon,
+  TerminalIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
 import { Fragment } from "react";
 import type { MessageResolver } from "~/i18n/messages";
 import { tickLiveDuration } from "~/lib/tickTextContent";

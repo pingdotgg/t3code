@@ -1,7 +1,11 @@
 import { ThreadId } from "@t2code/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
-import { buildThreadFindInput, nextThreadFindAnnouncement, type ThreadFindAnnouncement } from "./threadFind";
+import {
+  buildThreadFindInput,
+  nextThreadFindAnnouncement,
+  type ThreadFindAnnouncement,
+} from "./threadFind";
 
 type Step = Omit<ThreadFindAnnouncement, "provisional"> & { readonly provisional?: boolean };
 

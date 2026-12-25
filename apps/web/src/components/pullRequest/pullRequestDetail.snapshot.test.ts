@@ -1,4 +1,6 @@
-import { ProjectId, SourceControlProviderKind, type PullRequestDetail } from "@t2code/contracts";
+import { ProjectId } from "@t2code/contracts/baseSchemas";
+import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
+import type { PullRequestDetail } from "@t2code/contracts/pullRequest";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

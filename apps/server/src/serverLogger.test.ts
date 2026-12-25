@@ -21,7 +21,12 @@ import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ServerLogger from "./serverLogger.ts";
 import * as ServerSettings from "./serverSettings.ts";
-import { announceStartupPairingUrl, logBrowserAutoOpenUnavailable, maybeOpenBrowser, openStartupBrowser } from "./serverRuntimeStartup.ts";
+import {
+  announceStartupPairingUrl,
+  logBrowserAutoOpenUnavailable,
+  maybeOpenBrowser,
+  openStartupBrowser,
+} from "./serverRuntimeStartup.ts";
 
 const layerCollector = (bodies: Array<string>) =>
   Layer.succeed(

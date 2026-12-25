@@ -1,14 +1,59 @@
 import type { ThreadId } from "@t2code/contracts/baseSchemas";
-import { type DeviceActionInput, type DeviceCloseInput, type DeviceConfigureInput, type DeviceDetail, type DeviceDetailInput, type DeviceError, type DeviceOpenInput, type DevicePlatform, type DeviceServiceState, type DeviceSession, type DeviceShutdownInput, type DeviceSummary, type DeviceEasAccount, type DeviceEasAccountInput, type DeviceSimlockIdentity, type DeviceSimlockIdentityInput, type DeviceHostConfig, type EasDeviceHostConfig, type SimlockDeviceHostConfig, type SshDeviceHostConfig, type DeviceHostSummary, DeviceHostId, DeviceId, DeviceHostUnavailableError, DeviceNotFoundError, DeviceOperationError, DevicePlatformUnavailableError, DeviceEasAccountError, DeviceSimlockIdentityError, LOCAL_DEVICE_HOST_ID, LOCAL_DEVICE_HOST_LABEL } from "@t2code/contracts/device";
+import {
+  type DeviceActionInput,
+  type DeviceCloseInput,
+  type DeviceConfigureInput,
+  type DeviceDetail,
+  type DeviceDetailInput,
+  type DeviceError,
+  type DeviceOpenInput,
+  type DevicePlatform,
+  type DeviceServiceState,
+  type DeviceSession,
+  type DeviceShutdownInput,
+  type DeviceSummary,
+  type DeviceEasAccount,
+  type DeviceEasAccountInput,
+  type DeviceSimlockIdentity,
+  type DeviceSimlockIdentityInput,
+  type DeviceHostConfig,
+  type EasDeviceHostConfig,
+  type SimlockDeviceHostConfig,
+  type SshDeviceHostConfig,
+  type DeviceHostSummary,
+  DeviceHostId,
+  DeviceId,
+  DeviceHostUnavailableError,
+  DeviceNotFoundError,
+  DeviceOperationError,
+  DevicePlatformUnavailableError,
+  DeviceEasAccountError,
+  DeviceSimlockIdentityError,
+  LOCAL_DEVICE_HOST_ID,
+  LOCAL_DEVICE_HOST_LABEL,
+} from "@t2code/contracts/device";
 import { extractPng } from "@t2code/shared/png";
 import { SshCommandError } from "@t2code/ssh/errors";
 import * as FileSystem from "effect/FileSystem";
 import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t2code/shared/nodeRuntime";
 import * as Path from "effect/Path";
-import { DeviceToolchainInstallError, ensureAgentDevice, ensureDeviceHub } from "./DeviceToolchain.ts";
-import { agentDeviceCloseOutcome, bindAgentDeviceLauncher, ensureAgentDeviceShim, pruneAgentDeviceLaunchers } from "./AgentDeviceShim.ts";
+import {
+  DeviceToolchainInstallError,
+  ensureAgentDevice,
+  ensureDeviceHub,
+} from "./DeviceToolchain.ts";
+import {
+  agentDeviceCloseOutcome,
+  bindAgentDeviceLauncher,
+  ensureAgentDeviceShim,
+  pruneAgentDeviceLaunchers,
+} from "./AgentDeviceShim.ts";
 import * as ServerConfig from "../config.ts";
-import { agentDeviceConfigPath, agentDeviceSession, writeAgentDeviceConfig } from "./AgentDeviceTarget.ts";
+import {
+  agentDeviceConfigPath,
+  agentDeviceSession,
+  writeAgentDeviceConfig,
+} from "./AgentDeviceTarget.ts";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";

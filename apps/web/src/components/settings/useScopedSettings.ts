@@ -1,6 +1,12 @@
 import { AuthSettingsWriteScope, EnvironmentAuthorizationError } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { requiredScopesForServerSettingsPatch, DEFAULT_SERVER_SETTINGS, type ProjectScopedServerSettingKey, type ServerSettings, type UnifiedSettings } from "@t2code/contracts/settings";
+import {
+  requiredScopesForServerSettingsPatch,
+  DEFAULT_SERVER_SETTINGS,
+  type ProjectScopedServerSettingKey,
+  type ServerSettings,
+  type UnifiedSettings,
+} from "@t2code/contracts/settings";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { readEnvironmentScope } from "../../state/session";
 import * as Cause from "effect/Cause";
@@ -15,7 +21,21 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { toastManager } from "../ui/toast";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
-import { createScopedSettingsWriter, narrowSettingsScope, pendingScopedWritesAtom, planProjectOverridesClear, planScopedSettingsClear, planScopedSettingsPatch, scopedSettingsAreMixed, scopedSettingsSource, settlePendingScopedWrites, type ProjectOverrideEntry, type ScopedSettingsPatch, type ScopedSettingsTarget, type SettingField } from "./scopedSettings";
+import {
+  createScopedSettingsWriter,
+  narrowSettingsScope,
+  pendingScopedWritesAtom,
+  planProjectOverridesClear,
+  planScopedSettingsClear,
+  planScopedSettingsPatch,
+  scopedSettingsAreMixed,
+  scopedSettingsSource,
+  settlePendingScopedWrites,
+  type ProjectOverrideEntry,
+  type ScopedSettingsPatch,
+  type ScopedSettingsTarget,
+  type SettingField,
+} from "./scopedSettings";
 import { targetsLackingModel } from "./useScopedModelAvailability";
 
 const readSettings = (environmentId: EnvironmentId) =>

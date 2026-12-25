@@ -1,9 +1,21 @@
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import type { StartThreadTurnInput } from "@t2code/client-runtime/operations";
-import { isAtomCommandInterrupted, isAtomCommandOutcomeUnknown, squashAtomCommandFailure, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  isAtomCommandOutcomeUnknown,
+  squashAtomCommandFailure,
+  type AtomCommandResult,
+} from "@t2code/client-runtime/state/runtime";
 import { threadRuntimeIsActive } from "@t2code/client-runtime/state/models";
-import { FORGET_SIDE_CHAT_ATTEMPT, FORGET_SIDE_CHAT_WARNING, SIDE_CHAT_UNCONFIRMED, makeUnconfirmedSideChatForks, sideChatHasStarted, sideChatTurnKey } from "@t2code/client-runtime/unconfirmed-side-chat-fork";
+import {
+  FORGET_SIDE_CHAT_ATTEMPT,
+  FORGET_SIDE_CHAT_WARNING,
+  SIDE_CHAT_UNCONFIRMED,
+  makeUnconfirmedSideChatForks,
+  sideChatHasStarted,
+  sideChatTurnKey,
+} from "@t2code/client-runtime/unconfirmed-side-chat-fork";
 import { CommandId, MessageId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";

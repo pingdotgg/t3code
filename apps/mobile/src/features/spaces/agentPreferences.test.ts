@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { SpacePageId } from "@t2code/contracts/spaces";
 import { spaceAgentReviewKey } from "@t2code/client-runtime/spaces";
 import { expect, it } from "vite-plus/test";

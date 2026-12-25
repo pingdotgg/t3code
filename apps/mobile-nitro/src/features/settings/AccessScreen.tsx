@@ -1,4 +1,4 @@
-import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
+import { MACHINE_SYMBOLS } from "@t2code/client-runtime/machine-symbols";
 import {
   type AccessClientRow,
   accessColumns,
@@ -10,9 +10,9 @@ import {
   otherClientsScope,
   otherClientsTargets,
   permissionsSummary,
-} from "@t3tools/client-runtime/access-matrix";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+} from "@t2code/client-runtime/access-matrix";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";

@@ -1,7 +1,7 @@
 import { useGT } from "gt-react";
 import { type GroupLabel } from "@t2code/client-runtime/spaces";
 import { useState, type CSSProperties, type FocusEvent, type ReactNode, type UIEvent } from "react";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceAggregateResult, SpaceGroupBucket } from "@t2code/contracts/spaces";
 
 import { observeResize } from "~/lib/observeResize";

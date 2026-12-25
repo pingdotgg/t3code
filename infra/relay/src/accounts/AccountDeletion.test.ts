@@ -227,6 +227,7 @@ describe("AccountDeletion", () => {
           "delete relay_environment_links user_1",
           "delete relay_environment_credentials env-own,key-a",
           "delete relay_agent_activity_rows env-own,key-a",
+          "delete relay_host_request_addresses user_1",
           "delete relay_live_activities user_1",
           "delete relay_mobile_devices user_1",
           "delete relay_delivery_attempts user_1",

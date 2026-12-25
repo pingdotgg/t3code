@@ -1,13 +1,46 @@
-import type { Event as OpenCodeEvent, Message as OpenCodeMessage, Part as OpenCodePart, PermissionRequest, PermissionRuleset, QuestionRequest, Session as OpenCodeSession, Todo as OpenCodeTodo, ToolPart } from "@opencode-ai/sdk/v2";
+import type {
+  Event as OpenCodeEvent,
+  Message as OpenCodeMessage,
+  Part as OpenCodePart,
+  PermissionRequest,
+  PermissionRuleset,
+  QuestionRequest,
+  Session as OpenCodeSession,
+  Todo as OpenCodeTodo,
+  ToolPart,
+} from "@opencode-ai/sdk/v2";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as KeyedLock from "@t2code/shared/KeyedLock";
 import { getModelSelectionStringOptionValue, trimMessageText } from "@t2code/shared/model";
 import { causeErrorTag } from "@t2code/shared/observability";
 import { mcpServerVariableRecord } from "@t2code/contracts/agentTools";
-import type { PlanId, ProviderSessionId, RuntimeRequestId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type {
+  PlanId,
+  ProviderSessionId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import type { OrchestrationV2AppThread, OrchestrationV2ConversationMessage, OrchestrationV2ExecutionNode, OrchestrationV2PlanStep, OrchestrationV2ProviderFailure, OrchestrationV2ProviderRef, OrchestrationV2ProviderRetry, OrchestrationV2ProviderSession, OrchestrationV2ProviderThread, OrchestrationV2ProviderTurn, OrchestrationV2RuntimeRequest, OrchestrationV2Subagent, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
-import { defaultInstanceIdForDriver, ProviderDriverKind, type ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2ExecutionNode,
+  OrchestrationV2PlanStep,
+  OrchestrationV2ProviderFailure,
+  OrchestrationV2ProviderRef,
+  OrchestrationV2ProviderRetry,
+  OrchestrationV2ProviderSession,
+  OrchestrationV2ProviderThread,
+  OrchestrationV2ProviderTurn,
+  OrchestrationV2RuntimeRequest,
+  OrchestrationV2Subagent,
+  OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
+import {
+  defaultInstanceIdForDriver,
+  ProviderDriverKind,
+  type ProviderInstanceId,
+} from "@t2code/contracts/providerInstance";
 import type { ProviderRequestKind } from "@t2code/contracts/providerPolicy";
 import { ProviderSetupError } from "@t2code/contracts/providerSetup";
 import type { AgentFeedbackMode } from "@t2code/contracts/settings";
@@ -37,7 +70,10 @@ import { mcpToolPresentation } from "@t2code/provider-core/server/mcpToolPresent
 import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
 import * as McpProviderSession from "@t2code/provider-core/server/mcpSession";
 import * as ProviderEventLoggers from "@t2code/provider-core/server/ProviderEventLoggers";
-import { structuralProtocolMethod, summarizeNativeProtocolPayload } from "@t2code/provider-core/server/nativeProtocolLogging";
+import {
+  structuralProtocolMethod,
+  summarizeNativeProtocolPayload,
+} from "@t2code/provider-core/server/nativeProtocolLogging";
 import { mergeProviderInstanceEnvironment } from "@t2code/provider-core/server/instanceEnvironment";
 import { t2OrchestrationSystemPrompt } from "@t2code/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t2code/provider-core/server/runtimeInstructions";
@@ -45,12 +81,22 @@ import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import { readableProviderErrorMessage } from "./providerErrorMessage.ts";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t2code/provider-core/server/ProviderContinuationRequests";
-import { makeProviderFailure, makeProviderRetryTurnItem } from "@t2code/provider-core/server/failure";
+import {
+  makeProviderFailure,
+  makeProviderRetryTurnItem,
+} from "@t2code/provider-core/server/failure";
 import { turnScopedSelectionTransition } from "@t2code/provider-core/server/selectionTransition";
 import { providerMessageTextWithAttachmentPaths } from "@t2code/provider-core/server/attachmentPrompt";
 import * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
-import { ProviderAdapterDriverCreateError, type ProviderAdapterDriver, type ProviderAdapterDriverCreateInput } from "@t2code/provider-core/server/adapterDriver";
-import { makeSubagentChildThread, subagentThreadTitle } from "@t2code/provider-core/server/subagentProjection";
+import {
+  ProviderAdapterDriverCreateError,
+  type ProviderAdapterDriver,
+  type ProviderAdapterDriverCreateInput,
+} from "@t2code/provider-core/server/adapterDriver";
+import {
+  makeSubagentChildThread,
+  subagentThreadTitle,
+} from "@t2code/provider-core/server/subagentProjection";
 import { openCodeCommandFailed, openCodeToolOutput, openCodeToolTurnItem } from "./toolItems.ts";
 
 export const OPENCODE_PROVIDER = ProviderDriverKind.make("opencode");

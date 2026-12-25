@@ -1,7 +1,18 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { applyTerminalAttachStreamEvent, DEFAULT_MAX_TERMINAL_BUFFER_BYTES, INITIAL_TERMINAL_OUTPUT_CURSOR, nextTerminalAttachSeedState, readTerminalOutputUpdate, terminalOutputText, type TerminalBufferState } from "@t2code/client-runtime/state/terminal";
+import {
+  applyTerminalAttachStreamEvent,
+  DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+  INITIAL_TERMINAL_OUTPUT_CURSOR,
+  nextTerminalAttachSeedState,
+  readTerminalOutputUpdate,
+  terminalOutputText,
+  type TerminalBufferState,
+} from "@t2code/client-runtime/state/terminal";
 
-import { terminalPromptNavigationData, writeTerminalOutputUpdate } from "../../components/ThreadTerminalDrawer";
+import {
+  terminalPromptNavigationData,
+  writeTerminalOutputUpdate,
+} from "../../components/ThreadTerminalDrawer";
 import { GHOSTTY_CELL_WIDE, GhosttyTerminalCore } from "@t2code/terminal-ghostty/core";
 import { GhosttyRuntime } from "@t2code/terminal-ghostty/runtime";
 import { terminalNavigationShortcutData } from "../../keybindings";

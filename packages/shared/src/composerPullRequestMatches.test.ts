@@ -1,8 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import type { ThreadPullRequestKey, ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
+import type {
+  ThreadPullRequestKey,
+  ThreadPullRequestLink,
+} from "@t2code/contracts/threadPullRequest";
 
-import { composerPullRequestsFromLinks, filterComposerPullRequestMatches, withLinkedComposerPullRequestsFirst } from "./composerPullRequestMatches.ts";
+import {
+  composerPullRequestsFromLinks,
+  filterComposerPullRequestMatches,
+  withLinkedComposerPullRequestsFirst,
+} from "./composerPullRequestMatches.ts";
 
 const keyOf = (entry: ThreadPullRequestKey) =>
   `${entry.host.trim().toLowerCase()}/${entry.repository.trim().toLowerCase()}#${entry.number}`;

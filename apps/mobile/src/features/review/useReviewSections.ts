@@ -1,6 +1,10 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { resolveFilesystemReadAccess } from "@t2code/client-runtime/state/filesystem";
-import { branchChangesStatusRevision, revisionedQuery, workingTreeStatusRevision } from "@t2code/client-runtime/state/revisionedQuery";
+import {
+  branchChangesStatusRevision,
+  revisionedQuery,
+  workingTreeStatusRevision,
+} from "@t2code/client-runtime/state/revisionedQuery";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { useContext, useMemo } from "react";
@@ -23,7 +27,16 @@ import { useSelectedThreadProjection } from "../../state/use-thread-detail";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { vcsEnvironment } from "../../state/vcs";
-import { buildReviewSectionItems, getReadyReviewCheckpoints, getReviewSectionIdForCheckpoint, resolveReviewSelectedSectionId, reviewDefaultSectionFor, reviewTurnDiffsBySectionId, type ReviewGitSectionKind, type ReviewSectionItem } from "./reviewModel";
+import {
+  buildReviewSectionItems,
+  getReadyReviewCheckpoints,
+  getReviewSectionIdForCheckpoint,
+  resolveReviewSelectedSectionId,
+  reviewDefaultSectionFor,
+  reviewTurnDiffsBySectionId,
+  type ReviewGitSectionKind,
+  type ReviewSectionItem,
+} from "./reviewModel";
 import { setReviewSelectedSectionId, type ReviewCacheForThread } from "./reviewState";
 
 const NO_GIT_SECTIONS_ATOM = Atom.make<ReadonlyArray<ReviewDiffPreviewSource>>([]).pipe(

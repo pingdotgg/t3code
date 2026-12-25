@@ -13,9 +13,18 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { mergeUsage } from "@t2code/shared/usageMerge";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { ProviderDriverKind, ProviderInstanceId, type ProviderInstanceConfig } from "@t2code/contracts/providerInstance";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ProviderInstanceConfig,
+} from "@t2code/contracts/providerInstance";
 import { SecretProviderId } from "@t2code/contracts/secretReference";
-import { UsageDay, type UsageSource, type UsageSummary, type UsageSummaryInput } from "@t2code/contracts/usage";
+import {
+  UsageDay,
+  type UsageSource,
+  type UsageSummary,
+  type UsageSummaryInput,
+} from "@t2code/contracts/usage";
 import * as Duration from "effect/Duration";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -32,10 +41,10 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import * as Statement from "effect/sql/Statement";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";

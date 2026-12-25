@@ -1,15 +1,60 @@
 import { ProjectId } from "@t2code/contracts/baseSchemas";
-import type { PullRequestCheck, PullRequestComment, PullRequestDetail, PullRequestDetailView, PullRequestReviewThread } from "@t2code/contracts/pullRequest";
+import type {
+  PullRequestCheck,
+  PullRequestComment,
+  PullRequestDetail,
+  PullRequestDetailView,
+  PullRequestReviewThread,
+} from "@t2code/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
-import { ProjectId, type PullRequestCheck, type PullRequestComment, type PullRequestDetail, type PullRequestDetailView, type PullRequestReviewThread, type ThreadPullRequestLink } from "@t2code/contracts";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it } from "vite-plus/test";
-import { formatComposerContextReference, projectComposerContextForProvider } from "@t2code/shared/composerContextReferences";
-import { reviewCommentContextLabel, reviewCommentContextRecord } from "~/lib/composerContextRecords";
+import {
+  formatComposerContextReference,
+  projectComposerContextForProvider,
+} from "@t2code/shared/composerContextReferences";
+import {
+  reviewCommentContextLabel,
+  reviewCommentContextRecord,
+} from "~/lib/composerContextRecords";
 
-import { buildAddSelectionToAgentHandoff, buildAskAboutPullRequestHandoff, buildExplainPullRequestHandoff, buildPullRequestReferenceContext, resolveThreadPanelPullRequestAction, buildPullRequestCommentContext, buildFixFindingHandoff, buildFixFindingsHandoff, groupPullRequestTimelineConversations, filterPullRequestConversationItems, pagePullRequestConversationItems, pullRequestConversationItemComments, pullRequestConversationItems, appendHandoff, pullRequestPanelContext, threadPullRequestPanelTarget, visibleBody, latestPullRequestReviewOutcomes, mergePullRequestThreadComments, orderPullRequestComments, pullRequestCheckoutCommand, pullRequestLinkSubject, readPullRequestDetailSnapshot, resolveDisplayedPullRequestDetail, resolvePullRequestPrimaryControl, allowsSinglePullRequestMerge, pullRequestTabUsesActivity, shouldLoadPullRequestActivity, shouldRefreshPullRequestActivityRead, buildPullRequestTimeline, writePullRequestDetailSnapshot, samePullRequestReadExceptStamps, seenPullRequestHead } from "./pullRequestDetail.logic";
+import {
+  buildAddSelectionToAgentHandoff,
+  buildAskAboutPullRequestHandoff,
+  buildExplainPullRequestHandoff,
+  buildPullRequestReferenceContext,
+  resolveThreadPanelPullRequestAction,
+  buildPullRequestCommentContext,
+  buildFixFindingHandoff,
+  buildFixFindingsHandoff,
+  groupPullRequestTimelineConversations,
+  filterPullRequestConversationItems,
+  pagePullRequestConversationItems,
+  pullRequestConversationItemComments,
+  pullRequestConversationItems,
+  appendHandoff,
+  pullRequestPanelContext,
+  threadPullRequestPanelTarget,
+  visibleBody,
+  latestPullRequestReviewOutcomes,
+  mergePullRequestThreadComments,
+  orderPullRequestComments,
+  pullRequestCheckoutCommand,
+  pullRequestLinkSubject,
+  readPullRequestDetailSnapshot,
+  resolveDisplayedPullRequestDetail,
+  resolvePullRequestPrimaryControl,
+  allowsSinglePullRequestMerge,
+  pullRequestTabUsesActivity,
+  shouldLoadPullRequestActivity,
+  shouldRefreshPullRequestActivityRead,
+  buildPullRequestTimeline,
+  writePullRequestDetailSnapshot,
+  samePullRequestReadExceptStamps,
+  seenPullRequestHead,
+} from "./pullRequestDetail.logic";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 
 describe("pull request checkout commands", () => {

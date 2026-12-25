@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/provider-copilot",
+  "name": "@t2code/provider-copilot",
   "private": true,
   "type": "module",
   "exports": {
@@ -9,15 +9,15 @@
   },
   "dependencies": {
     "@microsoft/copilot-sdk": "2.0.16",
-    "@t3tools/contracts": "workspace:*",
-    "@t3tools/provider-acp": "workspace:*",
-    "@t3tools/provider-core": "workspace:*",
-    "@t3tools/shared": "workspace:*",
+    "@t2code/contracts": "workspace:*",
+    "@t2code/provider-acp": "workspace:*",
+    "@t2code/provider-core": "workspace:*",
+    "@t2code/shared": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
-    "@t3tools/provider-testing": "workspace:*",
+    "@t2code/provider-testing": "workspace:*",
     "@types/node": "catalog:",
     "vite-plus": "catalog:"
   }

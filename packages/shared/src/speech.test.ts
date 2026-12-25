@@ -1,7 +1,20 @@
 import { describe, expect, it } from "vite-plus/test";
-import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, SPEECH_MAX_OPTIONS_BYTES } from "@t2code/contracts/speech";
+import {
+  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+  SPEECH_MAX_OPTIONS_BYTES,
+} from "@t2code/contracts/speech";
 
-import { chooseSetupSpeechModel, m4aRecordingName, type SelectableAudioModel, voiceMessageDuration, recommendSpeechModels, decodeSpeechPcmRequest, encodeSpeechPcm16, encodeSpeechPcmRequest, resolveSpeechVocabulary } from "./speech.ts";
+import {
+  chooseSetupSpeechModel,
+  m4aRecordingName,
+  type SelectableAudioModel,
+  voiceMessageDuration,
+  recommendSpeechModels,
+  decodeSpeechPcmRequest,
+  encodeSpeechPcm16,
+  encodeSpeechPcmRequest,
+  resolveSpeechVocabulary,
+} from "./speech.ts";
 
 describe("speech PCM request framing", () => {
   it("round-trips options and unaligned PCM without changing audio bytes", () => {

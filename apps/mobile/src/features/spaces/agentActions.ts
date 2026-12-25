@@ -1,5 +1,6 @@
 import type { SpaceAskTarget } from "@t2code/client-runtime/spaces";
-import type { EnvironmentId, ModelSelection } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import type {
   SpaceAgentAskAction,
   SpaceAgentAskInput,

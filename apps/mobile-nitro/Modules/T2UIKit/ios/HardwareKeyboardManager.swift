@@ -13,7 +13,7 @@ public final class T2HardwareKeyboardManager {
   private var enabledCommands = Set<String>()
   private var listener: (any Callback<(String), Void>)?
   private var cachedCommands: [UIKeyCommand]?
-  private var jumpModifierMonitor: T3JumpModifierMonitor?
+  private var jumpModifierMonitor: T2JumpModifierMonitor?
   private var jumpModifierReported = false
 
   private init() {}
@@ -22,8 +22,8 @@ public final class T2HardwareKeyboardManager {
     let next = Set(enabledCommands)
     self.listener = onCommand
     if jumpModifierMonitor == nil {
-      jumpModifierMonitor = T3JumpModifierMonitor { held in
-        MainActor.assumeIsolated { T3HardwareKeyboardManager.shared.jumpModifierChanged(held) }
+      jumpModifierMonitor = T2JumpModifierMonitor { held in
+        MainActor.assumeIsolated { T2HardwareKeyboardManager.shared.jumpModifierChanged(held) }
       }
     }
     if next != self.enabledCommands {
@@ -120,8 +120,8 @@ private extension UIView {
 
 /// Reports ⌘ held on its own. It reads every key press in `UIApplication.sendEvent`, because a
 /// focused text field takes presses before any responder of ours would see them.
-final class T3JumpModifierMonitor {
-  private static let monitors = NSHashTable<T3JumpModifierMonitor>.weakObjects()
+final class T2JumpModifierMonitor {
+  private static let monitors = NSHashTable<T2JumpModifierMonitor>.weakObjects()
   private static let digitKeys: Set<UIKeyboardHIDUsage> = [
     .keyboard1, .keyboard2, .keyboard3, .keyboard4, .keyboard5, .keyboard6, .keyboard7,
     .keyboard8, .keyboard9,
@@ -131,7 +131,7 @@ final class T3JumpModifierMonitor {
       let original = class_getInstanceMethod(
         UIApplication.self, #selector(UIApplication.sendEvent(_:))),
       let hook = class_getInstanceMethod(
-        UIApplication.self, #selector(UIApplication.t3JumpModifierSendEvent(_:)))
+        UIApplication.self, #selector(UIApplication.t2JumpModifierSendEvent(_:)))
     else { return }
     method_exchangeImplementations(original, hook)
   }()
@@ -142,8 +142,8 @@ final class T3JumpModifierMonitor {
 
   init(onChange: @escaping (Bool) -> Void) {
     self.onChange = onChange
-    _ = T3JumpModifierMonitor.installSendEventHook
-    T3JumpModifierMonitor.monitors.add(self)
+    _ = T2JumpModifierMonitor.installSendEventHook
+    T2JumpModifierMonitor.monitors.add(self)
     // A release while another app is in front never arrives.
     observer = NotificationCenter.default.addObserver(
       forName: UIApplication.willResignActiveNotification, object: nil, queue: .main
@@ -168,7 +168,7 @@ final class T3JumpModifierMonitor {
       case .began:
         if isCommand {
           set(key.modifierFlags.subtracting([.command, .alphaShift, .numericPad]).isEmpty)
-        } else if !T3JumpModifierMonitor.digitKeys.contains(key.keyCode) {
+        } else if !T2JumpModifierMonitor.digitKeys.contains(key.keyCode) {
           // Any key but a digit makes this another shortcut; a digit keeps the hints up.
           set(false)
         }
@@ -189,8 +189,8 @@ final class T3JumpModifierMonitor {
 
 extension UIApplication {
   /// Swapped with `sendEvent(_:)`, so this call runs the original.
-  @objc fileprivate func t3JumpModifierSendEvent(_ event: UIEvent) {
-    t3JumpModifierSendEvent(event)
-    if let presses = event as? UIPressesEvent { T3JumpModifierMonitor.observe(presses) }
+  @objc fileprivate func t2JumpModifierSendEvent(_ event: UIEvent) {
+    t2JumpModifierSendEvent(event)
+    if let presses = event as? UIPressesEvent { T2JumpModifierMonitor.observe(presses) }
   }
 }

@@ -1,9 +1,19 @@
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId, EventId, MessageId, ProjectId, ProviderThreadId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { DeviceHostUnavailableError, DeviceId, DeviceOperationError } from "@t2code/contracts/device";
+import {
+  EnvironmentId,
+  EventId,
+  MessageId,
+  ProjectId,
+  ProviderThreadId,
+  RunId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
+import {
+  DeviceHostUnavailableError,
+  DeviceId,
+  DeviceOperationError,
+} from "@t2code/contracts/device";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { EventId, MessageId, ProjectId, ProviderDriverKind, ProviderThreadId, RunId } from "@t2code/contracts";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as NetService from "@t2code/shared/Net";
 import * as DateTime from "effect/DateTime";
@@ -13,16 +23,16 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as McpServer from "effect/ai/McpServer";
-
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
-import * as ProjectService from "../project/ProjectService.ts";
-import * as ServerConfig from "../config.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as ServerConfig from "../config.ts";
 
 const EPOCH = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
 const projectId = ProjectId.make("project:device-test");

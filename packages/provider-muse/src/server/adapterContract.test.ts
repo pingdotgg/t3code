@@ -5,7 +5,13 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 
 import { makeMuseAdapter } from "./adapter.ts";
-import { ENABLED_MUSE_SETTINGS, MUSE_DRIVER, MUSE_PLATFORM_LAYER, makeFakeMuse, type FakeMuseOptions } from "./fakeMuseHost.ts";
+import {
+  ENABLED_MUSE_SETTINGS,
+  MUSE_DRIVER,
+  MUSE_PLATFORM_LAYER,
+  makeFakeMuse,
+  type FakeMuseOptions,
+} from "./fakeMuseHost.ts";
 
 const makeTestMuseAdapter = Effect.fn("MuseContract.makeAdapter")(function* (
   options: FakeMuseOptions = {},

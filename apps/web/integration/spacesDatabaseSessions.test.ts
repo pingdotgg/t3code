@@ -2,7 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, assert } from "@effect/vitest";
 import { rowTitle } from "@t2code/client-runtime/spaces";
-import { AuthOrchestrationOperateScope } from "@t2code/contracts";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
 import * as C from "@t2code/contracts/spaces";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

@@ -1,8 +1,17 @@
 // Agent steps as threads: a step's turn is an ordinary thread turn that was asked for a result.
-import { CommandId, MessageId, ProjectId, ThreadId, type RunId } from "@t2code/contracts/baseSchemas";
+import {
+  CommandId,
+  MessageId,
+  ProjectId,
+  ThreadId,
+  type RunId,
+} from "@t2code/contracts/baseSchemas";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { SUBAGENT_RESULT_TURN_ITEM_TYPES, subagentResultForRun } from "@t2code/provider-core/server/subagentProjection";
+import {
+  SUBAGENT_RESULT_TURN_ITEM_TYPES,
+  subagentResultForRun,
+} from "@t2code/provider-core/server/subagentProjection";
 import { latestRootProviderFailure } from "@t2code/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t2code/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t2code/shared/usageLimits";
@@ -24,7 +33,13 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as WorkflowAgentLinks from "./WorkflowAgentLinks.ts";
-import { agentMessageId, isProjectPath, launchOnContinue, WorkflowAgentError, WorkflowAgents } from "./WorkflowAgents.ts";
+import {
+  agentMessageId,
+  isProjectPath,
+  launchOnContinue,
+  WorkflowAgentError,
+  WorkflowAgents,
+} from "./WorkflowAgents.ts";
 import { noteReference } from "./runReferences.ts";
 import { type IssueAddress, linkedPullRequestReferences, WorkflowForge } from "./WorkflowForge.ts";
 import { withoutRoutineSpans } from "@t2code/shared/observability";

@@ -1,9 +1,25 @@
 import { AgentToolsList } from "@t2code/contracts/agentTools";
-import { McpGatewayServers, McpServerIcons, ProviderMcpSignInCompleteResult } from "@t2code/contracts/provider";
+import {
+  McpGatewayServers,
+  McpServerIcons,
+  ProviderMcpSignInCompleteResult,
+} from "@t2code/contracts/provider";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { HostResourcesSnapshot, ResourceTelemetryHistory, ResourceTelemetryHistoryInput } from "@t2code/contracts/resourceTelemetry";
+import {
+  HostResourcesSnapshot,
+  ResourceTelemetryHistory,
+  ResourceTelemetryHistoryInput,
+} from "@t2code/contracts/resourceTelemetry";
 import { WS_METHODS } from "@t2code/contracts/rpc";
-import { ServerProcessResourceHistoryInput, ServerProcessResourceHistoryResult, ServerProviderUpdatedPayload, ServerSelfUpdateError, type ServerConfig, type ServerLifecycleLegacyThreadMigrationPayload, type ServerSelfUpdateOutcome } from "@t2code/contracts/server";
+import {
+  ServerProcessResourceHistoryInput,
+  ServerProcessResourceHistoryResult,
+  ServerProviderUpdatedPayload,
+  ServerSelfUpdateError,
+  type ServerConfig,
+  type ServerLifecycleLegacyThreadMigrationPayload,
+  type ServerSelfUpdateOutcome,
+} from "@t2code/contracts/server";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t2code/contracts/settings";
 import { UsageLimitSourceId } from "@t2code/contracts/usageLimitSourceId";
 import { describe, expect, it } from "@effect/vitest";

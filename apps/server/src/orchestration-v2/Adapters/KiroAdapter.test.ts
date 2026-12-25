@@ -1,5 +1,14 @@
 import { assert, describe, it } from "@effect/vitest";
-import { MessageId, NodeId, ProviderSessionId, RunAttemptId, RunId, ThreadId, type ProviderTurnId, type RuntimeRequestId } from "@t2code/contracts/baseSchemas";
+import {
+  MessageId,
+  NodeId,
+  ProviderSessionId,
+  RunAttemptId,
+  RunId,
+  ThreadId,
+  type ProviderTurnId,
+  type RuntimeRequestId,
+} from "@t2code/contracts/baseSchemas";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ProviderApprovalDecision, RuntimeMode } from "@t2code/contracts/providerPolicy";
@@ -25,12 +34,32 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 
 import type * as AcpSessionRuntime from "@t2code/provider-acp/server/AcpSessionRuntime";
 import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
-import { ProviderAdapterTurnStartError, type ProviderAdapterError, type ProviderAdapterEvent, type ProviderAdapterTurnInput, ProviderCompactionUnsupportedError, ProviderAdapterRuntimePolicy } from "@t2code/provider-core/server/ProviderAdapter";
-import { decodeAcpReplayTranscript, makeAcpReplayCompletenessAssertion, makeAcpReplayRuntime } from "./AcpAdapter.testkit.ts";
-import { makeProviderReplayGate, type ProviderReplayGate } from "@t2code/provider-testing/replayGate";
+import {
+  ProviderAdapterTurnStartError,
+  type ProviderAdapterError,
+  type ProviderAdapterEvent,
+  type ProviderAdapterTurnInput,
+  ProviderCompactionUnsupportedError,
+  ProviderAdapterRuntimePolicy,
+} from "@t2code/provider-core/server/ProviderAdapter";
+import {
+  decodeAcpReplayTranscript,
+  makeAcpReplayCompletenessAssertion,
+  makeAcpReplayRuntime,
+} from "./AcpAdapter.testkit.ts";
+import {
+  makeProviderReplayGate,
+  type ProviderReplayGate,
+} from "@t2code/provider-testing/replayGate";
 import { readProviderReplayTranscript } from "@t2code/provider-testing/replayTranscript";
 import { KiroSettings } from "@t2code/provider-kiro/settings";
-import { KIRO_PROVIDER, kiroApprovalOptions, kiroAutopilotValue, kiroPermissionDisposition, makeKiroAdapter } from "@t2code/provider-kiro/testing";
+import {
+  KIRO_PROVIDER,
+  kiroApprovalOptions,
+  kiroAutopilotValue,
+  kiroPermissionDisposition,
+  makeKiroAdapter,
+} from "@t2code/provider-kiro/testing";
 
 const testLayer = AdapterHarness.testLayer();
 

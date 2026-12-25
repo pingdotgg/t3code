@@ -1,8 +1,5 @@
-import {
-  AuthOrchestrationReadScope,
-  AuthOrchestrationOperateScope,
-  WS_METHODS,
-} from "@t2code/contracts";
+import { AuthOrchestrationReadScope, AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
+import { WS_METHODS } from "@t2code/contracts/rpc";
 import * as Schema from "effect/Schema";
 import * as C from "@t2code/contracts/spaces";
 import {

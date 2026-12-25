@@ -1,16 +1,36 @@
-import { legacyThreadPullRequestKey, threadPullRequestKeyOf } from "@t2code/client-runtime/thread-pull-requests";
-import { composerPullRequestsFromLinks, filterComposerPullRequestMatches, withLinkedComposerPullRequestsFirst } from "@t2code/shared/composerPullRequestMatches";
+import {
+  legacyThreadPullRequestKey,
+  threadPullRequestKeyOf,
+} from "@t2code/client-runtime/thread-pull-requests";
+import {
+  composerPullRequestsFromLinks,
+  filterComposerPullRequestMatches,
+  withLinkedComposerPullRequestsFirst,
+} from "@t2code/shared/composerPullRequestMatches";
 import { foldPullRequestCompletionSearch } from "@t2code/shared/pullRequestComposerTrigger";
 import { resolveFilesystemReadAccess } from "@t2code/client-runtime/state/filesystem";
 import { environmentSession } from "./session";
 import { useEnvironmentConnection } from "./presentation";
 import { mergeBranchRefPages, type VcsRefTarget } from "@t2code/client-runtime/state/vcs";
-import { type EnvironmentId, type ProjectId, trimAsciiWhitespace } from "@t2code/contracts/baseSchemas";
+import {
+  type EnvironmentId,
+  type ProjectId,
+  trimAsciiWhitespace,
+} from "@t2code/contracts/baseSchemas";
 import type { VcsListRefsInput, VcsListRefsResult, VcsRef } from "@t2code/contracts/git";
 import type { OrchestrationV2ProjectedTurnItem } from "@t2code/contracts/orchestrationV2";
 import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
-import { type EnvironmentId, type OrchestrationV2ProjectedTurnItem, type ProjectId, type ThreadPullRequestLink, trimAsciiWhitespace, type VcsListRefsInput, type VcsListRefsResult, type VcsRef } from "@t2code/contracts";
-import { createThreadSearchResultsAtomFamily, makeThreadSearchKey, THREAD_SEARCH_SETTLE_MS, visibleThreadSearch, type EnvironmentThreadSearchMatch, type SettledThreadSearch, type ThreadSearchResultsState, type ThreadSearchScope } from "@t2code/client-runtime/state/thread-search";
+import {
+  createThreadSearchResultsAtomFamily,
+  makeThreadSearchKey,
+  THREAD_SEARCH_SETTLE_MS,
+  visibleThreadSearch,
+  type EnvironmentThreadSearchMatch,
+  type SettledThreadSearch,
+  type ThreadSearchResultsState,
+  type ThreadSearchScope,
+} from "@t2code/client-runtime/state/thread-search";
+
 import { messageSearchTokens } from "@t2code/shared/paletteSearch";
 import { normalizeThreadSearchQuery } from "@t2code/shared/String";
 
@@ -30,7 +50,10 @@ import { useEnvironmentQuery } from "./query";
 import { msg, useMessages } from "gt-react-native";
 import { vcsEnvironment } from "./vcs";
 import { composerPullRequests } from "./pull-requests";
-import { buildCheckpointDiffTargets, type CheckpointDiffTarget } from "@t2code/client-runtime/state/threads";
+import {
+  buildCheckpointDiffTargets,
+  type CheckpointDiffTarget,
+} from "@t2code/client-runtime/state/threads";
 import { normalizeComposerPathSearchQuery } from "./queryTargets";
 
 const COMPOSER_PATH_SEARCH_DEBOUNCE_MS = 200;

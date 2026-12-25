@@ -1,6 +1,19 @@
 import { assert, it } from "@effect/vitest";
-import { CheckpointId, CheckpointRef, CheckpointScopeId, MessageId, NodeId, RunId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2Checkpoint, OrchestrationV2Run, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import {
+  CheckpointId,
+  CheckpointRef,
+  CheckpointScopeId,
+  MessageId,
+  NodeId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
+import type {
+  OrchestrationV2Checkpoint,
+  OrchestrationV2Run,
+  OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

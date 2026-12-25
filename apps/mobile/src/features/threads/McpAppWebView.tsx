@@ -1,11 +1,30 @@
 import { Button } from "../../components/ui/Button";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import * as Dialog from "../../components/ui/Dialog";
-import { type EnvironmentId, type ThreadId, type TurnItemId, CommandId, MessageId } from "@t2code/contracts/baseSchemas";
-import { makeMcpAppHost, McpAppHostRefusal, mcpAppStyleVariables, mcpResourceBytes, type McpAppCallToolResult, type McpAppHost, type McpAppHostContext } from "@t2code/client-runtime/mcp-apps";
+import {
+  type EnvironmentId,
+  type ThreadId,
+  type TurnItemId,
+  CommandId,
+  MessageId,
+} from "@t2code/contracts/baseSchemas";
+import {
+  makeMcpAppHost,
+  McpAppHostRefusal,
+  mcpAppStyleVariables,
+  mcpResourceBytes,
+  type McpAppCallToolResult,
+  type McpAppHost,
+  type McpAppHostContext,
+} from "@t2code/client-runtime/mcp-apps";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
-import { mcpAppAllowAttribute, mcpAppFileName, mcpAppReferencesEqual, type McpAppReference } from "@t2code/shared/mcpApp";
+import {
+  mcpAppAllowAttribute,
+  mcpAppFileName,
+  mcpAppReferencesEqual,
+  type McpAppReference,
+} from "@t2code/shared/mcpApp";
 import { parseThreadLinkHref } from "@t2code/shared/threadLinks";
 import * as Predicate from "effect/Predicate";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -26,7 +45,11 @@ import { uuidv4 } from "../../lib/uuid";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 import { useAssetUrlState } from "../../state/assets";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { resolveThreadLink, useEnvironmentPreviewTunnelOff, useThreadShell } from "../../state/entities";
+import {
+  resolveThreadLink,
+  useEnvironmentPreviewTunnelOff,
+  useThreadShell,
+} from "../../state/entities";
 import { mcpAppEnvironment } from "../../state/mcpApps";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";

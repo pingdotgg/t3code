@@ -1,6 +1,6 @@
-import { resolveEpubLocation } from "@t3tools/client-runtime/preview/epub-location";
-import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
-import { scriptNumber } from "@t3tools/shared/scriptNumber";
+import { resolveEpubLocation } from "@t2code/client-runtime/preview/epub-location";
+import { trimAsciiWhitespace } from "@t2code/contracts/baseSchemas";
+import { scriptNumber } from "@t2code/shared/scriptNumber";
 import { sha1 } from "@noble/hashes/legacy";
 import { GENERIC_MIME_TYPES } from "@t2code/shared/image";
 import { graphemeCutIndex } from "@t2code/shared/String";

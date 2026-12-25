@@ -1,4 +1,5 @@
-import { PROJECT_FILE_UPLOAD_MAX_BYTES, type EnvironmentId } from "@t2code/contracts";
+import { PROJECT_FILE_UPLOAD_MAX_BYTES } from "@t2code/contracts/project";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { resolveAssetUrl } from "@t2code/client-runtime/state/assets";
 import { runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 

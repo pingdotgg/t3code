@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import * as NodeModule from "node:module";
 import * as Effect from "effect/Effect";
-import { EnvironmentId } from "../../../../../packages/contracts/src/index.ts";
+import { EnvironmentId } from "../../../../../packages/contracts/src/baseSchemas.ts";
 import { SpaceBlockId } from "../../../../../packages/contracts/src/spaces.ts";
 import { SpaceDocumentSession } from "../../../../../packages/client-runtime/src/spaces/index.ts";
 import { acquireHydratedSpacesPageReader } from "../../features/spaces/documents.ts";

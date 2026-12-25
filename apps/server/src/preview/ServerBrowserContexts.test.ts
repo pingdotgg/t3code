@@ -1,12 +1,12 @@
 // oxlint-disable effecttsgo/global-timers, effecttsgo/node-builtin-import -- Hands a real file on disk to a real desktop browser; a fake timer holds a profile removal open and Node servers and paths stand in for the desktop host.
 
 import * as NodeEvents from "node:events";
-import { INCOGNITO_BROWSER_PROFILE_ID } from "@t2code/contracts/browserProfile";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { INCOGNITO_BROWSER_PROFILE_ID } from "@t2code/contracts/browserProfile";
 import { chromium, type Browser, type BrowserContext, type BrowserType } from "playwright-core";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { presentAsChrome, ServerBrowserContexts } from "./ServerBrowserContexts.ts";

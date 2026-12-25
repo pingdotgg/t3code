@@ -3,7 +3,10 @@ import type { OrchestrationV2ProviderFailureClass } from "@t2code/contracts/orch
 import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ServerProvider } from "@t2code/contracts/server";
 import type { Dispatch, SetStateAction } from "react";
-import { dismissProviderStatusBannerForSession, ProviderStatusBanner } from "./ProviderStatusBanner";
+import {
+  dismissProviderStatusBannerForSession,
+  ProviderStatusBanner,
+} from "./ProviderStatusBanner";
 import { dismissThreadErrorBannerForSession, ThreadErrorBanner } from "./ThreadErrorBanner";
 
 /**

@@ -30,7 +30,7 @@ export class ManagedEndpointConnectorTokens extends Context.Service<
       sealed: string | null,
     ) => Effect.Effect<Option.Option<string>>;
   }
->()("t3code-relay/environments/ManagedEndpointConnectorTokens") {}
+>()("t2code-relay/environments/ManagedEndpointConnectorTokens") {}
 
 // A cache that never hits, for a key that does not load; it cannot fail for a 32-byte key.
 const disabled = ManagedEndpointConnectorTokens.of({

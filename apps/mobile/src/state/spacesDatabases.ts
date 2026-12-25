@@ -1,7 +1,7 @@
 import { DatabaseQuerySession, type DatabaseWriter } from "@t2code/client-runtime/spaces";
 import { executeAtomQuery } from "@t2code/client-runtime/state/runtime";
 import { createDatabaseMutations } from "@t2code/client-runtime/state/spaces-database-mutations";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceCursor, SpaceDataSourceId, SpaceId } from "@t2code/contracts/spaces";
 import * as Cause from "effect/Cause";
 

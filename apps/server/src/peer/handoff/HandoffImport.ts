@@ -1,5 +1,8 @@
 import type { ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { OrchestratorMcpFailure, type OrchestratorMcpThreadImportInput } from "@t2code/contracts/orchestratorMcp";
+import {
+  OrchestratorMcpFailure,
+  type OrchestratorMcpThreadImportInput,
+} from "@t2code/contracts/orchestratorMcp";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { resolveProjectSettings } from "@t2code/shared/projectSettings";
 import * as Context from "effect/Context";
@@ -11,7 +14,10 @@ import * as Path from "effect/Path";
 
 import { deletePendingAttachment } from "../../assets/AttachmentUpload.ts";
 import * as PendingUploadOwners from "../../assets/PendingUploadOwners.ts";
-import { parseThreadSegmentFromAttachmentId, resolveAttachmentPathById } from "../../attachmentStore.ts";
+import {
+  parseThreadSegmentFromAttachmentId,
+  resolveAttachmentPathById,
+} from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
 import type * as ThreadImportService from "../../orchestration-v2/ThreadImportService.ts";
 import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";

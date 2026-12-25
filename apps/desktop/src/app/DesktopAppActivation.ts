@@ -8,8 +8,15 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
 
-import { DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION, DesktopAppActivationRequest, type DesktopAppActivationResponse } from "@t2code/contracts/desktopAppActivation";
-import { MACOS_SOCKET_RECLAIM_INTERVAL_MS, resolveDesktopAppControlAddress } from "@t2code/shared/desktopAppControl";
+import {
+  DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION,
+  DesktopAppActivationRequest,
+  type DesktopAppActivationResponse,
+} from "@t2code/contracts/desktopAppActivation";
+import {
+  MACOS_SOCKET_RECLAIM_INTERVAL_MS,
+  resolveDesktopAppControlAddress,
+} from "@t2code/shared/desktopAppControl";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

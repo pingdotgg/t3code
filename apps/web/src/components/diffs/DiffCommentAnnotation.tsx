@@ -6,8 +6,16 @@ import { MessageCircle, Trash2 } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
-import { PullRequestMarkdownTextarea, type PullRequestCompletionScope } from "~/components/pullRequest/PullRequestMarkdownTextarea";
-import { SpeechTextField, TextFieldDictationCover, TextFieldSpeechControls, type TextFieldSpeech } from "~/speech/useTextFieldSpeech";
+import {
+  PullRequestMarkdownTextarea,
+  type PullRequestCompletionScope,
+} from "~/components/pullRequest/PullRequestMarkdownTextarea";
+import {
+  SpeechTextField,
+  TextFieldDictationCover,
+  TextFieldSpeechControls,
+  type TextFieldSpeech,
+} from "~/speech/useTextFieldSpeech";
 import { markdownProseDirection } from "~/textDirection";
 
 import { isCommentSubmitShortcut } from "./commentSubmitShortcut";

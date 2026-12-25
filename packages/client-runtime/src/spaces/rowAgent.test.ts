@@ -1,4 +1,4 @@
-import { ProjectId, RunId, ThreadId } from "@t2code/contracts";
+import { ProjectId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
 import {
   SpaceDataSourceId,
   SpaceDatabaseError,

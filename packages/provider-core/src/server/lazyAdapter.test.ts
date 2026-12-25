@@ -11,7 +11,11 @@ import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
 
 import { makeLazyProviderAdapter, makeLazyProviderTextGeneration } from "./lazyAdapter.ts";
-import { ProviderAdapter, type ProviderAdapterOpenSessionInput, type ProviderAdapterSessionRuntime } from "./ProviderAdapter.ts";
+import {
+  ProviderAdapter,
+  type ProviderAdapterOpenSessionInput,
+  type ProviderAdapterSessionRuntime,
+} from "./ProviderAdapter.ts";
 import { turnScopedSelectionTransition } from "./selectionTransition.ts";
 import type { ProviderTextGeneration } from "./textGeneration.ts";
 

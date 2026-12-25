@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { EnvironmentId } from "@t2code/contracts";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { SpaceBlockId, SpaceId, SpacePageId } from "@t2code/contracts/spaces";
 
 export const SpacePageNavigationTarget = Schema.Struct({

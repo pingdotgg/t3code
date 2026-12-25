@@ -9,7 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId } from "../../../../../packages/contracts/src/index.ts";
+import { EnvironmentId } from "../../../../../packages/contracts/src/baseSchemas.ts";
 import { SpacePageId } from "../../../../../packages/contracts/src/spaces.ts";
 import {
   SpaceDocumentSession,

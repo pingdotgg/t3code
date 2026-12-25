@@ -16,10 +16,21 @@ import { sideThreadComposer, sideThreadKindOf } from "@t2code/client-runtime/sid
 import { readThreadShell } from "../../state/entities";
 import { scopedThreadKey } from "@t2code/client-runtime/environment";
 import { useEffect } from "react";
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { useDiffPanelStore } from "../../diffPanelStore";
 import { type ThreadPanelPresentation } from "../../rightPanelLayout";
-import { selectSelectedRightPanelSurface, selectThreadPanelOpen, selectThreadRightPanelState, type FileTabMode, type RightPanelSurface, useRightPanelStore, withPullRequestUrlHost } from "../../rightPanelStore";
+import {
+  selectSelectedRightPanelSurface,
+  selectThreadPanelOpen,
+  selectThreadRightPanelState,
+  type FileTabMode,
+  type RightPanelSurface,
+  useRightPanelStore,
+  withPullRequestUrlHost,
+} from "../../rightPanelStore";
 import { closeRightPanel } from "../../lib/closeRightPanel";
 import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { readThreadPreviewState, setActivePreviewTab } from "../../previewStateStore";

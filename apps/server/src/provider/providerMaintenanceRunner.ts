@@ -1,5 +1,14 @@
-import { defaultInstanceIdForDriver, ProviderDriverKind, type ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { ServerProviderUpdateError, type ServerProvider, type ServerProviderUpdatedPayload, type ServerProviderUpdateState } from "@t2code/contracts/server";
+import {
+  defaultInstanceIdForDriver,
+  ProviderDriverKind,
+  type ProviderInstanceId,
+} from "@t2code/contracts/providerInstance";
+import {
+  ServerProviderUpdateError,
+  type ServerProvider,
+  type ServerProviderUpdatedPayload,
+  type ServerProviderUpdateState,
+} from "@t2code/contracts/server";
 import { stripAppImageRuntimeEnv } from "@t2code/shared/appImageRuntimeEnv";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { resolveSpawnCommand } from "@t2code/shared/shell";
@@ -24,7 +33,15 @@ import * as ModelManifest from "./ModelManifest.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 import { makeProviderMaintenanceCommandCoordinator } from "./providerMaintenanceCommandCoordinator.ts";
-import { enrichProviderSnapshotWithVersionAdvisory, HOMEBREW_UPDATE_LOCK_KEY, invalidateLatestProviderVersion, makeTargetedProviderUpdateAction, resolveLatestProviderUpdateAction, resolveLatestProviderVersion, type ProviderMaintenanceCommandAction } from "@t2code/provider-core/server/maintenanceResolver";
+import {
+  enrichProviderSnapshotWithVersionAdvisory,
+  HOMEBREW_UPDATE_LOCK_KEY,
+  invalidateLatestProviderVersion,
+  makeTargetedProviderUpdateAction,
+  resolveLatestProviderUpdateAction,
+  resolveLatestProviderVersion,
+  type ProviderMaintenanceCommandAction,
+} from "@t2code/provider-core/server/maintenanceResolver";
 import * as ProviderLatestVersions from "@t2code/provider-core/server/ProviderLatestVersions";
 import type { ProviderMaintenanceCapabilities } from "@t2code/provider-core/server/maintenanceResolver";
 import { collectUint8StreamText } from "@t2code/provider-core/server/collectStreamText";

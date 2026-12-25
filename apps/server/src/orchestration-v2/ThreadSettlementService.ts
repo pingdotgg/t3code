@@ -1,9 +1,18 @@
-import { backgroundWorkHoldsCompletion, isPullRequestWatchTask, turnItemUpdateCanEndBackgroundWork } from "@t2code/shared/orchestrationV2PendingBackgroundWork";
+import {
+  backgroundWorkHoldsCompletion,
+  isPullRequestWatchTask,
+  turnItemUpdateCanEndBackgroundWork,
+} from "@t2code/shared/orchestrationV2PendingBackgroundWork";
 import { resolveProjectScripts, settleProjectScript } from "@t2code/shared/projectScripts";
 import { resolveProjectSettings } from "@t2code/shared/projectSettings";
 import { visibleThreadPullRequests } from "@t2code/shared/threadPullRequests";
 import { CommandId, type RunId, type ThreadId } from "@t2code/contracts/baseSchemas";
-import { isDelegatedAppThread, isOrchestrationV2WorkActive, type OrchestrationV2DomainEvent, type OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
+import {
+  isDelegatedAppThread,
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ThreadShell,
+} from "@t2code/contracts/orchestrationV2";
 import type { ThreadPullRequestSnapshot } from "@t2code/contracts/threadPullRequest";
 import { makeDrainableWorker } from "@t2code/shared/DrainableWorker";
 import * as Cause from "effect/Cause";
@@ -33,7 +42,12 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { makeForegroundWorkTracker } from "./foregroundWork.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
-import { legacyThreadPullRequestKey, resolveThreadPullRequestChains, threadPullRequestKeysEqual, threadPullRequestKeyOf } from "../sourceControl/threadPullRequests.ts";
+import {
+  legacyThreadPullRequestKey,
+  resolveThreadPullRequestChains,
+  threadPullRequestKeysEqual,
+  threadPullRequestKeyOf,
+} from "../sourceControl/threadPullRequests.ts";
 import { makeNoPullRequestRechecks } from "./noPullRequestRechecks.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as PendingSettleScripts from "./PendingSettleScripts.ts";

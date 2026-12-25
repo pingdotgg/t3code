@@ -1,8 +1,12 @@
 import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
-import { linkedPullRequestMenuIcon as resolveLinkedPullRequestMenuIcon, MAX_LINKED_PR_SUBTITLE_LENGTH, truncateEnd } from "@t2code/client-runtime/thread-pull-requests";
+import {
+  linkedPullRequestMenuIcon as resolveLinkedPullRequestMenuIcon,
+  MAX_LINKED_PR_SUBTITLE_LENGTH,
+  truncateEnd,
+} from "@t2code/client-runtime/thread-pull-requests";
 import type { VcsStatusResult } from "@t2code/contracts/git";
 import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
-import { msg, part, plural, mSource } from "gt-react-native";
+import { mSource, msg, part, plural } from "gt-react-native";
 
 import type { AppSymbolName, SFSymbol } from "../../components/ui/AppSymbol";
 import type { MessageResolver } from "../../i18n/messages";

@@ -3,7 +3,17 @@ import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t2code/contracts/bas
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { Thread } from "../types";
 import { makeThreadFixture } from "../test-fixtures";
-import { buildProjectActionItems, buildThreadActionItems, filterCommandPaletteGroups, mergeSpacePageGroups, reduceCommandPaletteUiState, resolveAddProjectEntry, createCommandPaletteSearchState, reduceCommandPaletteSearchState, type CommandPaletteUiState } from "./CommandPalette.logic";
+import {
+  buildProjectActionItems,
+  buildThreadActionItems,
+  filterCommandPaletteGroups,
+  mergeSpacePageGroups,
+  reduceCommandPaletteUiState,
+  resolveAddProjectEntry,
+  createCommandPaletteSearchState,
+  reduceCommandPaletteSearchState,
+  type CommandPaletteUiState,
+} from "./CommandPalette.logic";
 
 describe("reduceCommandPaletteUiState", () => {
   it("starts a new session when a shortcut replaces the active mode", () => {

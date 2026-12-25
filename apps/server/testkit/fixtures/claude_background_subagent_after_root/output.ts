@@ -1,8 +1,18 @@
 import { assert } from "@effect/vitest";
-import type { OrchestrationV2DomainEvent, OrchestrationV2ThreadProjection, ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ThreadProjection,
+  ProviderReplayTranscript,
+} from "@t2code/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import { assertSemanticProjectionIntegrity, assertUserMessagesInclude, assistantTexts, backgroundNotifications, projectionFor } from "../shared.ts";
+import {
+  assertSemanticProjectionIntegrity,
+  assertUserMessagesInclude,
+  assistantTexts,
+  backgroundNotifications,
+  projectionFor,
+} from "../shared.ts";
 import { CLAUDE_BACKGROUND_SUBAGENT_AFTER_ROOT_PROMPT } from "./input.ts";
 
 const SUBAGENT_TEXTS = ["SUB_STEP_1", "SUB_STEP_2", "SUB_FINAL_REPORT"];

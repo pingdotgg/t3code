@@ -2,7 +2,10 @@ import type { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/p
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
-import { resolveSelectableProviderInstanceEntry, type ProviderInstanceEntry } from "../../providerInstances";
+import {
+  resolveSelectableProviderInstanceEntry,
+  type ProviderInstanceEntry,
+} from "../../providerInstances";
 
 function providerSupportsManualCompaction(
   provider: ProviderInstanceEntry | null | undefined,

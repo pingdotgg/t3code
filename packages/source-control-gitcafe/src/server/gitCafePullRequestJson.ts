@@ -2,9 +2,29 @@ import { quoteGitPatchPath } from "@t2code/shared/gitPatchPath";
 import { sortChecks } from "@t2code/source-control-core/server/pullRequestChecks";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
-import { IsoDateTime, NonNegativeInt, PositiveInt, TrimmedNonEmptyString } from "@t2code/contracts/baseSchemas";
-import type { PullRequestActor, PullRequestCheck, PullRequestChecksState, PullRequestComment, PullRequestReaction, PullRequestReactionContent, PullRequestReviewerCandidate, PullRequestReviewThread, PullRequestViewerPermissions } from "@t2code/contracts/pullRequest";
-import type { ProviderChangeRequest, ProviderChangeRequestActivity, ProviderChangeRequestStack, ProviderDiffSlice } from "@t2code/source-control-core/server/PullRequestProvider";
+import {
+  IsoDateTime,
+  NonNegativeInt,
+  PositiveInt,
+  TrimmedNonEmptyString,
+} from "@t2code/contracts/baseSchemas";
+import type {
+  PullRequestActor,
+  PullRequestCheck,
+  PullRequestChecksState,
+  PullRequestComment,
+  PullRequestReaction,
+  PullRequestReactionContent,
+  PullRequestReviewerCandidate,
+  PullRequestReviewThread,
+  PullRequestViewerPermissions,
+} from "@t2code/contracts/pullRequest";
+import type {
+  ProviderChangeRequest,
+  ProviderChangeRequestActivity,
+  ProviderChangeRequestStack,
+  ProviderDiffSlice,
+} from "@t2code/source-control-core/server/PullRequestProvider";
 
 export const Actor = Schema.Union([
   Schema.Struct({

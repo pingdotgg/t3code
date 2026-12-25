@@ -15,7 +15,10 @@ import { appAtomRegistry } from "./atom-registry";
 import { activeComposerDraftKey, getQueuedRunEdit, isQueuedRunEditSaving } from "./queued-run-edit";
 import { readEnvironmentScope } from "./session";
 import { environmentThreadShells, threadEnvironment } from "./threads";
-import { releaseComposerDraftModelSelection, updateComposerDraftSettings } from "./use-composer-drafts";
+import {
+  releaseComposerDraftModelSelection,
+  updateComposerDraftSettings,
+} from "./use-composer-drafts";
 
 /** Sets an existing thread's pick on the thread, so any next turn runs on it. */
 export function selectThreadModel(

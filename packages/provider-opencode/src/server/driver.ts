@@ -1,12 +1,7 @@
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type { ServerProviderModel } from "@t3tools/contracts/server";
-import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
 import { resolveProviderProbeTimeoutMs } from "@t2code/provider-core/server/snapshotProbe";
-import {
-  ProviderDriverKind,
-  settingsSecretLiteral,
-  type ServerProviderModel,
-} from "@t2code/contracts";
+import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
+import type { ServerProviderModel } from "@t2code/contracts/server";
+import { settingsSecretLiteral } from "@t2code/contracts/settingsSecretValue";
 import { OpenCodeSettings } from "../settings.ts";
 import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";

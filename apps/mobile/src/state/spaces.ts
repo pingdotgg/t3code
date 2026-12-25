@@ -10,9 +10,9 @@ import {
   AuthOrchestrationReadScope,
   AuthOrchestrationOperateScope,
   sessionGrantsScope,
-  type EnvironmentId,
   type AuthSessionState,
-} from "@t2code/contracts";
+} from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceCapability } from "@t2code/contracts/spaces";
 import {
   SpaceDocumentSession,
@@ -24,7 +24,8 @@ import {
 } from "@t2code/client-runtime/spaces";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useEffect, useMemo, useState } from "react";
 
 import { createMobileSpaceUploads, type MobileSpaceUploads } from "../features/spaces/uploads";

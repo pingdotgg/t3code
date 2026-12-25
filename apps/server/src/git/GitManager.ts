@@ -23,24 +23,73 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as NodeUtil from "node:util";
 import { type ProjectId, type ThreadId, trimAsciiWhitespace } from "@t2code/contracts/baseSchemas";
-import { GitActionProgressEvent, GitActionProgressPhase, GitCommandError, GitPreparePullRequestThreadInput, GitPreparePullRequestThreadResult, GitPullRequestRefInput, GitResolvePullRequestResult, GitRunStackedActionInput, GitRunStackedActionResult, GitStackedAction, VcsStatusInput, VcsStatusResult, GitManagerError, GitPullRequestMaterializationError, GitManagerServiceError, type VcsStatusLocalResult, type VcsStatusRemoteResult, type VcsCreateWorktreeInput, type VcsCreateWorktreeResult, type GitManagerFailureReason } from "@t2code/contracts/git";
+import {
+  GitActionProgressEvent,
+  GitActionProgressPhase,
+  GitCommandError,
+  GitPreparePullRequestThreadInput,
+  GitPreparePullRequestThreadResult,
+  GitPullRequestRefInput,
+  GitResolvePullRequestResult,
+  GitRunStackedActionInput,
+  GitRunStackedActionResult,
+  GitStackedAction,
+  VcsStatusInput,
+  VcsStatusResult,
+  GitManagerError,
+  GitPullRequestMaterializationError,
+  GitManagerServiceError,
+  type VcsStatusLocalResult,
+  type VcsStatusRemoteResult,
+  type VcsCreateWorktreeInput,
+  type VcsCreateWorktreeResult,
+  type GitManagerFailureReason,
+} from "@t2code/contracts/git";
 import { PROVIDER_DISPLAY_NAMES } from "@t2code/contracts/model";
 import { ModelSelection } from "@t2code/contracts/modelSelection";
 import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
-import type { PullRequestDetail, PullRequestDiffResult, PullRequestRef } from "@t2code/contracts/pullRequest";
+import type {
+  PullRequestDetail,
+  PullRequestDiffResult,
+  PullRequestRef,
+} from "@t2code/contracts/pullRequest";
 import type { SourceControlWritingStyleSettings } from "@t2code/contracts/settings";
 import { SourceControlProviderError, type ChangeRequest } from "@t2code/contracts/sourceControl";
 import type { ThreadPullRequestKey } from "@t2code/contracts/threadPullRequest";
-import { hasProjectSettingsOverrides, resolveProjectSettings } from "@t2code/shared/projectSettings";
-import { mergeGitStatusParts, resolveAutoFeatureBranchName, sanitizeBranchFragment, sanitizeFeatureBranchName, WORKTREE_BRANCH_PREFIX } from "@t2code/shared/git";
+import {
+  hasProjectSettingsOverrides,
+  resolveProjectSettings,
+} from "@t2code/shared/projectSettings";
+import {
+  mergeGitStatusParts,
+  resolveAutoFeatureBranchName,
+  sanitizeBranchFragment,
+  sanitizeFeatureBranchName,
+  WORKTREE_BRANCH_PREFIX,
+} from "@t2code/shared/git";
 import { isSshRemoteUrl } from "@t2code/shared/sourceControl";
-import { type ChangeRequestTerminology, UNKNOWN_SOURCE_CONTROL_CLIENT } from "@t2code/source-control-core/shared/definition";
-import { normalizeThreadPullRequestKey, threadPullRequestKeyOf } from "../sourceControl/threadPullRequests.ts";
+import {
+  type ChangeRequestTerminology,
+  UNKNOWN_SOURCE_CONTROL_CLIENT,
+} from "@t2code/source-control-core/shared/definition";
+import {
+  normalizeThreadPullRequestKey,
+  threadPullRequestKeyOf,
+} from "../sourceControl/threadPullRequests.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 
-import { historicalMessage, renderHistory, limitCommandOutput, selectHistory } from "@t2code/provider-core/server/handoffBudget";
+import {
+  historicalMessage,
+  renderHistory,
+  limitCommandOutput,
+  selectHistory,
+} from "@t2code/provider-core/server/handoffBudget";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
-import { conventionalCommitsTextGenerationPolicy, customTextGenerationPolicy, repositoryConventionsTextGenerationPolicy } from "../textGeneration/TextGenerationPresets.ts";
+import {
+  conventionalCommitsTextGenerationPolicy,
+  customTextGenerationPolicy,
+  repositoryConventionsTextGenerationPolicy,
+} from "../textGeneration/TextGenerationPresets.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";

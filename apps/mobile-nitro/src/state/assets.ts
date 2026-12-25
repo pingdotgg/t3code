@@ -1,5 +1,15 @@
 import { useAtomMount, useAtomSubscribe, useAtomValue } from "@effect/atom-react";
-import { type AssetUrlState, assetUrlStateFromResult, createAssetEnvironmentAtoms, createProjectFaviconUrlAtomFamily, type OpenAssetUrl, retainLoadedAssetUrl, isAssetUrlRefused, retainShownAssetUrl, type ShownAssetUrl } from "@t2code/client-runtime/state/assets";
+import {
+  type AssetUrlState,
+  assetUrlStateFromResult,
+  createAssetEnvironmentAtoms,
+  createProjectFaviconUrlAtomFamily,
+  isAssetUrlRefused,
+  type OpenAssetUrl,
+  retainLoadedAssetUrl,
+  retainShownAssetUrl,
+  type ShownAssetUrl,
+} from "@t2code/client-runtime/state/assets";
 import type { EnvironmentConnectionPhase } from "@t2code/client-runtime/connection";
 import { executeAtomQuery } from "@t2code/client-runtime/state/runtime";
 import type { AssetResource } from "@t2code/contracts/assets";

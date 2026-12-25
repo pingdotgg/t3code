@@ -4,7 +4,11 @@ import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { createFilesViewedStore, type FilesViewedStoreDeps, type FilesViewedTarget } from "./filesViewedStore";
+import {
+  createFilesViewedStore,
+  type FilesViewedStoreDeps,
+  type FilesViewedTarget,
+} from "./filesViewedStore";
 
 const reference = (number: number): PullRequestRef => ({
   projectId: ProjectId.make("project"),

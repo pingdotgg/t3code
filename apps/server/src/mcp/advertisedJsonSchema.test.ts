@@ -146,9 +146,9 @@ it("advertises null for t2_queue beforeRunId, which moves a queued message to th
   });
 });
 
-it("advertises null for the nested model selection ids t3_thread_import accepts as null", () => {
+it("advertises null for the nested model selection ids t2_thread_import accepts as null", () => {
   expect(
-    advertisedOptions(ProjectToolkit.tools.t3_thread_import, ["modelSelection"]),
+    advertisedOptions(ProjectToolkit.tools.t2_thread_import, ["modelSelection"]),
   ).toMatchObject({
     properties: {
       provider: { anyOf: [{ type: "string" }, { type: "null" }] },

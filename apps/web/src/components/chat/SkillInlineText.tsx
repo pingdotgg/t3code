@@ -1,5 +1,8 @@
 import { collectComposerModelMentions } from "@t2code/client-runtime/composer-model-mentions";
-import { providerSkillHasFile, type ProviderMentionSkill } from "@t2code/client-runtime/providerSkills";
+import {
+  providerSkillHasFile,
+  type ProviderMentionSkill,
+} from "@t2code/client-runtime/providerSkills";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { formatProviderSkillDisplayName } from "@t2code/shared/inlineSkills";

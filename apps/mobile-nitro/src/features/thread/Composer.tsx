@@ -1,30 +1,84 @@
 import { useAtomValue } from "@effect/atom-react";
-import { formatComposerModelMention, type ComposerModelMentionOccurrence } from "@t2code/client-runtime/composer-model-mentions";
-import { isProviderSkillUserInvocable, providerSkillInstructions, resolveProviderSkillsForCwd } from "@t2code/client-runtime/providerSkills";
+import {
+  formatComposerModelMention,
+  type ComposerModelMentionOccurrence,
+} from "@t2code/client-runtime/composer-model-mentions";
+import {
+  isProviderSkillUserInvocable,
+  providerSkillInstructions,
+  resolveProviderSkillsForCwd,
+} from "@t2code/client-runtime/providerSkills";
 import { executeAtomQuery } from "@t2code/client-runtime/state/runtime";
-import { type ActiveTurnComposerAction, composerRunsDraftLocally, FORK_UNAVAILABLE } from "@t2code/client-runtime/state/composer-dispatch";
-import type { ThreadPendingApproval, ThreadPendingUserInput } from "@t2code/client-runtime/state/thread-requests";
+import {
+  type ActiveTurnComposerAction,
+  composerRunsDraftLocally,
+  FORK_UNAVAILABLE,
+} from "@t2code/client-runtime/state/composer-dispatch";
+import type {
+  ThreadPendingApproval,
+  ThreadPendingUserInput,
+} from "@t2code/client-runtime/state/thread-requests";
 import { isBackgroundWorkRefusal } from "@t2code/client-runtime/state/thread-execution";
 import { parseCodexFeedbackCommand } from "@t2code/client-runtime/state/threads";
-import { pastedTextDisposition, replaceTextSelection, wouldTextPasteExceedLimit, PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES } from "@t2code/client-runtime/text-paste";
+import {
+  pastedTextDisposition,
+  replaceTextSelection,
+  wouldTextPasteExceedLimit,
+  PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES,
+} from "@t2code/client-runtime/text-paste";
 import type { AssistantCitation } from "@t2code/contracts/assistantCitations";
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
-import { type ChatAttachment, PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t2code/contracts/chatAttachment";
-import type { ComposerContextRecord, OrchestrationMessageContext } from "@t2code/contracts/composerContext";
+import {
+  type ChatAttachment,
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+} from "@t2code/contracts/chatAttachment";
+import type {
+  ComposerContextRecord,
+  OrchestrationMessageContext,
+} from "@t2code/contracts/composerContext";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { OrchestrationV2PromptSuggestion } from "@t2code/contracts/orchestrationV2";
-import { type OrchestrationV2PromptSuggestion } from "@t2code/contracts";
-import { collectAssistantCitations, serializeAssistantCitation, withAssistantCitationComment } from "@t2code/shared/assistantCitations";
-import { collectComposerContextReferences, isInsideMarkdownCode, restoreAttachmentOnlyBootstrapPrompt } from "@t2code/shared/composerContextReferences";
-import { collectComposerInlineTokens, resolveComposerChipRange, type ComposerInlineToken } from "@t2code/shared/composerInlineTokens";
-import { type ComposerTrigger, detectComposerTrigger, isClearComposerCommand, isForkComposerCommand, isTriggerAtPromptStart, parseSideChatCommand, replaceTextRange } from "@t2code/shared/composerTrigger";
+import {
+  collectAssistantCitations,
+  serializeAssistantCitation,
+  withAssistantCitationComment,
+} from "@t2code/shared/assistantCitations";
+import {
+  collectComposerContextReferences,
+  isInsideMarkdownCode,
+  restoreAttachmentOnlyBootstrapPrompt,
+} from "@t2code/shared/composerContextReferences";
+import {
+  collectComposerInlineTokens,
+  resolveComposerChipRange,
+  type ComposerInlineToken,
+} from "@t2code/shared/composerInlineTokens";
+import {
+  type ComposerTrigger,
+  detectComposerTrigger,
+  isClearComposerCommand,
+  isForkComposerCommand,
+  isTriggerAtPromptStart,
+  parseSideChatCommand,
+  replaceTextRange,
+} from "@t2code/shared/composerTrigger";
 import { voiceMessageDuration } from "@t2code/shared/speech";
 import { isUsageLimitsCommand } from "@t2code/shared/usageLimits";
 import { trimMessageText } from "@t2code/shared/model";
 import { msg } from "gt-i18n";
 import * as Cause from "effect/Cause";
 import * as Atom from "effect/reactivity/Atom";
-import { useEffect, useLayoutEffect, useRef, useState, memo, type RefObject, useEffectEvent, useMemo, useSyncExternalStore } from "react";
+import {
+  memo,
+  type RefObject,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -35,12 +89,49 @@ import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
 
 import { openModelPicker, useModelSummary, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
-import { buildModelOptions, findModelOption, isModelSelectionUnavailable } from "../modelPicker/modelOptions.ts";
+import {
+  buildModelOptions,
+  findModelOption,
+  isModelSelectionUnavailable,
+} from "../modelPicker/modelOptions.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import type { DetailRoutes } from "../../routes.ts";
-import { addPastedImages, addPastedTextAttachment, addVoiceRecording, attachmentSendBlockReason, type DraftAttachment, draftImportsPending, pickDraftAttachments, previewDraftAttachments, readDraftAttachments, removeDraftAttachment, restoreDraftAttachments, takeDraftAttachments, trackDraftImport, uploadAttachmentsForSend, useAttachmentUploadStatuses, useDraftAttachments, useDraftImportsPending } from "../../state/composerAttachments.ts";
+import {
+  addPastedImages,
+  addPastedTextAttachment,
+  addVoiceRecording,
+  attachmentSendBlockReason,
+  type DraftAttachment,
+  draftImportsPending,
+  pickDraftAttachments,
+  previewDraftAttachments,
+  readDraftAttachments,
+  removeDraftAttachment,
+  restoreDraftAttachments,
+  takeDraftAttachments,
+  trackDraftImport,
+  uploadAttachmentsForSend,
+  useAttachmentUploadStatuses,
+  useDraftAttachments,
+  useDraftImportsPending,
+} from "../../state/composerAttachments.ts";
 import { discardAttachmentFiles } from "../../state/attachmentCache.ts";
-import { clearComposerDraft, composerDraftContext, flushComposerDrafts, freshSessionAtom, keepUnsentMessage, queuedEditDraftKey, readComposerDraft, restoreComposerDraft, sentOverSuggestionAtom, setComposerDraftText, setFreshSessionPending, setKeepFullHistory, setSentOverSuggestion, useComposerDraftsReady } from "../../state/composerDrafts.ts";
+import {
+  clearComposerDraft,
+  composerDraftContext,
+  flushComposerDrafts,
+  freshSessionAtom,
+  keepUnsentMessage,
+  queuedEditDraftKey,
+  readComposerDraft,
+  restoreComposerDraft,
+  sentOverSuggestionAtom,
+  setComposerDraftText,
+  setFreshSessionPending,
+  setKeepFullHistory,
+  setSentOverSuggestion,
+  useComposerDraftsReady,
+} from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -48,10 +139,26 @@ import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { getNativeVoice } from "../../state/voice.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { declineForSend } from "../../state/threadRequests.ts";
-import { armLiveActivityForThread, composerDraftKey, endQueuedRunEdit, isCurrentQueuedRunEdit, keptQueuedEditAttachments, readQueuedEditAttachmentCount, removeQueuedRunEditAttachment, saveQueuedRunEdit, type ThreadRunControls, useQueuedRunEdit, useQueuedRunEditSaving } from "../../state/threadRun.ts";
+import {
+  armLiveActivityForThread,
+  composerDraftKey,
+  endQueuedRunEdit,
+  isCurrentQueuedRunEdit,
+  keptQueuedEditAttachments,
+  readQueuedEditAttachmentCount,
+  removeQueuedRunEditAttachment,
+  saveQueuedRunEdit,
+  type ThreadRunControls,
+  useQueuedRunEdit,
+  useQueuedRunEditSaving,
+} from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
 import { sendMessage } from "../../state/threads.ts";
-import { ComposerEditor, type ComposerEditorHandle, type ComposerEditorState } from "../../ui/ComposerEditor.tsx";
+import {
+  ComposerEditor,
+  type ComposerEditorHandle,
+  type ComposerEditorState,
+} from "../../ui/ComposerEditor.tsx";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
@@ -64,18 +171,39 @@ import { AttachButton, AttachmentStrip, CompactAttachments } from "./AttachmentS
 import { confirmSecurePaste, storePastedKeys } from "./composerSecret.ts";
 import { openComposerSecretSheet } from "./ComposerSecretSheet.tsx";
 import { fillPendingSecretRequest } from "./AgentRequestCards.tsx";
-import { pastedSecretReferenceFiles, pastedSecretsInEdit, secretRequestPrivacyNote } from "@t2code/client-runtime/secret-request";
-import { assistantCitationDraftWithinLimit, goToCitedMessage, openAssistantCitationSheet } from "./AssistantCitationSheet.tsx";
+import {
+  pastedSecretReferenceFiles,
+  pastedSecretsInEdit,
+  secretRequestPrivacyNote,
+} from "@t2code/client-runtime/secret-request";
+import {
+  assistantCitationDraftWithinLimit,
+  goToCitedMessage,
+  openAssistantCitationSheet,
+} from "./AssistantCitationSheet.tsx";
 import { CompactBeforeSendControl, useCompactBeforeSend } from "./CompactBeforeSend.tsx";
 import { composerChips } from "./composerChips.ts";
 import { nextComposerTextSize } from "./composerTextSize.logic.ts";
-import { ComposerCommandMenu, type ComposerMenuEdit, type ComposerSkillExpand, useComposerWorkspace } from "./ComposerCommandMenu.tsx";
-import { sendCodexFeedback, startSideChat, useComposerLocalCommands } from "./composerLocalCommands.ts";
+import {
+  ComposerCommandMenu,
+  type ComposerMenuEdit,
+  type ComposerSkillExpand,
+  useComposerWorkspace,
+} from "./ComposerCommandMenu.tsx";
+import {
+  sendCodexFeedback,
+  startSideChat,
+  useComposerLocalCommands,
+} from "./composerLocalCommands.ts";
 import { ComposerFeedback } from "./ComposerFeedback.tsx";
 import { ComposerUsageLimits } from "./ComposerUsageLimits.tsx";
 import { useDictation } from "./dictation.ts";
 import { globalVoiceSession } from "../voice/voiceSession.ts";
-import { type ComposerSendPresentation, FOLLOW_UP_ACTION_LABEL, FOLLOW_UP_ACTION_SUBTITLE } from "./sendPresentation.ts";
+import {
+  type ComposerSendPresentation,
+  FOLLOW_UP_ACTION_LABEL,
+  FOLLOW_UP_ACTION_SUBTITLE,
+} from "./sendPresentation.ts";
 import { resolveComposerSendPresentation } from "./sendPresentation.ts";
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useThreadContentInsets } from "./embedWidth.ts";

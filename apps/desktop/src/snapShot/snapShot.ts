@@ -3,8 +3,19 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { SNAP_SHOT_ACCESSIBILITY_MAX_NODES, SNAP_SHOT_ACCESSIBILITY_MAX_SERIALIZED_CHARS, type SnapShotAccessibilityNode } from "@t2code/contracts/chatAttachment";
-import { isModifierPairShortcut, snapShotModifierPairLabel, snapShotShortcutModifierPair, type SnapShotKeyChord, type SnapShotModifier, type SnapShotShortcut } from "@t2code/contracts/settings";
+import {
+  SNAP_SHOT_ACCESSIBILITY_MAX_NODES,
+  SNAP_SHOT_ACCESSIBILITY_MAX_SERIALIZED_CHARS,
+  type SnapShotAccessibilityNode,
+} from "@t2code/contracts/chatAttachment";
+import {
+  isModifierPairShortcut,
+  snapShotModifierPairLabel,
+  snapShotShortcutModifierPair,
+  type SnapShotKeyChord,
+  type SnapShotModifier,
+  type SnapShotShortcut,
+} from "@t2code/contracts/settings";
 
 interface AccessibilityTreeNode {
   readonly name?: string;

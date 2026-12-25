@@ -18,11 +18,32 @@ import type { RelayAgentActivityAggregateState } from "@t2code/contracts/relay";
 import { verifyDpopProof } from "@t2code/shared/dpop";
 import * as Dpop from "../cloud/dpop";
 import * as ManagedRelayLayer from "../cloud/managedRelayLayer";
-import { clearAgentAwarenessRegistrationRecord, loadAgentAwarenessDeviceId, loadAgentAwarenessRegistrationRecord, loadOrCreateAgentAwarenessDeviceId, loadPreferences, saveAgentAwarenessRegistrationRecord } from "../../persistence/imperative";
-import { MobilePreferencesLoadError, MobilePreferencesStore, type Preferences } from "../../persistence/mobile-preferences";
+import {
+  clearAgentAwarenessRegistrationRecord,
+  loadAgentAwarenessDeviceId,
+  loadAgentAwarenessRegistrationRecord,
+  loadOrCreateAgentAwarenessDeviceId,
+  loadPreferences,
+  saveAgentAwarenessRegistrationRecord,
+} from "../../persistence/imperative";
+import {
+  MobilePreferencesLoadError,
+  MobilePreferencesStore,
+  type Preferences,
+} from "../../persistence/mobile-preferences";
 import { MobileSecureStorageError } from "../../persistence/mobile-secure-storage";
 import * as MobileStorage from "../../persistence/mobile-storage";
-import { __resetAgentAwarenessRemoteRegistrationForTest, agentAwarenessNotificationsReady, getAgentAwarenessRegistrationStatus, refreshActiveLiveActivityRemoteRegistration, refreshAgentAwarenessRegistration, registerLiveActivityPushToken, setAgentAwarenessRelayTokenProvider, type AgentAwarenessRegistrationError, type AgentAwarenessRegistrationServices } from "./remoteRegistration";
+import {
+  __resetAgentAwarenessRemoteRegistrationForTest,
+  agentAwarenessNotificationsReady,
+  getAgentAwarenessRegistrationStatus,
+  refreshActiveLiveActivityRemoteRegistration,
+  refreshAgentAwarenessRegistration,
+  registerLiveActivityPushToken,
+  setAgentAwarenessRelayTokenProvider,
+  type AgentAwarenessRegistrationError,
+  type AgentAwarenessRegistrationServices,
+} from "./remoteRegistration";
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 

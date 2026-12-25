@@ -1,13 +1,34 @@
 import { useAtomValue } from "@effect/atom-react";
-import { ASSISTANT_CITATION_MAX_TEXT_LENGTH, type AssistantCitation } from "@t2code/contracts/assistantCitations";
+import {
+  ASSISTANT_CITATION_MAX_TEXT_LENGTH,
+  type AssistantCitation,
+} from "@t2code/contracts/assistantCitations";
 import { MessageId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
-import { type MouseEvent, use, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import {
+  type MouseEvent,
+  use,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings";
-import { captureAssistantTextSelection, type AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
+import {
+  captureAssistantTextSelection,
+  type AssistantCitationSourceAnchor,
+} from "~/lib/assistantTextSelection";
 import { isEditableFocused } from "~/lib/editableFocus";
-import { isSelectionRectVisible, observeSelectionActions, resolveSelectionToolbarMaxWidth, resolveSelectionToolbarPosition, selectionClipRects, type SelectionPoint } from "~/lib/selectionActions";
+import {
+  isSelectionRectVisible,
+  observeSelectionActions,
+  resolveSelectionToolbarMaxWidth,
+  resolveSelectionToolbarPosition,
+  selectionClipRects,
+  type SelectionPoint,
+} from "~/lib/selectionActions";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { AssistantSelectionMenu } from "./AssistantSelectionMenu";

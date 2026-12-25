@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId } from "../../../../../packages/contracts/src/index.ts";
+import { EnvironmentId } from "../../../../../packages/contracts/src/baseSchemas.ts";
 import { SpaceBlockId } from "../../../../../packages/contracts/src/spaces.ts";
 import {
   SpaceDocumentSession,

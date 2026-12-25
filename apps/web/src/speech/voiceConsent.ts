@@ -1,9 +1,23 @@
-import { activeAudioChoice as activeChoice, AudioChoice, type AudioDestination, AudioGrant as Grant, pendingAudioGrant as pendingGrant, VOICE_AUDIO_GRANT_STORAGE_KEY as AUDIO_KEY, voiceAudioGrantSavedKey as savedKey } from "@t2code/client-runtime/voice-input";
+import {
+  activeAudioChoice as activeChoice,
+  AudioChoice,
+  type AudioDestination,
+  AudioGrant as Grant,
+  pendingAudioGrant as pendingGrant,
+  VOICE_AUDIO_GRANT_STORAGE_KEY as AUDIO_KEY,
+  voiceAudioGrantSavedKey as savedKey,
+} from "@t2code/client-runtime/voice-input";
 import type { VoiceTranscriptionDestination } from "@t2code/contracts/settings";
 import * as Schema from "effect/Schema";
 import { useSyncExternalStore } from "react";
 import { randomUUID } from "../lib/utils";
-import { getLocalStorageItem, readLocalStorageValue, subscribeLocalStorageKey, useLocalStorage, writeLocalStorageValue } from "../hooks/useLocalStorage";
+import {
+  getLocalStorageItem,
+  readLocalStorageValue,
+  subscribeLocalStorageKey,
+  useLocalStorage,
+  writeLocalStorageValue,
+} from "../hooks/useLocalStorage";
 
 export type { AudioDestination };
 

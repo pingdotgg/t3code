@@ -1,7 +1,19 @@
 import type { ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import { assertAssistantTextIncludes, assertBaseProjection, assertConversationMessageRoles, assertExecutionNodeKinds, assertRunOrdinals, assertSemanticProjectionIntegrity, assertTurnItemTypes, assertUserMessagesInclude, assertVisibleTurnItemsMirrorLocalTurnItems, projectionFor, SIMPLE_PROMPT } from "../shared.ts";
+import {
+  assertAssistantTextIncludes,
+  assertBaseProjection,
+  assertConversationMessageRoles,
+  assertExecutionNodeKinds,
+  assertRunOrdinals,
+  assertSemanticProjectionIntegrity,
+  assertTurnItemTypes,
+  assertUserMessagesInclude,
+  assertVisibleTurnItemsMirrorLocalTurnItems,
+  projectionFor,
+  SIMPLE_PROMPT,
+} from "../shared.ts";
 
 export function assertSimpleClaudeOutput(
   result: OrchestratorV2ScenarioResult,

@@ -6,10 +6,29 @@ import type { ThreadId } from "@t2code/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t2code/contracts/chatAttachment";
 import { OrchestratorMcpFailure } from "@t2code/contracts/orchestratorMcp";
 import type { PreviewTabId } from "@t2code/contracts/preview";
-import { PREVIEW_RECORDING_STOP_TIMEOUT_MS, PreviewAutomationRecordingTransferError, PreviewAutomationRecordingDesktopUpdateRequiredError, PreviewAutomationRecordingArtifact, PreviewAutomationActInputs, type PreviewAutomationOperation, type PreviewAutomationOpenInput, type PreviewAutomationRecordingStatus, type PreviewAutomationResizeResult, type PreviewAutomationSetColorSchemeResult, type PreviewAutomationSnapshot, type PreviewAutomationSnapshotMetadata, type PreviewAutomationStatus } from "@t2code/contracts/previewAutomation";
+import {
+  PREVIEW_RECORDING_STOP_TIMEOUT_MS,
+  PreviewAutomationRecordingTransferError,
+  PreviewAutomationRecordingDesktopUpdateRequiredError,
+  PreviewAutomationRecordingArtifact,
+  PreviewAutomationActInputs,
+  type PreviewAutomationOperation,
+  type PreviewAutomationOpenInput,
+  type PreviewAutomationRecordingStatus,
+  type PreviewAutomationResizeResult,
+  type PreviewAutomationSetColorSchemeResult,
+  type PreviewAutomationSnapshot,
+  type PreviewAutomationSnapshotMetadata,
+  type PreviewAutomationStatus,
+} from "@t2code/contracts/previewAutomation";
 import type { ToolActivityIcon } from "@t2code/contracts/providerRuntime";
 
-import { parseAttachmentUuid, parseAttachmentFileExtension, PENDING_ATTACHMENT_THREAD_SEGMENT, toSafeThreadAttachmentSegment } from "../../../attachmentStore.ts";
+import {
+  parseAttachmentUuid,
+  parseAttachmentFileExtension,
+  PENDING_ATTACHMENT_THREAD_SEGMENT,
+  toSafeThreadAttachmentSegment,
+} from "../../../attachmentStore.ts";
 import { resolveAttachmentRelativePath } from "../../../attachmentPaths.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";

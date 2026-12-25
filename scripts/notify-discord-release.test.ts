@@ -201,7 +201,7 @@ it("splits long notes at line boundaries without dropping changes or the compari
 });
 
 it("links bare pull request numbers in generated summaries without rewriting existing links", () => {
-  const pull = "https://github.com/pingdotgg/t3code/pull";
+  const pull = "https://github.com/ashutoshpw/t2code/pull";
   const summary = `#1 first\n- Fix (#2) and #3, see [#4](${pull}/4) and [notes](https://example.com/#5); org/repo#6`;
   const payloads = buildDiscordReleaseAnnouncement({
     ...nightlyAnnouncement,

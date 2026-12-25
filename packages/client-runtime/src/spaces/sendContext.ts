@@ -4,10 +4,10 @@ import {
   PageContextRecord,
   SpaceContextSelector,
   SPACE_CONTEXT_LIMITS,
-  type EnvironmentId,
   type SpaceContextCaptureInput,
   type SpaceContextCaptureResult,
-} from "@t2code/contracts";
+} from "@t2code/contracts/composerContext";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { collectComposerContextReferences } from "@t2code/shared/composerContextReferences";
 import * as Schema from "effect/Schema";
 

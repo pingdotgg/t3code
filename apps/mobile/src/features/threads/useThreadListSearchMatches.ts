@@ -1,5 +1,17 @@
-import { filterSearchableThreads, groupProjectIdsByEnvironment, leadFor, nextShownOrder, threadSearchMatchKey, threadSearchSubject, type EnvironmentThreadSearchMatch, type ShownOrder } from "@t2code/client-runtime/state/thread-search";
-import type { EnvironmentProject, EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
+import {
+  filterSearchableThreads,
+  groupProjectIdsByEnvironment,
+  leadFor,
+  nextShownOrder,
+  threadSearchMatchKey,
+  threadSearchSubject,
+  type EnvironmentThreadSearchMatch,
+  type ShownOrder,
+} from "@t2code/client-runtime/state/thread-search";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t2code/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import { canLeadThreadList } from "@t2code/client-runtime/state/thread-list";
 import { foldSearchQuery, rankMessageMatches } from "@t2code/shared/paletteSearch";

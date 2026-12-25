@@ -18,20 +18,49 @@ import { ensureLocalApi } from "../../localApi";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { canCheckForUpdate, getArm64IntelBuildWarningDescription, getDesktopUpdateActionError, getDesktopUpdateButtonTooltip, getDesktopUpdateDisabledReason, getDesktopUpdateDownloadedVersion, getDesktopUpdateIdleTooltip, getDesktopUpdateInstallConfirmationMessage, installDesktopUpdate, isDesktopUpdateButtonDisabled, manualUpdateGuidance, resolveDesktopUpdateButtonAction, shouldShowArm64IntelBuildWarning } from "../desktopUpdate.logic";
+import {
+  canCheckForUpdate,
+  getArm64IntelBuildWarningDescription,
+  getDesktopUpdateActionError,
+  getDesktopUpdateButtonTooltip,
+  getDesktopUpdateDisabledReason,
+  getDesktopUpdateDownloadedVersion,
+  getDesktopUpdateIdleTooltip,
+  getDesktopUpdateInstallConfirmationMessage,
+  installDesktopUpdate,
+  isDesktopUpdateButtonDisabled,
+  manualUpdateGuidance,
+  resolveDesktopUpdateButtonAction,
+  shouldShowArm64IntelBuildWarning,
+} from "../desktopUpdate.logic";
 import { showDesktopUpdateDownloadedToast } from "../desktopUpdate.toast";
 import { providerUpdateCheckFailedAtom, useCheckProviderUpdates } from "../ProviderUpdatesAction";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";
-import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
+import {
+  Popover,
+  PopoverCreateHandle,
+  PopoverPopup,
+  PopoverTitle,
+  PopoverTrigger,
+} from "../ui/popover";
 import { SidebarMenuItem } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { DesktopUpdateStatusIcon, type DesktopUpdateStatusIconState, shouldContinueDesktopUpdateCheckAnimation, shouldShowDesktopUpdateCheckIcon } from "./DesktopUpdateStatusIcon";
+import {
+  DesktopUpdateStatusIcon,
+  type DesktopUpdateStatusIconState,
+  shouldContinueDesktopUpdateCheckAnimation,
+  shouldShowDesktopUpdateCheckIcon,
+} from "./DesktopUpdateStatusIcon";
 import { SidebarUpdateReleaseNotes } from "./SidebarUpdateReleaseNotes";
 import { SidebarUpdateCapsule } from "./SidebarUpdateCapsule";
 import { UpdateEverythingDialog } from "./UpdateEverythingDialog";
 import type { UpdateEverythingRun, UpdateRunLocalState } from "./updateEverything.logic";
-import { clearSavedUpdateEverythingResult, saveUpdateEverythingResult, useUpdateEverythingRun } from "./updateEverythingRun";
+import {
+  clearSavedUpdateEverythingResult,
+  saveUpdateEverythingResult,
+  useUpdateEverythingRun,
+} from "./updateEverythingRun";
 import { type ReportLocalUpdateError, useUpdateEverything } from "./useUpdateEverything";
 
 type SidebarUpdatePopoverChangeDetails = Parameters<

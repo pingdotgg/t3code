@@ -7,7 +7,12 @@ import { createModelCapabilities, getProviderOptionDescriptors } from "@t2code/s
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { createMuseSdkHost, createMuseSdkHostEffect, MuseSdkError, type MuseSdkHost } from "./sdk.ts";
+import {
+  createMuseSdkHost,
+  createMuseSdkHostEffect,
+  MuseSdkError,
+  type MuseSdkHost,
+} from "./sdk.ts";
 
 // The Windows launcher (muse.cmd -> PowerShell -> muse-bin) takes 5-8 s to start inside the
 // server's job object.

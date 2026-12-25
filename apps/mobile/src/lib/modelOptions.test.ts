@@ -6,7 +6,16 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/provid
 import type { ServerConfig } from "@t2code/contracts/server";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t2code/contracts/settings";
 
-import { buildModelOptions, describeUnavailableModelSelection, groupByProvider, isModelSelectionUnavailable, resolveDefaultableModelSelection, resolveNewTaskModelSelection, resolveSelectableModelSelection, type ModelOption } from "./modelOptions";
+import {
+  buildModelOptions,
+  describeUnavailableModelSelection,
+  groupByProvider,
+  isModelSelectionUnavailable,
+  resolveDefaultableModelSelection,
+  resolveNewTaskModelSelection,
+  resolveSelectableModelSelection,
+  type ModelOption,
+} from "./modelOptions";
 
 describe("mobile model options", () => {
   it("presents fx catalog models with fx routing metadata", () => {
@@ -538,18 +547,6 @@ describe("synchronized mobile model visibility", () => {
     expect(buildModelOptions(shown, saved, provider, null)[1]).toMatchObject({
       isDefault: true,
       selection: saved,
-    });
-
-    const hidden = withHidden(["first"]);
-    expect(slugs(hidden)).toEqual(["hidden", "second", "custom"]);
-    expect(buildModelOptions(hidden, saved, provider, null, true)[1]).toMatchObject({
-      slug: "first",
-      isHidden: true,
-      canHide: true,
-    });
-    expect(options.find((option) => option.selection.model === "custom")).toMatchObject({
-      isHidden: false,
-      canHide: false,
     });
 
     const hidden = withHidden(["first"]);

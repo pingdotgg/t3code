@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { EnvironmentId } from "@t2code/contracts";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { createWriteFailures, failuresOf, writerRejects } from "./spacesDatabaseWriter";
 
 describe("writerRejects", () => {

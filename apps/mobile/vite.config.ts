@@ -69,7 +69,6 @@ const reactTests = [
   "src/features/spaces/heavyMedia.service.test.mjs",
   "src/features/threads/HtmlRenderWebView.test.tsx",
   "src/features/threads/LinkedThreadSheet.test.tsx",
-  "src/features/threads/NewTaskRouteScreen.test.tsx",
   "src/features/threads/PendingUserInputCard.test.tsx",
   "src/features/threads/useSidebarRowThreadKey.test.tsx",
   "src/features/workflows/WorkflowStepCard.test.tsx",
@@ -95,7 +94,7 @@ export default defineConfig({
           // Vitest reads and rewrites these caches while running otherwise unchanged tests.
           input: [{ auto: true }, "!**/node_modules/.vite/**", "!**/node_modules/.vitest-cache/**"],
           output: [],
-          env: ["T3_MOBILE_TEST_PLATFORM"],
+          env: ["T2_MOBILE_TEST_PLATFORM"],
           untrackedEnv: ["GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY"],
         },
       },

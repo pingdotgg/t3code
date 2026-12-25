@@ -1,10 +1,24 @@
 // oxlint-disable effecttsgo/global-date -- list rows read the wall clock for labels and snooze menus.
-import { threadGroupRows, groupRowsEqual, type ThreadGroupRow, adjacentGroupMembers, threadGroupIcons, pinnedThreadsByGroup, threadGroupPinTargets, threadGroupCollapsed, threadGroups, threadGroupPullRequestCount } from "./threadGroups.ts";
+import {
+  threadGroupRows,
+  groupRowsEqual,
+  type ThreadGroupRow,
+  adjacentGroupMembers,
+  threadGroupIcons,
+  threadGroupCollapsed,
+  threadGroups,
+  threadGroupPullRequestCount,
+  pinnedThreadsByGroup,
+  threadGroupPinTargets,
+} from "./threadGroups.ts";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t2code/contracts/environment";
-import { type ThreadGroup, sameThreadGroup, isListedThreadLineage, isProviderNativeSubagentThread } from "@t2code/contracts/orchestrationV2";
-import type { ThreadGroup } from "@t2code/contracts";
-import { isListedThreadLineage, isProviderNativeSubagentThread } from "@t2code/contracts";
+import {
+  type ThreadGroup,
+  sameThreadGroup,
+  isListedThreadLineage,
+  isProviderNativeSubagentThread,
+} from "@t2code/contracts/orchestrationV2";
 import type { SnoozePresetSetting } from "@t2code/contracts/settings";
 import { foldSearchQuery } from "@t2code/shared/paletteSearch";
 import * as Schema from "effect/Schema";
@@ -14,16 +28,46 @@ import { formatCompactRelativeElapsed, relativeTimeElapsedMs } from "../relative
 import { resolveThreadProviderStack, type EnvironmentThreadShell } from "./models.ts";
 import { createInboxReturnTracker } from "./threadInbox.ts";
 import { canMarkThreadUnread } from "./threadSelection.ts";
-import { createMemoizedSectionThreadSorters, type ThreadListMessageMatches } from "./threadList.ts";
 import { threadLimitRecoveryOwnsSnooze } from "./threadExecution.ts";
 import { threadHandoffClosesComposer } from "./peerLinks.ts";
-import { createMemoizedSettledThreadSorter, deriveThreadListShelves, filterVisibleThreadListThreads, partitionThreadList, resolveThreadListSection, searchThreadList, type ThreadListSection } from "./threadList.ts";
-import { applyPendingThreadOrder, reconcilePendingThreadOrder, type PendingThreadOrder, type ThreadMoveAvailability } from "./threadOrder.ts";
+import {
+  createMemoizedSectionThreadSorters,
+  createMemoizedSettledThreadSorter,
+  deriveThreadListShelves,
+  filterVisibleThreadListThreads,
+  partitionThreadList,
+  resolveThreadListSection,
+  searchThreadList,
+  type ThreadListMessageMatches,
+  type ThreadListSection,
+} from "./threadList.ts";
+import {
+  applyPendingThreadOrder,
+  reconcilePendingThreadOrder,
+  type PendingThreadOrder,
+  type ThreadMoveAvailability,
+} from "./threadOrder.ts";
 import type { ThreadListProvider } from "./threadListEnvironments.ts";
 import { filterSearchableThreads, threadSearchMatchKey } from "./threadSearch.ts";
-import { canSnooze, effectiveSnoozed, hasQueuedTurnStart, pickSnoozePreset, QUEUED_TURN_START_GRACE_MS, resolveSnoozePresets, snoozeWakeLabel, threadWokeAt, type SnoozePreset } from "./threadSettled.ts";
+import {
+  canSnooze,
+  effectiveSnoozed,
+  hasQueuedTurnStart,
+  pickSnoozePreset,
+  QUEUED_TURN_START_GRACE_MS,
+  resolveSnoozePresets,
+  snoozeWakeLabel,
+  threadWokeAt,
+  type SnoozePreset,
+} from "./threadSettled.ts";
 import { resolveSettledThreadTimestamp, resolveThreadActivityTimestamp } from "./threadSort.ts";
-import { hasUnseenCompletion, resolveThreadListRowStatus, resolveThreadListStatus, type ThreadListRowStatusInput, type ThreadListStatus } from "./threadStatus.ts";
+import {
+  hasUnseenCompletion,
+  resolveThreadListRowStatus,
+  resolveThreadListStatus,
+  type ThreadListRowStatusInput,
+  type ThreadListStatus,
+} from "./threadStatus.ts";
 
 /** A queued or drafted task listed above the threads; each app brings its own shape. */
 export interface ThreadListPendingTask {
@@ -374,7 +418,7 @@ export function resolveThreadListWokeAt(
     : null;
 }
 
-export const resolveThreadListV2Status = resolveThreadListStatus;
+export { resolveThreadListStatus, resolveThreadListRowStatus };
 
 /** The minute snooze menus resolve their times against. */
 export function threadListMinute(now: string) {

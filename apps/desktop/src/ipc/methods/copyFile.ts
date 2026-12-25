@@ -1,5 +1,5 @@
-import { DesktopCopyFileInputSchema, DesktopCopyFileResultSchema } from "@t3tools/contracts/ipc";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { DesktopCopyFileInputSchema, DesktopCopyFileResultSchema } from "@t2code/contracts/ipc";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -99,7 +99,7 @@ const download = Effect.fn("desktop.copyFile.download")(function* (url: string, 
     catch: failWith("fetch-failed"),
   });
   if (!response.ok) return yield* new CopyFileError({ reason: "fetch-failed" });
-  // An expired link answers with a sign-in page. T3 never serves a file for download as HTML.
+  // An expired link answers with a sign-in page. T2 never serves a file for download as HTML.
   if (/^text\/html\b/i.test(response.headers.get("content-type") ?? "")) {
     return yield* new CopyFileError({ reason: "web-page" });
   }
@@ -119,7 +119,7 @@ const markDownloaded = Effect.fn("desktop.copyFile.markDownloaded")(function* (f
   } else if (platform === "darwin") {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const seconds = Math.floor((yield* Clock.currentTimeMillis) / 1000);
-    const flags = `0081;${seconds.toString(16)};T3 Code;`;
+    const flags = `0081;${seconds.toString(16)};T2 Code;`;
     yield* spawner.exitCode(
       ChildProcess.make("/usr/bin/xattr", ["-w", "com.apple.quarantine", flags, file], {
         stdin: "ignore",

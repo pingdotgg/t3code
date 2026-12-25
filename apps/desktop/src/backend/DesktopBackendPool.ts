@@ -3,7 +3,10 @@
 // scope so `unregister` stops it cleanly; the primary's id refuses
 // unregister, and the window follows only the primary — no swap, no rollback.
 
-import { DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE, DESKTOP_UPDATE_IN_PROGRESS_TTL_MS } from "@t2code/contracts/desktopBootstrap";
+import {
+  DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
+  DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
+} from "@t2code/contracts/desktopBootstrap";
 import * as NetService from "@t2code/shared/Net";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";

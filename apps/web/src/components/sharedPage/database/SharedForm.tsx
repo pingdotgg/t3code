@@ -10,8 +10,8 @@ import {
 import type {
   SpaceSharedDataSource,
   SpaceSharedDatabaseView,
-  SpaceSharedForm,
-} from "@t2code/contracts";
+} from "@t2code/contracts/spacePageShareDatabase";
+import type { SpaceSharedForm } from "@t2code/contracts/spacePageShareForm";
 import { SpaceBlockId, SpacePageId, type SpaceFormAnswerProblem } from "@t2code/contracts/spaces";
 import { CircleCheckIcon } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";

@@ -12,7 +12,12 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import { ACP_PROTOCOL, type AcpAdapterRuntimeInput } from "./server/adapter.ts";
-import type { AcpSessionActivationOptions, AcpSessionRuntime, AcpSessionRuntimeEvent, AcpSessionRuntimeStartResult } from "./server/AcpSessionRuntime.ts";
+import type {
+  AcpSessionActivationOptions,
+  AcpSessionRuntime,
+  AcpSessionRuntimeEvent,
+  AcpSessionRuntimeStartResult,
+} from "./server/AcpSessionRuntime.ts";
 import { parseSessionModeState, type AcpSessionModeState } from "./server/runtimeModel.ts";
 
 export interface RecordedAcpConfigWrite {

@@ -2,7 +2,13 @@ import { useLayoutEffect, useRef, useState, type ComponentProps, type CSSPropert
 import { useStore } from "zustand";
 import { ChatCanvasContext, ChatCanvasTimelineContext } from "./ChatCanvasContext";
 import type { ChatCanvasPreview } from "./chatCanvasLayout";
-import { resolveCardLaneAnchor, resolveChatCanvasModel, selectCanvasMeasurements, type ChatCanvasMeasurements, type ChatCanvasStore } from "./canvasStore";
+import {
+  resolveCardLaneAnchor,
+  resolveChatCanvasModel,
+  selectCanvasMeasurements,
+  type ChatCanvasMeasurements,
+  type ChatCanvasStore,
+} from "./canvasStore";
 import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore";
 import { observeResize } from "../../lib/observeResize";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";

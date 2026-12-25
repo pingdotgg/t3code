@@ -1,7 +1,8 @@
 import { mSource as m, getLocale, msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
-import type { ModelSelection, ProviderInstanceId } from "@t2code/contracts";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { type ProviderInstanceEntry } from "../../providerInstances";
 import { getDisplayModelName, type ModelEsque } from "./providerIconUtils";
 

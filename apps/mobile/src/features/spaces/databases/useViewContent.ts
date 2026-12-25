@@ -1,5 +1,5 @@
 import { viewDependencies, type CellTextContext } from "@t2code/client-runtime/spaces";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceDataSource, SpaceDatabaseView } from "@t2code/contracts/spaces";
 
 import { viewerZone } from "../../../state/spacesDatabases";

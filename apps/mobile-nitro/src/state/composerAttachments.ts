@@ -1,24 +1,49 @@
 import { useAtomValue } from "@effect/atom-react";
-import { decodeUndeclaredUtf8Html } from "@t2code/client-runtime/file-preview";
 import { ConnectionTransientError } from "@t2code/client-runtime/connection";
+import { decodeUndeclaredUtf8Html } from "@t2code/client-runtime/file-preview";
 import { IMAGE_ATTACHMENT_MAX_EDGE } from "@t2code/client-runtime/image-attachment-size";
-import { ATTACHMENT_UPLOADS_PER_ENVIRONMENT, attachmentUploadError, type AttachmentUploadStatus, createAttachmentUploadRegistry } from "@t2code/client-runtime/state/attachment-uploads";
-import { clampFileAttachmentUploadBytes, createAttachmentEnvironmentAtoms, deletePendingAttachmentUpload, fileAttachmentTooLargeMessage, runAttachmentUploadCycle, verifyPersistedAttachmentUpload } from "@t2code/client-runtime/state/attachments";
+import {
+  ATTACHMENT_UPLOADS_PER_ENVIRONMENT,
+  attachmentUploadError,
+  type AttachmentUploadStatus,
+  createAttachmentUploadRegistry,
+} from "@t2code/client-runtime/state/attachment-uploads";
+import {
+  clampFileAttachmentUploadBytes,
+  createAttachmentEnvironmentAtoms,
+  deletePendingAttachmentUpload,
+  fileAttachmentTooLargeMessage,
+  runAttachmentUploadCycle,
+  verifyPersistedAttachmentUpload,
+} from "@t2code/client-runtime/state/attachments";
 import { resolveAssetUrl } from "@t2code/client-runtime/state/assets";
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import { nextPastedTextFileName } from "@t2code/client-runtime/text-paste";
+import { VoiceTranscriptionError } from "@t2code/client-runtime/voice-input";
 import { filePreviewKind } from "@t2code/shared/filePreview";
-import { m4aRecordingName, type SelectableAudioModel, encodeSpeechWav, voiceMessageDuration } from "@t2code/shared/speech";
+import {
+  encodeSpeechWav,
+  m4aRecordingName,
+  type SelectableAudioModel,
+  voiceMessageDuration,
+} from "@t2code/shared/speech";
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { type ChatFileAttachment, type ChatImageAttachment, type PastedTextAttachmentSource, PROVIDER_SEND_TURN_MAX_ATTACHMENTS, PROVIDER_SEND_TURN_MAX_FILE_BYTES, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES } from "@t2code/contracts/chatAttachment";
+import {
+  type ChatFileAttachment,
+  type ChatImageAttachment,
+  type PastedTextAttachmentSource,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+  PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
+} from "@t2code/contracts/chatAttachment";
 import type { ServerConfig } from "@t2code/contracts/server";
-import { VoiceTranscriptionError } from "@t2code/client-runtime/voice-input";
 import { T2UIKit, type PickedAttachment } from "app-t2uikit";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 
@@ -33,7 +58,12 @@ import { readComposerDraft, setNewChatTarget } from "./composerDrafts.ts";
 import { environmentPresentations } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
-import { environmentSession, readEnvironmentScope, serverEnvironment, sessionHasScope } from "./server.ts";
+import {
+  environmentSession,
+  readEnvironmentScope,
+  serverEnvironment,
+  sessionHasScope,
+} from "./server.ts";
 
 /** A picked photo, video or file waiting in a composer, copied into the app's cache. */
 export type DraftAttachment = PickedAttachment & {

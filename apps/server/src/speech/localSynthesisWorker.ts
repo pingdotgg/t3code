@@ -1,8 +1,20 @@
 // oxlint-disable effecttsgo/node-builtin-import -- native inference and IPC cleanup need killable Promise boundaries outside the Effect runtime.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeSea from "node:sea";
-import { bindAudioCpp, type AudioCppAlignedWord, type AudioCppAudio, type AudioCppSynthesisRequest } from "@t2code/audio-cpp";
-import { ENCODE_SLICE_SAMPLES, mp3Kbps, pcm16Mono, peakLimiter, splitAtPunctuation, wavAudio } from "./synthesisAudio.ts";
+import {
+  bindAudioCpp,
+  type AudioCppAlignedWord,
+  type AudioCppAudio,
+  type AudioCppSynthesisRequest,
+} from "@t2code/audio-cpp";
+import {
+  ENCODE_SLICE_SAMPLES,
+  mp3Kbps,
+  pcm16Mono,
+  peakLimiter,
+  splitAtPunctuation,
+  wavAudio,
+} from "./synthesisAudio.ts";
 import { rawAsset } from "../rawAsset.ts";
 
 const entry =

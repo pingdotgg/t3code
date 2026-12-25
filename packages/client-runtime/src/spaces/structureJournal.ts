@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { EnvironmentId } from "@t2code/contracts";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as C from "@t2code/contracts/spaces";
 import type { SpaceDraftStore } from "./session.ts";
 import { spaceDraftMaxBytes, spaceJsonBytes } from "./draft.ts";

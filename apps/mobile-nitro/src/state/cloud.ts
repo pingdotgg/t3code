@@ -1,7 +1,22 @@
-import { hasRelayRoute, RelayConnectionRegistration, RelayConnectionTarget } from "@t2code/client-runtime/connection";
-import { createManagedRelayQueryManager, deregisterManagedRelayEnvironment, ManagedRelay, managedRelaySessionAtom, readManagedRelaySnapshotState, setManagedRelaySession } from "@t2code/client-runtime/relay";
+import {
+  hasRelayRoute,
+  RelayConnectionRegistration,
+  RelayConnectionTarget,
+} from "@t2code/client-runtime/connection";
+import {
+  createManagedRelayQueryManager,
+  deregisterManagedRelayEnvironment,
+  ManagedRelay,
+  managedRelaySessionAtom,
+  readManagedRelaySnapshotState,
+  setManagedRelaySession,
+} from "@t2code/client-runtime/relay";
 import { createRelayEnvironmentDiscoveryAtoms } from "@t2code/client-runtime/state/relay";
-import { createRuntimeCommand, runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  createRuntimeCommand,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { RelayHostRequest } from "@t2code/contracts/relay";
 import { useAtomValue } from "@effect/atom-react";
@@ -11,7 +26,10 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type { ViewController } from "nitro-ui-renderer";
 
-import { setPushRegistrationSession, unregisterPushDevice } from "../features/notifications/pushRegistration.ts";
+import {
+  setPushRegistrationSession,
+  unregisterPushDevice,
+} from "../features/notifications/pushRegistration.ts";
 import { CLERK_PUBLISHABLE_KEY, CLERK_RELAY_JWT_TEMPLATE } from "../cloud/config.ts";
 import { connectionAtomRuntime, relayAtomRuntime } from "../connection/runtime.ts";
 import { onAppStateChange } from "../platform/deviceSignals.ts";

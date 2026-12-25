@@ -1,13 +1,30 @@
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
-import { supportsSharedSettingsSync, T2_TOOLS_TITLE, alwaysAllowedCount, projectToolApprovals, revokeToolApprovalWrites } from "@t2code/client-runtime/state/shared-settings";
+import {
+  T2_TOOLS_TITLE,
+  alwaysAllowedCount,
+  projectToolApprovals,
+  revokeToolApprovalWrites,
+  supportsSharedSettingsSync,
+} from "@t2code/client-runtime/state/shared-settings";
 import { runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import { AuthSettingsWriteScope } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ThreadEnvMode, WorktreeSubmodules } from "@t2code/contracts/environment";
 import { isManagedSettingPath } from "@t2code/contracts/managedPolicy";
 import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
-import { type AgentFeedbackMode, type ProjectScopedServerSettingKey, type ResponseStreamingMode, type ServerSettings, type ServerSettingsPatch, codexMcpToolApprovalKey, BranchNamingMode, DEFAULT_SERVER_SETTINGS, MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS, MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS, PROJECT_SCOPED_SERVER_SETTING_KEYS } from "@t2code/contracts/settings";
-import { codexMcpToolApprovalKey } from "@t2code/contracts";
+import {
+  type AgentFeedbackMode,
+  type ProjectScopedServerSettingKey,
+  type ResponseStreamingMode,
+  type ServerSettings,
+  type ServerSettingsPatch,
+  codexMcpToolApprovalKey,
+  BranchNamingMode,
+  DEFAULT_SERVER_SETTINGS,
+  MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
+  MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
+  PROJECT_SCOPED_SERVER_SETTING_KEYS,
+} from "@t2code/contracts/settings";
 import { msg, part, plural, type Msg } from "gt-i18n";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
@@ -17,7 +34,11 @@ import { Text, TextInput, View } from "nitro-ui-renderer";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { ServerSettingsPage, SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { readEnvironmentScope, serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
+import {
+  readEnvironmentScope,
+  serverEnvironment,
+  useEnvironmentScope,
+} from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -25,8 +46,21 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { prompt } from "../../ui/uikit.ts";
 import { ChoiceRow, Note, SETTINGS_SECTION_GAP, SettingsPage, ToggleRow } from "./controls.tsx";
-import { type SettingsTarget, SettingsFilterBar, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
-import { clampAutoSettleDays, managedSettingReason, planAutoSettleSettingsSync, planMobileScopedSettingsClear, planServerSettingsWrites, resolveMobileSettingsTargets, type ScopedMobileSettingsTarget, uniformMobileSetting } from "./scopedServerSettings.ts";
+import {
+  type SettingsTarget,
+  SettingsFilterBar,
+  useSettingsScopeFilter,
+} from "./EnvironmentPicker.tsx";
+import {
+  clampAutoSettleDays,
+  managedSettingReason,
+  planAutoSettleSettingsSync,
+  planMobileScopedSettingsClear,
+  planServerSettingsWrites,
+  resolveMobileSettingsTargets,
+  type ScopedMobileSettingsTarget,
+  uniformMobileSetting,
+} from "./scopedServerSettings.ts";
 import { DatabaseStorageNotice } from "./DatabaseStorageNotice.tsx";
 import { SourceControlSections } from "./SourceControlScreens.tsx";
 

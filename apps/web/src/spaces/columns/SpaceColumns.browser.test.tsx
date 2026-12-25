@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { spaceBlockHoldsChildren } from "@t2code/client-runtime/spaces";
-import { EnvironmentId } from "@t2code/contracts";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { SpaceBlockId, SpacePageId, type SpaceBlock } from "@t2code/contracts/spaces";
 
 import { render } from "../../../test/render";

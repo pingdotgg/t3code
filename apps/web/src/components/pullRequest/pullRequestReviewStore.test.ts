@@ -109,7 +109,7 @@ describe("pull request review drafts", () => {
     }
   });
 
-  const storageKey = "t3code:pull-request-review-drafts:v1";
+  const storageKey = "t2code:pull-request-review-drafts:v1";
   const unknownComment = { ...comment("unknown"), position: { kind: "added", newLine: null } };
   const partlyRestorable = JSON.stringify({
     state: {

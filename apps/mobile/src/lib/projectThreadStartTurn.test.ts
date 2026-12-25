@@ -4,7 +4,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { serializeComposerMessageForServer } from "./composerContext";
 
-import { buildProjectThreadStartTurnInput, type ProjectThreadStartTurnSpec } from "./projectThreadStartTurn";
+import {
+  buildProjectThreadStartTurnInput,
+  type ProjectThreadStartTurnSpec,
+} from "./projectThreadStartTurn";
 
 describe("project thread title", () => {
   it.each([

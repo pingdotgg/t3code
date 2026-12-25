@@ -1,11 +1,23 @@
-import { clampFileAttachmentUploadBytes, fileAttachmentTooLargeMessage } from "@t2code/client-runtime/state/attachments";
+import {
+  clampFileAttachmentUploadBytes,
+  fileAttachmentTooLargeMessage,
+} from "@t2code/client-runtime/state/attachments";
 import { VoiceTranscriptionError } from "@t2code/client-runtime/voice-input";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t2code/contracts/chatAttachment";
-import { encodeSpeechWav, m4aRecordingName, type SelectableAudioModel } from "@t2code/shared/speech";
-import { msg, getMessages } from "gt-react-native";
+import {
+  encodeSpeechWav,
+  m4aRecordingName,
+  type SelectableAudioModel,
+} from "@t2code/shared/speech";
 import { translatableMessage } from "@t2code/client-runtime/errors";
+import { getMessages, msg } from "gt-react-native";
 
-import { isComposerFileValidationError, createComposerFileAttachment, createGeneratedComposerAttachment, removePersistedComposerAttachmentFile } from "../../lib/composerImages";
+import {
+  isComposerFileValidationError,
+  createComposerFileAttachment,
+  createGeneratedComposerAttachment,
+  removePersistedComposerAttachmentFile,
+} from "../../lib/composerImages";
 import { startComposerDraftOperation } from "../../state/composerDraftOperations";
 import { appendComposerDraftAttachments } from "../../state/use-composer-drafts";
 import { decodeRecording } from "./voiceDestination";

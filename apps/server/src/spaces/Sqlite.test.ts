@@ -2,7 +2,7 @@
 import * as NodeChildProcess from "node:child_process";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId } from "@t2code/contracts";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as C from "@t2code/contracts/spaces";
 import { assert, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";

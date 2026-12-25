@@ -6,7 +6,10 @@ import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 
 import { ProviderSettingsPanel } from "../components/settings/ProviderSettingsPanel";
-import { SettingsLoadingNotice, SettingsPageContainer } from "../components/settings/settingsLayout";
+import {
+  SettingsLoadingNotice,
+  SettingsPageContainer,
+} from "../components/settings/settingsLayout";
 import { useSettingsScope } from "../components/settings/SettingsScopeContext";
 
 const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);

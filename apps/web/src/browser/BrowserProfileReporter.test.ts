@@ -4,7 +4,12 @@ import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it } from "vite-plus/test";
 
-import { dispatchDueProfileReports, type ProfileReport, type ReportedProfiles, takeDueProfileReports } from "./BrowserProfileReporter";
+import {
+  dispatchDueProfileReports,
+  type ProfileReport,
+  type ReportedProfiles,
+  takeDueProfileReports,
+} from "./BrowserProfileReporter";
 
 const first = EnvironmentId.make("environment-1");
 const second = EnvironmentId.make("environment-2");

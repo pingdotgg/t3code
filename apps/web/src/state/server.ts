@@ -1,7 +1,18 @@
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import type { EnvironmentTheme, ServerConfig, ServerConfigStreamEvent, ServerLifecycleLegacyThreadMigrationPayload, ServerLifecycleWelcomePayload, ServerProvider } from "@t2code/contracts/server";
+import type {
+  EnvironmentTheme,
+  ServerConfig,
+  ServerConfigStreamEvent,
+  ServerLifecycleLegacyThreadMigrationPayload,
+  ServerLifecycleWelcomePayload,
+  ServerProvider,
+} from "@t2code/contracts/server";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t2code/contracts/settings";
-import { AVAILABLE_CONNECTION_STATE, presentConnectionState, type EnvironmentPresentation } from "@t2code/client-runtime/connection";
+import {
+  AVAILABLE_CONNECTION_STATE,
+  presentConnectionState,
+  type EnvironmentPresentation,
+} from "@t2code/client-runtime/connection";
 import { createServerEnvironmentAtoms } from "@t2code/client-runtime/state/server";
 import { createOutdatedServerUpdateCommand } from "@t2code/client-runtime/state/outdatedServerUpdate";
 import { createEnvironmentServerConfigsAtom } from "@t2code/client-runtime/state/shell";

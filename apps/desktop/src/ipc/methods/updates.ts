@@ -1,4 +1,9 @@
-import { DesktopUpdateActionResultSchema, DesktopUpdateChannelSchema, DesktopUpdateCheckResultSchema, DesktopUpdateStateSchema } from "@t2code/contracts/ipc";
+import {
+  DesktopUpdateActionResultSchema,
+  DesktopUpdateChannelSchema,
+  DesktopUpdateCheckResultSchema,
+  DesktopUpdateStateSchema,
+} from "@t2code/contracts/ipc";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

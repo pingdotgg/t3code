@@ -1,17 +1,13 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { CommandId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { RepositoryIdentity } from "@t2code/contracts/environment";
 import type { GitRunStackedActionResult } from "@t2code/contracts/git";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
-import { type RepositoryIdentity } from "@t2code/contracts";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
-import { type OrchestrationProjectShell, type OrchestrationV2ServerCommand as OrchestrationCommand } from "@t2code/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Ref from "effect/Ref";
-
 import * as ServerConfig from "../config.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
@@ -24,8 +20,15 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-import { repositoryIdentityResolverTestLayer, type PullRequestTestThread, v2PullRequestThread } from "../../testkit/PullRequestFixtures.ts";
+import {
+  repositoryIdentityResolverTestLayer,
+  type PullRequestTestThread,
+  v2PullRequestThread,
+} from "../../testkit/PullRequestFixtures.ts";
 import { createdPullRequestKey, linkCreatedPullRequest } from "./linkCreatedPullRequest.ts";
+import type { OrchestrationProjectShell } from "@t2code/contracts/orchestrationProject";
+import type { OrchestrationV2ServerCommand as OrchestrationCommand } from "@t2code/contracts/orchestrationV2";
+import * as Ref from "effect/Ref";
 
 const PROJECT_ID = ProjectId.make("project-1");
 const THREAD_ID = ThreadId.make("thread-1");

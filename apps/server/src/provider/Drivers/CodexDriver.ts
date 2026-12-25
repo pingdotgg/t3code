@@ -30,21 +30,57 @@ import { expandHomePath } from "@t2code/provider-core/server/pathExpansion";
 import * as ProviderEventLoggers from "@t2code/provider-core/server/ProviderEventLoggers";
 import { makeLazyProviderAdapter } from "@t2code/provider-core/server/lazyAdapter";
 import { turnScopedSelectionTransition } from "@t2code/provider-core/server/selectionTransition";
-import { codexViewedIdlePolicy, CodexProviderCapabilities, enabledSkillNames, type CodexAdapterDriverEnv } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
+import {
+  codexViewedIdlePolicy,
+  CodexProviderCapabilities,
+  enabledSkillNames,
+  type CodexAdapterDriverEnv,
+} from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
-import { checkCodexProviderStatus, makeCodexAppServerHelper, makePendingCodexProvider, makeCodexSkillsProbe, probeCodexUsageLimits, shouldRefreshCodexProviderOnInterval, withCodexAppServerClient } from "../CodexProvider.ts";
+import {
+  checkCodexProviderStatus,
+  makeCodexAppServerHelper,
+  makePendingCodexProvider,
+  makeCodexSkillsProbe,
+  probeCodexUsageLimits,
+  shouldRefreshCodexProviderOnInterval,
+  withCodexAppServerClient,
+} from "../CodexProvider.ts";
 import { resolveCodexLaunchArgs } from "../codexLaunchArgs.ts";
-import { watchDirectoryEntry, watchDirectoryReplacements } from "../../watchDirectoryReplacements.ts";
+import {
+  watchDirectoryEntry,
+  watchDirectoryReplacements,
+} from "../../watchDirectoryReplacements.ts";
 import { makeManagedServerProvider } from "@t2code/provider-core/server/managedProvider";
 import * as ModelCatalog from "@t2code/provider-core/server/ModelCatalog";
 import { applyCodexModelCatalog } from "../codexModelCatalog.ts";
 import type { ProviderDriver, ProviderInstance } from "@t2code/provider-core/server/driver";
 import { withInstanceIdentity } from "@t2code/provider-core/server/instanceIdentity";
-import { mergeProviderInstanceEnvironment, withVendorCliInstallPath } from "@t2code/provider-core/server/instanceEnvironment";
-import { enrichProviderSnapshotWithVersionAdvisory, makeCachedProviderMaintenanceResolution, makePackageManagedProviderMaintenanceResolver, resolveProviderMaintenanceCapabilitiesEffect, type ProviderMaintenanceCapabilities, type ProviderMaintenanceCapabilitiesResolver } from "@t2code/provider-core/server/maintenanceResolver";
-import { haveProviderSnapshotSettingsChanged, makeProviderSnapshotSettingsSource, type ProviderSnapshotSettings } from "@t2code/provider-core/server/snapshotSettings";
-import { codexContinuationIdentity, codexHomeLaunchArgs, materializeCodexShadowHome, resolveCodexHomeLayout, withCodexSqliteHome } from "./CodexHomeLayout.ts";
+import {
+  mergeProviderInstanceEnvironment,
+  withVendorCliInstallPath,
+} from "@t2code/provider-core/server/instanceEnvironment";
+import {
+  enrichProviderSnapshotWithVersionAdvisory,
+  makeCachedProviderMaintenanceResolution,
+  makePackageManagedProviderMaintenanceResolver,
+  resolveProviderMaintenanceCapabilitiesEffect,
+  type ProviderMaintenanceCapabilities,
+  type ProviderMaintenanceCapabilitiesResolver,
+} from "@t2code/provider-core/server/maintenanceResolver";
+import {
+  haveProviderSnapshotSettingsChanged,
+  makeProviderSnapshotSettingsSource,
+  type ProviderSnapshotSettings,
+} from "@t2code/provider-core/server/snapshotSettings";
+import {
+  codexContinuationIdentity,
+  codexHomeLaunchArgs,
+  materializeCodexShadowHome,
+  resolveCodexHomeLayout,
+  withCodexSqliteHome,
+} from "./CodexHomeLayout.ts";
 import { makeManagedCodexProvider } from "./CodexManagedProvider.ts";
 import { makeCodexCliAuth } from "../CodexCliAuth.ts";
 import { codexUsageReader } from "./codexUsage.ts";

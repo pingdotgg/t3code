@@ -3,8 +3,18 @@ import type { M } from "gt-i18n";
 import type { CheckpointScopeId, RunId } from "@t2code/contracts/baseSchemas";
 import type { ThreadTurnRepositoryDiff } from "@t2code/contracts/checkpointDiff";
 import type { VcsStatusResult } from "@t2code/contracts/git";
-import { repositoryRewindCheckpoint, type OrchestrationV2Checkpoint, type OrchestrationV2CheckpointFileTotals, type OrchestrationV2CheckpointScope, type OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
-import { TASK_FOLDER_DEFAULT_REPOSITORIES_MAX, type TaskFolder, type WorkspaceFolder } from "@t2code/contracts/workspaceFolders";
+import {
+  repositoryRewindCheckpoint,
+  type OrchestrationV2Checkpoint,
+  type OrchestrationV2CheckpointFileTotals,
+  type OrchestrationV2CheckpointScope,
+  type OrchestrationV2ThreadProjection,
+} from "@t2code/contracts/orchestrationV2";
+import {
+  TASK_FOLDER_DEFAULT_REPOSITORIES_MAX,
+  type TaskFolder,
+  type WorkspaceFolder,
+} from "@t2code/contracts/workspaceFolders";
 import { quoteGitPatchPath, unquoteGitPatchPath } from "@t2code/shared/gitPatchPath";
 import { fileBasename, isAbsolutePath } from "@t2code/shared/path";
 

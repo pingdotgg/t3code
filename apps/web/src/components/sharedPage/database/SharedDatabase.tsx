@@ -2,12 +2,14 @@ import { useGT, T } from "gt-react";
 import {
   SPACE_PAGE_SHARE_ASSET_PARAM,
   SPACE_PAGE_SHARE_ASSET_ROUTE,
-  SPACE_PAGE_SHARE_BLOCK_PARAM,
   SPACE_PAGE_SHARE_PAGE_PARAM,
   SPACE_PAGE_SHARE_PARAM,
+} from "@t2code/contracts/spacePageShare";
+import {
+  SPACE_PAGE_SHARE_BLOCK_PARAM,
   SPACE_PAGE_SHARE_ROW_PARAM,
   SPACE_PAGE_SHARE_VIEW_PARAM,
-} from "@t2code/contracts";
+} from "@t2code/contracts/spacePageShareDatabase";
 import { useState, type MouseEvent } from "react";
 
 import { Skeleton } from "~/components/ui/skeleton";

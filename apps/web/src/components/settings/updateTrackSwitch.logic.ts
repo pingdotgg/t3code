@@ -1,5 +1,9 @@
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
-import type { DesktopBridge, DesktopUpdateChannel, DesktopUpdateState } from "@t2code/contracts/ipc";
+import type {
+  DesktopBridge,
+  DesktopUpdateChannel,
+  DesktopUpdateState,
+} from "@t2code/contracts/ipc";
 import { acceptsTrackSwitchRelease } from "@t2code/shared/cliRelease";
 import { mSource, getMessages, msg } from "gt-react";
 

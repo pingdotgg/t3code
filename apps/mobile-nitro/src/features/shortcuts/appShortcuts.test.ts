@@ -1,6 +1,12 @@
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { buildAppShortcutItems, createRecentThreadShortcuts, shortcutHref, withRecentThreadShortcut, type RecentThreadShortcut } from "./appShortcuts.ts";
+import {
+  buildAppShortcutItems,
+  createRecentThreadShortcuts,
+  shortcutHref,
+  withRecentThreadShortcut,
+  type RecentThreadShortcut,
+} from "./appShortcuts.ts";
 
 function thread(env: string, id: string, title: string): RecentThreadShortcut {
   return {

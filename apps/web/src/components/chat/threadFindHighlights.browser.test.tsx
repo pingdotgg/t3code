@@ -2,7 +2,12 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
 
-import { collectFindRuns, collectThreadFindRanges, findRunRange, useThreadFindHighlights } from "./threadFindHighlights";
+import {
+  collectFindRuns,
+  collectThreadFindRanges,
+  findRunRange,
+  useThreadFindHighlights,
+} from "./threadFindHighlights";
 import { readThreadFindPosition } from "./threadFindPosition";
 
 function row(html: string) {

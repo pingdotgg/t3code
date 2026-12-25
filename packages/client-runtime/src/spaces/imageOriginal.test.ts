@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vite-plus/test";
-import { EnvironmentId } from "@t2code/contracts";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { SpacePageId } from "@t2code/contracts/spaces";
 import {
   decodeSpaceImageRecord,

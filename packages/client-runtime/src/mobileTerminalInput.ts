@@ -1,5 +1,9 @@
 import type { ExecutionEnvironmentPlatformOs } from "@t2code/contracts/environment";
-import { chunkTerminalWrite, terminalWritePhase, type TerminalWriteInput } from "@t2code/contracts/terminal";
+import {
+  chunkTerminalWrite,
+  terminalWritePhase,
+  type TerminalWriteInput,
+} from "@t2code/contracts/terminal";
 
 export type PendingModifier = "ctrl" | "meta";
 export type HostPlatform = "mac" | "linux" | "windows" | "unknown";

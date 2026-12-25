@@ -7,11 +7,25 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
 import { cn } from "~/lib/utils";
-import { PIERRE_TREE_UNSAFE_CSS, pierreTreeStyle, titleClippedPierreTreeRow } from "~/pierre-tree-theme";
+import {
+  PIERRE_TREE_UNSAFE_CSS,
+  pierreTreeStyle,
+  titleClippedPierreTreeRow,
+} from "~/pierre-tree-theme";
 
-import { areAllDirectoriesExpanded, setAllDirectoriesExpanded, subscribeOncePerTask } from "../files/fileTreeExpansion";
+import {
+  areAllDirectoriesExpanded,
+  setAllDirectoriesExpanded,
+  subscribeOncePerTask,
+} from "../files/fileTreeExpansion";
 import { Button } from "../ui/button";
-import { buildDiffFileTreeUpdates, compareDiffFileTreeEntries, diffFileTreeModel, diffFileTreePositions, type DiffFileTreeEntry } from "./diffFileTree.logic";
+import {
+  buildDiffFileTreeUpdates,
+  compareDiffFileTreeEntries,
+  diffFileTreeModel,
+  diffFileTreePositions,
+  type DiffFileTreeEntry,
+} from "./diffFileTree.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export type { DiffFileTreeEntry } from "./diffFileTree.logic";

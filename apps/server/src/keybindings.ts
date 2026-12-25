@@ -1,5 +1,17 @@
-import { KeybindingRule, KeybindingsConfigError, KeybindingShortcut, KeybindingWhenNode, MAX_KEYBINDINGS_COUNT, ResolvedKeybindingRule, ResolvedKeybindingsConfig } from "@t2code/contracts/keybindings";
-import { type ServerRemoveKeybindingInput, type ServerUpsertKeybindingInput, ServerConfigIssue } from "@t2code/contracts/server";
+import {
+  KeybindingRule,
+  KeybindingsConfigError,
+  KeybindingShortcut,
+  KeybindingWhenNode,
+  MAX_KEYBINDINGS_COUNT,
+  ResolvedKeybindingRule,
+  ResolvedKeybindingsConfig,
+} from "@t2code/contracts/keybindings";
+import {
+  type ServerRemoveKeybindingInput,
+  type ServerUpsertKeybindingInput,
+  ServerConfigIssue,
+} from "@t2code/contracts/server";
 import * as Array from "effect/Array";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
@@ -28,7 +40,14 @@ import { watchDirectoryReplacements } from "./watchDirectoryReplacements.ts";
 import { writeFileStringAtomically } from "@t2code/shared/atomicWrite";
 import { resolveSymlinkTarget } from "@t2code/shared/symlink";
 import { fromJsonStringPretty, fromLenientJson } from "@t2code/shared/schemaJson";
-import { DEFAULT_KEYBINDINGS, mergeWithDefaultKeybindings, compileResolvedKeybindingRule, compileResolvedKeybindingsConfig, parseKeybindingShortcut, parseKeybindingWhenExpression } from "@t2code/shared/keybindings";
+import {
+  DEFAULT_KEYBINDINGS,
+  mergeWithDefaultKeybindings,
+  compileResolvedKeybindingRule,
+  compileResolvedKeybindingsConfig,
+  parseKeybindingShortcut,
+  parseKeybindingWhenExpression,
+} from "@t2code/shared/keybindings";
 
 export const ResolvedKeybindingFromConfig = KeybindingRule.pipe(
   Schema.decodeTo(

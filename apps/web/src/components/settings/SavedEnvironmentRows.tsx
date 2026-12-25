@@ -2,22 +2,53 @@ import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 
 import { managedCapabilityDenial } from "@t2code/client-runtime/contract-labels";
 import { SessionPermissions } from "./SessionPermissions";
-import { CheckIcon, ChevronRightIcon, ChevronsLeftRightEllipsisIcon, EllipsisIcon, PencilIcon, PinIcon, PinOffIcon, RouteIcon, XIcon } from "lucide-react";
+import {
+  CheckIcon,
+  ChevronRightIcon,
+  ChevronsLeftRightEllipsisIcon,
+  EllipsisIcon,
+  PencilIcon,
+  PinIcon,
+  PinOffIcon,
+  RouteIcon,
+  XIcon,
+} from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useEffectEvent, useState } from "react";
-import { AuthRelayWriteScope } from "@t2code/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthRelayWriteScope } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { connectReachabilityHelpUrl, formatConnectReachable } from "@t2code/contracts/environmentHttp";
+import {
+  connectReachabilityHelpUrl,
+  formatConnectReachable,
+} from "@t2code/contracts/environmentHttp";
 import { resolveEnvironmentMachineKind } from "@t2code/contracts/server";
-import { AuthOrchestrationOperateScope } from "@t2code/contracts";
-import { connectionRoutes, hasSavedBearerRoute, connectionErrorText, connectionStatusText, environmentMcpUrl, localEnvironmentMcpUrl, type ConnectionCatalogEntry } from "@t2code/client-runtime/connection";
+import {
+  connectionRoutes,
+  hasSavedBearerRoute,
+  connectionErrorText,
+  connectionStatusText,
+  environmentMcpUrl,
+  localEnvironmentMcpUrl,
+  type ConnectionCatalogEntry,
+} from "@t2code/client-runtime/connection";
 import * as Option from "effect/Option";
 import { mSource, Var, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { type MessageResolver } from "../../i18n/messages";
 
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { Spinner } from "../ui/spinner";
-import { AlertDialog, AlertDialogClose, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogPopup, AlertDialogTitle } from "../ui/alert-dialog";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "../ui/alert-dialog";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { cn } from "../../lib/utils";
 import { SettingsRow } from "./settingsLayout";
@@ -25,7 +56,11 @@ import { useSearchableSetting } from "./settingsSearch";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
 import { EnvironmentRoutesList } from "./EnvironmentRoutesList";
 import { RenameEnvironmentDialog } from "./RenameEnvironmentDialog";
-import { ConnectionDiagnosisPanel, ConnectionDiagnosisSummary, useConnectionDiagnosis } from "./ConnectionDiagnosisDetails";
+import {
+  ConnectionDiagnosisPanel,
+  ConnectionDiagnosisSummary,
+  useConnectionDiagnosis,
+} from "./ConnectionDiagnosisDetails";
 import { usePreparedConnection } from "~/state/session";
 import { useEnvironmentSessionState } from "~/state/session";
 import { Input } from "../ui/input";
@@ -37,7 +72,11 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Button, InlineButton } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
-import { resolveServerConfigVersionMismatch, resolveServerSelfUpdateCapability, supportsDesktopAppUpdate } from "~/versionSkew";
+import {
+  resolveServerConfigVersionMismatch,
+  resolveServerSelfUpdateCapability,
+  supportsDesktopAppUpdate,
+} from "~/versionSkew";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useT2ConnectTurnOn } from "~/cloud/useT2ConnectTurnOn";
 import { accessSettingTarget, tunnelOffQuestion } from "@t2code/client-runtime/access-settings";
@@ -45,7 +84,7 @@ import { requestConfirmDialog } from "~/confirmDialog";
 import { useAccessSettingsEnvironment } from "./AccessSettingsSection";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
 import { usePrimaryCloudLinkState } from "~/cloud/cloudLinkState";
-import { t2ConnectMcpUrl } from "@t2code/client-runtime/t3-connect-state";
+import { t2ConnectMcpUrl } from "@t2code/client-runtime/t2-connect-state";
 import { useManagedTunnelUsage } from "~/cloud/managedRelayState";
 import { useT2ConnectAccountPage } from "../clerk/T2ConnectAccountPages";
 import { TunnelLimitAlert, TunnelUsageMeter, TunnelUsageMeterSkeleton } from "../cloud/TunnelUsage";
@@ -58,7 +97,11 @@ import { useManagedPolicy } from "~/state/managedPolicy";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useUpdateEnvironmentSettings } from "~/hooks/useSettings";
 import { serverEnvironment } from "~/state/server";
-import { OutdatedServerUpdateAction, ServerUpdateAction, ServerUpdateProgress } from "../ServerUpdateAction";
+import {
+  OutdatedServerUpdateAction,
+  ServerUpdateAction,
+  ServerUpdateProgress,
+} from "../ServerUpdateAction";
 import { CloudEnvironmentConnectRows } from "../cloud/CloudEnvironmentConnectList";
 import { useT2ConnectAuthPrompt } from "../clerk/useT2ConnectAuthPrompt";
 

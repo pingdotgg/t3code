@@ -1,5 +1,10 @@
 import { parseNewThreadLink } from "@t2code/client-runtime/prompt-links";
-import { type LinkedPrompt, promptLinkAppPath, promptLinkDeepLink, promptLinkRepositoryName } from "@t2code/shared/promptLinks";
+import {
+  type LinkedPrompt,
+  promptLinkAppPath,
+  promptLinkDeepLink,
+  promptLinkRepositoryName,
+} from "@t2code/shared/promptLinks";
 import { parseThreadLinkPrompt } from "@t2code/shared/promptLinksCopy";
 import { useRouter } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
@@ -27,7 +32,7 @@ type Opener = typeof Opener.Type;
 // A reload, a tab the browser discarded, and Back all return to the same history entry, while
 // following the link again creates a new one. Only the new visit should launch the app.
 const launchedStorageKey = (historyEntryKey: string) =>
-  `t3code:prompt-link-launched:${historyEntryKey}`;
+  `t2code:prompt-link-launched:${historyEntryKey}`;
 
 function wasLaunched(historyEntryKey: string | undefined): boolean {
   if (!historyEntryKey) return false;

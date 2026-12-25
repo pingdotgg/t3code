@@ -1,7 +1,10 @@
 import * as NodeAssert from "node:assert/strict";
 import { describe, it } from "vite-plus/test";
 
-import { buildCodexAdditionalContext, CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES } from "./CodexDeveloperInstructions.ts";
+import {
+  buildCodexAdditionalContext,
+  CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES,
+} from "./CodexDeveloperInstructions.ts";
 
 describe("buildCodexAdditionalContext", () => {
   it("keeps every entry within Codex's per-entry cap with browser and device tools", () => {

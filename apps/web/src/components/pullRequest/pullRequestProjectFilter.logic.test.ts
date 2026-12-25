@@ -1,5 +1,4 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import { EnvironmentId, ProjectId } from "@t2code/contracts";
+import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { findScopedProject } from "./pullRequestList.logic";

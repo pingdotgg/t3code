@@ -1,9 +1,24 @@
 import type { PreviewViewportSetting, PreviewViewportSize } from "@t2code/contracts/preview";
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 
 import { useStableCallback } from "../hooks/useStableCallback";
 import { type BrowserViewportTarget, commitBrowserViewportChange } from "./browserViewportActions";
-import { browserViewportSettingKey, resizeBrowserViewportFromRail, resizeFreeformViewport, resolveBrowserDeviceViewportArea, resolveBrowserDeviceViewportLayout, resolveBrowserViewportLayout, type BrowserViewportResizeDirection } from "./browserViewportLayout";
+import {
+  browserViewportSettingKey,
+  resizeBrowserViewportFromRail,
+  resizeFreeformViewport,
+  resolveBrowserDeviceViewportArea,
+  resolveBrowserDeviceViewportLayout,
+  resolveBrowserViewportLayout,
+  type BrowserViewportResizeDirection,
+} from "./browserViewportLayout";
 import { isPressMove } from "~/lib/pressPointer";
 
 interface ViewportDrag extends PreviewViewportSize {

@@ -1,6 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
-import { type AtomCommandResult, isAtomCommandInterrupted, runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
 import type { ChatAttachment } from "@t2code/contracts/chatAttachment";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";

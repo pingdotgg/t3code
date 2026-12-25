@@ -215,12 +215,12 @@ describe("parseAppLink", () => {
       kind: "settings",
       screen: { name: "ServerSettings", page: "threads" },
     });
-    expect(parseAppLink("https://app.t3.codes/settings/voice/advanced")).toEqual({
+    expect(parseAppLink("https://app.t2.codes/settings/voice/advanced")).toEqual({
       kind: "settings",
       screen: { name: "VoiceAdvanced" },
     });
     expect(parseAppLink("t2code://new/project")).toEqual({ kind: "new-chat" });
-    expect(parseAppLink("https://app.t3.codes/new/project?prompt=Start+app")).toEqual({
+    expect(parseAppLink("https://app.t2.codes/new/project?prompt=Start+app")).toEqual({
       kind: "new-chat",
       promptSearch: "prompt=Start+app",
     });

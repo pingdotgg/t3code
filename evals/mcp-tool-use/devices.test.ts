@@ -8,9 +8,28 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { AGENT_DEVICE_SHELL, agentDeviceSessionError, agentDeviceSessions, describeSessions, deviceFailure, type LauncherTarget, makeDeviceTools, type ShellCall } from "./devices.ts";
-import { buildBase, buildMessages, cannedOutput, makeSample, McpToolUseCase, shellRequest, t2SubagentContext, t2SystemAppend, withDevices } from "./run.ts";
-import { DeviceOperationError, LOCAL_DEVICE_HOST_ID } from "@t2code/contracts";
+import {
+  AGENT_DEVICE_SHELL,
+  agentDeviceSessionError,
+  agentDeviceSessions,
+  describeSessions,
+  deviceFailure,
+  type LauncherTarget,
+  makeDeviceTools,
+  type ShellCall,
+} from "./devices.ts";
+import {
+  buildBase,
+  buildMessages,
+  cannedOutput,
+  makeSample,
+  McpToolUseCase,
+  shellRequest,
+  t2SubagentContext,
+  t2SystemAppend,
+  withDevices,
+} from "./run.ts";
+import { DeviceOperationError, LOCAL_DEVICE_HOST_ID } from "@t2code/contracts/device";
 
 const MAC = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const IPHONE = "BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB";

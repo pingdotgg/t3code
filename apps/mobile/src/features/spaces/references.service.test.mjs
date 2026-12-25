@@ -6,12 +6,10 @@ import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Cause from "effect/Cause";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
-import {
-  EnvironmentId,
-  ComposerContextId,
-  AuthOrchestrationReadScope,
-  WS_METHODS,
-} from "../../../../../packages/contracts/src/index.ts";
+import { EnvironmentId } from "../../../../../packages/contracts/src/baseSchemas.ts";
+import { ComposerContextId } from "../../../../../packages/contracts/src/composerContext.ts";
+import { AuthOrchestrationReadScope } from "../../../../../packages/contracts/src/auth.ts";
+import { WS_METHODS } from "../../../../../packages/contracts/src/rpc.ts";
 import { createSpacesEnvironmentAtoms } from "../../../../../packages/client-runtime/src/state/spaces.ts";
 import { runAtomCommand } from "../../../../../packages/client-runtime/src/state/runtime.ts";
 import { createEnvironmentSessionAtoms } from "../../../../../packages/client-runtime/src/state/session.ts";

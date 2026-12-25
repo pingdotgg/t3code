@@ -1,13 +1,28 @@
 import { AuthStandardClientScopes } from "@t2code/contracts/auth";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import type { DesktopBridge, DesktopSshEnvironmentBootstrap, DesktopSshEnvironmentTarget } from "@t2code/contracts/ipc";
+import type {
+  DesktopBridge,
+  DesktopSshEnvironmentBootstrap,
+  DesktopSshEnvironmentTarget,
+} from "@t2code/contracts/ipc";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { afterEach, vi } from "vite-plus/test";
-import { ConnectionBlockedError, ConnectionTransientError } from "@t2code/client-runtime/connection";
+import {
+  ConnectionBlockedError,
+  ConnectionTransientError,
+} from "@t2code/client-runtime/connection";
 
-import { canRetainCachedPlatformRegistrationAfterRefreshFailure, canReuseCachedPlatformRegistration, isRejectedSecondaryBootstrap, nextRejectedSecondaryBootstrap, prepareDesktopSshEnvironment, provisionDesktopSshEnvironment, secondaryRegistrationsToRetainAfterTopologyRead } from "./platform.ts";
+import {
+  canRetainCachedPlatformRegistrationAfterRefreshFailure,
+  canReuseCachedPlatformRegistration,
+  isRejectedSecondaryBootstrap,
+  nextRejectedSecondaryBootstrap,
+  prepareDesktopSshEnvironment,
+  provisionDesktopSshEnvironment,
+  secondaryRegistrationsToRetainAfterTopologyRead,
+} from "./platform.ts";
 import { APP_VERSION } from "../branding.ts";
 
 const TARGET: DesktopSshEnvironmentTarget = {

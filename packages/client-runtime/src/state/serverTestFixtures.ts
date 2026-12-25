@@ -1,4 +1,5 @@
-import { EnvironmentId, type ServerConfig } from "@t2code/contracts";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ServerConfig } from "@t2code/contracts/server";
 import * as Effect from "effect/Effect";
 
 import { PrimaryConnectionTarget } from "../connection/model.ts";

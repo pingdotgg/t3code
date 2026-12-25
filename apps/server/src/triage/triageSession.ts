@@ -12,7 +12,12 @@ import * as BootService from "../cloud/bootService.ts";
 import * as ManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
 import type * as ServerConfig from "../config.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
-import { buildTriageContext, buildTriageSeedPrompt, type TriageEntry, type TriageSourceClone } from "./triagePrompt.ts";
+import {
+  buildTriageContext,
+  buildTriageSeedPrompt,
+  type TriageEntry,
+  type TriageSourceClone,
+} from "./triagePrompt.ts";
 
 export const describeServerProcess = Effect.fn("triage.describeServerProcess")(function* (
   serverRuntimeStatePath: string,

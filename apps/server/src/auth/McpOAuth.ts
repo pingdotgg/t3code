@@ -1,4 +1,22 @@
-import { AuthAccessWriteScope, AuthMcpRegistrationError, AuthMcpTokenError, AuthOrchestrationOperateScope, AuthOrchestrationReadScope, MCP_PEER_LINK_SOFTWARE_ID, mcpClientScopes, parseMcpApprovalCode, type AuthMcpApprovalDecision, type AuthMcpAuthorizationRequest, type AuthMcpAuthorizationServerMetadata, type AuthMcpClientRegistration, type AuthMcpProtectedResourceMetadata, type AuthMcpTokenRequest, type AuthMcpTokenResult, type AuthMcpClientAccess, type AuthEnvironmentScope } from "@t2code/contracts/auth";
+import {
+  AuthAccessWriteScope,
+  AuthMcpRegistrationError,
+  AuthMcpTokenError,
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  MCP_PEER_LINK_SOFTWARE_ID,
+  mcpClientScopes,
+  parseMcpApprovalCode,
+  type AuthMcpApprovalDecision,
+  type AuthMcpAuthorizationRequest,
+  type AuthMcpAuthorizationServerMetadata,
+  type AuthMcpClientRegistration,
+  type AuthMcpProtectedResourceMetadata,
+  type AuthMcpTokenRequest,
+  type AuthMcpTokenResult,
+  type AuthMcpClientAccess,
+  type AuthEnvironmentScope,
+} from "@t2code/contracts/auth";
 import { managedCapabilityDenial } from "@t2code/contracts/managedPolicy";
 import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
 import { DEFAULT_HOSTED_APP_URL } from "@t2code/shared/connectAuth";
@@ -25,7 +43,12 @@ import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as PayloadSigner from "./PayloadSigner.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
-import { base64UrlDecodeUtf8, base64UrlEncode, deriveAuthClientMetadata, timingSafeEqualBase64Url } from "./utils.ts";
+import {
+  base64UrlDecodeUtf8,
+  base64UrlEncode,
+  deriveAuthClientMetadata,
+  timingSafeEqualBase64Url,
+} from "./utils.ts";
 import { requestUrl } from "../requestUrl.ts";
 
 // Request-derived origins support loopback, Tailscale and tunnels.
@@ -614,7 +637,7 @@ export const layerMcpClientAuthenticator = Layer.effect(
       ),
     );
     const connectAllowed = ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy);
-    // Without T3 Connect the hosted app cannot reach this server; link to the origin the client used.
+    // Without T2 Connect the hosted app cannot reach this server; link to the origin the client used.
     const threadLinkOrigin = (request: HttpServerRequest.HttpServerRequest) =>
       connectAllowed ? hostedAppUrl : requestUrls(request).issuer;
     return McpHttpServer.McpClientAuthenticator.of({

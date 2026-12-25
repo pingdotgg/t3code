@@ -11,7 +11,14 @@ import * as Flag from "effect/cli/Flag";
 import * as Workflows from "../workflows/Workflows.ts";
 import { WorkflowRun, WorkflowStep } from "../workflows/WorkflowStore.ts";
 import { projectLocationFlags } from "./config.ts";
-import { jsonFlag, printJson, reportThreadErrors, type ThreadTools, ThreadUsageError, withThreadTools } from "./thread.ts";
+import {
+  jsonFlag,
+  printJson,
+  reportThreadErrors,
+  type ThreadTools,
+  ThreadUsageError,
+  withThreadTools,
+} from "./thread.ts";
 
 const RunResult = Schema.Struct({ run: WorkflowRun, steps: Schema.Array(WorkflowStep) });
 const RunsResult = Schema.Struct({

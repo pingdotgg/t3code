@@ -44,10 +44,22 @@ import { lock } from "proper-lockfile";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { ANTIGRAVITY_CLI_MANIFEST_BASE, antigravityCliTarget, parseAntigravityCliRelease, type AntigravityCliReleaseAsset } from "./antigravityCliRelease.ts";
+import {
+  ANTIGRAVITY_CLI_MANIFEST_BASE,
+  antigravityCliTarget,
+  parseAntigravityCliRelease,
+  type AntigravityCliReleaseAsset,
+} from "./antigravityCliRelease.ts";
 import { antigravityServesT2Code } from "./acp/AntigravityConfig.ts";
-import { buildAntigravityAcpSpawnInput, prepareAntigravityProfile } from "./antigravityAuthSupport.ts";
-import { isLauncherExecutable, localBinaryFingerprint, makeLocalBinaryProbeCache } from "./localBinaryProbe.ts";
+import {
+  buildAntigravityAcpSpawnInput,
+  prepareAntigravityProfile,
+} from "./antigravityAuthSupport.ts";
+import {
+  isLauncherExecutable,
+  localBinaryFingerprint,
+  makeLocalBinaryProbeCache,
+} from "./localBinaryProbe.ts";
 
 const DRIVER = ProviderDriverKind.make("antigravity");
 const DOWNLOAD_TIMEOUT = "45 minutes";

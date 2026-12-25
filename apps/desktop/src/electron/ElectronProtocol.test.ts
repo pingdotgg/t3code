@@ -1,10 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Act as the Vite plugin with a real ML-DSA key.
 import * as NodeCrypto from "node:crypto";
 import { assert, describe, it } from "@effect/vitest";
-import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import {
   DESKTOP_FRONTEND_HEADER,
   DESKTOP_FRONTEND_HEARTBEAT_MS,
@@ -18,6 +16,13 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 import { beforeEach, vi } from "vite-plus/test";
+import * as ElectronProtocol from "./ElectronProtocol.ts";
+import * as DesktopCustomFrontend from "../app/DesktopCustomFrontend.ts";
+import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
+import * as DesktopWindow from "../window/DesktopWindow.ts";
+import * as ElectronDialog from "./ElectronDialog.ts";
+import * as Cause from "effect/Cause";
+import * as Fiber from "effect/Fiber";
 
 const { handleMock, netFetchMock, unhandleMock } = vi.hoisted(() => ({
   handleMock: vi.fn(),
@@ -29,12 +34,6 @@ vi.mock("electron", () => ({
   net: { fetch: netFetchMock },
   protocol: { handle: handleMock, unhandle: unhandleMock },
 }));
-
-import * as ElectronProtocol from "./ElectronProtocol.ts";
-import * as DesktopCustomFrontend from "../app/DesktopCustomFrontend.ts";
-import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
-import * as DesktopWindow from "../window/DesktopWindow.ts";
-import * as ElectronDialog from "./ElectronDialog.ts";
 
 const layerProtocol = ElectronProtocol.layer.pipe(Layer.provide(NodeServices.layer));
 

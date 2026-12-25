@@ -1,4 +1,10 @@
-import { pullRequestConversationThreads, type PullRequestActivity, type PullRequestActor, type PullRequestComment, type PullRequestConversationThread } from "@t2code/contracts/pullRequest";
+import {
+  pullRequestConversationThreads,
+  type PullRequestActivity,
+  type PullRequestActor,
+  type PullRequestComment,
+  type PullRequestConversationThread,
+} from "@t2code/contracts/pullRequest";
 import type { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 
 export interface ActivityFilter {

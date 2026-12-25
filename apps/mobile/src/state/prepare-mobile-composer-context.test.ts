@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vite-plus/test";
-import { ComposerContextId, EnvironmentId } from "@t2code/contracts";
+import { ComposerContextId } from "@t2code/contracts/composerContext";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { SpacePageId } from "@t2code/contracts/spaces";
 const state = vi.hoisted(() => ({
   capability: { version: 2, features: {} as { contextCapture?: true } },

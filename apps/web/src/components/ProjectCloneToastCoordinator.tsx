@@ -1,7 +1,11 @@
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import { useParams } from "@tanstack/react-router";
 import { scopedProjectKey, scopeProjectRef } from "@t2code/client-runtime/environment";
-import { type AtomCommandResult, isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import { projectCloneDisplayName, type ProjectCloneSnapshot } from "@t2code/contracts/projectClone";
 import { projectCloneProgressSummary } from "@t2code/client-runtime/contract-labels";
@@ -11,7 +15,13 @@ import { getMessages, useLocale, useMessages, msg } from "gt-react";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useRemoveClonedProject } from "../hooks/useRemoveClonedProject";
 import { useEnvironmentIdentities } from "../state/environments";
-import { isProjectCloneToastSilenced, silenceProjectCloneToasts, unsilenceProjectCloneToasts, useEnvironmentProjectClones, useProjectCloneToastHolds } from "../state/projectClones";
+import {
+  isProjectCloneToastSilenced,
+  silenceProjectCloneToasts,
+  unsilenceProjectCloneToasts,
+  useEnvironmentProjectClones,
+  useProjectCloneToastHolds,
+} from "../state/projectClones";
 import { sourceControlEnvironment } from "../state/sourceControl";
 import { useAtomCommand } from "../state/use-atom-command";
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";

@@ -1,7 +1,7 @@
 import { useGT } from "gt-react-native";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { commentsSupported, groupSpaceCommentThreads } from "@t2code/client-runtime/spaces";
 import type { SpacePageId } from "@t2code/contracts/spaces";
 import { useState } from "react";

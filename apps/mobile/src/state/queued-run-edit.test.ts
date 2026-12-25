@@ -2,12 +2,27 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import * as Atom from "effect/reactivity/Atom";
 import { MessageId, RunId } from "@t2code/contracts/baseSchemas";
 import { ChatAttachmentId, type ChatAttachment } from "@t2code/contracts/chatAttachment";
-import { ComposerContextId, type ComposerContextRecord, type OrchestrationMessageContext } from "@t2code/contracts/composerContext";
+import {
+  ComposerContextId,
+  type ComposerContextRecord,
+  type OrchestrationMessageContext,
+} from "@t2code/contracts/composerContext";
 import { formatComposerContextReference } from "@t2code/shared/composerContextReferences";
 import { appAtomRegistry } from "./atom-registry";
-import { beginQueuedRunEdit, getQueuedRunEdit, queuedEditDraftKey, resolveQueuedEditPayload, type QueuedRunEdit } from "./queued-run-edit";
+import {
+  beginQueuedRunEdit,
+  getQueuedRunEdit,
+  queuedEditDraftKey,
+  resolveQueuedEditPayload,
+  type QueuedRunEdit,
+} from "./queued-run-edit";
 import { threadComposerErrorsAtom } from "./thread-composer-error";
-import { flushComposerDrafts, getComposerDraftSnapshot, setComposerDraftText, waitForComposerDraftsLoaded } from "./use-composer-drafts";
+import {
+  flushComposerDrafts,
+  getComposerDraftSnapshot,
+  setComposerDraftText,
+  waitForComposerDraftsLoaded,
+} from "./use-composer-drafts";
 
 vi.mock("../components/ui/Dialog", () => ({ alert: vi.fn() }));
 vi.mock("./session", () => ({ readEnvironmentScope: () => false }));

@@ -1,9 +1,39 @@
 import * as NodeSqlite from "node:sqlite";
 
 import { assert, it, vi } from "@effect/vitest";
-import { EnvironmentId, EventId, GuestShareId, CommandId, CheckpointId, ContextTransferId, CheckpointRef, CheckpointScopeId, ContextHandoffId, MessageId, NodeId, PlanId, ProjectId, ProviderSessionId, ProviderThreadId, ProviderTurnId, RuntimeRequestId, RunAttemptId, RunId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  EventId,
+  GuestShareId,
+  CommandId,
+  CheckpointId,
+  ContextTransferId,
+  CheckpointRef,
+  CheckpointScopeId,
+  ContextHandoffId,
+  MessageId,
+  NodeId,
+  PlanId,
+  ProjectId,
+  ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RuntimeRequestId,
+  RunAttemptId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import { type OrchestrationV2DelegatedFrom, type OrchestrationV2DomainEvent, type OrchestrationV2TurnItem, type OrchestrationV2ThreadHistoryPage, type OrchestrationV2ThreadShellSnapshot, isLiveSubagentShell, isListedThreadLineage } from "@t2code/contracts/orchestrationV2";
+import {
+  type OrchestrationV2DelegatedFrom,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2TurnItem,
+  type OrchestrationV2ThreadHistoryPage,
+  type OrchestrationV2ThreadShellSnapshot,
+  isLiveSubagentShell,
+  isListedThreadLineage,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -26,12 +56,38 @@ import { MCP_APP_OUTPUT_KEY } from "@t2code/shared/mcpApp";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
-import { buildBoundedThreadProjection, decodeThreadHistoryCursor, encodeThreadHistoryCursor, OLDER_THREAD_HISTORY_PAGE_POLICY, projectedRowEncodedBytes, selectHistoryPageFromCursor, THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT, THREAD_HISTORY_PAGE_POLICY, THREAD_HISTORY_SNAPSHOT_ROW_LIMIT, THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT } from "./threadHistoryPaging.ts";
+import {
+  buildBoundedThreadProjection,
+  decodeThreadHistoryCursor,
+  encodeThreadHistoryCursor,
+  OLDER_THREAD_HISTORY_PAGE_POLICY,
+  projectedRowEncodedBytes,
+  selectHistoryPageFromCursor,
+  THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT,
+  THREAD_HISTORY_PAGE_POLICY,
+  THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+  THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT,
+} from "./threadHistoryPaging.ts";
 import { buildBoundedThreadStreamSnapshot } from "./ThreadStream.ts";
 import { PULL_REQUEST_WATCH_CANDIDATE_CONDITION } from "./pullRequestWatch.ts";
 
 import { layerReaderDatabase, traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
-import { makeDynamicToolItem, makeMessage, makeNode, makeProviderSession, makeProviderThread, makeRun, makeThread, makeTurnItem, messageUpdatedEvent, nodeUpdatedEvent, providerThreadUpdatedEvent, runEvent, threadCreatedEvent, turnItemUpdatedEvent } from "../../testkit/PersistenceFixtures.ts";
+import {
+  makeDynamicToolItem,
+  makeMessage,
+  makeNode,
+  makeProviderSession,
+  makeProviderThread,
+  makeRun,
+  makeThread,
+  makeTurnItem,
+  messageUpdatedEvent,
+  nodeUpdatedEvent,
+  providerThreadUpdatedEvent,
+  runEvent,
+  threadCreatedEvent,
+  turnItemUpdatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 
 declare module "node:sqlite" {
   interface StatementSync {
@@ -2463,7 +2519,7 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
       parentCheckpointId: null,
       ordinalWithinScope: 1,
       appRunOrdinal: 1,
-      ref: CheckpointRef.make("refs/t3/settled-leaf-nodes/1"),
+      ref: CheckpointRef.make("refs/t2/settled-leaf-nodes/1"),
       status: "ready",
       files: [],
       capturedAt: now,
@@ -3458,7 +3514,7 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
     const store = yield* ProjectionStore.ProjectionStoreV2;
     const now = yield* DateTime.now;
     const projectId = ProjectId.make("project:family");
-    const worktreePath = "/repo/.t3/worktrees/family";
+    const worktreePath = "/repo/.t2/worktrees/family";
     const id = (name: string) => ThreadId.make(`thread:family:${name}`);
     const payloadOf = (input: {
       readonly name: string;
@@ -4219,7 +4275,7 @@ it.effect("a fork's bounded snapshot pages into an inherited turn longer than a 
 it.effect("a long turn opens with its prompt, then a gap, then its latest rows", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
-    const at = DateTime.makeUnsafe(Date.UTC(2026, 11, 11, 12));
+    const at = DateTime.makeUnsafe(Date.UTC(2026, 11, 13, 12));
     const instanceId = ProviderInstanceId.make("codex");
     const modelSelection = { instanceId, model: "gpt-5.5" };
     const threadId = ThreadId.make("thread:prompt-gap");
@@ -5168,7 +5224,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           parentCheckpointId: null,
           ordinalWithinScope: 0,
           appRunOrdinal: null,
-          ref: CheckpointRef.make("refs/t3/bounded-sql-history/0"),
+          ref: CheckpointRef.make("refs/t2/bounded-sql-history/0"),
           status: "ready",
           files: [],
           capturedAt: now,
@@ -5214,7 +5270,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           parentCheckpointId: null,
           ordinalWithinScope: 1_000,
           appRunOrdinal: null,
-          ref: CheckpointRef.make("refs/t3/bounded-sql-history/repository/1000"),
+          ref: CheckpointRef.make("refs/t2/bounded-sql-history/repository/1000"),
           status: "ready",
           files: [{ path: "src/main.ts", kind: "modified", additions: 1, deletions: 0 }],
           capturedAt: now,

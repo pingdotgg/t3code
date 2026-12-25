@@ -1,5 +1,14 @@
-import { type BrowserImportInput, type BrowserImportResult, type BrowserImportSource, type BrowserImportUnavailableReason, BrowserImportFailureReason } from "@t2code/contracts/browserImport";
-import { type ManagedPolicyDocument, managedPolicyDeniedMessage } from "@t2code/contracts/managedPolicy";
+import {
+  type BrowserImportInput,
+  type BrowserImportResult,
+  type BrowserImportSource,
+  type BrowserImportUnavailableReason,
+  BrowserImportFailureReason,
+} from "@t2code/contracts/browserImport";
+import {
+  type ManagedPolicyDocument,
+  managedPolicyDeniedMessage,
+} from "@t2code/contracts/managedPolicy";
 import * as Context from "effect/Context";
 import type { Session } from "electron";
 import * as Effect from "effect/Effect";
@@ -19,7 +28,16 @@ import { ChromiumCookieReadError, readChromiumCookies } from "./ChromiumCookies.
 import type { CookieReadResult } from "./CookieDatabase.ts";
 import { FirefoxCookieReadError, readFirefoxCookies } from "./FirefoxCookies.ts";
 import { readSafariCookies, safariAccessDenied, SafariCookieReadError } from "./SafariCookies.ts";
-import { BROWSER_IMPORT_SOURCES, resolveCookieDatabase, isSourceInstalled, isSourceRunning, listSourceProfiles, sourcePathContext, type BrowserImportPathContext, type BrowserImportSourceDefinition } from "./Sources.ts";
+import {
+  BROWSER_IMPORT_SOURCES,
+  resolveCookieDatabase,
+  isSourceInstalled,
+  isSourceRunning,
+  listSourceProfiles,
+  sourcePathContext,
+  type BrowserImportPathContext,
+  type BrowserImportSourceDefinition,
+} from "./Sources.ts";
 
 export class BrowserImportFailedError extends Schema.TaggedError<BrowserImportFailedError>()(
   "BrowserImportFailedError",

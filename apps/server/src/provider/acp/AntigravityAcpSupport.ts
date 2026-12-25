@@ -1,9 +1,11 @@
-import { PROVIDER_SEND_TURN_MAX_FILE_BYTES, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t2code/contracts/chatAttachment";
+import {
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+} from "@t2code/contracts/chatAttachment";
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t2code/contracts/model";
 import type { ProviderSendTurnInput } from "@t2code/contracts/provider";
 import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
 import type { AntigravityAuthMethod } from "@t2code/contracts/settings";
-import { ANTIGRAVITY_DEFAULT_MODEL, type AntigravityAuthMethod, PROVIDER_SEND_TURN_MAX_FILE_BYTES, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, type ProviderSendTurnInput, type RuntimeMode } from "@t2code/contracts";
 import { directoryCandidateNames } from "@t2code/shared/directoryEntries";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -24,15 +26,31 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import { makeAntigravityStderrHandler, makeAntigravityStdoutTransform } from "../antigravityAuthSupport.ts";
+import {
+  makeAntigravityStderrHandler,
+  makeAntigravityStdoutTransform,
+} from "../antigravityAuthSupport.ts";
 import * as AcpSessionRuntime from "@t2code/provider-acp/server/AcpSessionRuntime";
-import { acpPermissionDisposition, unknownRecord, type AcpRuntimePolicy } from "@t2code/provider-acp/server/clientPolicy";
+import {
+  acpPermissionDisposition,
+  unknownRecord,
+  type AcpRuntimePolicy,
+} from "@t2code/provider-acp/server/clientPolicy";
 import { imageMimeTypeFromBytes } from "@t2code/shared/image";
 import { T2_MCP_TOOL_NAMES } from "@t2code/shared/t2McpToolPresentation";
 import packageJson from "../../../package.json" with { type: "json" };
 import { TOOL_CALL, TOOL_SEARCH } from "../../mcp/McpToolExposure.ts";
 import { ANTIGRAVITY_PLUGIN_MANIFEST_PATHS } from "../Drivers/AntigravitySkills.ts";
-import { antigravityModelOptions, antigravityServesT2Code, antigravitySessionMode, antigravityThinkingConfig, compareAntigravityVersions, legacyAntigravityFamily, OPEN_MODEL_ACCESS_RELEASE, parseAntigravityVersion } from "./AntigravityConfig.ts";
+import {
+  antigravityModelOptions,
+  antigravityServesT2Code,
+  antigravitySessionMode,
+  antigravityThinkingConfig,
+  compareAntigravityVersions,
+  legacyAntigravityFamily,
+  OPEN_MODEL_ACCESS_RELEASE,
+  parseAntigravityVersion,
+} from "./AntigravityConfig.ts";
 export {
   antigravityModelOptions,
   antigravityServesT2Code,

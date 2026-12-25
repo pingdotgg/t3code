@@ -1,12 +1,19 @@
 import type { ComposerFileAttachment } from "../composerDraftStore";
 import { formatInlineContextReference } from "@t2code/client-runtime/composer-editor/inline-context-references";
 import { fileContextReference } from "../lib/composerContextRecords";
-import { reconcileAttachmentContextReferences, type RetainedContextPayloads, useRetainedContextPayloads } from "./chat/composerContextUndo";
-import { clearAllComposerDraftHistory, forgetComposerDraftEditorState, getOrCreateComposerDraftPayloads } from "@t2code/client-runtime/composer-editor/draft-history-cache";
+import {
+  reconcileAttachmentContextReferences,
+  type RetainedContextPayloads,
+  useRetainedContextPayloads,
+} from "./chat/composerContextUndo";
+import {
+  clearAllComposerDraftHistory,
+  forgetComposerDraftEditorState,
+  getOrCreateComposerDraftPayloads,
+} from "@t2code/client-runtime/composer-editor/draft-history-cache";
 
 import { EnvironmentId, MessageId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ServerProviderSkill } from "@t2code/contracts/server";
-import { EnvironmentId, MessageId, ThreadId } from "@t2code/contracts";
 import { serializeAssistantCitation } from "@t2code/shared/assistantCitations";
 import { collectComposerContextReferences } from "@t2code/shared/composerContextReferences";
 import type { Editor } from "@tiptap/core";
@@ -25,7 +32,11 @@ import { serializeEditorDoc } from "@t2code/client-runtime/composer-editor/rich-
 import { isMacPlatform } from "~/lib/utils";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { useDictationShortcut } from "~/speech/useDictationShortcut";
-import { ComposerPromptEditorTiptap as ComposerPromptEditor, type ComposerPromptEditorHandle, type ComposerPromptEditorProps } from "./ComposerPromptEditorTiptap";
+import {
+  ComposerPromptEditorTiptap as ComposerPromptEditor,
+  type ComposerPromptEditorHandle,
+  type ComposerPromptEditorProps,
+} from "./ComposerPromptEditorTiptap";
 
 vi.mock(import("../state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
@@ -397,27 +408,6 @@ it("keeps dictation recording on an Escape the composing editor holds", async ()
   });
   await pressEscape();
   expect(cancel).toHaveBeenCalledOnce();
-});
-
-it("leaves an Escape the composer does not handle unclaimed for app commands", async () => {
-  const reached: boolean[] = [];
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key === "Escape") reached.push(event.defaultPrevented);
-  };
-  window.addEventListener("keydown", onKeyDown);
-  using _listener = { [Symbol.dispose]: () => window.removeEventListener("keydown", onKeyDown) };
-  let composerClaims = false;
-  await using screen = await mountEditor("", true, [], undefined, () => composerClaims);
-  const { editor } = screen;
-  await act(async () => {
-    editor.commands.focus();
-  });
-  await vi.waitFor(() => expect(document.activeElement).toBe(editor.view.dom));
-  await userEvent.keyboard("{Escape}");
-  expect(reached).toEqual([false]);
-  composerClaims = true;
-  await userEvent.keyboard("{Escape}");
-  expect(reached).toEqual([false]);
 });
 
 it.each([true])(

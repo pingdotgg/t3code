@@ -4,7 +4,10 @@ import * as DocumentText from "../provider/DocumentText.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { ChatAttachmentId, PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t2code/contracts/chatAttachment";
+import {
+  ChatAttachmentId,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+} from "@t2code/contracts/chatAttachment";
 import * as Deferred from "effect/Deferred";
 
 import * as Effect from "effect/Effect";
@@ -19,8 +22,18 @@ import { docxFixture, docxParagraph } from "../../testkit/docxFixture.ts";
 import { extractedTextPath } from "../attachmentPaths.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
-import { claimPendingAttachments, releaseClaimedAttachments } from "../orchestration-v2/AttachmentClaims.ts";
-import { ATTACHMENT_UPLOAD_ROUTE_PREFIX, deletePendingAttachment, FreeDiskBytes, issueAttachmentUploadUrl, storeAttachmentUpload, validateAttachmentUploadToken } from "./AttachmentUpload.ts";
+import {
+  claimPendingAttachments,
+  releaseClaimedAttachments,
+} from "../orchestration-v2/AttachmentClaims.ts";
+import {
+  ATTACHMENT_UPLOAD_ROUTE_PREFIX,
+  deletePendingAttachment,
+  FreeDiskBytes,
+  issueAttachmentUploadUrl,
+  storeAttachmentUpload,
+  validateAttachmentUploadToken,
+} from "./AttachmentUpload.ts";
 
 const layerTest = AssetSigner.layer.pipe(
   Layer.provideMerge(ServerSecretStore.layer),

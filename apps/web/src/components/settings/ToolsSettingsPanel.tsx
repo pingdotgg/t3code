@@ -1,4 +1,10 @@
-import { mcpServerTransportSummary, suggestMcpServerName, type AgentMcpServer, type AgentMcpServerSource, type McpServerConfig } from "@t2code/contracts/agentTools";
+import {
+  mcpServerTransportSummary,
+  suggestMcpServerName,
+  type AgentMcpServer,
+  type AgentMcpServerSource,
+  type McpServerConfig,
+} from "@t2code/contracts/agentTools";
 import { AuthSettingsWriteScope } from "@t2code/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t2code/contracts/managedPolicy";
@@ -30,7 +36,15 @@ import { useMcpSignInDialog } from "../chat/McpSignInDialog";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ManagedControl } from "../ManagedPolicy";
 import { McpServerIcon } from "../McpServerIcon";
-import { AlertDialog, AlertDialogClose, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogPopup, AlertDialogTitle } from "../ui/alert-dialog";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "../ui/alert-dialog";
 import { Button, InlineButton } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -39,7 +53,34 @@ import { toastManager } from "../ui/toast";
 import { useMcpServerDialog } from "./McpServerDialog";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
-import { agentMcpServerList, ALL_AGENTS, classifyMcpServerGroup, configOf, formatAgentSourcesCompact, formatAgentSourcesDetail, GATEWAY_OFF_MESSAGES, gatewayOffImpact, groupMcpServers, isAgentMcpServerInT3, MCP_SERVER_GROUP_LABELS, mcpFailureKey, mcpFailureSettingPath, mcpFailureSource, mcpFailuresInScope, mcpServerNote, mcpServerNoteCopy, offersMcpSignIn, projectCheckouts, projectMcpServerConfigs, removeMcpServer, removeMcpServerCopy, saveMcpServerPatch, type McpServerNote, type McpServerNoteTone, type McpServerSource } from "@t2code/client-runtime/tools-settings";
+import {
+  agentMcpServerList,
+  ALL_AGENTS,
+  classifyMcpServerGroup,
+  configOf,
+  formatAgentSourcesCompact,
+  formatAgentSourcesDetail,
+  GATEWAY_OFF_MESSAGES,
+  gatewayOffImpact,
+  groupMcpServers,
+  isAgentMcpServerInT3,
+  MCP_SERVER_GROUP_LABELS,
+  mcpFailureKey,
+  mcpFailureSettingPath,
+  mcpFailureSource,
+  mcpFailuresInScope,
+  mcpServerNote,
+  mcpServerNoteCopy,
+  offersMcpSignIn,
+  projectCheckouts,
+  projectMcpServerConfigs,
+  removeMcpServer,
+  removeMcpServerCopy,
+  saveMcpServerPatch,
+  type McpServerNote,
+  type McpServerNoteTone,
+  type McpServerSource,
+} from "@t2code/client-runtime/tools-settings";
 
 const TOOLS_GRID_ACTIONS =
   "@min-[42rem]/tools-table:grid @min-[42rem]/tools-table:grid-cols-[13rem_minmax(0,1fr)_max-content_max-content]";

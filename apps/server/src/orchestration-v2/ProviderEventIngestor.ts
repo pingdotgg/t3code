@@ -1,6 +1,26 @@
-import { NodeId, CommandId, ProviderSessionId, ProviderThreadId, ProviderTurnId, RawEventId, RunAttemptId, RunId, ThreadId, type RuntimeRequestId } from "@t2code/contracts/baseSchemas";
+import {
+  NodeId,
+  CommandId,
+  ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RawEventId,
+  RunAttemptId,
+  RunId,
+  ThreadId,
+  type RuntimeRequestId,
+} from "@t2code/contracts/baseSchemas";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import { isOrchestrationV2WorkActive, OrchestrationV2DomainEvent, OrchestrationV2StoredEvent, OrchestrationV2ProviderTurn, type OrchestrationV2PlanArtifact, type OrchestrationV2Run, type OrchestrationV2Subagent, type OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
+import {
+  isOrchestrationV2WorkActive,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2StoredEvent,
+  OrchestrationV2ProviderTurn,
+  type OrchestrationV2PlanArtifact,
+  type OrchestrationV2Run,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadProjection,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as Context from "effect/Context";
 import * as Clock from "effect/Clock";
@@ -12,7 +32,10 @@ import * as SqlError from "effect/sql/SqlError";
 
 import { AgentScope } from "@t2code/shared/AgentScope";
 import { modelSelectionsEqual } from "@t2code/shared/model";
-import { ProviderTurnAnalytics, type ProviderTurnAnalyticsContext } from "../telemetry/ProviderUsageAnalytics.ts";
+import {
+  ProviderTurnAnalytics,
+  type ProviderTurnAnalyticsContext,
+} from "../telemetry/ProviderUsageAnalytics.ts";
 import { TOOL_COUNT_FIELDS, type ToolCountField } from "../telemetry/eventProjection.ts";
 import { countToolNames, toolNameKey } from "../telemetry/toolNames.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";

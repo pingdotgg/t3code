@@ -8,7 +8,11 @@ import * as SqlSchema from "effect/sql/SqlSchema";
 
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 
-import { PersistenceDecodeError, PersistenceSqlError, type PullRequestFilesViewedRepositoryError } from "./Errors.ts";
+import {
+  PersistenceDecodeError,
+  PersistenceSqlError,
+  type PullRequestFilesViewedRepositoryError,
+} from "./Errors.ts";
 
 export const PullRequestFilesViewedScope = Schema.Struct({
   provider: SourceControlProviderKind,

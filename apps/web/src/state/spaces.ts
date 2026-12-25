@@ -1,17 +1,14 @@
 import { mSource as m } from "gt-react";
 
-import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  type EnvironmentId,
-} from "@t2code/contracts";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import {
   canBrowseSpaces,
   createSpacesEnvironmentAtoms,
   spacesAvailability,
 } from "@t2code/client-runtime/state/spaces";
 import { createSpacePageNavigationFactory } from "@t2code/client-runtime/spaces";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { environmentPresentations } from "./presentation";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { connectionAtomRuntime } from "../connection/runtime";

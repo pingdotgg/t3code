@@ -3,18 +3,34 @@ import * as NodeHttp from "node:http";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import type { ToolPart } from "@opencode-ai/sdk/v2";
-import { CheckpointId, EnvironmentId, MessageId, NodeId, ProviderSessionId, ProviderThreadId, ProviderTurnId, RunAttemptId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  CheckpointId,
+  EnvironmentId,
+  MessageId,
+  NodeId,
+  ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunAttemptId,
+  RunId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import type { ProviderOptionSelection } from "@t2code/contracts/model";
-import type { OrchestrationV2ProviderThread, OrchestrationV2ProviderTurn } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2ProviderThread,
+  OrchestrationV2ProviderTurn,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
-import { EMPTY_MCP_PROVIDER_SESSION_TOOLS, type McpProviderSessionTools } from "@t2code/provider-core/server/mcpSession";
+import {
+  EMPTY_MCP_PROVIDER_SESSION_TOOLS,
+  type McpProviderSessionTools,
+} from "@t2code/provider-core/server/mcpSession";
 import * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@t2code/provider-core/server/ProviderContinuationRequests";
 import * as ProviderHost from "@t2code/provider-core/server/ProviderHost";
 import * as AdapterHarness from "@t2code/provider-testing/adapterHarness";
-import { CheckpointId, EnvironmentId, MessageId, NodeId, ProviderInstanceId, ProviderSessionId, ProviderThreadId, ProviderTurnId, RunAttemptId, RunId, ThreadId, type OrchestrationV2ProviderThread, type OrchestrationV2ProviderTurn, type ProviderOptionSelection } from "@t2code/contracts";
 import { toolOutputImages } from "@t2code/shared/toolOutput";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
@@ -33,7 +49,15 @@ import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 
 import { OpenCodeSettings } from "../settings.ts";
-import { advanceOpenCodePromptAdmission, makeOpenCodeAdapter, makeOpenCodeProtocolLogger, openCodeBoundaryAfterProviderTurn, openCodeChildPermissionRules, openCodePermissionRules, OPENCODE_PROVIDER } from "./adapter.ts";
+import {
+  advanceOpenCodePromptAdmission,
+  makeOpenCodeAdapter,
+  makeOpenCodeProtocolLogger,
+  openCodeBoundaryAfterProviderTurn,
+  openCodeChildPermissionRules,
+  openCodePermissionRules,
+  OPENCODE_PROVIDER,
+} from "./adapter.ts";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import * as OpenCodeServerLedger from "./OpenCodeServerLedger.ts";
 
@@ -135,7 +159,7 @@ const setUserTools = Effect.fn("setUserTools")(function* (
     threadId,
     providerSessionId: `mcp-${threadId}`,
     providerInstanceId: ProviderInstanceId.make("opencode-test"),
-    endpoint: "http://t3.invalid/mcp",
+    endpoint: "http://t2.invalid/mcp",
     authorizationHeader: "Bearer test",
     browserToolsAvailable: false,
     tools: { ...EMPTY_MCP_PROVIDER_SESSION_TOOLS, ...tools },
@@ -1294,7 +1318,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
           yield* Fiber.join(opened);
           return added;
         });
-        assert.deepEqual(yield* register("mcp-owned", true), ["t3-code", "hangs", "reports"]);
+        assert.deepEqual(yield* register("mcp-owned", true), ["t2-code", "hangs", "reports"]);
         assert.deepEqual(yield* register("mcp-ext", false), []);
 
         const enabled = yield* Ref.make(true);
@@ -2928,6 +2952,45 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       }),
   );
 
+  it.effect(
+    "keeps the turn for a steer whose reply was lost until its output lands, even after a retry is rejected",
+    () =>
+      Effect.gen(function* () {
+        const promptIds: Array<string> = [];
+        const { harness, push, thread } = yield* openHarness({
+          suffix: "steer-reply-lost",
+          session: {
+            // OpenCode took the steer but has not saved its message yet.
+            status: async () => ok({ root: { type: "idle" } }),
+            promptAsync: async (input: { messageID: string }) => {
+              promptIds.push(input.messageID);
+              if (promptIds.length === 1) return ok(true);
+              if (promptIds.length === 3) {
+                throw new Error("Service Unavailable", { cause: { status: 503 } });
+              }
+              throw new TypeError("fetch failed", {
+                cause: Object.assign(new Error("other side closed"), { code: "UND_ERR_SOCKET" }),
+              });
+            },
+          },
+        });
+        const turn = yield* thread.startTurn("hello");
+        yield* push(ev.user(promptIds[0]!));
+        yield* turn.awaitStarted();
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(turn.steer("also cover the README"))));
+        // T2 retries a failed steer; this retry's request is refused outright.
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(turn.steer("also cover the README"))));
+        // A real status read answers before OpenCode saves the steer's message.
+        yield* push(ev.user(promptIds[1]!));
+        yield* push(ev.asst("steer-answer", "root", undefined, undefined, 2));
+        yield* push(ev.text("steer-answer-text", "steer-answer", "README covered"));
+        yield* push(ev.asst("steer-answer", "root", undefined, 3, 2));
+        yield* push(ev.status("idle"));
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        assert.include(harness.assistantText(turn), "README covered");
+      }),
+  );
+
   it.effect.each(["preparing", "submitted"] as const)("stops a pending prompt (%s)", (stage) =>
     Effect.gen(function* () {
       const [promptStarted, abortCalled] = [gate<void>(), gate<void>()];
@@ -3339,13 +3402,13 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       idleDuringAdmission: true,
     });
 
-    const [t1, syn, t3] = [
+    const [t1, syn, t2] = [
       pTurn("turn:1", 1, "msg-user-1"),
       pTurn("turn:2", 2, null),
       pTurn("turn:3", 3, "msg-user-3"),
     ];
-    assert.equal(openCodeBoundaryAfterProviderTurn([t3, t1, syn], t1.id), "msg-user-3");
-    assert.isUndefined(openCodeBoundaryAfterProviderTurn([t1, syn, t3], t3.id));
+    assert.equal(openCodeBoundaryAfterProviderTurn([t2, t1, syn], t1.id), "msg-user-3");
+    assert.isUndefined(openCodeBoundaryAfterProviderTurn([t1, syn, t2], t2.id));
   });
 });
 

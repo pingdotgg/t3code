@@ -1,20 +1,46 @@
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import type { ChatAttachment, ChatFileAttachment, SnapShotSource } from "@t2code/contracts/chatAttachment";
+import type {
+  ChatAttachment,
+  ChatFileAttachment,
+  SnapShotSource,
+} from "@t2code/contracts/chatAttachment";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { formatAttachmentSize } from "@t2code/client-runtime/state/attachments";
 import { voiceMessageDuration } from "@t2code/shared/speech";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { T, useGT, useMessages, plural, part } from "gt-react";
-import { CircleAlertIcon, FileIcon, FolderIcon, ImageIcon, KeyRoundIcon, PaperclipIcon, PlayIcon, XIcon } from "lucide-react";
+import {
+  CircleAlertIcon,
+  FileIcon,
+  FolderIcon,
+  ImageIcon,
+  KeyRoundIcon,
+  PaperclipIcon,
+  PlayIcon,
+  XIcon,
+} from "lucide-react";
 import { type ComponentProps, type Ref, useLayoutEffect, useRef } from "react";
 
-import { type ComposerFileAttachment, type ComposerImageAttachment, type DraftId, composerFileNeedsReattach } from "../../composerDraftStore";
+import {
+  type ComposerFileAttachment,
+  type ComposerImageAttachment,
+  type DraftId,
+  composerFileNeedsReattach,
+} from "../../composerDraftStore";
 import { retryAttachmentUpload, useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
 import { textDirection } from "../../textDirection";
-import { attachmentUploadFailureText, type AttachmentUploadState } from "../../lib/attachmentUploadState";
+import {
+  attachmentUploadFailureText,
+  type AttachmentUploadState,
+} from "../../lib/attachmentUploadState";
 import { useAttachmentUploadProgress } from "../../hooks/useAttachmentUploadProgress";
 import { isHeicImageFile } from "../../lib/imageCompression";
-import { type PendingSnapShotAnimation, scheduleSnapShotAnimationDestination, setSnapShotAnimationDestination, shouldAnimateSnapShotArrival } from "../../lib/snapShotAnimation";
+import {
+  type PendingSnapShotAnimation,
+  scheduleSnapShotAnimationDestination,
+  setSnapShotAnimationDestination,
+  shouldAnimateSnapShotArrival,
+} from "../../lib/snapShotAnimation";
 import { cn } from "~/lib/utils";
 import { getRestingComposerImagePreviewCounts } from "../composerFooterLayout";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
@@ -29,10 +55,18 @@ import { isQueuedFileAttachment } from "./queuedMessageEdit";
 import { fileFitsUploadLimit } from "./composerAttachmentFiles";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import type { PreparingComposerImage } from "./preparingComposerImages";
-import { attachVideoThumbnail, buildAttachmentVideoAsset, buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
+import {
+  attachVideoThumbnail,
+  buildAttachmentVideoAsset,
+  buildExpandedImagePreview,
+  type ExpandedImagePreview,
+} from "./ExpandedImagePreview";
 import type { EditedImage } from "./ImageAnnotationOverlay";
 import { PierreEntryIcon } from "./PierreEntryIcon";
-import { SNAP_SHOT_ATTACHMENT_FRAME_CLASS, SnapShotAttachmentDetails } from "./SnapShotAttachmentDetails";
+import {
+  SNAP_SHOT_ATTACHMENT_FRAME_CLASS,
+  SnapShotAttachmentDetails,
+} from "./SnapShotAttachmentDetails";
 import { prepareVideoFirstFrame } from "../../lib/videoFirstFrame";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useAssetUrlState } from "../../assets/assetUrls";

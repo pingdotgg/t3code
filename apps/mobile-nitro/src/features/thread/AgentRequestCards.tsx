@@ -1,9 +1,41 @@
 import { useAtomValue } from "@effect/atom-react";
-import { feedbackCardPreview, feedbackConversationHint, feedbackPreviewFields, feedbackRequestDisplay, feedbackRequestFailureMessage, type FeedbackRequestItem, feedbackTraceLines, feedbackTraceSummary } from "@t2code/client-runtime/feedback-request";
-import { secretRequestAnswerInput, secretRequestDisplay, secretRequestFailureMessage, secretRequestInputs, secretRequestLink, secretRequestPrivacyLabel, secretRequestPrivacyNote, secretRequestReference, configuredSecretSources, type SecretRequestItem, type SecretRequestReply, type SecretRequestSource } from "@t2code/client-runtime/secret-request";
-import { isAtomCommandInterrupted, runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  feedbackCardPreview,
+  feedbackConversationHint,
+  feedbackPreviewFields,
+  feedbackRequestDisplay,
+  feedbackRequestFailureMessage,
+  type FeedbackRequestItem,
+  feedbackTraceLines,
+  feedbackTraceSummary,
+} from "@t2code/client-runtime/feedback-request";
+import {
+  secretRequestAnswerInput,
+  secretRequestDisplay,
+  secretRequestFailureMessage,
+  secretRequestInputs,
+  secretRequestLink,
+  secretRequestPrivacyLabel,
+  secretRequestPrivacyNote,
+  secretRequestReference,
+  configuredSecretSources,
+  type SecretRequestItem,
+  type SecretRequestReply,
+  type SecretRequestSource,
+} from "@t2code/client-runtime/secret-request";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { hasFeatureFlag } from "@t2code/client-runtime/state/server";
-import { isFeedbackRequestActivityGroup, isHandoffRequestActivityGroup, isLinkRequestActivityGroup, isSecretRequestActivityGroup, type ThreadFeedEntry } from "@t2code/client-runtime/work-log/thread-feed";
+import {
+  isFeedbackRequestActivityGroup,
+  isHandoffRequestActivityGroup,
+  isLinkRequestActivityGroup,
+  isSecretRequestActivityGroup,
+  type ThreadFeedEntry,
+} from "@t2code/client-runtime/work-log/thread-feed";
 import type { AgentFeedbackPreview } from "@t2code/contracts/agentFeedback";
 import { AuthProvidersManageScope } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
@@ -27,7 +59,14 @@ import { useTheme } from "../../ui/theme.ts";
 import { alert, confirmAlert, promptSecrets } from "../../ui/uikit.ts";
 import { HandoffRequestCard } from "./HandoffRequestCard.tsx";
 import { LinkRequestCard } from "./LinkRequestCard.tsx";
-import { Card, RequestError, RequestField, RequestNote, RequestOutcome, RequestTitle } from "./RequestCards.tsx";
+import {
+  Card,
+  RequestError,
+  RequestField,
+  RequestNote,
+  RequestOutcome,
+  RequestTitle,
+} from "./RequestCards.tsx";
 
 type ActivityGroup = Extract<ThreadFeedEntry, { type: "activity-group" }>;
 

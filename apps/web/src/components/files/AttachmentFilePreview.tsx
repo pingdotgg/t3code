@@ -1,20 +1,37 @@
 import { voiceMessageDuration } from "@t2code/shared/speech";
 import { useAtomValue } from "@effect/atom-react";
 import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
-import type { AssetResource } from "@t3tools/contracts/assets";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { downloadWithRetry } from "@t3tools/client-runtime/file-preview";
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import { filePreviewDelimiter } from "@t2code/shared/delimitedPreview";
-import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@t2code/contracts";
+import type { AssetResource } from "@t2code/contracts/assets";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { formatAttachmentSize } from "@t2code/client-runtime/state/attachments";
-import { readFilePreviewResponse } from "@t2code/client-runtime/file-preview";
+import { downloadWithRetry, readFilePreviewResponse } from "@t2code/client-runtime/file-preview";
 import { settlePromise } from "@t2code/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
-import { type FilePreviewDecodeError, isFilePreviewDecodeError, filePreviewKind, officePreviewKind, FILE_TEXT_PREVIEW_MAX_BYTES } from "@t2code/shared/filePreview";
-import { ChevronRightIcon, DownloadIcon, FolderOpenIcon, MessageSquarePlusIcon, Trash2Icon, WrapTextIcon, XIcon, CheckIcon, Code2Icon, CopyIcon, EyeIcon, Table2Icon } from "lucide-react";
+import {
+  type FilePreviewDecodeError,
+  isFilePreviewDecodeError,
+  filePreviewKind,
+  officePreviewKind,
+  FILE_TEXT_PREVIEW_MAX_BYTES,
+} from "@t2code/shared/filePreview";
+import {
+  ChevronRightIcon,
+  DownloadIcon,
+  FolderOpenIcon,
+  MessageSquarePlusIcon,
+  Trash2Icon,
+  WrapTextIcon,
+  XIcon,
+  CheckIcon,
+  Code2Icon,
+  CopyIcon,
+  EyeIcon,
+  Table2Icon,
+} from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useEffectEvent, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -41,7 +58,14 @@ import { PreviewImage } from "./PreviewImage";
 import { AudioPreview, browserCanPlayAudio } from "./AudioPreview";
 import { BrowserDocumentFrame } from "./BrowserDocumentFrame";
 import { DelimitedTablePreview } from "./DelimitedTablePreview";
-import { FILE_SURFACE_SUBHEADER_CLASS, FileSurfaceAction, FileSurfaceFailure, FileSurfaceLoading, FileSurfaceNotice, selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
+import {
+  FILE_SURFACE_SUBHEADER_CLASS,
+  FileSurfaceAction,
+  FileSurfaceFailure,
+  FileSurfaceLoading,
+  FileSurfaceNotice,
+  selectRenderedContentOnSelectAll,
+} from "./fileSurfaceChrome";
 import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
 
 const LargeTextViewer = lazy(() => import("./LargeTextViewer"));
@@ -313,7 +337,7 @@ export function AttachmentFilePreview(props: {
         : loadedViewerUrl.current === url || ["image", "audio", "video"].includes(kind)),
   );
   const request = JSON.stringify([props.asset?.environmentId, resource, revision]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- authorizes a remote attachment URL from the server and ignores the result after cleanup
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- authorizes a remote attachment URL from the server and ignores the result after cleanup
   useEffect(() => {
     if (props.file) return;
     // Losing or regaining the connection changes `refresh`, not the file: what is open stays, and

@@ -9,7 +9,15 @@ import * as Neon from "@alchemy.run/neon";
 import * as Test from "@alchemy.run/test/Vitest";
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { RelayAccessTokenType, RelayDpopTokenExchangeGrantType, RelayEnvironmentConnectScope, RelayEnvironmentLinkResponse, RelayEnvironmentStatusScope, RelayJwtSubjectTokenType, RelayMobileClientId } from "@t2code/contracts/relay";
+import {
+  RelayAccessTokenType,
+  RelayDpopTokenExchangeGrantType,
+  RelayEnvironmentConnectScope,
+  RelayEnvironmentLinkResponse,
+  RelayEnvironmentStatusScope,
+  RelayJwtSubjectTokenType,
+  RelayMobileClientId,
+} from "@t2code/contracts/relay";
 import { RELAY_LINK_PROOF_TYP } from "@t2code/shared/relayJwt";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";

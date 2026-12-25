@@ -12,7 +12,7 @@ const CLERK_API_VERSION = "2026-05-12";
 
 /** Clerk's Backend API. The live test uses it too, so both talk to Clerk the same way. */
 export class ClerkHttpClient extends Context.Service<ClerkHttpClient, HttpClient.HttpClient>()(
-  "t3code-relay/auth/ClerkHttpClient",
+  "t2code-relay/auth/ClerkHttpClient",
 ) {}
 
 export const make = Effect.fnUntraced(function* (secretKey: Redacted.Redacted<string>) {

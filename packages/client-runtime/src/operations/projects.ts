@@ -4,15 +4,38 @@ import { FilesystemBrowseError } from "@t2code/contracts/filesystem";
 import type { ProjectMutation, ProjectTrackedFolder } from "@t2code/contracts/project";
 import type { ServerConfig } from "@t2code/contracts/server";
 import type { ServerSettings } from "@t2code/contracts/settings";
-import { type SourceControlDiscoveryResult, type SourceControlRepositoryInfo, SourceControlProviderKind } from "@t2code/contracts/sourceControl";
-import { cloneUrlProtocol, cloneUrlRepositoryPath, isScpLikeCloneUrl, withoutScpQuery } from "@t2code/shared/cloneUrl";
-import { isAbsolutePath, isExplicitRelativePath, isHostPath, newProjectFolderName } from "@t2code/shared/path";
+import {
+  type SourceControlDiscoveryResult,
+  type SourceControlRepositoryInfo,
+  SourceControlProviderKind,
+} from "@t2code/contracts/sourceControl";
+import {
+  cloneUrlProtocol,
+  cloneUrlRepositoryPath,
+  isScpLikeCloneUrl,
+  withoutScpQuery,
+} from "@t2code/shared/cloneUrl";
+import {
+  isAbsolutePath,
+  isExplicitRelativePath,
+  isHostPath,
+  newProjectFolderName,
+} from "@t2code/shared/path";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Schema from "effect/Schema";
 
-import { appendBrowsePathSegment, ensureBrowseDirectoryPath, findProjectByPath, getBrowseParentPath, inferProjectTitleFromPath, isExplicitRelativeProjectPath, isUnsupportedWindowsProjectPath, resolveProjectPathForDispatch } from "../state/projects.ts";
+import {
+  appendBrowsePathSegment,
+  ensureBrowseDirectoryPath,
+  findProjectByPath,
+  getBrowseParentPath,
+  inferProjectTitleFromPath,
+  isExplicitRelativeProjectPath,
+  isUnsupportedWindowsProjectPath,
+  resolveProjectPathForDispatch,
+} from "../state/projects.ts";
 import type { EnvironmentProject } from "../state/models.ts";
 import { sourceControlClients } from "../sourceControlClients.ts";
 import type { SourceControlDefinition } from "../sourceControlClients.ts";

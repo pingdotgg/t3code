@@ -1,7 +1,28 @@
-import { cloudSpeechLanguages, effectiveSpeechLanguage, encodeSpeechPcm16 } from "@t2code/shared/speech";
-import { requireCloudSpeechKey, transcribeCloudPcm, getEnvironmentSpeechStatus, getEnvironmentSpeechStreamUrl, openSpeechStream, throwIfVoiceTranscriptionAborted, transcribeEnvironmentPcm, type VoiceInputFailure, VoiceTranscriptionError, type VoiceTranscriptionOptions } from "@t2code/client-runtime/voice-input";
+import {
+  cloudSpeechLanguages,
+  effectiveSpeechLanguage,
+  encodeSpeechPcm16,
+} from "@t2code/shared/speech";
+import {
+  requireCloudSpeechKey,
+  transcribeCloudPcm,
+  getEnvironmentSpeechStatus,
+  getEnvironmentSpeechStreamUrl,
+  openSpeechStream,
+  throwIfVoiceTranscriptionAborted,
+  transcribeEnvironmentPcm,
+  type VoiceInputFailure,
+  VoiceTranscriptionError,
+  type VoiceTranscriptionOptions,
+} from "@t2code/client-runtime/voice-input";
 import type { PreparedConnection } from "@t2code/client-runtime/connection";
-import type { SpeechTranscriptionOptions, SpeechStreamText, EnvironmentSpeechStatus, CloudSpeechModelId, CloudSpeechProvider } from "@t2code/contracts/speech";
+import type {
+  SpeechTranscriptionOptions,
+  SpeechStreamText,
+  EnvironmentSpeechStatus,
+  CloudSpeechModelId,
+  CloudSpeechProvider,
+} from "@t2code/contracts/speech";
 import * as Schema from "effect/Schema";
 
 import { readAppleSpeechLocales, resolveAppleSpeechLocale } from "./appleSpeech";

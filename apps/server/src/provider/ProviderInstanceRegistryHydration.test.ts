@@ -1,22 +1,27 @@
 import { ProjectId } from "@t2code/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { SecretProviderId } from "@t2code/contracts/secretReference";
-import { DEFAULT_SERVER_SETTINGS, SecretProviderKind, type ServerSettings } from "@t2code/contracts/settings";
-import * as NodeServices from "@effect/platform-node/NodeServices";
-
+import {
+  DEFAULT_SERVER_SETTINGS,
+  SecretProviderKind,
+  type ServerSettings,
+} from "@t2code/contracts/settings";
 import { it as effectIt } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { describe, expect, it } from "vite-plus/test";
-
-import * as ServerConfig from "../config.ts";
-
 import { ServerSettingsService } from "../serverSettings.ts";
-import { DEV_REPLAY_INSTANCE_ID, deriveProviderInstanceConfigMap, layerSettingsWatcher, seedDevReplayInstance } from "./ProviderInstanceRegistryHydration.ts";
-
+import {
+  deriveProviderInstanceConfigMap,
+  layerSettingsWatcher,
+  DEV_REPLAY_INSTANCE_ID,
+  seedDevReplayInstance,
+} from "./ProviderInstanceRegistryHydration.ts";
 import { ProviderInstanceRegistryMutator } from "./ProviderInstanceRegistryMutator.ts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as ServerConfig from "../config.ts";
 
 const projectId = ProjectId.make("project-a");
 const instanceId = ProviderInstanceId.make("codex_work");

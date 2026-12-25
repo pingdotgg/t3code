@@ -1,8 +1,13 @@
-import { allowedPullRequestMergeMethods, type PullRequestActionSubject } from "@t2code/client-runtime/pull-request-actions";
+import {
+  allowedPullRequestMergeMethods,
+  type PullRequestActionSubject,
+} from "@t2code/client-runtime/pull-request-actions";
+import {
+  sourceControlClients,
+  type ChangeRequestTerminology,
+} from "@t2code/client-runtime/source-control-clients";
 import type { PullRequestAction, PullRequestMergeMethod } from "@t2code/contracts/pullRequest";
 import type { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
-import { sourceControlClients, type ChangeRequestTerminology } from "@t2code/client-runtime/source-control-clients";
-import type { PullRequestAction, PullRequestMergeMethod, SourceControlProviderKind } from "@t2code/contracts";
 import { mSource, msg, select } from "gt-react-native";
 
 import type { AppSymbolName } from "../../components/ui/AppSymbol";

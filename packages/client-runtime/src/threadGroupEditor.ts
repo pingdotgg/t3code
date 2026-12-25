@@ -1,5 +1,9 @@
 import { sameThreadGroup, type ThreadGroup } from "@t2code/contracts/orchestrationV2";
-import { ProjectMonogramText, type ProjectIconColor, type ProjectIconOverride } from "@t2code/contracts/project";
+import {
+  ProjectMonogramText,
+  type ProjectIconColor,
+  type ProjectIconOverride,
+} from "@t2code/contracts/project";
 import { PROJECT_ICON_COLORS } from "@t2code/shared/mobileTheme";
 import { countProjectMonogramGraphemes, projectMonogram } from "@t2code/shared/projectMonogram";
 import * as Schema from "effect/Schema";

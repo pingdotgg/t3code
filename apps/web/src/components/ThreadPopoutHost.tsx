@@ -14,12 +14,26 @@ import { OwnerWindowContext } from "../lib/ownerWindow";
 import { moveWorkspaceFocus, startWorkspaceFocusIn } from "../lib/workspaceFocus";
 import { usePanelAnimationSettings } from "../panelAnimations";
 import type { AppRouter } from "../router";
-import { type CommandHandlers, registerCommands, runMainWindowCommand } from "../shortcuts/dispatcher";
+import {
+  type CommandHandlers,
+  registerCommands,
+  runMainWindowCommand,
+} from "../shortcuts/dispatcher";
 import { useQuietThreadShell } from "../state/entities";
 import { useEnvironmentShellStatus } from "../state/shell";
 import { environmentThreadShells, useEnvironmentThread } from "../state/threads";
-import { isThreadRoutePathname, isThreadRouteSnapshotAuthoritative, resolveThreadRouteRenderState } from "../threadRoutes";
-import { closeAllThreadPopouts, closeThreadPopout, revealThreadPopout, useThreadPopoutStore, type ThreadPopout } from "../threadPopoutStore";
+import {
+  isThreadRoutePathname,
+  isThreadRouteSnapshotAuthoritative,
+  resolveThreadRouteRenderState,
+} from "../threadRoutes";
+import {
+  closeAllThreadPopouts,
+  closeThreadPopout,
+  revealThreadPopout,
+  useThreadPopoutStore,
+  type ThreadPopout,
+} from "../threadPopoutStore";
 import type { ChatComposerHandle } from "./chat/ChatComposer";
 import { registerOpenFavoriteEditorCommand } from "./chat/OpenInPickerShortcut";
 import { ConfirmDialogHost } from "./ConfirmDialogHost";

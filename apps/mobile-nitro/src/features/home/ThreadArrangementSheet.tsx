@@ -1,23 +1,56 @@
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
-import { sortInboxThreadsByReturn, sortWorkingThreadsBySend } from "@t2code/client-runtime/state/thread-inbox";
-import { getThreadListOrderedSection, THREAD_LIST_SETTLED_INITIAL_COUNT, THREAD_LIST_SETTLED_PAGE_COUNT, threadListInboxReturns } from "@t2code/client-runtime/state/thread-list";
-import { createThreadMovePlanner, threadDragAction, type ThreadMoveDestination } from "@t2code/client-runtime/state/thread-order";
+import {
+  sortInboxThreadsByReturn,
+  sortWorkingThreadsBySend,
+} from "@t2code/client-runtime/state/thread-inbox";
+import {
+  getThreadListOrderedSection,
+  THREAD_LIST_SETTLED_INITIAL_COUNT,
+  THREAD_LIST_SETTLED_PAGE_COUNT,
+  threadListInboxReturns,
+} from "@t2code/client-runtime/state/thread-list";
+import {
+  createThreadMovePlanner,
+  threadDragAction,
+  type ThreadMoveDestination,
+} from "@t2code/client-runtime/state/thread-order";
 import { effectiveSnoozed } from "@t2code/client-runtime/state/thread-settled";
 import { sortSettledThreads } from "@t2code/client-runtime/state/thread-sort";
 import { msg, part, plural } from "gt-i18n";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";
-import { AnimationCurve, GestureRecognizerState, PanGestureRecognizer, ScrollView, ScrollViewContent, Text, View, type ViewRef } from "nitro-ui-renderer";
+import {
+  AnimationCurve,
+  GestureRecognizerState,
+  PanGestureRecognizer,
+  ScrollView,
+  ScrollViewContent,
+  Text,
+  View,
+  type ViewRef,
+} from "nitro-ui-renderer";
 import type { ScrollViewContent as ScrollViewContentRef } from "nitro-ui-renderer/hybrids";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
-import { environmentServerConfigsAtom, threadListEnvironmentsAtom, useThreadListNow } from "../../state/threadList.ts";
-import { showMoreOlderSettled, useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/olderSettledShelf.ts";
+import {
+  environmentServerConfigsAtom,
+  threadListEnvironmentsAtom,
+  useThreadListNow,
+} from "../../state/threadList.ts";
+import {
+  showMoreOlderSettled,
+  useOlderSettledShelf,
+  useOlderSettledShelfGrowth,
+} from "../../state/olderSettledShelf.ts";
 import { pendingThreadOrderAtom, threadDropBusyAtom } from "../../state/threadOrder.ts";
-import { steadyNavigationThreadShellsAtom, steadyShellsHoldingEnvironmentIdsAtom, useLiveThreadRows } from "../../state/threads.ts";
+import {
+  steadyNavigationThreadShellsAtom,
+  steadyShellsHoldingEnvironmentIdsAtom,
+  useLiveThreadRows,
+} from "../../state/threads.ts";
 import { ContextMenu, type MenuEntry } from "../../ui/ContextMenu.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";

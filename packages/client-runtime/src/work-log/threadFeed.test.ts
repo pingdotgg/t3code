@@ -1,5 +1,22 @@
-import { CheckpointId, CheckpointScopeId, EnvironmentId, MessageId, RuntimeRequestId, NodeId, ProviderThreadId, ProviderTurnId, RunId, RunAttemptId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2RunAttempt, OrchestrationV2ProjectedTurnItem, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import {
+  CheckpointId,
+  CheckpointScopeId,
+  EnvironmentId,
+  MessageId,
+  RuntimeRequestId,
+  NodeId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunId,
+  RunAttemptId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
+import type {
+  OrchestrationV2RunAttempt,
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderInstanceId, ProviderDriverKind } from "@t2code/contracts/providerInstance";
 import { v2Projection } from "../state/orchestrationV2TestFixtures.ts";
 import { mergeOlderHistoryIntoProjection } from "../state/threadHistoryMerge.ts";
@@ -9,7 +26,22 @@ import { getQuestionAnswerHistory } from "./userInput.ts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { buildThreadFeed, createWorkRowCopyCoordinator, formatItemCopyText, resolveWorkRowCopyText, workEntryRowLabel, threadFeedCompactionLabels, createThreadFeedCache, feedReplyIsInProgress, deriveThreadFeedPresentation, messageFoldRunId, threadFeedEntryMatchesSource, type ThreadFeedCache, type ThreadFeedEntry, type ThreadFeedLatestRun } from "./threadFeed.ts";
+import {
+  buildThreadFeed,
+  createWorkRowCopyCoordinator,
+  formatItemCopyText,
+  resolveWorkRowCopyText,
+  workEntryRowLabel,
+  threadFeedCompactionLabels,
+  createThreadFeedCache,
+  feedReplyIsInProgress,
+  deriveThreadFeedPresentation,
+  messageFoldRunId,
+  threadFeedEntryMatchesSource,
+  type ThreadFeedCache,
+  type ThreadFeedEntry,
+  type ThreadFeedLatestRun,
+} from "./threadFeed.ts";
 
 const threadId = ThreadId.make("thread-1");
 const sourceThreadId = ThreadId.make("thread-source");
@@ -137,7 +169,7 @@ it("finds a cited HTML preview by its tool item id", () => {
   const item: OrchestrationV2TurnItem = {
     ...base("chart", "2026-08-29T00:00:00.000Z", 1),
     type: "dynamic_tool",
-    toolName: "mcp__t3-code__html_render",
+    toolName: "mcp__t2-code__html_render",
     input: {},
     output: { htmlRender: { attachmentId: "report", title: "Chart", height: 240 } },
   };

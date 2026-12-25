@@ -1,6 +1,11 @@
 import type { DeviceHubAccess } from "@t2code/client-runtime/device/hub-access";
 import type { PreviewStreamHostSetup } from "@t2code/contracts/preview";
-import type { PreviewStreamControl, PreviewStreamDownload, PreviewStreamFileChooser, PreviewStreamSelectMenu } from "@t2code/client-runtime/preview/server-browser-stream";
+import type {
+  PreviewStreamControl,
+  PreviewStreamDownload,
+  PreviewStreamFileChooser,
+  PreviewStreamSelectMenu,
+} from "@t2code/client-runtime/preview/server-browser-stream";
 
 export interface PreviewStreamConfiguration {
   readonly access: DeviceHubAccess;

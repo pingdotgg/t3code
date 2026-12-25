@@ -1,7 +1,15 @@
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t2code/contracts/environment";
 import type { SidebarProjectGroupingMode } from "@t2code/contracts/settings";
-import { buildProjectGroups, derivePhysicalProjectKey, isPickableProjectMember, pickableProjectGroups, resolveScratchProjectScopeKey, selectGroupDefaultProject, type ProjectGroupingSettings } from "@t2code/client-runtime/state/project-grouping";
+import {
+  buildProjectGroups,
+  derivePhysicalProjectKey,
+  isPickableProjectMember,
+  pickableProjectGroups,
+  resolveScratchProjectScopeKey,
+  selectGroupDefaultProject,
+  type ProjectGroupingSettings,
+} from "@t2code/client-runtime/state/project-grouping";
 import { selectProjectWithProvider } from "@t2code/client-runtime/state/new-thread-project";
 import { msg, mSource, type Msg } from "gt-react";
 

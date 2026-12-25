@@ -1,5 +1,9 @@
-import type { SpaceFormLink, SpaceFormLinkId, SpaceFormLinkTarget } from "@t2code/contracts";
-import { SpaceFormLinkId as FormLinkId } from "@t2code/contracts";
+import {
+  type SpaceFormLink,
+  type SpaceFormLinkId,
+  type SpaceFormLinkTarget,
+  SpaceFormLinkId as FormLinkId,
+} from "@t2code/contracts/spaceFormLink";
 import * as C from "@t2code/contracts/spaces";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

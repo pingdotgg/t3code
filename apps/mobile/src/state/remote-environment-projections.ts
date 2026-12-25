@@ -1,4 +1,7 @@
-import type { EnvironmentPresentation, PreparedConnection } from "@t2code/client-runtime/connection";
+import type {
+  EnvironmentPresentation,
+  PreparedConnection,
+} from "@t2code/client-runtime/connection";
 import { connectionCatalogDisplayUrl } from "@t2code/client-runtime/connection";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ServerConfig } from "@t2code/contracts/server";

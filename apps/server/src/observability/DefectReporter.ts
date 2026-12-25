@@ -1,4 +1,4 @@
-import { extractAppStackFrames } from "@t3tools/shared/telemetryScrub";
+import { extractAppStackFrames } from "@t2code/shared/telemetryScrub";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as ErrorReporter from "effect/ErrorReporter";

@@ -1,8 +1,25 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { CommandId, ContextTransferId, EnvironmentId, EventId, MessageId, NodeId, ProjectId, ProviderSessionId, RunId, RuntimeRequestId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import { type OrchestrationV2Run, type ThreadGroup, withMessageSenderNote } from "@t2code/contracts/orchestrationV2";
+import {
+  CommandId,
+  ContextTransferId,
+  EnvironmentId,
+  EventId,
+  MessageId,
+  NodeId,
+  ProjectId,
+  ProviderSessionId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
+import {
+  type OrchestrationV2Run,
+  type ThreadGroup,
+  withMessageSenderNote,
+} from "@t2code/contracts/orchestrationV2";
 import type { OrchestratorMcpThreadListResult } from "@t2code/contracts/orchestratorMcp";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";

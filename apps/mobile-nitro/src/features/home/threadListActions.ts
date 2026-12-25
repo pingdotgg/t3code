@@ -3,7 +3,12 @@ import { threadRuntimeCanArchive } from "@t2code/client-runtime/state/models";
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
 import { getThreadListOrderedSection } from "@t2code/client-runtime/state/thread-list";
-import { createPendingThreadOrder, createThreadMovePlanner, threadDropLifecycle, type ThreadMoveDestination } from "@t2code/client-runtime/state/thread-order";
+import {
+  createPendingThreadOrder,
+  createThreadMovePlanner,
+  threadDropLifecycle,
+  type ThreadMoveDestination,
+} from "@t2code/client-runtime/state/thread-order";
 import { canSnooze, resolveCustomSnooze } from "@t2code/client-runtime/state/thread-settled";
 import { pinOrderKeyBetween } from "@t2code/client-runtime/state/thread-sort";
 import * as ThreadUndo from "@t2code/client-runtime/state/thread-undo";
@@ -17,9 +22,23 @@ import { readPreferences } from "../../state/preferences.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, readEnvironmentScope } from "../../state/server.ts";
-import { connectedEnvironmentIdsAtom, environmentServerConfigsAtom } from "../../state/threadList.ts";
-import { beginPendingThreadOrder, getPendingThreadOrder, threadDropBusyAtom } from "../../state/threadOrder.ts";
-import { environmentThreadShells, showLatestThreadRows, steadyNavigationThreadShellsAtom, steadyShellsHoldingAtom, steadyShellsHoldingEnvironmentIdsAtom, threadEnvironment } from "../../state/threads.ts";
+import {
+  connectedEnvironmentIdsAtom,
+  environmentServerConfigsAtom,
+} from "../../state/threadList.ts";
+import {
+  beginPendingThreadOrder,
+  getPendingThreadOrder,
+  threadDropBusyAtom,
+} from "../../state/threadOrder.ts";
+import {
+  environmentThreadShells,
+  showLatestThreadRows,
+  steadyNavigationThreadShellsAtom,
+  steadyShellsHoldingAtom,
+  steadyShellsHoldingEnvironmentIdsAtom,
+  threadEnvironment,
+} from "../../state/threads.ts";
 import { alert, chooseOption, confirm, impactHaptic, pickDate, prompt } from "../../ui/uikit.ts";
 import { showThreadUndoNotice } from "./threadUndoNotice.ts";
 

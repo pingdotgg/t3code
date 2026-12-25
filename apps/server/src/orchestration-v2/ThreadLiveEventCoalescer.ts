@@ -9,7 +9,11 @@ import * as Queue from "effect/Queue";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
-import { LiveStreamBufferError, makeLiveStreamBudget, type RetainedLiveItem } from "./LiveStreamBudget.ts";
+import {
+  LiveStreamBufferError,
+  makeLiveStreamBudget,
+  type RetainedLiveItem,
+} from "./LiveStreamBudget.ts";
 
 const COALESCE_WINDOW = Duration.millis(50);
 const MAX_PENDING_UPDATES = 512;

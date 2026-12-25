@@ -1,5 +1,9 @@
 import type { ThreadId } from "@t2code/contracts/baseSchemas";
-import { isOrchestrationV2WorkActive, orchestrationV2SubagentDisplayStatus, type OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
+import {
+  isOrchestrationV2WorkActive,
+  orchestrationV2SubagentDisplayStatus,
+  type OrchestrationV2ThreadShell,
+} from "@t2code/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 
 import type { ThreadStructure } from "./models.ts";

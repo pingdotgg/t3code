@@ -2,8 +2,17 @@ import { useAtomValue } from "@effect/atom-react";
 import { providerClients } from "@t2code/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t2code/client-runtime/state/provider-instance-display";
 import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
-import type { ServerProviderUsageWindow, UsageLimitsReport } from "@t2code/contracts/providerUsageLimits";
-import { collectProviderUsageLimits, paceOf, paceRemainingPercent, remainingPercent, usageLimitDisplayPercent } from "@t2code/shared/usageLimits";
+import type {
+  ServerProviderUsageWindow,
+  UsageLimitsReport,
+} from "@t2code/contracts/providerUsageLimits";
+import {
+  collectProviderUsageLimits,
+  paceOf,
+  paceRemainingPercent,
+  remainingPercent,
+  usageLimitDisplayPercent,
+} from "@t2code/shared/usageLimits";
 import { limitsNotice } from "@t2code/shared/usageLimitsCopy";
 import { msg } from "gt-i18n";
 import { type ReactNode, useState } from "react";

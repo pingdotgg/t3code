@@ -1,4 +1,8 @@
-import type { AuthBrowserSessionResult, AuthCreatePairingCredentialInput, AuthSessionState } from "@t2code/contracts/auth";
+import type {
+  AuthBrowserSessionResult,
+  AuthCreatePairingCredentialInput,
+  AuthSessionState,
+} from "@t2code/contracts/auth";
 import { EnvironmentAuthInvalidError } from "@t2code/contracts/environmentHttp";
 import type { DesktopBridge } from "@t2code/contracts/ipc";
 import { createBrowserHistory } from "@tanstack/react-router";

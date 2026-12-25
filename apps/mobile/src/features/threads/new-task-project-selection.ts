@@ -1,6 +1,9 @@
 import type { EnvironmentConnectionPhase } from "@t2code/client-runtime/connection";
 import { availableScratchWorkspaceRoot } from "@t2code/client-runtime/operations/projects";
-import { isPickableProjectMember, isRepositoryRootProject } from "@t2code/client-runtime/state/project-grouping";
+import {
+  isPickableProjectMember,
+  isRepositoryRootProject,
+} from "@t2code/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { repositoryGroupingKeyOf } from "@t2code/contracts/environment";

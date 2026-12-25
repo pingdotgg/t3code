@@ -6,7 +6,10 @@ import { executeAtomQuery } from "@t2code/client-runtime/state/runtime";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
-import { getProjectFileQueryAtom, resolveProjectFileQueryData } from "~/components/files/projectFilesQueryState";
+import {
+  getProjectFileQueryAtom,
+  resolveProjectFileQueryData,
+} from "~/components/files/projectFilesQueryState";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 
 function toT2ProjectFile(

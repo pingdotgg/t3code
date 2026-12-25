@@ -1,5 +1,10 @@
 import type { ManagedPolicyDocument } from "@t2code/contracts/managedPolicy";
-import { WINDOWS_POLICY_KEY, WINDOWS_POLICY_GROUPS, WINDOWS_POLICY_LISTS, WINDOWS_POLICY_VALUES } from "@t2code/shared/managedPolicyFile";
+import {
+  WINDOWS_POLICY_KEY,
+  WINDOWS_POLICY_GROUPS,
+  WINDOWS_POLICY_LISTS,
+  WINDOWS_POLICY_VALUES,
+} from "@t2code/shared/managedPolicyFile";
 
 import { knownDriverLabels } from "./managedProviders.ts";
 
@@ -135,7 +140,7 @@ const policies = (): ReadonlyArray<Policy> => [
   {
     id: "McpGateway",
     title: "Allow the MCP gateway",
-    help: "Disabled stops T3 Code from signing in to MCP servers and from starting its command servers on demand in Claude sessions. Agents sign in and start servers themselves.",
+    help: "Disabled stops T2 Code from signing in to MCP servers and from starting its command servers on demand in Claude sessions. Agents sign in and start servers themselves.",
     toggle: "McpGateway",
   },
   {

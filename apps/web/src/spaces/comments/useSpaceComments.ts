@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpacePageId } from "@t2code/contracts/spaces";
 import { groupSpaceCommentThreads } from "@t2code/client-runtime/spaces";
 

@@ -1,10 +1,30 @@
-import { bootstrapRemoteBearerSession, fetchRemoteSessionState, RemoteEnvironmentAuthUndeclaredStatusError, type RemoteEnvironmentAuthError } from "@t2code/client-runtime/authorization";
+import {
+  bootstrapRemoteBearerSession,
+  fetchRemoteSessionState,
+  RemoteEnvironmentAuthUndeclaredStatusError,
+  type RemoteEnvironmentAuthError,
+} from "@t2code/client-runtime/authorization";
 import { fetchRemoteEnvironmentDescriptor } from "@t2code/client-runtime/environment";
 import { AuthAccessTokenResult, AuthSessionState } from "@t2code/contracts/auth";
 import { ExecutionEnvironmentDescriptor } from "@t2code/contracts/environment";
 import { EnvironmentScopeRequiredError } from "@t2code/contracts/environmentConnectHttp";
-import { EnvironmentAuthInvalidError, EnvironmentInternalError, EnvironmentOperationForbiddenError, EnvironmentRequestInvalidError } from "@t2code/contracts/environmentHttp";
-import { DesktopDiscoveredSshHostSchema, DesktopSshBearerBootstrapInputSchema, DesktopSshBearerRequestInputSchema, DesktopSshEnvironmentEnsureInputSchema, DesktopSshEnvironmentEnsureResultSchema, DesktopSshEnvironmentTargetSchema, DesktopSshHttpBaseUrlInputSchema, DesktopSshPasswordPromptCancelledType, DesktopSshPasswordPromptResolutionInputSchema } from "@t2code/contracts/ipc";
+import {
+  EnvironmentAuthInvalidError,
+  EnvironmentInternalError,
+  EnvironmentOperationForbiddenError,
+  EnvironmentRequestInvalidError,
+} from "@t2code/contracts/environmentHttp";
+import {
+  DesktopDiscoveredSshHostSchema,
+  DesktopSshBearerBootstrapInputSchema,
+  DesktopSshBearerRequestInputSchema,
+  DesktopSshEnvironmentEnsureInputSchema,
+  DesktopSshEnvironmentEnsureResultSchema,
+  DesktopSshEnvironmentTargetSchema,
+  DesktopSshHttpBaseUrlInputSchema,
+  DesktopSshPasswordPromptCancelledType,
+  DesktopSshPasswordPromptResolutionInputSchema,
+} from "@t2code/contracts/ipc";
 import { SshHttpBridgeError } from "@t2code/ssh/errors";
 import { resolveLoopbackSshHttpBaseUrl } from "@t2code/ssh/tunnel";
 import * as Effect from "effect/Effect";

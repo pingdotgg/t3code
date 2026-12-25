@@ -11,22 +11,41 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProviderLatestVersions from "@t2code/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t2code/provider-core/server/ProviderHost";
-import { makeLazyProviderAdapter, makeLazyProviderTextGeneration } from "@t2code/provider-core/server/lazyAdapter";
+import {
+  makeLazyProviderAdapter,
+  makeLazyProviderTextGeneration,
+} from "@t2code/provider-core/server/lazyAdapter";
 import { turnScopedSelectionTransition } from "@t2code/provider-core/server/selectionTransition";
 import { piUsageReader, type PiUsageReaderEnv } from "./usage.ts";
 import { PiMaintenanceResolver } from "./maintenance.ts";
 import type { PiAdapterDriverEnv } from "./adapter.ts";
 import { PiProviderCapabilities } from "./capabilities.ts";
 import { ProviderDriverError } from "@t2code/provider-core/server/errors";
-import { buildInitialPiProviderSnapshot, checkPiProviderStatus, discoverPiCommandsForCwd, enrichPiSnapshot } from "./status.ts";
+import {
+  buildInitialPiProviderSnapshot,
+  checkPiProviderStatus,
+  discoverPiCommandsForCwd,
+  enrichPiSnapshot,
+} from "./status.ts";
 import { makeManagedServerProvider } from "@t2code/provider-core/server/managedProvider";
-import { defaultProviderContinuationIdentity, type ProviderDriver, type ProviderInstance } from "@t2code/provider-core/server/driver";
+import {
+  defaultProviderContinuationIdentity,
+  type ProviderDriver,
+  type ProviderInstance,
+} from "@t2code/provider-core/server/driver";
 import type { ServerProviderDraft } from "@t2code/provider-core/server/snapshotProbe";
 import { mergeProviderInstanceEnvironment } from "@t2code/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t2code/provider-core/server/pathExpansion";
 import * as HostProcess from "@t2code/shared/HostProcess";
-import { makeCachedProviderMaintenanceResolution, resolveProviderMaintenanceCapabilitiesEffect } from "@t2code/provider-core/server/maintenanceResolver";
-import { haveProviderSnapshotSettingsChanged, makeProviderSnapshotSettingsSource, type ProviderSnapshotSettings } from "@t2code/provider-core/server/snapshotSettings";
+import {
+  makeCachedProviderMaintenanceResolution,
+  resolveProviderMaintenanceCapabilitiesEffect,
+} from "@t2code/provider-core/server/maintenanceResolver";
+import {
+  haveProviderSnapshotSettingsChanged,
+  makeProviderSnapshotSettingsSource,
+  type ProviderSnapshotSettings,
+} from "@t2code/provider-core/server/snapshotSettings";
 
 const decodePiSettings = Schema.decodeSync(PiSettings);
 

@@ -18,8 +18,25 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as DatabaseMigrationProgress from "../persistence/DatabaseMigrationProgress.ts";
 import { boundServiceLog, SERVICE_LOG_CHECK_INTERVAL_MS } from "../serviceLauncher.ts";
 import { bootServiceUnitPath } from "./bootService.ts";
-import { generatedWindowsShimTarget, isVersionExecutable, launcherOwnsVersionsDir, pinnedRuntimePaths, pinnedRuntimeVersionsDir, readPosixLauncherTarget, writePosixLauncher } from "./pinnedRuntime.ts";
-import { decodeServiceLauncherContext, decodeServiceLauncherParentMessage, SERVICE_LAUNCHER_CONTEXT_ENV, SERVICE_UNIT_ENV, serviceUnitLogPathOf, type ServiceLauncherChildMessage, type ServiceLauncherParentMessage, type SupportedLauncherProtocol } from "./serviceProtocol.ts";
+import {
+  generatedWindowsShimTarget,
+  isVersionExecutable,
+  launcherOwnsVersionsDir,
+  pinnedRuntimePaths,
+  pinnedRuntimeVersionsDir,
+  readPosixLauncherTarget,
+  writePosixLauncher,
+} from "./pinnedRuntime.ts";
+import {
+  decodeServiceLauncherContext,
+  decodeServiceLauncherParentMessage,
+  SERVICE_LAUNCHER_CONTEXT_ENV,
+  SERVICE_UNIT_ENV,
+  serviceUnitLogPathOf,
+  type ServiceLauncherChildMessage,
+  type ServiceLauncherParentMessage,
+  type SupportedLauncherProtocol,
+} from "./serviceProtocol.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
 
 export class ServiceLauncherClientError extends Schema.TaggedError<ServiceLauncherClientError>()(

@@ -1,4 +1,11 @@
-import { retainTerminalSnapshotHistory, skipTerminalSnapshotContinuation, TERMINAL_SEQUENCE_GROUND, terminalSequenceEnd, terminalSequenceStateAfter, type TerminalSessionSnapshot } from "@t2code/contracts/terminal";
+import {
+  retainTerminalSnapshotHistory,
+  skipTerminalSnapshotContinuation,
+  TERMINAL_SEQUENCE_GROUND,
+  terminalSequenceEnd,
+  terminalSequenceStateAfter,
+  type TerminalSessionSnapshot,
+} from "@t2code/contracts/terminal";
 
 export interface TerminalOutputChunk {
   readonly startOffset: number;

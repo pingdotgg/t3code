@@ -1,10 +1,25 @@
 import { applyThreadPullRequestLinkUpdate } from "../threadPullRequests.ts";
 import type { MessageId, PlanId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import { applyOrchestrationV2ThreadVisit, isQueuedProviderThreadPlaceholder, type OrchestrationV2DomainEvent, type OrchestrationV2Run, type OrchestrationV2ThreadProjection, type OrchestrationV2ThreadTextDelta, type OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
-import type { MessageId, OrchestrationV2DomainEvent, OrchestrationV2Run, OrchestrationV2ThreadProjection, OrchestrationV2ThreadTextDelta, OrchestrationV2TurnItem, PlanId, TurnItemId } from "@t2code/contracts";
+import {
+  applyOrchestrationV2ThreadVisit,
+  isQueuedProviderThreadPlaceholder,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadTextDelta,
+  type OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import type * as DateTime from "effect/DateTime";
-import { restoreSubagentBodies, restoreTurnItemBodies, type DedupedBodySource } from "@t2code/shared/orchestrationV2DedupedBodies";
-import { createOrchestrationV2TurnItemVisibility, isOrchestrationV2TurnItemVisible, withPreviousProviderTurnUsage } from "@t2code/shared/orchestrationV2Timeline";
+import {
+  restoreSubagentBodies,
+  restoreTurnItemBodies,
+  type DedupedBodySource,
+} from "@t2code/shared/orchestrationV2DedupedBodies";
+import {
+  createOrchestrationV2TurnItemVisibility,
+  isOrchestrationV2TurnItemVisible,
+  withPreviousProviderTurnUsage,
+} from "@t2code/shared/orchestrationV2Timeline";
 
 export type ApplyOrchestrationV2ProjectionEventOptions = {
   readonly partialTimeline?: boolean;

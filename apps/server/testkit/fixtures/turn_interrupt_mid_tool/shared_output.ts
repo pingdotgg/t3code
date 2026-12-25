@@ -2,7 +2,15 @@ import { assert } from "@effect/vitest";
 import type { ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import { assertBaseProjection, assertSemanticProjectionIntegrity, assertTurnItemTypes, assertUserMessagesInclude, assertVisibleTurnItemsMirrorLocalTurnItems, projectionFor, TURN_INTERRUPT_MID_TOOL_PROMPT } from "../shared.ts";
+import {
+  assertBaseProjection,
+  assertSemanticProjectionIntegrity,
+  assertTurnItemTypes,
+  assertUserMessagesInclude,
+  assertVisibleTurnItemsMirrorLocalTurnItems,
+  projectionFor,
+  TURN_INTERRUPT_MID_TOOL_PROMPT,
+} from "../shared.ts";
 
 /** Stop ends the run and the command it cut off, whatever the provider reports for that command. */
 export function assertTurnInterruptMidToolOutput(

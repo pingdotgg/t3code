@@ -1,4 +1,8 @@
-import { RelayClientInstallProgressStageSchema, type RelayClientInstallProgressEvent, type RelayClientInstallProgressStage } from "@t2code/contracts/relayClient";
+import {
+  RelayClientInstallProgressStageSchema,
+  type RelayClientInstallProgressEvent,
+  type RelayClientInstallProgressStage,
+} from "@t2code/contracts/relayClient";
 import * as Schema from "effect/Schema";
 
 export class RelayClientInstallConfirmationConflictError extends Schema.TaggedError<RelayClientInstallConfirmationConflictError>()(

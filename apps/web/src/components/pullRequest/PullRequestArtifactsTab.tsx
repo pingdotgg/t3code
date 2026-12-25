@@ -3,7 +3,14 @@ import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { PullRequestArtifactsInput, PullRequestRef } from "@t2code/contracts/pullRequest";
 import { pullRequestArtifactDocument } from "@t2code/shared/pullRequestArtifact";
 import { T, useGT } from "gt-react";
-import { ChevronRightIcon, CodeXmlIcon, ExternalLinkIcon, EyeIcon, FileTextIcon, PackageOpenIcon } from "lucide-react";
+import {
+  ChevronRightIcon,
+  CodeXmlIcon,
+  ExternalLinkIcon,
+  EyeIcon,
+  FileTextIcon,
+  PackageOpenIcon,
+} from "lucide-react";
 import { useImperativeHandle, useState, type Ref } from "react";
 
 import { useOpenLink } from "~/browser/useOpenLink";

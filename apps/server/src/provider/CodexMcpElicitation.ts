@@ -1,4 +1,7 @@
-import type { ProviderApprovalDecision, ProviderApprovalOption } from "@t2code/contracts/providerPolicy";
+import type {
+  ProviderApprovalDecision,
+  ProviderApprovalOption,
+} from "@t2code/contracts/providerPolicy";
 import * as Schema from "effect/Schema";
 import type * as EffectCodexSchema from "effect-codex-app-server/schema";
 

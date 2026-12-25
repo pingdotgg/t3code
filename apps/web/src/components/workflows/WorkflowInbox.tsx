@@ -1,14 +1,40 @@
 import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
-import { useAtomValue, RegistryContext, useAtomSet } from "@effect/atom-react";
+import { RegistryContext, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
-import { allWorkflowRunNodes, groupWorkflowRuns, listedWorkflowRuns, workflowResultLines, workflowRunInvolves, workflowRunLists, type WorkflowQuestionChoice, type WorkflowRunNode, withWorkflowRun } from "@t2code/client-runtime/workflows";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
+import {
+  allWorkflowRunNodes,
+  groupWorkflowRuns,
+  listedWorkflowRuns,
+  workflowResultLines,
+  workflowRunInvolves,
+  workflowRunLists,
+  type WorkflowQuestionChoice,
+  type WorkflowRunNode,
+  withWorkflowRun,
+} from "@t2code/client-runtime/workflows";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { type WorkflowRunReference, type WorkflowRunSubject, type WorkflowStep, WorkflowRequestError } from "@t2code/contracts/workflow";
-import { part, plural, T, useGT, Var, useMessages } from "gt-react";
-import { ArrowLeftIcon, CheckIcon, CircleDotIcon, ExternalLinkIcon, Maximize2Icon, PanelsTopLeftIcon, WorkflowIcon } from "lucide-react";
+import {
+  type WorkflowRunReference,
+  type WorkflowRunSubject,
+  type WorkflowStep,
+  WorkflowRequestError,
+} from "@t2code/contracts/workflow";
+import { useMessages, part, plural, T, useGT, Var } from "gt-react";
+import {
+  ArrowLeftIcon,
+  CheckIcon,
+  CircleDotIcon,
+  ExternalLinkIcon,
+  Maximize2Icon,
+  PanelsTopLeftIcon,
+  WorkflowIcon,
+} from "lucide-react";
 import { useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
@@ -35,12 +61,34 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Spinner } from "../ui/spinner";
 import { Textarea } from "../ui/textarea";
 import type { WorkflowPaneTab } from "./workflowPane.logic";
-import { useOpenReferencePage, WorkflowReferenceChip, WorkflowReferencePanel } from "./WorkflowReferences";
+import {
+  useOpenReferencePage,
+  WorkflowReferenceChip,
+  WorkflowReferencePanel,
+} from "./WorkflowReferences";
 import WorkflowThreadPane from "./WorkflowThreadPane";
-import { RelativeLabel, WorkflowChip, WorkflowRunFeed, type WorkflowThreadTarget } from "./WorkflowRunFeed";
+import {
+  RelativeLabel,
+  WorkflowChip,
+  WorkflowRunFeed,
+  type WorkflowThreadTarget,
+} from "./WorkflowRunFeed";
 import { useWorkflowRunPhase, WORKFLOW_TONE_TEXT, WorkflowRunTrack } from "./WorkflowRunProgress";
 import { WorkflowsEmpty } from "./WorkflowsEmpty";
-import { workflowInboxLinks, workflowInboxNext, workflowInboxPrimaryLink, workflowInboxQueue, workflowInboxRows, workflowInboxRunList, workflowInboxRunRows, workflowInboxStep, type WorkflowInboxAsk, type WorkflowInboxFilter, type WorkflowInboxLinks, type WorkflowInboxRow } from "./workflowInbox.logic";
+import {
+  workflowInboxLinks,
+  workflowInboxNext,
+  workflowInboxPrimaryLink,
+  workflowInboxQueue,
+  workflowInboxRows,
+  workflowInboxRunList,
+  workflowInboxRunRows,
+  workflowInboxStep,
+  type WorkflowInboxAsk,
+  type WorkflowInboxFilter,
+  type WorkflowInboxLinks,
+  type WorkflowInboxRow,
+} from "./workflowInbox.logic";
 
 const isWorkflowRequestError = Schema.is(WorkflowRequestError);
 

@@ -1,7 +1,9 @@
-import type { AuthClientPresentationMetadata } from "@t3tools/contracts/auth";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { DesktopSshEnvironmentBootstrap, DesktopSshEnvironmentTarget } from "@t3tools/contracts/ipc";
-import { type AuthClientPresentationMetadata, type DesktopSshEnvironmentBootstrap, type DesktopSshEnvironmentTarget, EnvironmentId } from "@t2code/contracts";
+import type { AuthClientPresentationMetadata } from "@t2code/contracts/auth";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type {
+  DesktopSshEnvironmentBootstrap,
+  DesktopSshEnvironmentTarget,
+} from "@t2code/contracts/ipc";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
@@ -51,7 +53,7 @@ export class AnalyticsDevice extends Context.Reference<{
   readonly id: Effect.Effect<Option.Option<string>>;
   /** Names of the Labs toggles that are on in this client. Empty unless the client is at Full. */
   readonly labs?: () => ReadonlyArray<string>;
-}>("@t3tools/client-runtime/platform/capabilities/AnalyticsDevice", {
+}>("@t2code/client-runtime/platform/capabilities/AnalyticsDevice", {
   defaultValue: () => ({ id: Effect.succeedNone }),
 }) {}
 

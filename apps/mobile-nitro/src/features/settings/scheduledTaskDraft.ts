@@ -2,9 +2,13 @@ import type { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseS
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
-import { scheduledTaskThreadMode, type ScheduledTask, type ScheduledTaskSendMode, type ScheduledTaskThreadMode } from "@t2code/contracts/scheduledTask";
+import {
+  scheduledTaskThreadMode,
+  type ScheduledTask,
+  type ScheduledTaskSendMode,
+  type ScheduledTaskThreadMode,
+} from "@t2code/contracts/scheduledTask";
 import type { ServerProviderModel } from "@t2code/contracts/server";
-import { type ScheduledTaskSendMode } from "@t2code/contracts";
 import { webhookFilterDraftsChanged } from "@t2code/client-runtime/scheduled-task-webhook";
 import { withImplicitFastModeDefault } from "@t2code/shared/model";
 import * as Atom from "effect/reactivity/Atom";

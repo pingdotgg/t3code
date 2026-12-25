@@ -3,7 +3,14 @@ import type { ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2
 import { normalizeTerminalOutput, terminalOutputPlainText } from "@t2code/shared/terminalOutput";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import { assertBaseProjection, assertSemanticProjectionIntegrity, assertUserMessagesInclude, assertVisibleTurnItemsMirrorLocalTurnItems, COMMAND_OUTPUT_STREAMING_PROMPT, projectionFor } from "../shared.ts";
+import {
+  assertBaseProjection,
+  assertSemanticProjectionIntegrity,
+  assertUserMessagesInclude,
+  assertVisibleTurnItemsMirrorLocalTurnItems,
+  COMMAND_OUTPUT_STREAMING_PROMPT,
+  projectionFor,
+} from "../shared.ts";
 
 export function assertCommandOutputStreamingOutput(
   result: OrchestratorV2ScenarioResult,

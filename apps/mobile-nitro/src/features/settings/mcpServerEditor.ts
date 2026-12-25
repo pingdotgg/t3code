@@ -4,8 +4,8 @@ import {
   type McpServerDraft,
   type McpServerFormMode,
   takenServerNames,
-} from "@t3tools/client-runtime/mcp-server-form";
-import { environmentFormChoice } from "@t3tools/client-runtime/environment-form";
+} from "@t2code/client-runtime/mcp-server-form";
+import { environmentFormChoice } from "@t2code/client-runtime/environment-form";
 import {
   saveServerDraftTo,
   type ToolFormChoice,
@@ -13,8 +13,8 @@ import {
   toolFormTargets,
   toolNames,
   type ToolsEnvironment,
-} from "@t3tools/client-runtime/tools-matrix";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+} from "@t2code/client-runtime/tools-matrix";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 
 import { appAtomRegistry } from "../../state/registry.ts";

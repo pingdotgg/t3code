@@ -2,17 +2,28 @@ import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import * as Dialog from "../../components/ui/Dialog";
 import Constants from "expo-constants";
 import * as Crypto from "expo-crypto";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
-import { EnvironmentId, PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t2code/contracts";
-import { clearSharedPayloads, getResolvedSharedPayloadsAsync, getSharedPayloads, type ResolvedSharePayload, type SharePayload } from "expo-sharing";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t2code/contracts/chatAttachment";
+import {
+  clearSharedPayloads,
+  getResolvedSharedPayloadsAsync,
+  getSharedPayloads,
+  type ResolvedSharePayload,
+  type SharePayload,
+} from "expo-sharing";
 import { type M, getMessages, msg } from "gt-react-native";
 import * as Atom from "effect/reactivity/Atom";
 import { useSyncExternalStore } from "react";
 import { Platform } from "react-native";
 import { CommonActions } from "@react-navigation/native";
 
-import { buildIncomingShareDraft, isOwnedShareFileUri, selectIncomingShareAttachmentsForServer, type IncomingShareDestination, type IncomingShareDraft } from "./incoming-share-model";
+import {
+  buildIncomingShareDraft,
+  isOwnedShareFileUri,
+  selectIncomingShareAttachmentsForServer,
+  type IncomingShareDestination,
+  type IncomingShareDraft,
+} from "./incoming-share-model";
 import { createIncomingSharePayloadReader } from "./incoming-share-native";
 import { IncomingShareInbox } from "./incoming-share-inbox";
 import { persistComposerAttachmentFile } from "../../lib/composerImages";
@@ -26,9 +37,21 @@ import { liveNewTaskFlowKeys, newTaskFlowKey } from "../threads/new-task-flow-st
 import { appAtomRegistry } from "../../state/atom-registry";
 import { loadResizeImageAttachments } from "../../state/preferences";
 import { serverEnvironment } from "../../state/server";
-import { getComposerDraftSnapshot, mergeComposerDraftContent, scheduleUnusedComposerAttachmentCleanup, undoComposerDraftMerge } from "../../state/use-composer-drafts";
-import { EMPTY_INCOMING_SHARE_PRESENTATION_STATE, transitionIncomingSharePresentation } from "./incoming-share-presentation";
-import { loadIncomingShareDrafts, removeIncomingShareDraft, writeIncomingShareDraft } from "./incoming-share-storage";
+import {
+  getComposerDraftSnapshot,
+  mergeComposerDraftContent,
+  scheduleUnusedComposerAttachmentCleanup,
+  undoComposerDraftMerge,
+} from "../../state/use-composer-drafts";
+import {
+  EMPTY_INCOMING_SHARE_PRESENTATION_STATE,
+  transitionIncomingSharePresentation,
+} from "./incoming-share-presentation";
+import {
+  loadIncomingShareDrafts,
+  removeIncomingShareDraft,
+  writeIncomingShareDraft,
+} from "./incoming-share-storage";
 
 function receiveSharingEnabled(): boolean {
   if (Platform.OS === "android") {

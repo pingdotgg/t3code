@@ -15,22 +15,63 @@ import { resolveThreadCurrentPullRequestLink } from "@t2code/client-runtime/thre
 import { useDraggable } from "@dnd-kit/core";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import {
+  canSnooze,
+  hasQueuedTurnStart,
+  QUEUED_TURN_START_GRACE_MS,
+} from "@t2code/client-runtime/state/thread-settled";
+import {
+  resolveSettledThreadTimestamp,
+  resolveThreadActivityTimestamp,
+} from "@t2code/client-runtime/state/thread-sort";
+import { type EnvironmentThreadSearchMatch } from "@t2code/client-runtime/state/thread-search";
+import {
+  formatWorkingDurationLabel,
+  resolveThreadProviderStack,
+  workingDurationShownMs,
+} from "@t2code/client-runtime/state/models";
+import { scopeThreadRef, scopedThreadKey } from "@t2code/client-runtime/environment";
+import { secondTick, toServerClock } from "@t2code/client-runtime/clock";
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { EnvironmentMachineKind, ScopedThreadRef } from "@t2code/contracts/environment";
 import type { ContextMenuSource } from "@t2code/contracts/ipc";
 import type { ProjectIconColor } from "@t2code/contracts/project";
-import { canSnooze, hasQueuedTurnStart, QUEUED_TURN_START_GRACE_MS } from "@t2code/client-runtime/state/thread-settled";
-import { resolveSettledThreadTimestamp, resolveThreadActivityTimestamp } from "@t2code/client-runtime/state/thread-sort";
-import { type EnvironmentThreadSearchMatch } from "@t2code/client-runtime/state/thread-search";
-import { formatWorkingDurationLabel, resolveThreadProviderStack, workingDurationShownMs } from "@t2code/client-runtime/state/models";
-import { scopeThreadRef, scopedThreadKey } from "@t2code/client-runtime/environment";
-import { secondTick, toServerClock } from "@t2code/client-runtime/clock";
-import { AuthOrchestrationOperateScope, type ContextMenuSource, type EnvironmentId, type EnvironmentMachineKind, type ProjectIconColor, type ScopedThreadRef } from "@t2code/contracts";
 
 import type { TimestampFormat } from "@t2code/contracts/settings";
-import { AlarmClockIcon, AlarmClockOffIcon, ArrowRightLeftIcon, BotIcon, CheckIcon, CircleAlertIcon, CircleCheckIcon, CircleDashedIcon, CircleDotDashedIcon, ClockIcon, FolderGit2Icon, GitBranchIcon, PinIcon, PinOffIcon, SquarePenIcon, TerminalIcon, Undo2Icon, UnplugIcon, XIcon } from "lucide-react";
-import { memo, Fragment, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import {
+  AlarmClockIcon,
+  AlarmClockOffIcon,
+  ArrowRightLeftIcon,
+  BotIcon,
+  CheckIcon,
+  CircleAlertIcon,
+  CircleCheckIcon,
+  CircleDashedIcon,
+  CircleDotDashedIcon,
+  ClockIcon,
+  FolderGit2Icon,
+  GitBranchIcon,
+  PinIcon,
+  PinOffIcon,
+  SquarePenIcon,
+  TerminalIcon,
+  Undo2Icon,
+  UnplugIcon,
+  XIcon,
+} from "lucide-react";
+import {
+  memo,
+  Fragment,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
 import { msg, T, useGT, useMessages, Var, plural, part, n } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
@@ -43,7 +84,11 @@ import { useNowMinute } from "../../hooks/useNowMinute";
 import { vcsEnvironment, vcsBranchRevalidation } from "../../state/vcs";
 import { useEnvironmentQuery } from "../../state/query";
 import { threadEnvironment } from "../../state/threads";
-import { readEnvironmentScope, useEnvironmentScope, useEnvironmentScopeDenied } from "../../state/session";
+import {
+  readEnvironmentScope,
+  useEnvironmentScope,
+  useEnvironmentScopeDenied,
+} from "../../state/session";
 import { formatCompactRelativeTime } from "@t2code/client-runtime/relative-time";
 import { parseTimestampDate } from "../../timestampFormat";
 import type { SidebarThreadSummary } from "../../types";
@@ -51,12 +96,51 @@ import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
-import { AlarmClockFilledIcon, CircleAlertFilledIcon, CircleCheckFilledIcon, CircleHelpFilledIcon, ShieldAlertFilledIcon, UserAlertFilledIcon, UserFilledIcon } from "../Icons";
-import { hasUnseenCompletion, resolveThreadListRowStatus, shouldRecedeThreadListRow, type ThreadListStatus } from "@t2code/client-runtime/state/thread-status";
-import { animateSidebarLayoutChanges, resolveSidebarRowAccessibility, type SidebarDropVerb, type SidebarSection, resolveThreadLastVisitedAt, resolveWorkingStartedAt, useRetainedValue, withoutRemovedCheckout, useSidebarRowSubscriptionLease, setFileDragActive } from "../Sidebar.logic";
+import {
+  AlarmClockFilledIcon,
+  CircleAlertFilledIcon,
+  CircleCheckFilledIcon,
+  CircleHelpFilledIcon,
+  ShieldAlertFilledIcon,
+  UserAlertFilledIcon,
+  UserFilledIcon,
+} from "../Icons";
+import {
+  hasUnseenCompletion,
+  resolveThreadListRowStatus,
+  shouldRecedeThreadListRow,
+  type ThreadListStatus,
+} from "@t2code/client-runtime/state/thread-status";
+import {
+  animateSidebarLayoutChanges,
+  resolveSidebarRowAccessibility,
+  type SidebarDropVerb,
+  type SidebarSection,
+  resolveThreadLastVisitedAt,
+  resolveWorkingStartedAt,
+  useRetainedValue,
+  withoutRemovedCheckout,
+  useSidebarRowSubscriptionLease,
+  setFileDragActive,
+} from "../Sidebar.logic";
 import { resolveLocalCheckoutBranchMismatch } from "../BranchToolbar.logic";
-import { ThreadLinkedIssueBadgeControl, ThreadPullRequestBadgeControl, ThreadPullRequestsMiniList, ThreadWorktreeIndicator, prStatusIndicator, terminalStatusFromRunningIds, type TerminalStatusIndicator, useLinkedThreadPullRequestWithSupport, ThreadSearchPullRequestNumber } from "../ThreadStatusIndicators";
-import { pickSnoozePreset, resolveSnoozePresets, snoozeWakeLabel, type SnoozePreset } from "../Sidebar.snooze";
+import {
+  ThreadLinkedIssueBadgeControl,
+  ThreadPullRequestBadgeControl,
+  ThreadPullRequestsMiniList,
+  ThreadWorktreeIndicator,
+  prStatusIndicator,
+  terminalStatusFromRunningIds,
+  type TerminalStatusIndicator,
+  useLinkedThreadPullRequestWithSupport,
+  ThreadSearchPullRequestNumber,
+} from "../ThreadStatusIndicators";
+import {
+  pickSnoozePreset,
+  resolveSnoozePresets,
+  snoozeWakeLabel,
+  type SnoozePreset,
+} from "../Sidebar.snooze";
 import { useQuietThreadShell } from "../../state/entities";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
@@ -69,9 +153,19 @@ import { InlineButton } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { SidebarThreadHostPressureIcon, SidebarThreadHostPressureLine } from "./SidebarThreadHostPressure";
+import {
+  SidebarThreadHostPressureIcon,
+  SidebarThreadHostPressureLine,
+} from "./SidebarThreadHostPressure";
 import { MiddleTruncate } from "../ui/middle-truncate";
-import { resolveSidebarRowLines, sidebarRowItemFlexClassName, type SidebarRowItemId, type SidebarRowLayout, type SidebarRowLine, type SidebarRowToken } from "./sidebarRowLayout";
+import {
+  resolveSidebarRowLines,
+  sidebarRowItemFlexClassName,
+  type SidebarRowItemId,
+  type SidebarRowLayout,
+  type SidebarRowLine,
+  type SidebarRowToken,
+} from "./sidebarRowLayout";
 import { ActivityShimmerOverlay } from "../chat/TimelineRowParts";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { useOwnerWindow } from "~/lib/ownerWindow";

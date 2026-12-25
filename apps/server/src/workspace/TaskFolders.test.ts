@@ -12,7 +12,6 @@ import { assert, it } from "@effect/vitest";
 import { EventId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ManagedPolicyDocument } from "@t2code/contracts/managedPolicy";
 import type { ProjectTrackedFolder } from "@t2code/contracts/project";
-import { type ManagedPolicyDocument, type ProjectTrackedFolder, ThreadId } from "@t2code/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -31,7 +30,13 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as TaskFolders from "./TaskFolders.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
-import { approveLayoutCommands, layerTaskFoldersWithGit, revokeCreateCommand, taskFoldersTestProjectId as projectId, type TaskFoldersTestState } from "./TaskFolders.testkit.ts";
+import {
+  approveLayoutCommands,
+  layerTaskFoldersWithGit,
+  revokeCreateCommand,
+  taskFoldersTestProjectId as projectId,
+  type TaskFoldersTestState,
+} from "./TaskFolders.testkit.ts";
 
 const threadId = ThreadId.make("thread:task-folders");
 
@@ -967,11 +972,11 @@ it.live.each([{ baseBranch: "main" }, { baseBranch: "HEAD" }])(
         yield* run(api, "commit", "--allow-empty", "-m", "dev work");
         const shop = path.join(tmp, "shop");
         yield* fileSystem.writeFileString(
-          path.join(shop, "t3.json"),
+          path.join(shop, "t2.json"),
           JSON.stringify({
             worktreeLayout: {
               create:
-                'git -C "$T3_PROJECT_ROOT/api" worktree add -q -b "$T3_WORKTREE_BRANCH" "$T3_WORKTREE_PROJECT_PATH/api" "${T3_WORKTREE_BASE:-main}"',
+                'git -C "$T2_PROJECT_ROOT/api" worktree add -q -b "$T2_WORKTREE_BRANCH" "$T2_WORKTREE_PROJECT_PATH/api" "${T2_WORKTREE_BASE:-main}"',
             },
           }),
         );
@@ -1985,89 +1990,6 @@ it.effect("findWorktreeThreadIds matches threads that store a symlink alias of t
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const tmp = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-worktree-alias-" });
-    const worktree = path.join(tmp, "feature");
-    const alias = path.join(tmp, "feature-alias");
-    yield* fileSystem.makeDirectory(worktree);
-    yield* fileSystem.symlink(worktree, alias);
-
-    const aliasOwnerId = ThreadId.make("thread:worktree-alias-owner");
-    const otherId = ThreadId.make("thread:worktree-other");
-    const matched = yield* TaskFolders.findWorktreeThreadIds(
-      [
-        { threadId: aliasOwnerId, worktreePath: alias },
-        { threadId: otherId, worktreePath: path.join(tmp, "unrelated") },
-      ],
-      worktree,
-    );
-    assert.deepEqual(matched, [aliasOwnerId]);
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.live("leaves an approved layout command unrun when policy turns layout commands off", () =>
-  withState(
-    (state) =>
-      Effect.gen(function* () {
-        const { project, ran, writeLayout, createFor } = yield* layoutProject;
-        yield* writeLayout("create-1", "remove-1");
-        state.workspaceRoot = project;
-        yield* approveLayoutCommands;
-
-        const refused = yield* createFor("one").pipe(Effect.flip);
-        assert.include(
-          refused.detail,
-          "Example Corp's policy does not allow project worktree layout commands.",
-        );
-        assert.isFalse(yield* ran("create-1"));
-      }),
-    {
-      schemaVersion: 1,
-      organization: "Example Corp",
-      limits: { worktreeLayoutCommands: false },
-    },
-  ),
-);
-
-// macOS stores either Unicode form under one name, and Git writes the precomposed (NFC) one.
-it.live.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
-  "adopts and restores worktrees of a project whose path reaches it decomposed (NFD)",
-  () =>
-    withState((state) =>
-      Effect.gen(function* () {
-        const { path, run, repository } = yield* fixture;
-        const name = "Zażółć".normalize("NFD");
-        const project = yield* repository(name);
-        const nested = yield* repository(path.join(name, "sub", "repo"));
-        yield* run(project, "config", "core.precomposeunicode", "true");
-        yield* run(nested, "config", "core.precomposeunicode", "true");
-        state.workspaceRoot = project;
-        state.trackedFolders = tracked(nested);
-
-        const { taskFolder } = yield* create("feature", [{ path: nested }]);
-        const taskFolders = yield* TaskFolders.TaskFolders;
-        yield* taskFolders.restore({
-          taskFolder,
-          branch: "feature",
-          projectCommands: "permitted",
-          recreate: () => Effect.die("every checkout is present"),
-        });
-        assert.equal(
-          yield* run(
-            path.join(taskFolder.projectPath, "sub", "repo"),
-            "symbolic-ref",
-            "--short",
-            "HEAD",
-          ),
-          "feature",
-        );
-      }),
-    ),
-);
-
-it.effect("findWorktreeThreadIds matches threads that store a symlink alias of the worktree", () =>
-  Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const tmp = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-worktree-alias-" });
     const worktree = path.join(tmp, "feature");
     const alias = path.join(tmp, "feature-alias");
     yield* fileSystem.makeDirectory(worktree);

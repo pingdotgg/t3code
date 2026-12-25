@@ -1,5 +1,15 @@
+/**
+ * DirectEndpoints - the LAN and tailnet addresses this server listens on now.
+ * Clients save these as extra routes to move to a faster reachable path, and
+ * replace a saved LAN address when the network changes. Only bound addresses
+ * count: a loopback-only server lists none.
+ */
 import type { ServerDirectEndpoint } from "@t2code/contracts/server";
-import { buildTailscaleHttpsBaseUrl, probeTailscaleHttpsEndpoint, readTailscaleStatus } from "@t2code/tailscale";
+import {
+  buildTailscaleHttpsBaseUrl,
+  probeTailscaleHttpsEndpoint,
+  readTailscaleStatus,
+} from "@t2code/tailscale";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -15,15 +25,25 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 
-import { formatHostForUrl, isBenchmarkingAddressHost, isTailnetHost, isWildcardHost } from "@t2code/shared/hostClassification";
 import * as HostProcess from "@t2code/shared/HostProcess";
+import {
+  formatHostForUrl,
+  isBenchmarkingAddressHost,
+  isTailnetHost,
+  isWildcardHost,
+} from "@t2code/shared/hostClassification";
 
 import * as ManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
 import * as ServerConfig from "../config.ts";
 import * as PrivateNetworkListener from "./PrivateNetworkListener.ts";
 import * as ServerEnvironment from "./ServerEnvironment.ts";
 import { isLinuxVirtualMachine } from "./ServerEnvironmentMachine.ts";
-import { isLoopbackHost, isPrivateNetworkAddress, isVirtualInterface, WINDOWS_HOST_ADAPTER_MAC } from "../startupAccess.ts";
+import {
+  isLoopbackHost,
+  isPrivateNetworkAddress,
+  isVirtualInterface,
+  WINDOWS_HOST_ADAPTER_MAC,
+} from "../startupAccess.ts";
 
 type NetworkInterfacesMap = ReturnType<typeof NodeOS.networkInterfaces>;
 

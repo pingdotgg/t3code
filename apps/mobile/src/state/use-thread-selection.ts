@@ -5,16 +5,31 @@ import { useMessages } from "gt-react-native";
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t2code/contracts/environment";
 import type { OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
-import type { EnvironmentThreadOutline, ThreadStructure } from "@t2code/client-runtime/state/models";
+import type {
+  EnvironmentThreadOutline,
+  ThreadStructure,
+} from "@t2code/client-runtime/state/models";
 import { presentThreadShell } from "@t2code/client-runtime/state/shell";
-import { deriveLatestThreadRun, deriveThreadStructureRuntime } from "@t2code/client-runtime/state/thread-execution";
+import {
+  deriveLatestThreadRun,
+  deriveThreadStructureRuntime,
+} from "@t2code/client-runtime/state/thread-execution";
 import * as Atom from "effect/reactivity/Atom";
 
 import { scopedThreadKey } from "../lib/scopedEntities";
 import { useProject, useQuietThreadShell } from "./entities";
 import { environmentThreadDetails } from "./threads";
-import { resolvePendingThreadCreation, pendingThreadCreationOutcomesAtom, pendingThreadCreationShell, selectThreadCreationDetail, type PendingThreadCreation } from "./pending-thread-creation";
-import { useRemoteEnvironmentRuntime, useSavedRemoteConnection } from "./use-remote-environment-registry";
+import {
+  resolvePendingThreadCreation,
+  pendingThreadCreationOutcomesAtom,
+  pendingThreadCreationShell,
+  selectThreadCreationDetail,
+  type PendingThreadCreation,
+} from "./pending-thread-creation";
+import {
+  useRemoteEnvironmentRuntime,
+  useSavedRemoteConnection,
+} from "./use-remote-environment-registry";
 import { useThreadOutboxMessages } from "./use-thread-outbox";
 type ThreadSelectionRouteParams = {
   readonly environmentId?: string | string[];

@@ -1,6 +1,8 @@
-import { MessageId, ModelSelection, ProjectId, RuntimeMode, ThreadId } from "@t2code/contracts";
+import { MessageId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { ModelSelection } from "@t2code/contracts/modelSelection";
+import { RuntimeMode } from "@t2code/contracts/providerPolicy";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 const MAX_FANOUT_MODELS = 16;
 const MAX_FANOUT_METADATA_BYTES = 65_536;

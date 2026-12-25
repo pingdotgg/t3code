@@ -1,24 +1,34 @@
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
-import { composerModelMentionsToPlainText } from "@t3tools/client-runtime/composer-model-mentions";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
-import * as Atom from "effect/reactivity/Atom";
-import { makeQueuedRunsAtom, queuedRunEditBlockedReason } from "@t2code/client-runtime/queued-run-edit";
+import {
+  makeQueuedRunsAtom,
+  queuedRunEditBlockedReason,
+} from "@t2code/client-runtime/queued-run-edit";
+import { composerModelMentionsToPlainText } from "@t2code/client-runtime/composer-model-mentions";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { queuedRunMoves } from "@t2code/client-runtime/state/thread-workflows";
-import { resolveUserMessagePresentation, withoutVoiceReferences } from "@t2code/client-runtime/user-message";
-import { AuthOrchestrationOperateScope, type ChatAttachment, type EnvironmentId, type RunId, type ThreadId } from "@t2code/contracts";
+import {
+  resolveUserMessagePresentation,
+  withoutVoiceReferences,
+} from "@t2code/client-runtime/user-message";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
+import type { EnvironmentId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ChatAttachment } from "@t2code/contracts/chatAttachment";
+import * as Atom from "effect/reactivity/Atom";
 import { Image } from "expo-image";
 import * as Haptics from "expo-haptics";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
-import ReanimatedSwipeable, { type SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
+import ReanimatedSwipeable, {
+  type SwipeableMethods,
+} from "react-native-gesture-handler/ReanimatedSwipeable";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -41,10 +51,19 @@ import { useEnvironmentScope } from "../../state/session";
 import { useModelMentions } from "../../state/model-mentions";
 import { assetImageSource } from "../../lib/assetImageSource";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { beginQueuedRunEdit, isQueuedRunEditSaving, useQueuedRunEdit, useQueuedRunEditSaving } from "../../state/queued-run-edit";
+import {
+  beginQueuedRunEdit,
+  isQueuedRunEditSaving,
+  useQueuedRunEdit,
+  useQueuedRunEditSaving,
+} from "../../state/queued-run-edit";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL, buildCancelQueuedRunCommand, resolveThreadQueueRowControls } from "./threadQueueControlPresentation";
+import {
+  REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL,
+  buildCancelQueuedRunCommand,
+  resolveThreadQueueRowControls,
+} from "./threadQueueControlPresentation";
 
 const REMOVE_ACTION_WIDTH = 76;
 const THUMBNAIL_LIMIT = 3;

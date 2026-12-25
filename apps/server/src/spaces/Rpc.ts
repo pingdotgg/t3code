@@ -45,7 +45,6 @@ import {
   WsSpacesTrashListRpc,
   WsSpacesSearchRpc,
   WsSpacesContextCaptureRpc,
-  SpaceContextCaptureInput,
   WsSpacesDatabasesListRpc,
   WsSpacesDatabasesGetRpc,
   WsSpacesDatabasesQueryRpc,
@@ -72,7 +71,8 @@ import {
   WsSpacesCommentsDeleteRpc,
   WsSpacesCommentsResolveRpc,
   WsSpacesCommentsReopenRpc,
-} from "@t2code/contracts";
+} from "@t2code/contracts/rpc";
+import { SpaceContextCaptureInput } from "@t2code/contracts/composerContext";
 import * as C from "@t2code/contracts/spaces";
 import * as Effect from "effect/Effect";
 import * as RpcGroup from "effect/rpc/RpcGroup";

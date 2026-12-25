@@ -1,17 +1,14 @@
 import { expect, it, vi } from "vite-plus/test";
-import {
-  EnvironmentId,
-  ThreadId,
-  ProjectId,
-  ProviderInstanceId,
-  ComposerContextId,
-  OrchestrationDispatchCommandError,
-  type ModelSelection,
-} from "@t2code/contracts";
+import { EnvironmentId, ThreadId, ProjectId } from "@t2code/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { ComposerContextId } from "@t2code/contracts/composerContext";
+import { OrchestrationDispatchCommandError } from "@t2code/contracts/orchestrationDispatch";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import { SpacePageId } from "@t2code/contracts/spaces";
 import { scopeProjectRef } from "@t2code/client-runtime/environment";
 import * as Cause from "effect/Cause";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 const state = vi.hoisted(() => {
   const values = new Map<string, string>();

@@ -1,18 +1,18 @@
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { AuthPreviewOperateScope, type AuthEnvironmentScope } from "@t2code/contracts/auth";
+import { AuthSessionId } from "@t2code/contracts/baseSchemas";
 import {
-  AuthPreviewOperateScope,
-  AuthSessionId,
-  type AuthEnvironmentScope,
   DESKTOP_BROWSER_HOST_REFUSED_CLOSE_CODE,
   DESKTOP_BROWSER_HOST_REPLACED_CLOSE_CODE,
-} from "@t2code/contracts";
+} from "@t2code/contracts/desktopBrowser";
 import { it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { HttpRouter, HttpServer } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
 import { expect } from "vite-plus/test";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";

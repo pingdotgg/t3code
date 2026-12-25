@@ -5,7 +5,16 @@ import { sourceControlClients } from "@t2code/client-runtime/source-control-clie
 import { createIssueCommentPager } from "@t2code/client-runtime/state/issues";
 import { visibleLinkedThreads } from "@t2code/client-runtime/state/threads";
 import { workflowRunsAboutIssue } from "@t2code/client-runtime/workflows";
-import type { IssueComment, IssueCommentAudience, IssueEvent, IssueEventReference, IssueLinkedPullRequest, IssueReaction, IssueState, IssueSummary } from "@t2code/contracts/issue";
+import type {
+  IssueComment,
+  IssueCommentAudience,
+  IssueEvent,
+  IssueEventReference,
+  IssueLinkedPullRequest,
+  IssueReaction,
+  IssueState,
+  IssueSummary,
+} from "@t2code/contracts/issue";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, useGT, useMessages, plural, part } from "gt-react-native";
 import { useContext, useState } from "react";
@@ -27,7 +36,11 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { useComposerBottomInset } from "../../components/ComposerSurface";
 import { ANDROID_READING_MAX_WIDTH, CHAT_CONTENT_MAX_WIDTH } from "../../lib/layout";
-import { closedAgo, formatCompactRelativeTime, openedAgo } from "@t2code/client-runtime/relative-time";
+import {
+  closedAgo,
+  formatCompactRelativeTime,
+  openedAgo,
+} from "@t2code/client-runtime/relative-time";
 import { deriveBottomControlInsets, type NativeLayoutMetrics } from "../../lib/reserved-regions";
 import { NativeLayoutObserver } from "../../native/NativeLayoutObserver";
 import { useOpenThread } from "../threads/thread-inspector-navigation";
@@ -44,7 +57,10 @@ import { useAdaptiveWorkspaceLayout } from "../layout/AdaptiveWorkspaceLayout";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
 import { useAndroidWorkspaceBack } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import { PullRequestDescription } from "../pull-requests/PullRequestDescription";
-import { PullRequestMarkdown, PullRequestMarkdownRepository } from "../pull-requests/PullRequestMarkdown";
+import {
+  PullRequestMarkdown,
+  PullRequestMarkdownRepository,
+} from "../pull-requests/PullRequestMarkdown";
 import { PullRequestAvatar } from "../pull-requests/PullRequestPresentation";
 import { ReactionPills } from "../pull-requests/PullRequestReactions";
 import { PullRequestSectionHeading } from "../pull-requests/PullRequestSectionHeading";
@@ -52,7 +68,12 @@ import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
 import { usePullRequestConnected } from "../pull-requests/usePullRequestConnected";
 import { IssueCommentComposer } from "./IssueCommentComposer";
 import { issueIdentity, issueParamsKey, issueTarget, type IssueParams } from "./issueParams";
-import { IssueLabelPill, issueCommandError, issueStatus, useIssueAccess } from "./issuePresentation";
+import {
+  IssueLabelPill,
+  issueCommandError,
+  issueStatus,
+  useIssueAccess,
+} from "./issuePresentation";
 
 type IssueAccess = NonNullable<ReturnType<typeof useIssueAccess>>;
 

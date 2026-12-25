@@ -5,8 +5,24 @@ import { settlePromise } from "@t2code/client-runtime/state/runtime";
 import { useEffect, useRef, useState } from "react";
 import { formatBytes } from "../../lib/formatBytes";
 import { cn } from "../../lib/utils";
-import { getCustomThemes, installCustomTheme, removeCustomTheme, renameTheme, themeIdFromName, updateCustomTheme, withInstalledThemeId, type ThemeDefinition } from "../../themePalette";
-import { humanizeThemeName, numberedThemeName, pairVsCodeThemes, parseThemeImport, resolveThemeLabelCollisions, truncateThemeName } from "@t2code/shared/vscodeThemeImport";
+import {
+  getCustomThemes,
+  installCustomTheme,
+  removeCustomTheme,
+  renameTheme,
+  themeIdFromName,
+  updateCustomTheme,
+  withInstalledThemeId,
+  type ThemeDefinition,
+} from "../../themePalette";
+import {
+  humanizeThemeName,
+  numberedThemeName,
+  pairVsCodeThemes,
+  parseThemeImport,
+  resolveThemeLabelCollisions,
+  truncateThemeName,
+} from "@t2code/shared/vscodeThemeImport";
 import { isReservedThemeId } from "@t2code/shared/themeFile";
 import { Alert } from "../ui/alert";
 import { Button } from "../ui/button";

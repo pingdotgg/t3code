@@ -1,12 +1,31 @@
-import { isHeicImage } from "@t3tools/shared/image";
-import { downscalableImageMimeType, fitImageAttachmentSize, IMAGE_ATTACHMENT_MAX_EDGE } from "@t2code/client-runtime/image-attachment-size";
+import {
+  downscalableImageMimeType,
+  fitImageAttachmentSize,
+  IMAGE_ATTACHMENT_MAX_EDGE,
+} from "@t2code/client-runtime/image-attachment-size";
+import { isHeicImage } from "@t2code/shared/image";
 import { msg } from "gt-react";
 
 import { translatableError } from "@t2code/client-runtime/errors";
 import { base64Bytes } from "./base64";
 import { loadHeicDecoder } from "./heicDecoder";
-import { createCanvas, type EncodeCanvas, encodeCanvasOnThisThread, fitImageToMaxEdge, iccProfileIsDisplayP3, type ImageSize, MAX_IMAGE_METADATA_BYTES, readImageColorSpace, renderThumbnail, renderThumbnailFromBitmap } from "./imageCanvas";
-import type { ImageWorkerResponse, ImageWorkerResults, ImageWorkerTask } from "./imageCompression.worker";
+import {
+  createCanvas,
+  type EncodeCanvas,
+  encodeCanvasOnThisThread,
+  fitImageToMaxEdge,
+  iccProfileIsDisplayP3,
+  type ImageSize,
+  MAX_IMAGE_METADATA_BYTES,
+  readImageColorSpace,
+  renderThumbnail,
+  renderThumbnailFromBitmap,
+} from "./imageCanvas";
+import type {
+  ImageWorkerResponse,
+  ImageWorkerResults,
+  ImageWorkerTask,
+} from "./imageCompression.worker";
 
 const MAX_DIMENSION = IMAGE_ATTACHMENT_MAX_EDGE;
 /** Attachment contracts cap names at 255 characters. */

@@ -1,6 +1,11 @@
 import { viewedImagePreviewPath } from "@t2code/shared/mediaPreview";
 import { COMPUTER_USE_TOOL_SOURCE, dynamicToolSurface } from "@t2code/shared/toolActivity";
-import type { ToolActivityIcon, ToolActivityNativeAppReference, ToolActivitySource, ToolActivitySurface } from "@t2code/contracts/providerRuntime";
+import type {
+  ToolActivityIcon,
+  ToolActivityNativeAppReference,
+  ToolActivitySource,
+  ToolActivitySurface,
+} from "@t2code/contracts/providerRuntime";
 
 export interface ExtractedToolActivityPresentation {
   readonly viewedImagePath?: string;

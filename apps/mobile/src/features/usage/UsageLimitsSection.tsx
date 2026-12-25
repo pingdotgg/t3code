@@ -5,9 +5,21 @@ import { RegistryContext, useAtomMount, useAtomValue } from "@effect/atom-react"
 import { normalizeProviderAccentColor } from "@t2code/client-runtime/state/provider-instance-display";
 import { AuthProvidersManageScope } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import type { ProviderConsumeResetCreditOutcome, ProviderConsumeResetCreditInput, ServerProviderResetCredits, ServerProviderUsageWindow } from "@t2code/contracts/providerUsageLimits";
+import type {
+  ProviderConsumeResetCreditOutcome,
+  ProviderConsumeResetCreditInput,
+  ServerProviderResetCredits,
+  ServerProviderUsageWindow,
+} from "@t2code/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t2code/contracts/server";
-import { type ResetCreditChoice, paceOf, paceRemainingPercent, remainingPercent, usageLimitDisplayPercent, resetCountdown } from "@t2code/shared/usageLimits";
+import {
+  type ResetCreditChoice,
+  paceOf,
+  paceRemainingPercent,
+  remainingPercent,
+  usageLimitDisplayPercent,
+  resetCountdown,
+} from "@t2code/shared/usageLimits";
 import { formatDuration, limitsNotice, resetCreditChoices } from "@t2code/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { type ReactNode, use, useContext, useRef, useState } from "react";
@@ -25,7 +37,11 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useNowMinuteMs } from "../../lib/clock";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
-import { limitsAutoRefreshSetAtom, limitsRefreshFailuresAtom, refreshEnvironmentLimits } from "./usageLimitsRefresh";
+import {
+  limitsAutoRefreshSetAtom,
+  limitsRefreshFailuresAtom,
+  refreshEnvironmentLimits,
+} from "./usageLimitsRefresh";
 import { usageProviderKind, useProviderColors } from "./usageProviders";
 
 const PACE_LABEL = {

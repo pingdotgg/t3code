@@ -1,8 +1,8 @@
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import {
   createTextGeneratorModelAtoms,
   type TextGeneratorCommands,
-} from "@t3tools/client-runtime/text-generators";
+} from "@t2code/client-runtime/text-generators";
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";

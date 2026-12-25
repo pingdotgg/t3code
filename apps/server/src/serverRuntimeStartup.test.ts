@@ -1,12 +1,16 @@
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { CommandId, EnvironmentId, ProjectId, TrimmedNonEmptyString } from "@t2code/contracts/baseSchemas";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import {
+  CommandId,
+  EnvironmentId,
+  ProjectId,
+  TrimmedNonEmptyString,
+} from "@t2code/contracts/baseSchemas";
 import { GitCommandError } from "@t2code/contracts/git";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
 import { VcsProcessSpawnError } from "@t2code/contracts/vcs";
-import { GitCommandError, TrimmedNonEmptyString, VcsProcessSpawnError } from "@t2code/contracts";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
 import * as ProviderContinuationRequests from "@t2code/provider-core/server/ProviderContinuationRequests";
 import * as TestSourceControlHost from "@t2code/source-control-testing/TestSourceControlHost";
@@ -16,9 +20,8 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
-import * as HttpServer from "effect/http/HttpServer";
 import * as FileSystem from "effect/FileSystem";
-import { HttpServer } from "effect/http";
+import * as HttpServer from "effect/http/HttpServer";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
@@ -616,6 +619,25 @@ it.effect("parks automatic pull until activation without delaying command readin
     );
     assert.isTrue(yield* Deferred.isDone(statusInterrupted));
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("interrupts the effect worker when awareness relay startup fails", () =>
+  Effect.gen(function* () {
+    const workerInterrupted = yield* Ref.make(false);
+    const workerFiberRef = yield* Ref.make<Fiber.Fiber<void, never> | null>(null);
+
+    const exit = yield* ServerRuntimeStartup.startEffectWorkerWithRelay({
+      runWorker: Effect.never.pipe(Effect.ensuring(Ref.set(workerInterrupted, true))),
+      startRelay: Effect.yieldNow.pipe(
+        Effect.andThen(Effect.die("awareness relay startup failed")),
+      ),
+      workerFiberRef,
+    }).pipe(Effect.exit);
+
+    assert.isTrue(Exit.isFailure(exit));
+    assert.isTrue(yield* Ref.get(workerInterrupted));
+    assert.isNull(yield* Ref.get(workerFiberRef));
+  }),
 );
 
 it.effect("queues commands until startup signals readiness", () =>

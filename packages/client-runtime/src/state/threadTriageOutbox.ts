@@ -1,6 +1,10 @@
 import { CommandId, type EnvironmentId, type ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
-import type { OrchestrationV2ShellSnapshot, OrchestrationV2ThreadFamily, OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2ShellSnapshot,
+  OrchestrationV2ThreadFamily,
+  OrchestrationV2ThreadShell,
+} from "@t2code/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -13,7 +17,11 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
-import { type PendingThreadTriage, type PendingThreadTriages, ThreadTriageOutboxStore } from "../platform/threadTriageOutboxStore.ts";
+import {
+  type PendingThreadTriage,
+  type PendingThreadTriages,
+  ThreadTriageOutboxStore,
+} from "../platform/threadTriageOutboxStore.ts";
 import { EnvironmentRpcUnavailableError, isRpcClientError } from "../rpc/client.ts";
 import { EMPTY_SHELL_STATE, type EnvironmentShells } from "./environmentShells.ts";
 import * as ThreadShellUpdates from "./threadShellUpdates.ts";

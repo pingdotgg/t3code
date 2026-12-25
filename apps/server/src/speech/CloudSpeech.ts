@@ -1,8 +1,25 @@
-import { SpeechSynthesisError, type CloudSpeechSynthesisProvider, type SpeechSynthesisProvider, type SpeechSynthesisRequest, type SpeechSynthesisCatalog, type SpeechSynthesisWord } from "@t2code/contracts/readAloud";
+import {
+  SpeechSynthesisError,
+  type CloudSpeechSynthesisProvider,
+  type SpeechSynthesisProvider,
+  type SpeechSynthesisRequest,
+  type SpeechSynthesisCatalog,
+  type SpeechSynthesisWord,
+} from "@t2code/contracts/readAloud";
 import type { SecretReference } from "@t2code/contracts/secretReference";
 import type { ServerSettingsError } from "@t2code/contracts/settings";
 import { SettingsSecretValue, isSecretReference } from "@t2code/contracts/settingsSecretValue";
-import { CloudSpeechApiKey, CloudSpeechError, CloudSpeechModel, CloudSpeechModelId, EnvironmentSpeechTranscriptionResult, type CloudSpeechKeys, type CloudSpeechProvider, type SpeechAudioEncoding, type SpeechTranscriptionOptions } from "@t2code/contracts/speech";
+import {
+  CloudSpeechApiKey,
+  CloudSpeechError,
+  CloudSpeechModel,
+  CloudSpeechModelId,
+  EnvironmentSpeechTranscriptionResult,
+  type CloudSpeechKeys,
+  type CloudSpeechProvider,
+  type SpeechAudioEncoding,
+  type SpeechTranscriptionOptions,
+} from "@t2code/contracts/speech";
 import * as SecretResolver from "@t2code/secret-provider-core/server/SecretResolver";
 import { splitReadAloudSpans } from "@t2code/shared/read-aloud";
 import {

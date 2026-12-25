@@ -1,4 +1,4 @@
-import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import { isManagedSettingPath } from "@t2code/contracts/managedPolicy";
 import {
   type BackgroundActivitySettings,
   globalIdleCompaction,
@@ -7,11 +7,11 @@ import {
   readsIdleCompactionModes,
   type ServerSettings,
   type ServerSettingsPatch,
-} from "@t3tools/contracts/settings";
+} from "@t2code/contracts/settings";
 import {
   getBackgroundActivityBaseProfile,
   resolveServerBackgroundActivitySettings,
-} from "@t3tools/shared/backgroundActivitySettings";
+} from "@t2code/shared/backgroundActivitySettings";
 import * as Duration from "effect/Duration";
 import { type M, mSource, msg, type Msg, part, plural } from "gt-i18n";
 

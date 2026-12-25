@@ -19,15 +19,62 @@ import * as ProviderHost from "@t2code/provider-core/server/ProviderHost";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t2code/provider-core/server/runtimeInstructions";
 import type { AntigravityAuth } from "../../provider/AntigravityAuth.ts";
 import type * as AcpSessionRuntime from "@t2code/provider-acp/server/AcpSessionRuntime";
-import { antigravityAppendsSystemPrompt, antigravityPermissionDisposition, antigravityPermissionMode, antigravityRuntimeModeForSessionMode, antigravitySteersWithPrompt, applyAntigravityAcpModelSelection, buildAntigravityPrompt, legacyAntigravityFamily, type AntigravityAcpRuntimeInput, waitForAntigravityProfileMcpServers } from "../../provider/acp/AntigravityAcpSupport.ts";
-import { ANTIGRAVITY_SUBAGENT_BATCH_TITLE, antigravitySubagentLaunches, describeAntigravitySubagentLaunches, readAntigravityChildrenAtWork, readAntigravityDetachedChildrenAtWork, readAntigravityExecutedModel, readAntigravityPendingReply, readAntigravityPromptBackgroundActivity, readAntigravitySubagentTranscript } from "../../provider/acp/AntigravityChildWork.ts";
+import {
+  antigravityAppendsSystemPrompt,
+  antigravityPermissionDisposition,
+  antigravityPermissionMode,
+  antigravityRuntimeModeForSessionMode,
+  antigravitySteersWithPrompt,
+  applyAntigravityAcpModelSelection,
+  buildAntigravityPrompt,
+  legacyAntigravityFamily,
+  type AntigravityAcpRuntimeInput,
+  waitForAntigravityProfileMcpServers,
+} from "../../provider/acp/AntigravityAcpSupport.ts";
+import {
+  ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
+  antigravitySubagentLaunches,
+  describeAntigravitySubagentLaunches,
+  readAntigravityChildrenAtWork,
+  readAntigravityDetachedChildrenAtWork,
+  readAntigravityExecutedModel,
+  readAntigravityPendingReply,
+  readAntigravityPromptBackgroundActivity,
+  readAntigravitySubagentTranscript,
+} from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
 import { antigravitySessionBelongsToOtherWorkspace } from "../../provider/acp/AntigravitySessionFiles.ts";
 import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
-import { antigravityApprovalOptions, antigravityApprovalPresentation, antigravityChildToolSessionId, antigravitySwarmAddChildSessionId, antigravitySwarmAddModel, antigravityToolMayChangeOutlivingSubagents, antigravityToolOutlivesPrompt, antigravityCommandOutlivesPrompt, antigravitySubagentOutput, classifyAntigravitySubagentToolCall, createAntigravityPromptSteerBoundary, extractAntigravityElicitationForm, extractAntigravityUserInputQuestion, isAntigravityForwardedChildToolUpdate, makeAntigravityReadRepair, makeAntigravityUpdateStepsPlans, makeAntigravityUserInputResponse, normalizeAntigravityToolCall } from "../../provider/acp/AntigravityProtocol.ts";
-import { antigravityPromptFailure, diagnoseAntigravityExit } from "../../provider/acp/AntigravityPromptFailure.ts";
+import {
+  antigravityApprovalOptions,
+  antigravityApprovalPresentation,
+  antigravityChildToolSessionId,
+  antigravitySwarmAddChildSessionId,
+  antigravitySwarmAddModel,
+  antigravityToolMayChangeOutlivingSubagents,
+  antigravityToolOutlivesPrompt,
+  antigravityCommandOutlivesPrompt,
+  antigravitySubagentOutput,
+  classifyAntigravitySubagentToolCall,
+  createAntigravityPromptSteerBoundary,
+  extractAntigravityElicitationForm,
+  extractAntigravityUserInputQuestion,
+  isAntigravityForwardedChildToolUpdate,
+  makeAntigravityReadRepair,
+  makeAntigravityUpdateStepsPlans,
+  makeAntigravityUserInputResponse,
+  normalizeAntigravityToolCall,
+} from "../../provider/acp/AntigravityProtocol.ts";
+import {
+  antigravityPromptFailure,
+  diagnoseAntigravityExit,
+} from "../../provider/acp/AntigravityPromptFailure.ts";
 import { isAntigravitySignInRequiredError } from "../../provider/antigravityAuthSupport.ts";
-import { makeAcpAdapter, type AcpAdapterFlavor, type AcpAdapterRuntimeInput } from "@t2code/provider-acp/server/adapter";
+import {
+  makeAcpAdapter,
+  type AcpAdapterFlavor,
+  type AcpAdapterRuntimeInput,
+} from "@t2code/provider-acp/server/adapter";
 
 import { AntigravityProviderCapabilities } from "../../provider/acp/AntigravityConfig.ts";
 

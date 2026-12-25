@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceCapability } from "@t2code/contracts/spaces";
 import { useEnvironment } from "../state/environments";
 

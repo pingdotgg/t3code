@@ -3,8 +3,8 @@
  * server T2 is signed in to is asked for the icon it advertises (`serverInfo.icons`, over
  * `effect/ai`'s McpClient); otherwise, or failing that, the configured address's favicon.
  */
-import { readImageDimensions } from "@t3tools/shared/imageDimensions";
-import { extractPng } from "@t3tools/shared/png";
+import { readImageDimensions } from "@t2code/shared/imageDimensions";
+import { extractPng } from "@t2code/shared/png";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

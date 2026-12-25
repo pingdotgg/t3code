@@ -7,7 +7,42 @@ import { withTerminalLease } from "../workspace/workspaceLease.ts";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ResourceMonitorProcessTableEntry } from "@t2code/contracts/resourceTelemetry";
 import { ClaudeSettings, CodexSettings } from "@t2code/contracts/settings";
-import { DEFAULT_TERMINAL_ID, DEFAULT_MAX_TERMINAL_BUFFER_BYTES, retainTerminalSnapshotHistory, TERMINAL_SEQUENCE_GROUND, TERMINAL_BRACKETED_PASTE_END, TERMINAL_BRACKETED_PASTE_START, terminalSequenceEnd, terminalSequenceStateAfter, TerminalCwdError, TerminalCwdNotDirectoryError, TerminalCwdNotFoundError, TerminalCwdStatError, TerminalError, TerminalHistoryError, TerminalNotRunningError, TerminalProcessChangedError, TerminalProviderInstanceNotFoundError, TerminalProviderEnvironmentError, TerminalResizeError, TerminalSessionLookupError, TerminalWriteError, type TerminalAttachInput, type TerminalAttachStreamEvent, type TerminalClearInput, type TerminalCloseInput, type TerminalEvent, type TerminalMetadataStreamEvent, type TerminalOpenInput, type TerminalObserveInput, type TerminalResizeInput, type TerminalSessionSnapshot, type TerminalSessionStatus, type TerminalSummary, type TerminalWriteInput } from "@t2code/contracts/terminal";
+import {
+  DEFAULT_TERMINAL_ID,
+  DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+  retainTerminalSnapshotHistory,
+  TERMINAL_SEQUENCE_GROUND,
+  TERMINAL_BRACKETED_PASTE_END,
+  TERMINAL_BRACKETED_PASTE_START,
+  terminalSequenceEnd,
+  terminalSequenceStateAfter,
+  TerminalCwdError,
+  TerminalCwdNotDirectoryError,
+  TerminalCwdNotFoundError,
+  TerminalCwdStatError,
+  TerminalError,
+  TerminalHistoryError,
+  TerminalNotRunningError,
+  TerminalProcessChangedError,
+  TerminalProviderInstanceNotFoundError,
+  TerminalProviderEnvironmentError,
+  TerminalResizeError,
+  TerminalSessionLookupError,
+  TerminalWriteError,
+  type TerminalAttachInput,
+  type TerminalAttachStreamEvent,
+  type TerminalClearInput,
+  type TerminalCloseInput,
+  type TerminalEvent,
+  type TerminalMetadataStreamEvent,
+  type TerminalOpenInput,
+  type TerminalObserveInput,
+  type TerminalResizeInput,
+  type TerminalSessionSnapshot,
+  type TerminalSessionStatus,
+  type TerminalSummary,
+  type TerminalWriteInput,
+} from "@t2code/contracts/terminal";
 import { makeKeyedCoalescingWorker } from "@t2code/shared/KeyedCoalescingWorker";
 import * as KeyedLock from "@t2code/shared/KeyedLock";
 import { AgentScope } from "@t2code/shared/AgentScope";
@@ -44,12 +79,22 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
 import { writeTerminalBrowserCommand } from "./browserCommand.ts";
-import { mergeProviderInstanceEnvironment, withVendorCliInstallPath } from "@t2code/provider-core/server/instanceEnvironment";
-import { resolveCodexHomeLayout, withCodexSqliteHome } from "../provider/Drivers/CodexHomeLayout.ts";
+import {
+  mergeProviderInstanceEnvironment,
+  withVendorCliInstallPath,
+} from "@t2code/provider-core/server/instanceEnvironment";
+import {
+  resolveCodexHomeLayout,
+  withCodexSqliteHome,
+} from "../provider/Drivers/CodexHomeLayout.ts";
 import { makeClaudeEnvironment } from "../provider/Drivers/ClaudeHome.ts";
 import type { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceRegistryHydration.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { increment, terminalSessionsTotal } from "../observability/Metrics.ts";
+import {
+  increment,
+  terminalRestartsTotal,
+  terminalSessionsTotal,
+} from "../observability/Metrics.ts";
 import { expandHomeVariable } from "@t2code/provider-core/server/pathExpansion";
 import * as ProcessRunner from "../processRunner.ts";
 import * as WindowsProcessTable from "../process/windowsProcessTable.ts";

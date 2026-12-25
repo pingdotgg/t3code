@@ -1,4 +1,10 @@
-import { appleSystemSpeechRate, createEnvironmentReadAloud, createReadAloudController, type SpeechPlayback, type SpokenWord } from "@t2code/client-runtime/read-aloud";
+import {
+  appleSystemSpeechRate,
+  createEnvironmentReadAloud,
+  createReadAloudController,
+  type SpeechPlayback,
+  type SpokenWord,
+} from "@t2code/client-runtime/read-aloud";
 import { speakSpeechMath } from "@t2code/client-runtime/voice-input";
 import { markdownMathRanges } from "@t2code/shared/markdownMath";
 import { spokenWordAt, type SpeakMath } from "@t2code/shared/read-aloud";

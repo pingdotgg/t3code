@@ -11,7 +11,12 @@ import * as Schema from "effect/Schema";
 import type { OtlpEndpointSource } from "@t2code/contracts/server";
 import { sweepStalePendingAttachments } from "./attachmentStore.ts";
 import { markNoCopyOnWrite } from "./noCopyOnWrite.ts";
-import { DEFAULT_SIGNAL_EXPORT, nodeProcessRuntimeAttributes, processServiceInstanceId, type SignalExport } from "@t2code/shared/observability";
+import {
+  DEFAULT_SIGNAL_EXPORT,
+  nodeProcessRuntimeAttributes,
+  processServiceInstanceId,
+  type SignalExport,
+} from "@t2code/shared/observability";
 import * as OtelEnvironment from "@t2code/shared/otelEnvironment";
 import { type ReleaseChannel, releaseResourceAttributes } from "@t2code/shared/releaseResource";
 import packageJson from "../package.json" with { type: "json" };

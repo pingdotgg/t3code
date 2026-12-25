@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { TERMINAL_WRITE_MAX_LENGTH, type TerminalWriteInput } from "@t2code/contracts/terminal";
-import { createTerminalPasteSession, encodeTerminalPaste, resolveModifiedTerminalInput } from "./mobileTerminalInput.ts";
+import {
+  createTerminalPasteSession,
+  encodeTerminalPaste,
+  resolveModifiedTerminalInput,
+} from "./mobileTerminalInput.ts";
 
 const byte = (code: number) => String.fromCharCode(code);
 const ESC = byte(0x1b);

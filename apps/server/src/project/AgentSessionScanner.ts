@@ -1,13 +1,26 @@
 import { graphemePrefix } from "@t2code/shared/graphemes";
-import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 import * as NodeOS from "node:os";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeZlib from "node:zlib";
 
-import { AgentSessionImportSource, AgentSessionScanError, type AgentSessionProjectCandidate, type AgentSessionProjectGit, type AgentSessionScanResult } from "@t2code/contracts/agentSessions";
+import {
+  AgentSessionImportSource,
+  AgentSessionScanError,
+  type AgentSessionProjectCandidate,
+  type AgentSessionProjectGit,
+  type AgentSessionScanResult,
+} from "@t2code/contracts/agentSessions";
 import { trimAsciiWhitespace } from "@t2code/contracts/baseSchemas";
-import { ProviderDriverKind, ProviderInstanceId, type ProviderInstanceConfig } from "@t2code/contracts/providerInstance";
-import { ClaudeSettings, CodexSettings, resolveProviderInstanceEnabled } from "@t2code/contracts/settings";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ProviderInstanceConfig,
+} from "@t2code/contracts/providerInstance";
+import {
+  ClaudeSettings,
+  CodexSettings,
+  resolveProviderInstanceEnabled,
+} from "@t2code/contracts/settings";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -40,7 +53,11 @@ import { piHome, resolvePiSessionsDir } from "@t2code/provider-pi/server/usage";
 import * as ServerSettings from "../serverSettings.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { parseGitfileTarget } from "./worktreeContainer.ts";
-import { createTranscriptJsonReader, createTranscriptJsonSelector, TranscriptJsonLimitError } from "./AgentSessionJson.ts";
+import {
+  createTranscriptJsonReader,
+  createTranscriptJsonSelector,
+  TranscriptJsonLimitError,
+} from "./AgentSessionJson.ts";
 
 const TRANSCRIPT_PREFIX_BYTES = 32 * 1024;
 

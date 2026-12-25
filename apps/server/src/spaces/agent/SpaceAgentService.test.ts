@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import type { ProviderInstanceId } from "@t2code/contracts";
+import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as C from "@t2code/contracts/spaces";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";

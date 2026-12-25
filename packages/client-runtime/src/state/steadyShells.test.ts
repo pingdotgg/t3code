@@ -1,18 +1,30 @@
 import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { OrchestrationV2ShellSnapshot } from "@t2code/contracts/orchestrationV2";
 import type { ServerConfig } from "@t2code/contracts/server";
-import { RuntimeRequestId, ThreadId } from "@t2code/contracts";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { AVAILABLE_CONNECTION_STATE, ConnectionTransientError, PrimaryConnectionTarget, type SupervisorConnectionState } from "../connection/model.ts";
+import {
+  AVAILABLE_CONNECTION_STATE,
+  ConnectionTransientError,
+  PrimaryConnectionTarget,
+  type SupervisorConnectionState,
+} from "../connection/model.ts";
 import type { EnvironmentCatalogState } from "./connections.ts";
 import { v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { EMPTY_SHELL_STATE, type EnvironmentShellState, ShellSyncError } from "./shell.ts";
-import { createSteadyShellAtoms, EMPTY_STEADY_SHELLS_STATE, stepSteadyShells, SYNCING_SHOW_DELAY_MS, type SteadyShellInput, type SteadyShellSignals, type SteadyShellsState } from "./steadyShells.ts";
+import {
+  createSteadyShellAtoms,
+  EMPTY_STEADY_SHELLS_STATE,
+  stepSteadyShells,
+  SYNCING_SHOW_DELAY_MS,
+  type SteadyShellInput,
+  type SteadyShellSignals,
+  type SteadyShellsState,
+} from "./steadyShells.ts";
 
 const A = EnvironmentId.make("a");
 const B = EnvironmentId.make("b");

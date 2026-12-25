@@ -1,9 +1,21 @@
 import { scopedThreadKey } from "@t2code/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { COMPOSER_CONTEXT_MAX_RECORDS, ReviewCommentContextRecord, type ComposerContextId, type OrchestrationMessageContext } from "@t2code/contracts/composerContext";
+import {
+  COMPOSER_CONTEXT_MAX_RECORDS,
+  ReviewCommentContextRecord,
+  type ComposerContextId,
+  type OrchestrationMessageContext,
+} from "@t2code/contracts/composerContext";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
-import { formatComposerContextReference, reidentifyComposerContext } from "@t2code/shared/composerContextReferences";
-import { relocateReviewComment, type ReviewCommentTarget, buildReviewCommentContextRecord } from "@t2code/shared/reviewCommentFormat";
+import {
+  formatComposerContextReference,
+  reidentifyComposerContext,
+} from "@t2code/shared/composerContextReferences";
+import {
+  buildReviewCommentContextRecord,
+  relocateReviewComment,
+  type ReviewCommentTarget,
+} from "@t2code/shared/reviewCommentFormat";
 import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
 

@@ -1,5 +1,5 @@
 import { useGT, T } from "gt-react-native";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { groupSpaceCommentThreads } from "@t2code/client-runtime/spaces";
 import type {
   SpaceComment,

@@ -2,7 +2,17 @@ import { describe, expect, it } from "vite-plus/test";
 import type { ModelCapabilities } from "@t2code/contracts/model";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 
-import { applyClaudePromptEffortPrefix, buildExplicitProviderOptionSelectionsFromDescriptors, createModelCapabilities, createModelSelection, getProviderOptionDescriptors, readCustomModelEntries, modelSelectionsEqual, pickModelSelection, withImplicitFastModeDefault } from "./model.ts";
+import {
+  applyClaudePromptEffortPrefix,
+  buildExplicitProviderOptionSelectionsFromDescriptors,
+  createModelCapabilities,
+  createModelSelection,
+  getProviderOptionDescriptors,
+  readCustomModelEntries,
+  modelSelectionsEqual,
+  pickModelSelection,
+  withImplicitFastModeDefault,
+} from "./model.ts";
 
 const codexCaps: ModelCapabilities = createModelCapabilities({
   optionDescriptors: [

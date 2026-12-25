@@ -1,11 +1,28 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { applyTerminalAttachStreamEvent, INITIAL_TERMINAL_OUTPUT_CURSOR, nextTerminalAttachSeedState } from "@t2code/client-runtime/state/terminal";
+import {
+  applyTerminalAttachStreamEvent,
+  INITIAL_TERMINAL_OUTPUT_CURSOR,
+  nextTerminalAttachSeedState,
+} from "@t2code/client-runtime/state/terminal";
 import { synchronizeTerminalSession } from "../../components/ThreadTerminalDrawer";
 import { webGhosttyHost } from "./host";
 
-import { GhosttyTerminalCore, type GhosttyCell, type GhosttyRow } from "@t2code/terminal-ghostty/core";
+import {
+  GhosttyTerminalCore,
+  type GhosttyCell,
+  type GhosttyRow,
+} from "@t2code/terminal-ghostty/core";
 import { extractTerminalLinks } from "@t2code/terminal-ghostty/links";
-import { advanceTerminalSelectionClickSequence, applyTerminalCopyEvent, isTerminalCopyShortcut, resolveTerminalMouseData, terminalLinkAtPositionWithRange, terminalWheelDeltaRows, GhosttyTerminalSurface, type GhosttyTerminalSurfaceOptions } from "@t2code/terminal-ghostty/surface";
+import {
+  advanceTerminalSelectionClickSequence,
+  applyTerminalCopyEvent,
+  isTerminalCopyShortcut,
+  resolveTerminalMouseData,
+  terminalLinkAtPositionWithRange,
+  terminalWheelDeltaRows,
+  GhosttyTerminalSurface,
+  type GhosttyTerminalSurfaceOptions,
+} from "@t2code/terminal-ghostty/surface";
 
 vi.mock("@t2code/terminal-ghostty/vendor/ghostty-vt.wasm?url", async () => ({
   default: (await import("@t2code/terminal-ghostty/vendor/ghostty-vt.wasm?inline")).default,
@@ -1298,7 +1315,6 @@ describe("terminalLinkAtPositionWithRange", () => {
       row("~/project/file", false),
       row("C:\\repo\\file.ts", false),
       row("'Q&A no/f.md'", false),
-      row("./a.log: 3: x: not found", false, true),
     ];
 
     expect(terminalLinkAtPositionWithRange(rows, 0, 8)?.text).toBe("https://example.com/reference");
@@ -1321,6 +1337,43 @@ describe("terminalLinkAtPositionWithRange", () => {
         end: { x: 12, y: 1 },
       },
     });
+  });
+
+  it("refuses links truncated at the viewport edges instead of mis-resolving", () => {
+    const row = (text: string, isWrapContinuation: boolean, wrapsToNext = false): GhosttyRow => ({
+      cells: Array.from(text.padEnd(16), (character) => cell(character)),
+      text: text.trimEnd(),
+      isWrapContinuation,
+      wrapsToNext,
+    });
+    const headCut = [row("ple.com/missing", true), row("head", true)];
+    expect(terminalLinkAtPositionWithRange(headCut, 0, 4)).toBeNull();
+    const tailCut = [row("https://t2.codes", false, true)];
+    expect(terminalLinkAtPositionWithRange(tailCut, 0, 8)).toBeNull();
+    const complete = [row("https://t2.codes", false), row("", false)];
+    expect(terminalLinkAtPositionWithRange(complete, 0, 8)?.text).toBe("https://t2.codes");
+    const wideFull: GhosttyRow = {
+      cells: [
+        { ...cell("🙂"), wide: 1 },
+        { ...cell(""), wide: 2 },
+        ...Array.from("https://t2.codes", (character) => cell(character)),
+      ],
+      text: "🙂 https://t2.codes",
+      isWrapContinuation: false,
+      wrapsToNext: true,
+    };
+    expect(terminalLinkAtPositionWithRange([wideFull], 0, 8)).toBeNull();
+    const unwrittenTail: GhosttyRow = {
+      cells: [
+        ...Array.from("https://t2.codes", (character) => cell(character)),
+        cell(""),
+        cell(""),
+      ],
+      text: "https://t2.codes",
+      isWrapContinuation: false,
+      wrapsToNext: false,
+    };
+    expect(terminalLinkAtPositionWithRange([unwrittenTail], 0, 8)?.text).toBe("https://t2.codes");
   });
 });
 

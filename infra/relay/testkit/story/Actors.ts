@@ -1,5 +1,17 @@
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { RelayAccessTokenType, type RelayAgentActivityState, RelayDpopTokenExchangeGrantType, RelayEnvironmentConnectScope, RelayEnvironmentStatusScope, RelayJwtSubjectTokenType, type RelayManagedEndpointOrigin, RelayMobileClientId, RelayMobileRegistrationScope, type RelayPublicClientId, type RelayT2ChatLink } from "@t2code/contracts/relay";
+import {
+  RelayAccessTokenType,
+  type RelayAgentActivityState,
+  RelayDpopTokenExchangeGrantType,
+  RelayEnvironmentConnectScope,
+  RelayEnvironmentStatusScope,
+  RelayJwtSubjectTokenType,
+  type RelayManagedEndpointOrigin,
+  RelayMobileClientId,
+  RelayMobileRegistrationScope,
+  type RelayPublicClientId,
+  type RelayT2ChatLink,
+} from "@t2code/contracts/relay";
 import { hostKeyThumbprint } from "@t2code/shared/hostRequest";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";

@@ -1,5 +1,4 @@
-import type { ServerProviderSkill } from "@t3tools/contracts/server";
-import type { ServerProviderSkill } from "@t2code/contracts";
+import type { ServerProviderSkill } from "@t2code/contracts/server";
 import { preloadPatchFile } from "@pierre/diffs/ssr";
 import { useAtomValue } from "@effect/atom-react";
 import * as Effect from "effect/Effect";
@@ -7,7 +6,10 @@ import { useGT } from "gt-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { useEffect, useRef, useState } from "react";
-import { ComposerPromptEditorTiptap as ComposerPromptEditor, type ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
+import {
+  ComposerPromptEditorTiptap as ComposerPromptEditor,
+  type ComposerPromptEditorHandle,
+} from "../ComposerPromptEditorTiptap";
 import { EMPTY_COMPOSER_CONTEXT_RECORDS } from "../composerContextPresentation";
 import { terminalThemeFromApp } from "../ThreadTerminalDrawer";
 import { useRenderedAppearance } from "../../hooks/useTheme";

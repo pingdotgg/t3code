@@ -7,11 +7,34 @@ import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { AuthOrchestrationReadScope } from "@t2code/contracts/auth";
 import { AuthSessionId, EnvironmentId, type ThreadId } from "@t2code/contracts/baseSchemas";
-import { ORCHESTRATION_PROTOCOL_HEADER, ORCHESTRATION_PROTOCOL_VERSION } from "@t2code/contracts/environment";
-import { EnvironmentHttpApi, EnvironmentAuthenticatedAuth, EnvironmentAuthenticatedPrincipal, type EnvironmentOrchestrationShellSnapshotQuery, type EnvironmentOrchestrationThreadBoundedSnapshotQuery, type EnvironmentOrchestrationThreadHistoryQuery } from "@t2code/contracts/environmentHttp";
-import { ORCHESTRATION_V2_WS_METHODS, OrchestrationV2RpcSchemas, OrchestrationV2ThreadBoundedSnapshot, OrchestrationV2ThreadDetailSnapshot, OrchestrationV2ThreadHistoryPage, OrchestrationV2ShellHttpSnapshot, OrchestrationV2ShellResumable, OrchestrationV2GetThreadProjectionError, OrchestrationV2GetShellSnapshotError, type OrchestrationV2SubscribeShellInput, type OrchestrationV2SubscribeThreadInput, type OrchestrationV2ThreadStreamItem, type OrchestrationV2ShellStreamItem } from "@t2code/contracts/orchestrationV2";
+import {
+  ORCHESTRATION_PROTOCOL_HEADER,
+  ORCHESTRATION_PROTOCOL_VERSION,
+} from "@t2code/contracts/environment";
+import {
+  EnvironmentHttpApi,
+  EnvironmentAuthenticatedAuth,
+  EnvironmentAuthenticatedPrincipal,
+  type EnvironmentOrchestrationShellSnapshotQuery,
+  type EnvironmentOrchestrationThreadBoundedSnapshotQuery,
+  type EnvironmentOrchestrationThreadHistoryQuery,
+} from "@t2code/contracts/environmentHttp";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2RpcSchemas,
+  OrchestrationV2ThreadBoundedSnapshot,
+  OrchestrationV2ThreadDetailSnapshot,
+  OrchestrationV2ThreadHistoryPage,
+  OrchestrationV2ShellHttpSnapshot,
+  OrchestrationV2ShellResumable,
+  OrchestrationV2GetThreadProjectionError,
+  OrchestrationV2GetShellSnapshotError,
+  type OrchestrationV2SubscribeShellInput,
+  type OrchestrationV2SubscribeThreadInput,
+  type OrchestrationV2ThreadStreamItem,
+  type OrchestrationV2ShellStreamItem,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
-import { ORCHESTRATION_PROTOCOL_HEADER, ORCHESTRATION_PROTOCOL_VERSION, AuthSessionId, AuthOrchestrationReadScope, EnvironmentHttpApi, EnvironmentId, EnvironmentAuthenticatedAuth, EnvironmentAuthenticatedPrincipal, ORCHESTRATION_V2_WS_METHODS, OrchestrationV2RpcSchemas, OrchestrationV2ThreadBoundedSnapshot, OrchestrationV2ThreadDetailSnapshot, OrchestrationV2ThreadHistoryPage, OrchestrationV2ShellHttpSnapshot, OrchestrationV2ShellResumable, OrchestrationV2GetThreadProjectionError, OrchestrationV2GetShellSnapshotError, ProviderDriverKind, type EnvironmentOrchestrationShellSnapshotQuery, type EnvironmentOrchestrationThreadBoundedSnapshotQuery, type EnvironmentOrchestrationThreadHistoryQuery, type OrchestrationV2SubscribeShellInput, type OrchestrationV2SubscribeThreadInput, type OrchestrationV2ThreadStreamItem, type OrchestrationV2ShellStreamItem, type ThreadId } from "@t2code/contracts";
 import * as Context from "effect/Context";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -52,11 +75,38 @@ import * as OrchestrationHttp from "../src/orchestration-v2/http.ts";
 import * as ServerHttp from "../src/http.ts";
 import { subscribeOrchestrationV2Thread, subscribeOrchestrationV2Shell } from "../src/ws.ts";
 import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
-import { measureHttpGet, openMeasuredWsClient, type HttpTransferMeasurement, type MeasuredWsClient } from "./NetworkTransferMeasurement.integration.ts";
+import {
+  measureHttpGet,
+  openMeasuredWsClient,
+  type HttpTransferMeasurement,
+  type MeasuredWsClient,
+} from "./NetworkTransferMeasurement.integration.ts";
 import { makeSqlStatementCounter } from "./SqlStatementCounter.integration.ts";
-import { formatTransferBudgetReport, formatTransferBudgetResult, formatTransferBudgetScenarios, transferBudgetViolations, type TransferBudgetRun } from "./TransferBudgetReport.integration.ts";
+import {
+  formatTransferBudgetReport,
+  formatTransferBudgetResult,
+  formatTransferBudgetScenarios,
+  transferBudgetViolations,
+  type TransferBudgetRun,
+} from "./TransferBudgetReport.integration.ts";
 import { TRANSFER_HISTORY_TURN_COUNT } from "./fixtures/transferBudget.ts";
-import { FLEET_PROJECT_IDENTITY, fleetProjectCreated, LONG_TURN_THREAD_ID, longTurnThreadBatches, SHELL_IDLE_SUBAGENTS, SHELL_SETTLED_THREADS, shellFleetEvents, STALE_TODO_LAST_FINISHED_CHECKPOINT_ID, STALE_TODO_LIVE_RUN_ID, STALE_TODO_SUBAGENTS_PER_RUN, STALE_TODO_THREAD_ID, staleTodoListThreadBatches, THREAD_ID, threadCreated, turnEvents } from "./TransferBudgetV2Fixture.integration.ts";
+import {
+  FLEET_PROJECT_IDENTITY,
+  fleetProjectCreated,
+  LONG_TURN_THREAD_ID,
+  longTurnThreadBatches,
+  SHELL_IDLE_SUBAGENTS,
+  SHELL_SETTLED_THREADS,
+  shellFleetEvents,
+  STALE_TODO_LAST_FINISHED_CHECKPOINT_ID,
+  STALE_TODO_LIVE_RUN_ID,
+  STALE_TODO_SUBAGENTS_PER_RUN,
+  STALE_TODO_THREAD_ID,
+  staleTodoListThreadBatches,
+  THREAD_ID,
+  threadCreated,
+  turnEvents,
+} from "./TransferBudgetV2Fixture.integration.ts";
 
 // The opt-ins current web and mobile clients send, as client-runtime's boundedThreadSnapshotHttp.ts,
 // threadHistoryHttp.ts, shellSnapshotHttp.ts, threads.ts and shell.ts send them. Each is `Required`,

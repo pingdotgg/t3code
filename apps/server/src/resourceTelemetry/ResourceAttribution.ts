@@ -1,4 +1,7 @@
-import type { ResourceAttributionEntry, ResourceAttributionSnapshot } from "@t2code/contracts/resourceTelemetry";
+import type {
+  ResourceAttributionEntry,
+  ResourceAttributionSnapshot,
+} from "@t2code/contracts/resourceTelemetry";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

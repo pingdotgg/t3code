@@ -17,7 +17,6 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { beforeEach } from "vite-plus/test";
 import { settingsSecretLiteral } from "@t2code/contracts/settingsSecretValue";
-import { settingsSecretLiteral } from "@t2code/contracts";
 
 import { OpenCodeSettings } from "../settings.ts";
 import type { ProviderCompatibilityLookup } from "@t2code/provider-core/server/compatibility";

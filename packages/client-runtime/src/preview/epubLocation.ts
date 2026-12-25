@@ -1,4 +1,4 @@
-import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
+import { trimAsciiWhitespace } from "@t2code/contracts/baseSchemas";
 
 // Nonbreaking spaces can belong to a filename, so the literal name wins, but only
 // when it is a chapter: a book can also ship a padded copy outside the reading order.

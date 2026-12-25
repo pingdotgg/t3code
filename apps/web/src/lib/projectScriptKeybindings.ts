@@ -1,5 +1,9 @@
-import { KeybindingRule as KeybindingRuleSchema, type KeybindingCommand, type KeybindingRule, type ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
-import { KeybindingRule as KeybindingRuleSchema, type KeybindingCommand, type KeybindingRule, type ResolvedKeybindingsConfig } from "@t2code/contracts";
+import {
+  KeybindingRule as KeybindingRuleSchema,
+  type KeybindingCommand,
+  type KeybindingRule,
+  type ResolvedKeybindingsConfig,
+} from "@t2code/contracts/keybindings";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 

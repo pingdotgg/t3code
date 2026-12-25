@@ -1,7 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
-import { getProjectOrderKey, selectProjectGroupingSettings } from "@t2code/client-runtime/state/project-grouping";
+import {
+  getProjectOrderKey,
+  selectProjectGroupingSettings,
+} from "@t2code/client-runtime/state/project-grouping";
 import { filterVisibleThreadListThreads } from "@t2code/client-runtime/state/thread-list";
-import { getThreadSortTimestamp, toSortableTimestamp } from "@t2code/client-runtime/state/thread-sort";
+import {
+  getThreadSortTimestamp,
+  toSortableTimestamp,
+} from "@t2code/client-runtime/state/thread-sort";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t2code/contracts/environment";
 import type { SidebarProjectSortOrder } from "@t2code/contracts/settings";

@@ -1,4 +1,7 @@
-import { managedNightlyDeniedMessage, managedUpdatesDenial } from "@t2code/client-runtime/contract-labels";
+import {
+  managedNightlyDeniedMessage,
+  managedUpdatesDenial,
+} from "@t2code/client-runtime/contract-labels";
 import type { ServerUpdateState } from "@t2code/client-runtime/state/server";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ServerSelfUpdateCapability } from "@t2code/contracts/environment";
@@ -12,8 +15,15 @@ import { formatConjunctionList } from "@t2code/client-runtime/list-format";
 import { getLocale, type M, mSource, msg, plural, part } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
-import { resolveServerSelfUpdateCapability, resolveVersionMismatch, supportsDesktopAppUpdate } from "~/versionSkew";
-import { countUpdatedProviders, type ProviderUpdateRunOutcome } from "@t2code/client-runtime/provider-update-all";
+import {
+  resolveServerSelfUpdateCapability,
+  resolveVersionMismatch,
+  supportsDesktopAppUpdate,
+} from "~/versionSkew";
+import {
+  countUpdatedProviders,
+  type ProviderUpdateRunOutcome,
+} from "@t2code/client-runtime/provider-update-all";
 import type { ServerUpdateOutcome, ServerUpdateTarget } from "../ServerUpdateAction";
 
 export interface UpdateEverythingMachine {

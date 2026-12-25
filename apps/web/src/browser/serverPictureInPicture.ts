@@ -1,4 +1,8 @@
-import { createPreviewFramePainter, createPreviewStreamClient, type PreviewStreamClient } from "@t2code/client-runtime/preview/server-browser-stream";
+import {
+  createPreviewFramePainter,
+  createPreviewStreamClient,
+  type PreviewStreamClient,
+} from "@t2code/client-runtime/preview/server-browser-stream";
 import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { scopedThreadKey } from "@t2code/client-runtime/environment";
 import { previewPdfAssetUrl } from "@t2code/shared/preview";

@@ -1,6 +1,5 @@
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { normalizeHost } from "@t2code/source-control-core/server/pullRequestUtils";
-import { SourceControlProviderKind } from "@t2code/contracts";
+import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

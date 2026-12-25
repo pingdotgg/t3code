@@ -7,18 +7,74 @@ import { NavigationRow } from "../../components/ui/NavigationRow";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { Button } from "../../components/ui/Button";
-import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope, AuthFilesystemReadScope } from "@t3tools/contracts/auth";
-import { CommandId, ProjectId, type EnvironmentId, type TurnItemId } from "@t3tools/contracts/baseSchemas";
-import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-import { addProjectRemoteSourceLabel, addProjectRemoteSourcePathHint, addProjectRemoteSourceProvider, buildAddProjectRemoteSourceReadiness, buildProjectCreateCommand, canCreateProjectInEnvironment, findExistingAddProject, getAddProjectInitialQuery, getCloneDestinationBrowsePath, getCloneDestinationPath, getCloneDirectoryPath, getCloneDirectoryName, getDefaultCloneUrl, getNewProjectPathPreview, getNewProjectPublishTarget, getNewProjectPublishTargets, getNewProjectRepository, githubIncompleteOwnerRepositoryMessage, isMissingCloneParentBrowseFailure, defaultHostCloneUrl, normalizePastedCloneUrl, parseAddProjectRemoteSource, resolveAddProjectEnvironment, resolveAddProjectPath, sortAddProjectProviderSources, type OfferedSourceControlProviders, type AddProjectRemoteSource } from "@t2code/client-runtime/operations/projects";
-import { connectionStatusText, type EnvironmentConnectionPhase } from "@t2code/client-runtime/connection";
-import { canPreloadBrowsePath, createBrowseNavigationCoordinator, filterFilesystemBrowseEntries, getFilesystemBrowsePath, resolveFilesystemReadAccess } from "@t2code/client-runtime/state/filesystem";
-import { appendBrowsePathSegment, inferProjectTitleFromPath, isExplicitRelativeProjectPath, isWindowsPlatform } from "@t2code/client-runtime/state/projects";
+import {
+  addProjectRemoteSourceLabel,
+  addProjectRemoteSourcePathHint,
+  addProjectRemoteSourceProvider,
+  buildAddProjectRemoteSourceReadiness,
+  buildProjectCreateCommand,
+  canCreateProjectInEnvironment,
+  findExistingAddProject,
+  getAddProjectInitialQuery,
+  getCloneDestinationBrowsePath,
+  getCloneDestinationPath,
+  getCloneDirectoryPath,
+  getCloneDirectoryName,
+  getDefaultCloneUrl,
+  getNewProjectPathPreview,
+  getNewProjectPublishTarget,
+  getNewProjectPublishTargets,
+  getNewProjectRepository,
+  githubIncompleteOwnerRepositoryMessage,
+  isMissingCloneParentBrowseFailure,
+  defaultHostCloneUrl,
+  normalizePastedCloneUrl,
+  parseAddProjectRemoteSource,
+  resolveAddProjectEnvironment,
+  resolveAddProjectPath,
+  sortAddProjectProviderSources,
+  type OfferedSourceControlProviders,
+  type AddProjectRemoteSource,
+} from "@t2code/client-runtime/operations/projects";
+import {
+  connectionStatusText,
+  type EnvironmentConnectionPhase,
+} from "@t2code/client-runtime/connection";
+import {
+  canPreloadBrowsePath,
+  createBrowseNavigationCoordinator,
+  filterFilesystemBrowseEntries,
+  getFilesystemBrowsePath,
+  resolveFilesystemReadAccess,
+} from "@t2code/client-runtime/state/filesystem";
+import {
+  appendBrowsePathSegment,
+  inferProjectTitleFromPath,
+  isExplicitRelativeProjectPath,
+  isWindowsPlatform,
+} from "@t2code/client-runtime/state/projects";
 import { resolvePastedPath } from "@t2code/shared/path";
-import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope, AuthFilesystemReadScope, CommandId, type EnvironmentId, type EnvironmentMachineKind, ProjectId, type ScopedThreadRef, type TurnItemId, resolveEnvironmentMachineKind, SourceControlProviderKind } from "@t2code/contracts";
-import { StackActions, useNavigation, useRoute, type NavigationState, type ParamListBase } from "@react-navigation/native";
+import {
+  AuthOrchestrationOperateScope,
+  AuthSourceControlWriteScope,
+  AuthFilesystemReadScope,
+} from "@t2code/contracts/auth";
+import {
+  CommandId,
+  ProjectId,
+  type EnvironmentId,
+  type TurnItemId,
+} from "@t2code/contracts/baseSchemas";
+import type { EnvironmentMachineKind, ScopedThreadRef } from "@t2code/contracts/environment";
+import { resolveEnvironmentMachineKind } from "@t2code/contracts/server";
+import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
+import {
+  StackActions,
+  useNavigation,
+  useRoute,
+  type NavigationState,
+  type ParamListBase,
+} from "@react-navigation/native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { type M, msg, useGT, useMessages } from "gt-react-native";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -50,10 +106,19 @@ import { uuidv4 } from "../../lib/uuid";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { suggestAppAccessForRemote } from "./suggestAppAccess";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
-import { useRemoteConnectionStatus, useRemoteEnvironmentRuntime, useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
+import {
+  useRemoteConnectionStatus,
+  useRemoteEnvironmentRuntime,
+  useSavedRemoteConnections,
+} from "../../state/use-remote-environment-registry";
 import { chooserDraftKey } from "./AddProjectScreen.logic";
 import { readNewTaskFlowState } from "../threads/new-task-flow-state";
-import { createNewTaskDraft, retargetSavedNewTaskDraft, setComposerDraftText, waitForComposerDraftsLoaded } from "../../state/use-composer-drafts";
+import {
+  createNewTaskDraft,
+  retargetSavedNewTaskDraft,
+  setComposerDraftText,
+  waitForComposerDraftsLoaded,
+} from "../../state/use-composer-drafts";
 
 interface EnvironmentOption {
   readonly environmentId: EnvironmentId;

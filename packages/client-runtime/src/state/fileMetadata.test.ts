@@ -1,7 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
 import { AuthFilesystemReadScope, EnvironmentAuthorizationError } from "@t2code/contracts/auth";
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
-import type { FilesystemEntryMetadata, FilesystemGetMetadataInput } from "@t2code/contracts/filesystem";
+import type {
+  FilesystemEntryMetadata,
+  FilesystemGetMetadataInput,
+} from "@t2code/contracts/filesystem";
 import { WS_METHODS } from "@t2code/contracts/rpc";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

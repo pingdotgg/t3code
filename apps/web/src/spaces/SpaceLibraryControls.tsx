@@ -1,7 +1,7 @@
 import { useGT, T, Var } from "gt-react";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useContext, useRef, useState, useSyncExternalStore } from "react";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceId, SpacePageSummary, SpaceSummary } from "@t2code/contracts/spaces";
 import { type SpaceRootReorder } from "@t2code/client-runtime/spaces";
 import { canBrowseSpaces } from "@t2code/client-runtime/state/spaces";

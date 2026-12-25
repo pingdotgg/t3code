@@ -11,7 +11,7 @@ import { assertSpacesDatabase, SpacesDatabaseMismatchError } from "./Migrations.
 import * as SpacesSql from "./SpacesSql.ts";
 import * as Sqlite from "./Sqlite.ts";
 import * as Reconciliation from "./assets/Reconciliation.ts";
-import type { SpacesStorageStatus } from "@t2code/contracts";
+import type { SpacesStorageStatus } from "@t2code/contracts/settings";
 
 export class SpacesDatabaseInspectError extends Schema.TaggedError<SpacesDatabaseInspectError>()(
   "SpacesDatabaseInspectError",

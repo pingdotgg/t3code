@@ -1,10 +1,19 @@
 import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t2code/contracts/ipc";
-import { makeLocalFileTracer, makeTraceSink, nodeProcessRuntimeAttributes, processServiceInstanceId, type SignalExport } from "@t2code/shared/observability";
+import {
+  makeLocalFileTracer,
+  makeTraceSink,
+  nodeProcessRuntimeAttributes,
+  processServiceInstanceId,
+  type SignalExport,
+} from "@t2code/shared/observability";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as SharedObservability from "@t2code/shared/observability";
 import * as OtelEnvironment from "@t2code/shared/otelEnvironment";
 import { releaseChannelOf, releaseResourceAttributes } from "@t2code/shared/releaseResource";
-import { parsePersistedServerObservabilitySettings, type PersistedServerObservabilitySettings } from "@t2code/shared/serverSettings";
+import {
+  parsePersistedServerObservabilitySettings,
+  type PersistedServerObservabilitySettings,
+} from "@t2code/shared/serverSettings";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

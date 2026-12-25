@@ -2,8 +2,18 @@ import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
-import { type HomeProjectScope } from "../home/homeThreadList";
-import { filterProjectScopes, getProjectScopeSelectionTarget, isSameRepository, newTaskDestination, newTaskListEnvironmentId, resolveDraftProjectSelection, resolveEnvironmentProjectMatch, resolveNewTaskScratchOption } from "./new-task-project-selection";
+import { buildHomeProjectScopes, type HomeProjectScope } from "../home/homeThreadList";
+import {
+  filterProjectScopes,
+  getProjectScopeSelectionTarget,
+  isSameRepository,
+  newTaskDestination,
+  newTaskListEnvironmentId,
+  resolveDraftProjectSelection,
+  resolveEnvironmentProjectMatch,
+  resolveNewTaskScratchOption,
+  workspaceFolderName,
+} from "./new-task-project-selection";
 
 function makeProject(
   id: string,
@@ -38,7 +48,7 @@ function makeProject(
 
 function makeScope(projects: ReadonlyArray<EnvironmentProject>): HomeProjectScope {
   return {
-    key: "github.com/t2tools/t2code",
+    key: "github.com/ashutoshpw/t2code",
     title: "T2 Code",
     representative: projects[0]!,
     projects,
@@ -52,6 +62,29 @@ function makeScope(projects: ReadonlyArray<EnvironmentProject>): HomeProjectScop
 }
 
 describe("getProjectScopeSelectionTarget", () => {
+  it("chooses an open copy of a repository over an archived copy on the preferred machine", () => {
+    const repo = { repositoryKey: "github.com/ashutoshpw/t2code" };
+    const archived = {
+      ...makeProject("archived-copy", "mac", repo),
+      archivedAt: "2026-07-02T00:00:00.000Z",
+    };
+    const open = makeProject("open-copy", "server", repo);
+    const [scope] = buildHomeProjectScopes({
+      projects: [archived, open],
+      environmentId: null,
+      projectGroupingMode: "repository",
+    });
+    if (!scope || scope.archived) throw new Error("Expected a pickable repository group");
+
+    expect(
+      getProjectScopeSelectionTarget(
+        scope,
+        archived.environmentId,
+        new Set([archived.environmentId, open.environmentId]),
+      ).id,
+    ).toBe(open.id);
+  });
+
   it("prefers a connected copy of a project that spans environments", () => {
     const mac = makeProject("t2code", "mac");
     const server = makeProject("t2code", "server");
@@ -98,13 +131,75 @@ describe("newTaskListEnvironmentId", () => {
 
 describe("resolveEnvironmentProjectMatch", () => {
   it("follows the same repository onto the target machine", () => {
-    const selected = makeProject("t2code", "mac", { repositoryKey: "github.com/t2tools/t2code" });
+    const selected = makeProject("t2code", "mac", {
+      repositoryKey: "github.com/ashutoshpw/t2code",
+    });
     const target = [
       makeProject("other", "server", { repositoryKey: "github.com/t2tools/other" }),
-      makeProject("t2code-clone", "server", { repositoryKey: "github.com/t2tools/t2code" }),
+      makeProject("t2code-clone", "server", { repositoryKey: "github.com/ashutoshpw/t2code" }),
     ];
     expect(resolveEnvironmentProjectMatch(target, selected)).toBe(target[1]);
     expect(isSameRepository(target[1]!, selected)).toBe(true);
+  });
+
+  it("falls back to workspace basename, then title, for unindexed projects", () => {
+    const selected = makeProject("t2code", "mac", { workspaceRoot: "/Users/me/t2code" });
+    const byBasename = [
+      makeProject("other", "server"),
+      makeProject("srv", "server", { workspaceRoot: "/home/me/t2code" }),
+    ];
+    expect(resolveEnvironmentProjectMatch(byBasename, selected)).toBe(byBasename[1]);
+    expect(isSameRepository(byBasename[1]!, selected)).toBe(false);
+
+    const byTitle = [
+      makeProject("other", "server"),
+      makeProject("srv", "server", { title: "t2code" }),
+    ];
+    expect(resolveEnvironmentProjectMatch(byTitle, selected)).toBe(byTitle[1]);
+  });
+
+  it("matches workspace folder names across Windows and POSIX hosts", () => {
+    const windows = makeProject("win", "windows", {
+      title: "T2 Code",
+      workspaceRoot: "C:\\Users\\me\\t2code",
+    });
+    const mac = makeProject("mac", "mac", {
+      title: "t3 (mac)",
+      workspaceRoot: "/Users/me/t2code/",
+    });
+    const other = makeProject("other", "server");
+
+    expect(resolveEnvironmentProjectMatch([other, mac], windows)).toBe(mac);
+    expect(resolveEnvironmentProjectMatch([other, windows], mac)).toBe(windows);
+    const otherDrive = makeProject("d", "windows-2", { workspaceRoot: "D:/src/t2code" });
+    expect(resolveEnvironmentProjectMatch([other, otherDrive], windows)).toBe(otherDrive);
+  });
+
+  it("does not treat a known different repository as a basename or title match", () => {
+    const selected = makeProject("t2code", "mac", {
+      repositoryKey: "github.com/ashutoshpw/t2code",
+      workspaceRoot: "/Users/me/t2code",
+    });
+    const fork = makeProject("fork", "server", {
+      repositoryKey: "github.com/someone/t2code",
+      title: "t2code",
+      workspaceRoot: "/home/me/t2code",
+    });
+    const unindexed = makeProject("unindexed", "server", { workspaceRoot: "/srv/t2code" });
+    expect(resolveEnvironmentProjectMatch([fork, unindexed], selected)).toBe(unindexed);
+    expect(resolveEnvironmentProjectMatch([fork], selected)).toBe(fork);
+    expect(isSameRepository(fork, selected)).toBe(false);
+  });
+});
+
+describe("workspaceFolderName", () => {
+  it("gives volume roots and empty placeholders no folder name", () => {
+    for (const root of ["", "/", "\\", "C:", "C:\\", "c:/"]) {
+      expect(workspaceFolderName(root)).toBeNull();
+    }
+    expect(workspaceFolderName("C:\\Users\\me\\t2code\\")).toBe("t2code");
+    expect(workspaceFolderName("\\\\server\\share")).toBe("share");
+    expect(workspaceFolderName("/home/me/t2code//")).toBe("t2code");
   });
 });
 

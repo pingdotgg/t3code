@@ -1,7 +1,7 @@
 import {
   ProviderDriverKind,
   type ProviderInstanceConfig,
-} from "@t3tools/contracts/providerInstance";
+} from "@t2code/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

@@ -3,12 +3,12 @@ import {
   type CustomModelMode,
   supportsCustomModels,
   withCustomModels,
-} from "@t3tools/client-runtime/custom-model-editor";
+} from "@t2code/client-runtime/custom-model-editor";
 import {
   classifyProviderEnvironmentAccess,
   providerEnvironmentUnavailableText,
   resolveRemoteOperateAccess,
-} from "@t3tools/client-runtime/provider-instance-settings";
+} from "@t2code/client-runtime/provider-instance-settings";
 import {
   favoriteModelPatch,
   forgetModelPatch,
@@ -19,9 +19,9 @@ import {
   orderModelsPatch,
   providerModelCounts,
   providerModelsNote,
-} from "@t3tools/client-runtime/provider-models";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+} from "@t2code/client-runtime/provider-models";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { StaticScreenProps } from "@react-navigation/native";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useMessages } from "gt-react-native";

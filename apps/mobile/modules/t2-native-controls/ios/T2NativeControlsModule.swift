@@ -353,7 +353,7 @@ public final class T2NativeControlsModule: Module {
     filePreviewActivity.withLock { finishedFilePreview = identifier }
   }
 
-  private func presentFile(_ file: T3NativeFilePresentation, url: URL, title: String, webLink: Bool) {
+  private func presentFile(_ file: T2NativeFilePresentation, url: URL, title: String, webLink: Bool) {
     guard let presenter = appContext?.utilities?.currentViewController() else { file.dismiss(); return }
     file.present(url: url, title: title, webLink: webLink, from: presenter)
   }

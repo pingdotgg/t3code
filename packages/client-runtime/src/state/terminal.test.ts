@@ -2,7 +2,17 @@ import { it as effectIt } from "@effect/vitest";
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { WS_METHODS } from "@t2code/contracts/rpc";
-import { DEFAULT_MAX_TERMINAL_BUFFER_BYTES, TerminalWriteInput, type TerminalAttachInput, type TerminalAttachStreamEvent, type TerminalCloseInput, type TerminalObserveInput, type TerminalOpenInput, type TerminalResizeInput, type TerminalSessionSnapshot } from "@t2code/contracts/terminal";
+import {
+  DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+  TerminalWriteInput,
+  type TerminalAttachInput,
+  type TerminalAttachStreamEvent,
+  type TerminalCloseInput,
+  type TerminalObserveInput,
+  type TerminalOpenInput,
+  type TerminalResizeInput,
+  type TerminalSessionSnapshot,
+} from "@t2code/contracts/terminal";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -17,13 +27,29 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it } from "vite-plus/test";
 
-import { AVAILABLE_CONNECTION_STATE, PrimaryConnectionTarget, type PreparedConnection, type SupervisorConnectionState } from "../connection/model.ts";
+import {
+  AVAILABLE_CONNECTION_STATE,
+  PrimaryConnectionTarget,
+  type PreparedConnection,
+  type SupervisorConnectionState,
+} from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type * as RpcSession from "../rpc/session.ts";
-import { createTerminalEnvironmentAtoms, createTerminalSession, INITIAL_TERMINAL_LIFECYCLE, transitionTerminalLifecycle, type TerminalLifecycleEvent, type TerminalSessionMode } from "./terminal.ts";
+import {
+  createTerminalEnvironmentAtoms,
+  createTerminalSession,
+  INITIAL_TERMINAL_LIFECYCLE,
+  transitionTerminalLifecycle,
+  type TerminalLifecycleEvent,
+  type TerminalSessionMode,
+} from "./terminal.ts";
 import { runAtomCommand } from "./runtime.ts";
-import { EMPTY_TERMINAL_BUFFER_STATE, terminalOutputText, type TerminalBufferState } from "./terminalSession.ts";
+import {
+  EMPTY_TERMINAL_BUFFER_STATE,
+  terminalOutputText,
+  type TerminalBufferState,
+} from "./terminalSession.ts";
 
 function run(events: ReadonlyArray<TerminalLifecycleEvent>) {
   let state = INITIAL_TERMINAL_LIFECYCLE;

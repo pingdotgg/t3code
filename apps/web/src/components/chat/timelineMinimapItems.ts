@@ -1,8 +1,15 @@
-import { assistantCitationsToPlainText, collectAssistantCitations, splitsSurrogatePair } from "@t2code/shared/assistantCitations";
+import {
+  assistantCitationsToPlainText,
+  collectAssistantCitations,
+  splitsSurrogatePair,
+} from "@t2code/shared/assistantCitations";
 import { GITHUB_ALERT_MARKER } from "@t2code/shared/markdownGithubAlerts";
 import { scriptNumber } from "@t2code/shared/scriptNumber";
 import { parseThreadLinkHref } from "@t2code/shared/threadLinks";
-import { isAttachmentOnlyBootstrapPrompt, replaceComposerContextReferences } from "@t2code/shared/composerContextReferences";
+import {
+  isAttachmentOnlyBootstrapPrompt,
+  replaceComposerContextReferences,
+} from "@t2code/shared/composerContextReferences";
 import type { Nodes } from "hast";
 
 import { renderCodexDirectivesForCopy } from "~/markdown/markdownText";

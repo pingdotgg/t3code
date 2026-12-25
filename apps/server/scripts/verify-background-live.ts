@@ -16,7 +16,10 @@ import * as Socket from "effect/socket/Socket";
 import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import { CommandId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { ORCHESTRATION_PROTOCOL_VERSION, ORCHESTRATION_PROTOCOL_HEADER } from "@t2code/contracts/environment";
+import {
+  ORCHESTRATION_PROTOCOL_VERSION,
+  ORCHESTRATION_PROTOCOL_HEADER,
+} from "@t2code/contracts/environment";
 import type { OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { WsRpcGroup } from "@t2code/contracts/rpc";

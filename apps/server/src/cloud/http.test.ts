@@ -1,10 +1,17 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { AuthAccessTokenType, AuthEnvironmentBootstrapTokenType, AuthTokenExchangeGrantType } from "@t2code/contracts/auth";
+import {
+  AuthAccessTokenType,
+  AuthEnvironmentBootstrapTokenType,
+  AuthTokenExchangeGrantType,
+} from "@t2code/contracts/auth";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { EnvironmentHttpApi } from "@t2code/contracts/environmentHttp";
-import { RelayEnvironmentLinkProofPayload, type RelayLinkProofRequest } from "@t2code/contracts/relay";
+import {
+  RelayEnvironmentLinkProofPayload,
+  type RelayLinkProofRequest,
+} from "@t2code/contracts/relay";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import * as Layer from "effect/Layer";

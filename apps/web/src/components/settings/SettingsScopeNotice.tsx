@@ -16,7 +16,14 @@ import { SettingsGroup } from "./SettingsGroup";
 import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
 import type { SettingsScopeSearch } from "./settingsScope";
-import { countProjectDisplayNames, projectScopeMenuGroups, selectProjectAxis, settingsScopeEnvironmentAddress, settingsScopeEnvironmentLabels, settingsScopeProjectMachines } from "./settingsScopeAxis";
+import {
+  countProjectDisplayNames,
+  projectScopeMenuGroups,
+  selectProjectAxis,
+  settingsScopeEnvironmentAddress,
+  settingsScopeEnvironmentLabels,
+  settingsScopeProjectMachines,
+} from "./settingsScopeAxis";
 import { useRenderedSettingsPathname } from "./useRenderedSettingsPathname";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 

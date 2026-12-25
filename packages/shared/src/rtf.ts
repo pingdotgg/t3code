@@ -1,6 +1,6 @@
 export const RTF_CHARACTERS: ReadonlyMap<string, string> = new Map([
   ["endash", "–"],
-  // oxlint-disable-next-line t3code/no-em-dash-copy -- Preserve the RTF document's punctuation.
+  // oxlint-disable-next-line t2code/no-em-dash-copy -- Preserve the RTF document's punctuation.
   ["emdash", "\u2014"],
   ["enspace", "\u2002"],
   ["emspace", "\u2003"],

@@ -2,7 +2,7 @@ import { useGT, T, useMessages } from "gt-react";
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { FileIcon, ImageIcon, VideoIcon } from "lucide-react";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceCursor } from "@t2code/contracts/spaces";
 import { useEnvironment } from "../state/environments";
 import { useEnvironmentQuery } from "../state/query";

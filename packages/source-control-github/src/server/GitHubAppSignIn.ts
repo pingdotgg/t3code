@@ -1,5 +1,10 @@
 import type { ServerSettings } from "@t2code/contracts/settings";
-import { SourceControlProviderKind, SourceControlSignInError, type SourceControlSignInFailure, type SourceControlSignInPrompt } from "@t2code/contracts/sourceControl";
+import {
+  SourceControlProviderKind,
+  SourceControlSignInError,
+  type SourceControlSignInFailure,
+  type SourceControlSignInPrompt,
+} from "@t2code/contracts/sourceControl";
 import * as SourceControlHost from "@t2code/source-control-core/server/SourceControlHost";
 import { readSourceControlHostSettings } from "@t2code/source-control-core/shared/definition";
 import * as Clock from "effect/Clock";

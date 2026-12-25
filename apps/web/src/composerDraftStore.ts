@@ -1,53 +1,136 @@
-import { composerFileAttachmentMimeType, composerImageDedupKey, rememberComposerImageBytes } from "./components/chat/composerAttachmentFiles";
-import { clearComposerDraftHistory, clearComposerDraftHistoryWhere, forgetComposerDraftEditorState } from "@t2code/client-runtime/composer-editor/draft-history-cache";
-import { clearPendingKeysWhere, hasPendingKeys, movePendingKeys } from "./components/chat/pendingKeys";
+import {
+  composerFileAttachmentMimeType,
+  composerImageDedupKey,
+  rememberComposerImageBytes,
+} from "./components/chat/composerAttachmentFiles";
+import {
+  clearComposerDraftHistory,
+  clearComposerDraftHistoryWhere,
+  forgetComposerDraftEditorState,
+} from "@t2code/client-runtime/composer-editor/draft-history-cache";
+import {
+  clearPendingKeysWhere,
+  hasPendingKeys,
+  movePendingKeys,
+} from "./components/chat/pendingKeys";
 import { countPreparingComposerImages } from "./components/chat/preparingComposerImages";
 import { base64Bytes } from "./lib/base64";
-import { FanoutRetry } from "./lib/composerFanout";
 import { elementContextToPreviewAnnotation } from "./lib/elementContext";
 import { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, PastedTextAttachmentSource, SnapShotSource } from "@t2code/contracts/chatAttachment";
-import { ResponseContextRecord, ElementContextDetails, ThreadContextRecord, EnvironmentContextRecord } from "@t2code/contracts/composerContext";
+import {
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PastedTextAttachmentSource,
+  SnapShotSource,
+} from "@t2code/contracts/chatAttachment";
+import {
+  ResponseContextRecord,
+  ElementContextDetails,
+  ThreadContextRecord,
+  EnvironmentContextRecord,
+  ComposerContextDraft,
+  type SpaceContextSelector,
+} from "@t2code/contracts/composerContext";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t2code/contracts/environment";
-import { PreviewAnnotationPayloadSchema, type PreviewAnnotationPayload } from "@t2code/contracts/ipc";
-import { DEFAULT_MODEL, DEFAULT_MODEL_BY_PROVIDER, ProviderOptionSelection, ProviderOptionSelections } from "@t2code/contracts/model";
+import {
+  PreviewAnnotationPayloadSchema,
+  type PreviewAnnotationPayload,
+} from "@t2code/contracts/ipc";
+import {
+  DEFAULT_MODEL,
+  DEFAULT_MODEL_BY_PROVIDER,
+  ProviderOptionSelection,
+  ProviderOptionSelections,
+} from "@t2code/contracts/model";
 import { ModelSelection } from "@t2code/contracts/modelSelection";
 import { ThreadGroup, sameThreadGroup } from "@t2code/contracts/orchestrationV2";
-import { defaultInstanceIdForDriver, ProviderInstanceId, ProviderDriverKind } from "@t2code/contracts/providerInstance";
+import {
+  defaultInstanceIdForDriver,
+  ProviderInstanceId,
+  ProviderDriverKind,
+} from "@t2code/contracts/providerInstance";
 import { ProviderInteractionMode, RuntimeMode } from "@t2code/contracts/providerPolicy";
 import type { ServerProvider } from "@t2code/contracts/server";
-import { ComposerContextDraft, type SpaceContextSelector } from "@t2code/contracts";
-import { lazyScopedThreadKeySet, parseScopedProjectKey, parseScopedThreadKey, scopedProjectKey, scopeProjectRef, scopedThreadKey, scopeThreadRef } from "@t2code/client-runtime/environment";
+import {
+  lazyScopedThreadKeySet,
+  parseScopedProjectKey,
+  parseScopedThreadKey,
+  scopedProjectKey,
+  scopeProjectRef,
+  scopedThreadKey,
+  scopeThreadRef,
+} from "@t2code/client-runtime/environment";
 import * as Schema from "effect/Schema";
 import * as Equal from "effect/Equal";
 import * as Effect from "effect/Effect";
 import * as Types from "effect/Types";
-import { createModelSelection, draftModelPickMatchesThread, normalizeCustomModelSlug, normalizeModelSlug } from "@t2code/shared/model";
+import {
+  createModelSelection,
+  draftModelPickMatchesThread,
+  normalizeCustomModelSlug,
+  normalizeModelSlug,
+} from "@t2code/shared/model";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Option from "effect/Option";
-import type { EnvironmentShellState, EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
+import type {
+  EnvironmentShellState,
+  EnvironmentThreadShell,
+} from "@t2code/client-runtime/state/shell";
 import { subscribeMovedThreadDrafts } from "@t2code/client-runtime/state/peerLinks";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
 import { getLocalStorageItem } from "./hooks/useLocalStorage";
 import { readThreadPreviewState } from "./previewStateStore";
-import { readInstanceCustomModels, resolveAppModelSelection, resolveAppModelSelectionForInstance } from "./modelSelection";
-import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE, type ChatFileAttachment, type ChatImageAttachment, videoMimeType } from "./types";
-import { type TerminalContextDraft, migrateLegacyTerminalContextPlaceholders, normalizeTerminalContextText } from "./lib/terminalContext";
-import { appendInlineContextReference, type ComposerContextReference, ensureInlineContextReferences, formatInlineContextReference, removeInlineContextReference } from "@t2code/client-runtime/composer-editor/inline-context-references";
-import { fileContextReference, previewAnnotationContextId, previewAnnotationContextReference, reviewCommentContextId, reviewCommentContextReference, terminalContextReference, threadContextReference, environmentContextReference } from "./lib/composerContextRecords";
+import {
+  readInstanceCustomModels,
+  resolveAppModelSelection,
+  resolveAppModelSelectionForInstance,
+} from "./modelSelection";
+import {
+  DEFAULT_INTERACTION_MODE,
+  DEFAULT_RUNTIME_MODE,
+  type ChatFileAttachment,
+  type ChatImageAttachment,
+  videoMimeType,
+} from "./types";
+import {
+  type TerminalContextDraft,
+  migrateLegacyTerminalContextPlaceholders,
+  normalizeTerminalContextText,
+} from "./lib/terminalContext";
+import {
+  appendInlineContextReference,
+  type ComposerContextReference,
+  ensureInlineContextReferences,
+  formatInlineContextReference,
+  removeInlineContextReference,
+} from "@t2code/client-runtime/composer-editor/inline-context-references";
+import {
+  fileContextReference,
+  previewAnnotationContextId,
+  previewAnnotationContextReference,
+  reviewCommentContextId,
+  reviewCommentContextReference,
+  terminalContextReference,
+  threadContextReference,
+  environmentContextReference,
+} from "./lib/composerContextRecords";
 import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 import { useShallow } from "zustand/react/shallow";
 import { draftModelSelectionApplies } from "./lib/chatThreadActions";
 import { createDeferredStorage, createMemoryStorage } from "./lib/storage";
 import { getDefaultServerModel } from "./providerModels";
-import { replaceComposerContextReferences, toComposerContextId, toKindScopedComposerContextId } from "@t2code/shared/composerContextReferences";
+import {
+  replaceComposerContextReferences,
+  toComposerContextId,
+  toKindScopedComposerContextId,
+} from "@t2code/shared/composerContextReferences";
 import { UnifiedSettings } from "@t2code/contracts/settings";
+import { ReviewCommentContextSchema, type ReviewCommentContext } from "./reviewCommentContext";
+import { FanoutRetry } from "./lib/composerFanout";
 
 const isElementContextDetails = Schema.is(ElementContextDetails);
-import { ReviewCommentContextSchema, type ReviewCommentContext } from "./reviewCommentContext";
 const isFanoutRetry = Schema.is(FanoutRetry);
 const validateFanoutRetry = Schema.decodeSync(FanoutRetry);
 const isRuntimeMode = Schema.is(RuntimeMode);
@@ -2409,7 +2492,7 @@ function normalizePersistedDraftsByThreadId(
       prompt,
       attachments,
       ...(fanoutRetry
-        ? { fanoutRetry: structuredClone(fanoutRetry) as DeepMutable<FanoutRetry> }
+        ? { fanoutRetry: structuredClone(fanoutRetry) as Types.DeepMutable<FanoutRetry> }
         : {}),
       ...(files.length > 0 ? { files } : {}),
       ...(terminalContexts.length > 0 ? { terminalContexts } : {}),
@@ -2417,6 +2500,9 @@ function normalizePersistedDraftsByThreadId(
       ...(reviewComments.length > 0 ? { reviewComments } : {}),
       ...(threadContexts.length > 0 ? { threadContexts } : {}),
       ...(environmentContexts.length > 0 ? { environmentContexts } : {}),
+      ...(contextDraft
+        ? { contextDraft: structuredClone(contextDraft) as Types.DeepMutable<ComposerContextDraft> }
+        : {}),
       ...(replyTo ? { replyTo: replyTo as Types.DeepMutable<ResponseContextRecord> } : {}),
       ...(hasModelData
         ? {
@@ -2615,10 +2701,14 @@ export function partializeComposerDraftStoreState(
           }
         : {}),
       ...(draft.fanoutRetry
-        ? { fanoutRetry: structuredClone(draft.fanoutRetry) as DeepMutable<FanoutRetry> }
+        ? { fanoutRetry: structuredClone(draft.fanoutRetry) as Types.DeepMutable<FanoutRetry> }
         : {}),
       ...(draft.contextDraft
-        ? { contextDraft: structuredClone(draft.contextDraft) as DeepMutable<ComposerContextDraft> }
+        ? {
+            contextDraft: structuredClone(
+              draft.contextDraft,
+            ) as Types.DeepMutable<ComposerContextDraft>,
+          }
         : {}),
       ...(draft.threadContexts.length > 0
         ? { threadContexts: draft.threadContexts.map((record) => ({ ...record })) }

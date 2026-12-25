@@ -1,7 +1,8 @@
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId, SPACE_PAGE_SHARE_HEADER } from "@t2code/contracts";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { SPACE_PAGE_SHARE_HEADER } from "@t2code/contracts/spacePageShare";
 import * as C from "@t2code/contracts/spaces";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -11,7 +12,8 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as FileSystem from "effect/FileSystem";
-import { HttpPlatform, HttpRouter } from "effect/http";
+import * as HttpPlatform from "effect/http/HttpPlatform";
+import * as HttpRouter from "effect/http/HttpRouter";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { CloudManagedEndpointRuntime } from "../cloud/ManagedEndpointRuntime.ts";
@@ -36,6 +38,7 @@ const layerConnect = Layer.mock(CloudManagedEndpointRuntime)({
     hostname: value,
     origin: null,
     protocol: "http2",
+    connectedOrConfiguredAt: Effect.succeed(0),
   })),
 });
 const layerSpaces = Layer.unwrap(
@@ -58,8 +61,13 @@ const layerAnalytics = Layer.succeed(
   AnalyticsService.AnalyticsService,
   AnalyticsService.AnalyticsService.of({
     record: () => Effect.succeed(false),
+    status: Effect.die("unused"),
+    statusChanges: Stream.empty,
+    recordError: () => Effect.succeed(false),
+    setTier: () => Effect.die("unused"),
     flush: Effect.void,
     recordOwners: () => Effect.void,
+    watchOwners: () => Effect.void,
   }),
 );
 const layerShare = (spaces: typeof layerSpaces) =>

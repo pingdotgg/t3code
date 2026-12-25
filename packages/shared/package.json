@@ -9,6 +9,10 @@
     "./messageTimestamp": "./src/messageTimestamp.ts",
     "./markdownFileIcon": "./src/markdownFileIcon.ts",
     "./png": "./src/png.ts",
+    "./formula": {
+      "types": "./src/formula/index.ts",
+      "import": "./src/formula/index.ts"
+    },
     "./pullRequestAnchor": "./src/pullRequestAnchor.ts",
     "./pullRequestArtifact": "./src/pullRequestArtifact.ts",
     "./changedFileKind": "./src/changedFileKind.ts",
@@ -45,6 +49,10 @@
     "./otelEnvironment": "./src/otelEnvironment.ts",
     "./httpObservability": "./src/httpObservability.ts",
     "./editor": "./src/editor.ts",
+    "./legacyT3Identity": {
+      "types": "./src/legacyT3Identity.ts",
+      "import": "./src/legacyT3Identity.ts"
+    },
     "./shell": "./src/shell.ts",
     "./appImageRuntimeEnv": "./src/appImageRuntimeEnv.ts",
     "./windowsSystem": "./src/windowsSystem.ts",
@@ -115,6 +123,10 @@
     "./diffExcerpt": "./src/diffExcerpt.ts",
     "./reviewCommentFormat": "./src/reviewCommentFormat.ts",
     "./composerContextLegacy": "./src/composerContextLegacy.ts",
+    "./composerContextLegacySend": {
+      "types": "./src/composerContextLegacySend.ts",
+      "import": "./src/composerContextLegacySend.ts"
+    },
     "./composerContextClipboard": "./src/composerContextClipboard.ts",
     "./terminalLabels": "./src/terminalLabels.ts",
     "./relayClient": "./src/relayClient.ts",
@@ -214,7 +226,11 @@
     "./threadFindBlockTags": "./src/threadFindBlockTags.ts",
     "./assistantInsights": "./src/assistantInsights.ts",
     "./hostRequest": "./src/hostRequest.ts",
-    "./turnFoldReplies": "./src/turnFoldReplies.ts"
+    "./turnFoldReplies": "./src/turnFoldReplies.ts",
+    "./t2Wordmark": {
+      "types": "./src/t2Wordmark.ts",
+      "import": "./src/t2Wordmark.ts"
+    }
   },
   "dependencies": {
     "@noble/curves": "catalog:",

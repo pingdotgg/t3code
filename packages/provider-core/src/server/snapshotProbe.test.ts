@@ -8,7 +8,13 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { isCommandMissingCause, resolveProviderProbeTimeoutMs, parseGenericCliVersion, providerModelsFromSettings, spawnAndCollect } from "./snapshotProbe.ts";
+import {
+  isCommandMissingCause,
+  resolveProviderProbeTimeoutMs,
+  parseGenericCliVersion,
+  providerModelsFromSettings,
+  spawnAndCollect,
+} from "./snapshotProbe.ts";
 
 const OPENCODE_CUSTOM_MODEL_CAPABILITIES: ModelCapabilities = createModelCapabilities({
   optionDescriptors: [

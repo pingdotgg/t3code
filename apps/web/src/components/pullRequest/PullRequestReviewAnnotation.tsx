@@ -1,6 +1,21 @@
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import type { PullRequestActor, PullRequestDiffSide, PullRequestRef, PullRequestReviewPosition, PullRequestReviewThread, PullRequestThreadCommentsResult, PullRequestThreadComment } from "@t2code/contracts/pullRequest";
-import { HammerIcon, MessageSquareIcon, MessageSquarePlusIcon, Trash2Icon, CircleCheckIcon, CircleIcon } from "lucide-react";
+import type {
+  PullRequestActor,
+  PullRequestDiffSide,
+  PullRequestRef,
+  PullRequestReviewPosition,
+  PullRequestReviewThread,
+  PullRequestThreadCommentsResult,
+  PullRequestThreadComment,
+} from "@t2code/contracts/pullRequest";
+import {
+  HammerIcon,
+  MessageSquareIcon,
+  MessageSquarePlusIcon,
+  Trash2Icon,
+  CircleCheckIcon,
+  CircleIcon,
+} from "lucide-react";
 import { type M, msg, T, useGT, plural, part } from "gt-react";
 import { type ReactNode, useRef, useState, useSyncExternalStore } from "react";
 import { settlePromise, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
@@ -8,19 +23,31 @@ import { settlePromise, squashAtomCommandFailure } from "@t2code/client-runtime/
 import { RelativeTime } from "~/components/RelativeTime";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
-import { SpeechTextField, TextFieldDictationCover, TextFieldSpeechControls } from "~/speech/useTextFieldSpeech";
+import {
+  SpeechTextField,
+  TextFieldDictationCover,
+  TextFieldSpeechControls,
+} from "~/speech/useTextFieldSpeech";
 
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { PullRequestEditButton } from "./PullRequestEditButton";
 import { isCommentSubmitShortcut } from "../diffs/commentSubmitShortcut";
-import { editPullRequestThreadComment, mergePullRequestThreadComments, trimCommentBody, visibleBody } from "./pullRequestDetail.logic";
+import {
+  editPullRequestThreadComment,
+  mergePullRequestThreadComments,
+  trimCommentBody,
+  visibleBody,
+} from "./pullRequestDetail.logic";
 import { PullRequestActorAvatar, PullRequestActorLabel } from "./pullRequestPresentation";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { PullRequestMarkdownEditor } from "./PullRequestMarkdownEditor";
 import { PullRequestReactionBar } from "./PullRequestReactions";
 import type { PendingReviewComment } from "./pullRequestReviewStore";
-import { PullRequestMarkdownTextarea, type PullRequestCompletionScope } from "./PullRequestMarkdownTextarea";
+import {
+  PullRequestMarkdownTextarea,
+  type PullRequestCompletionScope,
+} from "./PullRequestMarkdownTextarea";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 interface UnsentReply {

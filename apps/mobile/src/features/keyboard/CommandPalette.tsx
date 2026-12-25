@@ -1,19 +1,37 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult } from "effect/reactivity";
-import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { uuidv4 } from "../../lib/uuid";
 import { useNavigation } from "@react-navigation/native";
-import { filterSearchableThreads, leadFor, nextShownOrder, type EnvironmentThreadSearchMatch, type ShownOrder } from "@t2code/client-runtime/state/thread-search";
+import {
+  filterSearchableThreads,
+  leadFor,
+  nextShownOrder,
+  type EnvironmentThreadSearchMatch,
+  type ShownOrder,
+} from "@t2code/client-runtime/state/thread-search";
 import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t2code/contracts/keybindings";
-import { foldSearchQuery, isMessageWordMatch, PALETTE_MESSAGE_LIMIT, projectSearchPathTerm, rankMessageMatches, pickedQuery, threadRecentUse } from "@t2code/shared/paletteSearch";
+import {
+  foldSearchQuery,
+  isMessageWordMatch,
+  PALETTE_MESSAGE_LIMIT,
+  projectSearchPathTerm,
+  rankMessageMatches,
+  pickedQuery,
+  threadRecentUse,
+} from "@t2code/shared/paletteSearch";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, useGT } from "gt-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { KeyboardAvoidingView, Modal, Pressable, TextInput, useWindowDimensions, View, type TextInputInstance } from "react-native";
-
+import {
+  KeyboardAvoidingView,
+  Modal,
+  Pressable,
+  TextInput,
+  useWindowDimensions,
+  View,
+  type TextInputInstance,
+} from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
-
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -21,7 +39,12 @@ import { deriveBottomControlInsets } from "../../lib/reserved-regions";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { useNativeLayoutMetrics } from "../../native/native-layout-metrics";
 import { T2KeyboardCommands } from "../../native/T2KeyboardCommands";
-import { readThreadShell, usePaletteThreadShells, useProjects, useQuietThreadShell } from "../../state/entities";
+import {
+  readThreadShell,
+  usePaletteThreadShells,
+  useProjects,
+  useQuietThreadShell,
+} from "../../state/entities";
 import { readNewThreadProject } from "../../state/new-thread-project";
 import { environmentPresentations } from "../../state/presentation";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
@@ -30,7 +53,10 @@ import { requestThreadMessageJump } from "@t2code/client-runtime/thread-message-
 import { useCanShareWithGuest } from "../threads/useCanShareWithGuest";
 import { useCanMoveThreads } from "../../state/threadHandoff";
 import { useCanMoveThreadWorkspace } from "../threads/useThreadWorkspace";
-import { threadCanChangeProject, threadCanStartHandoff } from "@t2code/client-runtime/state/peerLinks";
+import {
+  threadCanChangeProject,
+  threadCanStartHandoff,
+} from "@t2code/client-runtime/state/peerLinks";
 import { threadRuntimeCanArchive } from "@t2code/client-runtime/state/models";
 import { pickTriageEnvironment } from "@t2code/client-runtime/state/triage-target";
 import { threadEnvironment } from "../../state/threads";
@@ -41,15 +67,21 @@ import { useSavedRemoteConnections } from "../../state/use-remote-environment-re
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useStartTriage } from "../triage/useStartTriage";
 import { useActiveNewTaskEnvironmentId } from "../../state/active-new-task";
-import { filterCommandPaletteItems, nextPaletteIndex, type CommandPaletteItem, type CommandPaletteResult } from "./commandPaletteItems";
+import {
+  filterCommandPaletteItems,
+  nextPaletteIndex,
+  type CommandPaletteItem,
+  type CommandPaletteResult,
+} from "./commandPaletteItems";
 import { parseActiveThreadPath, type HardwareKeyboardCommand } from "./hardwareKeyboardCommands";
-import { PaletteRow, ROW_MIN_HEIGHT } from "./PaletteRow";
 import { threadJumpIndex } from "./threadKeyboardShortcuts";
 import { openSettings } from "../settings/settings-navigation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useProjectsInSidebarOrder } from "../home/projects-in-sidebar-order";
 import { threadOpens } from "../../state/threadOpens";
+import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
+import { PaletteRow, ROW_MIN_HEIGHT } from "./PaletteRow";
 
 const PALETTE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [
   "commandPalette",

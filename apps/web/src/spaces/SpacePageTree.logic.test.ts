@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId } from "@t2code/contracts";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { createSpacePageNavigationFactory } from "@t2code/client-runtime/spaces";
 import type { SpacePageListResult } from "@t2code/contracts/spaces";
 import { SpacePageFocusOwner } from "./SpacePageTree.focus";

@@ -1,9 +1,28 @@
 import { scriptNumber } from "@t2code/shared/scriptNumber";
 import * as Function from "effect/Function";
 import { IMAGE_DIMENSIONS_HEADER_BYTES } from "@t2code/shared/imageDimensions";
-import { RTF_CHARACTERS, RTF_LIST_BULLETS, RTF_TAB, rtfCodePageDecoder, rtfFontDecoder, rtfStyleFlag, closeRtfParagraph, isRtfTableParagraph, rtfSymbolField, symbolGlyph, symbolText, type RtfCharacterStyle, type RtfDecoder, type RtfParagraph } from "@t2code/shared/rtf";
+import {
+  RTF_CHARACTERS,
+  RTF_LIST_BULLETS,
+  RTF_TAB,
+  rtfCodePageDecoder,
+  rtfFontDecoder,
+  rtfStyleFlag,
+  closeRtfParagraph,
+  isRtfTableParagraph,
+  rtfSymbolField,
+  symbolGlyph,
+  symbolText,
+  type RtfCharacterStyle,
+  type RtfDecoder,
+  type RtfParagraph,
+} from "@t2code/shared/rtf";
 import { rtfDropDownChoices } from "@t2code/shared/rtfFormField";
-import { notebookOutputGroups, notebookPlainText, notebookStreamText } from "@t2code/shared/notebookOutput";
+import {
+  notebookOutputGroups,
+  notebookPlainText,
+  notebookStreamText,
+} from "@t2code/shared/notebookOutput";
 import { decodeHTMLAttribute } from "entities";
 import type JSZip from "jszip";
 
@@ -12,7 +31,16 @@ import { type OfficeWorkerResult, type NotebookCell } from "./officePreviewProto
 import { isPreviewError, PreviewError } from "./previewFailure";
 import { officeXmlDecoder } from "./officeArchive";
 import { isSignedNumberDisplay } from "./office/sheet-cells";
-import { archivePath, escape, find, imageFits, parseXml, repeat, text, type XmlNode } from "./documentPreviewXml";
+import {
+  archivePath,
+  escape,
+  find,
+  imageFits,
+  parseXml,
+  repeat,
+  text,
+  type XmlNode,
+} from "./documentPreviewXml";
 
 const TABLE_PREVIEW_MAX_ROWS = 500;
 const TABLE_PREVIEW_MAX_COLUMNS = 50;

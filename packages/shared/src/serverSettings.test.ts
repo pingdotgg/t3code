@@ -2,14 +2,33 @@ import { ProjectId } from "@t2code/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { SecretProviderId } from "@t2code/contracts/secretReference";
 import type { ServerProvider } from "@t2code/contracts/server";
-import { DEFAULT_SERVER_SETTINGS, SecretProviderKind, ServerSettings, ServerSettingsPatch } from "@t2code/contracts/settings";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  SecretProviderKind,
+  ServerSettings,
+  ServerSettingsPatch,
+} from "@t2code/contracts/settings";
 import * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
-import { getBackgroundActivityPresetSettings, resolveServerBackgroundActivitySettings } from "./backgroundActivitySettings.ts";
+import {
+  getBackgroundActivityPresetSettings,
+  resolveServerBackgroundActivitySettings,
+} from "./backgroundActivitySettings.ts";
 import { createModelSelection } from "./model.ts";
 import { resolveProjectScripts } from "./projectScripts.ts";
-import { applyServerSettingsPatch, fallbackTextGenerationModelSelection, modelFavoriteChanges, modelPreferencesMigrationPatch, resolveModelFavoriteSlug, resolveModelPreferences, isModelSelectionProviderEnabled, resolveReviewGuideModelSelection, resolveSourceControlWriterModelSelection, resolveSpeechPostProcessingModelSelection } from "./serverSettings.ts";
+import {
+  applyServerSettingsPatch,
+  fallbackTextGenerationModelSelection,
+  modelFavoriteChanges,
+  modelPreferencesMigrationPatch,
+  resolveModelFavoriteSlug,
+  resolveModelPreferences,
+  isModelSelectionProviderEnabled,
+  resolveReviewGuideModelSelection,
+  resolveSourceControlWriterModelSelection,
+  resolveSpeechPostProcessingModelSelection,
+} from "./serverSettings.ts";
 
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
 const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);

@@ -12,11 +12,16 @@
     "./server/worker": "./src/server/CursorAgentSdkWorker.ts",
     "./server/accountUsage": "./src/server/accountUsage.ts",
     "./server/CursorAccountReader": "./src/server/CursorAccountReader.ts",
+    "./server/CursorKeychain": {
+      "types": "./src/server/CursorKeychain.ts",
+      "import": "./src/server/CursorKeychain.ts"
+    },
     "./server/CursorUsageAccounts": "./src/server/CursorUsageAccounts.ts",
     "./server/CursorSdk": "./src/server/CursorSdk.ts"
   },
   "dependencies": {
     "@cursor/sdk": "1.7.0",
+    "@napi-rs/keyring": "^1.3.0",
     "@t2code/contracts": "workspace:*",
     "@t2code/provider-core": "workspace:*",
     "@t2code/shared": "workspace:*",

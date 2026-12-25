@@ -1,20 +1,38 @@
-import { AssetSourceControlMediaUrlValidationError, AssetWorkspaceAssetNotFoundError, SOURCE_CONTROL_MEDIA_ASSET } from "@t3tools/contracts/assets";
-import { AssetSourceControlMediaUrlValidationError, AssetWorkspaceAssetNotFoundError, SOURCE_CONTROL_MEDIA_ASSET } from "@t2code/contracts";
+import {
+  AssetSourceControlMediaUrlValidationError,
+  AssetWorkspaceAssetNotFoundError,
+  SOURCE_CONTROL_MEDIA_ASSET,
+} from "@t2code/contracts/assets";
 import * as Schema from "effect/Schema";
 import { type M, getMessages, useMessages, msg, useGT } from "gt-react-native";
 import * as Dialog from "./Dialog";
 import { useContext, useEffect, useEffectEvent, useState, type ComponentType } from "react";
 
 import { loadLocalAttachmentPreview } from "../../lib/localAttachmentPreview";
-import { downloadAndShareAttachment, isFileResponseMismatch, nativeViewerErrorMessage, shareLocalAttachment } from "../../lib/attachmentDownload";
+import {
+  downloadAndShareAttachment,
+  isFileResponseMismatch,
+  nativeViewerErrorMessage,
+  shareLocalAttachment,
+} from "../../lib/attachmentDownload";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { usePreviewPresentation } from "../../lib/previewPresentation";
 import { translatableError } from "@t2code/client-runtime/errors";
 import { refreshAssetUrl } from "../../state/assets";
-import { filePreviewGallery, filePreviewKey, filePreviewName, filePreviewSourceIdentifier } from "../../lib/filePreviewGallery";
+import {
+  filePreviewGallery,
+  filePreviewKey,
+  filePreviewName,
+  filePreviewSourceIdentifier,
+} from "../../lib/filePreviewGallery";
 import { FilePreviewGallery } from "./FilePreviewGallery";
 import type { MediaActionsSource } from "../../lib/mediaActionsSource";
-import type { FilePreviewItem, FilePreviewModalProps, FilePreviewSource, FilePreviewViewerProps } from "./FilePreviewModal.types";
+import type {
+  FilePreviewItem,
+  FilePreviewModalProps,
+  FilePreviewSource,
+  FilePreviewViewerProps,
+} from "./FilePreviewModal.types";
 
 interface FilePreviewSessionOptions {
   /** Opens before every image resolves; the viewer takes later URLs as they arrive. */

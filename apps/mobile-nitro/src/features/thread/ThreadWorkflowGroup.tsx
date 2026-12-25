@@ -2,7 +2,11 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import { resolveProviderInstanceDisplayName } from "@t2code/client-runtime/state/provider-instance-display";
 import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
-import { workflowMemberCachedLabel, type RuntimeSubagent, type SubagentWorkflowGroup } from "@t2code/client-runtime/state/subagentRuntime";
+import {
+  workflowMemberCachedLabel,
+  type RuntimeSubagent,
+  type SubagentWorkflowGroup,
+} from "@t2code/client-runtime/state/subagentRuntime";
 import type { ThreadSubagentOverviewRow } from "@t2code/client-runtime/state/thread-subagents";
 import { ThreadId, type EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { OrchestrationV2Subagent } from "@t2code/contracts/orchestrationV2";
@@ -17,8 +21,24 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { TREE_TEXT_INSET, TreeCard, TreeRow, type TreeRowProps } from "../../ui/TreeRow.tsx";
-import { MetaElapsed, MetaSeparator, MetaText, SubagentProviderSegment, SubagentStatusDot, toneColor, useSubagentProvider, type SubagentProvider } from "./SubagentMeta.tsx";
-import { nextWorkflowSelection, resolveSubagentRowPresentation, workflowMemberDetail, workflowMemberMetadata, workflowRail, type WorkflowRailTone } from "./threadAgentsPresentation.ts";
+import {
+  MetaElapsed,
+  MetaSeparator,
+  MetaText,
+  SubagentProviderSegment,
+  SubagentStatusDot,
+  toneColor,
+  useSubagentProvider,
+  type SubagentProvider,
+} from "./SubagentMeta.tsx";
+import {
+  nextWorkflowSelection,
+  resolveSubagentRowPresentation,
+  workflowMemberDetail,
+  workflowMemberMetadata,
+  workflowRail,
+  type WorkflowRailTone,
+} from "./threadAgentsPresentation.ts";
 import { useSubagentStop } from "./useSubagentStop.ts";
 
 const NO_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null);

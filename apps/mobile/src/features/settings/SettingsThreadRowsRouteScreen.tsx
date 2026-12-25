@@ -1,14 +1,38 @@
-import { changeThreadSwipe, hasDefaultThreadSwipes, DEFAULT_THREAD_SWIPES, THREAD_SWIPE_ACTIONS } from "@t2code/client-runtime/state/thread-list";
+import {
+  changeThreadSwipe,
+  hasDefaultThreadSwipes,
+  DEFAULT_THREAD_SWIPES,
+  THREAD_SWIPE_ACTIONS,
+} from "@t2code/client-runtime/state/thread-list";
 import { Menu } from "../../components/ui/Menu";
 import { SettingsRow } from "./components/SettingsRow";
 import { useAtomValue } from "@effect/atom-react";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { resolveThreadActivityTimestamp } from "@t2code/client-runtime/state/thread-sort";
-import { MOBILE_DEFAULT_STORED_LAYOUT, SIDEBAR_ROW_ITEMS, findSidebarRowToken, insertSidebarRowSpacer, isDefaultSidebarRowLayout, moveSidebarRowToken, resolveSidebarRowLayout, setSidebarRowLineKept, setSidebarRowTokenForm, sidebarRowItemForms, sidebarRowLayoutEditedAt, storedSidebarRowLayout, withoutSidebarRowItem, type SidebarRowItemForm, type SidebarRowLayout, type SidebarRowToken } from "@t2code/client-runtime/thread-row-layout";
-import { previewThreads, seededPreviewRandom } from "@t2code/client-runtime/thread-row-preview-threads";
-import { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts";
+import {
+  MOBILE_DEFAULT_STORED_LAYOUT,
+  SIDEBAR_ROW_ITEMS,
+  findSidebarRowToken,
+  insertSidebarRowSpacer,
+  isDefaultSidebarRowLayout,
+  moveSidebarRowToken,
+  resolveSidebarRowLayout,
+  setSidebarRowLineKept,
+  setSidebarRowTokenForm,
+  sidebarRowItemForms,
+  sidebarRowLayoutEditedAt,
+  storedSidebarRowLayout,
+  withoutSidebarRowItem,
+  type SidebarRowItemForm,
+  type SidebarRowLayout,
+  type SidebarRowToken,
+} from "@t2code/client-runtime/thread-row-layout";
+import {
+  previewThreads,
+  seededPreviewRandom,
+} from "@t2code/client-runtime/thread-row-preview-threads";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useMessages } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, View } from "react-native";
@@ -27,7 +51,12 @@ import { presentThreadPr } from "../../state/thread-pr-presentation";
 import type { ThreadListProvider } from "../../state/thread-list-environments";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
-import { ThreadListRow, threadRowItemNode, useThreadRowMetrics, type ThreadRowItemContent } from "../threads/thread-list-items";
+import {
+  ThreadListRow,
+  threadRowItemNode,
+  useThreadRowMetrics,
+  type ThreadRowItemContent,
+} from "../threads/thread-list-items";
 import { resolveThreadProviderInstance } from "../threads/thread-provider-instance";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
@@ -66,7 +95,7 @@ function useSampleChipContent(): ThreadRowItemContent {
       workspaceRoot: null,
       faviconPath: null,
     },
-    projectDisplayName: "t3code",
+    projectDisplayName: "t2code",
     branch: "t2/mobile-workflows",
     isWorktree: true,
     issues: [{ displayKey: "#41" }, { displayKey: "#42" }],

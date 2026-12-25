@@ -2,7 +2,12 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { UsageSource } from "@t2code/contracts/usage";
 
-import { formatRelativeHourShort, formatTokens, makeWindow, usageSourceMessages } from "./usageFormat.ts";
+import {
+  formatRelativeHourShort,
+  formatTokens,
+  makeWindow,
+  usageSourceMessages,
+} from "./usageFormat.ts";
 
 function malformedSource(count: number, overrides: Partial<UsageSource> = {}): UsageSource {
   return {

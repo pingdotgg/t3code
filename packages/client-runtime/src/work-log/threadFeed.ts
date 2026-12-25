@@ -2,32 +2,108 @@ import type { ThreadPendingApproval, ThreadPendingUserInput } from "../state/thr
 import { getProjectionArrayReplacementIndex } from "../state/orchestrationV2Projection.ts";
 import type { ThreadHistoryRow } from "../state/threadHistoryMerge.ts";
 import { linkRequestTargetName } from "../linkRequest.ts";
-import { selectRetainedTurnFoldAssistantIds, turnItemFoldReplyEntry, type TurnFoldReplyEntry } from "../turnFoldReplies.ts";
-import { turnItemIsWithdrawnReply, turnItemIsWorkspacePreparation } from "../state/turnItemPresentation.ts";
+import {
+  selectRetainedTurnFoldAssistantIds,
+  turnItemFoldReplyEntry,
+  type TurnFoldReplyEntry,
+} from "../turnFoldReplies.ts";
+import {
+  turnItemIsWithdrawnReply,
+  turnItemIsWorkspacePreparation,
+} from "../state/turnItemPresentation.ts";
 import { formatSubagentDisplayTitle, subagentGroupSummary } from "../state/subagentDisplay.ts";
-import { isLiveSubagentTurnItem, countLiveSubagentTurnItems, createSubagentWakeMatcher, waitingOnSubagentsLabel } from "../state/subagentRuntime.ts";
+import {
+  isLiveSubagentTurnItem,
+  countLiveSubagentTurnItems,
+  createSubagentWakeMatcher,
+  waitingOnSubagentsLabel,
+} from "../state/subagentRuntime.ts";
 import { extractToolActivityPresentation } from "./toolPresentation.ts";
 import { getQuestionAnswerHistory, getQuestionTextPreview } from "./userInput.ts";
-import { turnItemDetailRevision, turnItemHasDetail, turnItemNeedsDetailFetch } from "./itemDetail.ts";
+import {
+  turnItemDetailRevision,
+  turnItemHasDetail,
+  turnItemNeedsDetailFetch,
+} from "./itemDetail.ts";
 import { commandDisplayText, commandProgramName } from "./commandLabel.ts";
-import { commandlessCommandLabel, workEntryCommandDescription, contextCompactionLabel, isCommandCompletion, providerErrorPresentation, liveThoughtLine, toolItemForDisplay, workEntryDisplayIndicatesToolFailure, workEntryIsFoldableTrailingActivity, liveActivityToolStatus, toolGroupAction, workEntryFileAction, workEntryFileLabel, resolveWorkEntryToolPresentation, summarizeToolGroup, toolGroupSummaryKind, latestRunningWork, workEntriesViewedImages, type ToolGroupSummaryKind, type ViewedImage, type WorkLogPresentationEntry, type WorkLogToolLifecycleStatus, workEntryHiddenByToolCallVisibility } from "./presentation.ts";
-import { type EnvironmentId, type MessageId, type RunAttemptId, type ScheduledTaskId, type TurnItemId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  commandlessCommandLabel,
+  workEntryCommandDescription,
+  contextCompactionLabel,
+  isCommandCompletion,
+  providerErrorPresentation,
+  liveThoughtLine,
+  toolItemForDisplay,
+  workEntryDisplayIndicatesToolFailure,
+  workEntryIsFoldableTrailingActivity,
+  liveActivityToolStatus,
+  toolGroupAction,
+  workEntryFileAction,
+  workEntryFileLabel,
+  resolveWorkEntryToolPresentation,
+  summarizeToolGroup,
+  toolGroupSummaryKind,
+  latestRunningWork,
+  workEntriesViewedImages,
+  type ToolGroupSummaryKind,
+  type ViewedImage,
+  type WorkLogPresentationEntry,
+  type WorkLogToolLifecycleStatus,
+  workEntryHiddenByToolCallVisibility,
+} from "./presentation.ts";
+import type { ToolCallVisibility } from "@t2code/contracts/settings";
+import {
+  resolveT2McpToolDefinition,
+  type T2McpToolLogo,
+  type T2McpToolPresentation,
+} from "@t2code/shared/t2McpToolPresentation";
+import { resolveT2McpToolPresentation } from "@t2code/shared/t2McpToolPresentationCopy";
+import {
+  type EnvironmentId,
+  type MessageId,
+  type RunAttemptId,
+  type ScheduledTaskId,
+  type TurnItemId,
+  RunId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import type { ChatAttachment } from "@t2code/contracts/chatAttachment";
 import type { OrchestrationMessageContext } from "@t2code/contracts/composerContext";
-import { type OrchestrationV2Actor, type OrchestrationV2CreationSource, type OrchestrationV2ExecutionNode, type OrchestrationV2GetTurnItemInput, type OrchestrationV2ProjectedTurnItem, type OrchestrationV2RunAttempt, type OrchestrationV2RunStatus, type OrchestrationV2TurnItem, type OrchestrationV2UserMessageInputIntent, idleCompactionOf, isCompactionCommandMessage } from "@t2code/contracts/orchestrationV2";
-import type { ToolCallVisibility } from "@t2code/contracts/settings";
-import { resolveT2McpToolDefinition, type T2McpToolLogo, type T2McpToolPresentation } from "@t2code/shared/t2McpToolPresentation";
-import { resolveT2McpToolPresentation } from "@t2code/shared/t2McpToolPresentationCopy";
-import type { ChatAttachment, EnvironmentId, MessageId, OrchestrationV2Actor, OrchestrationV2CreationSource, OrchestrationV2ExecutionNode, OrchestrationMessageContext, OrchestrationV2GetTurnItemInput, OrchestrationV2ProjectedTurnItem, OrchestrationV2RunAttempt, OrchestrationV2RunStatus, OrchestrationV2TurnItem, OrchestrationV2UserMessageInputIntent, RunAttemptId, ScheduledTaskId, TurnItemId } from "@t2code/contracts";
-import { idleCompactionOf, isCompactionCommandMessage, RunId, ThreadId } from "@t2code/contracts";
-import { classifyToolActivity, collectToolFilePaths, isJavaScriptReplTool } from "@t2code/shared/toolActivity";
-import { dynamicToolTitle, formatReadToolLabel, formatSearchToolLabel } from "@t2code/shared/toolActivityCopy";
+import {
+  type OrchestrationV2Actor,
+  type OrchestrationV2CreationSource,
+  type OrchestrationV2ExecutionNode,
+  type OrchestrationV2GetTurnItemInput,
+  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2RunAttempt,
+  type OrchestrationV2RunStatus,
+  type OrchestrationV2TurnItem,
+  type OrchestrationV2UserMessageInputIntent,
+  idleCompactionOf,
+  isCompactionCommandMessage,
+} from "@t2code/contracts/orchestrationV2";
+import {
+  classifyToolActivity,
+  collectToolFilePaths,
+  isJavaScriptReplTool,
+} from "@t2code/shared/toolActivity";
+import {
+  dynamicToolTitle,
+  formatReadToolLabel,
+  formatSearchToolLabel,
+} from "@t2code/shared/toolActivityCopy";
 import { claudeResumeCompactionAge } from "@t2code/shared/claudeCompaction";
 import { formatDuration } from "@t2code/shared/orchestrationTimingCopy";
 import { truncate } from "@t2code/shared/String";
 import type { HtmlRenderReference } from "@t2code/shared/htmlRender";
 import type { McpAppReference } from "@t2code/shared/mcpApp";
-import { compactDynamicToolOutput, homeWidgetIdFromToolItem, htmlRenderFromToolItem, sentMessageFromToolItem, mcpAppFromToolItem } from "@t2code/shared/toolOutput";
+import {
+  compactDynamicToolOutput,
+  homeWidgetIdFromToolItem,
+  htmlRenderFromToolItem,
+  sentMessageFromToolItem,
+  mcpAppFromToolItem,
+} from "@t2code/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import { mSource, msg, plural, part, type M, type Msg } from "gt-i18n";
 import { runStopReasonLabel } from "../contractLabels.ts";

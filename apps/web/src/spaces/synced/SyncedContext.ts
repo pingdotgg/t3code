@@ -1,6 +1,6 @@
 import { createContext } from "react";
-import type { AtomRegistry } from "effect/reactivity";
-import type { EnvironmentId } from "@t2code/contracts";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type {
   SpaceBlock,
   SpaceBlockId,

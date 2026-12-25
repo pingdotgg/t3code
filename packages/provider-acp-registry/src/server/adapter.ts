@@ -1,11 +1,22 @@
 import { extractClaudeSubagentUpdate, isClaudeProvisionalSubagentTool } from "./claudeAcp.ts";
-import { normalizeDevinSessionUpdate, normalizeDevinToolCall, extractDevinSubagentUpdate, devinAnswerablePermissionOptions, rewriteDevinSkillMentions } from "./devinAcp.ts";
+import {
+  normalizeDevinSessionUpdate,
+  normalizeDevinToolCall,
+  extractDevinSubagentUpdate,
+  devinAnswerablePermissionOptions,
+  rewriteDevinSkillMentions,
+} from "./devinAcp.ts";
 import { extractDroidElicitationForm } from "./droidAcp.ts";
 import { makeKimiPromptOutcomeWatch } from "./kimiAcp.ts";
 import { extractOmpElicitationForm } from "./ompAcp.ts";
 import { extractOpenCodeElicitationForm } from "./opencodeAcp.ts";
 import { extractAcpSubagentSessionEvent } from "./subagentSessions.ts";
-import { copilotClientCapabilitiesMeta, extractCopilotSubagentUpdate, isCopilotLostSessionError, makeCopilotSubagentRouting } from "./copilotAcp.ts";
+import {
+  copilotClientCapabilitiesMeta,
+  extractCopilotSubagentUpdate,
+  isCopilotLostSessionError,
+  makeCopilotSubagentRouting,
+} from "./copilotAcp.ts";
 import { prefersHttpMcpTransport } from "./mcpTransport.ts";
 import { defaultInstanceIdForDriver, ProviderDriverKind } from "@t2code/contracts/providerInstance";
 import { readCustomModelEntries } from "@t2code/shared/model";
@@ -27,7 +38,12 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
 import * as ProviderContinuationRequests from "@t2code/provider-core/server/ProviderContinuationRequests";
 import * as ProviderHost from "@t2code/provider-core/server/ProviderHost";
-import { acpRegistryLiveCatalogKey, normalizeAcpRegistryCommands, normalizeAcpRegistryLiveConfiguration, normalizeAcpRegistryWebUrl } from "./probe.ts";
+import {
+  acpRegistryLiveCatalogKey,
+  normalizeAcpRegistryCommands,
+  normalizeAcpRegistryLiveConfiguration,
+  normalizeAcpRegistryWebUrl,
+} from "./probe.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpSessionRuntime from "@t2code/provider-acp/server/AcpSessionRuntime";
@@ -36,8 +52,18 @@ import * as ProviderEventLoggers from "@t2code/provider-core/server/ProviderEven
 import { mergeProviderInstanceEnvironment } from "@t2code/provider-core/server/instanceEnvironment";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import { makeProviderFailure } from "@t2code/provider-core/server/failure";
-import { ProviderAdapterDriverCreateError, type ProviderAdapterDriver, type ProviderAdapterDriverCreateInput } from "@t2code/provider-core/server/adapterDriver";
-import { AcpProviderCapabilities, makeAcpAdapter, type AcpAdapterExtensionContext, type AcpAdapterFlavor, type AcpAdapterRuntimeInput } from "@t2code/provider-acp/server/adapter";
+import {
+  ProviderAdapterDriverCreateError,
+  type ProviderAdapterDriver,
+  type ProviderAdapterDriverCreateInput,
+} from "@t2code/provider-core/server/adapterDriver";
+import {
+  AcpProviderCapabilities,
+  makeAcpAdapter,
+  type AcpAdapterExtensionContext,
+  type AcpAdapterFlavor,
+  type AcpAdapterRuntimeInput,
+} from "@t2code/provider-acp/server/adapter";
 
 export const ACP_REGISTRY_PROVIDER = ProviderDriverKind.make("acpRegistry");
 export const ACP_REGISTRY_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(ACP_REGISTRY_PROVIDER);

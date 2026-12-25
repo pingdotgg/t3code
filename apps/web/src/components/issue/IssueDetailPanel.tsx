@@ -2,15 +2,43 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { issueEventSentence, issueWriteAccess } from "@t2code/client-runtime/issue-presentation";
 import { createIssueCommentPager } from "@t2code/client-runtime/state/issues";
 import { workflowRunsAboutIssue } from "@t2code/client-runtime/workflows";
-import { issueAssigneeHeld, issueAssigneeSearchView, issueAssigneesAfterPicks, issueLabelsAfterPicks, issuePicksAfterFailedWrite, issuePicksFor, issueWriteAfterPicks, matchingIssueLabels, noIssuePicks } from "@t2code/client-runtime/issue-selection";
+import {
+  issueAssigneeHeld,
+  issueAssigneeSearchView,
+  issueAssigneesAfterPicks,
+  issueLabelsAfterPicks,
+  issuePicksAfterFailedWrite,
+  issuePicksFor,
+  issueWriteAfterPicks,
+  matchingIssueLabels,
+  noIssuePicks,
+} from "@t2code/client-runtime/issue-selection";
 import { isSelected, toggleSelection } from "@t2code/client-runtime/pull-request-selection";
 import { executeAtomQuery, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
-import type { IssueAssigneeCandidate, IssueComment, IssueDetail, IssueEvent, IssueEventReference, IssueLabelCandidate, IssueLinkedPullRequest, IssueListEntry, IssueReaction, IssueRef } from "@t2code/contracts/issue";
+import type {
+  IssueAssigneeCandidate,
+  IssueComment,
+  IssueDetail,
+  IssueEvent,
+  IssueEventReference,
+  IssueLabelCandidate,
+  IssueLinkedPullRequest,
+  IssueListEntry,
+  IssueReaction,
+  IssueRef,
+} from "@t2code/contracts/issue";
 import type { PullRequestRef } from "@t2code/contracts/pullRequest";
 import { formatCount } from "@t2code/shared/usageFormat";
-import { CheckIcon, ChevronDownIcon, ExternalLinkIcon, TagIcon, UserPlusIcon, UsersIcon } from "lucide-react";
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  ExternalLinkIcon,
+  TagIcon,
+  UserPlusIcon,
+  UsersIcon,
+} from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
@@ -42,11 +70,20 @@ import { PullRequestCandidatePicker } from "../pullRequest/PullRequestCandidateP
 import { PullRequestCommentBody } from "../pullRequest/PullRequestCommentBody";
 import { PullRequestDetailTitleRow } from "../pullRequest/PullRequestDetailLayout";
 import { PullRequestEditButton } from "../pullRequest/PullRequestEditButton";
-import { PullRequestMarkdown, PullRequestMarkdownContext, PullRequestMarkdownPanelContext } from "../pullRequest/PullRequestMarkdown";
+import {
+  PullRequestMarkdown,
+  PullRequestMarkdownContext,
+  PullRequestMarkdownPanelContext,
+} from "../pullRequest/PullRequestMarkdown";
 import { PullRequestMarkdownEditor } from "../pullRequest/PullRequestMarkdownEditor";
 import { readableFailure } from "../pullRequest/pullRequestDetail.logic";
 import { pullRequestLabelColor } from "../pullRequest/pullRequestList.logic";
-import { PullRequestActorLabel, PullRequestLabelChip, PullRequestMetaLine, PullRequestStateGlyph } from "../pullRequest/pullRequestPresentation";
+import {
+  PullRequestActorLabel,
+  PullRequestLabelChip,
+  PullRequestMetaLine,
+  PullRequestStateGlyph,
+} from "../pullRequest/pullRequestPresentation";
 import { IssueCommentComposer } from "./IssueCommentComposer";
 import { IssueDetailGhost } from "./IssueDetailGhost";
 import { IssueThreadLinks } from "./IssueThreadLinks";

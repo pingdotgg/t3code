@@ -4,15 +4,26 @@ import { changeRequestTermKind } from "../lib/changeRequestTerm";
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import { isBackgroundWorkRefusal } from "@t2code/client-runtime/state/thread-execution";
 import * as Dialog from "../components/ui/Dialog";
-import { type EnvironmentProject, type EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
-import { type AtomCommand, type AtomCommandResult, awaitAtomResult, reportAtomCommandResult } from "@t2code/client-runtime/state/runtime";
+import {
+  type EnvironmentProject,
+  type EnvironmentThreadShell,
+} from "@t2code/client-runtime/state/shell";
+import {
+  type AtomCommand,
+  type AtomCommandResult,
+  awaitAtomResult,
+  reportAtomCommandResult,
+} from "@t2code/client-runtime/state/runtime";
 import { threadFamilyRead, type ThreadFamilyRead } from "@t2code/client-runtime/state/threads";
 import { deriveThreadTitleSeed } from "@t2code/client-runtime/operations";
 import { managedRuntimeModeDenial } from "@t2code/client-runtime/contract-labels";
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
 import { CommandId, MessageId, type EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t2code/contracts/chatAttachment";
-import { DEFAULT_PROVIDER_INTERACTION_MODE, DEFAULT_RUNTIME_MODE } from "@t2code/contracts/providerPolicy";
+import {
+  DEFAULT_PROVIDER_INTERACTION_MODE,
+  DEFAULT_RUNTIME_MODE,
+} from "@t2code/contracts/providerPolicy";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -30,23 +41,67 @@ import { scopedThreadKey } from "../lib/scopedEntities";
 import { buildProjectThreadStartTurnInput } from "../lib/projectThreadStartTurn";
 import { serializeComposerMessageForServer, uploadedComposerContext } from "../lib/composerContext";
 import { prepareTurnAttachments } from "../lib/attachmentUpload";
-import { describeUnavailableModelSelection, isModelSelectionUnavailable } from "../lib/modelOptions";
-import { retainAcknowledgedThreadMessage, forgetAcknowledgedThreadMessage } from "./acknowledged-thread-messages";
+import {
+  describeUnavailableModelSelection,
+  isModelSelectionUnavailable,
+} from "../lib/modelOptions";
+import {
+  retainAcknowledgedThreadMessage,
+  forgetAcknowledgedThreadMessage,
+} from "./acknowledged-thread-messages";
 import { appAtomRegistry } from "./atom-registry";
 import { restoredNewTaskDraftKey } from "./new-task-draft-key";
-import { clearPendingThreadCreationOutcome, pendingThreadCreationOutcomesAtom, recordPendingThreadCreationOutcome } from "./pending-thread-creation";
+import {
+  clearPendingThreadCreationOutcome,
+  pendingThreadCreationOutcomesAtom,
+  recordPendingThreadCreationOutcome,
+} from "./pending-thread-creation";
 import { orchestrationEnvironment } from "./orchestration";
 import { environmentProjects } from "./projects";
 import { environmentServerConfigsAtom, serverEnvironment } from "./server";
 import { uploadComposerAttachmentShared } from "./composer-attachment-uploads";
 import { gitEnvironment } from "./git";
 import { environmentSession, readEnvironmentScope, sessionHasScope } from "./session";
-import { confirmThreadOutboxMessageQueued, threadOutboxManager, threadOutboxRevision, updateThreadOutboxMessage } from "./thread-outbox";
+import {
+  confirmThreadOutboxMessageQueued,
+  threadOutboxManager,
+  threadOutboxRevision,
+  updateThreadOutboxMessage,
+} from "./thread-outbox";
 import { removeThreadOutboxMessage } from "./thread-outbox-removal";
-import { isQueuedThreadCreationSendable, resolveThreadOutboxDeliveryAction, resolveThreadOutboxDispatchStep, resolveThreadOutboxFailureAction, resolveQueuedThreadSettings, shouldRetryThreadOutboxDelivery, threadOutboxRetryDelayMs, type QueuedThreadCreation, type QueuedThreadMessage, type ThreadOutboxCommandStage, type ThreadOutboxFailureAction } from "./thread-outbox-model";
+import {
+  isQueuedThreadCreationSendable,
+  resolveThreadOutboxDeliveryAction,
+  resolveThreadOutboxDispatchStep,
+  resolveThreadOutboxFailureAction,
+  resolveQueuedThreadSettings,
+  shouldRetryThreadOutboxDelivery,
+  threadOutboxRetryDelayMs,
+  type QueuedThreadCreation,
+  type QueuedThreadMessage,
+  type ThreadOutboxCommandStage,
+  type ThreadOutboxFailureAction,
+} from "./thread-outbox-model";
 import { environmentThreadShells, threadEnvironment, threadFamilies } from "./threads";
-import { appendComposerDraftAttachments, composerDraftsAtom, flushComposerDrafts, type ComposerDraft, getComposerDraftSnapshot, mergeComposerDraftContent, replaceComposerDraftAttachments, removeDeliveredCloudQueuedMessage, undoComposerDraftMerge, updateComposerDraftSettings, waitForComposerDraftsLoaded } from "./use-composer-drafts";
-import { dispatchingQueuedMessageIdsAtom, editingQueuedMessageIdsAtom, retryingQueuedMessageIdsAtom, threadOutboxShellStatusesAtom } from "./use-thread-outbox";
+import {
+  appendComposerDraftAttachments,
+  composerDraftsAtom,
+  flushComposerDrafts,
+  type ComposerDraft,
+  getComposerDraftSnapshot,
+  mergeComposerDraftContent,
+  replaceComposerDraftAttachments,
+  removeDeliveredCloudQueuedMessage,
+  undoComposerDraftMerge,
+  updateComposerDraftSettings,
+  waitForComposerDraftsLoaded,
+} from "./use-composer-drafts";
+import {
+  dispatchingQueuedMessageIdsAtom,
+  editingQueuedMessageIdsAtom,
+  retryingQueuedMessageIdsAtom,
+  threadOutboxShellStatusesAtom,
+} from "./use-thread-outbox";
 import { clearThreadComposerError, setThreadComposerError } from "./thread-composer-error";
 import { workspaceConnections } from "./workspace";
 

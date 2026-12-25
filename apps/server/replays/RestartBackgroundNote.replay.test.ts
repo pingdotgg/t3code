@@ -11,7 +11,10 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { ClaudeOrchestratorReplayHarness, makeClaudeRestartReplayHarness } from "../src/orchestration-v2/Adapters/ClaudeAdapter.testkit.ts";
+import {
+  ClaudeOrchestratorReplayHarness,
+  makeClaudeRestartReplayHarness,
+} from "../src/orchestration-v2/Adapters/ClaudeAdapter.testkit.ts";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import * as EffectWorker from "../src/orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../src/orchestration-v2/EventSink.ts";
@@ -19,7 +22,11 @@ import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import { provideDeterministicTestRuntime } from "../testkit/DeterministicRuntime.ts";
 import { CLAUDE_BACKGROUND_SUBAGENT_AFTER_ROOT_PROMPT } from "../testkit/fixtures/claude_background_subagent_after_root/input.ts";
-import { CLAUDE_MODEL_SELECTION, materializeFixtureInput, projectionFor } from "../testkit/fixtures/shared.ts";
+import {
+  CLAUDE_MODEL_SELECTION,
+  materializeFixtureInput,
+  projectionFor,
+} from "../testkit/fixtures/shared.ts";
 import { runOrchestratorV2ProviderReplayScenario } from "../testkit/ProviderReplayHarness.ts";
 import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 import { runOrchestratorV2Scenario } from "../testkit/OrchestratorScenario.ts";

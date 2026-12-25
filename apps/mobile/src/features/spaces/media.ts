@@ -1,5 +1,5 @@
 import { mSource as m, msg } from "gt-react-native";
-import type { AssetCreateUrlResult } from "@t2code/contracts";
+import type { AssetCreateUrlResult } from "@t2code/contracts/assets";
 import type {
   SpaceAssetId,
   SpaceAssetMetadata,

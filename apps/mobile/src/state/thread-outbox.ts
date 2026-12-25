@@ -1,5 +1,5 @@
 import { prepareMobileComposerContext } from "./prepare-mobile-composer-context";
-import type { ComposerContextDraft } from "@t2code/contracts";
+import type { ComposerContextDraft } from "@t2code/contracts/composerContext";
 import { appAtomRegistry } from "./atom-registry";
 import { createThreadOutboxManager } from "./thread-outbox-manager";
 import type { QueuedThreadMessage } from "./thread-outbox-model";

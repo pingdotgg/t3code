@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { resolveViewedImageAsset, type ViewedImage as ViewedImageEntry } from "@t2code/client-runtime/work-log/presentation";
+import {
+  resolveViewedImageAsset,
+  type ViewedImage as ViewedImageEntry,
+} from "@t2code/client-runtime/work-log/presentation";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { fileBasename } from "@t2code/shared/path";

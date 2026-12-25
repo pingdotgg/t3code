@@ -1,7 +1,7 @@
 import { useGT, T, Var } from "gt-react";
 import { Link } from "@tanstack/react-router";
 import { spaceLatestEdit } from "@t2code/client-runtime/spaces";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceActor, SpacePageSummary } from "@t2code/contracts/spaces";
 
 import { Button } from "~/components/ui/button";

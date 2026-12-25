@@ -13,7 +13,13 @@ import * as AnalyticsService from "./AnalyticsService.ts";
 import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 import { projectEvent } from "./eventProjection.ts";
 import { modelLabel } from "./ProviderDimensions.ts";
-import { ProviderTurnAnalytics, layer, providerTurnProperties, type ProviderTurnAnalyticsContext, type ProviderTurnSegment } from "./ProviderUsageAnalytics.ts";
+import {
+  ProviderTurnAnalytics,
+  layer,
+  providerTurnProperties,
+  type ProviderTurnAnalyticsContext,
+  type ProviderTurnSegment,
+} from "./ProviderUsageAnalytics.ts";
 
 const makeServerProvider = (driver: string, models: ReadonlyArray<string>): ServerProvider => ({
   instanceId: ProviderInstanceId.make(driver),

@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t2code/contracts";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import {
   SpaceBlockId,
   SpaceCommentId,

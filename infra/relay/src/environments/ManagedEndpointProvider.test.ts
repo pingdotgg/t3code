@@ -12,6 +12,7 @@ import * as Redacted from "effect/Redacted";
 import * as RelayConfiguration from "../Config.ts";
 import * as CloudflareApiPause from "./CloudflareApiPause.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
+import * as ManagedEndpointConnectorTokens from "./ManagedEndpointConnectorTokens.ts";
 import * as ManagedEndpointProvider from "./ManagedEndpointProvider.ts";
 import * as ManagedTunnelBinding from "./ManagedTunnelBinding.ts";
 import * as ManagedTunnelLimits from "./ManagedTunnelLimits.ts";
@@ -27,6 +28,7 @@ const config = RelayConfiguration.RelayConfiguration.of({
   },
   apnsDeliveryJobSigningSecret: Redacted.make("job-secret"),
   clerkSecretKey: Redacted.make("clerk-secret"),
+  managedEndpointConnectorTokenKey: Redacted.make("connector-token-key"),
   clerkPublishableKey: "pk_test_test",
   clerkJwtAudience: "t2-code-relay",
   cloudMintPrivateKey: Redacted.make("cloud-private-key"),
@@ -259,6 +261,7 @@ function makeAllocations(calls: AllocationCall[] = []) {
           dnsRecordId: null,
           readyAt: null,
           origin: null,
+          connectorToken: null,
           updatedAt: `generation-${++generation}`,
           generation: 0,
           tunnelReleasedAt: null,
@@ -277,6 +280,7 @@ function makeAllocations(calls: AllocationCall[] = []) {
           ...allocation,
           tunnelId: input.tunnelId,
           tunnelReleasedAt: null,
+          connectorToken: allocation.tunnelId === input.tunnelId ? allocation.connectorToken : null,
           readyAt: allocation.tunnelId === input.tunnelId ? allocation.readyAt : null,
         }));
         return allocations.get(allocationKey(input))?.generation ?? null;
@@ -293,6 +297,13 @@ function makeAllocations(calls: AllocationCall[] = []) {
           dnsRecordId: input.dnsRecordId,
         }));
         return allocations.get(allocationKey(input))?.generation ?? null;
+      }),
+    recordConnectorToken: (input) =>
+      Effect.sync(() => {
+        mutate(allocationKey(input), (allocation) => ({
+          ...allocation,
+          connectorToken: input.connectorToken,
+        }));
       }),
     markReady: (input) =>
       Effect.sync(() => {
@@ -404,6 +415,7 @@ function layerProvider(
   tunnelLimits = makeTunnelLimits(),
 ) {
   return ManagedEndpointProvider.layer.pipe(
+    Layer.provide(ManagedEndpointConnectorTokens.layer),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     Layer.provide(RelayConfiguration.layer(config)),
     Layer.provide(ManagedEndpointProvider.layerTunnelClient(tunnelClient)),
@@ -790,6 +802,7 @@ describe("ManagedEndpointProvider", () => {
         {} as Cloudflare.DNS.ReadWriteDnsClient,
         {} as Alchemy.BaseRuntimeContext,
       ).pipe(
+        Layer.provide(ManagedEndpointConnectorTokens.layer),
         Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         Layer.provide(RelayConfiguration.layer(config)),
         Layer.provide(
@@ -840,6 +853,7 @@ describe("ManagedEndpointProvider", () => {
       {} as Cloudflare.DNS.ReadWriteDnsClient,
       {} as Alchemy.BaseRuntimeContext,
     ).pipe(
+      Layer.provide(ManagedEndpointConnectorTokens.layer),
       Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       Layer.provide(RelayConfiguration.layer(config)),
       Layer.provide(

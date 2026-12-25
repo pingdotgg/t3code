@@ -2,9 +2,21 @@
  * Reads the MCP servers agents load from their own config files, so Settings → Tools can offer
  * to add them to T2's list. Read-only: T2 never writes a provider's config.
  */
-import { type AgentMcpServer, type AgentMcpServerSource, McpServerTransport } from "@t2code/contracts/agentTools";
-import { ProviderDriverKind, type ProviderInstanceConfig, type ProviderInstanceConfigMap } from "@t2code/contracts/providerInstance";
-import { ClaudeSettings, CodexSettings, resolveProviderInstanceEnabled } from "@t2code/contracts/settings";
+import {
+  type AgentMcpServer,
+  type AgentMcpServerSource,
+  McpServerTransport,
+} from "@t2code/contracts/agentTools";
+import {
+  ProviderDriverKind,
+  type ProviderInstanceConfig,
+  type ProviderInstanceConfigMap,
+} from "@t2code/contracts/providerInstance";
+import {
+  ClaudeSettings,
+  CodexSettings,
+  resolveProviderInstanceEnabled,
+} from "@t2code/contracts/settings";
 import { expandHomeVariable } from "@t2code/provider-core/server/pathExpansion";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Context from "effect/Context";

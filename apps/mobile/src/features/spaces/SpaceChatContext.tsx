@@ -5,7 +5,7 @@ import type {
   BlockContextRecord,
   PageContextRecord,
   SpaceContextSelector,
-} from "@t2code/contracts";
+} from "@t2code/contracts/composerContext";
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useState } from "react";
 import { Switch, View } from "react-native";

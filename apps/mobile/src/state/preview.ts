@@ -4,7 +4,11 @@ import { PREVIEW_STREAM_BASE_PATH } from "@t2code/client-runtime/preview/server-
 import { createPreviewEnvironmentAtoms } from "@t2code/client-runtime/state/preview";
 import { resolveDeviceHubAccess } from "@t2code/client-runtime/state/deviceHubAccess";
 import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
-import type { PreviewEvent, PreviewListResult, PreviewSessionSnapshot } from "@t2code/contracts/preview";
+import type {
+  PreviewEvent,
+  PreviewListResult,
+  PreviewSessionSnapshot,
+} from "@t2code/contracts/preview";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";

@@ -1,5 +1,18 @@
 import { EDITORS, EditorId, REMOTE_CAPABLE_EDITOR_IDS } from "@t2code/contracts/editor";
-import { ContextMenuItemSchema, ContextMenuSource, DesktopAppBrandingSchema, DesktopEnvironmentBootstrapSchema, DesktopMediaReadSchema, DesktopThemeSchema, PickedThemeFileSchema, PickFolderOptionsSchema, PRIMARY_LOCAL_ENVIRONMENT_ID, SystemSettingsPaneSchema, type DesktopEnvironmentBootstrap, type PickedThemeFile } from "@t2code/contracts/ipc";
+import {
+  ContextMenuItemSchema,
+  ContextMenuSource,
+  DesktopAppBrandingSchema,
+  DesktopEnvironmentBootstrapSchema,
+  DesktopMediaReadSchema,
+  DesktopThemeSchema,
+  PickedThemeFileSchema,
+  PickFolderOptionsSchema,
+  PRIMARY_LOCAL_ENVIRONMENT_ID,
+  SystemSettingsPaneSchema,
+  type DesktopEnvironmentBootstrap,
+  type PickedThemeFile,
+} from "@t2code/contracts/ipc";
 import { DatabaseMigrationProgress } from "@t2code/contracts/server";
 import { PROJECT_FAVICON_EXTENSIONS } from "@t2code/shared/projectFavicon";
 import { resolveEditorCommand } from "@t2code/shared/editor";
@@ -43,7 +56,11 @@ import { m } from "../../i18n/messages.ts";
 import { pickCustomFrontend } from "../../window/DesktopFrontendPicker.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
-import { extractDistroFromUncPath, resolveWslPickFolderDefaultPath, wslUncPathToLinuxPath } from "../../wsl/wslPathParsing.ts";
+import {
+  extractDistroFromUncPath,
+  resolveWslPickFolderDefaultPath,
+  wslUncPathToLinuxPath,
+} from "../../wsl/wslPathParsing.ts";
 
 const ContextMenuPosition = Schema.Struct({
   x: Schema.Number,

@@ -4,7 +4,15 @@ import { RunId, RuntimeRequestId, ThreadId, TurnId } from "@t2code/contracts/bas
 import type { SnoozePresetSetting } from "@t2code/contracts/settings";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { canSnooze, effectiveSnoozed, hasUnseenRunFailure, resolveSnoozePresets, threadWokeAt, isThreadWokeUnseen, type ThreadSnoozeShell } from "./threadSettled.ts";
+import {
+  canSnooze,
+  effectiveSnoozed,
+  hasUnseenRunFailure,
+  resolveSnoozePresets,
+  threadWokeAt,
+  isThreadWokeUnseen,
+  type ThreadSnoozeShell,
+} from "./threadSettled.ts";
 import { isExpiredSnoozeRestoreFailure, planThreadUndo, restoreSnooze } from "./threadUndo.ts";
 
 const NOW = "2026-04-10T12:00:00.000Z";

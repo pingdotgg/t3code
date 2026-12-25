@@ -1,20 +1,22 @@
 import { useMessages, msg, T, useGT } from "gt-react";
+import { SPACE_FORM_LINK_CREDENTIAL_PREFIX } from "@t2code/contracts/spaceFormLink";
 import {
-  SPACE_FORM_LINK_CREDENTIAL_PREFIX,
   SPACE_PAGE_SHARE_ASSET_PARAM,
   SPACE_PAGE_SHARE_ASSET_ROUTE,
   SPACE_PAGE_SHARE_CURSOR_PARAM,
   SPACE_PAGE_SHARE_HEADER,
-  SPACE_PAGE_SHARE_BLOCK_PARAM,
-  SPACE_PAGE_SHARE_FORM_PARAM,
   SPACE_PAGE_SHARE_PAGE_PARAM,
   SPACE_PAGE_SHARE_PAGE_ROUTE,
-  SPACE_PAGE_SHARE_ROW_PARAM,
-  SPACE_PAGE_SHARE_VIEW_PARAM,
   SPACE_PAGE_SHARE_PARAM,
   SpaceSharedPage,
   SpaceSharedPageFailure,
-} from "@t2code/contracts";
+} from "@t2code/contracts/spacePageShare";
+import {
+  SPACE_PAGE_SHARE_BLOCK_PARAM,
+  SPACE_PAGE_SHARE_ROW_PARAM,
+  SPACE_PAGE_SHARE_VIEW_PARAM,
+} from "@t2code/contracts/spacePageShareDatabase";
+import { SPACE_PAGE_SHARE_FORM_PARAM } from "@t2code/contracts/spacePageShareForm";
 
 import type { SpaceBlock } from "@t2code/contracts/spaces";
 import { isKnownSpaceBlock, isSpaceDatabaseBlock } from "@t2code/client-runtime/spaces";

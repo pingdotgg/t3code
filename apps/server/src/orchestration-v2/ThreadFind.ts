@@ -1,6 +1,15 @@
 import { ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import { OrchestrationV2TurnItemJson, OrchestrationV2SearchThreadInput, type OrchestrationV2ProjectedTurnItem, type OrchestrationV2SearchThreadResult, type OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
-import { countThreadSearchOccurrences, findThreadSearchOccurrences } from "@t2code/shared/threadSearch";
+import {
+  OrchestrationV2TurnItemJson,
+  OrchestrationV2SearchThreadInput,
+  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2SearchThreadResult,
+  type OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
+import {
+  countThreadSearchOccurrences,
+  findThreadSearchOccurrences,
+} from "@t2code/shared/threadSearch";
 import { claudeResumeCompactionAge } from "@t2code/shared/claudeCompaction";
 import { questionAnswerEntries } from "@t2code/shared/questionAnswers";
 import { htmlRenderFromToolItem, mcpAppFromToolItem } from "@t2code/shared/toolOutput";
@@ -22,7 +31,11 @@ import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { JAVASCRIPT_TRIM_WHITESPACE } from "./deferredCommandMessage.ts";
 import { opensWindowsDrivePaths } from "../workspace/hostDrivePath.ts";
-import { ProjectionStoreReadError, ProjectionStoreThreadNotFoundError, type ProjectionStoreV2Error } from "./ProjectionStore.ts";
+import {
+  ProjectionStoreReadError,
+  ProjectionStoreThreadNotFoundError,
+  type ProjectionStoreV2Error,
+} from "./ProjectionStore.ts";
 
 interface FindRow {
   readonly position: number;

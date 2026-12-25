@@ -97,7 +97,12 @@ const pullRequestListData = {
   errors: [],
 };
 
-import { useComposerPathSearch, usePaginatedBranches, useThreadSearch, type ComposerPathSearchTarget } from "./queries";
+import {
+  useComposerPathSearch,
+  usePaginatedBranches,
+  useThreadSearch,
+  type ComposerPathSearchTarget,
+} from "./queries";
 
 function setup() {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

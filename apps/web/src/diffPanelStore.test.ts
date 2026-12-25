@@ -3,7 +3,13 @@ import * as DateTime from "effect/DateTime";
 import { scopedThreadKey } from "@t2code/client-runtime/environment";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { resolveToolCallDiffTarget, selectThreadDiffPanelSelection, selectThreadGitRepositoryPath, useDiffPanelSessionStore, useDiffPanelStore } from "./diffPanelStore";
+import {
+  resolveToolCallDiffTarget,
+  selectThreadDiffPanelSelection,
+  selectThreadGitRepositoryPath,
+  useDiffPanelSessionStore,
+  useDiffPanelStore,
+} from "./diffPanelStore";
 
 describe("diffPanelStore", () => {
   const previousTurnId = RunId.make("previous");

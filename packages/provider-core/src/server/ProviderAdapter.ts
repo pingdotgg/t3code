@@ -1,13 +1,47 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- reuse keys need a synchronous SHA-256; Crypto.digest is effectful.
 import * as NodeCrypto from "node:crypto";
 
-import { CheckpointId, MessageId, NodeId, PositiveInt, ProviderSessionId, ProviderThreadId, ProviderTurnId, RuntimeRequestId, RunAttemptId, RunId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import {
+  CheckpointId,
+  MessageId,
+  NodeId,
+  PositiveInt,
+  ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RuntimeRequestId,
+  RunAttemptId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
 import { ChatAttachment } from "@t2code/contracts/chatAttachment";
 import { ModelSelection } from "@t2code/contracts/modelSelection";
-import { type OrchestrationV2HistoricalMessage, OrchestrationV2AppThread, OrchestrationV2ConversationMessage, OrchestrationV2ExecutionNode, OrchestrationV2PendingBackgroundTask, OrchestrationV2ProviderSession, OrchestrationV2PlanArtifact, OrchestrationV2ProviderCapabilities, OrchestrationV2ProviderFailure, OrchestrationV2ProviderRetry, OrchestrationV2ProviderThread, OrchestrationV2ProviderTurn, OrchestrationV2RuntimeRequest, OrchestrationV2Subagent, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import {
+  type OrchestrationV2HistoricalMessage,
+  OrchestrationV2AppThread,
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2ExecutionNode,
+  OrchestrationV2PendingBackgroundTask,
+  OrchestrationV2ProviderSession,
+  OrchestrationV2PlanArtifact,
+  OrchestrationV2ProviderCapabilities,
+  OrchestrationV2ProviderFailure,
+  OrchestrationV2ProviderRetry,
+  OrchestrationV2ProviderThread,
+  OrchestrationV2ProviderTurn,
+  OrchestrationV2RuntimeRequest,
+  OrchestrationV2Subagent,
+  OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderMcpSignInError } from "@t2code/contracts/provider";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { ProviderApprovalDecision, ProviderInteractionMode, ProviderUserInputAnswers, RuntimeMode } from "@t2code/contracts/providerPolicy";
+import {
+  ProviderApprovalDecision,
+  ProviderInteractionMode,
+  ProviderUserInputAnswers,
+  RuntimeMode,
+} from "@t2code/contracts/providerPolicy";
 import type { ServerProviderAuth } from "@t2code/contracts/server";
 import type { AgentFeedbackMode } from "@t2code/contracts/settings";
 import * as Context from "effect/Context";
@@ -17,7 +51,10 @@ import type * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 
-import type { ProviderSelectionTransitionInput, ProviderSelectionTransitionPlan } from "./selectionTransition.ts";
+import type {
+  ProviderSelectionTransitionInput,
+  ProviderSelectionTransitionPlan,
+} from "./selectionTransition.ts";
 
 /** The folders of a multi-folder thread besides `cwd`. Single-folder threads omit it. */
 export const ProviderAdapterRuntimeWorkspace = Schema.Struct({
@@ -893,10 +930,10 @@ export interface ProviderAdapterSessionRuntime {
   /**
    * Whether a network change may now end an idle session before its timeout, or unload the idle
    * thread of a shared one. Set it only if that closes the connection to the model, the agent can
-   * resume the conversation, and T3 sees the background work and dev servers it started.
+   * resume the conversation, and T2 sees the background work and dev servers it started.
    */
   readonly releaseOnNetworkChange?: Effect.Effect<boolean>;
-  /** Whether something outside T3 deleted or replaced the program this process runs. */
+  /** Whether something outside T2 deleted or replaced the program this process runs. */
   readonly programReplaced?: Effect.Effect<boolean>;
   /** A steering interrupt can leave session-owned work that an explicit Stop must end. */
   readonly closeSessionOnStop?: true;

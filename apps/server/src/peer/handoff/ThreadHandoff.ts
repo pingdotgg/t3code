@@ -1,6 +1,23 @@
-import { CommandId, MessageId, TurnItemId, type EnvironmentId, type ProjectId, type ThreadId } from "@t2code/contracts/baseSchemas";
-import { isMovedThreadId, linkOriginIsFenced, ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES, type OrchestrationV2AppThread, type OrchestrationV2ThreadHandoff, type ThreadGroup } from "@t2code/contracts/orchestrationV2";
-import { OrchestratorMcpFailure, type OrchestratorMcpImportedMessage } from "@t2code/contracts/orchestratorMcp";
+import {
+  CommandId,
+  MessageId,
+  TurnItemId,
+  type EnvironmentId,
+  type ProjectId,
+  type ThreadId,
+} from "@t2code/contracts/baseSchemas";
+import {
+  isMovedThreadId,
+  linkOriginIsFenced,
+  ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2ThreadHandoff,
+  type ThreadGroup,
+} from "@t2code/contracts/orchestrationV2";
+import {
+  OrchestratorMcpFailure,
+  type OrchestratorMcpImportedMessage,
+} from "@t2code/contracts/orchestratorMcp";
 import { ThreadHandoffError } from "@t2code/contracts/peerLink";
 import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
 import type { ThreadHandoffOption, ThreadHandoffProjectChoice } from "@t2code/contracts/rpc";

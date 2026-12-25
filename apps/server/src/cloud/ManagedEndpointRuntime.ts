@@ -98,7 +98,7 @@ export class CloudManagedEndpointRuntime extends Context.Service<
       stillDead: Effect.Effect<boolean>,
     ) => Effect.Effect<boolean>;
     readonly tunnelConnected: Stream.Stream<void>;
-    /** Whether T3 Connect serves this machine, even while its connector is down; current first. */
+    /** Whether T2 Connect serves this machine, even while its connector is down; current first. */
     readonly tunnelWanted: Stream.Stream<boolean>;
     readonly withLinkStateLock: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
   }

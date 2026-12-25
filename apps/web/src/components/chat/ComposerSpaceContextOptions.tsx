@@ -1,5 +1,5 @@
 import { T } from "gt-react";
-import type { ComposerContextDraft } from "@t2code/contracts";
+import type { ComposerContextDraft } from "@t2code/contracts/composerContext";
 import { collectComposerContextReferences } from "@t2code/shared/composerContextReferences";
 import { type ComposerThreadTarget, useComposerDraftStore } from "../../composerDraftStore";
 import { Checkbox } from "../ui/checkbox";

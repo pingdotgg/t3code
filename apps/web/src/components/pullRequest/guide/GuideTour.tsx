@@ -20,7 +20,13 @@ import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { GuideRail } from "./GuideRail";
 import { GuideStop } from "./GuideStop";
 import type { ExcerptCommenting } from "./GuideExcerpt";
-import { guideProgressKey, guideRunKey, useGuideProgress, useGuideRunStore, type GuideProgress } from "./guideRunStore";
+import {
+  guideProgressKey,
+  guideRunKey,
+  useGuideProgress,
+  useGuideRunStore,
+  type GuideProgress,
+} from "./guideRunStore";
 import { stepTourPosition, stopFilePaths } from "@t2code/client-runtime/review-guide-tour";
 import { useGuideDiffFiles } from "./useGuideDiffFiles";
 

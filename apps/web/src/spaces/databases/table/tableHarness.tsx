@@ -1,6 +1,6 @@
 import { RegistryContext } from "@effect/atom-react";
 import { Fragment, StrictMode, useContext } from "react";
-import type { AtomRegistry } from "effect/reactivity";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { render, type Screen } from "../../../../test/render";
 import type { FakeDatabase } from "../test/fakeDatabase";

@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { EnvironmentId } from "@t2code/contracts";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { SpaceDatabaseId, SpaceId, SpaceViewId } from "@t2code/contracts/spaces";
 import { lazy, Suspense } from "react";
 

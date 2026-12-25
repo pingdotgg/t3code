@@ -1,5 +1,13 @@
 import { HomeWidgetId, type ThreadId } from "@t2code/contracts/baseSchemas";
-import { HomeWidget, HomeWidgetContent, HomeWidgetError, type HomeWidgetApplyEditsInput, type HomeWidgetApplyEditsResult, type HomeWidgetElement, type HomeWidgetListResult } from "@t2code/contracts/homeWidget";
+import {
+  HomeWidget,
+  HomeWidgetContent,
+  HomeWidgetError,
+  type HomeWidgetApplyEditsInput,
+  type HomeWidgetApplyEditsResult,
+  type HomeWidgetElement,
+  type HomeWidgetListResult,
+} from "@t2code/contracts/homeWidget";
 import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";

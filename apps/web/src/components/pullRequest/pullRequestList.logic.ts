@@ -1,14 +1,36 @@
-import { pullRequestAuthorPriority, pullRequestMergeReadinessTier } from "@t2code/client-runtime/thread-pull-requests";
+import {
+  pullRequestAuthorPriority,
+  pullRequestMergeReadinessTier,
+} from "@t2code/client-runtime/thread-pull-requests";
 import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
 import { msg } from "gt-react";
 
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import type { RepositoryIdentity } from "@t2code/contracts/environment";
-import { resolvePullRequestAuthorFilter, type PullRequestListEntry, type PullRequestListResult, type PullRequestAction, type PullRequestActor, type PullRequestDiffStat, type PullRequestInvolvement, type PullRequestLabel, type PullRequestListCursors, type PullRequestListFilters, type PullRequestListState, type PullRequestState, type PullRequestSummary } from "@t2code/contracts/pullRequest";
+import {
+  resolvePullRequestAuthorFilter,
+  type PullRequestListEntry,
+  type PullRequestListResult,
+  type PullRequestAction,
+  type PullRequestActor,
+  type PullRequestDiffStat,
+  type PullRequestInvolvement,
+  type PullRequestLabel,
+  type PullRequestListCursors,
+  type PullRequestListFilters,
+  type PullRequestListState,
+  type PullRequestState,
+  type PullRequestSummary,
+} from "@t2code/contracts/pullRequest";
 import type { ThreadPullRequestSnapshot } from "@t2code/contracts/threadPullRequest";
 
 import { isStalePullRequestReply } from "@t2code/client-runtime/pull-request-reply";
-import { compareUpdateTimestamps, sortPullRequestsByRecency, type EnvironmentPullRequestEntry, type MergedPullRequestList } from "@t2code/client-runtime/pull-request-list-merge";
+import {
+  compareUpdateTimestamps,
+  sortPullRequestsByRecency,
+  type EnvironmentPullRequestEntry,
+  type MergedPullRequestList,
+} from "@t2code/client-runtime/pull-request-list-merge";
 import { toSortableTimestamp } from "@t2code/client-runtime/state/thread-sort";
 import { resolveEventKeys, type ShortcutEventLike } from "@t2code/shared/keybindingMatching";
 import { foldPullRequestCompletionSearch } from "@t2code/shared/pullRequestComposerTrigger";

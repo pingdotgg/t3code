@@ -6,8 +6,18 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
 import * as Schema from "effect/Schema";
-import type { DesktopCaptureConfigApplied, DesktopCaptureConfigPreview, DesktopCaptureConfigRequest } from "@t2code/contracts/ipc";
-import { captureConfigKeys, editCaptureConfig, niriConfigConflict, niriConfigIncludes, type CaptureConfigFormat } from "./captureConfigEdit.ts";
+import type {
+  DesktopCaptureConfigApplied,
+  DesktopCaptureConfigPreview,
+  DesktopCaptureConfigRequest,
+} from "@t2code/contracts/ipc";
+import {
+  captureConfigKeys,
+  editCaptureConfig,
+  niriConfigConflict,
+  niriConfigIncludes,
+  type CaptureConfigFormat,
+} from "./captureConfigEdit.ts";
 
 const execute = (file: string, args: string[], options: { timeout: number; maxBuffer: number }) =>
   NodeUtil.promisify(NodeChildProcess.execFile)(file, args, options);

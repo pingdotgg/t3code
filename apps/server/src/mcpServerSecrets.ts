@@ -3,7 +3,12 @@
  * the wire, as `{value: "", valueRedacted: true}`; sending that back keeps the secret.
  * Servers sit in the environment's `mcpServers` and each project's entry; helpers walk both.
  */
-import type { McpServerConfig, McpServerOAuth, McpServerProjectOverride, McpServerVariable } from "@t2code/contracts/agentTools";
+import type {
+  McpServerConfig,
+  McpServerOAuth,
+  McpServerProjectOverride,
+  McpServerVariable,
+} from "@t2code/contracts/agentTools";
 import type { ProjectSettingsOverrides, ServerSettings } from "@t2code/contracts/settings";
 
 /** Where a server lives: the environment, or one project's overrides. */

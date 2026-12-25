@@ -1,34 +1,58 @@
 import { expect, it } from "@effect/vitest";
-import { CommandId, EnvironmentId, GitRefName, MessageId, NodeId, ProjectId, RunId, ScheduledTaskId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import {
+  CommandId,
+  EnvironmentId,
+  GitRefName,
+  MessageId,
+  NodeId,
+  ProjectId,
+  RunId,
+  ScheduledTaskId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
 import { ChatImageAttachment } from "@t2code/contracts/chatAttachment";
-import type { OrchestrationV2DomainEvent, OrchestrationV2ProjectedTurnItem, OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2ThreadShell,
+} from "@t2code/contracts/orchestrationV2";
 import { OrchestratorMcpThreadReadResult } from "@t2code/contracts/orchestratorMcp";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ScheduledTask } from "@t2code/contracts/scheduledTask";
 import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
-import { EventId, GitRefName, MessageId, ProjectId, ScheduledTaskId, type OrchestrationV2DomainEvent, type ScheduledTask } from "@t2code/contracts";
 import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
 import { formatAssistantCitationHref } from "@t2code/shared/assistantCitations";
 import { htmlRenderFromToolItem } from "@t2code/shared/toolOutput";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import { FetchHttpClient } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as McpServer from "effect/ai/McpServer";
-import * as TestClock from "effect/testing/TestClock";
 
-import { makeRun, makeTurnItem, runEvent, threadCreatedEvent } from "../../../testkit/PersistenceFixtures.ts";
 import * as McpToolkitSupport from "../../../testkit/McpToolkitSupport.ts";
+import {
+  makeRun,
+  makeTurnItem,
+  runEvent,
+  threadCreatedEvent,
+} from "../../../testkit/PersistenceFixtures.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as ServerConfig from "../../config.ts";
 import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as EffectWorker from "../../orchestration-v2/EffectWorker.ts";
-import { OrchestratorCommandRejectedError, OrchestratorDispatchError, OrchestratorProjectionError, OrchestratorProviderSelectionBusyError, OrchestratorThreadMovedError } from "../../orchestration-v2/Orchestrator.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
+import {
+  OrchestratorCommandRejectedError,
+  OrchestratorDispatchError,
+  OrchestratorProjectionError,
+  OrchestratorProviderSelectionBusyError,
+  OrchestratorThreadMovedError,
+} from "../../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
@@ -1294,7 +1318,7 @@ it.effect("replays an attachment send after the client loses the reply", () => {
       message: expect.stringContaining("after expanding quotes"),
     });
     expect(declaredFailure(yield* send(tooLong))).toEqual(rejected);
-    expect((yield* call("t3_attachment_discard", { attachmentId: tooLongId })).isError).toBe(false);
+    expect((yield* call("t2_attachment_discard", { attachmentId: tooLongId })).isError).toBe(false);
     expect(declaredFailure(yield* send(tooLong))).toEqual(rejected);
   }).pipe(
     Effect.provide(

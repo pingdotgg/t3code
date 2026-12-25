@@ -14,8 +14,21 @@ import { useThreadProjection } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { useDebouncedValue } from "~/state/queries";
 import type { ThemeAppearance } from "~/themePalette";
-import { buildThreadFindInput, type ThreadFindMatch, type ThreadFindStart, stepThreadFindIndex } from "./threadFind";
-import { CLOSED_THREAD_FIND, closeThreadFindIn, setThreadFindQuery, threadFindStoreOf, useThreadFindOpen, type ThreadFindLocalSelection, type ThreadFindState } from "./threadFindStore";
+import {
+  buildThreadFindInput,
+  type ThreadFindMatch,
+  type ThreadFindStart,
+  stepThreadFindIndex,
+} from "./threadFind";
+import {
+  CLOSED_THREAD_FIND,
+  closeThreadFindIn,
+  setThreadFindQuery,
+  threadFindStoreOf,
+  useThreadFindOpen,
+  type ThreadFindLocalSelection,
+  type ThreadFindState,
+} from "./threadFindStore";
 
 const EMPTY_SKILLS: readonly InlineSkill[] = [];
 

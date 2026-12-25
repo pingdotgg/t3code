@@ -1,11 +1,20 @@
 import * as FileSystem from "effect/FileSystem";
-import { ChatAttachmentId, getProviderAttachmentLimitError, type ChatAttachment } from "@t2code/contracts/chatAttachment";
+import {
+  ChatAttachmentId,
+  getProviderAttachmentLimitError,
+  type ChatAttachment,
+} from "@t2code/contracts/chatAttachment";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { isSvgAttachment } from "@t2code/shared/image";
 
 import { attachmentStoragePaths, extractedTextPath } from "../attachmentPaths.ts";
-import { parseThreadSegmentFromAttachmentId, PENDING_ATTACHMENT_THREAD_SEGMENT, planAttachmentClaim, resolveAttachmentPath } from "../attachmentStore.ts";
+import {
+  parseThreadSegmentFromAttachmentId,
+  PENDING_ATTACHMENT_THREAD_SEGMENT,
+  planAttachmentClaim,
+  resolveAttachmentPath,
+} from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 

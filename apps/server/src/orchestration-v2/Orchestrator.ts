@@ -1,38 +1,154 @@
 import { graphemeSegmenter } from "@t2code/shared/graphemes";
 
-import { type GuestShareId, type ProjectId, type GuestMessageId, type NodeId, type ProviderSessionId, type ProviderThreadId, CommandId, MessageId, RunId, RuntimeRequestId, ThreadId, TurnItemId, TrimmedNonEmptyString } from "@t2code/contracts/baseSchemas";
-import { type ChatAttachment, PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t2code/contracts/chatAttachment";
+import {
+  type GuestShareId,
+  type ProjectId,
+  type GuestMessageId,
+  type NodeId,
+  type ProviderSessionId,
+  type ProviderThreadId,
+  CommandId,
+  MessageId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+  TurnItemId,
+  TrimmedNonEmptyString,
+} from "@t2code/contracts/baseSchemas";
+import {
+  type ChatAttachment,
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+} from "@t2code/contracts/chatAttachment";
 import { threadIssueKeysEqual } from "@t2code/contracts/issue";
 import { managedRuntimeModeCeilingMessage } from "@t2code/contracts/managedPolicy";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import { type OrchestrationV2ThreadLinkMetadata, type OrchestrationV2SearchThreadInput, type OrchestrationV2SearchThreadResult, type OrchestrationV2ThreadHistoryPage, type ThreadGroup, type OrchestrationV2InternalCommand, type OrchestrationV2LimitRecoveryUpdate, type OrchestrationV2Notification, type OrchestrationV2ServerCommand, type OrchestrationV2AppThread, type OrchestrationV2ContextHandoff, type OrchestrationV2ContextSourcePoint, type OrchestrationV2ContextTransfer, type OrchestrationV2ContextTransferResolution, type OrchestrationV2ConversationMessage, type OrchestrationV2DelegatedCompletionCohort, type OrchestrationV2DelegatedCompletionDelivery, type OrchestrationV2DomainEvent, type OrchestrationV2ExecutionNode, type OrchestrationV2ProviderSession, type OrchestrationV2ProviderThread, type OrchestrationV2ProviderTurn, type OrchestrationV2RemoteTaskChild, type OrchestrationV2ModelSwitch, type OrchestrationV2Run, type OrchestrationV2RunAttempt, type OrchestrationV2RuntimeRequest, type OrchestrationV2ThreadShell, type OrchestrationV2ThreadShellSnapshot, type OrchestrationV2StoredEvent, type OrchestrationV2Subagent, type OrchestrationV2ThreadProjection, type OrchestrationV2TurnItem, isListedThreadLineage, sameThreadGroup, ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES, ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE, isCompactionCommandMessage, isDeliveredProviderTurn, isDelegatedAppThread, isOrchestrationV2WorkActive, isProviderNativeSubagentThread, OrchestrationV2Command, latestProviderTurnForAttempt, liveQuestionRequestIds, canStopNativeSubagent, isIntermediateCheckpointBaseline, repositoryRewindCheckpoint, parseGoalCommand, orchestrationV2RunWorkStartedAt, RUN_STOPPED_BY_USER_REASON, WORKSPACE_MISSING_ERROR_CODE } from "@t2code/contracts/orchestrationV2";
+import {
+  type OrchestrationV2ThreadLinkMetadata,
+  type OrchestrationV2SearchThreadInput,
+  type OrchestrationV2SearchThreadResult,
+  type OrchestrationV2ThreadHistoryPage,
+  type ThreadGroup,
+  type OrchestrationV2InternalCommand,
+  type OrchestrationV2LimitRecoveryUpdate,
+  type OrchestrationV2Notification,
+  type OrchestrationV2ServerCommand,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2ContextHandoff,
+  type OrchestrationV2ContextSourcePoint,
+  type OrchestrationV2ContextTransfer,
+  type OrchestrationV2ContextTransferResolution,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2DelegatedCompletionCohort,
+  type OrchestrationV2DelegatedCompletionDelivery,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ExecutionNode,
+  type OrchestrationV2ProviderSession,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
+  type OrchestrationV2RemoteTaskChild,
+  type OrchestrationV2ModelSwitch,
+  type OrchestrationV2Run,
+  type OrchestrationV2RunAttempt,
+  type OrchestrationV2RuntimeRequest,
+  type OrchestrationV2ThreadShell,
+  type OrchestrationV2ThreadShellSnapshot,
+  type OrchestrationV2StoredEvent,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
+  isListedThreadLineage,
+  sameThreadGroup,
+  ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+  isCompactionCommandMessage,
+  isDeliveredProviderTurn,
+  isDelegatedAppThread,
+  isOrchestrationV2WorkActive,
+  isProviderNativeSubagentThread,
+  OrchestrationV2Command,
+  latestProviderTurnForAttempt,
+  liveQuestionRequestIds,
+  canStopNativeSubagent,
+  isIntermediateCheckpointBaseline,
+  repositoryRewindCheckpoint,
+  parseGoalCommand,
+  orchestrationV2RunWorkStartedAt,
+  RUN_STOPPED_BY_USER_REASON,
+  WORKSPACE_MISSING_ERROR_CODE,
+} from "@t2code/contracts/orchestrationV2";
 import { orchestratorMcpQuestionBlocksSend } from "@t2code/contracts/orchestratorMcp";
 import { ProviderInstanceId, type ProviderDriverKind } from "@t2code/contracts/providerInstance";
-import { ProviderInteractionMode, isRuntimeModeAbove, RuntimeMode } from "@t2code/contracts/providerPolicy";
-import { type ServerSettings as ServerSettingsValue, resolveProviderInstanceEnabled, resolveProjectProviderInstanceEnabled } from "@t2code/contracts/settings";
-import { type ThreadPullRequestLink, type ThreadPullRequestWatch, type PullRequestWatchUntil, ThreadLinkedPullRequest } from "@t2code/contracts/threadPullRequest";
-import { latestExecutedRun, latestRootProviderFailure, orchestrationV2WorktreePending, runRanAfter, usageLimitBlockedRun, usageLimitContinuationChain, usageLimitRecoveryResetAt } from "@t2code/shared/orchestrationV2ThreadError";
+import {
+  ProviderInteractionMode,
+  isRuntimeModeAbove,
+  RuntimeMode,
+} from "@t2code/contracts/providerPolicy";
+import {
+  type ServerSettings as ServerSettingsValue,
+  resolveProviderInstanceEnabled,
+  resolveProjectProviderInstanceEnabled,
+} from "@t2code/contracts/settings";
+import {
+  type ThreadPullRequestLink,
+  type ThreadPullRequestWatch,
+  type PullRequestWatchUntil,
+  ThreadLinkedPullRequest,
+} from "@t2code/contracts/threadPullRequest";
+import {
+  latestExecutedRun,
+  latestRootProviderFailure,
+  orchestrationV2WorktreePending,
+  runRanAfter,
+  usageLimitBlockedRun,
+  usageLimitContinuationChain,
+  usageLimitRecoveryResetAt,
+} from "@t2code/shared/orchestrationV2ThreadError";
 import { canonicalizeGitCafePullRequestUrl } from "@t2code/source-control-definitions/registry";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
-import { normalizeThreadPullRequestKey, visibleThreadPullRequests, threadPullRequestKeysEqual, legacyThreadPullRequestKey } from "../sourceControl/threadPullRequests.ts";
+import {
+  normalizeThreadPullRequestKey,
+  visibleThreadPullRequests,
+  threadPullRequestKeysEqual,
+  legacyThreadPullRequestKey,
+} from "../sourceControl/threadPullRequests.ts";
 import * as KeyedLock from "@t2code/shared/KeyedLock";
 import { threadToolOverridesEqual } from "@t2code/shared/agentTools";
 import { modelSelectionsEqual } from "@t2code/shared/model";
 import { countProjectMonogramGraphemes } from "@t2code/shared/projectMonogram";
 import { expandAssistantCitationsForProvider } from "@t2code/shared/assistantCitations";
 import { modelSwitchSince } from "./modelSwitch.ts";
-import { contextBoundaryOrdinal, isScheduledFreshRun, providerThreadsRetiredByCompaction, scheduledRunTaskId, turnItemsSinceContextBoundary } from "./contextBoundary.ts";
+import {
+  contextBoundaryOrdinal,
+  isScheduledFreshRun,
+  providerThreadsRetiredByCompaction,
+  scheduledRunTaskId,
+  turnItemsSinceContextBoundary,
+} from "./contextBoundary.ts";
 import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
-import { combinePullRequestWatchWakes, extendQueuedApproval, type PullRequestWatchWake } from "./pullRequestWatch.ts";
+import {
+  combinePullRequestWatchWakes,
+  extendQueuedApproval,
+  type PullRequestWatchWake,
+} from "./pullRequestWatch.ts";
 import { outputRequestProblem } from "./runOutput.ts";
 import { BACKGROUND_WORK_REFUSALS, userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { ServerActivation, withoutParentSpan } from "../serverActivation.ts";
 import { recordThreadOpen } from "@t2code/shared/paletteSearch";
 import { isSlashCommand } from "@t2code/shared/composerTrigger";
-import { isAttachmentOnlyBootstrapPrompt, replaceComposerContextReferences } from "@t2code/shared/composerContextReferences";
+import {
+  isAttachmentOnlyBootstrapPrompt,
+  replaceComposerContextReferences,
+} from "@t2code/shared/composerContextReferences";
 import { voiceMessageDuration } from "@t2code/shared/speech";
-import { backgroundWorkHoldsCompletion, backgroundWorkNeedsUserAction, derivePendingBackgroundWork, hasPendingBackgroundSubagent, isPullRequestWatchTask, pendingBackgroundTurnItems } from "@t2code/shared/orchestrationV2PendingBackgroundWork";
+import {
+  backgroundWorkHoldsCompletion,
+  backgroundWorkNeedsUserAction,
+  derivePendingBackgroundWork,
+  hasPendingBackgroundSubagent,
+  isPullRequestWatchTask,
+  pendingBackgroundTurnItems,
+} from "@t2code/shared/orchestrationV2PendingBackgroundWork";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -55,24 +171,99 @@ import * as Stream from "effect/Stream";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import { remoteQuestionMessagePrefix } from "../peer/remoteQuestion.ts";
-import { isCheckpointRestoreIsolated, SHARED_WORKSPACE_RESTORE_MESSAGE } from "./CheckpointRestoreSafety.ts";
+import {
+  isCheckpointRestoreIsolated,
+  SHARED_WORKSPACE_RESTORE_MESSAGE,
+} from "./CheckpointRestoreSafety.ts";
 import { CheckpointServiceV2 } from "./CheckpointService.ts";
-import { CanRememberProjectApproval, CommandPolicyV2, followUpOwnerRun, goalCommandStopsActiveRun, isActiveRun, isNativeMaintenanceCommand, providerSwitchWaitsForTurn, providerTurnCapabilities, resolveMessageDispatch, resolveMessageDispatchIntent, unattendedSteerAllowed } from "./CommandPolicy.ts";
+import {
+  CanRememberProjectApproval,
+  CommandPolicyV2,
+  followUpOwnerRun,
+  goalCommandStopsActiveRun,
+  isActiveRun,
+  isNativeMaintenanceCommand,
+  providerSwitchWaitsForTurn,
+  providerTurnCapabilities,
+  resolveMessageDispatch,
+  resolveMessageDispatchIntent,
+  unattendedSteerAllowed,
+} from "./CommandPolicy.ts";
 import { CommandReceiptStoreV2, type CommandReceiptV2 } from "./CommandReceiptStore.ts";
 import { idleCompactionWindow } from "./IdleCompaction.ts";
-import { ContextHandoffServiceV2, readForkHistoryItems, readInheritedHandoffItems, readSideChatDigest, visibleConversationItems, visibleDeltaRunOrdinals } from "./ContextHandoffService.ts";
+import {
+  ContextHandoffServiceV2,
+  readForkHistoryItems,
+  readInheritedHandoffItems,
+  readSideChatDigest,
+  visibleConversationItems,
+  visibleDeltaRunOrdinals,
+} from "./ContextHandoffService.ts";
 import { notificationTurnItem } from "@t2code/provider-core/server/notification";
-import { cancelledBeforeStart, carriesAwaitedWorkOf, continuationFailedBeforePrompt, continuationStartRetryDelayMs, delegatedDeliveryStartRetry, delegatedTaskAwaitsWork, delegatedTaskResultRun, delegatedTaskRuns, isAwaitedWork, isRestartContinuationSource, isRestartNoteSource, latestRestartContinuation, restartContinuationBlockReason, runOutcome } from "./RestartBackgroundNote.ts";
-import { isBufferedProviderNotification, isLaunchCompletion, isUnreadSteer, isUndeliveredMailboxSteer } from "./NotificationMailbox.ts";
+import {
+  cancelledBeforeStart,
+  carriesAwaitedWorkOf,
+  continuationFailedBeforePrompt,
+  continuationStartRetryDelayMs,
+  delegatedDeliveryStartRetry,
+  delegatedTaskAwaitsWork,
+  delegatedTaskResultRun,
+  delegatedTaskRuns,
+  isAwaitedWork,
+  isRestartContinuationSource,
+  isRestartNoteSource,
+  latestRestartContinuation,
+  restartContinuationBlockReason,
+  runOutcome,
+} from "./RestartBackgroundNote.ts";
+import {
+  isBufferedProviderNotification,
+  isLaunchCompletion,
+  isUnreadSteer,
+  isUndeliveredMailboxSteer,
+} from "./NotificationMailbox.ts";
 import { EventSinkV2, type ReactorEventStream } from "./EventSink.ts";
-import { decideGuestMessageSend, guestShareAfterCancelledSend, releasedGuestAttachmentIds, withoutGuestAttribution, decideGuestShareCommand, type GuestShareCommand } from "./GuestShareDecider.ts";
+import {
+  decideGuestMessageSend,
+  guestShareAfterCancelledSend,
+  releasedGuestAttachmentIds,
+  withoutGuestAttribution,
+  decideGuestShareCommand,
+  type GuestShareCommand,
+} from "./GuestShareDecider.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
-import { DispatchModeLimit, exceededDispatchModeLimit, narrowToCeiling, type RuntimeModeCeiling, runtimeModeCeilingRefusal, threadsStartingWork } from "./DispatchModeLimit.ts";
-import { applyToProjection, emptyProjection, isSnoozed, threadShellFromProjection, ProjectionStoreV2, type ProjectionRecordField, type ProjectionTimelinePage, type ProjectionTimelinePageOptions, type ProjectionRecordFilter, type ProjectionRecords, type ProjectionCheckpointContext, type OlderSettledThreadsListing, type ActiveShellIndexEntry, type ActiveThreadListEntry, type ActiveThreadPage, type ActiveThreadPageQuery, type OlderSettledThreadsQuery, type ShellSnapshotOptions } from "./ProjectionStore.ts";
+import {
+  DispatchModeLimit,
+  exceededDispatchModeLimit,
+  narrowToCeiling,
+  type RuntimeModeCeiling,
+  runtimeModeCeilingRefusal,
+  threadsStartingWork,
+} from "./DispatchModeLimit.ts";
+import {
+  applyToProjection,
+  emptyProjection,
+  isSnoozed,
+  threadShellFromProjection,
+  ProjectionStoreV2,
+  type ProjectionRecordField,
+  type ProjectionTimelinePage,
+  type ProjectionTimelinePageOptions,
+  type ProjectionRecordFilter,
+  type ProjectionRecords,
+  type ProjectionCheckpointContext,
+  type OlderSettledThreadsListing,
+  type ActiveShellIndexEntry,
+  type ActiveThreadListEntry,
+  type ActiveThreadPage,
+  type ActiveThreadPageQuery,
+  type OlderSettledThreadsQuery,
+  type ShellSnapshotOptions,
+} from "./ProjectionStore.ts";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t2code/provider-core/server/ProviderContinuationRequests";
 import { makeProviderFailure } from "@t2code/provider-core/server/failure";
@@ -83,8 +274,22 @@ import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
 import { isAutomaticCompletionRun, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
-import { endOrphanedNativeSubagent, endRunlessRootTurns, makeSubagentChildThread, SUBAGENT_RESULT_TURN_ITEM_TYPES, subagentResultForRun, delegatedTaskProgress, delegatedTaskReportRuns, monitorUpdateRunIds, subagentThreadTitle } from "@t2code/provider-core/server/subagentProjection";
-import { forkableSourceRunStatusError, isForkableSourceRunStatus, ThreadForkServiceV2 } from "./ThreadForkService.ts";
+import {
+  endOrphanedNativeSubagent,
+  endRunlessRootTurns,
+  makeSubagentChildThread,
+  SUBAGENT_RESULT_TURN_ITEM_TYPES,
+  subagentResultForRun,
+  delegatedTaskProgress,
+  delegatedTaskReportRuns,
+  monitorUpdateRunIds,
+  subagentThreadTitle,
+} from "@t2code/provider-core/server/subagentProjection";
+import {
+  forkableSourceRunStatusError,
+  isForkableSourceRunStatus,
+  ThreadForkServiceV2,
+} from "./ThreadForkService.ts";
 import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";

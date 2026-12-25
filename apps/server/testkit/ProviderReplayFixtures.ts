@@ -1,6 +1,9 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import type { OrchestrationV2DomainEvent, ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2DomainEvent,
+  ProviderReplayTranscript,
+} from "@t2code/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -11,8 +14,17 @@ import { readProviderReplayTranscript } from "@t2code/provider-testing/replayTra
 import type { ProviderInstanceRegistry } from "../src/provider/ProviderInstanceRegistry.ts";
 import { provideDeterministicTestRuntime } from "./DeterministicRuntime.ts";
 import { ORCHESTRATOR_REPLAY_FIXTURES } from "./fixtures/index.ts";
-import { assertProviderNativeSubagentRootTurns, materializeFixtureInput, type OrchestratorFixtureInput, type ProviderOrchestratorReplayVariant } from "./fixtures/shared.ts";
-import { enabledInstanceSettings, runOrchestratorV2ProviderReplayScenario, type OrchestratorV2ProviderReplayHarness } from "./ProviderReplayHarness.ts";
+import {
+  assertProviderNativeSubagentRootTurns,
+  materializeFixtureInput,
+  type OrchestratorFixtureInput,
+  type ProviderOrchestratorReplayVariant,
+} from "./fixtures/shared.ts";
+import {
+  enabledInstanceSettings,
+  runOrchestratorV2ProviderReplayScenario,
+  type OrchestratorV2ProviderReplayHarness,
+} from "./ProviderReplayHarness.ts";
 import { materializeReplayTranscriptRuntimeInstructions } from "./ReplayRuntimeInstructions.ts";
 
 // Each driver's fixtures run from its own <Provider>ReplayFixtures.integration.test.ts,

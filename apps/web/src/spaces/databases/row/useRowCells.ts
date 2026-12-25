@@ -1,6 +1,6 @@
 import { RegistryContext } from "@effect/atom-react";
 import { patchRowCells, recordAck, type AckedEdit } from "@t2code/client-runtime/spaces";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import {
   type SpaceCellMap,
   type SpaceDatabaseRowGetResult,

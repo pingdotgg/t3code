@@ -5,7 +5,10 @@ import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t2code/contracts/server";
 
 import type { EnvironmentOption } from "../components/BranchToolbar.logic";
-import { deriveLogicalProjectKeyFromSettings, selectProjectGroupingSettings } from "@t2code/client-runtime/state/project-grouping";
+import {
+  deriveLogicalProjectKeyFromSettings,
+  selectProjectGroupingSettings,
+} from "@t2code/client-runtime/state/project-grouping";
 import { useProjects } from "../state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 import { useClientSettings } from "./useSettings";

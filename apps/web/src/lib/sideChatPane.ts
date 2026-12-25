@@ -1,5 +1,8 @@
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
-import { resolveSideThreadOpenTarget, type SideThreadOpenIntent } from "@t2code/client-runtime/side-thread";
+import {
+  resolveSideThreadOpenTarget,
+  type SideThreadOpenIntent,
+} from "@t2code/client-runtime/side-thread";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
 import type { SideThreadOpenTarget } from "@t2code/contracts/settings";

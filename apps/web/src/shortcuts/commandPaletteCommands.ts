@@ -14,7 +14,7 @@ import { getThemeSnapshot, setAppearanceMode } from "../hooks/useTheme";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { type CommandHandler, type CommandScopeOptions, registerCommands } from "./dispatcher";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
-import { AuthOrchestrationReadScope } from "@t2code/contracts";
+import { AuthOrchestrationReadScope } from "@t2code/contracts/auth";
 import { canBrowseSpaces, spacesAvailability } from "@t2code/client-runtime/state/spaces";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations } from "../state/presentation";

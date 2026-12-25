@@ -1,4 +1,13 @@
-import type { AgentMessage, InteractionUpdate, McpServerConfig, RunResult, SDKModel, SDKUserMessage, SettingSource, ToolCall } from "@cursor/sdk";
+import type {
+  AgentMessage,
+  InteractionUpdate,
+  McpServerConfig,
+  RunResult,
+  SDKModel,
+  SDKUserMessage,
+  SettingSource,
+  ToolCall,
+} from "@cursor/sdk";
 import { splitsSurrogatePair } from "@t2code/shared/assistantCitations";
 import { imageMimeTypeFromBytes } from "@t2code/shared/image";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t2code/shared/toolActivity";
@@ -7,8 +16,23 @@ import { mcpServerVariableRecord } from "@t2code/contracts/agentTools";
 import type { ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ChatAttachment } from "@t2code/contracts/chatAttachment";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import { isOrchestrationV2WorkActive, type OrchestrationV2ConversationMessage, type OrchestrationV2ExecutionNode, type OrchestrationV2PlanArtifact, type OrchestrationV2PlanStep, type OrchestrationV2ProviderFailure, type OrchestrationV2ProviderSession, type OrchestrationV2ProviderThread, type OrchestrationV2ProviderTurn, type OrchestrationV2Subagent, type OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
-import { defaultInstanceIdForDriver, type ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import {
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2ExecutionNode,
+  type OrchestrationV2PlanArtifact,
+  type OrchestrationV2PlanStep,
+  type OrchestrationV2ProviderFailure,
+  type OrchestrationV2ProviderSession,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
+import {
+  defaultInstanceIdForDriver,
+  type ProviderInstanceId,
+} from "@t2code/contracts/providerInstance";
 import type { ServerProviderModel } from "@t2code/contracts/server";
 import * as Cache from "effect/Cache";
 import * as DateTime from "effect/DateTime";
@@ -33,17 +57,34 @@ import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSe
 import * as McpProviderSession from "@t2code/provider-core/server/mcpSession";
 import type { CursorEnabledPlugin } from "./enabledPlugins.ts";
 import { CursorTransportFailure } from "./transportFailure.ts";
-import { cursorContextWindowTokens, cursorSdkModelSelection, cursorSdkReasoningEffort } from "./sdkModel.ts";
-import { appendCursorInvokedSkills, cursorSlashSkillNames, discoverCursorSkills, hasCursorSkillMention, rewriteCursorSkillMentions } from "./skills.ts";
+import {
+  cursorContextWindowTokens,
+  cursorSdkModelSelection,
+  cursorSdkReasoningEffort,
+} from "./sdkModel.ts";
+import {
+  appendCursorInvokedSkills,
+  cursorSlashSkillNames,
+  discoverCursorSkills,
+  hasCursorSkillMention,
+  rewriteCursorSkillMentions,
+} from "./skills.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 import { t2OrchestrationPrompt } from "@t2code/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t2code/provider-core/server/runtimeInstructions";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import { makeProviderFailure } from "@t2code/provider-core/server/failure";
 import { turnScopedSelectionTransition } from "@t2code/provider-core/server/selectionTransition";
-import { isProviderNativeImageAttachment, providerMessageTextWithAttachmentPaths } from "@t2code/provider-core/server/attachmentPrompt";
+import {
+  isProviderNativeImageAttachment,
+  providerMessageTextWithAttachmentPaths,
+} from "@t2code/provider-core/server/attachmentPrompt";
 import * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
-import { makeSubagentChildThread, makeSubagentConversationArtifacts, subagentThreadTitle } from "@t2code/provider-core/server/subagentProjection";
+import {
+  makeSubagentChildThread,
+  makeSubagentConversationArtifacts,
+  subagentThreadTitle,
+} from "@t2code/provider-core/server/subagentProjection";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import { isCursorSdkError } from "./sdk.ts";
 export { cursorSdkModelSelection } from "./sdkModel.ts";
@@ -282,7 +323,7 @@ class CursorSandboxUnavailableError extends Schema.TaggedError<CursorSandboxUnav
   override get message(): string {
     return this.platform === "win32"
       ? "Grok Build has no command sandbox on Windows, and this thread's access mode needs one. Switch the thread to Supervised, Auto, or Full access."
-      : 'Grok Build could not start its command sandbox on this host. On Ubuntu 23.10 and later, AppArmor blocks it until you add a profile: follow "Sandbox blocked on Ubuntu" in https://github.com/pingdotgg/t3code/blob/main/docs/user/providers-grok.md, then restart T3 Code. Full access runs without the sandbox.';
+      : 'Grok Build could not start its command sandbox on this host. On Ubuntu 23.10 and later, AppArmor blocks it until you add a profile: follow "Sandbox blocked on Ubuntu" in https://github.com/pingdotgg/t3code/blob/main/docs/user/providers-grok.md, then restart T2 Code. Full access runs without the sandbox.';
   }
 }
 
@@ -944,7 +985,7 @@ interface ActiveCursorTurn {
   stepAnswered: boolean;
   /** Steps completed since the agent finished its answer, that answer included. */
   answerPasses: number;
-  /** T3 is cancelling the run because it kept repeating a finished answer. */
+  /** T2 is cancelling the run because it kept repeating a finished answer. */
   repeatStopped: boolean;
   readonly session: CursorAgentSdk.CursorAgentSdkSession;
   /** What Cursor billed for this run, summed over its turn-ended updates. */

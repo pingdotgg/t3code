@@ -1,7 +1,13 @@
 import * as NodeWorkerThreads from "node:worker_threads";
 
 import { ThreadId } from "@t2code/contracts/baseSchemas";
-import { CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS, PREVIEW_URL_MAX_LENGTH, PreviewStopLocalServerError, type DiscoveredLocalServer, type PreviewStopLocalServerInput } from "@t2code/contracts/preview";
+import {
+  CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS,
+  PREVIEW_URL_MAX_LENGTH,
+  PreviewStopLocalServerError,
+  type DiscoveredLocalServer,
+  type PreviewStopLocalServerInput,
+} from "@t2code/contracts/preview";
 import { signalProcessGroup } from "@t2code/provider-core/server/processGroup";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { windowsSystem32Path } from "@t2code/shared/windowsSystem";
@@ -458,7 +464,7 @@ const hasEnvironMcpServer = (raw: string): boolean =>
 /**
  * A listener with an agent thread in its environment. The CLI itself, a child of this server or
  * its launcher, has that too, and so has what it leaves in its group: agents give each command a
- * group of its own. An MCP server T3 starts is marked, and what it leaves in its group is its work.
+ * group of its own. An MCP server T2 starts is marked, and what it leaves in its group is its work.
  */
 interface AgentListener {
   readonly threadId: ThreadId;

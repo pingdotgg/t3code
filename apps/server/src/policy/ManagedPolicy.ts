@@ -18,7 +18,14 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as HostProcess from "@t2code/shared/HostProcess";
-import { ManagedPolicyFileError, managedPolicyPath, layerWindowsRegistry, readManagedPolicy, readManagedPolicyFile, resolveRemotePolicy } from "@t2code/shared/managedPolicyFile";
+import {
+  ManagedPolicyFileError,
+  managedPolicyPath,
+  layerWindowsRegistry,
+  readManagedPolicy,
+  readManagedPolicyFile,
+  resolveRemotePolicy,
+} from "@t2code/shared/managedPolicyFile";
 
 import { telemetryChannel } from "../config.ts";
 import * as ManagedLimits from "./managedLimits.ts";

@@ -1,11 +1,13 @@
-import { ProviderInstanceId } from "@t2code/contracts";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { ComposerContextId } from "@t2code/contracts/composerContext";
+import { EnvironmentId, MessageId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { scopedThreadKey } from "@t2code/client-runtime/environment";
 import { createModelSelection } from "@t2code/shared/model";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import * as Cause from "effect/Cause";
-import { AsyncResult, Atom } from "effect/reactivity";
-import type { AtomRegistry } from "effect/reactivity";
-import { ComposerContextId, EnvironmentId, MessageId, RunId, ThreadId } from "@t2code/contracts";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { SpaceId, SpacePageId } from "@t2code/contracts/spaces";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import type { ThreadStructure } from "@t2code/client-runtime/state/shell";
@@ -38,7 +40,10 @@ const state = vi.hoisted(() => ({
     data?: { secondaryActionProps?: { onClick: () => unknown } };
   }>,
   notified: undefined as (() => void) | undefined,
-  connection: { httpBaseUrl: "https://queue.test/" } as { httpBaseUrl: string } | null,
+  connection: {
+    target: { _tag: "PrimaryConnectionTarget" as const },
+    httpBaseUrl: "https://queue.test/",
+  } as { target: { _tag: "PrimaryConnectionTarget" }; httpBaseUrl: string } | null,
   operate: true,
   allowDiscard: false,
   stashHandlers: [] as Array<(event: KeyboardEvent) => void>,
@@ -188,9 +193,9 @@ afterEach(() => {
   vi.useRealTimers();
 });
 async function setup(
-  attachments: ReadonlyArray<import("@t2code/contracts").ChatAttachment> = [],
+  attachments: ReadonlyArray<import("@t2code/contracts/chatAttachment").ChatAttachment> = [],
   durable = true,
-  previousContext?: import("@t2code/contracts").OrchestrationMessageContext,
+  previousContext?: import("@t2code/contracts/composerContext").OrchestrationMessageContext,
 ) {
   vi.resetModules();
   state.notifications.length = 0;
@@ -210,7 +215,10 @@ async function setup(
         : undefined,
     ),
   );
-  state.connection = { httpBaseUrl: "https://queue.test/" };
+  state.connection = {
+    target: { _tag: "PrimaryConnectionTarget" as const },
+    httpBaseUrl: "https://queue.test/",
+  };
   state.operate = true;
   state.allowDiscard = false;
   const values = new Map<string, string>();
@@ -237,8 +245,8 @@ async function setup(
   const environmentIdForConfig = EnvironmentId.make("queue-env");
   registry.appAtomRegistry.set(
     config.environmentServerConfigsAtom as Atom.Writable<
-      ReadonlyMap<EnvironmentId, import("@t2code/contracts").ServerConfig>,
-      ReadonlyMap<EnvironmentId, import("@t2code/contracts").ServerConfig>
+      ReadonlyMap<EnvironmentId, import("@t2code/contracts/server").ServerConfig>,
+      ReadonlyMap<EnvironmentId, import("@t2code/contracts/server").ServerConfig>
     >,
     new Map([
       [
@@ -252,7 +260,7 @@ async function setup(
               spaces: { version: 2, features: { contextCapture: true } },
             },
           },
-        } as unknown as import("@t2code/contracts").ServerConfig,
+        } as unknown as import("@t2code/contracts/server").ServerConfig,
       ],
     ]),
   );
@@ -272,6 +280,7 @@ async function setup(
       currentRouteThreadKeyRef: { current: scopedThreadKey(routeThreadRef) },
       threadDraftTarget: routeThreadRef,
       activeThreadId: threadId,
+      openQuestionCount: 0,
       serverProjection: {
         runs: [{ id: runId, status: "queued" }],
         messages: previousContext

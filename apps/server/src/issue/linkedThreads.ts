@@ -1,4 +1,9 @@
-import { IssueLinkedThreadsResult, IssueOperationError, threadIssueKeysEqual, type ThreadIssueKey } from "@t2code/contracts/issue";
+import {
+  IssueLinkedThreadsResult,
+  IssueOperationError,
+  threadIssueKeysEqual,
+  type ThreadIssueKey,
+} from "@t2code/contracts/issue";
 import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

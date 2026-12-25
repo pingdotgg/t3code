@@ -552,7 +552,7 @@ describe("AgentScope service", () => {
           yield* Fiber.interrupt(interrupted);
 
           expect(yield* Fiber.join(reading)).toBe(3);
-          expect(unitOf(yield* Fiber.join(launching))).toMatch(/^t3code-t-/);
+          expect(unitOf(yield* Fiber.join(launching))).toMatch(/^t2code-t-/);
           expect(setupOf(calls)).toHaveLength(3);
         }),
       { slow: true },

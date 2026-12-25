@@ -6,7 +6,11 @@ import type { ServerProvider } from "@t2code/contracts/server";
 import type { ServerSettings } from "@t2code/contracts/settings";
 import { resolveProviderInstanceDisplayName as agentName } from "@t2code/client-runtime/state/provider-instance-display";
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
-import { isAtomCommandInterrupted, squashAtomCommandFailure, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+  type AtomCommandResult,
+} from "@t2code/client-runtime/state/runtime";
 import { vendorInstallerNote } from "@t2code/client-runtime/provider-install";
 import { vendorCliInstallCommand } from "@t2code/shared/vendorCliInstall";
 import type * as Atom from "effect/reactivity/Atom";
@@ -18,7 +22,19 @@ import { isWebUrl } from "@t2code/shared/url";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { ensureLocalApi } from "../../localApi";
 import { cn } from "../../lib/utils";
-import { agentSetupSteps, enqueueSetup, installOutcome, isAuthRunning, isInstallRunning, NO_SETUP_MARKS, ownInstallState, welcomeSetupStep, type AgentSetupMarks, type AgentSetupStep, type WelcomeSetupStep } from "../../onboarding/welcomeSetup.logic";
+import {
+  agentSetupSteps,
+  enqueueSetup,
+  installOutcome,
+  isAuthRunning,
+  isInstallRunning,
+  NO_SETUP_MARKS,
+  ownInstallState,
+  welcomeSetupStep,
+  type AgentSetupMarks,
+  type AgentSetupStep,
+  type WelcomeSetupStep,
+} from "../../onboarding/welcomeSetup.logic";
 import { isFirstClassAgentDriver, welcomeAgentState } from "../../onboarding/welcomePage.logic";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useEnvironmentQuery } from "../../state/query";

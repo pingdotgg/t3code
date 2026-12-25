@@ -1,5 +1,5 @@
 import { SpaceRowRunTargetMemory, type SpaceAskTarget } from "@t2code/client-runtime/spaces";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 

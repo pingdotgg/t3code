@@ -1,37 +1,82 @@
 import { useMessages, msg } from "gt-react";
-
-import { ConnectionBlockedError, ConnectionTransientError } from "@t2code/client-runtime/connection";
+import {
+  ConnectionBlockedError,
+  ConnectionTransientError,
+} from "@t2code/client-runtime/connection";
 import { EnvironmentRpcUnavailableError } from "@t2code/client-runtime/rpc";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
-import { type ChatAttachment, type ComposerContextClipboardFragment, ComposerContextId, type ComposerContextRecord, type EnvironmentId, PROVIDER_SEND_TURN_MAX_ATTACHMENTS, SpaceContextSelector } from "@t2code/contracts";
-
 import type { RefObject } from "react";
 import type { ChatComposerProps } from "./ChatComposer";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { type ChatAttachment, PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t2code/contracts/chatAttachment";
-import type { ComposerContextRecord } from "@t2code/contracts/composerContext";
+import {
+  type ChatAttachment,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+} from "@t2code/contracts/chatAttachment";
+import {
+  type ComposerContextRecord,
+  ComposerContextId,
+  SpaceContextSelector,
+} from "@t2code/contracts/composerContext";
 import type { ComposerContextClipboardFragment } from "@t2code/contracts/composerContextClipboard";
-import { type ComposerFileAttachment, type ComposerImageAttachment, type DraftId, composerFileDedupKey, composerFileMatchesReattachMarker, composerFileNeedsReattach, terminalContextDedupKey, useComposerDraftStore } from "../../composerDraftStore";
-import { type PendingUserInput } from "../../session-logic";
-import { asKnownContextRecord, composerContextImportLookupIds, isSameComposerContextPayload, previewAnnotationContextId, previewAnnotationContextRecord, previewAnnotationFromRecord, reviewCommentContextId, reviewCommentContextRecord, reviewCommentFromRecord, terminalContextDraftFromRecord, terminalContextRecord, terminalContextReference } from "~/lib/composerContextRecords";
+import {
+  type ComposerFileAttachment,
+  type ComposerImageAttachment,
+  type DraftId,
+  composerFileDedupKey,
+  composerFileMatchesReattachMarker,
+  composerFileNeedsReattach,
+  terminalContextDedupKey,
+  useComposerDraftStore,
+} from "../../composerDraftStore";
+import type { PendingUserInput } from "../../session-logic";
+import {
+  asKnownContextRecord,
+  composerContextImportLookupIds,
+  isSameComposerContextPayload,
+  previewAnnotationContextId,
+  previewAnnotationContextRecord,
+  previewAnnotationFromRecord,
+  reviewCommentContextId,
+  reviewCommentContextRecord,
+  reviewCommentFromRecord,
+  terminalContextDraftFromRecord,
+  terminalContextRecord,
+  terminalContextReference,
+} from "~/lib/composerContextRecords";
 import { assetEnvironment } from "~/state/assets";
 import { copiedComposerAttachmentFile } from "~/lib/copiedComposerAttachments";
-import { countQuestionAttachments, holdQuestionAttachmentPreparation, questionAttachmentDraftId } from "../../questionAttachments";
-import { collectInlineContextIds, formatInlineContextReference } from "@t2code/client-runtime/composer-editor/inline-context-references";
+import {
+  countQuestionAttachments,
+  holdQuestionAttachmentPreparation,
+  questionAttachmentDraftId,
+} from "../../questionAttachments";
+import {
+  collectInlineContextIds,
+  formatInlineContextReference,
+} from "@t2code/client-runtime/composer-editor/inline-context-references";
 import { elementContextToPreviewAnnotation } from "../../lib/elementContext";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { pendingDraftWork } from "./pendingDraftWork";
-import { composerFilesHaveSameBytes, composerImageDedupKey, readComposerImageBytes } from "./composerAttachmentFiles";
+import {
+  composerFilesHaveSameBytes,
+  composerImageDedupKey,
+  readComposerImageBytes,
+} from "./composerAttachmentFiles";
 import { serializeComposerImages } from "./composerImagePersistence";
 import { randomUUID } from "~/lib/utils";
 import { readPreparedConnection } from "~/state/session";
 import { resolveAssetUrl } from "~/assets/assetUrls";
-import { replaceComposerContextReferences, toKindScopedComposerContextId } from "@t2code/shared/composerContextReferences";
-
+import {
+  replaceComposerContextReferences,
+  toKindScopedComposerContextId,
+} from "@t2code/shared/composerContextReferences";
 import { toastManager } from "../ui/toast";
-import { type ComposerDraftContextRecords, uploadedContextRecordFromDraft } from "../composerContextPresentation";
+import {
+  type ComposerDraftContextRecords,
+  uploadedContextRecordFromDraft,
+} from "../composerContextPresentation";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 import { useStableCallback } from "../../hooks/useStableCallback";

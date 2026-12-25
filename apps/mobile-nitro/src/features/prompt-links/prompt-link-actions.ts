@@ -4,7 +4,11 @@ import { msg } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";
 import { clearDraftAttachments, readDraftAttachments } from "../../state/composerAttachments.ts";
-import { clearComposerDraft, readComposerDraft, waitForComposerDraftsLoaded } from "../../state/composerDrafts.ts";
+import {
+  clearComposerDraft,
+  readComposerDraft,
+  waitForComposerDraftsLoaded,
+} from "../../state/composerDrafts.ts";
 import { alert, copyText, showAlert } from "../../ui/uikit.ts";
 import { queueComposerDraft } from "../thread/Composer.tsx";
 import { linkedThreadDraftAction } from "./prompt-link-model.ts";

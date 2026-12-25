@@ -1,12 +1,40 @@
 import { McpAttachmentInput } from "../attachment/input.ts";
-import { GitRefName, NonBlankString, NonNegativeInt, TrimmedNonEmptyString, ThreadId, RunId, ProjectId } from "@t2code/contracts/baseSchemas";
+import {
+  GitRefName,
+  NonBlankString,
+  NonNegativeInt,
+  TrimmedNonEmptyString,
+  ThreadId,
+  RunId,
+  ProjectId,
+} from "@t2code/contracts/baseSchemas";
 import { ModelSelection } from "@t2code/contracts/modelSelection";
-import { OrchestrationV2DelegatedFrom, OrchestrationV2WorkflowOrigin, OrchestrationV2RunStatus } from "@t2code/contracts/orchestrationV2";
-import { clampedPositiveInt, OrchestratorMcpClientRequestId, OrchestratorMcpEnvironmentTarget, OrchestratorMcpFailure, OrchestratorMcpModelSelection, OrchestratorMcpThreadImportInput, OrchestratorMcpThreadImportResult } from "@t2code/contracts/orchestratorMcp";
-import { PROJECT_TRACKED_FOLDERS_MAX, Project, ProjectCreatePayload, ProjectUpdatePayload } from "@t2code/contracts/project";
+import {
+  OrchestrationV2DelegatedFrom,
+  OrchestrationV2WorkflowOrigin,
+  OrchestrationV2RunStatus,
+} from "@t2code/contracts/orchestrationV2";
+import {
+  clampedPositiveInt,
+  OrchestratorMcpClientRequestId,
+  OrchestratorMcpEnvironmentTarget,
+  OrchestratorMcpFailure,
+  OrchestratorMcpModelSelection,
+  OrchestratorMcpThreadImportInput,
+  OrchestratorMcpThreadImportResult,
+} from "@t2code/contracts/orchestratorMcp";
+import {
+  PROJECT_TRACKED_FOLDERS_MAX,
+  Project,
+  ProjectCreatePayload,
+  ProjectUpdatePayload,
+} from "@t2code/contracts/project";
 import { RepositoryIdentity } from "@t2code/contracts/environment";
 import { RuntimeMode, ProviderInteractionMode } from "@t2code/contracts/providerPolicy";
-import { SourceControlCloneRepositoryInput, SourceControlCloneRepositoryResult } from "@t2code/contracts/sourceControl";
+import {
+  SourceControlCloneRepositoryInput,
+  SourceControlCloneRepositoryResult,
+} from "@t2code/contracts/sourceControl";
 import * as FileSystem from "effect/FileSystem";
 import * as DocumentText from "../../../provider/DocumentText.ts";
 import * as ServerConfig from "../../../config.ts";

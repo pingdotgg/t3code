@@ -1,7 +1,10 @@
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { mSource, msg } from "gt-react";
 
-import type { SidebarProjectGroupMember, SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
+import type {
+  SidebarProjectGroupMember,
+  SidebarProjectSnapshot,
+} from "../../sidebarProjectGrouping";
 import type { MessageResolver } from "../../i18n/messages";
 import type { EnvironmentPresentation } from "../../state/environments";
 

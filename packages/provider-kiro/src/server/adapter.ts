@@ -17,17 +17,36 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import type * as AcpSessionRuntime from "@t2code/provider-acp/server/AcpSessionRuntime";
-import { makeAcpAdapter, type AcpAdapterFlavor, type AcpAdapterRuntimeInput, type AcpAdapterSubagentUpdate } from "@t2code/provider-acp/server/adapter";
+import {
+  makeAcpAdapter,
+  type AcpAdapterFlavor,
+  type AcpAdapterRuntimeInput,
+  type AcpAdapterSubagentUpdate,
+} from "@t2code/provider-acp/server/adapter";
 import type { AcpToolCallState } from "@t2code/provider-acp/server/runtimeModel";
 import { makeAcpNativeLoggerFactory } from "@t2code/provider-acp/server/nativeLogging";
-import { ProviderAdapterDriverCreateError, type ProviderAdapterDriver, type ProviderAdapterDriverCreateInput } from "@t2code/provider-core/server/adapterDriver";
+import {
+  ProviderAdapterDriverCreateError,
+  type ProviderAdapterDriver,
+  type ProviderAdapterDriverCreateInput,
+} from "@t2code/provider-core/server/adapterDriver";
 import { makeProviderFailure } from "@t2code/provider-core/server/failure";
 import type * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import { mergeProviderInstanceEnvironment } from "@t2code/provider-core/server/instanceEnvironment";
 import type * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@t2code/provider-core/server/ProviderEventLoggers";
 import type * as ProviderHost from "@t2code/provider-core/server/ProviderHost";
-import { KIRO_AGENT_CONFIG_ID, KIRO_AUTOPILOT_CONFIG_ID, KIRO_EFFORT_CONFIG_ID, KIRO_MODEL_CONFIG_ID, kiroApprovalOptions, kiroApprovalPresentation, kiroAutopilotValue, kiroPermissionDisposition, makeKiroAcpRuntime } from "./acpSupport.ts";
+import {
+  KIRO_AGENT_CONFIG_ID,
+  KIRO_AUTOPILOT_CONFIG_ID,
+  KIRO_EFFORT_CONFIG_ID,
+  KIRO_MODEL_CONFIG_ID,
+  kiroApprovalOptions,
+  kiroApprovalPresentation,
+  kiroAutopilotValue,
+  kiroPermissionDisposition,
+  makeKiroAcpRuntime,
+} from "./acpSupport.ts";
 
 export const KIRO_PROVIDER = ProviderDriverKind.make("kiro");
 /** T2's slug for "Kiro default", and Kiro's documented default model id. */

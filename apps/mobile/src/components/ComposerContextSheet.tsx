@@ -1,14 +1,16 @@
 import { T, useGT, useMessages, Var, select } from "gt-react-native";
-
 import { Button } from "./ui/Button";
 import * as Dialog from "./ui/Dialog";
 import { useOpenPullRequest } from "../native/useOpenPullRequest";
 import { SourceFileSurface } from "../features/files/SourceFileSurface";
 import { filePreviewKind } from "@t2code/shared/filePreview";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
-import type { ComposerContextRecord, ElementContextSource } from "@t2code/contracts/composerContext";
+import type {
+  ComposerContextRecord,
+  ElementContextSource,
+  SpaceContextSelector,
+} from "@t2code/contracts/composerContext";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
-import type { SpaceContextSelector } from "@t2code/contracts";
 import { formatAttachmentSize } from "@t2code/client-runtime/state/attachments";
 import { useFormattingLocale } from "../i18n/formattingLocale";
 import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
@@ -19,7 +21,11 @@ import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ReviewCommentCard, useReviewCommentColors } from "../features/review/ReviewCommentCard";
 import { reviewCommentRangeText } from "../features/review/reviewCommentSelection";
-import { composerAttachmentInlineUri, isFileBackedComposerAttachment, type DraftComposerAttachment } from "../lib/composerImages";
+import {
+  composerAttachmentInlineUri,
+  isFileBackedComposerAttachment,
+  type DraftComposerAttachment,
+} from "../lib/composerImages";
 import { contextImageGallery } from "../lib/contextImageGallery";
 import { FilePreviewModal, type FilePreviewSource } from "./ui/FilePreviewModal";
 import { VideoPreviewModal } from "./ui/VideoPreviewModal";

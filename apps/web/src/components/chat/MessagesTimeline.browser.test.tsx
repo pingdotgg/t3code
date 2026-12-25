@@ -1,14 +1,32 @@
 import { AudioPreview } from "../files/AudioPreview";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 import { RegistryContext } from "@effect/atom-react";
-import { CheckpointId, CheckpointRef, CheckpointScopeId, EnvironmentId, MessageId, NodeId, RunId, RuntimeRequestId, TurnItemId, ScheduledTaskId, ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  CheckpointId,
+  CheckpointRef,
+  CheckpointScopeId,
+  EnvironmentId,
+  MessageId,
+  NodeId,
+  RunId,
+  RuntimeRequestId,
+  TurnItemId,
+  ScheduledTaskId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import { ComposerContextId, type ResponseContextRecord } from "@t2code/contracts/composerContext";
 import type { OrchestrationV2Subagent } from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { DEFAULT_CLIENT_SETTINGS } from "@t2code/contracts/settings";
-import { CheckpointId, CheckpointRef, CheckpointScopeId } from "@t2code/contracts";
 import { type LegendListRef } from "@legendapp/list/react";
-import { createRef, Profiler, useRef, useState, type ComponentProps, type ReactElement } from "react";
+import {
+  createRef,
+  Profiler,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactElement,
+} from "react";
 import { createPortal } from "react-dom";
 import * as DateTime from "effect/DateTime";
 import * as Atom from "effect/reactivity/Atom";
@@ -33,7 +51,10 @@ import { ScrollToEndButton } from "./TimelineOverlays";
 import { useTimelineFollow } from "./useTimelineFollow";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
 import { makeStreamingTimelineFixture } from "../../test-fixtures";
-import { type PendingApproval, deriveTimelineEntriesFromVisibleTurnItems } from "../../session-logic";
+import {
+  type PendingApproval,
+  deriveTimelineEntriesFromVisibleTurnItems,
+} from "../../session-logic";
 import { ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
 import { thoughtPreviewMarkdown } from "./TimelineWorkEntryRow.logic";
 import { wordsHast } from "~/markdown/wordsHast";
@@ -531,110 +552,6 @@ describe("MessagesTimeline work rows", () => {
 
     expect(screen.text()).toContain("Follow-up");
     expect(screen.text()).toContain("Interim findings");
-  });
-
-  it("pins the live end immediately when the timeline narrows or shrinks during a turn", async () => {
-    const props = { ...baseProps(), isWorking: true };
-    const runId = RunId.make("live-run");
-    const container = document.createElement("div");
-    container.style.cssText =
-      "height: min(600px, 100vh); width: 900px; display: flex; flex-direction: column;";
-    const wrappedParagraph =
-      "Narrowing the chat column during an active turn rewraps every mounted paragraph onto more lines and pushes the latest output below the viewport unless end pinning snaps instead of smooth scrolling. ".repeat(
-        8,
-      );
-    const reply = (id: string) =>
-      message(`${wrappedParagraph}\n\n${wrappedParagraph}`, { role: "assistant", runId }, id);
-    const entries = [
-      ...Array.from({ length: 6 }, (_, index) =>
-        message(`Earlier context ${index}: ${wrappedParagraph}`, {}, `context-${index}`),
-      ),
-      reply("progress"),
-    ];
-    // The app shell subscribes to the shared resize observer before any list mounts, so it is
-    // notified before Legend measures the resized viewport and rewrapped rows.
-    const shell = document.body.appendChild(document.createElement("div"));
-    onTestFinished(() => shell.remove());
-    onTestFinished(observeResize(shell, () => {}));
-    await using screen = await render(<MessagesTimeline {...props} timelineEntries={entries} />, {
-      container,
-    });
-    const viewport = props.listRef.current!.getScrollableNode()!;
-    const distanceFromEnd = () =>
-      viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
-    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
-    using scrollTo = vi.spyOn(viewport, "scrollTo");
-    const pinnedEnd = (behavior: ScrollBehavior) =>
-      vi.waitFor(() => {
-        expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ behavior }));
-        expect(distanceFromEnd()).toBeLessThan(2);
-      });
-
-    // Read after Legend's resize observers and their microtasks, before the frame paints.
-    const distanceAfterResize = (change: () => void) =>
-      new Promise<number>((resolve) => {
-        const observer = new ResizeObserver(() => {
-          observer.disconnect();
-          resolve(distanceFromEnd());
-        });
-        observer.observe(viewport);
-        change();
-      });
-
-    // Start a smooth streaming pin, then narrow the viewport while it is running.
-    await screen.rerender(
-      <MessagesTimeline {...props} timelineEntries={[...entries, reply("first")]} />,
-    );
-    await vi.waitFor(() =>
-      expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ behavior: "smooth" })),
-    );
-    expect(
-      await distanceAfterResize(() => {
-        container.style.width = "380px";
-      }),
-    ).toBeLessThan(2);
-    await pinnedEnd("instant");
-
-    // Normal streaming growth with a steady viewport still scrolls smoothly.
-    await screen.rerender(
-      <MessagesTimeline
-        {...props}
-        timelineEntries={[...entries, reply("first"), reply("second")]}
-      />,
-    );
-    await pinnedEnd("smooth");
-
-    // Shrinking height (terminal drawer) pins immediately, including concurrent row growth
-    // and while scrollToOffset temporarily clears Legend's isFollowingEnd.
-    const newestRow = viewport.querySelectorAll<HTMLElement>("[data-timeline-row-id]");
-    const lastRow = newestRow[newestRow.length - 1]!;
-    expect(
-      await distanceAfterResize(() => {
-        lastRow.style.paddingBottom = "180px";
-        container.style.height = "300px";
-      }),
-    ).toBeLessThan(2);
-    expect(
-      await distanceAfterResize(() => {
-        void props.listRef.current!.scrollToOffset({
-          offset: viewport.scrollHeight - viewport.clientHeight,
-          animated: false,
-        });
-        expect(props.listRef.current!.getState().isFollowingEnd).toBe(false);
-        container.style.width = "320px";
-      }),
-    ).toBeLessThan(2);
-
-    // A reader scrolled up in history is never pulled back to the end on resize.
-    viewport.scrollTop = 0;
-    await vi.waitFor(() => expect(props.listRef.current!.getState().isFollowingEnd).toBe(false));
-    scrollTo.mockClear();
-    expect(
-      await distanceAfterResize(() => {
-        container.style.width = "640px";
-      }),
-    ).toBeGreaterThan(500);
-    expect(scrollTo).not.toHaveBeenCalled();
   });
 
   it("pins the live end immediately when the timeline narrows or shrinks during a turn", async () => {

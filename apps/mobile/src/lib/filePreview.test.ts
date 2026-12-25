@@ -4,11 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { inlineFilePreviewKind, isPdfFile } from "./filePreview";
 import { ThreadInlineFilePreview } from "../features/threads/ThreadInlineFilePreview";
-import { ThreadMediaRetainContext, ThreadMediaVisibleContext } from "../features/threads/ThreadMarkdownVideo";
+import {
+  ThreadMediaRetainContext,
+  ThreadMediaVisibleContext,
+} from "../features/threads/ThreadMarkdownVideo";
 import { AudioFilePreview } from "../features/files/AudioFilePreview";
 import { MediaVideoPlayer } from "../components/MediaVideoPlayer";
-import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { EnvironmentId, MessageId, ThreadId } from "@t2code/contracts";
+import { EnvironmentId, MessageId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { acquireAudioSession, activateAudioSession, releaseAudioSession } from "./audioSession";
 import { ThreadFeed } from "../features/threads/ThreadFeed";
 import type { ThreadFeedEntry } from "@t2code/client-runtime/work-log/thread-feed";

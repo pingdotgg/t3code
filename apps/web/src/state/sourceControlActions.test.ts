@@ -57,7 +57,13 @@ vi.mock("./git", () => ({
   gitEnvironment: { preparePullRequestThread: { action: "prepare" } },
 }));
 
-import { useGitStackedAction, usePreparePullRequestThreadAction, useSourceControlPublishRepositoryAction, useVcsInitAction, useVcsPullAction } from "./sourceControlActions";
+import {
+  useGitStackedAction,
+  usePreparePullRequestThreadAction,
+  useSourceControlPublishRepositoryAction,
+  useVcsInitAction,
+  useVcsPullAction,
+} from "./sourceControlActions";
 
 const primary = EnvironmentId.make("primary");
 const secondary = EnvironmentId.make("secondary");

@@ -1,18 +1,16 @@
 import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
-import { useComposerDraftStore, type DraftId } from "~/composerDraftStore";
+import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { EnvironmentMachineKind, ScopedProjectRef } from "@t2code/contracts/environment";
 import type { ResolvedKeybindingsConfig } from "@t2code/contracts/keybindings";
 import { resolveEnvironmentMachineKind } from "@t2code/contracts/server";
 import { scopedProjectKey, scopeProjectRef } from "@t2code/client-runtime/environment";
 import { isScratchProject } from "@t2code/client-runtime/state/projects";
-
 import { T, useGT, Var } from "gt-react";
 import { FolderPlusIcon, ListTreeIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
-
 import { openCommandPalette } from "~/commandPaletteBus";
 import { shortcutLabelForCommand } from "~/keybindings";
 import { primaryServerKeybindingsAtom } from "~/state/server";
@@ -25,8 +23,19 @@ import { useScratchProject } from "~/hooks/useScratchProject";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "~/hooks/useSettings";
 import { isTriagePrompt } from "@t2code/shared/triagePrompt";
-import { groupIconFallbacks, isPickableProjectMember, pickableProjectGroups, resolveProjectDisplayTitle, selectProjectGroupingSettings } from "@t2code/client-runtime/state/project-grouping";
-import { buildSidebarProjectPickerEntries, projectGroupsSpanEnvironments, type SidebarProjectPickerEntry, type SidebarProjectSnapshot } from "~/sidebarProjectGrouping";
+import {
+  groupIconFallbacks,
+  isPickableProjectMember,
+  pickableProjectGroups,
+  resolveProjectDisplayTitle,
+  selectProjectGroupingSettings,
+} from "@t2code/client-runtime/state/project-grouping";
+import {
+  buildSidebarProjectPickerEntries,
+  projectGroupsSpanEnvironments,
+  type SidebarProjectPickerEntry,
+  type SidebarProjectSnapshot,
+} from "~/sidebarProjectGrouping";
 import { useProjects } from "~/state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { ProjectEnvironmentBadge } from "../ProjectEnvironmentBadge";
@@ -34,7 +43,14 @@ import { ProjectFavicon } from "../ProjectFavicon";
 import { isProjectPinShortcut, ProjectPinButton } from "../ProjectPinButton";
 import { useSortedProjectGroups } from "../CommandPaletteLookups";
 import { useVirtualizedCombobox, VirtualizedComboboxList } from "../VirtualizedComboboxList";
-import { Combobox, ComboboxEmpty, ComboboxItem, ComboboxPopup, ComboboxSearchInput, ComboboxTrigger } from "../ui/combobox";
+import {
+  Combobox,
+  ComboboxEmpty,
+  ComboboxItem,
+  ComboboxPopup,
+  ComboboxSearchInput,
+  ComboboxTrigger,
+} from "../ui/combobox";
 import { Tooltip, TooltipPopup, TooltipScrollDismissArea, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { InlineButton } from "../ui/button";

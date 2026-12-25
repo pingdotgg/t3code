@@ -2,7 +2,14 @@ import { type AuthEnvironmentScope, AuthStandardClientScopes } from "@t2code/con
 import type { AuthSessionId } from "@t2code/contracts/baseSchemas";
 import { EnvironmentHttpApi } from "@t2code/contracts/environmentHttp";
 import { managedCapabilityDenial } from "@t2code/contracts/managedPolicy";
-import { type PeerLinkClientPairingCredential, type PeerLinkClientPairingInput, type PeerLinkClientPairingRequest, type PeerLinkClientPairingResult, type PeerLinkLinkPairingInput, PeerLinkError } from "@t2code/contracts/peerLink";
+import {
+  type PeerLinkClientPairingCredential,
+  type PeerLinkClientPairingInput,
+  type PeerLinkClientPairingRequest,
+  type PeerLinkClientPairingResult,
+  type PeerLinkLinkPairingInput,
+  PeerLinkError,
+} from "@t2code/contracts/peerLink";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";

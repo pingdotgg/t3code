@@ -10,8 +10,22 @@ import { createStore, useStore } from "zustand";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { shortcutLabelForCommand } from "../keybindings";
-import { type CommandPaletteActionItem, type CommandPaletteGroup, type CommandPaletteRow, type CommandPaletteSubmenuItem } from "./CommandPalette.logic";
-import { CommandCollection, CommandGroup, CommandGroupLabel, CommandItem, CommandList, CommandListHeading, CommandListVirtualized, CommandShortcut } from "./ui/command";
+import {
+  type CommandPaletteActionItem,
+  type CommandPaletteGroup,
+  type CommandPaletteRow,
+  type CommandPaletteSubmenuItem,
+} from "./CommandPalette.logic";
+import {
+  CommandCollection,
+  CommandGroup,
+  CommandGroupLabel,
+  CommandItem,
+  CommandList,
+  CommandListHeading,
+  CommandListVirtualized,
+  CommandShortcut,
+} from "./ui/command";
 import { getVirtualizedScrollFadeClassName } from "./ui/scroll-area";
 import { ProjectPinButton } from "./ProjectPinButton";
 import { Spinner } from "./ui/spinner";

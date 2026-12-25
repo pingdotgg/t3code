@@ -2,7 +2,7 @@ import type {
   SpaceSharedDataSource,
   SpaceSharedDatabaseView,
   SpaceSharedGroupBucket,
-} from "@t2code/contracts";
+} from "@t2code/contracts/spacePageShareDatabase";
 import {
   SpaceCardPreview,
   type SpaceDatabaseProperty,

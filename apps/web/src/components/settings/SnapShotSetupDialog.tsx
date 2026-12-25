@@ -8,7 +8,15 @@ import { CaptureShortcutConfig } from "./CaptureShortcutConfig";
 import { Button } from "../ui/button";
 import { Dialog, DialogDescription } from "../ui/dialog";
 import { WizardSteps, WizardPopup, WizardHeader, WizardPanel, WizardFooter } from "../ui/wizard";
-import { captureSetupAccessReady, captureSetupBackend, captureSetupCheckMessage, captureSetupDesktopName, captureSetupInitialStep, captureSetupShortcutReady, type CaptureSetupStep } from "./SnapShotSetupDialog.logic";
+import {
+  captureSetupAccessReady,
+  captureSetupBackend,
+  captureSetupCheckMessage,
+  captureSetupDesktopName,
+  captureSetupInitialStep,
+  captureSetupShortcutReady,
+  type CaptureSetupStep,
+} from "./SnapShotSetupDialog.logic";
 import { msg, T, useGT, useMessages } from "gt-react";
 
 const SETUP_STEPS = [

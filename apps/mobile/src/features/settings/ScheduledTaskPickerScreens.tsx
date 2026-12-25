@@ -3,7 +3,10 @@ import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { LegendList } from "@legendapp/list/react-native";
 import { useNavigation } from "@react-navigation/native";
 import { scheduledTaskDestinationRows } from "@t2code/client-runtime/scheduled-task-destination";
-import { scheduledTaskBaseBranches, scheduledTaskWorktreeBaseRef } from "@t2code/client-runtime/scheduled-task-worktree";
+import {
+  scheduledTaskBaseBranches,
+  scheduledTaskWorktreeBaseRef,
+} from "@t2code/client-runtime/scheduled-task-worktree";
 import { trimAsciiWhitespace } from "@t2code/contracts/baseSchemas";
 import { sanitizeNewRefName } from "@t2code/shared/git";
 import * as Haptics from "expo-haptics";
@@ -15,7 +18,11 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SelectionRow } from "../../components/ui/SelectionRow";
 import { useSearchToolbarInset } from "../../components/ui/useBarInset";
 import { buildModelOptions, groupByProvider } from "../../lib/modelOptions";
-import { useDestinationThreadShells, useEnvironmentServerConfig, useProjects } from "../../state/entities";
+import {
+  useDestinationThreadShells,
+  useEnvironmentServerConfig,
+  useProjects,
+} from "../../state/entities";
 import { useDebouncedValue, usePaginatedBranches, useThreadSearch } from "../../state/queries";
 import { BranchPickerScreen } from "../threads/NewTaskContextPickerScreens";
 import { ThreadSettingsPickerScreen } from "../threads/ThreadSettingsSheet";

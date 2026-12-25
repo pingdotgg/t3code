@@ -7,14 +7,21 @@ import { SendIcon } from "lucide-react";
 import { getMessages, msg, T, useGT, select } from "gt-react";
 import { useEffect, useState, type RefObject } from "react";
 
-import { TextFieldDictationCover, TextFieldSpeechControls, useTextFieldSpeech } from "~/speech/useTextFieldSpeech";
+import {
+  TextFieldDictationCover,
+  TextFieldSpeechControls,
+  useTextFieldSpeech,
+} from "~/speech/useTextFieldSpeech";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { PullRequestGlyph } from "./pullRequestIcons";
 import { trimCommentBody } from "./pullRequestDetail.logic";
-import { PullRequestMarkdownTextarea, pullRequestCompletionScope } from "./PullRequestMarkdownTextarea";
+import {
+  PullRequestMarkdownTextarea,
+  pullRequestCompletionScope,
+} from "./PullRequestMarkdownTextarea";
 import { pullRequestReviewKey, usePullRequestReviewStore } from "./pullRequestReviewStore";
 import { useInlineActionConfirm } from "./useInlineActionConfirm";
 

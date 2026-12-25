@@ -2,7 +2,7 @@ import { useMessages, msg, T, Var, useGT } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import type { SpaceSearchWindow } from "@t2code/client-runtime/spaces";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { LegendList } from "@legendapp/list/react-native";
 import { TextInput, View } from "react-native";

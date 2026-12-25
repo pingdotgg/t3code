@@ -1,14 +1,39 @@
 import { type ProjectId, type ThreadId, trimAsciiWhitespace } from "@t2code/contracts/baseSchemas";
-import { GitCommandError, type VcsCreateWorktreeInput, type VcsCreateWorktreeResult } from "@t2code/contracts/git";
-import { managedPolicyDeniedMessage, managedRuntimeModeDenial } from "@t2code/contracts/managedPolicy";
-import { linkOriginIsFenced, type OrchestrationV2LinkOrigin } from "@t2code/contracts/orchestrationV2";
+import {
+  GitCommandError,
+  type VcsCreateWorktreeInput,
+  type VcsCreateWorktreeResult,
+} from "@t2code/contracts/git";
+import {
+  managedPolicyDeniedMessage,
+  managedRuntimeModeDenial,
+} from "@t2code/contracts/managedPolicy";
+import {
+  linkOriginIsFenced,
+  type OrchestrationV2LinkOrigin,
+} from "@t2code/contracts/orchestrationV2";
 import type { ProjectTrackedFolder } from "@t2code/contracts/project";
-import { isRuntimeModeAbove, type ProviderInteractionMode, type RuntimeMode } from "@t2code/contracts/providerPolicy";
+import {
+  isRuntimeModeAbove,
+  type ProviderInteractionMode,
+  type RuntimeMode,
+} from "@t2code/contracts/providerPolicy";
 import { T2_PROJECT_FILE_NAME } from "@t2code/contracts/t2ProjectFile";
-import { TASK_FOLDER_DEFAULT_REPOSITORIES_MAX, TaskFolderError, type TaskFolder, type TaskFolderRepository, type WorkspaceLayoutCommandsResult, type WorktreeLayoutCommandKind } from "@t2code/contracts/workspaceFolders";
-import { resolveProjectSettings } from "@t2code/shared/projectSettings";
-import { flattenTemporaryWorktreeBranchName, isTemporaryWorktreeBranch, resolveBranchNameSuffix } from "@t2code/shared/git";
+import {
+  TASK_FOLDER_DEFAULT_REPOSITORIES_MAX,
+  TaskFolderError,
+  type TaskFolder,
+  type TaskFolderRepository,
+  type WorkspaceLayoutCommandsResult,
+  type WorktreeLayoutCommandKind,
+} from "@t2code/contracts/workspaceFolders";
 import { isNetworkPath, isSameOrInsideProjectPath, isWslSharePath } from "@t2code/shared/path";
+import { resolveProjectSettings } from "@t2code/shared/projectSettings";
+import {
+  flattenTemporaryWorktreeBranchName,
+  isTemporaryWorktreeBranch,
+  resolveBranchNameSuffix,
+} from "@t2code/shared/git";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { windowsSystem32Path } from "@t2code/shared/windowsSystem";
 import * as KeyedLock from "@t2code/shared/KeyedLock";
@@ -34,7 +59,10 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
-import { removeEmptyDirectory, type RemoveEmptyDirectoryError } from "../vcs/removeEmptyDirectory.ts";
+import {
+  removeEmptyDirectory,
+  type RemoveEmptyDirectoryError,
+} from "../vcs/removeEmptyDirectory.ts";
 import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
 import * as LayoutCommandApprovals from "./LayoutCommandApprovals.ts";

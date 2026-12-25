@@ -87,6 +87,9 @@ const DESKTOP_LAUNCH = [
 ];
 
 // Jobs that test every package except these, which have jobs of their own.
+// The server package's suite runs sharded in test_server; listing it here
+// keeps the shared Test job from running it unsharded, which cannot fit the
+// job's timeout.
 const OWN_TEST_JOB = new Set(["t2", "@t2code/web", "@t2code/monorepo"]);
 // Packages whose `test` task lives in vite.config.ts (for Vite+ caching) rather than package.json scripts.
 const VITE_TASK_TEST_PACKAGES = new Set([
@@ -95,14 +98,14 @@ const VITE_TASK_TEST_PACKAGES = new Set([
   "@t2code/desktop",
   "@t2code/evals",
   "@t2code/mobile",
-  "@t2code/oxlint-plugin-t3code",
+  "@t2code/oxlint-plugin-t2code",
   "@t2code/provider-core",
   "@t2code/provider-cursor",
   "@t2code/provider-opencode",
   "@t2code/shared",
   "@t2code/source-control-github",
   "@t2code/source-control-gitlab",
-  "t3code-relay",
+  "t2code-relay",
 ]);
 
 function readWorkspace() {

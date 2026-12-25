@@ -2,13 +2,31 @@ import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { cloudSpeechDisclosure } from "@t2code/shared/speechCopy";
 import type { PreparedConnection } from "@t2code/client-runtime/connection";
 import { hasFeatureFlag } from "@t2code/client-runtime/state/server";
-import { configuredSecretSources, secretRequestReference } from "@t2code/client-runtime/secret-request";
-import { getCloudSpeechKeys, getCloudSpeechModels, setCloudSpeechKey } from "@t2code/client-runtime/voice-input";
-import { AuthOrchestrationOperateScope, AuthProvidersManageScope, AuthSettingsWriteScope } from "@t2code/contracts/auth";
+import {
+  configuredSecretSources,
+  secretRequestReference,
+} from "@t2code/client-runtime/secret-request";
+import {
+  getCloudSpeechKeys,
+  getCloudSpeechModels,
+  setCloudSpeechKey,
+} from "@t2code/client-runtime/voice-input";
+import {
+  AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
+  AuthSettingsWriteScope,
+} from "@t2code/contracts/auth";
 import type { SecretProviderId } from "@t2code/contracts/secretReference";
 import type { VoiceTranscriptionDestination } from "@t2code/contracts/settings";
 import { isSecretReference, type SettingsSecretValue } from "@t2code/contracts/settingsSecretValue";
-import { CloudSpeechApiKey, DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL, CLOUD_SPEECH_LABELS, CLOUD_SPEECH_PROVIDER_NAMES, type CloudSpeechModel, type CloudSpeechProvider } from "@t2code/contracts/speech";
+import {
+  CloudSpeechApiKey,
+  DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
+  CLOUD_SPEECH_LABELS,
+  CLOUD_SPEECH_PROVIDER_NAMES,
+  type CloudSpeechModel,
+  type CloudSpeechProvider,
+} from "@t2code/contracts/speech";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -17,13 +35,28 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useId, useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { inEnvironmentSpeechRuntime, runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
-import { chooseAudioDestination, pendingCloudAudioChoice, useAudioChoice } from "../../speech/voiceConsent";
+import {
+  inEnvironmentSpeechRuntime,
+  runEnvironmentSpeech,
+} from "../../speech/runEnvironmentSpeech";
+import {
+  chooseAudioDestination,
+  pendingCloudAudioChoice,
+  useAudioChoice,
+} from "../../speech/voiceConsent";
 import type { EnvironmentPresentation } from "../../state/environments";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import { Button } from "../ui/button";
 import { CatalogCombobox } from "./CatalogCombobox";
-import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { OpenRouterSignIn } from "./OpenRouterSignIn";

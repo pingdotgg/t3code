@@ -1,6 +1,6 @@
 import * as C from "@t2code/contracts/spaces";
 import * as Effect from "effect/Effect";
-import type { SqlError } from "effect/sql/SqlError";
+import type * as SqlError from "effect/sql/SqlError";
 
 import { byteLength, canonical, databaseLimits } from "../CorePolicy.ts";
 import * as SpacesSql from "../SpacesSql.ts";
@@ -40,7 +40,11 @@ const plainOf = (type: C.SpacePropertyType, rows: readonly CellRow[]): string =>
 /** Adds an option and returns its id, or undefined when the property is full. */
 type CreateOption = (
   name: string,
-) => Effect.Effect<string | undefined, C.SpaceServiceError | SqlError, SpacesSql.SpacesSql>;
+) => Effect.Effect<
+  string | undefined,
+  C.SpaceServiceError | SqlError.SqlError,
+  SpacesSql.SpacesSql
+>;
 
 /** Builds the stored items for `to` from plain text, per the conversion matrix. */
 const fromText = Effect.fn("SpacesDatabases.convertFromText")(function* (

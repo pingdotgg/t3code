@@ -1,10 +1,25 @@
 import { useAtomValue } from "@effect/atom-react";
-import { linkBackBlockLabel, linkBatchFailureLabel, linkWithMintedCode } from "@t2code/client-runtime/link-batch";
-import { ANOTHER_ADDRESS, linkRequestFailureMessage, linkPairing, type LinkPairingInput, staleLinkChoices } from "@t2code/client-runtime/link-request";
+import {
+  linkBackBlockLabel,
+  linkBatchFailureLabel,
+  linkWithMintedCode,
+} from "@t2code/client-runtime/link-batch";
+import {
+  ANOTHER_ADDRESS,
+  linkPairing,
+  type LinkPairingInput,
+  linkRequestFailureMessage,
+  staleLinkChoices,
+} from "@t2code/client-runtime/link-request";
+
 import { AuthAccessWriteScope, type AuthMcpClientAccess } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { PeerLinkSummary } from "@t2code/contracts/peerLink";
-import { isAtomCommandInterrupted, atomCommandFailureMessage, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  atomCommandFailureMessage,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { peerLinkHealth, type PeerLinkHealth } from "@t2code/client-runtime/state/peerLinks";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
@@ -17,16 +32,35 @@ import { textDirection } from "../../textDirection";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { useEnvironment, useEnvironments } from "~/state/environments";
 import { mintPairingCodeOn } from "~/state/peerPairingCode";
-import { peerLinkEnvironment, useLinkableMachines, useLinkBackOffers, useLinkThroughRoutes } from "~/state/peerLinks";
+import {
+  peerLinkEnvironment,
+  useLinkableMachines,
+  useLinkBackOffers,
+  useLinkThroughRoutes,
+} from "~/state/peerLinks";
 
 import { useEnvironmentQuery } from "~/state/query";
-import { useEnvironmentScope, useEnvironmentScopeDenied, usePreparedConnection } from "~/state/session";
+import {
+  useEnvironmentScope,
+  useEnvironmentScopeDenied,
+  usePreparedConnection,
+} from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { accessConfig } from "../auth/ConnectAgentSurface";
 import { ConnectionStatusDot } from "../ConnectionStatusDot";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
-import { Dialog, DialogClose, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle, DialogTrigger } from "../ui/dialog";
+import {
+  Dialog,
+  DialogClose,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+  DialogTrigger,
+} from "../ui/dialog";
 import { Input } from "../ui/input";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "./itemRows";

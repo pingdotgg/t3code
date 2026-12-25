@@ -1,6 +1,6 @@
-import type { AgentMcpServer, McpServerConfig } from "@t3tools/contracts/agentTools";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
+import type { AgentMcpServer, McpServerConfig } from "@t2code/contracts/agentTools";
+import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t2code/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { mSource } from "gt-i18n";

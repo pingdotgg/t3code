@@ -47,6 +47,10 @@ pnpm mcp-tool-use --model gpt-6.3-astra --cases mcp-tool-use/cases/pull-request-
 - `gh` answers only reads of these PRs. A sample that ran anything else is an error, not a pass or a fail; its row lists the commands under `unanswered`.
 - Judge a design on right answers first, then on tokens and calls.
 
+## Spaces database cases
+
+`cases/spaces-databases.ndjson` checks the `t2_spaces_databases_*` tools: reading the schema before writing a row and passing option ids, filtering on the server instead of paging, renaming a column with one schema operation, a control that edits page text with the block tools, and cases for formula properties (writing one from a description, fixing one from the error detail, filtering by one), a two-way relation with a rollup. The sources are the Spaces databases spec's stage e eval list.
+
 ## Spaces pages cases
 
 `cases/spaces-pages.ndjson` checks `t2_spaces_pages_duplicate`: one duplicate call with `includeSubpages` set to what the user asked for, never a hand-built copy, and two controls (a blank new page, copying a few blocks of text) that must not use it. Source: Spaces round 3, B2.

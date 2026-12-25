@@ -1,6 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { issueWriteAccess } from "@t2code/client-runtime/issue-presentation";
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import type { IssueDetail, IssueLabel, IssueState } from "@t2code/contracts/issue";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { mSource, msg, useMessages } from "gt-react-native";

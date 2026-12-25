@@ -15,7 +15,7 @@ export function useCutWebViewLoad(onCut: (url: string) => void) {
     clearTimeout(timer.current);
     timer.current = undefined;
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the pending timer when the web view goes away
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- clears the pending timer when the web view goes away
   useEffect(() => () => clearTimeout(timer.current), []);
   return {
     handleLoadStart: () => {

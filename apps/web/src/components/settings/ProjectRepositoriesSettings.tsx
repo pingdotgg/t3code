@@ -1,5 +1,13 @@
-import { filterFilesystemBrowseEntries, getFilesystemBrowsePath } from "@t2code/client-runtime/state/filesystem";
-import { appendBrowsePathSegment, ensureBrowseDirectoryPath, getBrowseParentPath, suggestedTrackedFolders } from "@t2code/client-runtime/state/projects";
+import {
+  filterFilesystemBrowseEntries,
+  getFilesystemBrowsePath,
+} from "@t2code/client-runtime/state/filesystem";
+import {
+  appendBrowsePathSegment,
+  ensureBrowseDirectoryPath,
+  getBrowseParentPath,
+  suggestedTrackedFolders,
+} from "@t2code/client-runtime/state/projects";
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { PROJECT_TRACKED_FOLDERS_MAX, type ProjectTrackedFolder } from "@t2code/contracts/project";
@@ -22,7 +30,15 @@ import { getEnvironmentBrowsePlatform } from "../CommandPalette.logic";
 import { resolveTrackedFolderInput, trackedFolderDisplayPath } from "./trackedFolders.logic";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { SettingsRow, SettingsSection } from "./settingsLayout";

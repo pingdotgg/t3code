@@ -1,5 +1,11 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage, MarkedText, messageFromError, translatableMessage, translatableError } from "@t2code/client-runtime/errors";
+import {
+  errorDisplayMessage,
+  MarkedText,
+  messageFromError,
+  translatableMessage,
+  translatableError,
+} from "@t2code/client-runtime/errors";
 import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { settlePromise, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
@@ -9,7 +15,11 @@ import { filePreviewDelimiter, parseDelimitedPreview } from "@t2code/shared/deli
 import type { AssetResource } from "@t2code/contracts/assets";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { downloadWithRetry, readFilePreviewResponse } from "@t2code/client-runtime/file-preview";
-import { isFilePreviewDecodeError, filePreviewKind, FILE_TEXT_PREVIEW_MAX_BYTES } from "@t2code/shared/filePreview";
+import {
+  isFilePreviewDecodeError,
+  filePreviewKind,
+  FILE_TEXT_PREVIEW_MAX_BYTES,
+} from "@t2code/shared/filePreview";
 import { fetch } from "expo/fetch";
 import { File } from "expo-file-system";
 import * as Effect from "effect/Effect";
@@ -20,7 +30,13 @@ import { useEffect, useRef, useState } from "react";
 import type { FileBackedComposerAttachment } from "./composerImages";
 import { localAttachmentPreviewAtom, localAttachmentPreviewState } from "./localAttachmentPreview";
 import { downloadAndShareAttachment, shareLocalAttachment } from "./attachmentDownload";
-import { type AuthorizedAssetUrl, refreshAssetUrl, useFreshAssetUrl, useNewSession, useRefreshAssetUrl } from "../state/assets";
+import {
+  type AuthorizedAssetUrl,
+  refreshAssetUrl,
+  useFreshAssetUrl,
+  useNewSession,
+  useRefreshAssetUrl,
+} from "../state/assets";
 import { useShownValue } from "./useShownValue";
 import { attachmentDocumentPresentation } from "./attachmentDocumentPresentation";
 

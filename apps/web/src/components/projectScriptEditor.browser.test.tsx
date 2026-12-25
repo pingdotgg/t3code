@@ -1,6 +1,7 @@
 import { act, render, type Screen } from "../../test/render";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ProjectScript } from "@t2code/contracts/project";
+
 import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -12,7 +13,11 @@ vi.mock(import("~/state/session"), async (original) => ({
   useEnvironmentScope: () => true,
 }));
 
-import { EMPTY_PROJECT_SCRIPT_INPUT, ProjectScriptEditorDialog, type ProjectScriptEditorRequest } from "./projectScriptEditor";
+import {
+  EMPTY_PROJECT_SCRIPT_INPUT,
+  ProjectScriptEditorDialog,
+  type ProjectScriptEditorRequest,
+} from "./projectScriptEditor";
 
 const onSubmit = vi.fn<Parameters<typeof ProjectScriptEditorDialog>[0]["onSubmit"]>();
 const onClose = vi.fn();

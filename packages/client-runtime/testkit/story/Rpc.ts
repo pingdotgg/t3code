@@ -1,7 +1,13 @@
 import { ClientActivityReportInput } from "@t2code/contracts/background";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { WS_METHODS } from "@t2code/contracts/rpc";
-import { ServerConfig, ServerConfigStreamEvent, compactProviderModelCapabilities, type ServerConfig as ServerConfigType, type ServerConfigStreamEvent as ServerConfigStreamEventType } from "@t2code/contracts/server";
+import {
+  ServerConfig,
+  ServerConfigStreamEvent,
+  compactProviderModelCapabilities,
+  type ServerConfig as ServerConfigType,
+  type ServerConfigStreamEvent as ServerConfigStreamEventType,
+} from "@t2code/contracts/server";
 import { DEFAULT_SERVER_SETTINGS, encodeSparseServerSettings } from "@t2code/contracts/settings";
 import { splitSocketFrame } from "@t2code/shared/socketFrameParts";
 import { expect } from "@effect/vitest";
@@ -22,15 +28,35 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 
-import { BearerConnectionTarget, ConnectionBlockedError, ConnectionTransientError, PrimaryConnectionTarget, type ConnectionAttemptError, type PreparedConnection } from "../../src/connection/model.ts";
+import {
+  BearerConnectionTarget,
+  ConnectionBlockedError,
+  ConnectionTransientError,
+  PrimaryConnectionTarget,
+  type ConnectionAttemptError,
+  type PreparedConnection,
+} from "../../src/connection/model.ts";
 import * as EnvironmentRegistry from "../../src/connection/registry.ts";
 import * as EnvironmentSupervisor from "../../src/connection/supervisor.ts";
 import { makeBackgroundActivity } from "../../src/rpc/backgroundActivity.ts";
 import * as RpcSession from "../../src/rpc/session.ts";
 import { makeEnvironmentServerConfigState } from "../../src/state/environmentServers.ts";
-import { FakeWebSocket, type FakeHost, type FakeHostOptions, type FakeRpcRequestFrame } from "../FakeHost.ts";
+import {
+  FakeWebSocket,
+  type FakeHost,
+  type FakeHostOptions,
+  type FakeRpcRequestFrame,
+} from "../FakeHost.ts";
 import { Host, doStep, expectStep } from "./Actors.ts";
-import { awaitRef, createStoryStore, recordRpcStream, type ClientStoryState, type HostRef, type RpcStreamRecorder, type StoryStep } from "./Runner.ts";
+import {
+  awaitRef,
+  createStoryStore,
+  recordRpcStream,
+  type ClientStoryState,
+  type HostRef,
+  type RpcStreamRecorder,
+  type StoryStep,
+} from "./Runner.ts";
 
 const encodeServerConfig = Schema.encodeSync(ServerConfig);
 const encodeServerConfigStreamEvent = Schema.encodeSync(ServerConfigStreamEvent);

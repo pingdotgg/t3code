@@ -1,21 +1,68 @@
 import { useGT } from "gt-react-native";
 import { AndroidHomeFabLayout } from "../home/AndroidHomeFab";
-import { WorkspaceColumnsRendererContext, WorkspacePresentationHostContext, WorkspaceVisibleRouteContext } from "./workspace-presentation-context";
+import {
+  WorkspaceColumnsRendererContext,
+  WorkspacePresentationHostContext,
+  WorkspaceVisibleRouteContext,
+} from "./workspace-presentation-context";
 import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePreferencesProvider";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
-import { AdaptiveWorkspaceContext, WorkspacePaneStateContext, useAdaptiveWorkspaceLayout, useWorkspacePaneState, type AdaptiveWorkspaceActions } from "./adaptive-workspace-context";
+import {
+  AdaptiveWorkspaceContext,
+  WorkspacePaneStateContext,
+  useAdaptiveWorkspaceLayout,
+  useWorkspacePaneState,
+  type AdaptiveWorkspaceActions,
+} from "./adaptive-workspace-context";
 import { threadSelectionDeferral } from "./deferred-navigation";
 import { uuidv4 } from "../../lib/uuid";
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { SidebarProjectGroupingMode } from "@t2code/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
-import { CommonActions, NavigationContext, NavigationRouteContext, useNavigation } from "@react-navigation/native";
-import { use, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { BackHandler, Keyboard, Platform, Pressable, useWindowDimensions, View } from "react-native";
-import Animated, { runOnJS, useAnimatedStyle, useDerivedValue, useSharedValue, withTiming } from "react-native-reanimated";
+import {
+  CommonActions,
+  NavigationContext,
+  NavigationRouteContext,
+  useNavigation,
+} from "@react-navigation/native";
+import {
+  use,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import {
+  BackHandler,
+  Keyboard,
+  Platform,
+  Pressable,
+  useWindowDimensions,
+  View,
+} from "react-native";
+import Animated, {
+  runOnJS,
+  useAnimatedStyle,
+  useDerivedValue,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
-import { constrainAuxiliaryPaneWidth, deriveFileInspectorPaneLayout, alignListPaneToHinge, deriveLayout, type VerticalHinge, deriveWorkspacePaneLayout, isPrimarySidebarPinned, isWorkspaceListPath, nativeInspectorColumnWidth } from "../../lib/layout";
+import {
+  constrainAuxiliaryPaneWidth,
+  deriveFileInspectorPaneLayout,
+  alignListPaneToHinge,
+  deriveLayout,
+  type VerticalHinge,
+  deriveWorkspacePaneLayout,
+  isPrimarySidebarPinned,
+  isWorkspaceListPath,
+  nativeInspectorColumnWidth,
+} from "../../lib/layout";
 import type { ThreadListFilters } from "../../persistence/mobile-preferences";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useProjects } from "../../state/entities";
@@ -24,35 +71,74 @@ import { environmentThreadShells } from "../../state/threads";
 import { withKnownPullRequestSummary } from "../../state/use-thread-pr";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { workspaceConnections } from "../../state/workspace";
-import { DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS, resolveMobileProjectGroupingSettings } from "../../state/project-grouping";
-import { parseActiveThreadPath, useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
+import {
+  DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS,
+  resolveMobileProjectGroupingSettings,
+} from "../../state/project-grouping";
+import {
+  parseActiveThreadPath,
+  useHardwareKeyboardCommand,
+} from "../keyboard/hardwareKeyboardCommands";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { useEnabledNavigationTabs } from "./workspace/navigation-tabs";
 import { floatingTabsMetrics } from "./workspace/floating-workspace-tabs";
-import { AndroidWorkspaceNavigation, FloatingWorkspaceTabs, ANDROID_WORKSPACE_RAIL_WIDTH } from "./workspace/AndroidWorkspaceNavigation";
-import { selectWorkspaceDetail, type WorkspaceDetail, type WorkspaceDetailSheet } from "./workspace/workspace-detail-selection";
+import {
+  AndroidWorkspaceNavigation,
+  FloatingWorkspaceTabs,
+  ANDROID_WORKSPACE_RAIL_WIDTH,
+} from "./workspace/AndroidWorkspaceNavigation";
+import {
+  selectWorkspaceDetail,
+  type WorkspaceDetail,
+  type WorkspaceDetailSheet,
+} from "./workspace/workspace-detail-selection";
 import { startOpeningDetail } from "./workspace/useSelectWorkspaceDetail";
-import { useWorkspaceTabControls, useWorkspaceTabsSelector } from "./workspace/WorkspaceTabsContext";
+import {
+  useWorkspaceTabControls,
+  useWorkspaceTabsSelector,
+} from "./workspace/WorkspaceTabsContext";
 import { HomeListOptionsProvider } from "../home/home-list-options";
 import { buildHomeProjectScopes, resolveHomeProjectFilterScope } from "../home/homeThreadList";
-import { newTaskDestination, newTaskFilteredProject, newTaskListEnvironmentId } from "../threads/new-task-project-selection";
+import {
+  newTaskDestination,
+  newTaskFilteredProject,
+  newTaskListEnvironmentId,
+} from "../threads/new-task-project-selection";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
 import { PaneContext } from "../../components/ui/Pane";
 import { WORKSPACE_PANE_TIMING } from "./workspace-pane-animation";
 import { WorkspaceInspectorPane } from "./workspace-inspector-pane";
 import { WorkspaceInspectorSheet } from "./workspace-inspector-sheet";
 import type { InspectorContent } from "./inspector-panes";
-import { WorkspaceContentWidthContext, WorkspaceSettledContentWidthContext } from "./workspace-content-width";
-import { NativeWorkspaceModeContext, NativeWorkspaceInspectorContext } from "../../native/v5-workspace-context";
+import {
+  WorkspaceContentWidthContext,
+  WorkspaceSettledContentWidthContext,
+} from "./workspace-content-width";
+import {
+  NativeWorkspaceModeContext,
+  NativeWorkspaceInspectorContext,
+} from "../../native/v5-workspace-context";
 
 import { useNativeLayoutMetrics } from "../../native/native-layout-metrics";
 import { AndroidHingeObserver } from "../../native/AndroidHingeObserver";
 import { WindowHingeContext } from "../../native/window-hinge-context";
 import { useAndroidWorkspaceRoot } from "./workspace/AndroidWorkspaceTabsProvider";
 import { dispatchRootStackReset, rootStackState } from "../../lib/root-stack-reset";
-import { currentWorkspaceSelections, markWorkspaceThreadReopened, workspaceSelectionCheck } from "./workspace/workspace-selection-store";
-import { threadReopenedByTab, workspaceTabColumns, workspaceTabNavigationState } from "./workspace/workspace-tab-navigation";
-import { workspaceTabOf, workspaceUsesColumns, type WorkspaceTab } from "./workspace/workspace-tabs-state";
+import {
+  currentWorkspaceSelections,
+  markWorkspaceThreadReopened,
+  workspaceSelectionCheck,
+} from "./workspace/workspace-selection-store";
+import {
+  threadReopenedByTab,
+  workspaceTabColumns,
+  workspaceTabNavigationState,
+} from "./workspace/workspace-tab-navigation";
+import {
+  workspaceTabOf,
+  workspaceUsesColumns,
+  type WorkspaceTab,
+} from "./workspace/workspace-tabs-state";
 import { workspaceRoutesOf, workspaceTabRoutesOf } from "./workspace-overlay-routes";
 import { SettingsWorkspaceLayout } from "../settings/SettingsWorkspaceLayout";
 import { WorkspaceThreadSidebar } from "./workspace/WorkspaceThreadSidebar";

@@ -1,4 +1,4 @@
-import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
+import { parseScopedThreadKey } from "@t2code/client-runtime/environment";
 
 import { useRightPanelStore } from "../../rightPanelStore";
 import { threadPopoutWindow } from "../../threadPopoutStore";

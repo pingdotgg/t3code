@@ -7,7 +7,11 @@ import { createPreviewTunnelUrlReader } from "@t2code/client-runtime/state/previ
 import { resolveDeviceHubAccess } from "@t2code/client-runtime/state/deviceHubAccess";
 import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { allowsPreviewTunnel } from "@t2code/contracts/managedPolicy";
-import type { PreviewEvent, PreviewListResult, PreviewSessionSnapshot } from "@t2code/contracts/preview";
+import type {
+  PreviewEvent,
+  PreviewListResult,
+  PreviewSessionSnapshot,
+} from "@t2code/contracts/preview";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

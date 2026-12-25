@@ -1,6 +1,10 @@
 import { scopedThreadKey } from "@t2code/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
-import type { PreviewEvent, PreviewListResult, PreviewSessionSnapshot } from "@t2code/contracts/preview";
+import type {
+  PreviewEvent,
+  PreviewListResult,
+  PreviewSessionSnapshot,
+} from "@t2code/contracts/preview";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";

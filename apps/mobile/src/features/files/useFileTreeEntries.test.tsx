@@ -1,5 +1,9 @@
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { ProjectListEntriesError, type ProjectEntry, type ProjectListEntriesResult } from "@t2code/contracts/project";
+import {
+  ProjectListEntriesError,
+  type ProjectEntry,
+  type ProjectListEntriesResult,
+} from "@t2code/contracts/project";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";

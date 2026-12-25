@@ -1,5 +1,9 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { deviceToolUpdateOwnership, deviceToolUpdatePolicy, deviceToolVersionLabels } from "@t2code/client-runtime/state/device";
+import {
+  deviceToolUpdateOwnership,
+  deviceToolUpdatePolicy,
+  deviceToolVersionLabels,
+} from "@t2code/client-runtime/state/device";
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
@@ -26,7 +30,11 @@ import { alert, impactHaptic } from "../../ui/uikit.ts";
 import { browserInk, RoundButton } from "../browser/BrowserChrome.tsx";
 import { DeviceStreamWebView, type DeviceStreamRef } from "./DeviceStreamWebView.tsx";
 import { createShakeDetector } from "./shakeDetector.ts";
-import { selectedThreadDevicePreview, threadDevicePreviews, type ThreadDevicePreview } from "./threadDevicePreviews.ts";
+import {
+  selectedThreadDevicePreview,
+  threadDevicePreviews,
+  type ThreadDevicePreview,
+} from "./threadDevicePreviews.ts";
 
 let nextViewerId = 0;
 

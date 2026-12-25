@@ -1,4 +1,4 @@
-import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
+import { formatConjunctionList } from "@t2code/client-runtime/list-format";
 import { mSource, msg, part, plural } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";

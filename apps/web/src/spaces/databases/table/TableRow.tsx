@@ -1,5 +1,5 @@
 import { memo } from "react";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceCellValue, SpaceDatabaseRow, SpaceRelatedPage } from "@t2code/contracts/spaces";
 
 import type { GridEditStore } from "./gridEditStore";

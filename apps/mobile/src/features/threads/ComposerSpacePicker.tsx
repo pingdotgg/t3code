@@ -1,5 +1,5 @@
 import { useMessages, msg, useGT, T, Var } from "gt-react-native";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceSearchWindow } from "@t2code/client-runtime/spaces";
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, Switch, View } from "react-native";

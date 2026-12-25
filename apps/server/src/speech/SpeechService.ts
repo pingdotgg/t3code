@@ -1,4 +1,13 @@
-import { SPEECH_STREAM_MAX_CHUNK_BYTES, type EnvironmentSpeechModel, type EnvironmentSpeechModelDownload, type EnvironmentSpeechStatus, type SpeechAcceleration, type SpeechAudioEncoding, type SpeechModelUnloadTimeout, type SpeechTranscriptionOptions } from "@t2code/contracts/speech";
+import {
+  SPEECH_STREAM_MAX_CHUNK_BYTES,
+  type EnvironmentSpeechModel,
+  type EnvironmentSpeechModelDownload,
+  type EnvironmentSpeechStatus,
+  type SpeechAcceleration,
+  type SpeechAudioEncoding,
+  type SpeechModelUnloadTimeout,
+  type SpeechTranscriptionOptions,
+} from "@t2code/contracts/speech";
 import { makeVoiceDecoder } from "@t2code/shared/m4a";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { speechPcm16ToFloat32 } from "@t2code/shared/speech";
@@ -18,10 +27,20 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as ServerSettings from "../serverSettings.ts";
-import { makeSpeechTextCorrector, normalizeSpeechCustomWords, speechRecognitionWords } from "./customWords.ts";
+import {
+  makeSpeechTextCorrector,
+  normalizeSpeechCustomWords,
+  speechRecognitionWords,
+} from "./customWords.ts";
 import * as SpeechCleanupTagger from "./cleanup/CleanupTagger.ts";
 import { removeSpeechFillerWords } from "./fillerWords.ts";
-import { DEFAULT_SPEECH_MODEL_ID, effectiveSpeechLanguage, getSpeechModel, SPEECH_MODELS, type SpeechModel } from "./model.ts";
+import {
+  DEFAULT_SPEECH_MODEL_ID,
+  effectiveSpeechLanguage,
+  getSpeechModel,
+  SPEECH_MODELS,
+  type SpeechModel,
+} from "./model.ts";
 import { listNativeSpeechGpuDevices, loadNativeSpeechModel } from "./native.ts";
 import { nativeSpeechLanguage } from "./nativeLanguage.ts";
 import { SILERO_VAD } from "./silero.ts";

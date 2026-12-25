@@ -3,7 +3,18 @@ import type { VcsRef } from "@t2code/contracts/git";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
 import { dedupeRemoteBranchesWithLocalMatches } from "@t2code/shared/git";
-import { isWorktreeChangeBlocked, resolveBranchSelectionTarget, resolveDraftEnvModeAfterBranchChange, resolveEnvironmentSelectionAfterBranchChange, resolveBranchToolbarValue, resolveConfirmedSelectedRef, resolveLocalCheckoutBranchMismatch, sanitizeNewRefName, shouldIncludeBranchPickerItem, isBranchHoldCurrent } from "./BranchToolbar.logic";
+import {
+  isWorktreeChangeBlocked,
+  resolveBranchSelectionTarget,
+  resolveDraftEnvModeAfterBranchChange,
+  resolveEnvironmentSelectionAfterBranchChange,
+  resolveBranchToolbarValue,
+  resolveConfirmedSelectedRef,
+  resolveLocalCheckoutBranchMismatch,
+  sanitizeNewRefName,
+  shouldIncludeBranchPickerItem,
+  isBranchHoldCurrent,
+} from "./BranchToolbar.logic";
 
 describe("resolveDraftEnvModeAfterBranchChange", () => {
   it("switches to local mode when returning from an existing worktree to the main worktree", () => {

@@ -1,8 +1,19 @@
 import { mSource, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { type MarkedText, markedTextEnglish } from "../errors/translatable.ts";
-import { EnvironmentId, type EnvironmentId as EnvironmentIdType, type ThreadId, type ProjectId } from "@t2code/contracts/baseSchemas";
-import { GitActionProgressPhase, GitStackedAction, type GitActionProgressEvent, type GitRunStackedActionInput, type GitRunStackedActionResult } from "@t2code/contracts/git";
+import {
+  EnvironmentId,
+  type EnvironmentId as EnvironmentIdType,
+  type ThreadId,
+  type ProjectId,
+} from "@t2code/contracts/baseSchemas";
+import {
+  GitActionProgressPhase,
+  GitStackedAction,
+  type GitActionProgressEvent,
+  type GitRunStackedActionInput,
+  type GitRunStackedActionResult,
+} from "@t2code/contracts/git";
 import { WS_METHODS } from "@t2code/contracts/rpc";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -16,7 +27,12 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { runStreamGuarded, RpcPermissionGuard } from "../rpc/client.ts";
-import { createRuntimeCommand, runStreamInEnvironment, type AtomCommand, type AtomCommandResult } from "./runtime.ts";
+import {
+  createRuntimeCommand,
+  runStreamInEnvironment,
+  type AtomCommand,
+  type AtomCommandResult,
+} from "./runtime.ts";
 import { createCommandPermissions } from "./commandPermissions.ts";
 import { vcsCommandScheduler } from "./vcsCommandScheduler.ts";
 import { invalidateCachedVcsRefs } from "./vcsRefInvalidation.ts";

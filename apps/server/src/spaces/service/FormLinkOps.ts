@@ -1,4 +1,8 @@
-import type { SpaceFormLink, SpaceFormLinkId, SpaceFormLinkTarget } from "@t2code/contracts";
+import type {
+  SpaceFormLink,
+  SpaceFormLinkId,
+  SpaceFormLinkTarget,
+} from "@t2code/contracts/spaceFormLink";
 import * as Effect from "effect/Effect";
 
 import * as FormLinks from "../FormLinks.ts";

@@ -1,4 +1,16 @@
-import { SpeechSynthesisProvider, SpeechSynthesisRequest, SpeechSynthesisCatalog, SpeechSynthesisError, SpeechSynthesisModelRequest, SpeechSynthesisPrepareRequest, SpeechSynthesisStream, SpeechMath, SpeechMathRequest, SpeechSynthesisTimings, SpeechSynthesisTimingsRequest } from "./readAloud.ts";
+import {
+  SpeechSynthesisProvider,
+  SpeechSynthesisRequest,
+  SpeechSynthesisCatalog,
+  SpeechSynthesisError,
+  SpeechSynthesisModelRequest,
+  SpeechSynthesisPrepareRequest,
+  SpeechSynthesisStream,
+  SpeechMath,
+  SpeechMathRequest,
+  SpeechSynthesisTimings,
+  SpeechSynthesisTimingsRequest,
+} from "./readAloud.ts";
 import { BrowserLinkTarget } from "./settings.ts";
 import * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
@@ -11,17 +23,106 @@ import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
-import { AuthAccessTokenResult, AuthBrowserSessionRequest, AuthBrowserSessionResult, AuthCreatePairingCredentialInput, AuthMcpApprovalDecisionRequest, AuthMcpApprovalDetails, AuthMcpApprovalError, AuthMcpApprovalRedirect, AuthMcpAuthorizationRequest, AuthMcpAuthorizationServerMetadata, AuthMcpClientRegistration, AuthMcpProtectedResourceMetadata, AuthMcpRegisteredClient, AuthMcpRegistrationError, AuthMcpTokenError, AuthMcpRevokeRequest, AuthMcpTokenRequest, AuthMcpTokenResult, AuthPairingCredentialResult, AuthRevokeClientSessionInput, AuthRevokePairingLinkInput, AuthApproveConnectDeviceInput, AuthApproveConnectDeviceResult, AuthRevokeConnectDeviceInput, AuthRevokeConnectDeviceResult, AuthEnvironmentScope, AuthTokenExchangeRequest, AuthSessionState, AuthWebSocketTicketParams, AuthWebSocketTicketResult, ServerAuthSessionMethod } from "./auth.ts";
-import { EnvironmentConnectHealthEndpoint, EnvironmentConnectMintCredentialEndpoint, EnvironmentHttpCloudErrors, EnvironmentHttpForbiddenError, EnvironmentHttpInternalServerError, EnvironmentHttpUnauthorizedError, EnvironmentScopeRequiredError } from "./environmentConnectHttp.ts";
-import { ExecutionEnvironmentDescriptor, ORCHESTRATION_PROTOCOL_HEADER, ORCHESTRATION_PROTOCOL_VERSION_TEXT } from "./environment.ts";
-import { DpopFailureReason, AuthSessionId, ForwardCompatibleOptional, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { CloudSpeechApiKey, CloudSpeechError, CloudSpeechKeys, CloudSpeechModelId, CloudSpeechModels, CloudSpeechProvider, OpenRouterSignIn, OpenRouterSignInCode, OpenRouterSignInError, OpenRouterSignInRequest, OpenRouterSignInStatus, OpenRouterSignInStatusRequest, EnvironmentSpeechAccelerationRequest, EnvironmentSpeechModelLinkRequest, EnvironmentSpeechModelRequest, EnvironmentSpeechModelDownload, EnvironmentSpeechModels, EnvironmentSpeechModelUnloadTimeoutRequest, EnvironmentSpeechPostProcessingRequest, EnvironmentSpeechPostProcessingResult, EnvironmentSpeechStatus, EnvironmentSpeechTranscriptionResult } from "./speech.ts";
+import {
+  AuthAccessTokenResult,
+  AuthBrowserSessionRequest,
+  AuthBrowserSessionResult,
+  AuthCreatePairingCredentialInput,
+  AuthMcpApprovalDecisionRequest,
+  AuthMcpApprovalDetails,
+  AuthMcpApprovalError,
+  AuthMcpApprovalRedirect,
+  AuthMcpAuthorizationRequest,
+  AuthMcpAuthorizationServerMetadata,
+  AuthMcpClientRegistration,
+  AuthMcpProtectedResourceMetadata,
+  AuthMcpRegisteredClient,
+  AuthMcpRegistrationError,
+  AuthMcpTokenError,
+  AuthMcpRevokeRequest,
+  AuthMcpTokenRequest,
+  AuthMcpTokenResult,
+  AuthPairingCredentialResult,
+  AuthRevokeClientSessionInput,
+  AuthRevokePairingLinkInput,
+  AuthApproveConnectDeviceInput,
+  AuthApproveConnectDeviceResult,
+  AuthRevokeConnectDeviceInput,
+  AuthRevokeConnectDeviceResult,
+  AuthEnvironmentScope,
+  AuthTokenExchangeRequest,
+  AuthSessionState,
+  AuthWebSocketTicketParams,
+  AuthWebSocketTicketResult,
+  ServerAuthSessionMethod,
+} from "./auth.ts";
+import {
+  EnvironmentConnectHealthEndpoint,
+  EnvironmentConnectMintCredentialEndpoint,
+  EnvironmentHttpCloudErrors,
+  EnvironmentHttpForbiddenError,
+  EnvironmentHttpInternalServerError,
+  EnvironmentHttpUnauthorizedError,
+  EnvironmentScopeRequiredError,
+} from "./environmentConnectHttp.ts";
+import {
+  ExecutionEnvironmentDescriptor,
+  ORCHESTRATION_PROTOCOL_HEADER,
+  ORCHESTRATION_PROTOCOL_VERSION_TEXT,
+} from "./environment.ts";
+import {
+  DpopFailureReason,
+  AuthSessionId,
+  ForwardCompatibleOptional,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
+import {
+  CloudSpeechApiKey,
+  CloudSpeechError,
+  CloudSpeechKeys,
+  CloudSpeechModelId,
+  CloudSpeechModels,
+  CloudSpeechProvider,
+  OpenRouterSignIn,
+  OpenRouterSignInCode,
+  OpenRouterSignInError,
+  OpenRouterSignInRequest,
+  OpenRouterSignInStatus,
+  OpenRouterSignInStatusRequest,
+  EnvironmentSpeechAccelerationRequest,
+  EnvironmentSpeechModelLinkRequest,
+  EnvironmentSpeechModelRequest,
+  EnvironmentSpeechModelDownload,
+  EnvironmentSpeechModels,
+  EnvironmentSpeechModelUnloadTimeoutRequest,
+  EnvironmentSpeechPostProcessingRequest,
+  EnvironmentSpeechPostProcessingResult,
+  EnvironmentSpeechStatus,
+  EnvironmentSpeechTranscriptionResult,
+} from "./speech.ts";
 import { PeerLinkClientPairingCredential, PeerLinkClientPairingRequest } from "./peerLink.ts";
 import { SecretReference } from "./secretReference.ts";
-import { OrchestrationV2ShellHttpSnapshot, OrchestrationV2ShellResumable, OrchestrationV2ThreadBoundedSnapshot, OrchestrationV2ThreadDetailSnapshot, OrchestrationV2ThreadHistoryPage, OrchestrationV2ThreadTranscript } from "./orchestrationV2.ts";
+import {
+  OrchestrationV2ShellHttpSnapshot,
+  OrchestrationV2ShellResumable,
+  OrchestrationV2ThreadBoundedSnapshot,
+  OrchestrationV2ThreadDetailSnapshot,
+  OrchestrationV2ThreadHistoryPage,
+  OrchestrationV2ThreadTranscript,
+} from "./orchestrationV2.ts";
 import { Project, ProjectMutation, ProjectSnapshot } from "./project.ts";
-import { PullRequestDiffInput, PullRequestDiffResult, PullRequestOperationError, PullRequestUnavailableError } from "./pullRequest.ts";
-import { RelayEnvironmentConfigRequest, RelayEnvironmentLinkProof, RelayLinkProofRequest } from "./relay.ts";
+import {
+  PullRequestDiffInput,
+  PullRequestDiffResult,
+  PullRequestOperationError,
+  PullRequestUnavailableError,
+} from "./pullRequest.ts";
+import {
+  RelayEnvironmentConfigRequest,
+  RelayEnvironmentLinkProof,
+  RelayLinkProofRequest,
+} from "./relay.ts";
 
 const OptionalBearerHeaders = Schema.Struct({
   authorization: Schema.optionalKey(Schema.String),

@@ -2,7 +2,13 @@ import { mSource, msg, select, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t2code/contracts/environment";
-import { type OrchestrationV2ShellSnapshot, type OrchestrationV2ThreadFamily, type OrchestrationV2ThreadShell, isListedThreadLineage, isProviderNativeSubagentThread } from "@t2code/contracts/orchestrationV2";
+import {
+  type OrchestrationV2ShellSnapshot,
+  type OrchestrationV2ThreadFamily,
+  type OrchestrationV2ThreadShell,
+  isListedThreadLineage,
+  isProviderNativeSubagentThread,
+} from "@t2code/contracts/orchestrationV2";
 import { requestOutlivesRun } from "@t2code/shared/agentAwareness";
 import { backgroundWorkNeedsUserAction } from "@t2code/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
@@ -13,13 +19,26 @@ import { sameData, sameDataIgnoring } from "./sameData.ts";
 import { getShellArrayReplacementIndex } from "./shellReducer.ts";
 
 import type { EnvironmentThreadShell, PendingSubagentRequest } from "./models.ts";
-import { delegatedChildIsWorking, presentThreadShell, shellRuntime, threadFollowsConnection, threadRuntimeIsActive } from "./models.ts";
+import {
+  delegatedChildIsWorking,
+  presentThreadShell,
+  shellRuntime,
+  threadFollowsConnection,
+  threadRuntimeIsActive,
+} from "./models.ts";
 import { createListedThreadGroupsCache } from "./threadGroups.ts";
 import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import type { EnvironmentShellState } from "./shell.ts";
-import { arrayElementsEqual, parseProjectRefCollectionKey, parseThreadKey, projectRefCollectionKey, threadKey, threadRefsEqual } from "./entities.ts";
+import {
+  arrayElementsEqual,
+  parseProjectRefCollectionKey,
+  parseThreadKey,
+  projectRefCollectionKey,
+  threadKey,
+  threadRefsEqual,
+} from "./entities.ts";
 
 const EMPTY_THREADS: ReadonlyArray<OrchestrationV2ThreadShell> = Object.freeze([]);
 const EMPTY_SCOPED_THREAD_REFS: ReadonlyArray<ScopedThreadRef> = Object.freeze([]);

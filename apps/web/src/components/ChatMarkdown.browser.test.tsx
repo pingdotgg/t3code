@@ -243,9 +243,19 @@ vi.mock(import("../speech/readAloud"), async () => {
 
 import ChatMarkdown from "./ChatMarkdown";
 import { ChunkedMarkdown } from "./files/ChunkedMarkdown";
-import { chatMarkdownClipboardPayload, serializeRenderedMarkdownFragment, serializeTableElementForChat, serializeTableElementToCsv, serializeTableElementToHtml } from "@t2code/shared/markdownClipboard";
+import {
+  chatMarkdownClipboardPayload,
+  serializeRenderedMarkdownFragment,
+  serializeTableElementForChat,
+  serializeTableElementToCsv,
+  serializeTableElementToHtml,
+} from "@t2code/shared/markdownClipboard";
 import { readAloudController } from "../speech/readAloud";
-import { jumpReadAloudOnClick, readAloudHighlightRoot, readAloudSourceAt } from "../speech/readAloudHighlight";
+import {
+  jumpReadAloudOnClick,
+  readAloudHighlightRoot,
+  readAloudSourceAt,
+} from "../speech/readAloudHighlight";
 
 it("paints the block and the repeated word being read aloud, and clears them on stop", async () => {
   const markdown =
@@ -481,10 +491,10 @@ it("highlights an inline-code path inside a link label as written", async () => 
   expect(spoken).toBe("See /tmp/a.ts then a.ts.");
   const pathAt = spoken.indexOf("/tmp/a.ts");
   await act(() => readAloudWords.emit({ start: pathAt, end: pathAt + "/tmp/a.ts".length }));
-  expect([...(CSS.highlights.get("t3-read-aloud-word") ?? [])].map(String)).toEqual(["/tmp/a.ts"]);
+  expect([...(CSS.highlights.get("t2-read-aloud-word") ?? [])].map(String)).toEqual(["/tmp/a.ts"]);
   const fileAt = spoken.lastIndexOf("a.ts");
   await act(() => readAloudWords.emit({ start: fileAt, end: fileAt + "a.ts".length }));
-  expect([...(CSS.highlights.get("t3-read-aloud-word") ?? [])].map(String)).toEqual(["a.ts"]);
+  expect([...(CSS.highlights.get("t2-read-aloud-word") ?? [])].map(String)).toEqual(["a.ts"]);
   readAloudController.stop();
   await reading;
 });

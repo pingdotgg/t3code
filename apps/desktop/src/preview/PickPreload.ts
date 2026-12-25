@@ -1,12 +1,31 @@
 // oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- This isolated Electron preload does not run inside an Effect runtime.
 import { ipcRenderer } from "electron";
 import { matchesKeybindingShortcut, resolveEventKeys } from "@t2code/shared/keybindingMatching";
-import type { DesktopPreviewAnnotationTheme, DesktopPreviewAnnotationVoiceConfig, DesktopPreviewAnnotationVoiceEvent, DesktopPreviewAnnotationVoiceState, PickedElementPayload, PickedElementStackFrame, PreviewAnnotationPayload, PreviewAnnotationPoint, PreviewAnnotationRect, PreviewAnnotationRegionTarget, PreviewAnnotationStrokeTarget, PreviewAnnotationStyleChange, PreviewAnnotationSubmission } from "@t2code/contracts/ipc";
-import type { DesktopPreviewAnnotationTheme, DesktopPreviewAnnotationVoiceConfig, DesktopPreviewAnnotationVoiceEvent, DesktopPreviewAnnotationVoiceState, PickedElementPayload, PickedElementStackFrame, PreviewAnnotationPayload, PreviewAnnotationPoint, PreviewAnnotationRect, PreviewAnnotationRegionTarget, PreviewAnnotationStrokeTarget, PreviewAnnotationStyleChange, PreviewAnnotationSubmission } from "@t2code/contracts";
+import type {
+  DesktopPreviewAnnotationTheme,
+  DesktopPreviewAnnotationVoiceConfig,
+  DesktopPreviewAnnotationVoiceEvent,
+  DesktopPreviewAnnotationVoiceState,
+  PickedElementPayload,
+  PickedElementStackFrame,
+  PreviewAnnotationPayload,
+  PreviewAnnotationPoint,
+  PreviewAnnotationRect,
+  PreviewAnnotationRegionTarget,
+  PreviewAnnotationStrokeTarget,
+  PreviewAnnotationStyleChange,
+  PreviewAnnotationSubmission,
+} from "@t2code/contracts/ipc";
 
 import { createAnnotationIdSource } from "./AnnotationIds.ts";
 import { resolveAnnotationSubmission } from "./AnnotationKeyboard.ts";
-import { addStrokePoint, openStrokePath, startStroke, strokeBounds, type StrokeGeometry } from "./AnnotationStroke.ts";
+import {
+  addStrokePoint,
+  openStrokePath,
+  startStroke,
+  strokeBounds,
+  type StrokeGeometry,
+} from "./AnnotationStroke.ts";
 import { previewAnnotationStyles } from "./AnnotationStyles.generated.ts";
 import { pageWorld } from "./PageWorldBridge.ts";
 import { pickElementAtPoint } from "./PickTarget.ts";
@@ -14,7 +33,25 @@ import { withoutPreviewAssetToken } from "./PreviewAssetUrl.ts";
 import { installRecordingCursor } from "./RecordingCursor.ts";
 import { createSvg } from "./SvgIcon.ts";
 import { DEFAULT_RECORDING_INPUT_OPTIONS } from "./RecordingInput.ts";
-import { ANNOTATION_CAPTURED_CHANNEL, ANNOTATION_SEND_ENABLED_CHANNEL, ANNOTATION_THEME_CHANNEL, ANNOTATION_VOICE_EVENT_CHANNEL, ANNOTATION_VOICE_STATE_CHANNEL, CANCEL_PICK_CHANNEL, ELEMENT_PICKED_CHANNEL, HUMAN_INPUT_CHANNEL, POINTER_DOWN_HOST_CHANNEL, PAGE_UNHANDLED_SHORTCUT_CHANNEL, RECORDING_CURSOR_CHANNEL, RECORDING_POINTER_CHANNEL, RECORDING_KEY_CHANNEL, RECORDING_INPUT_CHANNEL, RECORDING_CONTROLLER_CHANNEL, START_PICK_CHANNEL, THUMB_PRESS_CHANNEL } from "./GuestProtocol.ts";
+import {
+  ANNOTATION_CAPTURED_CHANNEL,
+  ANNOTATION_SEND_ENABLED_CHANNEL,
+  ANNOTATION_THEME_CHANNEL,
+  ANNOTATION_VOICE_EVENT_CHANNEL,
+  ANNOTATION_VOICE_STATE_CHANNEL,
+  CANCEL_PICK_CHANNEL,
+  ELEMENT_PICKED_CHANNEL,
+  HUMAN_INPUT_CHANNEL,
+  POINTER_DOWN_HOST_CHANNEL,
+  PAGE_UNHANDLED_SHORTCUT_CHANNEL,
+  RECORDING_CURSOR_CHANNEL,
+  RECORDING_POINTER_CHANNEL,
+  RECORDING_KEY_CHANNEL,
+  RECORDING_INPUT_CHANNEL,
+  RECORDING_CONTROLLER_CHANNEL,
+  START_PICK_CHANNEL,
+  THUMB_PRESS_CHANNEL,
+} from "./GuestProtocol.ts";
 const OVERLAY_ATTRIBUTE = "data-t2code-annotation-ui";
 const INPUT_LAYER_ATTRIBUTE = "data-t2code-annotation-input";
 const Z_INDEX_OVERLAY = 2147483646;

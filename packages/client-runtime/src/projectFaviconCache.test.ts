@@ -1,7 +1,15 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 
-import { createProjectFaviconCache, createProjectFaviconImageLoader, PROJECT_FAVICON_CACHE_MAX_BYTES, PROJECT_FAVICON_CACHE_MAX_ENTRIES, PROJECT_FAVICON_MAX_DATA_URL_LENGTH, type ProjectFaviconEntry, type ProjectFaviconStorage } from "./projectFaviconCache.ts";
+import {
+  createProjectFaviconCache,
+  createProjectFaviconImageLoader,
+  PROJECT_FAVICON_CACHE_MAX_BYTES,
+  PROJECT_FAVICON_CACHE_MAX_ENTRIES,
+  PROJECT_FAVICON_MAX_DATA_URL_LENGTH,
+  type ProjectFaviconEntry,
+  type ProjectFaviconStorage,
+} from "./projectFaviconCache.ts";
 
 const target = { environmentId: EnvironmentId.make("remote"), cwd: "/workspace" };
 const url = "https://remote.test/api/assets/token-a/vabc-icon.svg";

@@ -8,7 +8,7 @@ it("describes a real error by its class and app frames, and a missing one not at
 
   const error = new TypeError("private message");
   error.stack =
-    "TypeError: private message\n    at open (https://app.t3.codes/assets/index-abc.js:12:3)";
+    "TypeError: private message\n    at open (https://app.t2.codes/assets/index-abc.js:12:3)";
   expect(describeClientError(error)).toEqual({
     errorTag: "TypeError",
     appFrames: ["assets/index-abc.js:12"],

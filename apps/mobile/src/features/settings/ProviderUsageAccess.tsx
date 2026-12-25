@@ -1,14 +1,14 @@
-import { usageAccessReadsSentence } from "@t3tools/client-runtime/state/usage-access";
+import { usageAccessReadsSentence } from "@t2code/client-runtime/state/usage-access";
 import {
   type ProviderInstanceConfig,
   withProviderUsageAccess,
-} from "@t3tools/contracts/providerInstance";
+} from "@t2code/contracts/providerInstance";
 import { useGT, useMessages } from "gt-react-native";
 
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 
-/** Whether T3 Code may read an agent's usage, and what it reads. */
+/** Whether T2 Code may read an agent's usage, and what it reads. */
 export function ProviderUsageAccess(props: {
   readonly instance: ProviderInstanceConfig;
   readonly disabled: boolean;

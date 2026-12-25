@@ -3,7 +3,11 @@ import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { useState } from "react";
 import { type ComposerSubmissionIntent } from "../../composer-logic";
 import { type SessionPhase, type Thread } from "../../types";
-import { createLocalDispatchSnapshot, hasServerAcknowledgedLocalDispatch, type LocalDispatchSnapshot } from "../ChatView.logic";
+import {
+  createLocalDispatchSnapshot,
+  hasServerAcknowledgedLocalDispatch,
+  type LocalDispatchSnapshot,
+} from "../ChatView.logic";
 
 export function useLocalDispatchState(input: {
   environmentId: EnvironmentId;

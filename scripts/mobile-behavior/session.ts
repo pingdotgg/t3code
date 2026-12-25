@@ -15,7 +15,13 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcess from "effect/process/ChildProcess";
 
 import { APP_ID, DeviceError, makeDevice, SCHEME, type ProbeState } from "./device.ts";
-import { freePort, spawnLogged, startEnvironment, uuid, type EnvironmentOptions } from "./environment.ts";
+import {
+  freePort,
+  spawnLogged,
+  startEnvironment,
+  uuid,
+  type EnvironmentOptions,
+} from "./environment.ts";
 import { serveReleaseBytecode } from "./release-bytecode.ts";
 
 const REPO_ROOT = NodePath.resolve(import.meta.dirname, "../..");

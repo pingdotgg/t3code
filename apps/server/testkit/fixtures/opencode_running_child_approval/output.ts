@@ -2,7 +2,15 @@ import { assert } from "@effect/vitest";
 import type { ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import { assertAssistantTextIncludes, assertBaseProjection, assertChildApprovalShowsOnParent, assertSemanticProjectionIntegrity, assertUserMessagesInclude, OPENCODE_SUBAGENT_PROMPT, projectionFor } from "../shared.ts";
+import {
+  assertAssistantTextIncludes,
+  assertBaseProjection,
+  assertChildApprovalShowsOnParent,
+  assertSemanticProjectionIntegrity,
+  assertUserMessagesInclude,
+  OPENCODE_SUBAGENT_PROMPT,
+  projectionFor,
+} from "../shared.ts";
 import { OPENCODE_RUNNING_CHILD_APPROVAL_PENDING_SHELL_KEY } from "./input.ts";
 
 export function assertOpenCodeRunningChildApprovalOutput(

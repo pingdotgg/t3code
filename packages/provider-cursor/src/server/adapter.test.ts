@@ -4,9 +4,21 @@ import * as NodeHttp from "node:http";
 import { Agent, type InteractionUpdate } from "@cursor/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { CheckpointId, EnvironmentId, MessageId, NodeId, ProviderSessionId, RunAttemptId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  CheckpointId,
+  EnvironmentId,
+  MessageId,
+  NodeId,
+  ProviderSessionId,
+  RunAttemptId,
+  RunId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import { type OrchestrationV2ProviderTurn, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import {
+  type OrchestrationV2ProviderTurn,
+  OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
 import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
@@ -16,7 +28,6 @@ import type * as ProviderContinuationRequests from "@t2code/provider-core/server
 import { spawnAndCollect } from "@t2code/provider-core/server/snapshotProbe";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { symlinksSupported } from "@t2code/shared/testing/symlinks";
-import { CheckpointId, EnvironmentId, MessageId, type ModelSelection, NodeId, type OrchestrationV2ProviderTurn, ProviderInstanceId, ProviderSessionId, RunAttemptId, RunId, ThreadId } from "@t2code/contracts";
 import { toolOutputImages } from "@t2code/shared/toolOutput";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";

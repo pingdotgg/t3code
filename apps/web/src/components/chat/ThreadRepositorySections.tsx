@@ -1,10 +1,28 @@
-import { addableTaskFolderRepositories, pinnableThreadRepositories, repositorySectionSummary, THREAD_REPOSITORY_SECTIONS_VISIBLE, threadChangedRepositories, threadRepositorySections, type ThreadRepositorySection, type ThreadRepositorySections as RepositorySections } from "@t2code/client-runtime/state/thread-repositories";
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  addableTaskFolderRepositories,
+  pinnableThreadRepositories,
+  repositorySectionSummary,
+  THREAD_REPOSITORY_SECTIONS_VISIBLE,
+  threadChangedRepositories,
+  threadRepositorySections,
+  type ThreadRepositorySection,
+  type ThreadRepositorySections as RepositorySections,
+} from "@t2code/client-runtime/state/thread-repositories";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { TaskFolder } from "@t2code/contracts/workspaceFolders";
 import { useAtomValue } from "@effect/atom-react";
-import { ChevronDownIcon, ChevronRightIcon, FolderGitIcon, PinOffIcon, PlusIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  FolderGitIcon,
+  PinOffIcon,
+  PlusIcon,
+} from "lucide-react";
 import { useMessages, msg, T, useGT } from "gt-react";
 import { memo, useState } from "react";
 
@@ -23,7 +41,11 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { useDiffTotalFormat } from "./DiffStatLabel";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
-import { THREAD_DETAILS_PANEL_CHEVRON_CLASS, THREAD_DETAILS_PANEL_ICON_CLASS, THREAD_DETAILS_PANEL_LABEL_CLASS } from "./threadDetailsPanelStyles";
+import {
+  THREAD_DETAILS_PANEL_CHEVRON_CLASS,
+  THREAD_DETAILS_PANEL_ICON_CLASS,
+  THREAD_DETAILS_PANEL_LABEL_CLASS,
+} from "./threadDetailsPanelStyles";
 
 interface ThreadRepositorySectionsProps {
   environmentId: EnvironmentId;

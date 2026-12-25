@@ -1,8 +1,24 @@
 import type { ProviderDriverKind } from "@t2code/contracts/providerInstance";
 
-import type { HttpTransferMeasurement, WebSocketTransferTotals } from "./NetworkTransferMeasurement.integration.ts";
-import { TRANSFER_HISTORY_MCP_RESULT_BYTES, TRANSFER_HISTORY_TOOLS_PER_TURN, TRANSFER_HISTORY_TURN_COUNT, TRANSFER_MEASURED_MCP_RESULT_BYTES, TRANSFER_MEASURED_TOOLS } from "./fixtures/transferBudget.ts";
-import { LONG_TURN_WORK_ROWS, SHELL_IDLE_SUBAGENTS, SHELL_SETTLED_THREADS, STALE_TODO_LIVE_ROWS, STALE_TODO_SETTLED_RUNS, STALE_TODO_SUBAGENTS_PER_RUN } from "./TransferBudgetV2Fixture.integration.ts";
+import type {
+  HttpTransferMeasurement,
+  WebSocketTransferTotals,
+} from "./NetworkTransferMeasurement.integration.ts";
+import {
+  TRANSFER_HISTORY_MCP_RESULT_BYTES,
+  TRANSFER_HISTORY_TOOLS_PER_TURN,
+  TRANSFER_HISTORY_TURN_COUNT,
+  TRANSFER_MEASURED_MCP_RESULT_BYTES,
+  TRANSFER_MEASURED_TOOLS,
+} from "./fixtures/transferBudget.ts";
+import {
+  LONG_TURN_WORK_ROWS,
+  SHELL_IDLE_SUBAGENTS,
+  SHELL_SETTLED_THREADS,
+  STALE_TODO_LIVE_ROWS,
+  STALE_TODO_SETTLED_RUNS,
+  STALE_TODO_SUBAGENTS_PER_RUN,
+} from "./TransferBudgetV2Fixture.integration.ts";
 
 export interface WebSocketCatchUpMeasurement extends WebSocketTransferTotals {
   readonly mode: "replay" | "snapshot";

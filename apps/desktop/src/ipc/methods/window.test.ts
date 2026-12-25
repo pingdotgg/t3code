@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { ManagedPolicyLimits } from "@t2code/contracts/managedPolicy";
-import { EDITORS, REMOTE_CAPABLE_EDITOR_IDS } from "@t2code/contracts";
+import { EDITORS, REMOTE_CAPABLE_EDITOR_IDS } from "@t2code/contracts/editor";
 import { resolveEditorCommand } from "@t2code/shared/editor";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { makePathDirectoryListings, PathDirectoryListings } from "@t2code/shared/shell";
@@ -26,7 +26,14 @@ import * as ElectronDialog from "../../electron/ElectronDialog.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
-import { getLocalEnvironmentBootstraps, installRelayTelemetryEnabled, probeRemoteEditors, readMedia, syncHtmlFullscreen, toLocalBackendPath } from "./window.ts";
+import {
+  getLocalEnvironmentBootstraps,
+  installRelayTelemetryEnabled,
+  probeRemoteEditors,
+  readMedia,
+  syncHtmlFullscreen,
+  toLocalBackendPath,
+} from "./window.ts";
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import { pickFolder } from "./window.ts";
 

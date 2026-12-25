@@ -24,13 +24,32 @@ import * as Tracer from "effect/Tracer";
 import type { ConnectionCatalogEntry, ConnectionRoute } from "./catalog.ts";
 import * as Connectivity from "./connectivity.ts";
 import * as ConnectionDriver from "./driver.ts";
-import { type ConnectionAttemptError, type ConnectionTarget, ConnectionTransientError, type NetworkStatus, NO_REFUSED_ROUTES, type PreparedConnection, type SupervisorConnectionState } from "./model.ts";
+import {
+  type ConnectionAttemptError,
+  type ConnectionTarget,
+  ConnectionTransientError,
+  type NetworkStatus,
+  NO_REFUSED_ROUTES,
+  type PreparedConnection,
+  type SupervisorConnectionState,
+} from "./model.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { ConnectionPersistenceError } from "../platform/persistence.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import { NETWORK_BLOCKING_HINT } from "../errors/network.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
-import { connectionRouteId, connectionRouteKind, connectionRoutes, type ConnectionRouteKind, entryWithLabel, entryWithRoutes, insertRoute, routeHttpBaseUrl, usableRoutes, type ReportedEndpoint } from "./routes.ts";
+import {
+  connectionRouteId,
+  connectionRouteKind,
+  connectionRoutes,
+  type ConnectionRouteKind,
+  entryWithLabel,
+  entryWithRoutes,
+  insertRoute,
+  routeHttpBaseUrl,
+  usableRoutes,
+  type ReportedEndpoint,
+} from "./routes.ts";
 
 const RETRY_BASE_DELAY_MS = 1_000;
 const LEARNED_ROUTE_SAVE_RETRY_DELAY_MS = 1_000;

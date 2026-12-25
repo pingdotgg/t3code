@@ -1,19 +1,48 @@
 import { resolveTextGenerationProvider } from "@t2code/client-runtime/provider-instance-settings";
 import type { ProjectId } from "@t2code/contracts/baseSchemas";
-import { DEFAULT_TEXT_GENERATION_MODEL, DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER } from "@t2code/contracts/model";
+import {
+  DEFAULT_TEXT_GENERATION_MODEL,
+  DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
+} from "@t2code/contracts/model";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import { defaultInstanceIdForDriver, ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import {
+  defaultInstanceIdForDriver,
+  ProviderDriverKind,
+  ProviderInstanceId,
+} from "@t2code/contracts/providerInstance";
 import type { ServerProvider } from "@t2code/contracts/server";
-import { type ServerSettings, type ClientSettings, UnifiedSettings } from "@t2code/contracts/settings";
-import { type CustomModelDefinition, createModelSelection, normalizeCustomModelSlug, readCustomModelEntries, resolveSelectableModel } from "@t2code/shared/model";
+import {
+  type ServerSettings,
+  type ClientSettings,
+  UnifiedSettings,
+} from "@t2code/contracts/settings";
+import {
+  type CustomModelDefinition,
+  createModelSelection,
+  normalizeCustomModelSlug,
+  readCustomModelEntries,
+  resolveSelectableModel,
+} from "@t2code/shared/model";
 import { getComposerProviderState } from "./components/chat/composerProviderState";
 import { resolveModelPreferences } from "@t2code/shared/serverSettings";
 import * as Arr from "effect/Array";
 import * as Equal from "effect/Equal";
 import * as Result from "effect/Result";
-import { getDefaultServerModel, getProviderModels, hasRuntimeModelCatalog, isRuntimeModelDefaultAlias, resolveSelectableProvider } from "./providerModels";
+import {
+  getDefaultServerModel,
+  getProviderModels,
+  hasRuntimeModelCatalog,
+  isRuntimeModelDefaultAlias,
+  resolveSelectableProvider,
+} from "./providerModels";
 import { ModelEsque } from "./components/chat/providerIconUtils";
-import { type ProviderInstanceEntry, deriveProviderInstanceEntries, NO_PROVIDER_MODEL_SELECTION, resolveDefaultProviderModelSelection, resolveProjectDefaultProviderModelSelection } from "./providerInstances";
+import {
+  type ProviderInstanceEntry,
+  deriveProviderInstanceEntries,
+  NO_PROVIDER_MODEL_SELECTION,
+  resolveDefaultProviderModelSelection,
+  resolveProjectDefaultProviderModelSelection,
+} from "./providerInstances";
 import { MAX_CUSTOM_MODEL_LENGTH } from "@t2code/client-runtime/custom-model-editor";
 import { sortModelsForProviderInstance } from "@t2code/client-runtime/model-ordering";
 import { resolveModelShortName } from "@t2code/client-runtime/provider-clients";

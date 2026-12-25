@@ -1,4 +1,5 @@
-import type { EnvironmentId, OrchestrationV2DomainEvent, ThreadId } from "@t2code/contracts";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent } from "@t2code/contracts/orchestrationV2";
 import type { SpacePageId } from "@t2code/contracts/spaces";
 import { PAGE_REFERENCES_MAX } from "../PageSessions.ts";
 

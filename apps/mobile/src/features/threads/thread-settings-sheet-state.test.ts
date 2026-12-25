@@ -8,8 +8,15 @@ import { getProviderOptionDescriptors } from "@t2code/shared/model";
 import type { ModelOption } from "../../lib/modelOptions";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { modelOptionMemoryAtom } from "../../state/use-composer-drafts";
-import { rememberModelOptions, withRememberedModelOptions } from "../../state/use-model-option-memory";
-import { canCommitPendingModel, favoriteCatalogModels, pendingModelAfterPress } from "./thread-settings-sheet-state";
+import {
+  rememberModelOptions,
+  withRememberedModelOptions,
+} from "../../state/use-model-option-memory";
+import {
+  canCommitPendingModel,
+  favoriteCatalogModels,
+  pendingModelAfterPress,
+} from "./thread-settings-sheet-state";
 
 function modelOption(
   model: string,

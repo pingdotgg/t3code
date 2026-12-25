@@ -1,5 +1,9 @@
 import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
-import type { PullRequestActivity, PullRequestDetail, PullRequestRef } from "@t2code/contracts/pullRequest";
+import type {
+  PullRequestActivity,
+  PullRequestDetail,
+  PullRequestRef,
+} from "@t2code/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";

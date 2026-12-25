@@ -2,7 +2,21 @@ import { assert } from "@effect/vitest";
 import type { ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import { assertAllRuntimeRequestsResolved, assertAssistantTextIncludes, assertBaseProjection, assertExecutionNodeKinds, assertRunOrdinals, assertRuntimeRequestCounts, assertRuntimeRequestKinds, assertSemanticProjectionIntegrity, assertTurnItemTypes, assertUserMessagesInclude, assertVisibleTurnItemsMirrorLocalTurnItems, PLAN_QUESTIONS_PROMPT, projectionFor } from "../shared.ts";
+import {
+  assertAllRuntimeRequestsResolved,
+  assertAssistantTextIncludes,
+  assertBaseProjection,
+  assertExecutionNodeKinds,
+  assertRunOrdinals,
+  assertRuntimeRequestCounts,
+  assertRuntimeRequestKinds,
+  assertSemanticProjectionIntegrity,
+  assertTurnItemTypes,
+  assertUserMessagesInclude,
+  assertVisibleTurnItemsMirrorLocalTurnItems,
+  PLAN_QUESTIONS_PROMPT,
+  projectionFor,
+} from "../shared.ts";
 
 export function assertPlanQuestionsOutputBase(
   result: OrchestratorV2ScenarioResult,

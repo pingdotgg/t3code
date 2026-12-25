@@ -4,16 +4,37 @@ import { ComposerContextLabel } from "./ComposerContextLabel";
 import { useRightPanelStore } from "../rightPanelStore";
 import { scopeProjectRef, scopeThreadRef } from "@t2code/client-runtime/environment";
 import { resolveCheckoutBranch } from "@t2code/client-runtime/checkout-branch";
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope } from "@t2code/contracts/auth";
-import { trimAsciiWhitespace, type EnvironmentId, type ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  trimAsciiWhitespace,
+  type EnvironmentId,
+  type ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import type { VcsRef } from "@t2code/contracts/git";
 import type { ContextMenuItem } from "@t2code/contracts/ipc";
 import { msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
 import { GitBranchIcon } from "lucide-react";
-import { useEffect, useEffectEvent, useImperativeHandle, useOptimistic, useRef, useState, useTransition, type MouseEvent as ReactMouseEvent, type Ref } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useImperativeHandle,
+  useOptimistic,
+  useRef,
+  useState,
+  useTransition,
+  type MouseEvent as ReactMouseEvent,
+  type Ref,
+} from "react";
 
-import { useComposerDraftStore, type ComposerThreadTarget, type DraftId } from "../composerDraftStore";
+import {
+  useComposerDraftStore,
+  type ComposerThreadTarget,
+  type DraftId,
+} from "../composerDraftStore";
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { readLocalApi } from "../localApi";
 import { useOpenPrLink } from "../lib/openPullRequestLink";
@@ -33,8 +54,30 @@ import { parsePullRequestReference } from "@t2code/client-runtime/pull-request-l
 import { getSourceControlPresentation } from "../sourceControlPresentation";
 import { changeRequestTermKind } from "./pullRequest/changeRequestTerm";
 import { useComposerMenuProps } from "./chat/composerEventScope";
-import { type BranchHold, deriveLocalBranchNameFromRemoteRef, isBranchHoldCurrent, isWorktreeChangeBlocked, resolveBranchTriggerLabel, resolveBranchToolbarPrBranch, resolveBranchSelectionTarget, resolveBranchToolbarValue, resolveConfirmedSelectedRef, resolveDefaultWorktreeBaseBranch, resolveDraftEnvModeAfterBranchChange, resolveEffectiveEnvMode, resolveEnvironmentSelectionAfterBranchChange, sanitizeNewRefName, shouldIncludeBranchPickerItem, toBranchActionErrorMessage } from "./BranchToolbar.logic";
-import { ThreadLinkedIssueBadgeControl, ThreadPullRequestBadgeControl, resolveDisplayedThreadPr, useThreadDisplayedPullRequest } from "./ThreadStatusIndicators";
+import {
+  type BranchHold,
+  deriveLocalBranchNameFromRemoteRef,
+  isBranchHoldCurrent,
+  isWorktreeChangeBlocked,
+  resolveBranchTriggerLabel,
+  resolveBranchToolbarPrBranch,
+  resolveBranchSelectionTarget,
+  resolveBranchToolbarValue,
+  resolveConfirmedSelectedRef,
+  resolveDefaultWorktreeBaseBranch,
+  resolveDraftEnvModeAfterBranchChange,
+  resolveEffectiveEnvMode,
+  resolveEnvironmentSelectionAfterBranchChange,
+  sanitizeNewRefName,
+  shouldIncludeBranchPickerItem,
+  toBranchActionErrorMessage,
+} from "./BranchToolbar.logic";
+import {
+  ThreadLinkedIssueBadgeControl,
+  ThreadPullRequestBadgeControl,
+  resolveDisplayedThreadPr,
+  useThreadDisplayedPullRequest,
+} from "./ThreadStatusIndicators";
 
 import { ComboboxItem, ComboboxTrigger } from "./ui/combobox";
 import { ComposerControl } from "./chat/ComposerControl";

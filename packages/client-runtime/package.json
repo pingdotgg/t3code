@@ -13,7 +13,7 @@
     "./provider-advanced": "./src/providerAdvanced.ts",
     "./created-pairing-links": "./src/createdPairingLinks.ts",
     "./cloud-link": "./src/cloudLink.ts",
-    "./t3-connect-state": "./src/t2ConnectState.ts",
+    "./t2-connect-state": "./src/t2ConnectState.ts",
     "./mobile-terminal-input": "./src/mobileTerminalInput.ts",
     "./mobile-thread-title": "./src/mobileThreadTitle.ts",
     "./list-format": "./src/listFormat.ts",
@@ -221,6 +221,10 @@
     "./state/context-window": "./src/state/contextWindow.ts",
     "./state/thread-subagents": "./src/state/threadSubagents.ts",
     "./state/thread-undo": "./src/state/threadUndo.ts",
+    "./state/send-later": {
+      "types": "./src/state/sendLater.ts",
+      "default": "./src/state/sendLater.ts"
+    },
     "./state/thread-settled": "./src/state/threadSettled.ts",
     "./state/thread-search": "./src/state/threadSearch.ts",
     "./state/thread-alert-kinds": "./src/state/threadAlertKinds.ts",
@@ -287,6 +291,22 @@
     "./provider-clients": "./src/providerClients.ts",
     "./provider-instance-ids": "./src/providerInstanceIds.ts",
     "./pull-request-references": "./src/pullRequestReferences.ts",
+    "./spaces": {
+      "types": "./src/spaces/index.ts",
+      "default": "./src/spaces/index.ts"
+    },
+    "./spaces-markdown": {
+      "types": "./src/spaces/markdownIndex.ts",
+      "default": "./src/spaces/markdownIndex.ts"
+    },
+    "./state/spaces": {
+      "types": "./src/state/spaces.ts",
+      "default": "./src/state/spaces.ts"
+    },
+    "./state/spaces-database-mutations": {
+      "types": "./src/state/spacesDatabaseMutations.ts",
+      "default": "./src/state/spacesDatabaseMutations.ts"
+    },
     "./composer-editor/rich-text": "./src/composerEditor/richText.ts",
     "./composer-editor/rich-text-doc": "./src/composerEditor/richTextDoc.ts",
     "./composer-editor/markdown-source": "./src/composerEditor/markdownSource.ts",

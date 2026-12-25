@@ -1,6 +1,12 @@
 import { RegistryContext } from "@effect/atom-react";
 import type { AgentSessionProjectCandidate } from "@t2code/contracts/agentSessions";
-import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope, AuthTerminalOperateScope, type AuthEnvironmentScope, type AuthSessionState } from "@t2code/contracts/auth";
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  AuthTerminalOperateScope,
+  type AuthEnvironmentScope,
+  type AuthSessionState,
+} from "@t2code/contracts/auth";
 import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import type { EnvironmentCloudLinkStateResult } from "@t2code/contracts/environmentHttp";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";

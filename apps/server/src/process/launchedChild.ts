@@ -4,7 +4,7 @@ import * as NodeEvents from "node:events";
 import * as NodeStream from "node:stream";
 
 import * as EffectNodeStream from "@effect/platform-node/NodeStream";
-import { exitSignalFromCause } from "@t3tools/shared/AgentScope";
+import { exitSignalFromCause } from "@t2code/shared/AgentScope";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";

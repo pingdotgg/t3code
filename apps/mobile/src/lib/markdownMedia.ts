@@ -1,8 +1,18 @@
-import { classifyMarkdownImageSource, markdownImageSourceFragment } from "@t2code/client-runtime/markdown-images";
-import { audioMimeTypeFromExtension, mediaMimeTypeFromExtension } from "@t2code/shared/mediaPreview";
+import {
+  classifyMarkdownImageSource,
+  markdownImageSourceFragment,
+} from "@t2code/client-runtime/markdown-images";
+import {
+  audioMimeTypeFromExtension,
+  mediaMimeTypeFromExtension,
+} from "@t2code/shared/mediaPreview";
 import { splitFilePathPosition } from "@t2code/shared/fileLinks";
 import { parseMarkdownFileLink } from "@t2code/shared/markdownLinks";
-import { mediaFileReference, mediaUrlReference, mediaReferenceFileName } from "@t2code/client-runtime/media-reference";
+import {
+  mediaFileReference,
+  mediaUrlReference,
+  mediaReferenceFileName,
+} from "@t2code/client-runtime/media-reference";
 import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { normalizeNativeMarkdownUrl, resolveMarkdownLinkPresentation } from "./markdownLinks";
 import { resolveMobileMarkdownMediaSource } from "./markdownMediaSource";

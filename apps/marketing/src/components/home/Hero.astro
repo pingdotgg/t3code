@@ -4,10 +4,8 @@ import desktopScreenshot from "../../assets/app-desktop.webp";
 import { messagesFor } from "../../i18n";
 import { type Locale, templateParts } from "../../i18n/locales";
 import { fitLines } from "../../lib/fitLines";
-import { MACSTORIES_AWARD } from "../../lib/macstories";
 import DownloadButtons from "./DownloadButtons.astro";
 import FloatingLogos from "./FloatingLogos.astro";
-import Laurel from "./Laurel.astro";
 import Phone from "./Phone.astro";
 
 interface Props {
@@ -27,23 +25,6 @@ const t = messagesFor(locale).home;
     <p data-rise style="--d:90ms">{templateParts(t.heroSub).map((part) => (typeof part === "string" ? part : <strong>{t.heroSubs}</strong>))}</p>
     <div class="actions">
       <div data-rise style="--d:180ms"><DownloadButtons locale={locale} withSource /></div>
-      <div class="award" data-rise style="--d:240ms">
-        <span class="wreath">
-          <Laurel side="left" />
-          <span>
-            <strong>{t.appOfTheYear}</strong>
-            <a href={MACSTORIES_AWARD.url} target="_blank" rel="noopener noreferrer">{MACSTORIES_AWARD.name}</a>
-          </span>
-          <Laurel side="right" />
-        </span>
-        <span class="said">
-          <q lang="en">{MACSTORIES_AWARD.heroQuote}</q>
-          <a class="who" href={MACSTORIES_AWARD.url} target="_blank" rel="noopener noreferrer">
-            <img src="/pfps/viticci.webp" alt="" width="22" height="22" />
-            Federico Viticci, MacStories
-          </a>
-        </span>
-      </div>
     </div>
   </div>
   <div class="hero-stage">

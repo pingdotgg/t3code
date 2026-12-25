@@ -1,6 +1,15 @@
+import { SPACE_FORM_LINK_CREDENTIAL_PREFIX } from "@t2code/contracts/spaceFormLink";
 import {
-  SPACE_FORM_LINK_CREDENTIAL_PREFIX,
   SPACE_PAGE_SHARE_ASSET_PARAM,
+  SPACE_PAGE_SHARE_ASSET_ROUTE,
+  SPACE_PAGE_SHARE_CURSOR_PARAM,
+  SPACE_PAGE_SHARE_HEADER,
+  SPACE_PAGE_SHARE_PAGE_PARAM,
+  SPACE_PAGE_SHARE_PAGE_ROUTE,
+  SPACE_PAGE_SHARE_PARAM,
+  SpaceSharedPage,
+} from "@t2code/contracts/spacePageShare";
+import {
   SPACE_PAGE_SHARE_BLOCK_PARAM,
   SPACE_PAGE_SHARE_DATABASE_QUERY_ROUTE,
   SPACE_PAGE_SHARE_DATABASE_ROUTE,
@@ -14,24 +23,21 @@ import {
   SpaceSharedDatabase,
   SpaceSharedDatabaseRowPage,
   SpaceSharedDatabaseWindow,
+} from "@t2code/contracts/spacePageShareDatabase";
+import {
   SPACE_FORM_SUBMISSION_MAX_BYTES,
   SPACE_PAGE_SHARE_FORM_ROUTE,
   SpaceSharedForm,
   SpaceSharedFormSubmission,
-  SPACE_PAGE_SHARE_ASSET_ROUTE,
-  SPACE_PAGE_SHARE_CURSOR_PARAM,
-  SPACE_PAGE_SHARE_HEADER,
-  SPACE_PAGE_SHARE_PAGE_PARAM,
-  SPACE_PAGE_SHARE_PAGE_ROUTE,
-  SPACE_PAGE_SHARE_PARAM,
-  SpaceSharedPage,
-} from "@t2code/contracts";
+} from "@t2code/contracts/spacePageShareForm";
 import * as C from "@t2code/contracts/spaces";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as ByteSize from "effect/ByteSize";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 
 import { assetFileResponse } from "../http.ts";

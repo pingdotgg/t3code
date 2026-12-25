@@ -1,9 +1,27 @@
-import { scopeProjectRef, scopeThreadRef, scopedThreadKey } from "@t2code/client-runtime/environment";
-import { EventId, MessageId, ProviderThreadId, RunId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import { ORCHESTRATION_V2_WS_METHODS, type OrchestrationV2ProviderThread, type OrchestrationV2ThreadLaunchInput } from "@t2code/contracts/orchestrationV2";
+import {
+  scopeProjectRef,
+  scopeThreadRef,
+  scopedThreadKey,
+} from "@t2code/client-runtime/environment";
+import {
+  EventId,
+  MessageId,
+  ProviderThreadId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ThreadLaunchInput,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { WS_METHODS } from "@t2code/contracts/rpc";
-import { COMPOSER_CONTEXT_CLIPBOARD_MIME, decodeComposerContextFragment } from "@t2code/shared/composerContextClipboard";
+import {
+  COMPOSER_CONTEXT_CLIPBOARD_MIME,
+  decodeComposerContextFragment,
+} from "@t2code/shared/composerContextClipboard";
 import { formatComposerContextReference } from "@t2code/shared/composerContextReferences";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -19,16 +37,40 @@ import "~/components/ChatView";
 import { deriveTimelineWorking } from "~/components/ChatView.logic";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "~/state/threads";
-import { composerFileNeedsReattach, DraftId, readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
+import {
+  composerFileNeedsReattach,
+  DraftId,
+  readComposerDraftPrompt,
+  useComposerDraftStore,
+} from "~/composerDraftStore";
 import { buildMessageContext } from "~/lib/composerContextRecords";
-import { forgetVoiceRecording, readVoiceRecording, saveVoiceRecording } from "~/lib/voiceRecordingStore";
-import { addPreparingComposerImages, removePreparingComposerImages } from "~/components/chat/preparingComposerImages";
+import {
+  forgetVoiceRecording,
+  readVoiceRecording,
+  saveVoiceRecording,
+} from "~/lib/voiceRecordingStore";
 import { PROMPT_STASH_STORAGE_KEY, usePromptStashStore } from "~/promptStashStore";
 import { useRightPanelStore } from "~/rightPanelStore";
+import {
+  addPreparingComposerImages,
+  removePreparingComposerImages,
+} from "~/components/chat/preparingComposerImages";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
 import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
-import { CLAUDE_PROVIDER, CODEX_PROVIDER, ENVIRONMENT_ID, PROJECT_ID, answerRpc, dispatchedCommands, installFakeEnvironment, pushThreadEvent, rejectPendingCommand, threadWithHistory, type FakeDriver } from "../../test/fakeEnvironment";
+import {
+  CLAUDE_PROVIDER,
+  CODEX_PROVIDER,
+  ENVIRONMENT_ID,
+  PROJECT_ID,
+  answerRpc,
+  dispatchedCommands,
+  installFakeEnvironment,
+  pushThreadEvent,
+  rejectPendingCommand,
+  threadWithHistory,
+  type FakeDriver,
+} from "../../test/fakeEnvironment";
 import { openApp } from "../../test/openApp";
 import { act, stubGlobal } from "../../test/render";
 
@@ -1399,7 +1441,7 @@ async function openBootstrapThread(codex: Record<string, unknown>) {
   return stack.move();
 }
 
-// `t3` in a folder makes one empty thread there on Codex, whether or not Codex is installed.
+// `t2` in a folder makes one empty thread there on Codex, whether or not Codex is installed.
 it("the empty thread the server made on Codex uses the agent that is set up", async () => {
   await using _app = await openBootstrapThread({
     ...CODEX_PROVIDER,
@@ -1458,7 +1500,7 @@ it("folds large logs containing thread links in both focused and redirected past
     const clipboardData = new DataTransfer();
     clipboardData.setData(
       "text/plain",
-      `see https://app.t3.codes/threads/${environment}/${thread.id}\n${log}`,
+      `see https://app.t2.codes/threads/${environment}/${thread.id}\n${log}`,
     );
     target.dispatchEvent(
       new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),

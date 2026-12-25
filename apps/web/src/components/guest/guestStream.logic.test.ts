@@ -1,4 +1,11 @@
-import { EventId, GuestMessageId, GuestShareId, MessageId, RunId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import {
+  EventId,
+  GuestMessageId,
+  GuestShareId,
+  MessageId,
+  RunId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
 import { ChatAttachmentId } from "@t2code/contracts/chatAttachment";
 import type { ThreadGuestMessage } from "@t2code/contracts/guestShare";
 import type { GuestShareView, GuestStreamEvent } from "@t2code/contracts/guestStream";
@@ -8,7 +15,13 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import { makeThreadProjectionFixture } from "../../test-fixtures";
-import { applyGuestStreamEvent, createGuestAttachmentUrls, initialGuestStreamState, unplacedGuestMessages, type GuestStreamState } from "./guestStream.logic";
+import {
+  applyGuestStreamEvent,
+  createGuestAttachmentUrls,
+  initialGuestStreamState,
+  unplacedGuestMessages,
+  type GuestStreamState,
+} from "./guestStream.logic";
 
 const view: GuestShareView = {
   shareId: GuestShareId.make("share-1"),

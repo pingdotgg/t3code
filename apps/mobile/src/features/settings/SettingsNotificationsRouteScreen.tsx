@@ -4,7 +4,6 @@ import * as Dialog from "../../components/ui/Dialog";
 import { managedCapabilityDenial } from "@t2code/client-runtime/contract-labels";
 import { AuthRelayConfigureScope, AuthRelayWriteScope } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { AuthRelayConfigureScope, AuthRelayWriteScope, type EnvironmentId } from "@t2code/contracts";
 import { readEnvironmentScope } from "../../state/session";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
@@ -22,14 +21,37 @@ import { Linking, Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
-import { createEnvironmentCommand, isAtomCommandInterrupted, reportAtomCommandResult, settleAsyncResult, settlePromise, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  createEnvironmentCommand,
+  isAtomCommandInterrupted,
+  reportAtomCommandResult,
+  settleAsyncResult,
+  settlePromise,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { supportsAgentAwarenessPush } from "../agent-awareness/capabilities";
-import { openAndroidLiveUpdateSettings, supportsAndroidLiveUpdateSettings } from "../agent-awareness/androidNotifications";
-import { LiveActivityEnvironmentUpdateError, setLiveActivityUpdatesEnabled } from "../agent-awareness/liveActivityPreferences";
+import {
+  openAndroidLiveUpdateSettings,
+  supportsAndroidLiveUpdateSettings,
+} from "../agent-awareness/androidNotifications";
+import {
+  LiveActivityEnvironmentUpdateError,
+  setLiveActivityUpdatesEnabled,
+} from "../agent-awareness/liveActivityPreferences";
 import { requestAgentNotificationPermission } from "../agent-awareness/notificationPermissions";
-import { agentAwarenessNotificationsReady, getAgentAwarenessRegistrationStatus, refreshAgentAwarenessRegistration, subscribeAgentAwarenessRegistrationStatus, updateAgentAwarenessRegistrationPreferences } from "../agent-awareness/remoteRegistration";
+import {
+  agentAwarenessNotificationsReady,
+  getAgentAwarenessRegistrationStatus,
+  refreshAgentAwarenessRegistration,
+  subscribeAgentAwarenessRegistrationStatus,
+  updateAgentAwarenessRegistrationPreferences,
+} from "../agent-awareness/remoteRegistration";
 import { connectionAtomRuntime } from "../../connection/runtime";
-import { CloudEnvironmentLinkError, linkEnvironmentToCloudWithPreference, updateLinkedEnvironmentLiveActivityPreference } from "../cloud/linkEnvironment";
+import {
+  CloudEnvironmentLinkError,
+  linkEnvironmentToCloudWithPreference,
+  updateLinkedEnvironmentLiveActivityPreference,
+} from "../cloud/linkEnvironment";
 import { refreshManagedRelayEnvironments } from "../cloud/managedRelayState";
 import { hasCloudPublicConfig, resolveRelayClerkTokenOptions } from "../cloud/publicConfig";
 import { makePermissionStatusAtom } from "../../lib/permissionStatusAtom";

@@ -1,11 +1,10 @@
 import { useGT } from "gt-react-native";
-import { lazy, Suspense, useState } from "react";
+import { useState, lazy, Suspense } from "react";
 import { View } from "react-native";
 import { WebView } from "react-native-webview";
-
-import type { PdfTrackingOwner } from "./TrackedPdfPreview";
 import { FilePreviewLoading, FilePreviewNotice } from "../features/files/FilePreviewFeedback";
 import { webViewDecelerationRate } from "../lib/webViewDecelerationRate";
+import type { PdfTrackingOwner } from "./TrackedPdfPreview";
 
 const TrackedPdfPreview = lazy(() =>
   import("./TrackedPdfPreview").then((module) => ({ default: module.TrackedPdfPreview })),
@@ -15,6 +14,7 @@ export interface PdfPreviewProps {
   readonly uri: string;
   /** Mints a fresh URL for Retry, since a reconnect can move the environment to a new address. */
   readonly refreshUri?: () => Promise<string | null>;
+  readonly tracking?: PdfTrackingOwner;
   /** Android: replaces the error when the URL serves something else, such as a web page. */
   readonly onNotPdf?: (error: unknown) => void;
 }

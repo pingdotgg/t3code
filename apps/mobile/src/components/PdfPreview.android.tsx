@@ -106,7 +106,7 @@ function PdfPreviewSession(props: {
   const failure = failed ? Option.getOrNull(AsyncResult.error(prepared))?.cause : undefined;
   const notPdf = props.onNotPdf !== undefined && isFileResponseMismatch(failure);
   const onNotPdf = useEffectEvent(() => props.onNotPdf?.(failure));
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands a link that served a web page to the browser once
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- hands a link that served a web page to the browser once
   useEffect(() => {
     if (notPdf) onNotPdf();
   }, [notPdf]);

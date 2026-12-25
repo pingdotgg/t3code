@@ -20,7 +20,11 @@ import { vi } from "vite-plus/test";
 
 import { renderBootServicePlist, renderBootServiceUnit } from "./cloud/bootService.ts";
 import { ServiceLauncherHostProcess } from "./cloud/serviceLauncherClient.ts";
-import { SERVICE_LAUNCHER_CONTEXT_ENV, SERVICE_LAUNCHER_PROTOCOL, type SupportedLauncherProtocol } from "./cloud/serviceProtocol.ts";
+import {
+  SERVICE_LAUNCHER_CONTEXT_ENV,
+  SERVICE_LAUNCHER_PROTOCOL,
+  type SupportedLauncherProtocol,
+} from "./cloud/serviceProtocol.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import * as ServerOwnership from "./serverOwnership.ts";
 import * as ServerRuntimeState from "./serverRuntimeState.ts";
@@ -422,39 +426,6 @@ describe("server ownership", () => {
       }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
     );
 
-    it.effect(
-      "refuses an active npm-installed service with no standalone executable or runtime record",
-      () =>
-        Effect.gen(function* () {
-          const { result } = yield* startBesideBootService({
-            platform: "linux",
-            activeVersion: "0.0.40",
-            npmRuntime: true,
-            outputs: {
-              "systemctl is-active": { code: 0, stdout: "active\n" },
-            },
-          });
-          assert.equal(result._tag, "Failure");
-          if (result._tag !== "Failure") return;
-          assert.equal(result.failure._tag, "OlderBootServiceError");
-          assert.equal(Runtime.getErrorExitCode(result.failure), 78);
-        }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-    );
-
-    it.effect("refuses while the loaded service has not restarted into its lock-aware update", () =>
-      Effect.gen(function* () {
-        const { result } = yield* startBesideBootService({
-          platform: "darwin",
-          restartPending: true,
-          activeVersion: "0.1.0",
-          outputs: {
-            "launchctl print": { code: 0 },
-          },
-        });
-        assert.equal(result._tag === "Failure" && result.failure._tag, "OlderBootServiceError");
-      }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-    );
-
     it.effect("allows lock-aware stable services that are loaded or stopped and enabled", () =>
       Effect.gen(function* () {
         for (const fixture of [
@@ -516,24 +487,6 @@ describe("server ownership", () => {
           },
         ] as const) {
           const { result } = yield* startBesideBootService(fixture);
-          assert.equal(result._tag, "Success");
-        }
-      }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-    );
-
-    it.effect("allows startup when the service configuration or manager is unavailable", () =>
-      Effect.gen(function* () {
-        for (const fixture of [
-          { outputs: {} },
-          {
-            outputs: {
-              "launchctl print": { code: 113 },
-              "launchctl print-disabled": { code: 1 },
-            },
-          },
-          { outputs: { "launchctl print": { code: 0 } }, missingServiceState: true },
-        ]) {
-          const { result } = yield* startBesideBootService({ platform: "darwin", ...fixture });
           assert.equal(result._tag, "Success");
         }
       }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),

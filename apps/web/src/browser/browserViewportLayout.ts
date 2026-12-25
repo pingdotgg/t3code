@@ -1,4 +1,10 @@
-import { PREVIEW_VIEWPORT_MAX_AREA, PREVIEW_VIEWPORT_MAX_DIMENSION, PREVIEW_VIEWPORT_MIN_DIMENSION, type PreviewViewportSetting, type PreviewViewportSize } from "@t2code/contracts/preview";
+import {
+  PREVIEW_VIEWPORT_MAX_AREA,
+  PREVIEW_VIEWPORT_MAX_DIMENSION,
+  PREVIEW_VIEWPORT_MIN_DIMENSION,
+  type PreviewViewportSetting,
+  type PreviewViewportSize,
+} from "@t2code/contracts/preview";
 
 export interface BrowserViewportLayout {
   readonly canvasWidth: number;

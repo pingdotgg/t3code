@@ -5,14 +5,28 @@ import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ResolvedKeybindingsConfig } from "@t2code/contracts/keybindings";
 import { composerRequiresModifier } from "@t2code/client-runtime/composer-shortcut-context";
 import type { ComposerPathSearchTarget } from "@t2code/client-runtime/state/threads";
-import { serializeAssistantCitation, withAssistantCitationComment } from "@t2code/shared/assistantCitations";
+import {
+  serializeAssistantCitation,
+  withAssistantCitationComment,
+} from "@t2code/shared/assistantCitations";
 import type { ComposerContextReferenceOccurrence } from "@t2code/shared/composerContextReferences";
 import { detectComposerTrigger, type ComposerTrigger } from "@t2code/shared/composerTrigger";
-import { splitPromptIntoComposerSegments, type ComposerPromptSegment } from "@t2code/client-runtime/composer-editor/mentions";
+import {
+  splitPromptIntoComposerSegments,
+  type ComposerPromptSegment,
+} from "@t2code/client-runtime/composer-editor/mentions";
 
-import { resolveShortcutCommand, type ShortcutEventLike, type ShortcutMatchContext } from "./keybindings";
+import {
+  resolveShortcutCommand,
+  type ShortcutEventLike,
+  type ShortcutMatchContext,
+} from "./keybindings";
 
-export { detectComposerTrigger, type ComposerTrigger, type ComposerTriggerKind } from "@t2code/shared/composerTrigger";
+export {
+  detectComposerTrigger,
+  type ComposerTrigger,
+  type ComposerTriggerKind,
+} from "@t2code/shared/composerTrigger";
 export type ComposerSlashCommand =
   | "model"
   | "secret"

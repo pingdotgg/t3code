@@ -1,6 +1,11 @@
 import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t2code/contracts/model";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import { OrchestratorMcpFailure, type OrchestratorMcpDelegateTaskInput, type OrchestratorMcpInteractionMode, type OrchestratorMcpRuntimeMode } from "@t2code/contracts/orchestratorMcp";
+import {
+  OrchestratorMcpFailure,
+  type OrchestratorMcpDelegateTaskInput,
+  type OrchestratorMcpInteractionMode,
+  type OrchestratorMcpRuntimeMode,
+} from "@t2code/contracts/orchestratorMcp";
 import type { ProviderInteractionMode, RuntimeMode } from "@t2code/contracts/providerPolicy";
 import { ACP_SESSION_MODE_OPTION_ID } from "@t2code/provider-acp/server/sessionConfig";
 import { SLASH_COMMAND_PATTERN } from "@t2code/shared/model";

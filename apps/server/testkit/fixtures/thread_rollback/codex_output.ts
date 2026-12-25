@@ -1,8 +1,24 @@
 import { assert } from "@effect/vitest";
-import type { OrchestrationV2TurnItem, ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2TurnItem,
+  ProviderReplayTranscript,
+} from "@t2code/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import { assertBaseProjection, assertRunOrdinals, assertSemanticProjectionIntegrity, assertTurnItemTypeSequence, assertVisibleTurnItemTypeSequence, assertVisibleUserMessagesExclude, assertVisibleUserMessagesInclude, assertUserMessagesInclude, projectionFor, THREAD_ROLLBACK_AFTER_PROMPT, THREAD_ROLLBACK_FIRST_PROMPT, THREAD_ROLLBACK_SECOND_PROMPT } from "../shared.ts";
+import {
+  assertBaseProjection,
+  assertRunOrdinals,
+  assertSemanticProjectionIntegrity,
+  assertTurnItemTypeSequence,
+  assertVisibleTurnItemTypeSequence,
+  assertVisibleUserMessagesExclude,
+  assertVisibleUserMessagesInclude,
+  assertUserMessagesInclude,
+  projectionFor,
+  THREAD_ROLLBACK_AFTER_PROMPT,
+  THREAD_ROLLBACK_FIRST_PROMPT,
+  THREAD_ROLLBACK_SECOND_PROMPT,
+} from "../shared.ts";
 
 type TurnItemTypes = ReadonlyArray<OrchestrationV2TurnItem["type"]>;
 

@@ -1,4 +1,12 @@
-import { DeviceToolCloseInput, DeviceToolError, DeviceToolListResult, DeviceToolOpenInput, DeviceToolOpenResult, DeviceToolScreenshotResult, DeviceToolTargetInput } from "@t2code/contracts/device";
+import {
+  DeviceToolCloseInput,
+  DeviceToolError,
+  DeviceToolListResult,
+  DeviceToolOpenInput,
+  DeviceToolOpenResult,
+  DeviceToolScreenshotResult,
+  DeviceToolTargetInput,
+} from "@t2code/contracts/device";
 import { OrchestratorMcpFailure } from "@t2code/contracts/orchestratorMcp";
 import * as Schema from "effect/Schema";
 import * as FileSystem from "effect/FileSystem";

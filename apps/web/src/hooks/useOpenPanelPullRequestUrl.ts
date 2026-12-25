@@ -5,7 +5,10 @@ import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
-import { readPullRequestDetailSnapshot, resolvePullRequestReferenceHost } from "../components/pullRequest/pullRequestDetail.logic";
+import {
+  readPullRequestDetailSnapshot,
+  resolvePullRequestReferenceHost,
+} from "../components/pullRequest/pullRequestDetail.logic";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
 import { useProject } from "../state/entities";

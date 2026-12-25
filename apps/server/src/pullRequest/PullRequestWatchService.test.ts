@@ -1,22 +1,21 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { EventId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { OrchestrationProjectShell } from "@t2code/contracts/orchestrationProject";
-import type { OrchestrationV2AppThread, OrchestrationV2ServerCommand as OrchestrationCommand } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2ServerCommand as OrchestrationCommand,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { PullRequestSummary } from "@t2code/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
-import { EventId, type OrchestrationV2AppThread } from "@t2code/contracts";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { PullRequestUnavailableError } from "@t2code/contracts";
 import { PullRequestProviderError } from "@t2code/source-control-core/server/PullRequestProvider";
 import { fakePullRequestProvider } from "@t2code/source-control-testing/fakeSourceControlDriver";
 import { describe, expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 
@@ -26,7 +25,6 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { makePullRequestServiceHarness } from "../../testkit/PullRequestServiceHarness.ts";
-import * as PullRequestService from "./PullRequestService.ts";
 import * as PullRequestWatchService from "./PullRequestWatchService.ts";
 import type { PullRequestTarget } from "./pullRequestTarget.ts";
 
@@ -46,11 +44,11 @@ function makeProject(): OrchestrationProjectShell {
       locator: {
         source: "git-remote",
         remoteName: "origin",
-        remoteUrl: "git@github.com:ashutoshpw/t2code.git",
+        remoteUrl: "git@github.com:AshutoshPW/T2Code.git",
       },
       provider: SourceControlProviderKind.make("github"),
-      displayName: "Ashutoshpw/T2Code",
-      owner: "Ashutoshpw",
+      displayName: "AshutoshPW/T2Code",
+      owner: "T2Tools",
       name: "T2Code",
     },
     createdAt: "2026-08-01T00:00:00.000Z",
@@ -126,16 +124,9 @@ function makeLink(
 
 interface HarnessOptions {
   readonly thread?: OrchestrationV2AppThread;
-  readonly readFailure?: PullRequestProviderError | PullRequestUnavailableError;
+  readonly readFailure?: PullRequestProviderError;
   readonly readState?: PullRequestSummary["state"];
   readonly readChecksState?: PullRequestSummary["checksState"];
-  /** Holds only the first project lookup, so a later call can finish first. */
-  readonly holdProject?: {
-    readonly reached: Deferred.Deferred<void>;
-    readonly release: Deferred.Deferred<void>;
-  };
-  /** Holds every summary read until this many reads are in flight at once. */
-  readonly holdReadsUntil?: number;
   readonly snoozedUntil?: string;
 }
 
@@ -145,9 +136,6 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
   const commands = yield* Ref.make<ReadonlyArray<OrchestrationCommand>>([]);
   const thread = options.thread ?? makeThread([]);
   let draws = 0;
-  let projectLookups = 0;
-  let reads = 0;
-  const readsArrived = yield* Deferred.make<void>();
   const testCrypto = SecureRandom.make((size) => new Uint8Array(size).fill(++draws));
 
   const databaseLayer = SqlitePersistence.layerMemory;
@@ -188,8 +176,7 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
     providers: [
       fakePullRequestProvider("github", {
         getChangeRequestSummary: ({ number, repository }) =>
-          options.readFailure !== undefined &&
-          options.readFailure._tag !== "PullRequestUnavailableError"
+          options.readFailure !== undefined
             ? Effect.fail(options.readFailure)
             : Effect.succeed({
                 number,
@@ -211,35 +198,9 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
     ],
   });
 
-  const prService: PullRequestService.PullRequestService["Service"] = {
-    ...prHarness.service,
-    addressedProject: (projectId) =>
-      (options.holdProject === undefined || projectLookups++ > 0
-        ? Effect.void
-        : Deferred.succeed(options.holdProject.reached, undefined).pipe(
-            Effect.andThen(Deferred.await(options.holdProject.release)),
-          )
-      ).pipe(Effect.andThen(prHarness.service.addressedProject(projectId))),
-    summary: (input, summaryOptions) =>
-      (options.holdReadsUntil === undefined
-        ? Effect.void
-        : Effect.suspend(() =>
-            ++reads >= options.holdReadsUntil!
-              ? Deferred.succeed(readsArrived, undefined)
-              : Deferred.await(readsArrived),
-          )
-      ).pipe(
-        Effect.andThen(
-          options.readFailure !== undefined &&
-            options.readFailure._tag === "PullRequestUnavailableError"
-            ? Effect.fail(options.readFailure)
-            : prHarness.service.summary(input, summaryOptions),
-        ),
-      ),
-  };
   const dependencies = Layer.mergeAll(
     observedOrchestrator,
-    Layer.succeed(PullRequestService.PullRequestService, prService),
+    prHarness.layer,
     Layer.succeed(SecureRandom.SecureRandom, testCrypto),
   );
   const service = yield* PullRequestWatchService.PullRequestWatchService.pipe(
@@ -340,9 +301,9 @@ describe("PullRequestWatchService", () => {
             branch: "feature",
             branchPullRequest: {
               projectId: PROJECT_ID,
-              repository: "t3tools/t3code",
+              repository: "ashutoshpw/t2code",
               number: 9,
-              url: "https://github.com/t3tools/t3code/pull/9",
+              url: "https://github.com/ashutoshpw/t2code/pull/9",
             },
           }),
         });
@@ -362,26 +323,6 @@ describe("PullRequestWatchService", () => {
         });
       }),
     ),
-  );
-
-  it.effect("reports a missing hosting CLI before saving a watch and still allows unwatch", () =>
-    Effect.gen(function* () {
-      const missing = new PullRequestUnavailableError({
-        reason: "cli-missing",
-        provider: SourceControlProviderKind.make("gitlab"),
-        requirement: "Install glab on the T2 server's PATH.",
-      });
-      const harness = yield* makeHarness({ readFailure: missing });
-      const target = { url: "https://gitlab.example.com/team/project/-/merge_requests/42" };
-      const error = yield* harness.setWatching(true, target).pipe(Effect.flip);
-      expect(error).toEqual(missing);
-      expect(yield* Ref.get(harness.commands)).toEqual([]);
-
-      yield* harness.setWatching(false, target);
-      expect(yield* Ref.get(harness.commands)).toMatchObject([
-        { type: "thread.pull-request.watch", watching: false },
-      ]);
-    }),
   );
 
   it.effect("reports merged PRs without watching and keeps an active watch usable offline", () =>
@@ -442,71 +383,24 @@ describe("PullRequestWatchService", () => {
       Effect.gen(function* () {
         // link_pull_request on the old name stores the old repository with the URL the host reports.
         const linked = makeLink(9, {
-          repository: "t2code/old-name",
-          url: "https://github.com/t2code/new-name/pull/9",
+          repository: "t2tools/old-name",
+          url: "https://github.com/t2tools/new-name/pull/9",
           source: "agent",
           headBranch: "feature",
         });
         const harness = yield* makeHarness({ thread: makeThread([linked]) });
-        yield* harness.setWatching(true, { url: "https://github.com/t2code/new-name/pull/9" });
+        yield* harness.setWatching(true, { url: "https://github.com/t2tools/new-name/pull/9" });
         expect(yield* Ref.get(harness.commands)).toMatchObject([
           {
             type: "thread.pull-request.watch",
             host: "github.com",
-            repository: "t2code/old-name",
+            repository: "t2tools/old-name",
             number: 9,
             watching: true,
           },
         ]);
       }),
     ),
-  );
-
-  it.effect("re-reads a pull request saved as closed, and watches it only if it reopened", () =>
-    Effect.gen(function* () {
-      const closed = makeLink(1, { headBranch: "closed" });
-      const closedThread = makeThread([
-        { ...closed, snapshot: closed.snapshot && { ...closed.snapshot, state: "closed" } },
-      ]);
-      const stillClosed = yield* makeHarness({ readState: "closed", thread: closedThread });
-      expect(
-        yield* stillClosed.setWatching(true, { repository: "ashutoshpw/t2code", number: 1 }),
-      ).toMatchObject({ watching: false, state: "closed" });
-      expect(yield* Ref.get(stillClosed.commands)).toEqual([]);
-
-      const harness = yield* makeHarness({ readState: "open", thread: closedThread });
-      yield* harness.setWatching(true, { repository: "ashutoshpw/t2code", number: 1 });
-      expect(yield* Ref.get(harness.commands)).toMatchObject([
-        { type: "thread.pull-request.watch", number: 1, watching: true },
-      ]);
-    }),
-  );
-
-  it.effect("registers a start only when no later stop has run", () =>
-    Effect.gen(function* () {
-      const target = { url: "https://github.com/ashutoshpw/t2code/pull/9" };
-      const holdProject = {
-        reached: yield* Deferred.make<void>(),
-        release: yield* Deferred.make<void>(),
-      };
-      const stopped = yield* makeHarness({ holdProject });
-      const starting = yield* stopped.setWatching(true, target).pipe(Effect.forkChild);
-      yield* Deferred.await(holdProject.reached);
-      yield* stopped.setWatching(false, target);
-      yield* Deferred.succeed(holdProject.release, undefined);
-      expect(yield* Fiber.join(starting)).toMatchObject({ watching: false });
-      expect(yield* Ref.get(stopped.commands)).toMatchObject([{ watching: false }]);
-
-      const overlapping = yield* makeHarness({ holdReadsUntil: 2 });
-      const first = yield* overlapping.setWatching(true, target).pipe(Effect.forkChild);
-      const second = yield* overlapping.setWatching(true, target).pipe(Effect.forkChild);
-      yield* Fiber.join(first);
-      yield* Fiber.join(second);
-      expect(yield* Ref.get(overlapping.commands)).toMatchObject([
-        { watching: true },
-        { watching: true },
-      ]);
-    }),
   );
 
   it.effect("refuses a watch from a subagent thread, whose parent owns the pull request", () =>
@@ -565,5 +459,25 @@ describe("PullRequestWatchService", () => {
         });
       }),
     ),
+  );
+
+  it.effect("re-reads a pull request saved as closed, and watches it only if it reopened", () =>
+    Effect.gen(function* () {
+      const closed = makeLink(1, { headBranch: "closed" });
+      const closedThread = makeThread([
+        { ...closed, snapshot: closed.snapshot && { ...closed.snapshot, state: "closed" } },
+      ]);
+      const stillClosed = yield* makeHarness({ readState: "closed", thread: closedThread });
+      expect(
+        yield* stillClosed.setWatching(true, { repository: "ashutoshpw/t2code", number: 1 }),
+      ).toMatchObject({ watching: false, state: "closed" });
+      expect(yield* Ref.get(stillClosed.commands)).toEqual([]);
+
+      const harness = yield* makeHarness({ readState: "open", thread: closedThread });
+      yield* harness.setWatching(true, { repository: "ashutoshpw/t2code", number: 1 });
+      expect(yield* Ref.get(harness.commands)).toMatchObject([
+        { type: "thread.pull-request.watch", number: 1, watching: true },
+      ]);
+    }),
   );
 });

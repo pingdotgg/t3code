@@ -1,7 +1,11 @@
 import type { ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { DesktopPreviewTabState } from "@t2code/contracts/ipc";
-import { type PreviewReportStatusInput, type PreviewSessionSnapshot, truncatePreviewTitle } from "@t2code/contracts/preview";
+import {
+  type PreviewReportStatusInput,
+  type PreviewSessionSnapshot,
+  truncatePreviewTitle,
+} from "@t2code/contracts/preview";
 import { useEffect, useEffectEvent, useRef } from "react";
 
 import { recordFaviconForThread } from "~/browserFaviconStore";

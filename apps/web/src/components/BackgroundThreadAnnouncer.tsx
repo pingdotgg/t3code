@@ -10,7 +10,13 @@ import { createLiveRegion } from "../hooks/useLiveRegion";
 import { liveShellEnvironmentIdsAtom } from "../state/shell";
 import { environmentThreadShells } from "../state/threads";
 import { resolveActiveThreadRouteRef, resolveThreadRouteTarget } from "../threadRoutes";
-import { type BackgroundThreadMemory, type BackgroundThreadSnapshot, nextBackgroundThreadAnnouncement, resolveBackgroundThreadRequest, resolveBackgroundThreadRunStatus } from "./backgroundThreadAnnouncement";
+import {
+  type BackgroundThreadMemory,
+  type BackgroundThreadSnapshot,
+  nextBackgroundThreadAnnouncement,
+  resolveBackgroundThreadRequest,
+  resolveBackgroundThreadRunStatus,
+} from "./backgroundThreadAnnouncement";
 
 const backgroundThreadLiveRegion = createLiveRegion();
 const attachBackgroundThreadRegion = backgroundThreadLiveRegion.attach;

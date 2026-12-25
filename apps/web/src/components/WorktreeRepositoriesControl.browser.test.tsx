@@ -1,5 +1,5 @@
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
-import { EnvironmentId, ProjectId } from "@t2code/contracts";
+import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

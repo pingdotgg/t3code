@@ -1,6 +1,10 @@
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import { projectCloneProgressSummary } from "@t2code/client-runtime/contract-labels";
-import { type AtomCommandResult, runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  type AtomCommandResult,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
 import { projectCloneDisplayName, type ProjectCloneSnapshot } from "@t2code/contracts/projectClone";
 import { msg } from "gt-i18n";

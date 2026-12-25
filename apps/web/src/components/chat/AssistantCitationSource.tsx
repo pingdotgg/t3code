@@ -4,7 +4,10 @@ import type { MessageId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { type M, useMessages, msg } from "gt-react";
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
-import { resolveAssistantCitationRange, type AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
+import {
+  resolveAssistantCitationRange,
+  type AssistantCitationSourceAnchor,
+} from "~/lib/assistantTextSelection";
 import { toastManager } from "../ui/toast";
 import { observeResize } from "~/lib/observeResize";
 

@@ -5,7 +5,14 @@ import { useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { ComponentType } from "react";
 import { useLayoutEffect, useRef, useState } from "react";
-import { Platform, Pressable, ScrollView, Text as NativeText, useWindowDimensions, View } from "react-native";
+import {
+  Platform,
+  Pressable,
+  ScrollView,
+  Text as NativeText,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { WebView } from "react-native-webview";
@@ -13,7 +20,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText as Text } from "../../components/ui/AppText";
 import { LoadingStrip } from "../../components/ui/LoadingStrip";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
-import { type NativeReviewDiffViewProps, resolveNativeReviewDiffView } from "../diffs/nativeReviewDiffSurface";
+import {
+  type NativeReviewDiffViewProps,
+  resolveNativeReviewDiffView,
+} from "../diffs/nativeReviewDiffSurface";
 import { createNativeReviewDiffTheme } from "../review/nativeReviewDiffAdapter";
 import { renderVisibleWhitespace } from "../review/reviewDiffRendering";
 import type { HighlightedToken } from "../../lib/highlights";
@@ -22,10 +32,18 @@ import type { ResolvedMobileCodeSurface } from "../../lib/appearancePreferences"
 import { useAppearanceCodeSurface } from "../settings/appearance/useAppearanceCodeSurface";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
-import { buildNativeSourceTokens, NATIVE_SOURCE_CONTENT_WIDTH, nativeSourceRowId } from "./nativeSourceFileAdapter";
+import {
+  buildNativeSourceTokens,
+  NATIVE_SOURCE_CONTENT_WIDTH,
+  nativeSourceRowId,
+} from "./nativeSourceFileAdapter";
 import { SourceText } from "@t2code/mobile-source-text";
 
-import { boundedSelectableSourceTokens, prepareSourceFileDocument, selectableSourceHtml } from "./source-file-document";
+import {
+  boundedSelectableSourceTokens,
+  prepareSourceFileDocument,
+  selectableSourceHtml,
+} from "./source-file-document";
 import { sourceHighlightAtom } from "./sourceHighlightingState";
 
 interface SourceFileSurfaceProps {

@@ -1,14 +1,25 @@
 import type { MarkedText } from "../errors/translatable.ts";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t2code/contracts/environment";
-import { resolveEnvironmentMachineKind, type ServerConfig, type ServerProvider } from "@t2code/contracts/server";
+import {
+  resolveEnvironmentMachineKind,
+  type ServerConfig,
+  type ServerProvider,
+} from "@t2code/contracts/server";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import { AVAILABLE_CONNECTION_STATE, type SupervisorConnectionState } from "../connection/model.ts";
-import { connectionCatalogDisplayUrl, presentConnectionState, type EnvironmentConnectionPhase, type EnvironmentConnectionPresentation, type EnvironmentPresentation, type EnvironmentServerConfig } from "../connection/presentation.ts";
+import {
+  connectionCatalogDisplayUrl,
+  presentConnectionState,
+  type EnvironmentConnectionPhase,
+  type EnvironmentConnectionPresentation,
+  type EnvironmentPresentation,
+  type EnvironmentServerConfig,
+} from "../connection/presentation.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import { hasRelayRoute } from "../connection/routes.ts";
 

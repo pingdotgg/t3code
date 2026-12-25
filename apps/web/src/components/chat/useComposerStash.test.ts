@@ -1,11 +1,6 @@
 import { expect, it, vi } from "vite-plus/test";
-import {
-  EnvironmentId,
-  ThreadId,
-  ProjectId,
-  MessageId,
-  ProviderInstanceId,
-} from "@t2code/contracts";
+import { EnvironmentId, ThreadId, ProjectId, MessageId } from "@t2code/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { scopeThreadRef, scopeProjectRef } from "@t2code/client-runtime/environment";
 
 const transport = vi.hoisted(() => {

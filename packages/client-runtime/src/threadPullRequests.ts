@@ -1,12 +1,25 @@
 import type { PullRequestSummary } from "@t2code/contracts/pullRequest";
 import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
 import { graphemeCutIndex } from "@t2code/shared/String";
-import { makeThreadPullRequests, pullRequestListLines, type PullRequestListLine } from "@t2code/source-control-core/shared/threadPullRequests";
+import {
+  makeThreadPullRequests,
+  pullRequestListLines,
+  type PullRequestListLine,
+} from "@t2code/source-control-core/shared/threadPullRequests";
 
 import { sourceControlClients } from "./sourceControlClients.ts";
 
-export { threadPullRequestSearchTerms, visibleThreadPullRequests } from "@t2code/shared/threadPullRequests";
-export { pullRequestListLines, type PullRequestListLine, type ThreadCurrentPullRequest, type ThreadPullRequestBadge, type ThreadPullRequestChain } from "@t2code/source-control-core/shared/threadPullRequests";
+export {
+  threadPullRequestSearchTerms,
+  visibleThreadPullRequests,
+} from "@t2code/shared/threadPullRequests";
+export {
+  pullRequestListLines,
+  type PullRequestListLine,
+  type ThreadCurrentPullRequest,
+  type ThreadPullRequestBadge,
+  type ThreadPullRequestChain,
+} from "@t2code/source-control-core/shared/threadPullRequests";
 
 export const {
   normalizeThreadPullRequestKey,

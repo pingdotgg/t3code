@@ -13,9 +13,9 @@ import {
   withOption,
   withOptionPreset,
   withoutOption,
-} from "@t3tools/client-runtime/custom-model-editor";
-import type { CustomModelDefinition } from "@t3tools/shared/model";
-import { foldSearchText } from "@t3tools/shared/path";
+} from "@t2code/client-runtime/custom-model-editor";
+import type { CustomModelDefinition } from "@t2code/shared/model";
+import { foldSearchText } from "@t2code/shared/path";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";

@@ -1,5 +1,25 @@
-import { EventId, MessageId, NodeId, RunId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import { ORCHESTRATION_V2_WS_METHODS, OrchestrationV2GetTurnItemResult, OrchestrationV2RpcSchemas, OrchestrationV2ThreadBoundedSnapshot, OrchestrationV2ThreadHistoryPage, OrchestrationV2ThreadStreamItem, type OrchestrationV2ConversationMessage, type OrchestrationV2ProjectedTurnItem, type OrchestrationV2SubscribeThreadInput, type OrchestrationV2ThreadProjection, type OrchestrationV2ThreadStreamItem as OrchestrationV2ThreadStreamItemType, type OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import {
+  EventId,
+  MessageId,
+  NodeId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2GetTurnItemResult,
+  OrchestrationV2RpcSchemas,
+  OrchestrationV2ThreadBoundedSnapshot,
+  OrchestrationV2ThreadHistoryPage,
+  OrchestrationV2ThreadStreamItem,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2SubscribeThreadInput,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadStreamItem as OrchestrationV2ThreadStreamItemType,
+  type OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import { expect } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -18,10 +38,25 @@ import { v2Now, v2Projection, v2ThreadId } from "../../src/state/orchestrationV2
 import { createEnvironmentThreadDetailAtoms } from "../../src/state/threadDetail.ts";
 import * as ThreadHistoryController from "../../src/state/threadHistoryController.ts";
 import { makeEnvironmentThreadState } from "../../src/state/environmentThreads.ts";
-import { createEnvironmentThreadStateAtoms, type EnvironmentThreadState } from "../../src/state/threads.ts";
+import {
+  createEnvironmentThreadStateAtoms,
+  type EnvironmentThreadState,
+} from "../../src/state/threads.ts";
 import { FakeWebSocket, type FakeHostOptions } from "../FakeHost.ts";
 import { Client, Host, doStep, expectStep } from "./Actors.ts";
-import { atomRegistry as makeAtomRegistry, awaitAtom, awaitRef, createHostStore, makeAtomRuntime, recordRpcStream, type ClientStoryState, type HostRef, type RecordedRpcSubscription, type RpcStreamRecorder, type StoryStep } from "./Runner.ts";
+import {
+  atomRegistry as makeAtomRegistry,
+  awaitAtom,
+  awaitRef,
+  createHostStore,
+  makeAtomRuntime,
+  recordRpcStream,
+  type ClientStoryState,
+  type HostRef,
+  type RecordedRpcSubscription,
+  type RpcStreamRecorder,
+  type StoryStep,
+} from "./Runner.ts";
 
 const THREAD_ID = v2ThreadId;
 const MESSAGE_AT = DateTime.makeUnsafe("2026-06-20T00:00:05.000Z");

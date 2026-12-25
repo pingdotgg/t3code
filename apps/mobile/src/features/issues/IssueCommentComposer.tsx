@@ -1,19 +1,40 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { beginIssueCommentPost, editIssueCommentDraft, finishIssueCommentPost, issueCommentDraftAtom } from "@t2code/client-runtime/state/issues";
+import {
+  beginIssueCommentPost,
+  editIssueCommentDraft,
+  finishIssueCommentPost,
+  issueCommentDraftAtom,
+} from "@t2code/client-runtime/state/issues";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { IssueCommentAudience } from "@t2code/contracts/issue";
-import { useGT, useMessages } from "gt-react-native";
+import { useMessages, useGT } from "gt-react-native";
 import { useContext, useRef, useState } from "react";
 import { Platform, View } from "react-native";
 import Animated from "react-native-reanimated";
 
-import { ComposerEditor, type ComposerEditorHandle, type ComposerEditorSelection } from "../../components/ComposerEditor";
-import { COMPOSER_BOTTOM_GUTTER, ComposerSurface, INLINE_EDITOR_MIN_WIDTH, useCompactComposerEditor, useComposerChrome, useComposerTextStyle } from "../../components/ComposerSurface";
+import {
+  ComposerEditor,
+  type ComposerEditorHandle,
+  type ComposerEditorSelection,
+} from "../../components/ComposerEditor";
+import {
+  COMPOSER_BOTTOM_GUTTER,
+  ComposerSurface,
+  INLINE_EDITOR_MIN_WIDTH,
+  useCompactComposerEditor,
+  useComposerChrome,
+  useComposerTextStyle,
+} from "../../components/ComposerSurface";
 import { ComposerActionButton, ComposerInlineControl } from "../../components/ComposerToolbar";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
 import { useComposerTextRole } from "../settings/appearance/useScaledTextRole";
-import { ComposerDictationButton, ComposerDictationError, ComposerDictationLevelPill, VoiceWaveform } from "../voice-input/ComposerDictationControl";
+import {
+  ComposerDictationButton,
+  ComposerDictationError,
+  ComposerDictationLevelPill,
+  VoiceWaveform,
+} from "../voice-input/ComposerDictationControl";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
 

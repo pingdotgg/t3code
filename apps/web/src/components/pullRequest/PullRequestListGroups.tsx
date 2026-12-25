@@ -7,9 +7,16 @@ import { Fragment, useDeferredValue, type RefCallback } from "react";
 
 import { cn } from "~/lib/utils";
 import { Separator } from "../ui/separator";
-import { pullRequestEntryKey, scorePullRequestMatch, type PullRequestGroup } from "./pullRequestList.logic";
+import {
+  pullRequestEntryKey,
+  scorePullRequestMatch,
+  type PullRequestGroup,
+} from "./pullRequestList.logic";
 import { PullRequestRow, type PullRequestRowTarget } from "./PullRequestRow";
-import { PullRequestSpeedModeProvider, type PullRequestSpeedActionResult } from "./PullRequestSpeedActions";
+import {
+  PullRequestSpeedModeProvider,
+  type PullRequestSpeedActionResult,
+} from "./PullRequestSpeedActions";
 
 const GROUP_ICONS: Record<string, LucideIcon> = {
   authored: PenLineIcon,

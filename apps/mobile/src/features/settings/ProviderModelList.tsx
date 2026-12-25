@@ -6,12 +6,12 @@ import {
   placeInGroups,
   rowMoves,
   type RowPlace,
-} from "@t3tools/client-runtime/grouped-row-drag";
+} from "@t2code/client-runtime/grouped-row-drag";
 import {
   describeModelCapabilities,
   type ListedModel,
   type listProviderModels,
-} from "@t3tools/client-runtime/provider-models";
+} from "@t2code/client-runtime/provider-models";
 import * as Haptics from "expo-haptics";
 import { useGT, useMessages } from "gt-react-native";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
@@ -134,7 +134,7 @@ export function ProviderModelList(props: {
   const lift = useRef({ top: 0, offset: 0, height: 0, from: 0, translation: 0 });
   const lifted = useRef<string | null>(null);
   const [previewTop] = useState(() => new Animated.Value(0));
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stops the scroll frames of a drag the page left behind
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- stops the scroll frames of a drag the page left behind
   useEffect(() => scroller.stop, [scroller]);
 
   const titles = {
@@ -283,7 +283,7 @@ export function ProviderModelList(props: {
                 <Text
                   textRole="footnote"
                   accessibilityRole="header"
-                  className="px-7 pb-2 pt-4 font-t3-medium text-foreground-muted"
+                  className="px-7 pb-2 pt-4 font-t2-medium text-foreground-muted"
                 >
                   {item.title}
                 </Text>

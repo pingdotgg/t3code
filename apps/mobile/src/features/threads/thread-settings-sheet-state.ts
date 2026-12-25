@@ -1,8 +1,7 @@
 import { rankModelPickerSearch } from "@t2code/client-runtime/model-search";
 import type { ModelOption, ProviderGroup } from "../../lib/modelOptions";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ModelSelection, ProviderInstanceId } from "@t2code/contracts";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 
 export function modelFavoriteKey(provider: ProviderInstanceId, model: string): string {
   return `${provider}:${model}`;

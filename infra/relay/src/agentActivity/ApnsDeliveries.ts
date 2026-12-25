@@ -1,11 +1,9 @@
-import type {
-  RelayAgentActivityAggregateState,
-  RelayAgentActivityState,
-  RelayAgentAwarenessPreferences,
-  RelayDeliveryKind,
-  RelayDeliveryResult,
-} from "@t2code/contracts/relay";
 import {
+  type RelayAgentActivityAggregateState,
+  type RelayAgentActivityState,
+  type RelayAgentAwarenessPreferences,
+  type RelayDeliveryKind,
+  type RelayDeliveryResult,
   RelayAgentActivityAggregateState as RelayAgentActivityAggregateStateSchema,
   RelayAgentAwarenessPreferences as RelayAgentAwarenessPreferencesSchema,
   RelayDeliveryKind as RelayDeliveryKindSchema,
@@ -20,12 +18,12 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-
 import {
   isExpiredAgentActivityState,
   notificationForActivity,
   sanitizeAgentActivityAggregateState,
   sanitizeApnsNotificationPayload,
+  isTerminalPhase,
 } from "./agentActivityPayloads.ts";
 import { makeAggregateState, statusForPhase } from "./agentActivityAggregate.ts";
 import * as Apns from "./ApnsClient.ts";
@@ -45,7 +43,6 @@ import * as LiveActivities from "./LiveActivities.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as ApnsDeliveryQueue from "./ApnsDeliveryQueue.ts";
 import { withSpanAttributes } from "../observability.ts";
-
 import {
   alertForAttentionTransition,
   alertForActivityRows,
@@ -55,6 +52,12 @@ import {
   rowPhasesChanged,
   shouldAlertForActivity,
 } from "./agentActivityAlerts.ts";
+export {
+  alertForAttentionTransition,
+  alertForNewlyTerminal,
+  alertForTerminalAggregate,
+} from "./agentActivityAlerts.ts";
+
 const MIN_LIVE_ACTIVITY_UPDATE_INTERVAL_MS = 15_000;
 const FRESHLY_ARMED_GRACE_MS = 2 * 60 * 1_000;
 const PERMANENT_APNS_TOKEN_REASONS = new Set([
@@ -65,12 +68,12 @@ const PERMANENT_APNS_TOKEN_REASONS = new Set([
 
 type LiveActivityDeliveryKind = Extract<
   RelayDeliveryKind,
-  "live_activity_update" | "live_activity_end"
+  "live_activity_start" | "live_activity_update" | "live_activity_end"
 >;
 
 type ChosenLiveActivityDelivery =
   | {
-      readonly kind: "live_activity_update";
+      readonly kind: "live_activity_start" | "live_activity_update";
       readonly token: string;
       readonly aggregate: RelayAgentActivityAggregateState;
       readonly alert: ApnsLiveActivityAlert | null;
@@ -128,6 +131,8 @@ export class ApnsDeliveryTransportError extends Schema.TaggedError<ApnsDeliveryT
     return `APNs ${this.kind} delivery failed for device ${this.deviceId}.`;
   }
 }
+
+export const isApnsDeliveryTransportError = Schema.is(ApnsDeliveryTransportError);
 
 const decodeRelayAgentActivityAggregateStateJson = Schema.decodeUnknownOption(
   Schema.fromJsonString(RelayAgentActivityAggregateStateSchema),
@@ -313,6 +318,8 @@ function chooseDelivery(input: {
 
 function deliveryEvent(kind: LiveActivityDeliveryKind): Apns.ApnsLiveActivityEvent {
   switch (kind) {
+    case "live_activity_start":
+      return "start";
     case "live_activity_update":
       return "update";
     case "live_activity_end":
@@ -424,9 +431,11 @@ function credentialsForTarget(
 
 function expectedCurrentToken(input: {
   readonly target: LiveActivities.TargetRow;
-  readonly kind: Exclude<RelayDeliveryKind, "live_activity_start">;
+  readonly kind: RelayDeliveryKind;
 }): string | null {
   switch (input.kind) {
+    case "live_activity_start":
+      return input.target.push_to_start_token;
     case "live_activity_update":
     case "live_activity_end":
       return input.target.activity_push_token;
@@ -438,12 +447,12 @@ function expectedCurrentToken(input: {
 interface SendLiveActivityDeliveryInputBase {
   readonly target: LiveActivityDeliveryTarget;
   readonly token: string;
-  readonly sourceJobId: string;
+  readonly sourceJobId?: string | null;
 }
 
 export type SendLiveActivityDeliveryInput =
   | (SendLiveActivityDeliveryInputBase & {
-      readonly kind: "live_activity_update";
+      readonly kind: "live_activity_start" | "live_activity_update";
       readonly aggregate: RelayAgentActivityAggregateState;
       readonly alert?: ApnsLiveActivityAlert | null;
     })
@@ -465,6 +474,7 @@ function makeLiveActivityDeliveryRequest(
     nowIso: DateTime.formatIso(now),
   };
   switch (input.kind) {
+    case "live_activity_start":
     case "live_activity_update":
       return {
         epochSeconds,
@@ -512,13 +522,13 @@ export class ApnsDeliveries extends Context.Service<
     readonly sendPushNotification: (input: {
       readonly target: LiveActivityDeliveryTarget;
       readonly token: string;
-      readonly sourceJobId: string;
+      readonly sourceJobId?: string | null;
       readonly notification: ApnsNotificationPayload;
     }) => Effect.Effect<RelayDeliveryResult, ApnsDeliveryError>;
   }
 >()("t2code-relay/agentActivity/ApnsDeliveries") {}
 
-const make = Effect.gen(function* () {
+export const make = Effect.gen(function* () {
   const attempts = yield* DeliveryAttempts.DeliveryAttempts;
   const liveActivities = yield* LiveActivities.LiveActivities;
   const deliveryQueue = yield* ApnsDeliveryQueue.ApnsDeliveryQueue;
@@ -526,6 +536,24 @@ const make = Effect.gen(function* () {
   const mac = yield* Mac.Mac;
   const apns = yield* Apns.ApnsClient;
   const activityRows = yield* AgentActivityRows.AgentActivityRows;
+
+  // Recheck queued starts against newer terminal publishes. Fail open on database errors.
+  const userStillHasLiveWork = Effect.fnUntraced(function* (userId: string) {
+    const now = yield* DateTime.now;
+    return yield* activityRows.listForUser({ userId }).pipe(
+      Effect.map((states) =>
+        states.some(
+          (state) =>
+            !isTerminalPhase(state) && !isExpiredAgentActivityState(state, now.epochMilliseconds),
+        ),
+      ),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("live-work recheck failed; allowing queued start", { cause }).pipe(
+          Effect.as(true),
+        ),
+      ),
+    );
+  });
 
   const userHasContentToShow = Effect.fnUntraced(function* (userId: string) {
     const now = yield* DateTime.now;
@@ -627,7 +655,7 @@ const make = Effect.gen(function* () {
 
   const currentSignedJobTarget = Effect.fnUntraced(function* (input: {
     readonly target: LiveActivityDeliveryTarget;
-    readonly kind: Exclude<RelayDeliveryKind, "live_activity_start">;
+    readonly kind: RelayDeliveryKind;
     readonly token: string;
   }) {
     return yield* liveActivities.listTargets({ userId: input.target.user_id }).pipe(
@@ -673,93 +701,112 @@ const make = Effect.gen(function* () {
         },
         cause,
       );
-    const claim = yield* attempts.claimSourceJob({
-      userId: input.target.user_id,
-      environmentId: null,
-      threadId: null,
-      deviceId: input.target.device_id,
-      kind: input.kind,
-      sourceJobId: input.sourceJobId,
-      token: input.token,
-    });
-    if (claim === "completed") {
-      return duplicateJobResult({ deviceId: input.target.device_id, kind: input.kind });
-    }
-    if (claim === "in_flight") {
-      return yield* new ApnsDeliveryJobClaimInFlight({ sourceJobId: input.sourceJobId });
-    }
-    const currentTarget = yield* currentSignedJobTarget({
-      target: input.target,
-      kind: input.kind,
-      token: input.token,
-    });
-    if (!currentTarget) {
-      yield* attempts.completeSourceJob({
-        sourceJobId: input.sourceJobId,
-        apnsReason: "Stale APNs delivery job skipped.",
-      });
-      return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
-    }
-    deliveryTarget = currentTarget;
-    if (alert) {
-      const queuedAlert = alert;
-      const preferences = parsePreferences(currentTarget.preferences_json);
-      const previousAggregate = parseAggregate(currentTarget.last_aggregate_json);
-      alert =
-        !preferences?.notificationsEnabled || !aggregate
-          ? null
-          : (alertForAttentionTransition({
-              previousAggregate,
-              nextAggregate: aggregate,
-              preferences,
-            }) ??
-            alertForNewlyTerminal({
-              previousAggregate,
-              nextAggregate: aggregate,
-              preferences,
-              nowMs: now.epochMilliseconds,
-              includeUnobserved: true,
-            }) ??
-            (previousAggregate === null
-              ? alertForFirstResult({
-                  nextAggregate: aggregate,
-                  preferences,
-                  nowMs: now.epochMilliseconds,
-                  // The job names no thread, so its alert text identifies the published row.
-                  isPublished: (row) => {
-                    const rowAlert = alertForActivityRows([row]);
-                    return (
-                      rowAlert?.title === queuedAlert.title && rowAlert.body === queuedAlert.body
-                    );
-                  },
-                })
-              : null));
-    }
-    if (
-      aggregate !== null &&
-      !(yield* aggregateRowsAreCurrent({
+    if (input.sourceJobId) {
+      const claim = yield* attempts.claimSourceJob({
         userId: input.target.user_id,
-        aggregate,
-      }))
-    ) {
-      yield* attempts.completeSourceJob({
+        environmentId: null,
+        threadId: null,
+        deviceId: input.target.device_id,
+        kind: input.kind,
         sourceJobId: input.sourceJobId,
-        apnsReason: "Stale agent activity state skipped.",
+        token: input.token,
       });
-      return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
+      if (claim === "completed") {
+        return duplicateJobResult({ deviceId: input.target.device_id, kind: input.kind });
+      }
+      if (claim === "in_flight") {
+        return yield* new ApnsDeliveryJobClaimInFlight({ sourceJobId: input.sourceJobId });
+      }
+      const currentTarget = yield* currentSignedJobTarget({
+        target: input.target,
+        kind: input.kind,
+        token: input.token,
+      });
+      if (!currentTarget) {
+        yield* attempts.completeSourceJob({
+          sourceJobId: input.sourceJobId,
+          apnsReason: "Stale APNs delivery job skipped.",
+        });
+        return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
+      }
+      deliveryTarget = currentTarget;
+      if (alert) {
+        const queuedAlert = alert;
+        const preferences = parsePreferences(currentTarget.preferences_json);
+        const previousAggregate = parseAggregate(currentTarget.last_aggregate_json);
+        alert =
+          !preferences?.notificationsEnabled || !aggregate
+            ? null
+            : (alertForAttentionTransition({
+                previousAggregate,
+                nextAggregate: aggregate,
+                preferences,
+              }) ??
+              alertForNewlyTerminal({
+                previousAggregate,
+                nextAggregate: aggregate,
+                preferences,
+                nowMs: now.epochMilliseconds,
+                includeUnobserved: true,
+              }) ??
+              (previousAggregate === null
+                ? alertForFirstResult({
+                    nextAggregate: aggregate,
+                    preferences,
+                    nowMs: now.epochMilliseconds,
+                    // The job names no thread, so its alert text identifies the published row.
+                    isPublished: (row) => {
+                      const rowAlert = alertForActivityRows([row]);
+                      return (
+                        rowAlert?.title === queuedAlert.title && rowAlert.body === queuedAlert.body
+                      );
+                    },
+                  })
+                : null));
+      }
+      if (
+        input.kind !== "live_activity_start" &&
+        aggregate !== null &&
+        !(yield* aggregateRowsAreCurrent({
+          userId: input.target.user_id,
+          aggregate,
+        }))
+      ) {
+        yield* attempts.completeSourceJob({
+          sourceJobId: input.sourceJobId,
+          apnsReason: "Stale agent activity state skipped.",
+        });
+        return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
+      }
+      // A contentless end must not retire a card that newer work now owns. An
+      // end for a device that turned Live Activities off still goes out.
+      if (
+        input.kind === "live_activity_end" &&
+        aggregate === null &&
+        parsePreferences(currentTarget.preferences_json)?.liveActivitiesEnabled !== false &&
+        (yield* userHasContentToShow(input.target.user_id))
+      ) {
+        yield* attempts.completeSourceJob({
+          sourceJobId: input.sourceJobId,
+          apnsReason: "Stale APNs end job skipped.",
+        });
+        return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
+      }
     }
-    // A contentless end must not retire a card that newer work now owns. An
-    // end for a device that turned Live Activities off still goes out.
     if (
-      input.kind === "live_activity_end" &&
-      aggregate === null &&
-      parsePreferences(currentTarget.preferences_json)?.liveActivitiesEnabled !== false &&
-      (yield* userHasContentToShow(input.target.user_id))
+      input.kind === "live_activity_start" &&
+      !(yield* userStillHasLiveWork(input.target.user_id))
     ) {
-      yield* attempts.completeSourceJob({
-        sourceJobId: input.sourceJobId,
-        apnsReason: "Stale APNs end job skipped.",
+      yield* liveActivities.clearStartQueued({
+        userId: input.target.user_id,
+        deviceId: input.target.device_id,
       });
+      if (input.sourceJobId) {
+        yield* attempts.completeSourceJob({
+          sourceJobId: input.sourceJobId,
+          apnsReason: "Stale APNs start job skipped.",
+        });
+      }
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     const { epochSeconds, iso, request } = makeLiveActivityDeliveryRequest(
@@ -795,11 +842,28 @@ const make = Effect.gen(function* () {
         kind: input.kind,
         invalidatedAt: iso,
       });
+    } else if (input.kind === "live_activity_start") {
+      yield* liveActivities.clearStartQueued({
+        userId: input.target.user_id,
+        deviceId: input.target.device_id,
+      });
     }
-    yield* attempts.completeSourceJob({
-      sourceJobId: input.sourceJobId,
-      ...deliveryAttemptOutcome(result),
-    });
+    if (input.sourceJobId) {
+      yield* attempts.completeSourceJob({
+        sourceJobId: input.sourceJobId,
+        ...deliveryAttemptOutcome(result),
+      });
+    } else {
+      yield* attempts.record({
+        userId: input.target.user_id,
+        environmentId: null,
+        threadId: null,
+        deviceId: input.target.device_id,
+        kind: input.kind,
+        token: input.token,
+        ...deliveryAttemptOutcome(result),
+      });
+    }
     return {
       deviceId: input.target.device_id,
       kind: input.kind,
@@ -849,72 +913,74 @@ const make = Effect.gen(function* () {
         },
         cause,
       );
-    const claim = yield* attempts.claimSourceJob({
-      userId: input.target.user_id,
-      environmentId: notification.environmentId,
-      threadId: notification.threadId,
-      deviceId: input.target.device_id,
-      kind: "push_notification",
-      sourceJobId: input.sourceJobId,
-      token: input.token,
-    });
-    if (claim === "completed") {
-      return duplicateJobResult({
-        deviceId: input.target.device_id,
-        kind: "push_notification",
-      });
-    }
-    if (claim === "in_flight") {
-      return yield* new ApnsDeliveryJobClaimInFlight({ sourceJobId: input.sourceJobId });
-    }
-    const currentTarget = yield* currentSignedJobTarget({
-      target: input.target,
-      kind: "push_notification",
-      token: input.token,
-    });
-    if (!currentTarget) {
-      yield* attempts.completeSourceJob({
-        sourceJobId: input.sourceJobId,
-        apnsReason: "Stale APNs delivery job skipped.",
-      });
-      return staleJobResult({
-        deviceId: input.target.device_id,
-        kind: "push_notification",
-      });
-    }
-    if (
-      !(yield* notificationStateIsCurrent({
+    if (input.sourceJobId) {
+      const claim = yield* attempts.claimSourceJob({
         userId: input.target.user_id,
-        notification,
-      }))
-    ) {
-      yield* attempts.completeSourceJob({
-        sourceJobId: input.sourceJobId,
-        apnsReason: "Stale agent activity state skipped.",
-      });
-      return staleJobResult({
+        environmentId: notification.environmentId,
+        threadId: notification.threadId,
         deviceId: input.target.device_id,
         kind: "push_notification",
-      });
-    }
-    deliveryTarget = currentTarget;
-    const preferences = parsePreferences(currentTarget.preferences_json);
-    const alertAllowed =
-      notification.phase !== undefined && notification.updatedAt !== undefined
-        ? shouldAlertForActivity({
-            ...notification,
-            phase: notification.phase,
-            updatedAt: notification.updatedAt,
-            preferences,
-            nowMs: now.epochMilliseconds,
-          })
-        : preferences?.notificationsEnabled === true;
-    if (!alertAllowed) {
-      yield* attempts.completeSourceJob({
         sourceJobId: input.sourceJobId,
-        apnsReason: "Notification is disabled or no longer fresh.",
+        token: input.token,
       });
-      return staleJobResult({ deviceId: input.target.device_id, kind: "push_notification" });
+      if (claim === "completed") {
+        return duplicateJobResult({
+          deviceId: input.target.device_id,
+          kind: "push_notification",
+        });
+      }
+      if (claim === "in_flight") {
+        return yield* new ApnsDeliveryJobClaimInFlight({ sourceJobId: input.sourceJobId });
+      }
+      const currentTarget = yield* currentSignedJobTarget({
+        target: input.target,
+        kind: "push_notification",
+        token: input.token,
+      });
+      if (!currentTarget) {
+        yield* attempts.completeSourceJob({
+          sourceJobId: input.sourceJobId,
+          apnsReason: "Stale APNs delivery job skipped.",
+        });
+        return staleJobResult({
+          deviceId: input.target.device_id,
+          kind: "push_notification",
+        });
+      }
+      if (
+        !(yield* notificationStateIsCurrent({
+          userId: input.target.user_id,
+          notification,
+        }))
+      ) {
+        yield* attempts.completeSourceJob({
+          sourceJobId: input.sourceJobId,
+          apnsReason: "Stale agent activity state skipped.",
+        });
+        return staleJobResult({
+          deviceId: input.target.device_id,
+          kind: "push_notification",
+        });
+      }
+      deliveryTarget = currentTarget;
+      const preferences = parsePreferences(currentTarget.preferences_json);
+      const alertAllowed =
+        notification.phase !== undefined && notification.updatedAt !== undefined
+          ? shouldAlertForActivity({
+              ...notification,
+              phase: notification.phase,
+              updatedAt: notification.updatedAt,
+              preferences,
+              nowMs: now.epochMilliseconds,
+            })
+          : preferences?.notificationsEnabled === true;
+      if (!alertAllowed) {
+        yield* attempts.completeSourceJob({
+          sourceJobId: input.sourceJobId,
+          apnsReason: "Notification is disabled or no longer fresh.",
+        });
+        return staleJobResult({ deviceId: input.target.device_id, kind: "push_notification" });
+      }
     }
     const result = yield* apns
       .sendPushNotificationRequest({
@@ -937,10 +1003,22 @@ const make = Effect.gen(function* () {
         invalidatedAt: DateTime.formatIso(now),
       });
     }
-    yield* attempts.completeSourceJob({
-      sourceJobId: input.sourceJobId,
-      ...deliveryAttemptOutcome(result),
-    });
+    if (input.sourceJobId) {
+      yield* attempts.completeSourceJob({
+        sourceJobId: input.sourceJobId,
+        ...deliveryAttemptOutcome(result),
+      });
+    } else {
+      yield* attempts.record({
+        userId: input.target.user_id,
+        environmentId: notification.environmentId,
+        threadId: notification.threadId,
+        deviceId: input.target.device_id,
+        kind: "push_notification",
+        token: input.token,
+        ...deliveryAttemptOutcome(result),
+      });
+    }
     return {
       deviceId: input.target.device_id,
       kind: "push_notification" as const,
@@ -976,6 +1054,7 @@ const make = Effect.gen(function* () {
     });
     return yield* Effect.suspend(() => {
       switch (payload.kind) {
+        case "live_activity_start":
         case "live_activity_update":
           if (payload.aggregate === null) {
             return Effect.fail(
@@ -1117,6 +1196,14 @@ const make = Effect.gen(function* () {
           bundleId: input.target.bundle_id,
           apsEnvironment: input.target.aps_environment,
           notification,
+        });
+      }
+      if (delivery.kind === "live_activity_start") {
+        const now = yield* DateTime.now;
+        yield* liveActivities.markStartQueued({
+          userId: input.target.user_id,
+          deviceId: input.target.device_id,
+          queuedAt: DateTime.formatIso(now),
         });
       }
       return result;

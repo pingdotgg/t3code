@@ -1,7 +1,15 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { linkableMachines, linkedEnvironmentName, linkedEnvironmentNames, offersLinkedEnvironments } from "@t2code/client-runtime/link-request";
+import {
+  linkableMachines,
+  linkedEnvironmentName,
+  linkedEnvironmentNames,
+  offersLinkedEnvironments,
+} from "@t2code/client-runtime/link-request";
 import { linkBackOffer, type LinkBackOffer } from "@t2code/client-runtime/link-batch";
-import { createPeerLinkEnvironmentAtoms, linkThroughRoutes } from "@t2code/client-runtime/state/peerLinks";
+import {
+  createPeerLinkEnvironmentAtoms,
+  linkThroughRoutes,
+} from "@t2code/client-runtime/state/peerLinks";
 import { AuthAccessReadScope, AuthAccessWriteScope } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
@@ -83,7 +91,7 @@ export function useLinkedEnvironmentLabel(
   const localLabel = useEnvironmentLabel(active ? targetEnvironmentId : null);
   const registry = useContext(RegistryContext);
   const queried = active ? environmentId : null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- links made outside this client are not pushed, so meeting an unknown machine asks the server again
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- links made outside this client are not pushed, so meeting an unknown machine asks the server again
   useEffect(() => {
     if (queried === null) return;
     peerLinkEnvironment.refreshNamesLacking(registry, queried, [targetEnvironmentId]);

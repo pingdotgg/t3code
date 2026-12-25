@@ -1,5 +1,10 @@
 import type { ScheduledTaskId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2ProviderThread, OrchestrationV2Run, OrchestrationV2ThreadProjection, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2ProviderThread,
+  OrchestrationV2Run,
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
 
 import { cancelledBeforeStart } from "./RestartBackgroundNote.ts";
 

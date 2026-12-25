@@ -1,4 +1,8 @@
-import { isListedThreadLineage, type OrchestrationV2PendingBackgroundTask, type OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
+import {
+  isListedThreadLineage,
+  type OrchestrationV2PendingBackgroundTask,
+  type OrchestrationV2ThreadProjection,
+} from "@t2code/contracts/orchestrationV2";
 import { COMPACTION_SUGGESTION_MIN_TOKENS } from "@t2code/shared/claudeCompaction";
 import { derivePendingBackgroundWork } from "@t2code/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";

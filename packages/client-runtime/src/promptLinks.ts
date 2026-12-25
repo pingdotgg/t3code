@@ -3,15 +3,31 @@ import { repositoryGroupingKeyOf, type RepositoryIdentity } from "@t2code/contra
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import type { PullRequestLinkedThreadsResult } from "@t2code/contracts/pullRequest";
 import type { ServerProvider } from "@t2code/contracts/server";
-import type { ThreadLinkedPullRequest, ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
+import type {
+  ThreadLinkedPullRequest,
+  ThreadPullRequestLink,
+} from "@t2code/contracts/threadPullRequest";
 import { canonicalRepositoryPath } from "@t2code/shared/git";
 import { resolveSelectableModel, type SelectableModelOption } from "@t2code/shared/model";
 import type * as AsyncResult from "effect/reactivity/AsyncResult";
-import type { NewThreadLink, PromptLinkPullRequest, PromptLinkRepository, PromptLinkResult, PromptLinkSourceControl } from "@t2code/shared/promptLinks";
-import { type PromptLinkFormatOptions, parseNewThreadLink as parseNewThreadLinkWith } from "@t2code/shared/promptLinksCopy";
+import type {
+  NewThreadLink,
+  PromptLinkPullRequest,
+  PromptLinkRepository,
+  PromptLinkResult,
+  PromptLinkSourceControl,
+} from "@t2code/shared/promptLinks";
+import {
+  type PromptLinkFormatOptions,
+  parseNewThreadLink as parseNewThreadLinkWith,
+} from "@t2code/shared/promptLinksCopy";
 import { mSource, type M } from "gt-i18n";
 import { sourceControlClients } from "./sourceControlClients.ts";
-import { threadPullRequestKeyOf, threadPullRequestsOf, visibleThreadPullRequests } from "./threadPullRequests.ts";
+import {
+  threadPullRequestKeyOf,
+  threadPullRequestsOf,
+  visibleThreadPullRequests,
+} from "./threadPullRequests.ts";
 
 // Only a move to another host applies, as from Cursor Origin's web pages to its git host. A
 // same-host page route could cut a repository path that contains `src/branch/`.

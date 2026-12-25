@@ -1,7 +1,10 @@
 import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
-import type { SidebarProjectGroupMember, SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
+import type {
+  SidebarProjectGroupMember,
+  SidebarProjectSnapshot,
+} from "../../sidebarProjectGrouping";
 import { resolveSettingsScope } from "./settingsScope";
 
 const laptopId = EnvironmentId.make("laptop");

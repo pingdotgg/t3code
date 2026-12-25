@@ -4,27 +4,54 @@ import { usageProgress } from "@t2code/client-runtime/state/usage-progress";
 import type { UsageAccessPrompt } from "@t2code/client-runtime/state/usage-access";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { UsageProviderKind } from "@t2code/contracts/usage";
-import { enumerateDays, enumerateHourStarts, formatCount, formatDayShort, formatHourShort, formatPercent, formatTokens, formatUsd, makeWindow } from "@t2code/shared/usageFormat";
+import {
+  enumerateDays,
+  enumerateHourStarts,
+  formatCount,
+  formatDayShort,
+  formatHourShort,
+  formatPercent,
+  formatTokens,
+  formatUsd,
+  makeWindow,
+} from "@t2code/shared/usageFormat";
 import { formatCacheSavings, usageSourceMessages } from "@t2code/shared/usageFormatCopy";
 import { CHATGPT_USAGE_URL } from "@t2code/shared/usageLimits";
 import { collectExternalUsageLinks } from "@t2code/shared/usageLimitsCopy";
-import { isModelCostUnknown, splitOutputTokens, type DailyTotals, type MergedUsage } from "@t2code/shared/usageMerge";
+import {
+  isModelCostUnknown,
+  splitOutputTokens,
+  type DailyTotals,
+  type MergedUsage,
+} from "@t2code/shared/usageMerge";
 import { msg, part, plural, type Msg } from "gt-i18n";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useNavigation } from "nitro-ui-navigation";
 import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
-import { useFormattingLocale, useMessages, type MessageResolver } from "../../i18n/messages.ts";
+import { type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { usageAccessPendingAtom, useUsage } from "../../state/usage.ts";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { filterMenu, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { ManageUsage, selectPresentations, useRefreshLimits, UsageLimitsSection } from "./UsageLimits.tsx";
-import { UsageAccessCard } from "./UsageAccessCard.tsx";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
-import { useUsageLimitBlocks } from "./UsageLimits.tsx";
+import {
+  ManageUsage,
+  selectPresentations,
+  useRefreshLimits,
+  useUsageLimitBlocks,
+} from "./UsageLimits.tsx";
+import { UsageAccessCard } from "./UsageAccessCard.tsx";
 import { buildChartDays, type UsageChartMetric } from "./usageChartData.ts";
 import { UsageDailyChart } from "./UsageDailyChart.tsx";
 import { useProviderColors, useUsageMixColors } from "./usageColors.ts";

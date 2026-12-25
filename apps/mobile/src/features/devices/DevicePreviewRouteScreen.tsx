@@ -1,7 +1,11 @@
 import { SheetCloseButton } from "../../components/ui/SheetHeader";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
-import { deviceToolVersionLabels, deviceToolUpdateOwnership, deviceToolUpdatePolicy } from "@t2code/client-runtime/state/device";
+import {
+  deviceToolVersionLabels,
+  deviceToolUpdateOwnership,
+  deviceToolUpdatePolicy,
+} from "@t2code/client-runtime/state/device";
 import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
@@ -18,7 +22,10 @@ import { AppText } from "../../components/ui/AppText";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { Menu } from "../../components/ui/Menu";
 import { GlassSurface } from "../../components/ui/GlassSurface";
-import { findAppBarMenuItem, menuActionsFromAppBarItems } from "../../components/ui/menuActionItems";
+import {
+  findAppBarMenuItem,
+  menuActionsFromAppBarItems,
+} from "../../components/ui/menuActionItems";
 import { AppBar } from "../../components/ui/AppBar";
 
 import { useBarOverlap } from "../../components/ui/useBarInset";
@@ -33,7 +40,11 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { DeviceStreamWebView, type DeviceStreamRef } from "./DeviceStreamWebView";
-import { selectedThreadDevicePreview, threadDevicePreviews, type ThreadDevicePreview } from "./threadDevicePreviews";
+import {
+  selectedThreadDevicePreview,
+  threadDevicePreviews,
+  type ThreadDevicePreview,
+} from "./threadDevicePreviews";
 import { createShakeDetector } from "./shakeDetector";
 
 const OVERLAY_ENTERING = FadeIn.duration(160).reduceMotion(ReduceMotion.System);

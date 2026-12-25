@@ -1,10 +1,34 @@
 import type { ApplicationProjectEvent } from "@t2code/contracts/applicationEvent";
-import { CheckpointId, CheckpointRef, CheckpointScopeId, ContextHandoffId, EventId, MessageId, NodeId, PlanId, ProjectId, ProviderThreadId, ProviderTurnId, RunId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import {
+  CheckpointId,
+  CheckpointRef,
+  CheckpointScopeId,
+  ContextHandoffId,
+  EventId,
+  MessageId,
+  NodeId,
+  PlanId,
+  ProjectId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
 import type { RepositoryIdentity } from "@t2code/contracts/environment";
-import type { OrchestrationV2DomainEvent, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderInstanceId, type ProviderDriverKind } from "@t2code/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
-import { diagnosticOutput, TRANSFER_HISTORY_TOOLS_PER_TURN, TRANSFER_MEASURED_TOOLS, TRANSFER_HISTORY_MCP_RESULT_BYTES, TRANSFER_MEASURED_MCP_RESULT_BYTES } from "./fixtures/transferBudget.ts";
+import {
+  diagnosticOutput,
+  TRANSFER_HISTORY_TOOLS_PER_TURN,
+  TRANSFER_MEASURED_TOOLS,
+  TRANSFER_HISTORY_MCP_RESULT_BYTES,
+  TRANSFER_MEASURED_MCP_RESULT_BYTES,
+} from "./fixtures/transferBudget.ts";
 
 export const THREAD_ID = ThreadId.make("transfer-budget-thread");
 type ThreadCreatedEvent = Extract<OrchestrationV2DomainEvent, { readonly type: "thread.created" }>;

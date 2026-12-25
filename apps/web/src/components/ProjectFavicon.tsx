@@ -1,5 +1,8 @@
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
-import { getProjectFaviconResourceKey, isProjectFaviconFallbackUrl } from "@t2code/shared/projectFavicon";
+import {
+  getProjectFaviconResourceKey,
+  isProjectFaviconFallbackUrl,
+} from "@t2code/shared/projectFavicon";
 import type { ThreadGroup } from "@t2code/contracts/orchestrationV2";
 import type { ProjectIconOverride } from "@t2code/contracts/project";
 import { FolderCodeIcon, ListTreeIcon } from "lucide-react";

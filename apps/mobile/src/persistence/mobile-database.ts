@@ -1,5 +1,4 @@
-import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { EnvironmentId } from "@t2code/contracts";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -7,10 +6,21 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { SQLiteDatabase } from "expo-sqlite";
-import { decodeSpaceDocumentDraft, spaceDraftMaxBytes, type SpaceDocumentDraft, decodeSpaceStructureJournal, spaceStructureMaxBytes, type SpaceStructureJournal } from "@t2code/client-runtime/spaces";
+import {
+  decodeSpaceDocumentDraft,
+  spaceDraftMaxBytes,
+  type SpaceDocumentDraft,
+  decodeSpaceStructureJournal,
+  spaceStructureMaxBytes,
+  type SpaceStructureJournal,
+} from "@t2code/client-runtime/spaces";
 import { SpacePageTarget } from "@t2code/contracts/spaces";
 
-import { decodeNativeSpaceMediaRecords, nativeSpaceMediaRecordBytes, type NativeSpaceImageRecord } from "../features/spaces/originals";
+import {
+  decodeNativeSpaceMediaRecords,
+  nativeSpaceMediaRecordBytes,
+  type NativeSpaceImageRecord,
+} from "../features/spaces/originals";
 
 import { decompressText } from "../native/textCompression";
 
@@ -581,6 +591,114 @@ const makeLazy = Effect.gen(function* () {
   return {
     readyPromise,
     service: MobileDatabase.of({
+      loadSpaceMediaRecords: withDatabase("load-space-media", (database) =>
+        readSpaceMedia(database),
+      ),
+      writeSpaceMediaRecord: Effect.fn("MobileDatabase.writeSpaceMediaRecord")((record, expected) =>
+        withDatabase("write-space-media", (database) =>
+          mutateSpaceMedia(database, record, expected),
+        ),
+      ),
+      removeSpaceMediaRecord: Effect.fn("MobileDatabase.removeSpaceMediaRecord")((record) =>
+        withDatabase("write-space-media", (database) =>
+          mutateSpaceMedia(database, record, record.sequence, true),
+        ),
+      ),
+      loadSpaceStructureJournal: Effect.fn("MobileDatabase.loadSpaceStructureJournal")(
+        (environmentId) =>
+          withDatabase("load-space-structure", async (database) => {
+            const record = await readSpaceStructure(database, structureKey(environmentId));
+            return record?.journal ?? null;
+          }),
+      ),
+      writeSpaceStructureJournal: Effect.fn("MobileDatabase.writeSpaceStructureJournal")(
+        (environmentId, journal) =>
+          withDatabase("write-space-structure", async (database) => {
+            const key = structureKey(environmentId);
+            const payload = JSON.stringify(decodeSpaceStructureJournal(journal, key));
+            const bytes = new TextEncoder().encode(payload).byteLength;
+            await database.withExclusiveTransactionAsync(async (transaction) => {
+              const previous = await readSpaceStructure(transaction, key);
+              const usage = await transaction.getFirstAsync<{
+                readonly rows: number;
+                readonly bytes: number;
+              }>(
+                `SELECT COUNT(*) AS rows, COALESCE(SUM(actual_bytes), 0) AS bytes FROM
+               (SELECT LENGTH(CAST(payload AS BLOB)) AS actual_bytes FROM spaces_structure_journals LIMIT ?)`,
+                SPACE_STRUCTURE_MAX_ROWS + 1,
+              );
+              if (
+                usage === null ||
+                usage.rows + (previous === null ? 1 : 0) > SPACE_STRUCTURE_MAX_ROWS ||
+                usage.bytes - (previous?.bytes ?? 0) + bytes >
+                  SPACE_STRUCTURE_MAX_ROWS * spaceStructureMaxBytes
+              )
+                throw new Error(
+                  "Local Spaces journals are full; existing journals have been retained",
+                );
+              await transaction.runAsync(
+                `INSERT INTO spaces_structure_journals (environment_id, schema_version, payload, payload_bytes, updated_at)
+               VALUES (?, 1, ?, ?, ?)
+               ON CONFLICT (environment_id) DO UPDATE SET payload = excluded.payload,
+                 payload_bytes = excluded.payload_bytes, updated_at = excluded.updated_at`,
+                key,
+                payload,
+                bytes,
+                Date.now(),
+              );
+            });
+          }),
+      ),
+      loadSpacePageDraft: Effect.fn("MobileDatabase.loadSpacePageDraft")((key) =>
+        withDatabase("load-space-draft", async (database) => {
+          const record = await readSpaceDraft(database, draftKey(key));
+          return record?.draft ?? null;
+        }),
+      ),
+      writeSpacePageDraft: Effect.fn("MobileDatabase.writeSpacePageDraft")((key, draft) =>
+        withDatabase("write-space-draft", async (database) => {
+          const checkedKey = draftKey(key);
+          const payload =
+            draft === null ? null : JSON.stringify(decodeSpaceDocumentDraft(draft, checkedKey));
+          const bytes = payload === null ? 0 : new TextEncoder().encode(payload).byteLength;
+          await database.withExclusiveTransactionAsync(async (transaction) => {
+            const previous = await readSpaceDraft(transaction, checkedKey);
+            if (payload === null) {
+              await transaction.runAsync(
+                "DELETE FROM spaces_page_drafts WHERE environment_id = ? AND page_id = ?",
+                checkedKey.environmentId,
+                checkedKey.pageId,
+              );
+              return;
+            }
+            const usage = await transaction.getFirstAsync<{
+              readonly rows: number;
+              readonly bytes: number;
+            }>(
+              `SELECT COUNT(*) AS rows, COALESCE(SUM(actual_bytes), 0) AS bytes FROM
+               (SELECT LENGTH(CAST(payload AS BLOB)) AS actual_bytes FROM spaces_page_drafts LIMIT ?)`,
+              SPACE_DRAFT_MAX_ROWS + 1,
+            );
+            if (
+              usage === null ||
+              usage.rows + (previous === null ? 1 : 0) > SPACE_DRAFT_MAX_ROWS ||
+              usage.bytes - (previous?.bytes ?? 0) + bytes > SPACE_DRAFT_TOTAL_BYTES
+            )
+              throw new Error("Local Spaces drafts are full; existing drafts have been retained");
+            await transaction.runAsync(
+              `INSERT INTO spaces_page_drafts (environment_id, page_id, schema_version, payload, payload_bytes, updated_at)
+               VALUES (?, ?, 1, ?, ?, ?)
+               ON CONFLICT (environment_id, page_id) DO UPDATE SET
+                 payload = excluded.payload, payload_bytes = excluded.payload_bytes, updated_at = excluded.updated_at`,
+              checkedKey.environmentId,
+              checkedKey.pageId,
+              payload,
+              bytes,
+              Date.now(),
+            );
+          });
+        }),
+      ),
       loadCache: Effect.fn("MobileDatabase.loadCache")(function* (environmentId, kind, cacheKey) {
         const now = yield* Clock.currentTimeMillis;
         const payload = yield* withDatabase("load-cache", async (database) => {

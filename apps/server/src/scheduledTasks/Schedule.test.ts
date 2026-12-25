@@ -1,7 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
-
-import { isSameSchedule, nextScheduledRunAt, rezonedFixedTimeSlot, isMissedFixedTimeRun } from "./Schedule.ts";
+import {
+  isSameSchedule,
+  nextScheduledRunAt,
+  rezonedFixedTimeSlot,
+  isMissedFixedTimeRun,
+} from "./Schedule.ts";
 
 describe("scheduled task schedule calculation", () => {
   it("skips to the next matching fixed-time weekday", () => {

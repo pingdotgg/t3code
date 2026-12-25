@@ -2,8 +2,12 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import { describe, it, assert } from "@effect/vitest";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { type ServerProvider, type ServerProviderUpdateState, ServerProviderUpdateError } from "@t2code/contracts/server";
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider, type ServerProviderUpdateState } from "@t2code/contracts";
+import {
+  type ServerProvider,
+  ServerProviderUpdateError,
+  type ServerProviderUpdateState,
+} from "@t2code/contracts/server";
+
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -34,7 +38,13 @@ import * as ModelManifest from "./ModelManifest.ts";
 import { machineHasWork, workLease } from "./providerMaintenanceCommandCoordinator.ts";
 import * as ProviderMaintenanceRunner from "./providerMaintenanceRunner.ts";
 import * as ProviderLatestVersions from "@t2code/provider-core/server/ProviderLatestVersions";
-import { createProviderVersionAdvisory, enrichProviderSnapshotWithVersionAdvisory, makeManualOnlyProviderMaintenanceCapabilities, makeProviderMaintenanceCapabilities, type ProviderMaintenanceCapabilities } from "@t2code/provider-core/server/maintenanceResolver";
+import {
+  createProviderVersionAdvisory,
+  enrichProviderSnapshotWithVersionAdvisory,
+  makeManualOnlyProviderMaintenanceCapabilities,
+  makeProviderMaintenanceCapabilities,
+  type ProviderMaintenanceCapabilities,
+} from "@t2code/provider-core/server/maintenanceResolver";
 const isServerProviderUpdateError = Schema.is(ServerProviderUpdateError);
 class ManagedInstallError extends Schema.TaggedError<ManagedInstallError>()("ManagedInstallError", {
   detail: Schema.String,
@@ -528,7 +538,7 @@ describe("providerMaintenanceRunner", () => {
   it.effect("a work lease shows as machine work until it is released", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
-      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-work-lease-" });
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-work-lease-" });
       assert.isFalse(yield* machineHasWork(directory));
       yield* Effect.scoped(
         Effect.gen(function* () {

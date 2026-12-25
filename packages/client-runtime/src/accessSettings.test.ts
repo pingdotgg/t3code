@@ -3,9 +3,9 @@ import {
   AuthRelayConfigureScope,
   AuthRelayReadScope,
   AuthRelayWriteScope,
-} from "@t3tools/contracts/auth";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts/environmentHttp";
+} from "@t2code/contracts/auth";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { EnvironmentCloudLinkStateResult } from "@t2code/contracts/environmentHttp";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -100,7 +100,7 @@ describe("scopedSwitch", () => {
 class CommandError extends Schema.TaggedError<CommandError>()("CommandError", {}) {}
 
 describe("createAccessSettingWriter", () => {
-  it.effect("keeps what another switch or device changed when it saves a T3 Connect setting", () =>
+  it.effect("keeps what another switch or device changed when it saves a T2 Connect setting", () =>
     Effect.gen(function* () {
       const mini = environment("mini");
       const server: EnvironmentCloudLinkStateResult = {
@@ -229,9 +229,9 @@ describe("the managed tunnel", () => {
         connectionId,
         environmentId: id,
         label: "mini",
-        httpBaseUrl: "http://192.168.1.20:3773",
-        wsBaseUrl: "ws://192.168.1.20:3773",
-        ...(learned ? { learned: true, authorization: "t3-connect" as const } : {}),
+        httpBaseUrl: "http://192.168.1.20:3772",
+        wsBaseUrl: "ws://192.168.1.20:3772",
+        ...(learned ? { learned: true, authorization: "t2-connect" as const } : {}),
       }),
     ),
   });

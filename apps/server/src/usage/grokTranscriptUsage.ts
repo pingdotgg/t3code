@@ -1,6 +1,11 @@
 import type { UsageTokenTotals } from "@t2code/contracts/usage";
 
-import { tokenCount, totalTokens, type TranscriptUsageFormat, type UsageRecord } from "@t2code/provider-core/server/usage";
+import {
+  tokenCount,
+  totalTokens,
+  type TranscriptUsageFormat,
+  type UsageRecord,
+} from "@t2code/provider-core/server/usage";
 
 export const GROK_COST_USD_TICKS_PER_DOLLAR = 10_000_000_000;
 

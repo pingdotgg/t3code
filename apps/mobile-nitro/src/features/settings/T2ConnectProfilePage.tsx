@@ -1,12 +1,21 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { errorDisplayMessage, findErrorTraceId } from "@t2code/client-runtime/errors";
+import {
+  hostRequestObservedLabel,
+  managedRelaySessionAtom,
+  readManagedRelaySnapshotState,
+  verifiedHostRequestCode,
+  type HostRequestDecision,
+} from "@t2code/client-runtime/relay";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { RelayClientEnvironmentRecord, RelayHostRequest } from "@t2code/contracts/relay";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { errorDisplayMessage, findErrorTraceId } from "@t2code/client-runtime/errors";
-import { hostRequestObservedLabel, managedRelaySessionAtom, readManagedRelaySnapshotState, verifiedHostRequestCode, type HostRequestDecision } from "@t2code/client-runtime/relay";
-import { isAtomCommandInterrupted, runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t2code/contracts";
-import type { RelayClientEnvironmentRecord, RelayHostRequest } from "@t2code/contracts/relay";
 import { msg } from "gt-i18n";
 import { type ReactNode, useRef, useState } from "react";
 import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
@@ -15,7 +24,14 @@ import { m as mNow, type MessageResolver, useMessages } from "../../i18n/message
 import { copyText } from "../../platform/native.ts";
 import { formatRelativeTimeSentence, requestedAgo } from "@t2code/client-runtime/relative-time";
 import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
-import { decideManagedRelayHostRequestCommand, deregisterRelayEnvironment, useManagedRelayHostRequests, managedRelayQueries, presentCloudAccount, relayEnvironmentDiscovery } from "../../state/cloud.ts";
+import {
+  decideManagedRelayHostRequestCommand,
+  deregisterRelayEnvironment,
+  useManagedRelayHostRequests,
+  managedRelayQueries,
+  presentCloudAccount,
+  relayEnvironmentDiscovery,
+} from "../../state/cloud.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";

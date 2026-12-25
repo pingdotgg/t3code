@@ -1,4 +1,11 @@
-import { previewStreamControlLabel, previewStreamHostSetupMessage, type PreviewStreamControl, type PreviewStreamDownload, type PreviewStreamFileChooser, type PreviewStreamInput } from "@t2code/client-runtime/preview/server-browser-stream";
+import {
+  previewStreamControlLabel,
+  previewStreamHostSetupMessage,
+  type PreviewStreamControl,
+  type PreviewStreamDownload,
+  type PreviewStreamFileChooser,
+  type PreviewStreamInput,
+} from "@t2code/client-runtime/preview/server-browser-stream";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { PreviewStreamHostSetup } from "@t2code/contracts/preview";
 import { msg } from "gt-i18n";
@@ -15,7 +22,11 @@ import { useTheme } from "../../ui/theme.ts";
 import { chooseOption, prompt, promptSecrets, shareUrl, showAlert } from "../../ui/uikit.ts";
 import { type RunScript, WebView } from "../../ui/WebView.tsx";
 import previewStreamScript from "./previewStream.generated.ts";
-import { previewStreamDocument, previewStreamMessage, type PreviewStreamConfiguration } from "./previewStreamDocument.ts";
+import {
+  previewStreamDocument,
+  previewStreamMessage,
+  type PreviewStreamConfiguration,
+} from "./previewStreamDocument.ts";
 import { previewPromptText } from "./previewPromptText.ts";
 
 // apps/mobile's PreviewStreamWebView: the server browser tab's frames, drawn by

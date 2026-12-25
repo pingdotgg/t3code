@@ -4,12 +4,29 @@ import type { ProjectIconColor, ProjectIconOverride } from "@t2code/contracts/pr
 import { T, useGT, useMessages } from "gt-react";
 import { SearchIcon } from "lucide-react";
 import { createElement, useState, type KeyboardEvent, type ReactNode } from "react";
-import { filterProjectIconNames, firstEmoji, isValidProjectMonogram, PROJECT_EMOJI_CATEGORIES, PROJECT_EMOJIS, PROJECT_ICON_CATEGORIES, PROJECT_ICON_COLORS, projectIconColorClassName } from "../../projectIconOptions";
+import {
+  filterProjectIconNames,
+  firstEmoji,
+  isValidProjectMonogram,
+  PROJECT_EMOJI_CATEGORIES,
+  PROJECT_EMOJIS,
+  PROJECT_ICON_CATEGORIES,
+  PROJECT_ICON_COLORS,
+  projectIconColorClassName,
+} from "../../projectIconOptions";
 import { cn } from "~/lib/utils";
 import { lucideIconByName } from "../../lib/lucideIconByName";
 import { ProjectIconGlyph } from "../ProjectFavicon";
 import { Button } from "../ui/button";
-import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
 import { Input } from "../ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { ScrollArea } from "../ui/scroll-area";

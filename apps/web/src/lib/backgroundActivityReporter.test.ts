@@ -1,4 +1,8 @@
-import { AVAILABLE_CONNECTION_STATE, EnvironmentRegistry, type SupervisorConnectionState } from "@t2code/client-runtime/connection";
+import {
+  AVAILABLE_CONNECTION_STATE,
+  EnvironmentRegistry,
+  type SupervisorConnectionState,
+} from "@t2code/client-runtime/connection";
 import type { ClientActivityReportInput } from "@t2code/contracts/background";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { WS_METHODS } from "@t2code/contracts/rpc";
@@ -27,7 +31,11 @@ vi.mock("@t2code/client-runtime/rpc", async (importOriginal) => {
   };
 });
 
-import { layer, observeBackgroundActivitySubscription, retainedBackgroundScopes } from "./backgroundActivityReporter.ts";
+import {
+  layer,
+  observeBackgroundActivitySubscription,
+  retainedBackgroundScopes,
+} from "./backgroundActivityReporter.ts";
 
 describe("wasRecentlyInteracted", () => {
   it.effect("retains an observed subscription until its returned finalizer runs", () =>

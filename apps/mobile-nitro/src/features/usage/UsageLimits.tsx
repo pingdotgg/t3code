@@ -3,8 +3,23 @@ import { minuteTick } from "@t2code/client-runtime/clock";
 import { providerClients } from "@t2code/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t2code/client-runtime/state/provider-instance-display";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { collectHttpQuotaSources, collectLimitAccounts, collectLimitPools, displayLimitWindows, paceRemainingPercent, remainingPercent, usageLimitDisplayPercent, type LimitAccount, type LimitPool, type LimitPoolWindow } from "@t2code/shared/usageLimits";
-import { collectExternalUsageLinks, collectLimitNotices, cursorUsageWindowDetails } from "@t2code/shared/usageLimitsCopy";
+import {
+  collectHttpQuotaSources,
+  collectLimitAccounts,
+  collectLimitPools,
+  displayLimitWindows,
+  paceRemainingPercent,
+  remainingPercent,
+  usageLimitDisplayPercent,
+  type LimitAccount,
+  type LimitPool,
+  type LimitPoolWindow,
+} from "@t2code/shared/usageLimits";
+import {
+  collectExternalUsageLinks,
+  collectLimitNotices,
+  cursorUsageWindowDetails,
+} from "@t2code/shared/usageLimitsCopy";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { memo, type ReactNode, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -22,10 +37,21 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { OpenLink } from "../../ui/OpenLink.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
-import { accountHue, emailInitials, paceTickFraction, refillLabel, resetLabels } from "./limitLabels.ts";
+import {
+  accountHue,
+  emailInitials,
+  paceTickFraction,
+  refillLabel,
+  resetLabels,
+} from "./limitLabels.ts";
 import { useProviderColors } from "./usageColors.ts";
 import { usageProviderKind } from "./usageProviders.ts";
-import { environmentIdsKey, limitsAutoRefreshSetAtom, limitsRefreshFailuresAtom, refreshEnvironmentLimits } from "./usageLimitsRefresh.ts";
+import {
+  environmentIdsKey,
+  limitsAutoRefreshSetAtom,
+  limitsRefreshFailuresAtom,
+  refreshEnvironmentLimits,
+} from "./usageLimitsRefresh.ts";
 
 const PACE_LABEL = {
   ahead: msg("Ahead of pace"),

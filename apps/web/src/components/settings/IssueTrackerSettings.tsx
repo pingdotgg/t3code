@@ -1,5 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
-import { boundIssueTrackerScopes, hasIssueTrackerTeams, issueTrackerBindInput, issueTrackerBindingFor, issueTrackerBindings, issueTrackerConnectFailure, issueTrackerScopeOptions, issueTrackerSummary } from "@t2code/client-runtime/state/issue-trackers";
+import {
+  boundIssueTrackerScopes,
+  hasIssueTrackerTeams,
+  issueTrackerBindInput,
+  issueTrackerBindingFor,
+  issueTrackerBindings,
+  issueTrackerConnectFailure,
+  issueTrackerScopeOptions,
+  issueTrackerSummary,
+} from "@t2code/client-runtime/state/issue-trackers";
 import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import { T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, ExternalLinkIcon, PlusIcon, XIcon } from "lucide-react";

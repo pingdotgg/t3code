@@ -1,7 +1,10 @@
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import { findErrorTraceId } from "@t2code/client-runtime/errors";
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import type { MenuAction } from "@react-native-menu/menu";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { RelayClientEnvironmentRecord } from "@t2code/contracts/relay";
@@ -19,7 +22,11 @@ import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { HostRequestsSection } from "./HostRequestsSection";
-import { deregisterManagedRelayEnvironmentCommand, useManagedRelayEnvironments, useManagedRelayHostRequests } from "./managedRelayState";
+import {
+  deregisterManagedRelayEnvironmentCommand,
+  useManagedRelayEnvironments,
+  useManagedRelayHostRequests,
+} from "./managedRelayState";
 
 function linkedAtLabel(value: string, locale: string, resolve: MessageResolver): string {
   const linkedAt = new Date(value);

@@ -3,12 +3,22 @@ import { Button } from "../../components/ui/Button";
 import { QuestionAttachments } from "./QuestionAttachments";
 import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ThreadUserInputQuestion } from "@t2code/client-runtime/state/thread-requests";
-import { markdownFieldsDirection, markdownProseDirection, textDirection, type TextDirection } from "@t2code/shared/textDirection";
+import {
+  markdownFieldsDirection,
+  markdownProseDirection,
+  textDirection,
+  type TextDirection,
+} from "@t2code/shared/textDirection";
 import { useNavigation } from "@react-navigation/native";
 import { T, useGT, plural, part } from "gt-react-native";
 import { useRef } from "react";
 import { Platform, Pressable, ScrollView, View, type LayoutChangeEvent } from "react-native";
-import Animated, { useAnimatedStyle, useSharedValue, type DerivedValue, type SharedValue } from "react-native-reanimated";
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  type DerivedValue,
+  type SharedValue,
+} from "react-native-reanimated";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -21,11 +31,18 @@ import { resolveMarkdownLinkPresentation } from "../../lib/markdownLinks";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
-import { fileRoutePathSegments, resolveFileLinkPath, resolveWorkspaceRelativeFilePath } from "../files/filePath";
+import {
+  fileRoutePathSegments,
+  resolveFileLinkPath,
+  resolveWorkspaceRelativeFilePath,
+} from "../files/filePath";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useLiveThreadLinkLabels } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
-import { isPendingUserInputOptionSelected, type PendingUserInputDraftAnswer } from "@t2code/client-runtime/state/pending-user-input";
+import {
+  isPendingUserInputOptionSelected,
+  type PendingUserInputDraftAnswer,
+} from "@t2code/client-runtime/state/pending-user-input";
 import type { PendingUserInput } from "@t2code/client-runtime/work-log/thread-feed";
 
 export interface PendingUserInputCardProps {

@@ -1,5 +1,8 @@
 import { CommandId, ThreadId } from "@t2code/contracts/baseSchemas";
-import type { PullRequestChecksState, PullRequestUnavailableError } from "@t2code/contracts/pullRequest";
+import type {
+  PullRequestChecksState,
+  PullRequestUnavailableError,
+} from "@t2code/contracts/pullRequest";
 import type { PullRequestWatchUntil } from "@t2code/contracts/threadPullRequest";
 import * as KeyedLock from "@t2code/shared/KeyedLock";
 import * as Cause from "effect/Cause";
@@ -12,9 +15,21 @@ import * as Schema from "effect/Schema";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as PullRequestService from "./PullRequestService.ts";
-import { namesPullRequest, resolveBranchTarget, resolveTarget, type PullRequestBranchHasNoneError, type PullRequestTarget, type PullRequestTargetError, type ResolvedTarget } from "./pullRequestTarget.ts";
+import {
+  namesPullRequest,
+  resolveBranchTarget,
+  resolveTarget,
+  type PullRequestBranchHasNoneError,
+  type PullRequestTarget,
+  type PullRequestTargetError,
+  type ResolvedTarget,
+} from "./pullRequestTarget.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
-import { threadPullRequestKeyOf, threadPullRequestKeysEqual, threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
+import {
+  threadPullRequestKeyOf,
+  threadPullRequestKeysEqual,
+  threadPullRequestsOf,
+} from "../sourceControl/threadPullRequests.ts";
 
 export class PullRequestWatchFailedError extends Schema.TaggedError<PullRequestWatchFailedError>()(
   "PullRequestWatchFailedError",

@@ -1,8 +1,33 @@
 import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
 import { resolveProjectSettings } from "@t2code/shared/projectSettings";
-import { CommandId, type EventId, type NodeId, type ProviderSessionId, type ProviderThreadId, type ProviderTurnId, type RunAttemptId, type ThreadId, type TurnItemId } from "@t2code/contracts/baseSchemas";
+import {
+  CommandId,
+  type EventId,
+  type NodeId,
+  type ProviderSessionId,
+  type ProviderThreadId,
+  type ProviderTurnId,
+  type RunAttemptId,
+  type ThreadId,
+  type TurnItemId,
+} from "@t2code/contracts/baseSchemas";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import { isDelegatedAppThread, isOrchestrationV2WorkActive, type OrchestrationV2AppThread, type OrchestrationV2CheckpointScope, type OrchestrationV2ContextHandoff, type OrchestrationV2DomainEvent, type OrchestrationV2ExecutionNode, type OrchestrationV2ProviderFailure, type OrchestrationV2ProviderThread, type OrchestrationV2ProviderTurn, type OrchestrationV2Run, type OrchestrationV2RunAttempt, type OrchestrationV2Subagent, type OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import {
+  isDelegatedAppThread,
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2CheckpointScope,
+  type OrchestrationV2ContextHandoff,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ExecutionNode,
+  type OrchestrationV2ProviderFailure,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
+  type OrchestrationV2Run,
+  type OrchestrationV2RunAttempt,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -40,7 +65,11 @@ import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import type { ProjectionStoreV2Error } from "./ProjectionStore.ts";
-import { knownProviderFailureMessage, makeProviderFailure, makeProviderFailureTurnItem } from "@t2code/provider-core/server/failure";
+import {
+  knownProviderFailureMessage,
+  makeProviderFailure,
+  makeProviderFailureTurnItem,
+} from "@t2code/provider-core/server/failure";
 import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";

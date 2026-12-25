@@ -10,7 +10,7 @@ import type {
   SpaceDataSourceId,
   SpaceRelatedPage,
 } from "@t2code/contracts/spaces";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 
 import { cn } from "~/lib/utils";
 import { databasePorts } from "../data/ports";

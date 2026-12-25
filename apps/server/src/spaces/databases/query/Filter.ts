@@ -1,6 +1,6 @@
 import type * as C from "@t2code/contracts/spaces";
 import * as Effect from "effect/Effect";
-import type { SqlError } from "effect/sql/SqlError";
+import type * as SqlError from "effect/sql/SqlError";
 
 import { fold } from "../Fold.ts";
 import { notFound } from "../Types.ts";
@@ -84,7 +84,7 @@ export const chooseDriven = Effect.fn("SpacesDatabases.chooseDriven")(function* 
   const chosen = new Set<C.SpaceKnownFilter>();
   const visit: (
     nodes: readonly C.SpaceKnownFilter[],
-  ) => Effect.Effect<void, C.SpaceServiceError | SqlError> = Effect.fn(
+  ) => Effect.Effect<void, C.SpaceServiceError | SqlError.SqlError> = Effect.fn(
     "SpacesDatabases.chooseDriven.visit",
   )(function* (nodes) {
     const { groups } = drivenParts(c, nodes);

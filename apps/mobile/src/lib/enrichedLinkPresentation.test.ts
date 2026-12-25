@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ComposerContextId } from "@t2code/contracts/composerContext";
-import { ENRICHED_INLINE_FILE_LINK_REGEX, threadChipTargets, enrichedLinkVariantPattern, buildEnrichedModelReferences, enrichedModelLinkRegex, enrichedModelReference, enrichedTextLinkRegex, enrichedSkillLinkRegex, enrichedThreadLinkPresentation } from "./enrichedLinkPresentation";
+import {
+  ENRICHED_INLINE_FILE_LINK_REGEX,
+  threadChipTargets,
+  buildEnrichedModelReferences,
+  enrichedLinkVariantPattern,
+  enrichedModelLinkRegex,
+  enrichedModelReference,
+  enrichedSkillLinkRegex,
+  enrichedTextLinkRegex,
+  enrichedThreadLinkPresentation,
+} from "./enrichedLinkPresentation";
 
 describe("Enriched link presentation", () => {
   it("recognizes file-shaped code without turning commands or URLs into links", () => {

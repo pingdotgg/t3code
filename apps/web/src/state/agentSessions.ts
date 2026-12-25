@@ -1,5 +1,8 @@
 import { WS_METHODS } from "@t2code/contracts/rpc";
-import { createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily } from "@t2code/client-runtime/state/runtime";
+import {
+  createEnvironmentRpcCommand,
+  createEnvironmentRpcQueryAtomFamily,
+} from "@t2code/client-runtime/state/runtime";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 

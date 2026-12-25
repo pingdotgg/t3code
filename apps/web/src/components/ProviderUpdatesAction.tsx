@@ -3,7 +3,11 @@ import * as Atom from "effect/reactivity/Atom";
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import { AuthProvidersManageScope } from "@t2code/contracts/auth";
 import { PROVIDER_DISPLAY_NAMES } from "@t2code/contracts/model";
-import { isAtomCommandInterrupted, settlePromise, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  settlePromise,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { useRef, useState } from "react";
 import { useMessages, T, useGT } from "gt-react";
 
@@ -11,7 +15,11 @@ import { useEnvironments, useProviderUpdateCandidates } from "~/state/environmen
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentsWithScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { getProviderUpdateRunToastView, type ProviderUpdateRun, updateProvidersOn } from "@t2code/client-runtime/provider-update-all";
+import {
+  getProviderUpdateRunToastView,
+  type ProviderUpdateRun,
+  updateProvidersOn,
+} from "@t2code/client-runtime/provider-update-all";
 import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";

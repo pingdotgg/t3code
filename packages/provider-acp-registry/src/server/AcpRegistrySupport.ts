@@ -1,10 +1,25 @@
-import { ACP_REGISTRY_MAX_AGENTS, AcpRegistryOperationError, AcpRegistryOperationErrorReason, type AcpRegistryManagedBinaryUninstallInput, type AcpRegistryManagedBinaryUninstallResult, type AcpRegistryPrepareInput, type AcpRegistryPrepareResult, type AcpRegistrySearchInput, type AcpRegistrySearchResult, type AcpRegistryDistribution as AcpRegistryDistributionKind } from "@t2code/contracts/acpRegistry";
+import {
+  ACP_REGISTRY_MAX_AGENTS,
+  AcpRegistryOperationError,
+  AcpRegistryOperationErrorReason,
+  type AcpRegistryManagedBinaryUninstallInput,
+  type AcpRegistryManagedBinaryUninstallResult,
+  type AcpRegistryPrepareInput,
+  type AcpRegistryPrepareResult,
+  type AcpRegistrySearchInput,
+  type AcpRegistrySearchResult,
+  type AcpRegistryDistribution as AcpRegistryDistributionKind,
+} from "@t2code/contracts/acpRegistry";
 import { TrimmedNonEmptyString } from "@t2code/contracts/baseSchemas";
 import type { AcpRegistryDistributionPreference } from "../settings.ts";
 import type { AcpRegistrySettings } from "../settings.ts";
 import { cliArchiveTarCommand } from "@t2code/shared/cliRelease";
 import * as HostProcess from "@t2code/shared/HostProcess";
-import { mergePathEntries, resolveSpawnCommand, SpawnExecutableResolution } from "@t2code/shared/shell";
+import {
+  mergePathEntries,
+  resolveSpawnCommand,
+  SpawnExecutableResolution,
+} from "@t2code/shared/shell";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";

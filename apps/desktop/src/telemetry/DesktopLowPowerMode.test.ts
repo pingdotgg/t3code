@@ -1,6 +1,6 @@
 import * as NodeNet from "node:net";
 import { assert, describe, it } from "@effect/vitest";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import { sessionBus, type Message, type MessageBus, Variant } from "dbus-next";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

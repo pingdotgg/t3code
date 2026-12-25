@@ -1,7 +1,10 @@
 import { deriveProjectGroupLabel } from "@t2code/client-runtime/state/project-grouping";
 import type { ProjectIconOverride } from "@t2code/contracts/project";
 
-import type { SidebarProjectGroupMember, SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
+import type {
+  SidebarProjectGroupMember,
+  SidebarProjectSnapshot,
+} from "../../sidebarProjectGrouping";
 import type { Project } from "../../types";
 
 const SCRATCH_PROJECT_ICON = {

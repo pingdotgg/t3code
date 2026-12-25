@@ -5,8 +5,20 @@ import { assert, it } from "@effect/vitest";
 import { EventId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { SecretProviderId } from "@t2code/contracts/secretReference";
-import { DEFAULT_MAX_TERMINAL_BUFFER_BYTES, DEFAULT_TERMINAL_ID, TERMINAL_BRACKETED_PASTE_START, TERMINAL_BRACKETED_PASTE_END, TerminalCwdNotFoundError, TerminalAttachStreamEvent, retainedTerminalHistory, terminalSequenceEnd, terminalSequenceStateAfter, type TerminalWriteInput, type TerminalEvent, type TerminalOpenInput } from "@t2code/contracts/terminal";
-import { EventId } from "@t2code/contracts";
+import {
+  DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+  DEFAULT_TERMINAL_ID,
+  TERMINAL_BRACKETED_PASTE_START,
+  TERMINAL_BRACKETED_PASTE_END,
+  TerminalCwdNotFoundError,
+  TerminalAttachStreamEvent,
+  retainedTerminalHistory,
+  terminalSequenceEnd,
+  terminalSequenceStateAfter,
+  type TerminalWriteInput,
+  type TerminalEvent,
+  type TerminalOpenInput,
+} from "@t2code/contracts/terminal";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as FfiRs from "ffi-rs";
 import { SpawnExecutableResolution } from "@t2code/shared/shell";
@@ -53,7 +65,11 @@ import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as VcsProjectConfig from "../vcs/VcsProjectConfig.ts";
 import * as LayoutCommandApprovals from "../workspace/LayoutCommandApprovals.ts";
-import { layerThreadWorktreeRestore, makePrepareTerminalLaunch, ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
+import {
+  layerThreadWorktreeRestore,
+  makePrepareTerminalLaunch,
+  ThreadWorktreeRestore,
+} from "../workspace/restoreMissingWorktree.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";

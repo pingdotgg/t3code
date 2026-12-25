@@ -1,12 +1,33 @@
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 
 import { scopeProjectRef, scopeThreadRef } from "@t2code/client-runtime/environment";
-import { canCreateProjectInEnvironment, getAddProjectInitialQuery, getCloneDestinationPath, getCloneDirectoryName, getCloneDirectoryPath } from "@t2code/client-runtime/operations/projects";
-import { findPromptLinkProjects, findPromptLinkPullRequestThread, pickPromptLinkPullRequestThread, resolvePromptLinkModelSelection } from "@t2code/client-runtime/prompt-links";
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
-import type { EnvironmentProject, EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
+import {
+  canCreateProjectInEnvironment,
+  getAddProjectInitialQuery,
+  getCloneDestinationPath,
+  getCloneDirectoryName,
+  getCloneDirectoryPath,
+} from "@t2code/client-runtime/operations/projects";
+import {
+  findPromptLinkProjects,
+  findPromptLinkPullRequestThread,
+  pickPromptLinkPullRequestThread,
+  resolvePromptLinkModelSelection,
+} from "@t2code/client-runtime/prompt-links";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t2code/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
-import { type NewThreadLink, type PromptLinkRepository, promptLinkRepositoryName } from "@t2code/shared/promptLinks";
+import {
+  type NewThreadLink,
+  type PromptLinkRepository,
+  promptLinkRepositoryName,
+} from "@t2code/shared/promptLinks";
 import { useAtomValue } from "@effect/atom-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import * as Atom from "effect/reactivity/Atom";

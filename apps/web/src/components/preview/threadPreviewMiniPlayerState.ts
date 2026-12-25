@@ -11,12 +11,22 @@ import { useBrowserSurfaceStore } from "~/browser/browserSurfaceStore";
 import { rendersServerTabNatively } from "~/browser/previewRuntime";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { useBrowserLayoutZoomFactor } from "~/browser/useBrowserLayoutZoomFactor";
-import { type PreviewMiniPlayerSource, type PreviewMiniPlayerState, browserMiniPlayerSource, previewMiniPlayerSourceKey, previewMiniPlayerSourceThreadRef } from "~/previewMiniPlayerStore";
+import {
+  type PreviewMiniPlayerSource,
+  type PreviewMiniPlayerState,
+  browserMiniPlayerSource,
+  previewMiniPlayerSourceKey,
+  previewMiniPlayerSourceThreadRef,
+} from "~/previewMiniPlayerStore";
 import { useThreadPreviewState } from "~/previewStateStore";
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import type { ChatCanvasPreview } from "../chat/chatCanvasLayout";
 import { deviceScreenKey, deviceStreamScreenAtom } from "../device/deviceStreamScreen";
-import { type PreviewMiniPlayerSourceSize, resolveDeviceMiniPlayerSourceSize, resolvePreviewMiniPlayerSourceSize } from "./previewMiniPlayerLayout";
+import {
+  type PreviewMiniPlayerSourceSize,
+  resolveDeviceMiniPlayerSourceSize,
+  resolvePreviewMiniPlayerSourceSize,
+} from "./previewMiniPlayerLayout";
 
 // What the stream reports about its source. It lives outside the player so the
 // chat canvas lays out the frame from the same source size the player uses. One

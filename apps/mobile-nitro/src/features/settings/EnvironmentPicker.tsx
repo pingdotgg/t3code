@@ -4,7 +4,10 @@ import type {
   EnvironmentServerConfig,
 } from "@t2code/client-runtime/connection";
 import { buildProjectGroups } from "@t2code/client-runtime/state/project-grouping";
-import { isSettingsConfigPending, isSettingsScopeConfigPending } from "@t2code/client-runtime/state/shared-settings";
+import {
+  isSettingsConfigPending,
+  isSettingsScopeConfigPending,
+} from "@t2code/client-runtime/state/shared-settings";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, part, plural } from "gt-i18n";

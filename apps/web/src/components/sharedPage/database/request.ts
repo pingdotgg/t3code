@@ -1,4 +1,4 @@
-import { SPACE_PAGE_SHARE_HEADER, SpaceSharedPageFailure } from "@t2code/contracts";
+import { SPACE_PAGE_SHARE_HEADER, SpaceSharedPageFailure } from "@t2code/contracts/spacePageShare";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 

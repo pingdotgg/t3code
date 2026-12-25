@@ -1,5 +1,7 @@
 import type { EnvironmentRpcSubscriptionObservation } from "@t2code/client-runtime/rpc";
-import { type BackgroundScope, type EnvironmentId, WS_METHODS } from "@t2code/contracts";
+import type { BackgroundScope } from "@t2code/contracts/background";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { WS_METHODS } from "@t2code/contracts/rpc";
 import * as Effect from "effect/Effect";
 
 interface RetainedScope {

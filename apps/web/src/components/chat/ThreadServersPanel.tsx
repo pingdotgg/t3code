@@ -4,19 +4,33 @@ import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import { AuthPreviewOperateScope, AuthTerminalOperateScope } from "@t2code/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { DiscoveredLocalServer } from "@t2code/contracts/preview";
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { isLoopbackHost } from "@t2code/shared/preview";
 import { useMessages, T, useGT, Var } from "gt-react";
 
 import { CableIcon, GlobeIcon, SquareIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { memo, type MouseEvent, useState } from "react";
 
-import { resolveExternalServerUrl, tunnelsEnvironmentLoopback } from "../../browser/browserTargetResolver";
+import {
+  resolveExternalServerUrl,
+  tunnelsEnvironmentLoopback,
+} from "../../browser/browserTargetResolver";
 import { readLocalApi } from "../../localApi";
 import { cn, isMacPlatform } from "../../lib/utils";
 import { useThreadDiscoveredPorts } from "../../portDiscoveryState";
 import { readEnvironment } from "../../state/environments";
-import { canForwardPorts, findPortForward, forwardedUrl, forwardPort, stopPortForward, useForwardLocality, usePortForwards } from "../../state/portForwards";
+import {
+  canForwardPorts,
+  findPortForward,
+  forwardedUrl,
+  forwardPort,
+  stopPortForward,
+  useForwardLocality,
+  usePortForwards,
+} from "../../state/portForwards";
 import { environmentPresentations } from "../../state/presentation";
 import { previewEnvironment } from "../../state/preview";
 import { useEnvironmentScope } from "../../state/session";

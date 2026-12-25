@@ -1,4 +1,7 @@
-import type { AuthClientMetadataDeviceType, AuthClientPresentationMetadata } from "@t2code/contracts/auth";
+import type {
+  AuthClientMetadataDeviceType,
+  AuthClientPresentationMetadata,
+} from "@t2code/contracts/auth";
 import type { ClientOs } from "@t2code/contracts/baseSchemas";
 import type { DesktopBridge } from "@t2code/contracts/ipc";
 

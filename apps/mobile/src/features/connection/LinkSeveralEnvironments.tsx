@@ -1,5 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
-import { linkBatchBlockLabel, linkBatchCandidates, linkBatchFailureLabel, type LinkBatchOutcome, linkBatchSummary, linkListState, runLinkBatch } from "@t2code/client-runtime/link-batch";
+import {
+  linkBatchBlockLabel,
+  linkBatchCandidates,
+  linkBatchFailureLabel,
+  type LinkBatchOutcome,
+  linkBatchSummary,
+  linkListState,
+  runLinkBatch,
+} from "@t2code/client-runtime/link-batch";
 import { offersLinkedEnvironments } from "@t2code/client-runtime/link-request";
 import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import { AuthAccessWriteScope, type AuthMcpClientAccess } from "@t2code/contracts/auth";

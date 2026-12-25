@@ -1,13 +1,42 @@
-import { errorI18nMessage, type MarkedText, markedTextEnglish, resolveMarkedText, thrownErrorMessage, withI18nMessage } from "../errors/translatable.ts";
+import {
+  errorI18nMessage,
+  type MarkedText,
+  markedTextEnglish,
+  resolveMarkedText,
+  thrownErrorMessage,
+  withI18nMessage,
+} from "../errors/translatable.ts";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import type { DesktopUpdateChannel } from "@t2code/contracts/ipc";
 import { WS_METHODS } from "@t2code/contracts/rpc";
-import { type ServerConfig, type ServerFeatureFlags, type ServerLifecycleStreamReadyEvent, type ServerSelfUpdateProgressEvent, type ServerSelfUpdateResult, ServerSelfUpdateError } from "@t2code/contracts/server";
-import { SERVER_SETTINGS_DEFAULTS_DIGEST, resolveProviderInstanceEnabled, canReclaimDatabase, shouldRecommendDatabaseCompaction } from "@t2code/contracts/settings";
-import { USAGE_CONTRACT_VERSION, UsageSummary, type UsageSummaryInput } from "@t2code/contracts/usage";
-import { applyWorkflowRunsUpdate, type WorkflowRunsAboutInput, type WorkflowRunsSnapshot } from "@t2code/contracts/workflow";
-import { type ProjectId, type WorkflowRunsAboutInput } from "@t2code/contracts";
-import { KEYBINDINGS_DEFAULTS_DIGEST, mergeWithDefaultKeybindings } from "@t2code/shared/keybindings";
+import {
+  type ServerConfig,
+  type ServerFeatureFlags,
+  type ServerLifecycleStreamReadyEvent,
+  type ServerSelfUpdateProgressEvent,
+  type ServerSelfUpdateResult,
+  ServerSelfUpdateError,
+} from "@t2code/contracts/server";
+import {
+  SERVER_SETTINGS_DEFAULTS_DIGEST,
+  resolveProviderInstanceEnabled,
+  canReclaimDatabase,
+  shouldRecommendDatabaseCompaction,
+} from "@t2code/contracts/settings";
+import {
+  USAGE_CONTRACT_VERSION,
+  UsageSummary,
+  type UsageSummaryInput,
+} from "@t2code/contracts/usage";
+import {
+  applyWorkflowRunsUpdate,
+  type WorkflowRunsAboutInput,
+  type WorkflowRunsSnapshot,
+} from "@t2code/contracts/workflow";
+import {
+  KEYBINDINGS_DEFAULTS_DIGEST,
+  mergeWithDefaultKeybindings,
+} from "@t2code/shared/keybindings";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -24,25 +53,60 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
-import { createAtomCommandScheduler, createEnvironmentRpcCommand, createEnvironmentQueryAtomFamily, createEnvironmentRpcQueryAtomFamily, createEnvironmentRpcSubscriptionAtomFamily, createEnvironmentSubscriptionAtomFamily, createRuntimeCommand, createEnvironmentCommand } from "./runtime.ts";
+import {
+  createAtomCommandScheduler,
+  createEnvironmentRpcCommand,
+  createEnvironmentQueryAtomFamily,
+  createEnvironmentRpcQueryAtomFamily,
+  createEnvironmentRpcSubscriptionAtomFamily,
+  createEnvironmentSubscriptionAtomFamily,
+  createRuntimeCommand,
+  createEnvironmentCommand,
+} from "./runtime.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
 import { sameData } from "./sameData.ts";
-import { allWorkflowRunNodes, groupWorkflowRuns, type WorkflowRunNode, workflowRunRefreshKey } from "../workflows.ts";
-import { currentSession, isRpcClientError, request, requestGuarded, requestInSession, runStream, runStreamInSession, subscribe, subscribeDynamicWithSession, type EnvironmentRpcInput } from "../rpc/client.ts";
+import {
+  allWorkflowRunNodes,
+  groupWorkflowRuns,
+  type WorkflowRunNode,
+  workflowRunRefreshKey,
+} from "../workflows.ts";
+import {
+  currentSession,
+  isRpcClientError,
+  request,
+  requestGuarded,
+  requestInSession,
+  runStream,
+  runStreamInSession,
+  subscribe,
+  subscribeDynamicWithSession,
+  type EnvironmentRpcInput,
+} from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { mSource, msg, select, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { bumpMcpGatewayRevision, mcpGatewayRevision } from "./mcpGatewayRevision.ts";
 
 import * as EnvironmentServers from "./environmentServers.ts";
-import { EMPTY_SERVER_LIFECYCLE_STATE, type EnvironmentServerLifecycleState, type FetchedWorkspaceSnapshot, makeServerConfigValueResolver, resolveServerWelcomeState } from "./environmentServers.ts";
+import {
+  EMPTY_SERVER_LIFECYCLE_STATE,
+  type EnvironmentServerLifecycleState,
+  type FetchedWorkspaceSnapshot,
+  makeServerConfigValueResolver,
+  resolveServerWelcomeState,
+} from "./environmentServers.ts";
 
 export type { ServerConfigProjection } from "./serverConfigProjection.ts";
-export { type EnvironmentServerWelcomeState, type FetchedMachineCatalog, type ServerConfigSubscriptionOptions } from "./environmentServers.ts";
+export {
+  type EnvironmentServerWelcomeState,
+  type FetchedMachineCatalog,
+  type ServerConfigSubscriptionOptions,
+} from "./environmentServers.ts";
 export * as EnvironmentServers from "./environmentServers.ts";
 
 function mapLifecycleResult<A, E>(
@@ -578,15 +642,15 @@ export function serverUpdateFailureText(
 }
 
 const MORE_INFO_TRAILER_RE = /\s+More info:\s+(https:\/\/\S+)\s*$/;
-const T3_DOCS_ORIGIN = "https://github.com";
-const T3_DOCS_PATH_PREFIX = "/pingdotgg/t3code/blob/main/docs/";
+const T2_DOCS_ORIGIN = "https://github.com";
+const T2_DOCS_PATH_PREFIX = "/pingdotgg/t3code/blob/main/docs/";
 
 export interface MoreInfoLinkParts {
   readonly text: string;
   readonly moreInfoUrl: string | null;
 }
 
-/** Splits a trailing `More info: https://...` T3 docs link from a server error string. */
+/** Splits a trailing `More info: https://...` T2 docs link from a server error string. */
 export function splitMoreInfoLink(message: string): MoreInfoLinkParts {
   const match = MORE_INFO_TRAILER_RE.exec(message);
   if (match === null) return { text: message, moreInfoUrl: null };
@@ -594,10 +658,10 @@ export function splitMoreInfoLink(message: string): MoreInfoLinkParts {
   try {
     const parsed = new URL(candidate);
     if (
-      parsed.origin !== T3_DOCS_ORIGIN ||
+      parsed.origin !== T2_DOCS_ORIGIN ||
       parsed.username !== "" ||
       parsed.password !== "" ||
-      !parsed.pathname.startsWith(T3_DOCS_PATH_PREFIX)
+      !parsed.pathname.startsWith(T2_DOCS_PATH_PREFIX)
     ) {
       return { text: message, moreInfoUrl: null };
     }

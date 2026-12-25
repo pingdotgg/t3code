@@ -12,7 +12,12 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { claudeSignInUrl, claudeSignInUsesLoopbackCallback, extractClaudeSignInUrl, makeClaudeAuth } from "./ClaudeAuth.ts";
+import {
+  claudeSignInUrl,
+  claudeSignInUsesLoopbackCallback,
+  extractClaudeSignInUrl,
+  makeClaudeAuth,
+} from "./ClaudeAuth.ts";
 
 const testLayer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
 const owner = "session-1";

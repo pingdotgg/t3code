@@ -1,7 +1,14 @@
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import type { BrowserNavigationTarget, PreviewUrlResolution } from "@t2code/contracts/previewAutomation";
+import type {
+  BrowserNavigationTarget,
+  PreviewUrlResolution,
+} from "@t2code/contracts/previewAutomation";
 import { isLoopbackHost, normalizePreviewUrl } from "@t2code/shared/preview";
-import { isLocalLoopbackHost, isPrivateNetworkHost, isWildcardHost } from "@t2code/shared/hostClassification";
+import {
+  isLocalLoopbackHost,
+  isPrivateNetworkHost,
+  isWildcardHost,
+} from "@t2code/shared/hostClassification";
 
 import type { ConnectionTarget } from "@t2code/client-runtime/connection";
 

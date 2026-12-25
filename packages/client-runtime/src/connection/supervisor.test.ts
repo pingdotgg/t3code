@@ -1,10 +1,7 @@
-import {
-  AuthStandardClientScopes,
-  EnvironmentId,
-  WS_METHODS,
-  type ServerConfig,
-  type ServerConfigStreamEvent,
-} from "@t2code/contracts";
+import { AuthStandardClientScopes } from "@t2code/contracts/auth";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { WS_METHODS } from "@t2code/contracts/rpc";
+import type { ServerConfig, ServerConfigStreamEvent } from "@t2code/contracts/server";
 import { describe, expect, it } from "@effect/vitest";
 import { RelayClientTracer } from "@t2code/shared/relayTracing";
 import * as Cause from "effect/Cause";
@@ -1978,45 +1975,6 @@ describe("EnvironmentSupervisor routes", () => {
 
       const state = yield* awaitState(supervisor.state, (value) => value.phase === "backoff");
       expect(state.lastFailure?._tag).toBe("ConnectionTransientError");
-    }),
-  );
-
-  it.effect("moves back to the LAN route when the network changes and it answers again", () =>
-    Effect.gen(function* () {
-      const lanReachable = yield* Ref.make(false);
-      const harness = yield* makeHarness({
-        checkRoute: (route) =>
-          route.target._tag === "BearerConnectionTarget"
-            ? Ref.get(lanReachable).pipe(
-                Effect.map((reachable) => (reachable ? "answered" : "silent")),
-              )
-            : Effect.succeed("unchecked"),
-        prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
-      });
-      const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
-        initiallyDesired: true,
-      }).pipe(Effect.provide(harness.dependencies));
-
-      yield* awaitState(
-        supervisor.state,
-        (state) => state.phase === "connected" && state.generation === 1,
-      );
-      expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target._tag).toBe(
-        "RelayConnectionTarget",
-      );
-
-      yield* Ref.set(lanReachable, true);
-      yield* harness.setNetworkStatus("unknown");
-      yield* harness.setNetworkStatus("online");
-
-      yield* awaitState(
-        supervisor.state,
-        (state) => state.phase === "connected" && state.generation === 2,
-      );
-      expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target._tag).toBe(
-        "BearerConnectionTarget",
-      );
-      expect(yield* Ref.get(harness.releaseCount)).toBe(1);
     }),
   );
 

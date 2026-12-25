@@ -5,7 +5,14 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as HostProcess from "@t2code/shared/HostProcess";
-import { claudeLocalSettingsDirectory, makeClaudeCapabilitiesCacheKey, makeClaudeContinuationGroupKey, makeClaudeEnvironment, mergeClaudeProcessEnvironment, resolveClaudeHomePath } from "./ClaudeHome.ts";
+import {
+  claudeLocalSettingsDirectory,
+  makeClaudeCapabilitiesCacheKey,
+  makeClaudeContinuationGroupKey,
+  makeClaudeEnvironment,
+  mergeClaudeProcessEnvironment,
+  resolveClaudeHomePath,
+} from "./ClaudeHome.ts";
 
 it.layer(NodeServices.layer)("ClaudeHome", (it) => {
   it.effect("finds the main checkout from a worktree whose name holds a line separator", () =>

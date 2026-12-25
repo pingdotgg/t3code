@@ -6,7 +6,12 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Layer from "effect/Layer";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { RelayMobileClientId } from "@t2code/contracts/relay";
-import { EnvironmentSupervisor, AVAILABLE_CONNECTION_STATE, PrimaryConnectionTarget, type PreparedConnection } from "@t2code/client-runtime/connection";
+import {
+  EnvironmentSupervisor,
+  AVAILABLE_CONNECTION_STATE,
+  PrimaryConnectionTarget,
+  type PreparedConnection,
+} from "@t2code/client-runtime/connection";
 import { ManagedRelay } from "@t2code/client-runtime/relay";
 import { layerRemoteHttpClient, type RpcSession } from "@t2code/client-runtime/rpc";
 import * as HttpClient from "effect/http/HttpClient";

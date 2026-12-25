@@ -1,4 +1,9 @@
-import { type AuthMcpApprovalDecision, type AuthMcpApprovalDetails, type AuthMcpClientAccess, parseMcpApprovalCode } from "@t2code/contracts/auth";
+import {
+  type AuthMcpApprovalDecision,
+  type AuthMcpApprovalDetails,
+  type AuthMcpClientAccess,
+  parseMcpApprovalCode,
+} from "@t2code/contracts/auth";
 import { isRuntimeModeAbove } from "@t2code/contracts/providerPolicy";
 import { isLoopbackHost } from "@t2code/shared/preview";
 

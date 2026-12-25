@@ -1,7 +1,8 @@
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import { EnvironmentId, ProjectId, ThreadId, isListedThreadLineage } from "@t2code/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { isListedThreadLineage } from "@t2code/contracts/orchestrationV2";
 import {
   SpaceCommentError,
   SpaceLimitExceededError,

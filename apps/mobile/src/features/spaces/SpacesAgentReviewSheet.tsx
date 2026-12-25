@@ -16,7 +16,7 @@ import {
   type SpaceAgentReviewState,
   type SpaceAgentRun,
 } from "@t2code/client-runtime/spaces";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceBlockId, SpacePageId } from "@t2code/contracts/spaces";
 import { part, plural, useGT, useMessages } from "gt-react-native";
 import { useEffect, useState } from "react";

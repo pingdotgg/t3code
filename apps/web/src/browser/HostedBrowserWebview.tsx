@@ -5,7 +5,10 @@ import { useShallow } from "zustand/react/shallow";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { guestRequests, previewBridge } from "~/components/preview/previewBridge";
-import { preventThumbButtonFocus, takeThumbButtonNavigation } from "~/components/preview/thumbButtons";
+import {
+  preventThumbButtonFocus,
+  takeThumbButtonNavigation,
+} from "~/components/preview/thumbButtons";
 import { usePreviewBridge } from "~/components/preview/usePreviewBridge";
 import { useThreadPreviewState } from "~/previewStateStore";
 import { useClientSettingsHydrated } from "~/hooks/useSettings";
@@ -13,9 +16,20 @@ import { useViewportSize } from "~/hooks/useViewportSize";
 import { cn } from "~/lib/utils";
 
 import { leaveBrowserSurface } from "./browserSurfaceFocus";
-import { browserSurfaceElementId, resolveBrowserSurfacePanelRect, useBrowserSurfaceStore } from "./browserSurfaceStore";
+import {
+  browserSurfaceElementId,
+  resolveBrowserSurfacePanelRect,
+  useBrowserSurfaceStore,
+} from "./browserSurfaceStore";
 import { useActiveBrowserRecordingTabIds } from "./browserRecording";
-import { browserViewportSettingKey, resolveBrowserViewportLayout, resolveBrowserViewportTransform, resolveFittedBrowserViewport, resolveHiddenBrowserViewportFitScale, resolveHiddenBrowserViewportSize } from "./browserViewportLayout";
+import {
+  browserViewportSettingKey,
+  resolveBrowserViewportLayout,
+  resolveBrowserViewportTransform,
+  resolveFittedBrowserViewport,
+  resolveHiddenBrowserViewportFitScale,
+  resolveHiddenBrowserViewportSize,
+} from "./browserViewportLayout";
 import { BrowserDeviceToolbar } from "./BrowserDeviceToolbar";
 import { lockedViewportAspectRatio } from "./browserDeviceToolbarState";
 import { BrowserViewportResizeHandles } from "./BrowserViewportResizeHandles";
@@ -25,7 +39,11 @@ import { resolveHostedBrowserWebviewWrapperStyle } from "./hostedBrowserWebviewS
 import { usePreviewWebviewConfig } from "./previewWebviewConfigState";
 import { useBrowserLayoutZoomFactor } from "./useBrowserLayoutZoomFactor";
 import { useBrowserViewportResize } from "./useBrowserViewportResize";
-import { INITIAL_WEBVIEW_CRASH_RECOVERY_STATE, planWebviewCrashRecovery, type WebviewCrashRecoveryState } from "./webviewCrashRecovery";
+import {
+  INITIAL_WEBVIEW_CRASH_RECOVERY_STATE,
+  planWebviewCrashRecovery,
+  type WebviewCrashRecoveryState,
+} from "./webviewCrashRecovery";
 
 interface ElectronWebview extends HTMLElement {
   src: string;

@@ -1,4 +1,9 @@
-import { errorDisplayMessage, MarkedText, messageFromError, translatableMessage } from "@t2code/client-runtime/errors";
+import {
+  errorDisplayMessage,
+  MarkedText,
+  messageFromError,
+  translatableMessage,
+} from "@t2code/client-runtime/errors";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

@@ -1,6 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { editedThreadGroup, groupIconNames, groupIconSvg, groupIconColorLabels } from "@t2code/client-runtime/thread-group-editor";
+import {
+  editedThreadGroup,
+  groupIconNames,
+  groupIconSvg,
+  groupIconColorLabels,
+} from "@t2code/client-runtime/thread-group-editor";
 import type { ThreadGroup } from "@t2code/contracts/orchestrationV2";
 import { ProjectIconColor, type ProjectIconOverride } from "@t2code/contracts/project";
 import { PROJECT_ICON_COLORS } from "@t2code/shared/mobileTheme";

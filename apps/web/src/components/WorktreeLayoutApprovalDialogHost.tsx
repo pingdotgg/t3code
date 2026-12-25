@@ -2,8 +2,20 @@ import type { WorktreeLayoutCommandKind } from "@t2code/contracts/workspaceFolde
 import { msg, T, useMessages, Var } from "gt-react";
 import { useSyncExternalStore } from "react";
 
-import { readWorktreeLayoutApprovalState, respondToWorktreeLayoutApproval, subscribeWorktreeLayoutApprovalHost } from "../worktreeLayoutApproval";
-import { AlertDialog, AlertDialogClose, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogPopup, AlertDialogTitle } from "./ui/alert-dialog";
+import {
+  readWorktreeLayoutApprovalState,
+  respondToWorktreeLayoutApproval,
+  subscribeWorktreeLayoutApprovalHost,
+} from "../worktreeLayoutApproval";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "./ui/alert-dialog";
 import { Button } from "./ui/button";
 import { DialogWindow } from "./DialogWindow";
 

@@ -1,13 +1,31 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { offersLinkedEnvironments } from "@t2code/client-runtime/link-request";
 import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
-import { deriveWorkflowGroups, isActiveSubagentStatus, projectedSubagentsToRuntime, type SubagentWorkflowGroup } from "@t2code/client-runtime/state/subagentRuntime";
-import { deriveThreadSubagentsOverview, deriveThreadTurnSubagents, hasAnyThreadSubagents, resolveSubagentPillSegment, type SubagentThreadTarget, subagentThreadTarget, type ThreadSubagentOverviewRow, type ThreadTurnSubagents } from "@t2code/client-runtime/state/thread-subagents";
+import {
+  deriveWorkflowGroups,
+  isActiveSubagentStatus,
+  projectedSubagentsToRuntime,
+  type SubagentWorkflowGroup,
+} from "@t2code/client-runtime/state/subagentRuntime";
+import {
+  deriveThreadSubagentsOverview,
+  deriveThreadTurnSubagents,
+  hasAnyThreadSubagents,
+  resolveSubagentPillSegment,
+  type SubagentThreadTarget,
+  subagentThreadTarget,
+  type ThreadSubagentOverviewRow,
+  type ThreadTurnSubagents,
+} from "@t2code/client-runtime/state/thread-subagents";
 import { threadFamilyRead } from "@t2code/client-runtime/state/threads";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { OrchestrationProjectShell } from "@t2code/contracts/orchestrationProject";
-import type { OrchestrationV2Subagent, OrchestrationV2ThreadProjection, OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2Subagent,
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadShell,
+} from "@t2code/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -22,16 +40,36 @@ import type { DetailRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { serverEnvironment } from "../../state/server.ts";
-import { environmentProjects, environmentThreadDetails, environmentThreadShells, threadFamilies } from "../../state/threads.ts";
+import {
+  environmentProjects,
+  environmentThreadDetails,
+  environmentThreadShells,
+  threadFamilies,
+} from "../../state/threads.ts";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { TreeBranch, TreeCard, TreeRow, type TreeRowProps, type TreeRowStop } from "../../ui/TreeRow.tsx";
+import {
+  TreeBranch,
+  TreeCard,
+  TreeRow,
+  type TreeRowProps,
+  type TreeRowStop,
+} from "../../ui/TreeRow.tsx";
 import { QueuedPill } from "./QueueSheet.tsx";
-import { buildSubagentProviderLookup, MetaElapsed, MetaSeparator, MetaText, SubagentMetadataSegments, type SubagentProviderLookup, SubagentStatusDot, toneColor } from "./SubagentMeta.tsx";
+import {
+  buildSubagentProviderLookup,
+  MetaElapsed,
+  MetaSeparator,
+  MetaText,
+  SubagentMetadataSegments,
+  type SubagentProviderLookup,
+  SubagentStatusDot,
+  toneColor,
+} from "./SubagentMeta.tsx";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation.ts";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
 import { ThreadWorkflowGroup } from "./ThreadWorkflowGroup.tsx";

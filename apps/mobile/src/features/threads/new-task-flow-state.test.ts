@@ -2,8 +2,20 @@ import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { appAtomRegistry } from "../../state/atom-registry";
-import { INITIAL_NEW_TASK_FLOW_STATE, newTaskFlowKey, newTaskFlowStateAtom, pruneNewTaskFlowStates, readNewTaskFlowState, resolveRouteDraft, stampedEnvironmentProjectsLoading, updateNewTaskFlowState } from "./new-task-flow-state";
-import { workspaceSelectionsIn, workspaceTabNavigationState } from "../layout/workspace/workspace-tab-navigation";
+import {
+  INITIAL_NEW_TASK_FLOW_STATE,
+  newTaskFlowKey,
+  newTaskFlowStateAtom,
+  pruneNewTaskFlowStates,
+  readNewTaskFlowState,
+  resolveRouteDraft,
+  stampedEnvironmentProjectsLoading,
+  updateNewTaskFlowState,
+} from "./new-task-flow-state";
+import {
+  workspaceSelectionsIn,
+  workspaceTabNavigationState,
+} from "../layout/workspace/workspace-tab-navigation";
 
 function draftRoute(key: string, draftId: string) {
   return { key, name: "Thread", params: { draft: { draftId } } };

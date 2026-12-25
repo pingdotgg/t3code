@@ -21,7 +21,9 @@ import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Tracer from "effect/Tracer";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
 import * as EnvironmentLinks from "./EnvironmentLinks.ts";
@@ -69,6 +71,7 @@ const settings = RelayConfiguration.RelayConfiguration.of({
   },
   apnsDeliveryJobSigningSecret: Redacted.make("job-secret"),
   clerkSecretKey: Redacted.make("clerk-secret"),
+  managedEndpointConnectorTokenKey: Redacted.make("connector-token-key"),
   clerkPublishableKey: "pk_test_test",
   clerkJwtAudience: "t2-code-relay",
   cloudMintPrivateKey: Redacted.make(cloudKeyPair.privateKey),
@@ -162,15 +165,24 @@ function layerConnectorTest(
     readonly allocations?: ManagedEndpointAllocations.ManagedEndpointAllocations["Service"];
   },
 ) {
+  const links = options?.links ?? makeLinks();
+  const allocations = options?.allocations ?? makeAllocations();
   return EnvironmentConnector.layer.pipe(
     Layer.provide(CloudMintSigner.layer),
     Layer.provide(NodeCryptoLayer.layer),
-    Layer.provide(Layer.succeed(EnvironmentLinks.EnvironmentLinks, options?.links ?? makeLinks())),
     Layer.provide(
-      Layer.succeed(
-        ManagedEndpointAllocations.ManagedEndpointAllocations,
-        options?.allocations ?? makeAllocations(),
-      ),
+      Layer.succeed(EnvironmentLinks.EnvironmentLinks, {
+        ...links,
+        getWithAllocationForUser: (input) =>
+          Effect.gen(function* () {
+            const link = yield* links.getForUser(input);
+            if (link === null) return null;
+            return { link, allocation: yield* allocations.get(input).pipe(Effect.orDie) };
+          }),
+      }),
+    ),
+    Layer.provide(
+      Layer.succeed(ManagedEndpointAllocations.ManagedEndpointAllocations, allocations),
     ),
     Layer.provide(RelayConfiguration.layer(settings)),
     Layer.provide(Layer.succeed(HttpClient.HttpClient, HttpClient.make(execute))),
@@ -190,6 +202,7 @@ function makeAllocations(
     updatedAt: "2026-05-25T00:00:00.000Z",
     generation: 1,
     tunnelReleasedAt: null,
+    connectorToken: null,
   },
 ): ManagedEndpointAllocations.ManagedEndpointAllocations["Service"] {
   return {
@@ -205,6 +218,7 @@ function makeAllocations(
     withClaimedTunnel: () => Effect.die("unused"),
     claimDeprovision: () => Effect.die("unused"),
     removeClaimed: () => Effect.die("unused"),
+    recordConnectorToken: () => Effect.die("unused"),
   };
 }
 
@@ -215,6 +229,7 @@ function makeLinks(
     updateLabel: () => Effect.void,
     upsert: () => Effect.void,
     listDeliveryUsersForEnvironment: () => Effect.succeed([]),
+    getWithAllocationForUser: () => Effect.die("composed by layerConnectorTest"),
     listForUser: () => Effect.succeed([]),
     getForUser: () =>
       Effect.succeed({
@@ -404,6 +419,7 @@ describe("EnvironmentConnector", () => {
       updatedAt: "2026-05-25T00:00:00.000Z",
       generation: 2,
       tunnelReleasedAt: "2026-05-26T00:00:00.000Z",
+      connectorToken: null,
     });
 
     return Effect.gen(function* () {

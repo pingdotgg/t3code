@@ -2,12 +2,32 @@ import { requireNativeModule } from "expo";
 import { getMessages, msg } from "gt-react-native";
 import { translatableError } from "@t2code/client-runtime/errors";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, PROVIDER_SEND_TURN_MAX_FILE_BYTES, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t2code/contracts/chatAttachment";
-import { type ComposerContextRecord, COMPOSER_CONTEXT_MAX_RECORDS } from "@t2code/contracts/composerContext";
+import {
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+} from "@t2code/contracts/chatAttachment";
+import {
+  type ComposerContextRecord,
+  COMPOSER_CONTEXT_MAX_RECORDS,
+  type SpaceContextSelector,
+  ComposerContextId,
+  SPACE_CONTEXT_LIMITS,
+} from "@t2code/contracts/composerContext";
 import type { ComposerContextClipboardFragment } from "@t2code/contracts/composerContextClipboard";
-import { type ComposerContextClipboardFragment, type ComposerContextRecord, PROVIDER_SEND_TURN_MAX_ATTACHMENTS, PROVIDER_SEND_TURN_MAX_FILE_BYTES, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, COMPOSER_CONTEXT_MAX_RECORDS, type EnvironmentId, type SpaceContextSelector, ComposerContextId, SPACE_CONTEXT_LIMITS, PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t2code/contracts";
-import { decodeComposerContextClipboardHtml, decodeComposerContextFragment, encodeComposerContextFragment } from "@t2code/shared/composerContextClipboard";
-import { collectComposerContextReferences, formatComposerContextReference, replaceComposerContextReferences, threadContextsOutsideEnvironment, threadLinkContextReferences } from "@t2code/shared/composerContextReferences";
+import {
+  decodeComposerContextClipboardHtml,
+  decodeComposerContextFragment,
+  encodeComposerContextFragment,
+} from "@t2code/shared/composerContextClipboard";
+import {
+  threadContextsOutsideEnvironment,
+  threadLinkContextReferences,
+  collectComposerContextReferences,
+  formatComposerContextReference,
+  replaceComposerContextReferences,
+} from "@t2code/shared/composerContextReferences";
 import { executeAtomQuery, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import { resolveAssetUrl } from "@t2code/client-runtime/state/assets";
 import * as Option from "effect/Option";
@@ -18,10 +38,17 @@ import { environmentThreadShells } from "../state/threads";
 import { workspaceConnections } from "../state/workspace";
 import { downloadAttachmentForPreview } from "./attachmentDownload";
 import { notifyClipboardWriteStart } from "./clipboardWriteObserver";
-import { persistComposerAttachmentFile, removePersistedComposerAttachmentFile, type DraftComposerAttachment } from "./composerImages";
+import {
+  persistComposerAttachmentFile,
+  removePersistedComposerAttachmentFile,
+  type DraftComposerAttachment,
+} from "./composerImages";
 import { referencedComposerContext, reidentifyComposerContext } from "./composerContext";
 import { uuidv4 } from "./uuid";
-import { findLocalComposerClipboardAttachment, waitForComposerDraftsLoaded } from "../state/use-composer-drafts";
+import {
+  findLocalComposerClipboardAttachment,
+  waitForComposerDraftsLoaded,
+} from "../state/use-composer-drafts";
 import { loadLocalAttachmentPreview } from "./localAttachmentPreview";
 
 export interface NativeContextClipboard {

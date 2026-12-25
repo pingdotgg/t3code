@@ -1,6 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { AuthStandardClientScopes, MCP_PEER_LINK_SOFTWARE_ID, type AuthCreatePairingCredentialInput } from "@t2code/contracts/auth";
+import {
+  AuthStandardClientScopes,
+  MCP_PEER_LINK_SOFTWARE_ID,
+  type AuthCreatePairingCredentialInput,
+} from "@t2code/contracts/auth";
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { EnvironmentHttpApi } from "@t2code/contracts/environmentHttp";
 import { expect, it } from "@effect/vitest";
@@ -940,7 +944,7 @@ it.effect(
       );
       expect(scope).toBeDefined();
       const link = McpInvocationContext.threadLinkFor(scope!, ThreadId.make("thread-1"));
-      expect(link.startsWith("https://app.t3.codes/")).toBe(false);
+      expect(link.startsWith("https://app.t2.codes/")).toBe(false);
     }).pipe(
       Effect.provide(
         McpOAuth.layerMcpClientAuthenticator.pipe(
@@ -949,6 +953,7 @@ it.effect(
           Layer.provideMerge(layerSettings),
           Layer.provideMerge(
             Layer.succeed(ServerEnvironment.ServerEnvironment, {
+              setEnvironmentLabel: () => Effect.die("unused"),
               getEnvironmentId: Effect.succeed(EnvironmentId.make("environment-1")),
               getDescriptor: Effect.die("unused"),
             }),

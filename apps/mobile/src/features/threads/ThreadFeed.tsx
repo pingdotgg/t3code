@@ -1,7 +1,10 @@
 import { htmlRenderCitation } from "@t2code/client-runtime/html-render-citation";
 import { projectPanelPath } from "@t2code/client-runtime/project-entry-path";
 import { useAtomValue } from "@effect/atom-react";
-import { linkPastedSecretReferences, secretRequestPrivacyNote } from "@t2code/client-runtime/secret-request";
+import {
+  linkPastedSecretReferences,
+  secretRequestPrivacyNote,
+} from "@t2code/client-runtime/secret-request";
 import * as Atom from "effect/reactivity/Atom";
 import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
 import { msg, part, plural, T, useGT, useLocale, useMessages } from "gt-react-native";
@@ -10,7 +13,11 @@ import { toServerClock } from "@t2code/client-runtime/clock";
 import { readAloudController } from "../read-aloud/playback";
 import { ReadAloudButton } from "../read-aloud/ReadAloudButton";
 import { ReadAloudMarkdownText } from "../read-aloud/ReadAloudMarkdownText";
-import { markReadAloudUserScroll, readAloudFeedScrolled, registerReadAloudFeed } from "../read-aloud/readAloudFollow";
+import {
+  markReadAloudUserScroll,
+  readAloudFeedScrolled,
+  registerReadAloudFeed,
+} from "../read-aloud/readAloudFollow";
 import { resolveWorktreeSetupAnchorIndex } from "./worktree-setup-state";
 import { blankCodexQuestionFences } from "@t2code/shared/codexQuestionBlocks";
 import { formatDuration } from "@t2code/shared/orchestrationTimingCopy";
@@ -20,24 +27,64 @@ import { ListSection } from "../../components/ui/ListSection";
 import { collectMobileAssistantTextSelectors } from "../../lib/assistantCitationSelection";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
-import { ASSISTANT_CITATION_MAX_TEXT_LENGTH, type AssistantCitation } from "@t2code/contracts/assistantCitations";
+import {
+  ASSISTANT_CITATION_MAX_TEXT_LENGTH,
+  type AssistantCitation,
+} from "@t2code/contracts/assistantCitations";
 import { AuthFilesystemReadScope } from "@t2code/contracts/auth";
-import { type ThreadId, type EnvironmentId, type RunId, type ScheduledTaskId, MessageId } from "@t2code/contracts/baseSchemas";
-import type { ChatAttachment, ChatFileAttachment, ChatImageAttachment } from "@t2code/contracts/chatAttachment";
-import type { OrchestrationMessageContext, ReviewCommentContextRecord } from "@t2code/contracts/composerContext";
+import {
+  type ThreadId,
+  type EnvironmentId,
+  type RunId,
+  type ScheduledTaskId,
+  MessageId,
+} from "@t2code/contracts/baseSchemas";
+import type {
+  ChatAttachment,
+  ChatFileAttachment,
+  ChatImageAttachment,
+} from "@t2code/contracts/chatAttachment";
+import type {
+  OrchestrationMessageContext,
+  ReviewCommentContextRecord,
+} from "@t2code/contracts/composerContext";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
-import { idleCompactionOf, isOrchestrationV2WorkActive, type OrchestrationV2ProjectedTurnItem } from "@t2code/contracts/orchestrationV2";
+import {
+  idleCompactionOf,
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2ProjectedTurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import { isThreadMoveMessage } from "@t2code/contracts/orchestratorMcp";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
-import { ThreadMarkdownVideo, ThreadMediaRetainContext, ThreadMediaVisibleContext } from "./ThreadMarkdownVideo";
+import {
+  ThreadMarkdownVideo,
+  ThreadMediaRetainContext,
+  ThreadMediaVisibleContext,
+} from "./ThreadMarkdownVideo";
 import { useMarkdownImageSource } from "../../native/useMarkdownImageSource";
-import { enrichedContextLinkCustomization, enrichedThreadLinkCustomization, withChipIcon } from "../../native/useEnrichedLinkVariants";
-import { enrichedSkillInstructionsPath, enrichedSkillReference } from "../../lib/enrichedLinkPresentation";
+import {
+  enrichedContextLinkCustomization,
+  enrichedThreadLinkCustomization,
+  withChipIcon,
+} from "../../native/useEnrichedLinkVariants";
+import {
+  enrichedSkillInstructionsPath,
+  enrichedSkillReference,
+} from "../../lib/enrichedLinkPresentation";
 import { formatProviderSkillDisplayName } from "@t2code/shared/inlineSkills";
-import { ThreadContextDivider, ThreadStatusLine, type ThreadStatusLineModel } from "./thread-context-divider";
-import { ThreadHandoffDivider, ThreadMovedDivider, ThreadHandoffRow, ThreadModelSwitchNote } from "./thread-handoff-row";
+import {
+  ThreadContextDivider,
+  ThreadStatusLine,
+  type ThreadStatusLineModel,
+} from "./thread-context-divider";
+import {
+  ThreadHandoffDivider,
+  ThreadMovedDivider,
+  ThreadHandoffRow,
+  ThreadModelSwitchNote,
+} from "./thread-handoff-row";
 import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle";
 import { ThreadGuestPendingMessage, useThreadGuestShare } from "./ThreadGuestShareBar";
 import { LinkRequestCard } from "./LinkRequestCard";
@@ -46,22 +93,49 @@ import { HandoffRequestCard } from "./HandoffRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { WorktreePreparingHeader, WorktreeSetupCard, WorktreeSetupDetails, WorktreeSetupFoldChip, worktreeSetupHandedOff, type WorktreeSetupCardProps } from "./worktree-setup-card";
+import {
+  WorktreePreparingHeader,
+  WorktreeSetupCard,
+  WorktreeSetupDetails,
+  WorktreeSetupFoldChip,
+  worktreeSetupHandedOff,
+  type WorktreeSetupCardProps,
+} from "./worktree-setup-card";
 import * as Haptics from "expo-haptics";
 import { KeyboardAwareLegendList } from "@legendapp/list/keyboard";
 import { KeyboardController } from "react-native-keyboard-controller";
 import { useViewabilityAmount, type LegendListRef } from "@legendapp/list/react-native";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import type { HandoffEndpoints } from "@t2code/client-runtime/handoff";
-import { IDLE_COMPACTING_LABELS, fileQuotePreview, resolveUserMessageDelivery, resolveUserMessageFileCards, resolveUserMessagePresentation, withoutVoiceReferences, splitUserMessageFileQuotes } from "@t2code/client-runtime/user-message";
+import {
+  IDLE_COMPACTING_LABELS,
+  fileQuotePreview,
+  resolveUserMessageDelivery,
+  resolveUserMessageFileCards,
+  resolveUserMessagePresentation,
+  splitUserMessageFileQuotes,
+  withoutVoiceReferences,
+} from "@t2code/client-runtime/user-message";
 import { canForkProjectedAssistantItem } from "@t2code/client-runtime/state/thread-workflows";
 import type { WorkflowOpening } from "@t2code/client-runtime/state/subagentRuntime";
 import type { ToolCallVisibility } from "@t2code/contracts/settings";
 import { encodeComposerContextFragment } from "@t2code/shared/composerContextClipboard";
-import { hasThreadLinks, hostedThreadLink, parseThreadLinkHref, threadLinkRefs } from "@t2code/shared/threadLinks";
+import {
+  hasThreadLinks,
+  hostedThreadLink,
+  parseThreadLinkHref,
+  threadLinkRefs,
+} from "@t2code/shared/threadLinks";
 import { PROMPT_LINK_MAX_PROMPT_LENGTH, sanitizeLinkedPrompt } from "@t2code/shared/promptLinks";
 import { parseWorkflowRunHref } from "@t2code/shared/workflowRunLinks";
-import { formatComposerContextHref, parseComposerContextHref, collectComposerContextReferences, replaceComposerContextReferences, formatComposerContextReference, sanitizeComposerContextLabel } from "@t2code/shared/composerContextReferences";
+import {
+  formatComposerContextHref,
+  parseComposerContextHref,
+  collectComposerContextReferences,
+  replaceComposerContextReferences,
+  formatComposerContextReference,
+  sanitizeComposerContextLabel,
+} from "@t2code/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t2code/shared/composerInlineTokens";
 import { ComposerContextSheet } from "../../components/ComposerContextSheet";
 import { SpacesSaveToPageButton } from "../spaces/SpacesSaveToPageButton";
@@ -72,11 +146,21 @@ import { codexArtifactTemplatePresentationLabel } from "@t2code/shared/codexArti
 import { resolveAssetUrl } from "@t2code/client-runtime/state/assets";
 import { formatAttachmentSize } from "@t2code/client-runtime/state/attachments";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
-import { executeAtomQuery, settlePromise, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  executeAtomQuery,
+  settlePromise,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { classifyMarkdownImageSource } from "@t2code/client-runtime/markdown-images";
 import { markdownImageSizeKey, viewedImageMarkdownSource } from "@t2code/shared/markdownLinks";
-import { contextCompactionTokenCounts, resolveViewedImageAsset } from "@t2code/client-runtime/work-log/presentation";
-import { renderCodexInlineDirectivesAsMarkdown, splitCodexArtifactTemplateMarkdown } from "@t2code/shared/codexMarkdownDirectives";
+import {
+  contextCompactionTokenCounts,
+  resolveViewedImageAsset,
+} from "@t2code/client-runtime/work-log/presentation";
+import {
+  renderCodexInlineDirectivesAsMarkdown,
+  splitCodexArtifactTemplateMarkdown,
+} from "@t2code/shared/codexMarkdownDirectives";
 import { CHAT_LIST_ANCHOR_OFFSET, resolveChatListAnchoredEndSpace } from "@t2code/shared/chatList";
 import { imageMimeType } from "@t2code/shared/image";
 import { videoMimeType } from "@t2code/shared/video";
@@ -87,18 +171,60 @@ import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspace
 import { useDeviceType } from "../../native/native-layout-metrics";
 import { useStableCallback } from "../../lib/useStableCallback";
 import { isDuoDevice } from "../../lib/device-type";
-import { memo, useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, useId, type ComponentPropsWithRef, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from "react";
-import { Image, ScrollView, Platform, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, Pressable, Share, StyleSheet, Text as RNText, type ColorValue, useWindowDimensions, View, type ViewInstance } from "react-native";
+import {
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  useId,
+  type ComponentPropsWithRef,
+  type Dispatch,
+  type ReactNode,
+  type RefObject,
+  type SetStateAction,
+} from "react";
+import {
+  Image,
+  ScrollView,
+  Platform,
+  type LayoutChangeEvent,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  Pressable,
+  Share,
+  StyleSheet,
+  Text as RNText,
+  type ColorValue,
+  useWindowDimensions,
+  View,
+  type ViewInstance,
+} from "react-native";
 import { Image as ExpoImage } from "expo-image";
 import { useResolveClassNames } from "uniwind";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import { useFilePreviewGallery, FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
 import { assetImageSource } from "../../lib/assetImageSource";
-import { filePreviewSourceIdentifier, remoteAttachmentImageSource } from "../../lib/filePreviewGallery";
+import {
+  filePreviewSourceIdentifier,
+  remoteAttachmentImageSource,
+} from "../../lib/filePreviewGallery";
 import { composerImageGallery } from "../../lib/composerImageGallery";
-import { isFileBackedComposerAttachment, type FileBackedComposerAttachment } from "../../lib/composerImages";
+import {
+  isFileBackedComposerAttachment,
+  type FileBackedComposerAttachment,
+} from "../../lib/composerImages";
 import { useLocalAttachmentPreview } from "../../lib/localAttachmentPreview";
-import { rememberSentImage, sentImageHandoff, type SentImageHandoff } from "../../lib/sentImageHandoff";
+import {
+  rememberSentImage,
+  sentImageHandoff,
+  type SentImageHandoff,
+} from "../../lib/sentImageHandoff";
 import { messageImageGallery } from "./messageImageGallery";
 import { MARKDOWN_IMAGE_MAX_WIDTH, resolveMarkdownImageDisplaySize } from "./markdownImageSize";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -110,7 +236,10 @@ import { NativeScrollViewMarker } from "../../native/NativeScrollViewMarker";
 import Animated, { FadeIn, FadeInDown, type SharedValue } from "react-native-reanimated";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { scopedThreadKey } from "../../lib/scopedEntities";
-import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../lib/clipboardWriteObserver";
+import {
+  notifyClipboardWriteStart,
+  subscribeClipboardWriteStart,
+} from "../../lib/clipboardWriteObserver";
 import { useDeadlinePassed } from "../../lib/clock";
 import { copyTextWithHaptic, tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { downloadAndShareAttachment } from "../../lib/attachmentDownload";
@@ -118,36 +247,125 @@ import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
 import { splitMarkdownDetails } from "../../lib/markdownDetails";
 import { markdownReferenceDefinitions, withReferenceDefinitions } from "../../lib/markdownDocument";
 import { hasWideMarkdownBlock } from "../../lib/wideMarkdownBlocks";
-import { SelectableMarkdownText, type MarkdownFileContextMenu, type MarkdownImageRenderer, type MarkdownImageSourceResolver, type MarkdownLinkCustomization, type NativeMarkdownTextStyle, type SelectableMarkdownSkill } from "../../native/SelectableMarkdownText";
+import {
+  SelectableMarkdownText,
+  type MarkdownFileContextMenu,
+  type MarkdownImageRenderer,
+  type MarkdownImageSourceResolver,
+  type MarkdownLinkCustomization,
+  type NativeMarkdownTextStyle,
+  type SelectableMarkdownSkill,
+} from "../../native/SelectableMarkdownText";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Toast } from "../../components/ui/Toast";
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
-import { markdownFileEmbedLabel, resolveMarkdownMediaPreview, retargetMarkdownMediaPreview } from "../../lib/markdownMedia";
-import { attachmentVideoPreviewSource, mediaVideoThumbnailKey, type MediaVideoPreviewSource } from "../../lib/videoPreviewSource";
+import {
+  markdownFileEmbedLabel,
+  resolveMarkdownMediaPreview,
+  retargetMarkdownMediaPreview,
+} from "../../lib/markdownMedia";
+import {
+  attachmentVideoPreviewSource,
+  mediaVideoThumbnailKey,
+  type MediaVideoPreviewSource,
+} from "../../lib/videoPreviewSource";
 import { CopyTextButton } from "./CopyTextButton";
 import { Menu } from "../../components/ui/Menu";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { useBarInset, useContentTopInset } from "../../components/ui/useBarInset";
 import { copyPromptLink } from "../prompt-links/prompt-link-actions";
-import { parseReviewCommentMessageSegments, reviewCommentChipLabel } from "../review/reviewCommentSelection";
-import { ReviewCommentCard, useReviewCommentColors, type ReviewCommentColors } from "../review/ReviewCommentCard";
+import {
+  parseReviewCommentMessageSegments,
+  reviewCommentChipLabel,
+} from "../review/reviewCommentSelection";
+import {
+  ReviewCommentCard,
+  useReviewCommentColors,
+  type ReviewCommentColors,
+} from "../review/ReviewCommentCard";
 import { cn } from "../../lib/cn";
-import { deriveCenteredContentHorizontalPadding, deriveThreadWorkLogSizing, type LayoutVariant } from "../../lib/layout";
+import {
+  deriveCenteredContentHorizontalPadding,
+  deriveThreadWorkLogSizing,
+  type LayoutVariant,
+} from "../../lib/layout";
 import { resolveNativeMarkdownTypography } from "../../lib/appearancePreferences";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { resolveHighlightLanguage } from "../../lib/highlightLanguage";
 import { highlightCode, withTokenStarts } from "../../lib/highlights";
 import { PierreEntryIcon } from "../../components/PierreEntryIcon";
-import { normalizeNativeMarkdownUrl, resolveMarkdownLinkPresentation } from "../../lib/markdownLinks";
-import { createThreadFeedCache, createWorkRowCopyCoordinator, feedEntryHistoryEndOrdinal, threadFeedCompactionLabels, failedFeedRunIds, deriveThreadFeedPresentation, feedReplyIsInProgress, threadFeedRunIsUnsettled, isContextCompactionActivityGroup, isContextHandoffActivityGroup, isLinkRequestActivityGroup, isFeedbackRequestActivityGroup, isHandoffRequestActivityGroup, isSecretRequestActivityGroup, type ThreadFeedDisplay, type ThreadFeedEntry, type ThreadFeedLatestRun, type WorkRowCopyCoordinator, type WorkRowCopyRequest, messageFoldRunId, threadFeedEntryMatchesSource } from "@t2code/client-runtime/work-log/thread-feed";
-import { expandRunFold, INITIAL_RUN_FOLDS, runFoldsAfterLatestRunChange, toggleRunFold, type RunFolds } from "@t2code/client-runtime/work-log/run-folds";
-import { historyGapSeamsByRow, INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE, transitionThreadHistoryAutoLoad, type ThreadHistoryAutoLoadBoundary, type ThreadHistoryAutoLoadGap, type ThreadHistoryAutoLoadState, type ThreadHistoryAutoLoadViewport, type ThreadHistoryGapSeam } from "@t2code/client-runtime/state/threads";
+import {
+  normalizeNativeMarkdownUrl,
+  resolveMarkdownLinkPresentation,
+} from "../../lib/markdownLinks";
+import {
+  createThreadFeedCache,
+  createWorkRowCopyCoordinator,
+  feedEntryHistoryEndOrdinal,
+  threadFeedCompactionLabels,
+  failedFeedRunIds,
+  deriveThreadFeedPresentation,
+  feedReplyIsInProgress,
+  threadFeedRunIsUnsettled,
+  isContextCompactionActivityGroup,
+  isContextHandoffActivityGroup,
+  isLinkRequestActivityGroup,
+  isFeedbackRequestActivityGroup,
+  isHandoffRequestActivityGroup,
+  isSecretRequestActivityGroup,
+  type ThreadFeedDisplay,
+  type ThreadFeedEntry,
+  type ThreadFeedLatestRun,
+  type WorkRowCopyCoordinator,
+  type WorkRowCopyRequest,
+  messageFoldRunId,
+  threadFeedEntryMatchesSource,
+} from "@t2code/client-runtime/work-log/thread-feed";
+import {
+  expandRunFold,
+  INITIAL_RUN_FOLDS,
+  runFoldsAfterLatestRunChange,
+  toggleRunFold,
+  type RunFolds,
+} from "@t2code/client-runtime/work-log/run-folds";
+import {
+  historyGapSeamsByRow,
+  INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
+  transitionThreadHistoryAutoLoad,
+  type ThreadHistoryAutoLoadBoundary,
+  type ThreadHistoryAutoLoadGap,
+  type ThreadHistoryAutoLoadState,
+  type ThreadHistoryAutoLoadViewport,
+  type ThreadHistoryGapSeam,
+} from "@t2code/client-runtime/state/threads";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
-import { resolveThreadFeedReflowAnchor, type ThreadFeedReflowAnchor, type ThreadWorkGroupScrollPosition } from "./thread-feed-scroll-position";
-import { collapsedWorkLogHeight, ThreadDisclosureChevron, THREAD_DISCLOSURE_TRANSITION_MS, ThreadWorkGroupToggle, ThreadThinkingRow, ThreadWorkLog, type RenderReasoning, type ViewedImageRenderer, WORK_GROUP_TOGGLE_HEIGHT } from "./thread-work-log";
+import {
+  resolveThreadFeedReflowAnchor,
+  type ThreadFeedReflowAnchor,
+  type ThreadWorkGroupScrollPosition,
+} from "./thread-feed-scroll-position";
+import {
+  collapsedWorkLogHeight,
+  ThreadDisclosureChevron,
+  THREAD_DISCLOSURE_TRANSITION_MS,
+  ThreadWorkGroupToggle,
+  ThreadThinkingRow,
+  ThreadWorkLog,
+  type RenderReasoning,
+  type ViewedImageRenderer,
+  WORK_GROUP_TOGGLE_HEIGHT,
+} from "./thread-work-log";
 import { ThreadSubagentGroup } from "./thread-subagent-group";
-import { appendGuestPendingMessages, appendPendingThreadMessages, createPendingTurnAppender, createThreadFeedGrouping, isCompactionCommandFeedEntry, type GroupedThreadFeedRow, type ThreadFeedRow } from "./pending-thread-feed";
+import {
+  appendGuestPendingMessages,
+  appendPendingThreadMessages,
+  createPendingTurnAppender,
+  createThreadFeedGrouping,
+  isCompactionCommandFeedEntry,
+  type GroupedThreadFeedRow,
+  type ThreadFeedRow,
+} from "./pending-thread-feed";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import { resolveThreadFeedFixedItemSize } from "./thread-feed-item-size";
 import { htmlRenderFrameHeight } from "@t2code/shared/htmlRender";
@@ -155,10 +373,30 @@ import { htmlRenderRowHeight, ThreadHtmlRender } from "./HtmlRenderWebView";
 import { ThreadMcpApp } from "./McpAppWebView";
 import { assetEnvironment, useAssetUrl, useRefreshAssetUrl } from "../../state/assets";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
-import { environmentSession, readEnvironmentScope, usePreparedConnection } from "../../state/session";
+import {
+  environmentSession,
+  readEnvironmentScope,
+  usePreparedConnection,
+} from "../../state/session";
 import { environmentProjects, projectEnvironment } from "../../state/projects";
-import { agentDelegateWorktrees, agentGitDirectories, agentWorkingDirectories, findAgentReplyFile, needsWorkspaceBasenameLookup, pickCaseInsensitiveLinkMatch, pickProjectLinkMatch, pickWorkspaceLinkMatch, WORKSPACE_BASENAME_LOOKUP_LIMIT, workspaceLinkLookupQuery } from "@t2code/client-runtime/workspace-basename-lookup";
-import { resolveThreadLink, useEnvironmentPreviewTunnelOff, useLiveThreadLinkLabels, useQuietThreadShellSelector } from "../../state/entities";
+import {
+  agentDelegateWorktrees,
+  agentGitDirectories,
+  agentWorkingDirectories,
+  findAgentReplyFile,
+  needsWorkspaceBasenameLookup,
+  pickCaseInsensitiveLinkMatch,
+  pickProjectLinkMatch,
+  pickWorkspaceLinkMatch,
+  WORKSPACE_BASENAME_LOOKUP_LIMIT,
+  workspaceLinkLookupQuery,
+} from "@t2code/client-runtime/workspace-basename-lookup";
+import {
+  resolveThreadLink,
+  useEnvironmentPreviewTunnelOff,
+  useLiveThreadLinkLabels,
+  useQuietThreadShellSelector,
+} from "../../state/entities";
 import { useThreadChipIcons } from "./useThreadChipIcons";
 import { useEnvironmentPresentation } from "../../state/presentation";
 import { useThreadSelection } from "../../state/use-thread-selection";
@@ -170,28 +408,55 @@ import { voiceMessageDuration } from "@t2code/shared/speech";
 import { composerDocumentAttachmentRecord } from "../../lib/composerContext";
 import * as Option from "effect/Option";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { environmentThreadDetails, environmentThreadShells, threadEnvironment, threadFamilies } from "../../state/threads";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  threadEnvironment,
+  threadFamilies,
+} from "../../state/threads";
 import { ThreadWorkflowOpening, useWorkflowOpening } from "./thread-workflow-opening";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useV2ItemSupport } from "../../state/v2-item-support";
-import { fileRoutePathSegments, isAbsolutePath, resolveFileLinkPath, resolveWorkspaceFilePath, resolveWorkspaceRelativeFilePath } from "../files/filePath";
+import {
+  fileRoutePathSegments,
+  isAbsolutePath,
+  resolveFileLinkPath,
+  resolveWorkspaceFilePath,
+  resolveWorkspaceRelativeFilePath,
+} from "../files/filePath";
 import { useForkFromRun } from "./useForkFromRun";
 import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge";
-import { fileChipClipboardPath, fileChipMenu, resolveFileChipTarget, type FileChipTarget } from "./fileChipMenu";
-import { findLatestTurnChangingFile, type ThreadCheckpointSummary } from "@t2code/client-runtime/state/thread-checkpoints";
+import {
+  fileChipClipboardPath,
+  fileChipMenu,
+  resolveFileChipTarget,
+  type FileChipTarget,
+} from "./fileChipMenu";
+import {
+  findLatestTurnChangingFile,
+  type ThreadCheckpointSummary,
+} from "@t2code/client-runtime/state/thread-checkpoints";
 import { getReviewSectionIdForCheckpoint } from "../review/reviewModel";
 import { setReviewSelectedSectionIdForThread } from "../review/reviewState";
 import { mediaLibraryKind } from "../../lib/saveToMediaLibrary";
 import { useFileChipShare } from "./useFileChipShare";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { useOpenThreadLink } from "./useOpenThreadLink";
-import { MarkdownImageAvailableWidthContext, ThreadMarkdownImage, ThreadMarkdownImageUnavailable, ThreadMarkdownImageView } from "./ThreadMarkdownImage";
+import {
+  MarkdownImageAvailableWidthContext,
+  ThreadMarkdownImage,
+  ThreadMarkdownImageUnavailable,
+  ThreadMarkdownImageView,
+} from "./ThreadMarkdownImage";
 import { INLINE_SVG_DATA_URL } from "../../lib/svgDataUrl";
 import { ZoomableImagePressable } from "./ZoomableImagePressable";
 import { openSettings } from "../settings/settings-navigation";
 import { loopbackUrlForDevice } from "../browser/browserTabs";
 import { useOpenLocalPreview } from "../browser/useOpenLocalPreview";
-import { THREAD_FEED_MAINTAIN_SCROLL_AT_END, THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD } from "./threadFeedEndFollow";
+import {
+  THREAD_FEED_MAINTAIN_SCROLL_AT_END,
+  THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD,
+} from "./threadFeedEndFollow";
 import { useMessageTimeFormatter } from "./useMessageTimeFormatter";
 import { perfProbe, type PerfProbe } from "../development/perf-probe-hooks";
 
@@ -2547,12 +2812,12 @@ function renderFeedEntry(
         {intentBadge.label ? (
           <SymbolView name="arrow.uturn.forward" size={12} tintColor={iconSubtleColor} />
         ) : null}
-        <Text className="font-t3-medium text-xs text-foreground-secondary">
+        <Text className="font-t2-medium text-xs text-foreground-secondary">
           {intentBadge.label}
           {intentBadge.problemLabel ? (
             <>
               {intentBadge.label ? " · " : null}
-              <Text className="font-t3-medium text-xs text-danger-foreground">
+              <Text className="font-t2-medium text-xs text-danger-foreground">
                 {intentBadge.problemLabel}
               </Text>
             </>

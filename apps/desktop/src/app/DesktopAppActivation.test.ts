@@ -5,9 +5,11 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-
 import { ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
-import type { DesktopAppActivationRequest, DesktopAppActivationResponse } from "@t2code/contracts/desktopAppActivation";
+import type {
+  DesktopAppActivationRequest,
+  DesktopAppActivationResponse,
+} from "@t2code/contracts/desktopAppActivation";
 import { resolveDesktopAppControlAddress } from "@t2code/shared/desktopAppControl";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { it } from "@effect/vitest";

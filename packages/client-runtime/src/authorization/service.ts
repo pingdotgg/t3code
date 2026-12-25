@@ -6,11 +6,28 @@ import type { ExecutionEnvironmentDescriptor } from "@t2code/contracts/environme
 import { RelayEnvironmentConnectScope } from "@t2code/contracts/relay";
 import * as KeyedLock from "@t2code/shared/KeyedLock";
 import { withRelayClientTracing } from "@t2code/shared/relayTracing";
-import { exchangeRemoteDpopAccessToken, type RemoteEnvironmentAuthError, resolveDirectBearerWebSocketConnection, resolveRemoteDpopWebSocketConnectionUrl, resolveRemoteWebSocketConnectionUrl } from "./remote.ts";
-import { credentialMissingError, environmentMismatchError, mapManagedRelayError, mapRemoteDpopEnvironmentError, mapRemoteEnvironmentError } from "../connection/errors.ts";
+import {
+  exchangeRemoteDpopAccessToken,
+  type RemoteEnvironmentAuthError,
+  resolveDirectBearerWebSocketConnection,
+  resolveRemoteDpopWebSocketConnectionUrl,
+  resolveRemoteWebSocketConnectionUrl,
+} from "./remote.ts";
+import {
+  credentialMissingError,
+  environmentMismatchError,
+  mapManagedRelayError,
+  mapRemoteDpopEnvironmentError,
+  mapRemoteEnvironmentError,
+} from "../connection/errors.ts";
 import { DpopConnectionCredential } from "../connection/catalog.ts";
 import * as ConnectionCredentialStore from "../connection/credentialStore.ts";
-import { ConnectionBlockedError, ConnectionTransientError, type ConnectionAttemptError, type DirectDpopConnection } from "../connection/model.ts";
+import {
+  ConnectionBlockedError,
+  ConnectionTransientError,
+  type ConnectionAttemptError,
+  type DirectDpopConnection,
+} from "../connection/model.ts";
 import { isNearbyAddress } from "../connection/routes.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
@@ -29,7 +46,10 @@ import * as Semaphore from "effect/Semaphore";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 
-import { DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS, type PreparedHttpAuthorization } from "../connection/model.ts";
+import {
+  DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS,
+  type PreparedHttpAuthorization,
+} from "../connection/model.ts";
 
 export interface AuthorizedRemoteEnvironment {
   readonly environmentId: EnvironmentId;
@@ -345,7 +365,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       reason: "session-pending",
       hop: "device",
       failureCause: "sign_in_missing",
-      ...translatableDetail(msg("The T3 Connect sign-in did not load.")),
+      ...translatableDetail(msg("The T2 Connect sign-in did not load.")),
     });
 
   const assertSession = Effect.fnUntraced(function* (

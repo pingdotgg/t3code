@@ -3,7 +3,7 @@ import { useGT, T, useMessages } from "gt-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { ArrowDownIcon, ArrowUpIcon } from "lucide-react";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceAllPagesSort, SpacePageSummary } from "@t2code/contracts/spaces";
 import { Button } from "../components/ui/button";
 import {

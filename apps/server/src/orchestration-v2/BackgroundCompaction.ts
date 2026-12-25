@@ -1,6 +1,12 @@
 import type { ProviderSessionId, ProviderThreadId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import type { OrchestrationV2DomainEvent, OrchestrationV2ProviderThread, OrchestrationV2ProviderTurnTokenUsage, OrchestrationV2Run, OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ProviderThread,
+  OrchestrationV2ProviderTurnTokenUsage,
+  OrchestrationV2Run,
+  OrchestrationV2ThreadProjection,
+} from "@t2code/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { modelSelectionsEqual } from "@t2code/shared/model";
 import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";

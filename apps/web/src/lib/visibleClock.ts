@@ -1,4 +1,4 @@
-import type { ClockStore } from "@t3tools/client-runtime/clock";
+import type { ClockStore } from "@t2code/client-runtime/clock";
 
 const cache = new WeakMap<ClockStore<unknown>, WeakMap<Window, ClockStore<unknown>>>();
 

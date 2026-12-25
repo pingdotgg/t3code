@@ -1,6 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { createDeviceEnvironmentAtoms } from "@t2code/client-runtime/state/device";
-import { type DeviceHubAccess, resolveDeviceHubAccess } from "@t2code/client-runtime/state/deviceHubAccess";
+import {
+  type DeviceHubAccess,
+  resolveDeviceHubAccess,
+} from "@t2code/client-runtime/state/deviceHubAccess";
 import { createEnvironmentRpcQueryAtomFamily } from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { DeviceDetail, DeviceServiceState } from "@t2code/contracts/device";

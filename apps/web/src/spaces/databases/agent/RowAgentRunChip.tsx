@@ -2,7 +2,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useMessages } from "gt-react";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import { spacePageSessionStatus, spacePageSessionStatusLabel } from "@t2code/client-runtime/spaces";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceRowAgentRun } from "@t2code/contracts/spaces";
 
 import { Badge } from "~/components/ui/badge";

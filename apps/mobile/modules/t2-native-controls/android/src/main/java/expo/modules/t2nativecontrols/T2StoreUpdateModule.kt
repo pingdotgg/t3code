@@ -1,4 +1,4 @@
-package expo.modules.t3nativecontrols
+package expo.modules.t2nativecontrols
 
 import com.google.android.play.core.appupdate.AppUpdateManagerFactory
 import com.google.android.play.core.install.model.UpdateAvailability
@@ -6,9 +6,9 @@ import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
-class T3StoreUpdateModule : Module() {
+class T2StoreUpdateModule : Module() {
   override fun definition() = ModuleDefinition {
-    Name("T3StoreUpdate")
+    Name("T2StoreUpdate")
 
     // The newer version code Google Play offers, or null. Rejects when Play did not install the app.
     AsyncFunction("readVersionCode") { promise: Promise ->

@@ -50,15 +50,15 @@ Use **one** source per machine (having both a native policy and a policy file pr
 Deploy a pointer once, then change the policy by replacing one file on a web server:
 
 1. Create a signing key: `openssl genpkey -algorithm ed25519 -out key.pem`, then `openssl pkey -in key.pem -pubout`. Keep `key.pem` private.
-2. Sign the policy and publish the result at an `https` URL that needs no sign-in and does not redirect: `t3 policy sign policy.json --key key.pem --url https://it.example.com/t3.jwt > t3.jwt`.
-3. Deploy this pointer in any location above, except the Windows GPO template: use the registry `Policy` value or the policy file there. It cannot hold `settings` or `limits` of its own. `t3 policy check` on the pointer confirms that the published policy works.
+2. Sign the policy and publish the result at an `https` URL that needs no sign-in and does not redirect: `t2 policy sign policy.json --key key.pem --url https://it.example.com/t2.jwt > t2.jwt`.
+3. Deploy this pointer in any location above, except the Windows GPO template: use the registry `Policy` value or the policy file there. It cannot hold `settings` or `limits` of its own. `t2 policy check` on the pointer confirms that the published policy works.
 
 ```json
 {
   "schemaVersion": 1,
   "organization": "Example Corp",
   "remote": {
-    "url": "https://it.example.com/t3.jwt",
+    "url": "https://it.example.com/t2.jwt",
     "publicKeys": ["-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----"]
   }
 }

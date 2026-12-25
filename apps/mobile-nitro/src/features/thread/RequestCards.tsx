@@ -1,11 +1,19 @@
 import { useAtomValue } from "@effect/atom-react";
 import { isPendingUserInputOptionSelected } from "@t2code/client-runtime/state/pending-user-input";
-import { approvalTextParts, FULL_ACCESS_OVERRIDE_QUESTION, fullAccessOverrideExplanation, PROJECT_APPROVAL_LABEL, PUSH_HOOKS_APPROVAL_QUESTION, pushHooksApprovalRows, type ThreadPendingApproval, type ThreadPendingUserInput } from "@t2code/client-runtime/state/thread-requests";
+import {
+  approvalTextParts,
+  FULL_ACCESS_OVERRIDE_QUESTION,
+  fullAccessOverrideExplanation,
+  PROJECT_APPROVAL_LABEL,
+  PUSH_HOOKS_APPROVAL_QUESTION,
+  pushHooksApprovalRows,
+  type ThreadPendingApproval,
+  type ThreadPendingUserInput,
+} from "@t2code/client-runtime/state/thread-requests";
 import { buildPendingUserInputAnswers } from "@t2code/client-runtime/state/pending-user-input";
 import { AuthSettingsWriteScope } from "@t2code/contracts/auth";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { ProviderApprovalOption } from "@t2code/contracts/providerPolicy";
-import { AuthSettingsWriteScope, type ProviderApprovalOption, type ScopedThreadRef } from "@t2code/contracts";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import { isLiquidGlassSupported } from "nitro-ui-glass";
 import { useState } from "react";
@@ -13,7 +21,16 @@ import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-r
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
-import { dismissUserInput, respondingRequestsAtom, respondToApproval, selectUserInputOption, setUserInputCustomAnswer, submitUserInput, userInputDrafts, userInputDraftsAtom } from "../../state/threadRequests.ts";
+import {
+  dismissUserInput,
+  respondingRequestsAtom,
+  respondToApproval,
+  selectUserInputOption,
+  setUserInputCustomAnswer,
+  submitUserInput,
+  userInputDrafts,
+  userInputDraftsAtom,
+} from "../../state/threadRequests.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";

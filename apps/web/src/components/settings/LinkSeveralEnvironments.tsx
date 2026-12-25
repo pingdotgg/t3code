@@ -1,4 +1,12 @@
-import { linkBatchBlockLabel, linkBatchCandidates, linkBatchFailureLabel, type LinkBatchOutcome, linkBatchSummary, linkListState, runLinkBatch } from "@t2code/client-runtime/link-batch";
+import {
+  linkBatchBlockLabel,
+  linkBatchCandidates,
+  linkBatchFailureLabel,
+  type LinkBatchOutcome,
+  linkBatchSummary,
+  linkListState,
+  runLinkBatch,
+} from "@t2code/client-runtime/link-batch";
 import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import { AuthAccessWriteScope, type AuthMcpClientAccess } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
@@ -15,7 +23,16 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
-import { Dialog, DialogClose, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
+import {
+  Dialog,
+  DialogClose,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
 import { LinkAccessPicker } from "./LinkAccessPicker";
 
 const NO_MACHINES: ReadonlySet<EnvironmentId> = new Set();

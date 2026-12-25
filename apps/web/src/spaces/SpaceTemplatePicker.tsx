@@ -1,7 +1,7 @@
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceBlock, SpaceCursor, SpacePageSummary } from "@t2code/contracts/spaces";
 import { Button } from "../components/ui/button";
 import {

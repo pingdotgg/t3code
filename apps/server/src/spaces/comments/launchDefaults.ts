@@ -1,11 +1,11 @@
 import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
-  type ModelSelection,
-  type ProjectId,
   type ProviderInteractionMode,
   type RuntimeMode,
-} from "@t2code/contracts";
+} from "@t2code/contracts/providerPolicy";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import type { ProjectId } from "@t2code/contracts/baseSchemas";
 import * as C from "@t2code/contracts/spaces";
 import { resolveProjectSettings } from "@t2code/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t2code/shared/usageLimits";

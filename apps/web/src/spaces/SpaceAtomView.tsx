@@ -1,7 +1,7 @@
 import { useGT } from "gt-react";
 import { createContext, useContext, type ReactNode } from "react";
 import { NodeViewWrapper, NodeViewContent, type NodeViewProps } from "@tiptap/react";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceBlock, SpacePageId } from "@t2code/contracts/spaces";
 import { isKnownSpaceBlock, type SpacePageNavigationTarget } from "@t2code/client-runtime/spaces";
 import { SpacePageGlyph } from "./SpacePageGlyph";

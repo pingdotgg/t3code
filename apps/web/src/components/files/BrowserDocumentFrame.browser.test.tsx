@@ -1,4 +1,10 @@
-import { FILE_PREVIEW_SCROLL_SCRIPT, HTML_RENDER_SELECTION_SCRIPT, injectHtmlRenderBootstrap, readFilePreviewScroll, HTML_RENDER_ESCAPE_SCRIPT } from "@t2code/shared/htmlRender";
+import {
+  FILE_PREVIEW_SCROLL_SCRIPT,
+  HTML_RENDER_ESCAPE_SCRIPT,
+  HTML_RENDER_SELECTION_SCRIPT,
+  injectHtmlRenderBootstrap,
+  readFilePreviewScroll,
+} from "@t2code/shared/htmlRender";
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import { createPortal } from "react-dom";
@@ -213,7 +219,7 @@ describe("HtmlRenderDocument", () => {
 
   it("cancels a clicked thread link so the frame does not navigate away from the report", async () => {
     const html = injectHtmlRenderBootstrap(`<!doctype html><html><body>
-      <a href="t3-thread://v2/environment/thread">Open owner</a>
+      <a href="t2-thread://v2/environment/thread">Open owner</a>
       <script>
         document.addEventListener("click", (event) => {
           parent.postMessage({ linkClick: true, cancelled: event.defaultPrevented }, "*");

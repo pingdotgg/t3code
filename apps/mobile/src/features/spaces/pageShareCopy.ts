@@ -1,5 +1,5 @@
 import { mSource as m, msg } from "gt-react-native";
-import { SpacePageShareError } from "@t2code/contracts";
+import { SpacePageShareError } from "@t2code/contracts/spacePageShare";
 import * as Schema from "effect/Schema";
 
 const isShareError = Schema.is(SpacePageShareError);

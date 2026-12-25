@@ -1,7 +1,10 @@
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { isProjectFaviconFallbackUrl } from "@t2code/shared/projectFavicon";
-import { type FaviconColorScheme, resolveSvgColorScheme } from "@t2code/shared/projectFaviconColorScheme";
+import {
+  type FaviconColorScheme,
+  resolveSvgColorScheme,
+} from "@t2code/shared/projectFaviconColorScheme";
 import { projectMonogram } from "@t2code/shared/projectMonogram";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

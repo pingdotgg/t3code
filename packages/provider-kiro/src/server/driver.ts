@@ -7,20 +7,32 @@ import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import type * as ProviderHost from "@t2code/provider-core/server/ProviderHost";
-import { defaultProviderContinuationIdentity, type ProviderDriver, type ProviderInstance } from "@t2code/provider-core/server/driver";
+import {
+  defaultProviderContinuationIdentity,
+  type ProviderDriver,
+  type ProviderInstance,
+} from "@t2code/provider-core/server/driver";
 import { ProviderDriverError } from "@t2code/provider-core/server/errors";
 import { mergeProviderInstanceEnvironment } from "@t2code/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t2code/provider-core/server/pathExpansion";
 import { withInstanceIdentity } from "@t2code/provider-core/server/instanceIdentity";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t2code/provider-core/server/maintenanceResolver";
 import { makeManagedServerProvider } from "@t2code/provider-core/server/managedProvider";
-import { haveProviderSnapshotSettingsChanged, makeProviderSnapshotSettingsSource, type ProviderSnapshotSettings } from "@t2code/provider-core/server/snapshotSettings";
+import {
+  haveProviderSnapshotSettingsChanged,
+  makeProviderSnapshotSettingsSource,
+  type ProviderSnapshotSettings,
+} from "@t2code/provider-core/server/snapshotSettings";
 import type { ProviderTextGeneration } from "@t2code/provider-core/server/textGeneration";
 import { makeLazyProviderAdapter } from "@t2code/provider-core/server/lazyAdapter";
 import { acpSelectionTransition } from "@t2code/provider-core/server/selectionTransition";
 import type { KiroAdapterDriverEnv } from "./adapter.ts";
 import { KiroProviderCapabilities } from "./constants.ts";
-import { buildInitialKiroProviderSnapshot, checkKiroProviderStatus, kiroDefaultModelId } from "./status.ts";
+import {
+  buildInitialKiroProviderSnapshot,
+  checkKiroProviderStatus,
+  kiroDefaultModelId,
+} from "./status.ts";
 
 const DRIVER_KIND = ProviderDriverKind.make("kiro");
 const decodeKiroSettings = Schema.decodeSync(KiroSettings);

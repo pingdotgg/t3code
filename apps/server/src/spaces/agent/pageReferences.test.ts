@@ -1,12 +1,9 @@
 import {
   ComposerContextId,
-  EnvironmentId,
-  EventId,
-  MessageId,
   type OrchestrationMessageContext,
-  type OrchestrationV2DomainEvent,
-  ThreadId,
-} from "@t2code/contracts";
+} from "@t2code/contracts/composerContext";
+import { EnvironmentId, EventId, MessageId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent } from "@t2code/contracts/orchestrationV2";
 import * as C from "@t2code/contracts/spaces";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";

@@ -1,6 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
-import { buildHomeProjectScopes, homeProjectIconFallbacksByKey } from "@t2code/client-runtime/state/home-project-scopes";
+import {
+  buildHomeProjectScopes,
+  homeProjectIconFallbacksByKey,
+} from "@t2code/client-runtime/state/home-project-scopes";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ComposerContextRecord } from "@t2code/contracts/composerContext";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
@@ -18,7 +21,10 @@ import { projectFaviconUrlAtom } from "../../state/assets";
 import { resolveThreadLink } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { mobilePreferencesAtom } from "../../state/preferences";
-import { DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS, resolveMobileProjectGroupingSettings } from "../../state/project-grouping.logic";
+import {
+  DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS,
+  resolveMobileProjectGroupingSettings,
+} from "../../state/project-grouping.logic";
 import { environmentProjects } from "../../state/projects";
 import { serverEnvironment } from "../../state/server";
 import { environmentThreadShells } from "../../state/threads";

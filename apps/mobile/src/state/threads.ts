@@ -1,22 +1,34 @@
-import { useAtomMount } from "@effect/atom-react";
+import { createChildThreadApprovalsAtom } from "@t2code/client-runtime/state/thread-requests";
+import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import {
+  createEnvironmentThreadDetailAtoms,
+  createEnvironmentThreadShellAtoms,
+  createEnvironmentThreadStateAtoms,
+  startIdleThreadPageSaver,
+  EMPTY_ENVIRONMENT_THREAD_STATE,
+  type EnvironmentThreadState,
+  createOlderSettledThreadAtoms,
+  createThreadEnvironmentAtoms,
+  createThreadFamilyAtoms,
+} from "@t2code/client-runtime/state/threads";
+import { createSteadyShellAtoms } from "@t2code/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
-import { createChildThreadApprovalsAtom } from "@t2code/client-runtime/state/thread-requests";
-import { createEnvironmentThreadDetailAtoms, createEnvironmentThreadShellAtoms, createEnvironmentThreadStateAtoms, startIdleThreadPageSaver, EMPTY_ENVIRONMENT_THREAD_STATE, type EnvironmentThreadState, createOlderSettledThreadAtoms, createThreadEnvironmentAtoms, createThreadFamilyAtoms } from "@t2code/client-runtime/state/threads";
-import { createSteadyShellAtoms } from "@t2code/client-runtime/state/shell";
-import type { EnvironmentId, ThreadId } from "@t2code/contracts";
-import { useEffect } from "react";
-
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { scopedThreadKey } from "../lib/scopedEntities";
 import { appAtomRegistry } from "./atom-registry";
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
-import { pendingThreadCreationOutcomesAtom, selectThreadCreationDetail } from "./pending-thread-creation";
+import {
+  pendingThreadCreationOutcomesAtom,
+  selectThreadCreationDetail,
+} from "./pending-thread-creation";
 import { serverEnvironment } from "./server";
 import { environmentShell } from "./shell";
 import { environmentPresentations } from "./presentation";
 import { threadOutboxManager } from "./thread-outbox";
+import { useEffect } from "react";
 
 export const threadFamilies = createThreadFamilyAtoms(
   connectionAtomRuntime,
@@ -175,3 +187,23 @@ export const installIdleThreadPages = () =>
         { reportFailure: false },
       ),
   });
+
+const EMPTY_THREAD_STATE_ATOM = Atom.make(AsyncResult.success(EMPTY_ENVIRONMENT_THREAD_STATE)).pipe(
+  Atom.withLabel("mobile-environment-thread:empty"),
+);
+
+export function useEnvironmentThread(
+  environmentId: EnvironmentId | null,
+  threadId: ThreadId | null,
+): EnvironmentThreadState {
+  const result = useAtomValue(
+    environmentId !== null && threadId !== null
+      ? environmentThreads.stateAtom(environmentId, threadId)
+      : EMPTY_THREAD_STATE_ATOM,
+  );
+  const state = AsyncResult.getOrElse(
+    result,
+    () => EMPTY_ENVIRONMENT_THREAD_STATE,
+  ) as EnvironmentThreadState;
+  return state;
+}

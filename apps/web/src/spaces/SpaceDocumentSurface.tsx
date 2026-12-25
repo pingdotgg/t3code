@@ -14,7 +14,7 @@ import {
   type Ref,
 } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import type { ScopedThreadRef } from "@t2code/contracts";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { SpaceBlockId, type SpaceBlock, type SpaceDatabaseBlock } from "@t2code/contracts/spaces";
 import { buildThreadRouteParams } from "../threadRoutes";
 import type { SpacePageNavigationTarget } from "@t2code/client-runtime/spaces";

@@ -1,5 +1,5 @@
 import { useGT } from "gt-react-native";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceDataSource, SpaceDatabaseView, SpacePageId } from "@t2code/contracts/spaces";
 import { useState } from "react";
 

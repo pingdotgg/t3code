@@ -1,1 +1,1 @@
-../../../../mobile/modules/t2-terminal/ios/TerminalOutputBuffer.swift
+../../../../mobile/modules/t3-terminal/ios/TerminalOutputBuffer.swift

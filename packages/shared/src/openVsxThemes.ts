@@ -8,7 +8,14 @@ import type { M, Msg } from "gt-i18n";
 
 import { themeIdFromName } from "./themeFile.ts";
 import type { ThemeDefinition } from "./themePalettes.ts";
-import { isVsCodeThemeFile, numberedThemeName, pairVsCodeThemes, parseVsCodeThemeFile, resolveThemeLabelCollisions, truncateThemeName } from "./vscodeThemeImport.ts";
+import {
+  isVsCodeThemeFile,
+  numberedThemeName,
+  pairVsCodeThemes,
+  parseVsCodeThemeFile,
+  resolveThemeLabelCollisions,
+  truncateThemeName,
+} from "./vscodeThemeImport.ts";
 import { localizedError } from "./themeColors.ts";
 
 const OPEN_VSX_SEARCH_URL = "https://open-vsx.org/api/-/search";

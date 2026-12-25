@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { selectEnvironmentAxis, selectProjectAxis, settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
+import {
+  selectEnvironmentAxis,
+  selectProjectAxis,
+  settingsScopeEnvironmentLabels,
+} from "./settingsScopeAxis";
 
 describe("settings scope axes", () => {
   it("drops a checkout narrowing from older links when either axis changes", () => {

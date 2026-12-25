@@ -1,6 +1,17 @@
 import { assert, it } from "@effect/vitest";
-import { CommandId, MessageId, ProviderSessionId, ProviderThreadId, RunAttemptId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2ProviderCapabilities, OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
+import {
+  CommandId,
+  MessageId,
+  ProviderSessionId,
+  ProviderThreadId,
+  RunAttemptId,
+  RunId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
+import type {
+  OrchestrationV2ProviderCapabilities,
+  OrchestrationV2ThreadProjection,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 

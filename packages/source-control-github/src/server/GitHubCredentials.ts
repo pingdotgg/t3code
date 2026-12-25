@@ -15,9 +15,15 @@ import * as Schema from "effect/Schema";
 import * as HostProcess from "@t2code/shared/HostProcess";
 
 import * as SourceControlHost from "@t2code/source-control-core/server/SourceControlHost";
-import { hostAccountsFor, readSourceControlHostSettings } from "@t2code/source-control-core/shared/definition";
+import {
+  hostAccountsFor,
+  readSourceControlHostSettings,
+} from "@t2code/source-control-core/shared/definition";
 import type { ServerSettings } from "@t2code/contracts/settings";
-import { requireSettingsSecretLiteral, type SettingsSecretUnresolvedError } from "@t2code/contracts/settingsSecretValue";
+import {
+  requireSettingsSecretLiteral,
+  type SettingsSecretUnresolvedError,
+} from "@t2code/contracts/settingsSecretValue";
 
 import * as GitHubClient from "../shared/definition.ts";
 import { makeGhProcess } from "./gitHubCliProcess.ts";

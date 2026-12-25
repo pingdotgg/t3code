@@ -1,5 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
-import type { DesktopTelemetryRequestDesktopUpdate, DesktopTelemetryCommitDesktopUpdate, DesktopTelemetryCancelDesktopUpdate, DesktopUpdateStatusReport } from "@t2code/contracts/resourceTelemetry";
+import type {
+  DesktopTelemetryRequestDesktopUpdate,
+  DesktopTelemetryCommitDesktopUpdate,
+  DesktopTelemetryCancelDesktopUpdate,
+  DesktopUpdateStatusReport,
+} from "@t2code/contracts/resourceTelemetry";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

@@ -1,4 +1,4 @@
-import type { BrowserLinkTarget } from "@t2code/contracts";
+import type { BrowserLinkTarget } from "@t2code/contracts/settings";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { resolveLinkTarget } from "./browserLinkTarget";

@@ -1,9 +1,31 @@
 import { useGT } from "gt-react-native";
-import { createNavigatorFactory, NavigationContext, NavigationRouteContext, StackRouter, useNavigationBuilder, type NavigatorTypeBagBase, type ParamListBase, type StackActionHelpers, type StackNavigationState, type StackRouterOptions, type StaticConfig, type TypedNavigator } from "@react-navigation/native";
-import { NativeStackView, type NativeStackNavigationEventMap, type NativeStackNavigationOptions, type NativeStackNavigatorProps, type NativeStackTypeBag } from "@react-navigation/native-stack";
+import {
+  createNavigatorFactory,
+  NavigationContext,
+  NavigationRouteContext,
+  StackRouter,
+  useNavigationBuilder,
+  type NavigatorTypeBagBase,
+  type ParamListBase,
+  type StackActionHelpers,
+  type StackNavigationState,
+  type StackRouterOptions,
+  type StaticConfig,
+  type TypedNavigator,
+} from "@react-navigation/native";
+import {
+  NativeStackView,
+  type NativeStackNavigationEventMap,
+  type NativeStackNavigationOptions,
+  type NativeStackNavigatorProps,
+  type NativeStackTypeBag,
+} from "@react-navigation/native-stack";
 import { Fragment, use, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { withKnownPullRequestSummary } from "../../state/use-thread-pr";
-import { currentWorkspaceSelections, workspaceSelectionCheck } from "./workspace/workspace-selection-store";
+import {
+  currentWorkspaceSelections,
+  workspaceSelectionCheck,
+} from "./workspace/workspace-selection-store";
 import { workspaceTabColumns, workspaceTabPage } from "./workspace/workspace-tab-navigation";
 import { Platform, StyleSheet, View } from "react-native";
 import { Split, Stack, type SplitHostCommands } from "react-native-screens";
@@ -30,15 +52,37 @@ import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "./AdaptiveWor
 import { WorkspacePaneDivider } from "./workspace-pane-divider";
 import { WorkspaceEmptyDetail } from "./WorkspaceEmptyDetail";
 import { NativeColumnContent as ColumnContent } from "../../native/NativeColumnContent.ios";
-import { modalEnvelopeOptions, V5CardStackView, V5StackView } from "../../native/createV5StackNavigator.ios";
-import { useNativeWorkspaceColumnsReady, useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
+import {
+  modalEnvelopeOptions,
+  V5CardStackView,
+  V5StackView,
+} from "../../native/createV5StackNavigator.ios";
+import {
+  useNativeWorkspaceColumnsReady,
+  useNativeWorkspaceColumnsSupported,
+} from "../../native/NativeWorkspaceColumns";
 import { V5StackHeader } from "../../native/V5StackHeader.ios";
 import { InspectorColumnScreens } from "./inspector-host";
 import { PaneContext } from "../../components/ui/Pane";
 import { useWorkspaceSidebarHeaderItem } from "./useWorkspaceSidebarHeaderItem";
 import type { AppNativeStackNavigationOptions } from "../../native/StackHeader";
-import { detailScreenKey, nativeWorkspacePopAction, nextDetailScreenKeys, projectWorkspaceStack, partitionStackPresentations, reconcileStackScreens, isPresentedRoute } from "../../native/workspace-stack-projection";
-import { NativePrimaryColumnContext, NativeWorkspaceInspectorContext, NativeWorkspaceModeContext, NativeWorkspaceTabActivityContext, WorkspaceSlotOptionsContext, slotScreenOptions } from "../../native/v5-workspace-context";
+import {
+  detailScreenKey,
+  nativeWorkspacePopAction,
+  nextDetailScreenKeys,
+  projectWorkspaceStack,
+  partitionStackPresentations,
+  reconcileStackScreens,
+  isPresentedRoute,
+} from "../../native/workspace-stack-projection";
+import {
+  NativePrimaryColumnContext,
+  NativeWorkspaceInspectorContext,
+  NativeWorkspaceModeContext,
+  NativeWorkspaceTabActivityContext,
+  WorkspaceSlotOptionsContext,
+  slotScreenOptions,
+} from "../../native/v5-workspace-context";
 
 type ViewProps = ComponentProps<typeof NativeStackView>;
 type Descriptor = ViewProps["descriptors"][string];

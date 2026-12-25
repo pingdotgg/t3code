@@ -3,14 +3,24 @@ import { scopedThreadKey } from "@t2code/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
 import { asLaunchingThread } from "@t2code/client-runtime/state/thread-inbox";
 import { provideAtomRuntime, runAtomCommand } from "@t2code/client-runtime/state/runtime";
-import { pendingThreadCreationShell, resolveThreadOutboxDeliveryAction, shouldRetryThreadOutboxDelivery, threadOutboxRetryDelayMs } from "@t2code/client-runtime/state/thread-outbox";
+import {
+  pendingThreadCreationShell,
+  resolveThreadOutboxDeliveryAction,
+  shouldRetryThreadOutboxDelivery,
+  threadOutboxRetryDelayMs,
+} from "@t2code/client-runtime/state/thread-outbox";
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
-import { CommandId, EnvironmentId, MessageId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import type { ChatAttachment } from "@t2code/contracts/chatAttachment";
 import { OrchestrationMessageContext } from "@t2code/contracts/composerContext";
 import { ModelSelection } from "@t2code/contracts/modelSelection";
 import { ProviderInteractionMode, RuntimeMode } from "@t2code/contracts/providerPolicy";
-import { type ChatAttachment } from "@t2code/contracts";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t2code/shared/composerContextReferences";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -30,7 +40,12 @@ import { alert } from "../ui/uikit.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentSession, sessionHasScope } from "./server.ts";
 import { workspaceConnections } from "./threadList.ts";
-import { environmentThreadShells, releaseSavedModelPick, threadEnvironment, undeliveredThreadKeysAtom } from "./threads.ts";
+import {
+  environmentThreadShells,
+  releaseSavedModelPick,
+  threadEnvironment,
+  undeliveredThreadKeysAtom,
+} from "./threads.ts";
 import { gitEnvironment } from "./vcs.ts";
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
 

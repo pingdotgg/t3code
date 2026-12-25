@@ -1,72 +1,167 @@
-import { prepareMobileComposerContext } from "./prepare-mobile-composer-context";
 import { useComposerAttachmentActions } from "./use-composer-attachment-actions";
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import * as Effect from "effect/Effect";
 import * as Dialog from "../components/ui/Dialog";
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
-import { CommandId, MessageId, type EnvironmentId, type ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  CommandId,
+  MessageId,
+  type EnvironmentId,
+  type ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t2code/contracts/chatAttachment";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import { DEFAULT_PROVIDER_INTERACTION_MODE, type RuntimeMode } from "@t2code/contracts/providerPolicy";
+import {
+  DEFAULT_PROVIDER_INTERACTION_MODE,
+  type RuntimeMode,
+  type ProviderInteractionMode,
+} from "@t2code/contracts/providerPolicy";
 import { readEnvironmentScope } from "./session";
 import { useAtomValue } from "@effect/atom-react";
 import { compactBeforeSendTokens } from "@t2code/client-runtime/state/context-window";
 import { threadRuntimeIsActive } from "@t2code/client-runtime/state/shell";
-import { runStopRequested, threadSteersDuringCompaction } from "@t2code/client-runtime/state/thread-workflows";
+import {
+  runStopRequested,
+  threadSteersDuringCompaction,
+} from "@t2code/client-runtime/state/thread-workflows";
 import { resolvePendingHandoff } from "@t2code/client-runtime/handoff";
-import { announcedRun, isDetailBehindShell, offeredPromptSuggestion } from "@t2code/client-runtime/state/thread-activity-announcement";
+import {
+  announcedRun,
+  isDetailBehindShell,
+  offeredPromptSuggestion,
+} from "@t2code/client-runtime/state/thread-activity-announcement";
 import { orchestrationEnvironment } from "./orchestration";
 import { useEnvironmentQuery } from "./query";
-import { canResumeThread, deriveProviderSubagentStatus, deriveProviderExtensionStatuses, deriveResumableRunId, deriveLatestThreadRun, deriveRunlessWorkStartedAt, deriveThreadActivityRun, deriveThreadStructureRuntime, threadRuntimeHasInterruptibleRun } from "@t2code/client-runtime/state/thread-execution";
+import {
+  canResumeThread,
+  deriveProviderSubagentStatus,
+  deriveProviderExtensionStatuses,
+  deriveResumableRunId,
+  deriveLatestThreadRun,
+  deriveRunlessWorkStartedAt,
+  deriveThreadActivityRun,
+  deriveThreadStructureRuntime,
+  threadRuntimeHasInterruptibleRun,
+} from "@t2code/client-runtime/state/thread-execution";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type ProviderInteractionMode, type ServerProvider } from "@t2code/contracts";
-
-import { parseCodexFeedbackCommand, submitCodexFeedback, type CodexFeedbackSubmission } from "@t2code/client-runtime/state/threads";
-import { resolveThreadWorkingStartedAt, type ThreadStructure, type ThreadStructureVisibleTurnItem } from "@t2code/client-runtime/state/models";
+import {
+  parseCodexFeedbackCommand,
+  submitCodexFeedback,
+  type CodexFeedbackSubmission,
+} from "@t2code/client-runtime/state/threads";
+import {
+  resolveThreadWorkingStartedAt,
+  type ThreadStructure,
+  type ThreadStructureVisibleTurnItem,
+} from "@t2code/client-runtime/state/models";
 import { deriveThreadTitleSeed } from "@t2code/client-runtime/operations";
 import type { UpgradedLegacyContext } from "@t2code/shared/composerContextLegacy";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t2code/shared/composerContextReferences";
 import { trimMessageText } from "@t2code/shared/model";
-import { composerContextSendBlockReason, reidentifyComposerContext, serializeComposerMessageForServer, uploadedComposerContext } from "../lib/composerContext";
+import {
+  composerContextSendBlockReason,
+  reidentifyComposerContext,
+  serializeComposerMessageForServer,
+  uploadedComposerContext,
+} from "../lib/composerContext";
 import { uuidv4 } from "../lib/uuid";
 import { useNowMinuteMs } from "../lib/clock";
-
 import { makeQueuedMessageMetadata } from "../lib/commandMetadata";
-import { describeUnavailableModelSelection, isModelSelectionUnavailable, resolveThreadModelSelection } from "../lib/modelOptions";
-import { resolveProviderInteractionMode } from "./legacy-plan-mode";
-
-import { type DraftComposerImageAttachment, isFileBackedComposerAttachment } from "../lib/composerImages";
+import {
+  describeUnavailableModelSelection,
+  isModelSelectionUnavailable,
+  resolveThreadModelSelection,
+} from "../lib/modelOptions";
+import {
+  type DraftComposerImageAttachment,
+  isFileBackedComposerAttachment,
+} from "../lib/composerImages";
 import { retainComposerAttachmentFileForPreview } from "../lib/composerAttachmentPreviewRetention";
 import { scopedThreadKey } from "../lib/scopedEntities";
-import { acknowledgedThreadMessagesAtom, pruneCaughtUpAcknowledgedThreadMessages } from "./acknowledged-thread-messages";
+import {
+  acknowledgedThreadMessagesAtom,
+  pruneCaughtUpAcknowledgedThreadMessages,
+} from "./acknowledged-thread-messages";
 import { selectPendingAcknowledgedMessages } from "../features/threads/pending-thread-feed";
 import { threadAllowsProviderSwitch } from "./thread-provider-switching";
 import { appAtomRegistry } from "./atom-registry";
 import type { SideChatMessage } from "../features/threads/useStartSideChat";
-import { composerAttachmentUploadBlockReason, composerAttachmentUploadsAtom, uploadComposerAttachmentShared } from "./composer-attachment-uploads";
-import { appendComposerDraftAttachments, insertComposerDraftContext, clearComposerDraft, clearComposerDraftContent, composerContextImportsAtom, getComposerDraftSnapshot, isFreshSessionPending, mergeComposerDraftContent, sameComposerDraftState, removeComposerDraftAttachment, scheduleUnusedComposerAttachmentCleanup, setComposerDraftText, setFreshSessionPending, useComposerDraft, useComposerDraftSettings, updateComposerDraftSettings } from "./use-composer-drafts";
+import {
+  composerAttachmentUploadBlockReason,
+  composerAttachmentUploadsAtom,
+  uploadComposerAttachmentShared,
+} from "./composer-attachment-uploads";
+import {
+  appendComposerDraftAttachments,
+  insertComposerDraftContext,
+  clearComposerDraft,
+  clearComposerDraftContent,
+  composerContextImportsAtom,
+  getComposerDraftSnapshot,
+  isFreshSessionPending,
+  mergeComposerDraftContent,
+  removeComposerDraftAttachment,
+  scheduleUnusedComposerAttachmentCleanup,
+  setComposerDraftText,
+  setFreshSessionPending,
+  useComposerDraft,
+  useComposerDraftSettings,
+  sameComposerDraftState,
+  updateComposerDraftSettings,
+} from "./use-composer-drafts";
 import { isClearComposerCommand, parseSideChatCommand } from "@t2code/shared/composerTrigger";
 import { orchestrationV2WorktreePending } from "@t2code/shared/orchestrationV2ThreadError";
-import { compactionBlocksSteering, resolveComposerDispatchMode, type ActiveTurnComposerAction } from "@t2code/client-runtime/state/composer-dispatch";
+import {
+  compactionBlocksSteering,
+  resolveComposerDispatchMode,
+  type ActiveTurnComposerAction,
+} from "@t2code/client-runtime/state/composer-dispatch";
 import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { settlePromise, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import { prepareTurnAttachments } from "../lib/attachmentUpload";
 import { DEFAULT_FOLLOW_UP_BEHAVIOR } from "../lib/followUpBehavior";
 import { mobilePreferencesAtom } from "./preferences";
-import { environmentThreadDetails } from "./threads";
-import { endQueuedRunEdit, getQueuedRunEdit, isQueuedRunEditSaving, keptQueuedEditAttachments, queuedEditDraftKey, removeQueuedRunEditAttachment, resolveQueuedEditPayload, startQueuedRunEditSave, useQueuedRunEdit } from "./queued-run-edit";
-import { type M, getMessages, msg, useMessages, plural, part, mSource as m, useGT } from "gt-react-native";
+import { environmentThreadDetails, threadEnvironment } from "./threads";
+import {
+  endQueuedRunEdit,
+  getQueuedRunEdit,
+  isQueuedRunEditSaving,
+  keptQueuedEditAttachments,
+  queuedEditDraftKey,
+  removeQueuedRunEditAttachment,
+  resolveQueuedEditPayload,
+  startQueuedRunEditSave,
+  useQueuedRunEdit,
+} from "./queued-run-edit";
+import {
+  type M,
+  getMessages,
+  msg,
+  useMessages,
+  plural,
+  part,
+  mSource as m,
+  useGT,
+} from "gt-react-native";
 import { setPendingConnectionError } from "./use-remote-environment-registry";
 import { clearThreadComposerError, setThreadComposerError } from "./thread-composer-error";
-import { useQuietThreadStructure, useQuietVisibleTurnItems, useQuietVisibleTurnItemsValue, useSelectedThreadOutline, useThreadStructureValue } from "./use-thread-detail";
+import {
+  useQuietThreadStructure,
+  useQuietVisibleTurnItems,
+  useQuietVisibleTurnItemsValue,
+  useSelectedThreadOutline,
+  useThreadStructureValue,
+} from "./use-thread-detail";
 import { useThreadSelection } from "./use-thread-selection";
 import { enqueueThreadOutboxMessage } from "./thread-outbox";
 import { hasComposerDraftOperations } from "./composerDraftOperations";
 import { dispatchingQueuedMessageIdsAtom, useThreadOutboxMessages } from "./use-thread-outbox";
-import { threadEnvironment } from "./threads";
 import { useAtomCommand } from "./use-atom-command";
+import { prepareMobileComposerContext } from "./prepare-mobile-composer-context";
+import type { ServerProvider } from "@t2code/contracts/server";
+import { resolveProviderInteractionMode } from "./legacy-plan-mode";
 
 const EMPTY_QUEUE_WORKFLOW_ATOM = Atom.make<null>(null).pipe(
   Atom.withLabel("mobile-thread-queue-workflow:empty"),
@@ -175,6 +270,34 @@ function activeComposerDraftKey(thread: {
   return edit === null ? threadKey : queuedEditDraftKey(threadKey, edit.runId);
 }
 
+// Outbox writes are async, so only one send may clear the draft, and only while the user
+// has not kept typing past the snapshot the send captured.
+async function enqueueComposerOutboxSend(
+  preparing: { current: boolean },
+  threadKey: string,
+  draft: ReturnType<typeof getComposerDraftSnapshot>,
+  messageId: MessageId,
+  enqueue: () => ReturnType<typeof enqueueThreadOutboxMessage>,
+): Promise<MessageId | null> {
+  preparing.current = true;
+  try {
+    await enqueue();
+  } catch (error) {
+    setThreadComposerError(
+      threadKey,
+      error instanceof Error ? error.message : m(msg("Failed to save the queued message.")),
+    );
+    return null;
+  } finally {
+    preparing.current = false;
+  }
+  setKeepFullHistory(threadKey, false);
+  if (sameComposerDraftState(getComposerDraftSnapshot(threadKey), draft))
+    clearComposerDraftContent(threadKey, { deferAttachmentCleanup: true });
+  scheduleUnusedComposerAttachmentCleanup(draft.attachments);
+  return messageId;
+}
+
 export function useThreadDraftForThread(input: {
   readonly environmentId?: EnvironmentId;
   readonly threadId?: ThreadId;
@@ -242,6 +365,7 @@ export function useThreadComposerState(input: {
   const [isSavingQueuedEdit, setIsSavingQueuedEdit] = useState(false);
   const savingQueuedEditRef = useRef(false);
   const startingSideChatRef = useRef(false);
+  const preparingSendRef = useRef(false);
 
   const selectedThreadKey = selectedThreadShell
     ? scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id)
@@ -676,6 +800,7 @@ export function useThreadComposerState(input: {
     ) => Promise<boolean | "responded">,
     onWillEnqueue?: () => void,
   ) => {
+    if (preparingSendRef.current) return null;
     if (
       selectedThreadShell &&
       selectedEnvironmentRuntime?.connectionState === "connected" &&
@@ -968,49 +1093,43 @@ export function useThreadComposerState(input: {
     const messageId = MessageId.make(metadata.messageId);
     onWillEnqueue?.();
     clearThreadComposerError(threadKey);
-    const enqueuePromise = enqueueThreadOutboxMessage({
-      environmentId: selectedThreadShell.environmentId,
-      threadId: selectedThreadShell.id,
+    const sent = await enqueueComposerOutboxSend(
+      preparingSendRef,
+      threadKey,
+      draft,
       messageId,
-      commandId: CommandId.make(metadata.commandId),
-      text,
-      attachments,
-      context: draft.context,
-      modelSelection,
-      runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
-      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
-      ...(compactBeforeSend
-        ? { compactBeforeSend, dispatchMode: "queue" as const }
-        : followUpDispatchMode === null
-          ? {}
-          : { dispatchMode: followUpDispatchMode }),
-      ...(freshContext ? { freshContext: true } : {}),
-      createdAt: metadata.createdAt,
-    });
-    clearComposerDraftContent(threadKey, { deferAttachmentCleanup: true });
-    if (freshContext) setFreshSessionPending(threadKey, false);
-    enqueuePromise.then(
-      () => {
-        // A toggle made while this send was in flight belongs to the next message.
-        if (keptFullHistory) setKeepFullHistory(threadKey, false);
-        scheduleUnusedComposerAttachmentCleanup(attachments);
-      },
-      (error: unknown) => {
-        // Restore with uncapped append; capped merge could drop attachments added during the failed write.
-        void mergeComposerDraftContent(threadKey, {
-          text,
-          context: draft.context,
-          attachments: [],
-        });
-        appendComposerDraftAttachments(threadKey, attachments, { restore: true });
-        if (freshContext) setFreshSessionPending(threadKey, true);
-        setThreadComposerError(
-          threadKey,
-          errorDisplayMessage(error, resolve) ?? resolve(msg("Failed to save the queued message.")),
-        );
-      },
+      () =>
+        enqueueThreadOutboxMessage(
+          {
+            environmentId: selectedThreadShell.environmentId,
+            threadId: selectedThreadShell.id,
+            messageId,
+            commandId: CommandId.make(metadata.commandId),
+            text,
+            attachments,
+            context: draft.context,
+            modelSelection,
+            runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
+            interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+            ...(compactBeforeSend
+              ? { compactBeforeSend, dispatchMode: "queue" as const }
+              : followUpDispatchMode === null
+                ? {}
+                : { dispatchMode: followUpDispatchMode }),
+            ...(freshContext ? { freshContext: true } : {}),
+            createdAt: metadata.createdAt,
+          },
+          {
+            contextDraft: draft.contextDraft,
+            isCurrentDraft: () =>
+              sameComposerDraftState(getComposerDraftSnapshot(threadKey), draft),
+          },
+        ),
     );
-    return messageId;
+    if (sent !== null && freshContext) setFreshSessionPending(threadKey, false);
+    // A toggle made while this send was in flight belongs to the next message.
+    if (sent !== null && keptFullHistory) setKeepFullHistory(threadKey, false);
+    return sent;
   };
 
   // Side chats do not nest or start from subagents, and need a server that forks them.

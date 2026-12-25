@@ -1,7 +1,7 @@
 import { mSource as m } from "gt-react";
 import { RegistryContext } from "@effect/atom-react";
 import { findDataSourceHomes, type DataSourceHome } from "@t2code/client-runtime/spaces";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceId } from "@t2code/contracts/spaces";
 import { useContext, useEffect, useState } from "react";
 

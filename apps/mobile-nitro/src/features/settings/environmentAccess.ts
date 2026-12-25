@@ -1,15 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
-import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
+import { managedCapabilityDenial } from "@t2code/client-runtime/contract-labels";
 import {
   accessUnavailableMessage,
   connectedPairingEndpoints,
   environmentAccessLists,
   pairingShareOptions,
   type PairingShareOption,
-} from "@t3tools/client-runtime/environment-access";
-import { AuthAccessReadScope, AuthAccessWriteScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
+} from "@t2code/client-runtime/environment-access";
+import { AuthAccessReadScope, AuthAccessWriteScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { DEFAULT_HOSTED_APP_URL } from "@t2code/shared/connectAuth";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMemo } from "react";

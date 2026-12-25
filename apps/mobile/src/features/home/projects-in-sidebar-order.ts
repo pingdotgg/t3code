@@ -1,6 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { homeProjectGroupOrder } from "@t2code/client-runtime/state/home-project-scopes";
-import { sameProjectGroupOrder, sortProjectsByGroupOrder } from "@t2code/client-runtime/state/project-grouping";
+import {
+  sameProjectGroupOrder,
+  sortProjectsByGroupOrder,
+} from "@t2code/client-runtime/state/project-grouping";
 import type { SidebarProjectGroupingMode } from "@t2code/contracts/settings";
 import * as Atom from "effect/reactivity/Atom";
 

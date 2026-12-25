@@ -5,7 +5,11 @@ import { CommandId, EventId, MessageId, ProjectId, ThreadId } from "@t2code/cont
 import { IssueTrackerKind } from "@t2code/contracts/issue";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { type PullRequestComment, type PullRequestDetail, PullRequestOperationError } from "@t2code/contracts/pullRequest";
+import {
+  type PullRequestComment,
+  type PullRequestDetail,
+  PullRequestOperationError,
+} from "@t2code/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import { fakePullRequestProvider } from "@t2code/source-control-testing/fakeSourceControlDriver";

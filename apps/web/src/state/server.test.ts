@@ -1,17 +1,37 @@
-import { BearerConnectionTarget, PrimaryConnectionTarget, RelayConnectionTarget, type EnvironmentConnectionPhase } from "@t2code/client-runtime/connection";
+import {
+  BearerConnectionTarget,
+  PrimaryConnectionTarget,
+  RelayConnectionTarget,
+  type EnvironmentConnectionPhase,
+} from "@t2code/client-runtime/connection";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { KeybindingRule } from "@t2code/contracts/keybindings";
 import type { ServerConfig } from "@t2code/contracts/server";
-import { DEFAULT_KEYBINDINGS, DEFAULT_RESOLVED_KEYBINDINGS, compileResolvedKeybindingsConfig, extractKeybindingOverrides } from "@t2code/shared/keybindings";
+import {
+  DEFAULT_KEYBINDINGS,
+  DEFAULT_RESOLVED_KEYBINDINGS,
+  compileResolvedKeybindingsConfig,
+  extractKeybindingOverrides,
+} from "@t2code/shared/keybindings";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { shouldSubscribeEnvironmentThemes, WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS } from "../connection/runtime";
+import {
+  shouldSubscribeEnvironmentThemes,
+  WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
+} from "../connection/runtime";
 import { resolveShortcutCommand } from "../keybindings";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
-import { createProviderLastCheckedAtAtom, createShortcutKeybindingsAtom, latestProviderCheckedAt, primaryRelayTracingAllowedAtom, providerManualRefreshStampAtom, serverEnvironment } from "./server";
+import {
+  createProviderLastCheckedAtAtom,
+  createShortcutKeybindingsAtom,
+  latestProviderCheckedAt,
+  primaryRelayTracingAllowedAtom,
+  providerManualRefreshStampAtom,
+  serverEnvironment,
+} from "./server";
 import { environmentSession } from "./session";
 
 const PRIMARY = EnvironmentId.make("primary");

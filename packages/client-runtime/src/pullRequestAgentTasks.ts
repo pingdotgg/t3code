@@ -1,4 +1,9 @@
-import { COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS, ComposerContextId, type PullRequestContextMetadata, type ReviewCommentContextRecord } from "@t2code/contracts/composerContext";
+import {
+  COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
+  ComposerContextId,
+  type PullRequestContextMetadata,
+  type ReviewCommentContextRecord,
+} from "@t2code/contracts/composerContext";
 import type { PullRequestLinkedThreadsResult } from "@t2code/contracts/pullRequest";
 import { sanitizeComposerContextLabel } from "@t2code/shared/composerContextReferences";
 

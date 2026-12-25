@@ -1,6 +1,5 @@
-import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { scopedThreadKey, scopeProjectRef } from "@t2code/client-runtime/environment";
-import { ProjectId } from "@t2code/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const metadata = vi.hoisted(() => ({
@@ -19,7 +18,15 @@ vi.mock("~/state/session", () => ({
 }));
 
 import { DraftId, useComposerDraftStore } from "./composerDraftStore";
-import { lookupFavicon, lookupFaviconForThread, recordFaviconForProject, recordFaviconForThread, resetBrowserFaviconsForTests, resolveBrowserFaviconStorage, useBrowserFaviconStore } from "./browserFaviconStore";
+import {
+  lookupFavicon,
+  lookupFaviconForThread,
+  recordFaviconForProject,
+  recordFaviconForThread,
+  resetBrowserFaviconsForTests,
+  resolveBrowserFaviconStorage,
+  useBrowserFaviconStore,
+} from "./browserFaviconStore";
 
 const environmentId = EnvironmentId.make("env-1");
 const projectRef = scopeProjectRef(environmentId, ProjectId.make("project-1"));

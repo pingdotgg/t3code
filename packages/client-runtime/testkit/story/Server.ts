@@ -2,9 +2,25 @@ import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ExecutionEnvironmentDescriptor } from "@t2code/contracts/environment";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { WS_METHODS } from "@t2code/contracts/rpc";
-import { ServerLifecycleStreamEvent, ServerSelfUpdateError, ServerSelfUpdateProgressEvent, type ServerConfig, type ServerLifecycleStreamEvent as ServerLifecycleStreamEventType, type ServerLifecycleStreamReadyEvent, type ServerSelfUpdateOutcome } from "@t2code/contracts/server";
+import {
+  ServerLifecycleStreamEvent,
+  ServerSelfUpdateError,
+  ServerSelfUpdateProgressEvent,
+  type ServerConfig,
+  type ServerLifecycleStreamEvent as ServerLifecycleStreamEventType,
+  type ServerLifecycleStreamReadyEvent,
+  type ServerSelfUpdateOutcome,
+} from "@t2code/contracts/server";
 import { ServerSettings } from "@t2code/contracts/settings";
-import { USAGE_CONTRACT_VERSION, UsageDay, UsagePricing, UsageReadError, UsageSummary, UsageSummaryInput, type UsageSource } from "@t2code/contracts/usage";
+import {
+  USAGE_CONTRACT_VERSION,
+  UsageDay,
+  UsagePricing,
+  UsageReadError,
+  UsageSummary,
+  UsageSummaryInput,
+  type UsageSource,
+} from "@t2code/contracts/usage";
 import { expect } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -26,11 +42,30 @@ import { bumpMcpGatewayRevision } from "../../src/state/mcpGatewayRevision.ts";
 import { runAtomCommand } from "../../src/state/runtime.ts";
 import { refreshUsage } from "../../src/state/usage.ts";
 import * as EnvironmentServers from "../../src/state/environmentServers.ts";
-import { createServerEnvironmentAtoms, serverUpdateFailureText, serverUpdateStateAtom } from "../../src/state/server.ts";
+import {
+  createServerEnvironmentAtoms,
+  serverUpdateFailureText,
+  serverUpdateStateAtom,
+} from "../../src/state/server.ts";
 import { createEnvironmentSessionAtoms } from "../../src/state/session.ts";
 import { makeDefaultServerConfig, type FakeHostOptions } from "../FakeHost.ts";
 import { Client, Host, doStep, expectStep } from "./Actors.ts";
-import { ClientStoryStepError, atomRegistry, awaitAtom, awaitAtomSuccess, createStoryStore, dropSocketsSafe, makeAtomRuntime, reconnectHost, recordRpcStream, useFakePollingTimers, type ClientStoryState, type HostRef, type RpcStreamRecorder, type StoryStep } from "./Runner.ts";
+import {
+  ClientStoryStepError,
+  atomRegistry,
+  awaitAtom,
+  awaitAtomSuccess,
+  createStoryStore,
+  dropSocketsSafe,
+  makeAtomRuntime,
+  reconnectHost,
+  recordRpcStream,
+  useFakePollingTimers,
+  type ClientStoryState,
+  type HostRef,
+  type RpcStreamRecorder,
+  type StoryStep,
+} from "./Runner.ts";
 
 const encodeLifecycleEvent = Schema.encodeSync(ServerLifecycleStreamEvent);
 const encodeUpdateProgress = Schema.encodeSync(ServerSelfUpdateProgressEvent);

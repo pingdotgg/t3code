@@ -2,7 +2,16 @@ import { assert } from "@effect/vitest";
 import type { ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import { assertBaseProjection, assertExecutionNodeKinds, assertNoExtraAppRunsForProviderChildren, assertSemanticProjectionIntegrity, assertTurnItemTypes, assertUserMessagesInclude, projectionFor, SUBAGENT_PROMPT } from "../shared.ts";
+import {
+  assertBaseProjection,
+  assertExecutionNodeKinds,
+  assertNoExtraAppRunsForProviderChildren,
+  assertSemanticProjectionIntegrity,
+  assertTurnItemTypes,
+  assertUserMessagesInclude,
+  projectionFor,
+  SUBAGENT_PROMPT,
+} from "../shared.ts";
 
 /**
  * fx reports each sub-agent as a `subagent` tool call and streams none of the

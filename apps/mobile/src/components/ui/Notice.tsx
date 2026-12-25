@@ -38,7 +38,7 @@ export function Notice(props: {
   const gt = useGT();
   const tone = TONES[props.tone ?? "default"];
   const announcement = props.title ? `${props.title} ${props.message}` : props.message;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- announces the message to VoiceOver through AccessibilityInfo
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- announces the message to VoiceOver through AccessibilityInfo
   useEffect(() => {
     // Live regions reach TalkBack; VoiceOver needs an explicit announcement.
     if (Platform.OS === "ios") AccessibilityInfo.announceForAccessibility(announcement);

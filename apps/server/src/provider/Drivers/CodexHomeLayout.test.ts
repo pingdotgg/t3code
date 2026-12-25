@@ -8,7 +8,13 @@ import * as Schema from "effect/Schema";
 
 import { CodexSettings } from "@t2code/contracts/settings";
 import * as HostProcess from "@t2code/shared/HostProcess";
-import { CodexShadowHomeEntryConflictError, CodexShadowHomePathConflictError, materializeCodexShadowHome, resolveCodexHomeLayout, withCodexSqliteHome } from "./CodexHomeLayout.ts";
+import {
+  CodexShadowHomeEntryConflictError,
+  CodexShadowHomePathConflictError,
+  materializeCodexShadowHome,
+  resolveCodexHomeLayout,
+  withCodexSqliteHome,
+} from "./CodexHomeLayout.ts";
 import { symlinksSupported } from "@t2code/shared/testing/symlinks";
 
 const decodeCodexSettings = Schema.decodeSync(CodexSettings);

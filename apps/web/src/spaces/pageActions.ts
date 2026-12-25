@@ -2,10 +2,10 @@ import { mSource as m, msg } from "gt-react";
 
 import { copyTitle, type SpacePageNavigationTarget } from "@t2code/client-runtime/spaces";
 import { executeAtomQuery, runAtomCommand } from "@t2code/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { SpaceMutationId, type SpaceId, type SpacePageSummary } from "@t2code/contracts/spaces";
 import * as Cause from "effect/Cause";
-import type { AtomRegistry } from "effect/reactivity";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { toastManager } from "../components/ui/toast";
 import { environmentPresentations } from "../state/presentation";

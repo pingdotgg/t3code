@@ -1,10 +1,9 @@
 import { expect, it } from "vite-plus/test";
 import {
   ComposerContextId,
-  EnvironmentId,
   type SpaceContextCaptureResult,
-  ThreadId,
-} from "@t2code/contracts";
+} from "@t2code/contracts/composerContext";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { SpacePageId } from "@t2code/contracts/spaces";
 import { prepareSpaceContextSend } from "@t2code/client-runtime/spaces";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";

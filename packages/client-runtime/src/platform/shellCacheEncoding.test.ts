@@ -1,5 +1,8 @@
 import { CommandId, EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { OrchestrationV2ThreadShellJson, type OrchestrationV2ShellSnapshot } from "@t2code/contracts/orchestrationV2";
+import {
+  OrchestrationV2ThreadShellJson,
+  type OrchestrationV2ShellSnapshot,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -10,7 +13,10 @@ import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 import { vi } from "vite-plus/test";
 
-import { ORCHESTRATION_CACHE_SCHEMA_VERSION, StoredOrchestrationShellSnapshot } from "./orchestrationCache.ts";
+import {
+  ORCHESTRATION_CACHE_SCHEMA_VERSION,
+  StoredOrchestrationShellSnapshot,
+} from "./orchestrationCache.ts";
 import { decodeStoredShellRows } from "./shellCacheDecoding.ts";
 import { makeStoredShellSnapshotEncoder } from "./shellCacheEncoding.ts";
 
@@ -184,7 +190,7 @@ describe("stored shell cache decoding", () => {
       parentThreadId: null,
       relationshipToParent: null,
     },
-    branch: "t3/feature",
+    branch: "t2/feature",
     titleRegeneration: null,
     providerInstanceHistory: [PROVIDER_INSTANCE_ID],
     pendingBackgroundTasks: [],

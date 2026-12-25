@@ -1,5 +1,9 @@
 import { desktopTrackMismatchText } from "@t2code/client-runtime/state/server";
-import type { DesktopBridge, DesktopUpdateActionResult, DesktopUpdateState } from "@t2code/contracts/ipc";
+import type {
+  DesktopBridge,
+  DesktopUpdateActionResult,
+  DesktopUpdateState,
+} from "@t2code/contracts/ipc";
 import { desktopUpdateChannelOf } from "@t2code/shared/cliRelease";
 import { mSource, msg } from "gt-react";
 

@@ -2,7 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { COMPOSER_CONTEXT_MAX_RECORDS, ComposerContextId } from "@t2code/contracts/composerContext";
 import { encodeComposerContextFragment } from "@t2code/shared/composerContextClipboard";
-import { collectComposerContextReferences, formatComposerContextReference } from "@t2code/shared/composerContextReferences";
+import {
+  collectComposerContextReferences,
+  formatComposerContextReference,
+} from "@t2code/shared/composerContextReferences";
 
 const mocks = vi.hoisted(() => ({
   execute: vi.fn(),

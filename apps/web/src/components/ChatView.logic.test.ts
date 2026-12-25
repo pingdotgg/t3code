@@ -3,20 +3,58 @@ import { findRevertCheckpoint } from "@t2code/client-runtime/state/thread-checkp
 import { rewindFileRestore } from "@t2code/client-runtime/state/thread-repositories";
 import { rewindToMessage } from "./chat/chatViewSend";
 import * as session from "../state/session";
-import { environmentContextReference, responseContextRecord, responseContextReference, reviewCommentContextRecord, terminalContextRecord, threadContextReference } from "../lib/composerContextRecords";
-import { environmentContextRecord, threadContextRecord } from "@t2code/shared/composerContextReferences";
-import { planComposerTurn, deriveAvailableRevertTurnCounts, hasThreadStartCheckpoint, snapshotComposerSend, resolveProactiveSubagentsOfferRevision, resolveProactiveTurnDiffRevision, threadShellHasStarted, shouldRetargetThreadPullRequestPanel } from "./ChatView.logic";
-import { deriveProactiveSubagentsKey, reconcileProjectedSubagent } from "./chat/threadSubagentsPanel.logic";
-import { NodeId, TurnItemId } from "@t2code/contracts";
+import {
+  environmentContextReference,
+  responseContextRecord,
+  responseContextReference,
+  reviewCommentContextRecord,
+  terminalContextRecord,
+  threadContextReference,
+} from "../lib/composerContextRecords";
+import {
+  environmentContextRecord,
+  threadContextRecord,
+} from "@t2code/shared/composerContextReferences";
+import {
+  planComposerTurn,
+  deriveAvailableRevertTurnCounts,
+  hasThreadStartCheckpoint,
+  snapshotComposerSend,
+  resolveProactiveSubagentsOfferRevision,
+  resolveProactiveTurnDiffRevision,
+  threadShellHasStarted,
+  shouldRetargetThreadPullRequestPanel,
+} from "./ChatView.logic";
+import {
+  deriveProactiveSubagentsKey,
+  reconcileProjectedSubagent,
+} from "./chat/threadSubagentsPanel.logic";
+import {
+  NodeId,
+  TurnItemId,
+  CheckpointId,
+  CheckpointScopeId,
+  ContextHandoffId,
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ProviderSessionId,
+  ProviderThreadId,
+  ThreadId,
+  RunId,
+} from "@t2code/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ServerProvider } from "@t2code/contracts/server";
+import type { WorktreeSetupSnapshot } from "@t2code/contracts/worktreeSetup";
 import * as DateTime from "effect/DateTime";
 import { resolveThreadErrorBanner } from "./ChatView.logic";
 import type { RightPanelSurface } from "../rightPanelStore";
-import { NodeId, TurnItemId, CheckpointId, CheckpointScopeId, ContextHandoffId, CommandId, EnvironmentId, MessageId, ProjectId, ProviderSessionId, ProviderThreadId, ThreadId, RunId } from "@t2code/contracts/baseSchemas";
-import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import type { ServerProvider } from "@t2code/contracts/server";
 import { deriveProviderInstanceEntries } from "../providerInstances";
-import { ensureInlineContextReferences, formatInlineContextReference } from "@t2code/client-runtime/composer-editor/inline-context-references";
-import { type WorktreeSetupSnapshot, CheckpointId, ContextHandoffId } from "@t2code/contracts";
+import {
+  ensureInlineContextReferences,
+  formatInlineContextReference,
+} from "@t2code/client-runtime/composer-editor/inline-context-references";
 import * as Option from "effect/Option";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -27,7 +65,22 @@ import { environmentThreadDetails } from "../state/threads";
 import type { Thread } from "../types";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture, makeThreadProjectionFixture } from "../test-fixtures";
-import { getAntigravitySendBlockReason, resolveComposerProviderSelection, recallCheckoutIsRepo, rememberCheckoutIsRepo, holdWorktreeSetupSnapshot, resolveWorktreeSetupProgress, peekRememberedThreadTimeline, rememberReadyThreadTimeline, resetHeldThreadTimeline, resolveThreadSwitchTimeline, createLocalDispatchSnapshot, deriveLockedProvider, hasServerAcknowledgedLocalDispatch, waitForRevertedMessage } from "./ChatView.logic";
+import {
+  getAntigravitySendBlockReason,
+  resolveComposerProviderSelection,
+  recallCheckoutIsRepo,
+  rememberCheckoutIsRepo,
+  holdWorktreeSetupSnapshot,
+  resolveWorktreeSetupProgress,
+  peekRememberedThreadTimeline,
+  rememberReadyThreadTimeline,
+  resetHeldThreadTimeline,
+  resolveThreadSwitchTimeline,
+  createLocalDispatchSnapshot,
+  deriveLockedProvider,
+  hasServerAcknowledgedLocalDispatch,
+  waitForRevertedMessage,
+} from "./ChatView.logic";
 
 const environmentId = EnvironmentId.make("environment-local");
 const projectId = ProjectId.make("project-1");

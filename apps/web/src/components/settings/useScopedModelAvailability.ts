@@ -1,14 +1,34 @@
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { isProviderCheckoutInvestigationCapable, type ServerProvider } from "@t2code/contracts/server";
-import { type ClientSettings, DEFAULT_SERVER_SETTINGS, type ServerSettings, type ServerSettingsPatch, textGeneratorForSelection, type UnifiedSettings } from "@t2code/contracts/settings";
+import {
+  isProviderCheckoutInvestigationCapable,
+  type ServerProvider,
+} from "@t2code/contracts/server";
+import {
+  type ClientSettings,
+  DEFAULT_SERVER_SETTINGS,
+  type ServerSettings,
+  type ServerSettingsPatch,
+  textGeneratorForSelection,
+  type UnifiedSettings,
+} from "@t2code/contracts/settings";
 import * as Equal from "effect/Equal";
 import { useGT } from "gt-react";
 
 import { getClientSettings, mergeEnvironmentSettings } from "../../hooks/useSettings";
-import { getCustomModelOptionsByInstance, getTextGenerationModelOptionsByInstance } from "../../modelSelection";
-import { applyProviderInstanceSettings, deriveProviderInstanceEntries, type ProviderInstanceEntry } from "../../providerInstances";
-import { readEnvironmentProviders, useEnvironmentProvidersIgnoringCheckedAt } from "../../state/environments";
+import {
+  getCustomModelOptionsByInstance,
+  getTextGenerationModelOptionsByInstance,
+} from "../../modelSelection";
+import {
+  applyProviderInstanceSettings,
+  deriveProviderInstanceEntries,
+  type ProviderInstanceEntry,
+} from "../../providerInstances";
+import {
+  readEnvironmentProviders,
+  useEnvironmentProvidersIgnoringCheckedAt,
+} from "../../state/environments";
 import type { ScopedSettingsTarget } from "./scopedSettings";
 import { useSettingsScope } from "./SettingsScopeContext";
 

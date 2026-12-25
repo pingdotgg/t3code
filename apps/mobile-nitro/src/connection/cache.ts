@@ -1,4 +1,15 @@
-import { ORCHESTRATION_CACHE_SCHEMA_VERSION, Persistence, decodeOrDiscardOrchestrationCache, decodeStoredThreadSnapshot, makeServerConfigReuse, makeStoredShellSnapshotEncoder, makeStoredThreadSnapshotEncoder, makeThreadCacheWriteOrder, storedThreadIsOlderThan, yieldToHostTimer } from "@t2code/client-runtime/platform";
+import {
+  ORCHESTRATION_CACHE_SCHEMA_VERSION,
+  Persistence,
+  decodeOrDiscardOrchestrationCache,
+  decodeStoredThreadSnapshot,
+  makeServerConfigReuse,
+  makeStoredShellSnapshotEncoder,
+  makeStoredThreadSnapshotEncoder,
+  makeThreadCacheWriteOrder,
+  storedThreadIsOlderThan,
+  yieldToHostTimer,
+} from "@t2code/client-runtime/platform";
 import { EnvironmentQueryStore } from "@t2code/client-runtime/state/query-persistence";
 import { decodeStoredShellSnapshot } from "@t2code/client-runtime/state/shell";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
@@ -11,7 +22,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { toArrayBuffer, t2Platform } from "../platform/native.ts";
+import { t2Platform, toArrayBuffer } from "../platform/native.ts";
 import { onLiveThreadShellDrawn } from "../platform/startupTrace.ts";
 import { isListScrolling, waitForScrollIdle } from "../ui/uikit.ts";
 import { createImageStore } from "./imageStore.ts";

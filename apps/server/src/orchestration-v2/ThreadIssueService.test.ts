@@ -1,4 +1,5 @@
-import { IssueTrackerKind, ThreadId } from "@t2code/contracts";
+import { IssueTrackerKind } from "@t2code/contracts/issue";
+import { ThreadId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";

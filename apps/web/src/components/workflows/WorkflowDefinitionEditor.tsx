@@ -4,7 +4,10 @@ import { Editor, type EditorFactory, type EditorOptions, type Marker } from "@pi
 import { EditProvider, File, Virtualizer } from "@pierre/diffs/react";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { WorkflowDefinitionProblem } from "@t2code/contracts/workflow";
-import { isAtomCommandInterrupted, atomCommandFailureMessage } from "@t2code/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  atomCommandFailureMessage,
+} from "@t2code/client-runtime/state/runtime";
 import { useBlocker } from "@tanstack/react-router";
 import { getMessages, T, useGT, Var } from "gt-react";
 import { FileCode2Icon, PlusIcon } from "lucide-react";
@@ -24,7 +27,12 @@ import { useEditableAfterHighlight } from "../files/useEditableAfterHighlight";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import newWorkflow from "./newWorkflow.js.template?raw";
-import { type DiskChange, diskChange, isSaveChord, staleAfterSave } from "./WorkflowDefinitionEditor.logic";
+import {
+  type DiskChange,
+  diskChange,
+  isSaveChord,
+  staleAfterSave,
+} from "./WorkflowDefinitionEditor.logic";
 import { WorkflowsEmpty } from "./WorkflowsEmpty";
 
 type DefinitionEditor = Editor<"file", undefined, undefined>;

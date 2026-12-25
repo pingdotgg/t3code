@@ -3,8 +3,14 @@ import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { ChildThreadApproval } from "@t2code/client-runtime/state/thread-requests";
-import { fullAccessOverrideExplanation, PUSH_HOOKS_APPROVAL_QUESTION } from "@t2code/client-runtime/state/thread-requests";
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  fullAccessOverrideExplanation,
+  PUSH_HOOKS_APPROVAL_QUESTION,
+} from "@t2code/client-runtime/state/thread-requests";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
 import { useEnvironmentScope } from "../../state/session";

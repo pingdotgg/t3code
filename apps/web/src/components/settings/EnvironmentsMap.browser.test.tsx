@@ -1,6 +1,5 @@
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { PeerLinkSummary } from "@t2code/contracts/peerLink";
-import { type PeerLinkSummary } from "@t2code/contracts";
 import { PrimaryConnectionTarget } from "@t2code/client-runtime/connection";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";

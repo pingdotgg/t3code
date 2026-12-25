@@ -186,7 +186,7 @@ const readInternetAddress = Effect.promise(async () => {
 
 /** The local IPv4 address new internet connections use; undefined offline and on Windows. */
 export const InternetAddress = Context.Reference<Effect.Effect<string | undefined>>(
-  "@t3tools/shared/HostProcess/InternetAddress",
+  "@t2code/shared/HostProcess/InternetAddress",
   {
     // Not tried on Windows yet: the UDP bind may make its firewall ask the user.
     defaultValue: () =>

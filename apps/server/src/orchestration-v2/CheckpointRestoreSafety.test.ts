@@ -1,10 +1,24 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { CheckpointId, CheckpointScopeId, EventId, NodeId, ProjectId, ProviderSessionId, ProviderThreadId, RunId, ThreadId, TrimmedNonEmptyString, TurnItemId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2DomainEvent, OrchestrationV2Subagent } from "@t2code/contracts/orchestrationV2";
+import {
+  CheckpointId,
+  CheckpointScopeId,
+  EventId,
+  NodeId,
+  ProjectId,
+  ProviderSessionId,
+  ProviderThreadId,
+  RunId,
+  ThreadId,
+  TrimmedNonEmptyString,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2Subagent,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { EventId, NodeId, type OrchestrationV2DomainEvent, type OrchestrationV2Subagent, ProviderDriverKind, RunId, TrimmedNonEmptyString, TurnItemId } from "@t2code/contracts";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -30,9 +44,25 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import { layerNoTaskFolders } from "../../testkit/ProviderTurnStartFixtures.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
-import { makeProviderSession, makeProviderThread, makeRun, makeThread, providerThreadUpdatedEvent, runEvent, threadCreatedEvent, turnItemUpdatedEvent } from "../../testkit/PersistenceFixtures.ts";
+import {
+  makeProviderSession,
+  makeProviderThread,
+  makeRun,
+  makeThread,
+  providerThreadUpdatedEvent,
+  runEvent,
+  threadCreatedEvent,
+  turnItemUpdatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-import { checkpointCapturedEvent, checkpointScopeCreatedEvent, makeCheckpoint, makeCheckpointScope, makeRollbackAdapter, workspaceFoldersTestLayer } from "../../testkit/CheckpointFixtures.ts";
+import {
+  checkpointCapturedEvent,
+  checkpointScopeCreatedEvent,
+  makeCheckpoint,
+  makeCheckpointScope,
+  makeRollbackAdapter,
+  workspaceFoldersTestLayer,
+} from "../../testkit/CheckpointFixtures.ts";
 
 const NOW = DateTime.makeUnsafe("2026-09-20T00:00:00.000Z");
 const DRIVER = ProviderDriverKind.make("codex");
@@ -541,7 +571,7 @@ it.effect("counts another thread's checkpoint scope folders as shared", () =>
     const path = yield* Path.Path;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const parent = yield* fileSystem.realPath(
-      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-v2-restore-scope-cwd-" }),
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-v2-restore-scope-cwd-" }),
     );
     const restored = path.join(parent, "restored");
     const otherWorktree = path.join(parent, "other");
@@ -583,7 +613,7 @@ it.effect("builds full thread shells only for threads in the restored worktree",
     const path = yield* Path.Path;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const parent = yield* fileSystem.realPath(
-      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-v2-restore-shells-" }),
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-v2-restore-shells-" }),
     );
     const worktreePath = path.join(parent, "restored");
     yield* fileSystem.makeDirectory(worktreePath);

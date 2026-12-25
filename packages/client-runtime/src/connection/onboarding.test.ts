@@ -1,10 +1,6 @@
-import {
-  AuthStandardClientScopes,
-  EnvironmentId,
-  type AuthEnvironmentScope,
-  type DpopFailureReason,
-  ORCHESTRATION_PROTOCOL_VERSION,
-} from "@t2code/contracts";
+import { AuthStandardClientScopes, type AuthEnvironmentScope } from "@t2code/contracts/auth";
+import { EnvironmentId, type DpopFailureReason } from "@t2code/contracts/baseSchemas";
+import { ORCHESTRATION_PROTOCOL_VERSION } from "@t2code/contracts/environment";
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 

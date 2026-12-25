@@ -3,12 +3,22 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { EnvironmentTheme, EnvironmentThemeFile, EnvironmentThemeId, environmentThemeFileHasColors, THEME_CSS_MAX_LENGTH } from "@t2code/contracts/server";
+import {
+  EnvironmentTheme,
+  EnvironmentThemeFile,
+  EnvironmentThemeId,
+  environmentThemeFileHasColors,
+  THEME_CSS_MAX_LENGTH,
+} from "@t2code/contracts/server";
 import type { DefaultAppearancePreference, ServerSettingsError } from "@t2code/contracts/settings";
 import { fromJsonStringPretty } from "@t2code/shared/schemaJson";
 import type { StoredSidebarRowLayout } from "@t2code/shared/sidebarRowLayout";
 import { themeCssLoadsRemoteFiles } from "@t2code/shared/themeCss";
-import { MOBILE_DEFAULT_THEME_ID, MOBILE_THEME_IDS, UNPUBLISHABLE_THEME_IDS } from "@t2code/shared/themePalettes";
+import {
+  MOBILE_DEFAULT_THEME_ID,
+  MOBILE_THEME_IDS,
+  UNPUBLISHABLE_THEME_IDS,
+} from "@t2code/shared/themePalettes";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

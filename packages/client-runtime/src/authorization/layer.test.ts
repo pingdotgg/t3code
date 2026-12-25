@@ -1,9 +1,9 @@
+import { AuthStandardClientScopes } from "@t2code/contracts/auth";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import {
-  AuthStandardClientScopes,
-  EnvironmentId,
   ORCHESTRATION_PROTOCOL_VERSION,
   type ExecutionEnvironmentDescriptor,
-} from "@t2code/contracts";
+} from "@t2code/contracts/environment";
 import { type RelayEnvironmentConnectResponse } from "@t2code/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";

@@ -1,9 +1,12 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
-import { EnvironmentId, ThreadId } from "@t2code/contracts";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { composerTargetKey, type ComposerImageAttachment, useComposerDraftStore } from "../../composerDraftStore";
+import {
+  composerTargetKey,
+  type ComposerImageAttachment,
+  useComposerDraftStore,
+} from "../../composerDraftStore";
 import { imageContextReference } from "../../lib/composerContextRecords";
 import { ensureInlineContextReferences } from "@t2code/client-runtime/composer-editor/inline-context-references";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";

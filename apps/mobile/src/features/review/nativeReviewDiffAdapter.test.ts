@@ -7,8 +7,17 @@ import type { PullRequestDiffResult } from "@t2code/contracts/pullRequest";
 
 import { combinePullRequestDiffPages } from "../pull-requests/pullRequestDiffPages";
 import { createPullRequestDiffHighlightFiles } from "../pull-requests/pullRequestDiffHighlightFiles";
-import { buildNativeReviewDiffData, buildReviewCommentPatch, getCachedNativeReviewDiffData } from "./nativeReviewDiffAdapter";
-import { parseReviewInlineComments, relocateDraftReviewComments, reviewCommentComposerDraft, type ReviewInlineComment } from "./reviewCommentSelection";
+import {
+  buildNativeReviewDiffData,
+  buildReviewCommentPatch,
+  getCachedNativeReviewDiffData,
+} from "./nativeReviewDiffAdapter";
+import {
+  parseReviewInlineComments,
+  relocateDraftReviewComments,
+  reviewCommentComposerDraft,
+  type ReviewInlineComment,
+} from "./reviewCommentSelection";
 import { buildReviewParsedDiff, type ReviewParsedDiff } from "./reviewModel";
 
 vi.mock("diff", { spy: true });

@@ -1,6 +1,9 @@
 import { T, useGT } from "gt-react";
 import { addMonths, isoDay, startOfMonth } from "@t2code/client-runtime/spaces";
-import type { SpaceSharedDataSource, SpaceSharedDatabaseView } from "@t2code/contracts";
+import type {
+  SpaceSharedDataSource,
+  SpaceSharedDatabaseView,
+} from "@t2code/contracts/spacePageShareDatabase";
 import { useState } from "react";
 
 import { Skeleton } from "~/components/ui/skeleton";

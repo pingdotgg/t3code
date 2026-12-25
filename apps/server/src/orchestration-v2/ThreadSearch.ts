@@ -2,9 +2,22 @@ import { graphemeBounds } from "@t2code/shared/graphemes";
 
 import { IsoDateTime, MessageId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { ThreadIssueLink } from "@t2code/contracts/issue";
-import { OrchestrationV2AppThreadJson, OrchestrationV2ThreadOpens, type OrchestrationV2SearchThreadsInput, type OrchestrationV2SearchThreadsResult, type OrchestrationV2ThreadShellSnapshot } from "@t2code/contracts/orchestrationV2";
-import { ThreadLinkedPullRequest, ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
-import { OrchestrationThreadSearchSource, type OrchestrationSearchThreadsInput, type OrchestrationSearchThreadsResult } from "@t2code/contracts/threadSearch";
+import {
+  OrchestrationV2AppThreadJson,
+  OrchestrationV2ThreadOpens,
+  type OrchestrationV2SearchThreadsInput,
+  type OrchestrationV2SearchThreadsResult,
+  type OrchestrationV2ThreadShellSnapshot,
+} from "@t2code/contracts/orchestrationV2";
+import {
+  ThreadLinkedPullRequest,
+  ThreadPullRequestLink,
+} from "@t2code/contracts/threadPullRequest";
+import {
+  OrchestrationThreadSearchSource,
+  type OrchestrationSearchThreadsInput,
+  type OrchestrationSearchThreadsResult,
+} from "@t2code/contracts/threadSearch";
 import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -16,10 +29,27 @@ import * as SqlSchema from "effect/sql/SqlSchema";
 import { CHAT_MARKDOWN_SANITIZE_SCHEMA } from "@t2code/shared/markdownHast";
 import { visitMarkdownLines } from "@t2code/shared/markdownLinks";
 import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
-import { EXACT_PHRASE_GAP, PHRASE_WORD_ACCENTS, messageSearchTokens, foldSearchQuery, rankMessageMatches, rankSearchItems, messageMatcher, scoreThreadSearch, type ThreadSearchSubject } from "@t2code/shared/paletteSearch";
+import {
+  EXACT_PHRASE_GAP,
+  PHRASE_WORD_ACCENTS,
+  messageSearchTokens,
+  foldSearchQuery,
+  rankMessageMatches,
+  rankSearchItems,
+  messageMatcher,
+  scoreThreadSearch,
+  type ThreadSearchSubject,
+} from "@t2code/shared/paletteSearch";
 import { scriptNumber } from "@t2code/shared/scriptNumber";
 import { threadSearchPullRequests } from "@t2code/shared/threadPullRequests";
-import { unaccentedMessageSearchText, indexedMessageCondition, isCjkWord, nonPlaceholderMessageCondition, plainSearchText, searchableThreadCondition } from "./messageSearchIndex.ts";
+import {
+  unaccentedMessageSearchText,
+  indexedMessageCondition,
+  isCjkWord,
+  nonPlaceholderMessageCondition,
+  plainSearchText,
+  searchableThreadCondition,
+} from "./messageSearchIndex.ts";
 import { loadOlderSettledThreadsPage } from "./ShellStream.ts";
 import { withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 

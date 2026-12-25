@@ -10,8 +10,23 @@ import * as ChildProcess from "effect/process/ChildProcess";
 
 import { createMuseSdkHost, makeMuseEnvironment } from "./sdk.ts";
 import { parseMuseVersion } from "./maintenance.ts";
-import { discoverMuseModels, museModelCapabilities, resolveMuseProbeTimeoutMs, resolveMuseStartupTimeoutMs } from "./modelCatalog.ts";
-import { buildServerProvider, COMPACT_SLASH_COMMAND, DEFAULT_TIMEOUT_MS, isCommandMissingCause, parseCliVersionResult, providerModelsFromSettings, providerProbeEnvironment, spawnAndCollect, type ProviderProbeResult } from "@t2code/provider-core/server/snapshotProbe";
+import {
+  discoverMuseModels,
+  museModelCapabilities,
+  resolveMuseProbeTimeoutMs,
+  resolveMuseStartupTimeoutMs,
+} from "./modelCatalog.ts";
+import {
+  buildServerProvider,
+  COMPACT_SLASH_COMMAND,
+  DEFAULT_TIMEOUT_MS,
+  isCommandMissingCause,
+  parseCliVersionResult,
+  providerModelsFromSettings,
+  providerProbeEnvironment,
+  spawnAndCollect,
+  type ProviderProbeResult,
+} from "@t2code/provider-core/server/snapshotProbe";
 
 const MUSE_PRESENTATION = {
   displayName: "Muse Code",

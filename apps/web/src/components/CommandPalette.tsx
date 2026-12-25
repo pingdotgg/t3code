@@ -1,59 +1,140 @@
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
-import { BookOpenIcon } from "lucide-react";
-import { useSpacesEnvironments } from "../state/spaces";
 import { threadPullRequestLinkMode } from "@t2code/client-runtime/thread-pull-request-compatibility";
 import { visibleThreadPullRequests } from "@t2code/shared/threadPullRequests";
-
-import { scopedThreadKey, scopeProjectRef, scopeThreadRef } from "@t2code/client-runtime/environment";
-import { canCreateProjectInEnvironment, getCloneDestinationBrowsePath, getCloneDestinationForPickedFolder, getCloneDestinationPath, getCloneDirectoryLeafName, getCloneDirectoryPath, getDefaultCloneUrl, getNewProjectPathPreview, getNewProjectPublishTarget, getNewProjectPublishTargets, getNewProjectRepository, getAddProjectInitialQuery, githubIncompleteOwnerRepositoryMessage, normalizePastedCloneUrl, addProjectRemoteSourceLabel, addProjectRemoteSourcePathHint, addProjectRemoteSourceProvider, sortAddProjectProviderSources, type AddProjectRemoteSource, type AddProjectRemoteSourceReadiness } from "@t2code/client-runtime/operations/projects";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t2code/client-runtime/environment";
+import {
+  canCreateProjectInEnvironment,
+  getCloneDestinationBrowsePath,
+  getCloneDestinationForPickedFolder,
+  getCloneDestinationPath,
+  getCloneDirectoryLeafName,
+  getCloneDirectoryPath,
+  getDefaultCloneUrl,
+  getNewProjectPathPreview,
+  getNewProjectPublishTarget,
+  getNewProjectPublishTargets,
+  getNewProjectRepository,
+  getAddProjectInitialQuery,
+  githubIncompleteOwnerRepositoryMessage,
+  normalizePastedCloneUrl,
+  addProjectRemoteSourceLabel,
+  addProjectRemoteSourcePathHint,
+  addProjectRemoteSourceProvider,
+  sortAddProjectProviderSources,
+  type AddProjectRemoteSource,
+  type AddProjectRemoteSourceReadiness,
+} from "@t2code/client-runtime/operations/projects";
 import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
 import { connectionStatusText } from "@t2code/client-runtime/connection";
-import { canPreloadBrowsePath, createBrowseNavigationCoordinator, filterFilesystemBrowseEntries, getFilesystemBrowsePath, getFilesystemBrowseTabCompletion } from "@t2code/client-runtime/state/filesystem";
-import { isAtomCommandInterrupted, settlePromise, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
-import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope, AuthFilesystemReadScope } from "@t2code/contracts/auth";
-import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import {
+  canPreloadBrowsePath,
+  createBrowseNavigationCoordinator,
+  filterFilesystemBrowseEntries,
+  getFilesystemBrowsePath,
+  getFilesystemBrowseTabCompletion,
+} from "@t2code/client-runtime/state/filesystem";
+import {
+  isAtomCommandInterrupted,
+  settlePromise,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
+import {
+  AuthOrchestrationOperateScope,
+  AuthSourceControlWriteScope,
+  AuthFilesystemReadScope,
+} from "@t2code/contracts/auth";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t2code/contracts/environment";
 import type { FilesystemBrowseResult } from "@t2code/contracts/filesystem";
 import { type DesktopWslState, PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t2code/contracts/ipc";
 import type { Project } from "@t2code/contracts/project";
 import { resolveEnvironmentMachineKind } from "@t2code/contracts/server";
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
-import { EnvironmentId } from "@t2code/contracts";
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
 import { useLocation, useNavigate, useRouter, useParams } from "@tanstack/react-router";
-import { SpacePageId } from "@t2code/contracts/spaces";
-import { AppWindowIcon, ArrowLeftIcon, BotIcon, BugIcon, CalendarClockIcon, ChartNoAxesColumnIcon, CheckIcon, ChevronRightIcon, CornerLeftUpIcon, FileSearchIcon, FolderGit2Icon, FolderIcon, FolderPlusIcon, HistoryIcon, ListChecksIcon, MessageSquareDashedIcon, LinkIcon, MessageSquareIcon, PaletteIcon, RotateCcwIcon, SettingsIcon, MonitorIcon, PinIcon, PinOffIcon, PlugIcon, SquarePenIcon, TextSearchIcon, Share2Icon, UserPlusIcon, WorkflowIcon } from "lucide-react";
+import {
+  AppWindowIcon,
+  ArrowLeftIcon,
+  BotIcon,
+  BugIcon,
+  ChartNoAxesColumnIcon,
+  CheckIcon,
+  ChevronRightIcon,
+  CornerLeftUpIcon,
+  FileSearchIcon,
+  FolderGit2Icon,
+  FolderIcon,
+  FolderPlusIcon,
+  MessageSquareDashedIcon,
+  LinkIcon,
+  MessageSquareIcon,
+  PaletteIcon,
+  RotateCcwIcon,
+  SettingsIcon,
+  MonitorIcon,
+  PinIcon,
+  PinOffIcon,
+  PlugIcon,
+  SquarePenIcon,
+  TextSearchIcon,
+  UserPlusIcon,
+  WorkflowIcon,
+  BookOpenIcon,
+  CalendarClockIcon,
+  HistoryIcon,
+  ListChecksIcon,
+  Share2Icon,
+} from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
-import { requestSendLaterFromComposer } from "./chat/sendLaterEvents";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
-import { useDeferredValue, useEffect, useId, useImperativeHandle, useReducer, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import {
+  useDeferredValue,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useReducer,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import type { LegendListRef } from "@legendapp/list/react";
 import { useAtomValue } from "@effect/atom-react";
 import { useStore } from "zustand";
-
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
-import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
+import { isDesktopLocalConnectionTarget, desktopLocalBackendId } from "../connection/desktopLocal";
 import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstraps";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useActiveCopyReferenceTarget } from "../hooks/useActiveCopyReferenceTarget";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { copyActiveReference, resolveActiveReferenceCopyTarget } from "../lib/copyThreadReference";
 import { moveDraftToProject } from "../lib/moveDraftToProject";
-import { queueWorkspaceFocusFromPalette, restoreWorkspaceFocusFromPalette } from "../lib/workspaceFocus";
-import { composerPromptLink, copyPromptLink, promptLinkRepositoryOf } from "./promptLinks/copyPromptLink";
+import {
+  queueWorkspaceFocusFromPalette,
+  restoreWorkspaceFocusFromPalette,
+} from "../lib/workspaceFocus";
+import {
+  composerPromptLink,
+  copyPromptLink,
+  promptLinkRepositoryOf,
+} from "./promptLinks/copyPromptLink";
 import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { readLocalApi } from "../localApi";
-import { desktopLocalBackendId } from "../connection/desktopLocal";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesystem";
 import { projectEnvironment } from "../state/projects";
 import { useEnvironmentQuery } from "../state/query";
-import { serverEnvironment } from "../state/server";
+import { serverEnvironment, primaryServerKeybindingsAtom } from "../state/server";
 import { threadEnvironment } from "../state/threads";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { sourceControlEnvironment } from "../state/sourceControl";
@@ -68,49 +149,156 @@ import { useNewProject } from "../hooks/useNewProject";
 import { useSetEnvironmentPinned } from "../hooks/useEnvironmentPin";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { reportProjectFailure, useProjectPin } from "../hooks/useProjectGroupUpdate";
-import { readEnvironmentProviders, useEnvironmentProviders, useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
-import { readVisibleThreadShells, useAnyEnvironmentHiding, useHiddenThreadKeys, useEnvironmentThreadRefs, useProjects, useServerConfigs, useThreadHasSubagents, waitForProject, readDelegatedUnderParent } from "../state/entities";
+import {
+  readEnvironmentProviders,
+  useEnvironmentProviders,
+  useEnvironments,
+  usePrimaryEnvironmentId,
+} from "../state/environments";
+import {
+  readVisibleThreadShells,
+  useAnyEnvironmentHiding,
+  useHiddenThreadKeys,
+  useEnvironmentThreadRefs,
+  useProjects,
+  useServerConfigs,
+  useThreadHasSubagents,
+  waitForProject,
+  readDelegatedUnderParent,
+} from "../state/entities";
 import { visibleLinkedThreads, isShownUnderParent } from "@t2code/client-runtime/state/threads";
 import { filterSearchableThreads } from "@t2code/client-runtime/state/thread-search";
-import { resolveThreadActionProjectRef, startNewThreadFromContext, threadHasStarted } from "../lib/chatThreadActions";
+import {
+  resolveThreadActionProjectRef,
+  startNewThreadFromContext,
+  threadHasStarted,
+} from "../lib/chatThreadActions";
 import { readNewThreadProjectRef } from "../lib/newThreadProject";
-import { appendBrowsePathSegment, findProjectByPath, getBrowseDirectoryPath, hasTrailingPathSeparator, inferProjectTitleFromPath, isExplicitRelativeProjectPath, isFilesystemBrowseQuery, isScratchProject, isUnrepresentablePickedProjectPath, isUnsupportedWindowsProjectPath, resolveProjectPathForDispatch } from "@t2code/client-runtime/state/projects";
+import {
+  appendBrowsePathSegment,
+  findProjectByPath,
+  getBrowseDirectoryPath,
+  hasTrailingPathSeparator,
+  inferProjectTitleFromPath,
+  isExplicitRelativeProjectPath,
+  isFilesystemBrowseQuery,
+  isScratchProject,
+  isUnrepresentablePickedProjectPath,
+  isUnsupportedWindowsProjectPath,
+  resolveProjectPathForDispatch,
+} from "@t2code/client-runtime/state/projects";
 import { resolvePastedPath } from "@t2code/shared/path";
-import { dispatchCommandPalette, getCommandPaletteReturnFocus, useCommandPaletteMount, useCommandPalettePopupMount, useCommandPaletteStore } from "../commandPaletteStore";
-import { ISSUES_PANEL_REF, PULL_REQUESTS_PANEL_REF, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
+import {
+  dispatchCommandPalette,
+  getCommandPaletteReturnFocus,
+  useCommandPaletteMount,
+  useCommandPalettePopupMount,
+  useCommandPaletteStore,
+} from "../commandPaletteStore";
+import {
+  ISSUES_PANEL_REF,
+  PULL_REQUESTS_PANEL_REF,
+  selectActiveRightPanel,
+  useRightPanelStore,
+} from "../rightPanelStore";
 import { getLatestThreadForProject, sortThreads } from "@t2code/client-runtime/state/thread-sort";
 import { effectiveSnoozed } from "@t2code/client-runtime/state/thread-settled";
-import { cn, getLocalFileManagerName, isMacPlatform, isWindowsPlatform, newProjectId } from "../lib/utils";
+import {
+  cn,
+  getLocalFileManagerName,
+  isMacPlatform,
+  isWindowsPlatform,
+  newProjectId,
+} from "../lib/utils";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { applyWslEnvironmentConfiguration, parseWslUncPath, resolveProjectPickerTarget, resolveWslProjectSelection } from "../wslPaths";
-import { resolveCommandPaletteProject, ADDON_ICON_CLASS, browseInputEndPaddingClass, buildBrowseGroups, buildRootGroups, buildLinkedThreadActionItems, buildCommandPaletteRows, enumerateCommandPaletteItems, newThreadNoProjectIndex, findHighlightedCommandPaletteItem, type CommandPaletteActionItem, type CommandPaletteOpenIntent, type CommandPaletteProject, type CommandPaletteReturnContext, type CommandPaletteSubmenuItem, type CommandPaletteView, filterCommandPaletteGroups, mergeSpacePageGroups, SPACE_PAGES_GROUP, buildNestedSearchItems, filterPinnedBrowseEntries, getCommandPaletteInputPlaceholder, getCommandPaletteMode, ITEM_ICON_CLASS, RECENT_THREAD_LIMIT, createCommandPaletteSearchState, type CommandPaletteGroup, resolveAddProjectEntry, type AddProjectCloneFlow, type AddProjectEnvironmentOption, buildPaletteRemoteSourceReadiness, errorMessage, getEnvironmentBrowsePlatform, remoteProjectInputPlaceholder, reduceCommandPaletteSearchState, type SearchOverlayMode } from "./CommandPalette.logic";
+import {
+  applyWslEnvironmentConfiguration,
+  parseWslUncPath,
+  resolveProjectPickerTarget,
+  resolveWslProjectSelection,
+} from "../wslPaths";
+import {
+  resolveCommandPaletteProject,
+  ADDON_ICON_CLASS,
+  browseInputEndPaddingClass,
+  buildBrowseGroups,
+  buildRootGroups,
+  buildLinkedThreadActionItems,
+  buildCommandPaletteRows,
+  enumerateCommandPaletteItems,
+  newThreadNoProjectIndex,
+  findHighlightedCommandPaletteItem,
+  type CommandPaletteActionItem,
+  type CommandPaletteOpenIntent,
+  type CommandPaletteProject,
+  type CommandPaletteReturnContext,
+  type CommandPaletteSubmenuItem,
+  type CommandPaletteView,
+  filterCommandPaletteGroups,
+  buildNestedSearchItems,
+  filterPinnedBrowseEntries,
+  getCommandPaletteInputPlaceholder,
+  getCommandPaletteMode,
+  ITEM_ICON_CLASS,
+  RECENT_THREAD_LIMIT,
+  createCommandPaletteSearchState,
+  type CommandPaletteGroup,
+  resolveAddProjectEntry,
+  type AddProjectCloneFlow,
+  type AddProjectEnvironmentOption,
+  buildPaletteRemoteSourceReadiness,
+  errorMessage,
+  getEnvironmentBrowsePlatform,
+  remoteProjectInputPlaceholder,
+  reduceCommandPaletteSearchState,
+  type SearchOverlayMode,
+  mergeSpacePageGroups,
+  SPACE_PAGES_GROUP,
+} from "./CommandPalette.logic";
 import { resolveEnvironmentOptionLabel } from "./BranchToolbar.logic";
 import { CommandPaletteContent, type PendingInputSelection } from "./CommandPaletteContent";
-import { selectCommandPaletteClientSettings, useEnvironmentLookups, useProjectLookups, useSortedProjectGroups } from "./CommandPaletteLookups";
-import { buildNewThreadInProjectItems, buildProjectSearchItems } from "./CommandPaletteProjectItems";
-import { CommandPaletteSubmitButton, NewProjectPublishHostPicker, NewProjectSummary, RemoteRepositorySummary, remoteProjectSourceIcon, sourceControlHostIcon } from "./CommandPaletteAddProject";
+import {
+  selectCommandPaletteClientSettings,
+  useEnvironmentLookups,
+  useProjectLookups,
+  useSortedProjectGroups,
+} from "./CommandPaletteLookups";
+import {
+  buildNewThreadInProjectItems,
+  buildProjectSearchItems,
+} from "./CommandPaletteProjectItems";
+import {
+  CommandPaletteSubmitButton,
+  NewProjectPublishHostPicker,
+  NewProjectSummary,
+  RemoteRepositorySummary,
+  remoteProjectSourceIcon,
+  sourceControlHostIcon,
+} from "./CommandPaletteAddProject";
 import { useCommandPaletteThreadActions } from "./CommandPaletteThreadActions";
-import { CommandPaletteThreadQueryContext, useCommandPaletteThreadItems } from "./CommandPaletteThreadItems";
+import {
+  CommandPaletteThreadQueryContext,
+  useCommandPaletteThreadItems,
+} from "./CommandPaletteThreadItems";
 import { useCommandPaletteSettingsItems } from "./CommandPaletteSettingsItems";
-import { useCommandPaletteSpacePageGroups } from "./CommandPaletteSpacePageItems";
 import { useCommandPaletteThemeItems } from "./CommandPaletteThemeItems";
-import { PORT_FORWARD_GROUP_PREFIX, useCommandPalettePortForwardItem } from "./CommandPalettePortForwardItems";
-import { CommandPaletteVirtualizedResults, createPaletteHighlight, scrollCommandPaletteRowIntoView } from "./CommandPaletteResults";
+import {
+  PORT_FORWARD_GROUP_PREFIX,
+  useCommandPalettePortForwardItem,
+} from "./CommandPalettePortForwardItems";
+import {
+  CommandPaletteVirtualizedResults,
+  createPaletteHighlight,
+  scrollCommandPaletteRowIntoView,
+} from "./CommandPaletteResults";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { Checkbox } from "./ui/checkbox";
 import { ProjectFilePicker } from "./files/ProjectFilePicker";
 import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
-import { openSpaceCommentsPanel } from "../spaces/comments/spaceCommentsPanelState";
-import { openSpacePageShareDialog } from "../spaces/spacePageShareDialogState";
-import { openSpaceAskAgent } from "../spaces/agent/askAgentState";
-import { openSpacePageHistory } from "../spaces/history/historyState";
-import { agentReviewSupported, openSpaceAgentReview } from "../spaces/review/reviewState";
-import { useSpacesFeatures } from "../spaces/pageActions";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import { openUseInAnotherApp } from "./mcp/useInAnotherAppDialogStore";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
-import { primaryServerKeybindingsAtom } from "../state/server";
 import { resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindings";
 import { CommandDialog, CommandDialogPopup, CommandFooterAction } from "./ui/command";
 import { Button } from "./ui/button";
@@ -128,6 +316,16 @@ import { IssueGlyph } from "~/components/issue/issuePresentation";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { threadRecentUse } from "@t2code/shared/paletteSearch";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { useSpacesEnvironments } from "../state/spaces";
+import { SpacePageId } from "@t2code/contracts/spaces";
+import { requestSendLaterFromComposer } from "./chat/sendLaterEvents";
+import { useCommandPaletteSpacePageGroups } from "./CommandPaletteSpacePageItems";
+import { openSpaceCommentsPanel } from "../spaces/comments/spaceCommentsPanelState";
+import { openSpacePageShareDialog } from "../spaces/spacePageShareDialogState";
+import { openSpaceAskAgent } from "../spaces/agent/askAgentState";
+import { openSpacePageHistory } from "../spaces/history/historyState";
+import { agentReviewSupported, openSpaceAgentReview } from "../spaces/review/reviewState";
+import { useSpacesFeatures } from "../spaces/pageActions";
 
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
@@ -2113,6 +2311,20 @@ function OpenCommandPaletteDialog(props: {
       await navigate({ to: "/scheduled-tasks" });
     },
   });
+
+  if (activeThread) {
+    actionItems.push({
+      kind: "action",
+      value: "action:send-later",
+      searchTerms: ["send later", "schedule", "message", "delay", "timer", "remind"],
+      title: gt`Send message later`,
+      icon: <CalendarClockIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "composer.sendLater",
+      run: async () => {
+        requestSendLaterFromComposer();
+      },
+    });
+  }
 
   actionItems.push({
     kind: "action",

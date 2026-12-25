@@ -9,36 +9,64 @@ import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { ReadOnlySourcePreview } from "../files/AttachmentFilePreview";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { readThreadShell } from "~/state/entities";
-import { COMPOSER_CONTEXT_KINDS, type ComposerContextId, type KnownComposerContextRecord } from "@t3tools/contracts/composerContext";
-import { COMPOSER_CONTEXT_KINDS } from "@t2code/contracts";
+import {
+  COMPOSER_CONTEXT_KINDS,
+  type ComposerContextId,
+  type KnownComposerContextRecord,
+} from "@t2code/contracts/composerContext";
 import { formatAttachmentSize } from "@t2code/client-runtime/state/attachments";
 import { fileQuotePreview } from "@t2code/client-runtime/user-message";
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { lazy, Suspense, use, type ReactNode } from "react";
-import { type ChatFileAttachment, type ChatImageAttachment, isImageAttachment, isVideoAttachment } from "../../types";
+import {
+  type ChatFileAttachment,
+  type ChatImageAttachment,
+  isImageAttachment,
+  isVideoAttachment,
+} from "../../types";
 import { EnvironmentContextChip } from "../EnvironmentContextChip";
 import { ThreadContextChip } from "../ThreadContextChip";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { fileToolResultGridClassName, fileToolResultLineNumberClassName } from "./FileToolResult";
 import { HighlightedTokens } from "./HighlightedTokens";
-import { CitationCardTitle, citationCardClassName, ResponseReplyCard } from "./AssistantCitationChip";
+import {
+  CitationCardTitle,
+  citationCardClassName,
+  ResponseReplyCard,
+} from "./AssistantCitationChip";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { isFileQuoteReviewComment } from "@t2code/shared/reviewCommentFormat";
 import { MessageCircleIcon, MousePointerClickIcon, PaintbrushIcon } from "lucide-react";
-import type { ComposerContextId, KnownComposerContextRecord } from "@t2code/contracts";
 import { buildExpandedImagePreview } from "./ExpandedImagePreview";
 import { WorkspaceEntryIcon, WorkspaceEntryTooltip } from "./WorkspaceEntryIcon";
 import { TerminalContextInlineChip } from "./TerminalContextInlineChip";
-import { ContextChipPopover as UserMessageContextPopover, FileChip, ImageChipButton, PULL_REQUEST_CHIP_KINDS, PullRequestChip, UnresolvedChip } from "../contextChipParts";
-import { isPullRequestSummaryContext, previewAnnotationTargetText, pullRequestContextDisplayState, pullRequestContextKindLabel, reviewCommentContextLabel } from "~/lib/composerContextRecords";
+import {
+  ContextChipPopover as UserMessageContextPopover,
+  FileChip,
+  ImageChipButton,
+  PULL_REQUEST_CHIP_KINDS,
+  PullRequestChip,
+  UnresolvedChip,
+} from "../contextChipParts";
+import {
+  isPullRequestSummaryContext,
+  previewAnnotationTargetText,
+  pullRequestContextDisplayState,
+  pullRequestContextKindLabel,
+  reviewCommentContextLabel,
+} from "~/lib/composerContextRecords";
 import { formatComposerContextReference } from "@t2code/shared/composerContextReferences";
 import { ContextChip, ContextChipLabel, type ContextChipKind } from "../ContextChip";
 import { createContextPresentationRegistry } from "../contextPresentationRegistry";
 import type { ChatMarkdownContextReference } from "../ChatMarkdown";
-import { SkillChipPopover, skillInstructionsOpener, skillPopoverDescription } from "./SkillInlineText";
+import {
+  SkillChipPopover,
+  skillInstructionsOpener,
+  skillPopoverDescription,
+} from "./SkillInlineText";
 import { preloadChunk, trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
 import { TimelineRowCtx } from "./timelineRowContext";
 import { userMessageFileLabel } from "./TimelineUserMessageRow.logic";

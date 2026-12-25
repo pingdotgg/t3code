@@ -1,4 +1,8 @@
-import { KeybindingRule, KeybindingsConfig, KeybindingsConfigError } from "@t2code/contracts/keybindings";
+import {
+  KeybindingRule,
+  KeybindingsConfig,
+  KeybindingsConfigError,
+} from "@t2code/contracts/keybindings";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { assertFailure } from "@effect/vitest/utils";

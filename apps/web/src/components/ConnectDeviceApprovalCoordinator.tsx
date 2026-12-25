@@ -1,9 +1,16 @@
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import { useNavigate } from "@tanstack/react-router";
-import { type AtomCommandResult, isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { AuthAccessWriteScope } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { mergeUnseenConnectDevices, unseenConnectDevices } from "@t2code/client-runtime/connect-device-notices";
+import {
+  mergeUnseenConnectDevices,
+  unseenConnectDevices,
+} from "@t2code/client-runtime/connect-device-notices";
 import { useAtomValue } from "@effect/atom-react";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";

@@ -5,11 +5,25 @@ import { scopedThreadKey, scopeThreadRef } from "@t2code/client-runtime/environm
 import { sideThreadComposer, sideThreadKindOf } from "@t2code/client-runtime/side-thread";
 import { useEffect, useRef } from "react";
 import { useDiffPanelStore } from "../diffPanelStore";
-import { selectActiveRightPanelSurface, pullRequestSurface, useRightPanelStore, withPullRequestUrlHost } from "../rightPanelStore";
+import {
+  selectActiveRightPanelSurface,
+  pullRequestSurface,
+  useRightPanelStore,
+  withPullRequestUrlHost,
+} from "../rightPanelStore";
 import { readThreadShell } from "../state/entities";
 import { isThreadPoppedOut } from "../threadPopoutStore";
 import type { TurnDiffSummary } from "../types";
-import { observeProactivePanelUserChoice, resolveProactiveSubagentsOfferRevision, resolveProactiveTurnDiffAction, resolveProactiveTurnDiffRevision, shouldOpenProactivePullRequest, shouldOpenProactiveSubagents, shouldOpenProactiveTurnDiff, shouldRetargetThreadPullRequestPanel } from "../components/ChatView.logic";
+import {
+  observeProactivePanelUserChoice,
+  resolveProactiveSubagentsOfferRevision,
+  resolveProactiveTurnDiffAction,
+  resolveProactiveTurnDiffRevision,
+  shouldOpenProactivePullRequest,
+  shouldOpenProactiveSubagents,
+  shouldOpenProactiveTurnDiff,
+  shouldRetargetThreadPullRequestPanel,
+} from "../components/ChatView.logic";
 
 // Settings and drafts unmount ChatView; remember links until the page reloads.
 const observedThreadPullRequests = new Map<string, ThreadLinkedPullRequest | null>();

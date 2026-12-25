@@ -1,7 +1,10 @@
 import { managedCapabilityDenial } from "@t2code/client-runtime/contract-labels";
 import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import { AuthTerminalOperateScope } from "@t2code/contracts/auth";
-import type { WorktreeLayoutCommand, WorktreeLayoutCommandKind } from "@t2code/contracts/workspaceFolders";
+import type {
+  WorktreeLayoutCommand,
+  WorktreeLayoutCommandKind,
+} from "@t2code/contracts/workspaceFolders";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 

@@ -1,10 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
+import { connectionStatusTitle } from "@t2code/client-runtime/connection";
+import type { PeerLinkHealth } from "@t2code/client-runtime/state/peerLinks";
 import { AuthMcpClientAccess } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t2code/contracts/server";
-import { connectionStatusTitle } from "@t2code/client-runtime/connection";
-import type { PeerLinkHealth } from "@t2code/client-runtime/state/peerLinks";
-import { AuthMcpClientAccess, type EnvironmentId, resolveEnvironmentMachineKind } from "@t2code/contracts";
 import * as DateTime from "effect/DateTime";
 import { T, useGT, useMessages, plural, part, n } from "gt-react";
 import { ArrowRightIcon, ClockAlertIcon, PlusIcon, TriangleAlertIcon, XIcon } from "lucide-react";
@@ -25,7 +24,21 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { formatAccessTimestamp } from "./ConnectionsSettings.logic";
 import { EnvironmentRow, EnvironmentTransportLabel } from "./EnvironmentRow";
-import { type FleetEnvironmentNode, type FleetFocus, type FleetGraph, type FleetLinkEdge, type FleetNode, type FleetStack, fleetLinkBackOffered, fleetNameMatches, fleetSummary, fleetTwoWayLinks, isLinkEdge, linkNeedsAttention, linkTroubleRank } from "@t2code/client-runtime/environments-map";
+import {
+  type FleetEnvironmentNode,
+  type FleetFocus,
+  type FleetGraph,
+  type FleetLinkEdge,
+  type FleetNode,
+  type FleetStack,
+  fleetLinkBackOffered,
+  fleetNameMatches,
+  fleetSummary,
+  fleetTwoWayLinks,
+  isLinkEdge,
+  linkNeedsAttention,
+  linkTroubleRank,
+} from "@t2code/client-runtime/environments-map";
 import { peerLinkStatusText, useForgetPeerLink } from "./LinkedEnvironmentsSettings";
 import { savedBackendStatus } from "./SavedEnvironmentRows";
 

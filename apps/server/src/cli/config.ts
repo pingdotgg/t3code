@@ -2,7 +2,11 @@ import * as HostProcess from "@t2code/shared/HostProcess";
 import { copyLegacyHome, describeLegacyHomeCopy } from "@t2code/shared/legacyT3Identity";
 import * as NetService from "@t2code/shared/Net";
 import { isWildcardHost, normalizeHostname } from "@t2code/shared/hostClassification";
-import { OtlpHeadersFromString, OtlpProtocol, type SignalExport } from "@t2code/shared/observability";
+import {
+  OtlpHeadersFromString,
+  OtlpProtocol,
+  type SignalExport,
+} from "@t2code/shared/observability";
 import * as OtelEnvironment from "@t2code/shared/otelEnvironment";
 import { parsePersistedServerObservabilitySettings } from "@t2code/shared/serverSettings";
 import { DesktopBackendBootstrap } from "@t2code/contracts/desktopBootstrap";

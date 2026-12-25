@@ -5,7 +5,12 @@ import type { ClientSettings } from "@t2code/contracts/settings";
 import * as Atom from "effect/reactivity/Atom";
 
 import { environmentCatalog } from "~/connection/catalog";
-import { getClientSettings, getClientSettingsHydratedSnapshot, subscribeClientSettings, subscribeClientSettingsHydration } from "~/hooks/useSettings";
+import {
+  getClientSettings,
+  getClientSettingsHydratedSnapshot,
+  subscribeClientSettings,
+  subscribeClientSettingsHydration,
+} from "~/hooks/useSettings";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentPresentations } from "~/state/presentation";
 import { previewEnvironment } from "~/state/preview";

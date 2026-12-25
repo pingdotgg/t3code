@@ -1,10 +1,27 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
-import { applyIssueContinuations, groupIssues, holdIssuePages, issueFilterScopes, issueOrder, issueProjectChoiceKey, issueProjectChoices, createIssuePageRereader, type EnvironmentIssueEntry, type HeldIssuePage } from "@t2code/client-runtime/issue-list";
+import {
+  applyIssueContinuations,
+  groupIssues,
+  holdIssuePages,
+  issueFilterScopes,
+  issueOrder,
+  issueProjectChoiceKey,
+  issueProjectChoices,
+  createIssuePageRereader,
+  type EnvironmentIssueEntry,
+  type HeldIssuePage,
+} from "@t2code/client-runtime/issue-list";
 import { issueTrackerDetailText } from "@t2code/client-runtime/state/issue-trackers";
 import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import type { IssueInvolvement, IssueListCursors, IssueListInput, IssueListSort, IssueListState } from "@t2code/contracts/issue";
+import type {
+  IssueInvolvement,
+  IssueListCursors,
+  IssueListInput,
+  IssueListSort,
+  IssueListState,
+} from "@t2code/contracts/issue";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, useGT, useMessages, type Msg } from "gt-react-native";
@@ -35,7 +52,10 @@ import { useProjectsInSidebarOrder } from "../home/projects-in-sidebar-order";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import { useSearchScrollRestoration } from "../layout/workspace/useSearchScrollRestoration";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
-import { useWorkspaceTabControls, useWorkspaceTabsSelector } from "../layout/workspace/WorkspaceTabsContext";
+import {
+  useWorkspaceTabControls,
+  useWorkspaceTabsSelector,
+} from "../layout/workspace/WorkspaceTabsContext";
 import { isSelectedIssueRow, issueParamsKey } from "./issueParams";
 import { IssueListRow } from "./IssueListRow";
 import type { PullRequestFilterMenu } from "../pull-requests/PullRequestListFilters";

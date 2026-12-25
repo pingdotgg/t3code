@@ -7,7 +7,8 @@
   "scripts": {
     "ensure:electron": "node scripts/ensure-electron-runtime.mjs",
     "start": "node scripts/start-electron.mjs",
-    "i18n:generate": "gt generate"
+    "i18n:generate": "gt generate",
+    "smoke-test": "node scripts/smoke-test.mjs"
   },
   "dependencies": {
     "@clerk/electron": "catalog:",

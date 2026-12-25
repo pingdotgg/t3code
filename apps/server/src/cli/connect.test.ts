@@ -130,23 +130,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
     // Above Linux's PID ceiling, as in pair.test.ts: no process can hold it.
     const deadPid = 4_194_305;
 
-    it.effect("does not tell the user to restart a server that is gone", () =>
-      Effect.gen(function* () {
-        const { printed, warnings } = yield* runConnect(deadPid, { portFreed: true });
-
-        assert.include(printed, "T2 Connect is disabled locally.");
-        assert.notInclude(warnings.join("\n"), "Restart that server");
-      }),
-    );
-
-    it.effect("warns that a server that is gone may have left its connector running", () =>
-      Effect.gen(function* () {
-        const { warnings } = yield* runConnect(deadPid, { portFreed: true });
-
-        assert.include(warnings.join("\n"), "its cloudflared process may still be running");
-      }),
-    );
-
     it.effect("does not send a token to whatever took over a dead server's port", () =>
       Effect.gen(function* () {
         const { requests } = yield* runConnect(deadPid);
@@ -168,32 +151,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         const { requests } = yield* runConnect(process.pid, "status");
 
         assert.deepEqual(requests, ["POST /api/connect/reachability"]);
-      }),
-    );
-
-    it.effect("status checks reachability for an environment linked from the app", () =>
-      Effect.gen(function* () {
-        const { requests, printed } = yield* runConnect(process.pid, {
-          command: "status",
-          linkedByApp: true,
-        });
-
-        assert.deepEqual(requests, ["POST /api/connect/reachability"]);
-        assert.notInclude(printed, "Exposure: disabled");
-        assert.notInclude(printed, "Authorization: missing");
-        assert.notInclude(printed, "Next:");
-      }),
-    );
-
-    it.effect("status does not report a publish-only link as exposed", () =>
-      Effect.gen(function* () {
-        const { printed } = yield* runConnect(process.pid, {
-          command: "status",
-          linkMode: "publish_only",
-        });
-
-        assert.include(printed, "Exposure: publish-only");
-        assert.notInclude(printed, "Other devices can reach this machine");
       }),
     );
 

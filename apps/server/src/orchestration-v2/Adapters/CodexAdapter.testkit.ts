@@ -17,10 +17,17 @@ import * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import { ProviderAdapterDriverCreateError } from "@t2code/provider-core/server/adapterDriver";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
-import { makeReplayServerConfig, type OrchestratorV2ProviderReplayHarness } from "../../../testkit/ProviderReplayHarness.ts";
+import {
+  makeReplayServerConfig,
+  type OrchestratorV2ProviderReplayHarness,
+} from "../../../testkit/ProviderReplayHarness.ts";
 import type { ProviderReplayGate } from "@t2code/provider-testing/replayGate";
 import * as CodexAdapter from "./CodexAdapter.ts";
-import { CODEX_DEFAULT_INSTANCE_ID, CODEX_DRIVER_KIND, CodexAppServerClientFactory } from "./CodexAdapterSupport.ts";
+import {
+  CODEX_DEFAULT_INSTANCE_ID,
+  CODEX_DRIVER_KIND,
+  CodexAppServerClientFactory,
+} from "./CodexAdapterSupport.ts";
 
 const DEFAULT_CODEX_SETTINGS = Schema.decodeSync(CodexSettings)({});
 

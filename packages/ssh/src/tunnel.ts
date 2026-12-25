@@ -1,8 +1,19 @@
-import { DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE, DESKTOP_UPDATE_IN_PROGRESS_TTL_MS } from "@t2code/contracts/desktopBootstrap";
-import type { DesktopSshEnvironmentBootstrap, DesktopSshEnvironmentEnsureOptions, DesktopSshEnvironmentTarget } from "@t2code/contracts/ipc";
+import {
+  DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
+  DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
+} from "@t2code/contracts/desktopBootstrap";
+import type {
+  DesktopSshEnvironmentBootstrap,
+  DesktopSshEnvironmentEnsureOptions,
+  DesktopSshEnvironmentTarget,
+} from "@t2code/contracts/ipc";
 import { waitForHttpReady as waitForHttpReadyShared } from "@t2code/shared/httpReadiness";
 import { cliReleaseDownloadBaseUrl } from "@t2code/shared/cliRelease";
-import { DATABASE_MIGRATION_PROGRESS_MESSAGE, DATABASE_MIGRATIONS_FINISHED_MESSAGE, DATABASE_MIGRATIONS_STARTED_MESSAGE } from "@t2code/shared/databaseMigrationLog";
+import {
+  DATABASE_MIGRATION_PROGRESS_MESSAGE,
+  DATABASE_MIGRATIONS_FINISHED_MESSAGE,
+  DATABASE_MIGRATIONS_STARTED_MESSAGE,
+} from "@t2code/shared/databaseMigrationLog";
 import { redactConfiguredUrl } from "@t2code/shared/httpObservability";
 import * as KeyedLock from "@t2code/shared/KeyedLock";
 import * as NetService from "@t2code/shared/Net";
@@ -27,8 +38,29 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as SshAuth from "./auth.ts";
-import { baseSshArgs, buildSshHostSpecEffect, controlMasterArgs, findLiveControlPath, getLastNonEmptyOutputLine, remoteStateKey, resolveSshCommand, resolveSshTarget, runSshCommand, shellSingleQuote, sshTargetLogFields, targetConnectionKey } from "./command.ts";
-import { SshCommandError, SshHttpBridgeError, SshInvalidTargetError, SshLaunchError, SshPairingError, SshPasswordPromptError, SshReadinessError } from "./errors.ts";
+import {
+  baseSshArgs,
+  buildSshHostSpecEffect,
+  controlMasterArgs,
+  findLiveControlPath,
+  getLastNonEmptyOutputLine,
+  remoteStateKey,
+  resolveSshCommand,
+  resolveSshTarget,
+  runSshCommand,
+  shellSingleQuote,
+  sshTargetLogFields,
+  targetConnectionKey,
+} from "./command.ts";
+import {
+  SshCommandError,
+  SshHttpBridgeError,
+  SshInvalidTargetError,
+  SshLaunchError,
+  SshPairingError,
+  SshPasswordPromptError,
+  SshReadinessError,
+} from "./errors.ts";
 
 const DEFAULT_REMOTE_PORT = 3772;
 const REMOTE_PORT_SCAN_WINDOW = 200;

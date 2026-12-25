@@ -8,7 +8,17 @@ import { useSyncExternalStore } from "react";
 import { appearanceFontStack } from "../appearanceFonts";
 import { environmentPresentations } from "../state/presentation";
 import { previewEnvironment } from "../state/preview";
-import { getStandardThemeColors, getThemeColorsForMode, getThemeDefinition, resolveThemeHalf, subscribeToCustomThemes, themeColorToHex, type ThemeAppearance, type ThemeHalves, type ThemePreference } from "../themePalette";
+import {
+  getStandardThemeColors,
+  getThemeColorsForMode,
+  getThemeDefinition,
+  resolveThemeHalf,
+  subscribeToCustomThemes,
+  themeColorToHex,
+  type ThemeAppearance,
+  type ThemeHalves,
+  type ThemePreference,
+} from "../themePalette";
 import { useClientSettings } from "./useSettings";
 import { useTheme } from "./useTheme";
 

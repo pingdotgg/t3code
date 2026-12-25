@@ -1,13 +1,15 @@
 import { threadChipCopyTarget } from "@t2code/client-runtime/thread-reference";
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ComposerContextClipboardFragment } from "@t2code/contracts/composerContextClipboard";
-import { ComposerContextId, type SpaceContextSelector } from "@t2code/contracts";
-import { SpacePageId } from "@t2code/contracts/spaces";
-import { COMPOSER_CONTEXT_CLIPBOARD_MIME, encodeComposerContextFragment } from "@t2code/shared/composerContextClipboard";
+import {
+  COMPOSER_CONTEXT_CLIPBOARD_MIME,
+  encodeComposerContextFragment,
+} from "@t2code/shared/composerContextClipboard";
 import { threadContextRecord } from "@t2code/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
-
 import { importPastedComposerText, readPastedComposerClipboard } from "./composerInlineTokenPaste";
+import { ComposerContextId, type SpaceContextSelector } from "@t2code/contracts/composerContext";
+import { SpacePageId } from "@t2code/contracts/spaces";
 
 const thread = {
   environmentId: EnvironmentId.make("env-1"),
@@ -42,7 +44,7 @@ describe("importPastedComposerText", () => {
 
   it("only keeps the paste inline when it references the copied thread on its machine", () => {
     const target = threadChipCopyTarget(thread, "Fix the login flow");
-    const other = "https://app.t3.codes/threads/env-2/thread-1";
+    const other = "https://app.t2.codes/threads/env-2/thread-1";
     const paste = (text: string) =>
       clipboard({
         "text/plain": text,

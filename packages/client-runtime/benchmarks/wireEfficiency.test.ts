@@ -3,14 +3,49 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
-import { CheckpointId, CheckpointRef, CheckpointScopeId, CommandId, EnvironmentId, NodeId, ProjectId, ProviderSessionId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import { IssueSummariesInput, IssueSummary, IssueTrackerKind, type IssueRef } from "@t2code/contracts/issue";
-import { ORCHESTRATION_V2_WS_METHODS, OrchestrationV2Command, OrchestrationV2GetThreadTitlesInput, OrchestrationV2ThreadProjection, type OrchestrationV2Checkpoint, type OrchestrationV2CheckpointScope, type OrchestrationV2ProjectedTurnItem, type OrchestrationV2ProviderCapabilities, type OrchestrationV2ProviderSession, type OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import {
+  CheckpointId,
+  CheckpointRef,
+  CheckpointScopeId,
+  CommandId,
+  EnvironmentId,
+  NodeId,
+  ProjectId,
+  ProviderSessionId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
+import {
+  IssueSummariesInput,
+  IssueSummary,
+  IssueTrackerKind,
+  type IssueRef,
+} from "@t2code/contracts/issue";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2Command,
+  OrchestrationV2GetThreadTitlesInput,
+  OrchestrationV2ThreadProjection,
+  type OrchestrationV2Checkpoint,
+  type OrchestrationV2CheckpointScope,
+  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2ProviderCapabilities,
+  type OrchestrationV2ProviderSession,
+  type OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { PullRequestRef, PullRequestRefreshSignal, PullRequestSubscribeRefreshesInput, PullRequestSummary } from "@t2code/contracts/pullRequest";
+import {
+  PullRequestRef,
+  PullRequestRefreshSignal,
+  PullRequestSubscribeRefreshesInput,
+  PullRequestSummary,
+} from "@t2code/contracts/pullRequest";
 import { ReviewDiffPreviewInput, ReviewDiffPreviewResult } from "@t2code/contracts/review";
 import { WS_METHODS } from "@t2code/contracts/rpc";
-import { ServerLifecycleStreamEvent, type ServerConfig as ServerConfigType } from "@t2code/contracts/server";
+import {
+  ServerLifecycleStreamEvent,
+  type ServerConfig as ServerConfigType,
+} from "@t2code/contracts/server";
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import { MAX_SOCKET_ACK_WINDOW } from "@t2code/shared/socketFrameParts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -30,7 +65,11 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type { FakeWebSocket } from "../testkit/FakeHost.ts";
 import * as Story from "../testkit/story/Story.ts";
 import * as EnvironmentSupervisor from "../src/connection/supervisor.ts";
-import { revertThreadCheckpoint, stopThreadSession, type VisitThreadInput } from "../src/operations/commands.ts";
+import {
+  revertThreadCheckpoint,
+  stopThreadSession,
+  type VisitThreadInput,
+} from "../src/operations/commands.ts";
 import { v2Now, v2Projection, v2ThreadId } from "../src/state/orchestrationV2TestFixtures.ts";
 import { createIssueEnvironmentAtoms } from "../src/state/issues.ts";
 import { createOrchestrationEnvironmentAtoms } from "../src/state/orchestration.ts";

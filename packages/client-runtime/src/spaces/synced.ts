@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { SpaceBlockId, type SpaceReadSubtreeResult } from "@t2code/contracts/spaces";
 
 const SPACE_SYNCED_CLIPBOARD_PREFIX = "t2-synced-block:";

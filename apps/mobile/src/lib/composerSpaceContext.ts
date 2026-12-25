@@ -3,7 +3,7 @@ import type {
   ComposerContextRecord,
   OrchestrationMessageContext,
   SpaceContextSelector,
-} from "@t2code/contracts";
+} from "@t2code/contracts/composerContext";
 import { collectComposerContextReferences } from "@t2code/shared/composerContextReferences";
 import { referencedComposerContext } from "./composerContext";
 

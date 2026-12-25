@@ -6,9 +6,17 @@ import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 
 import type { ChatAttachment } from "@t2code/contracts/chatAttachment";
-import { htmlRenderFromToolItem, mcpAppFromToolItem, previewRecordingIdFromToolItem } from "@t2code/shared/toolOutput";
+import {
+  htmlRenderFromToolItem,
+  mcpAppFromToolItem,
+  previewRecordingIdFromToolItem,
+} from "@t2code/shared/toolOutput";
 
-import { attachmentStoragePaths, normalizeAttachmentRelativePath, resolveAttachmentRelativePath } from "./attachmentPaths.ts";
+import {
+  attachmentStoragePaths,
+  normalizeAttachmentRelativePath,
+  resolveAttachmentRelativePath,
+} from "./attachmentPaths.ts";
 import { inferImageExtension, SAFE_IMAGE_FILE_EXTENSIONS } from "./imageMime.ts";
 
 const ATTACHMENT_FILENAME_EXTENSIONS = [...SAFE_IMAGE_FILE_EXTENSIONS, ".bin"];

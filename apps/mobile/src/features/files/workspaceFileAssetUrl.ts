@@ -3,7 +3,12 @@ import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { useMemo } from "react";
 
 import { useImageAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
-import { isAbsolutePath, isAudioPreviewFile, isVideoPreviewFile, resolveWorkspaceFilePath } from "./filePath";
+import {
+  isAbsolutePath,
+  isAudioPreviewFile,
+  isVideoPreviewFile,
+  resolveWorkspaceFilePath,
+} from "./filePath";
 
 export function useWorkspaceFileAssetUrlState(props: {
   readonly cwd: string | null;

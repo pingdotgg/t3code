@@ -1,13 +1,30 @@
-import { EnvironmentId, MessageId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  MessageId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { RunId } from "@t2code/contracts";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
-import { environmentContextRecord, threadContextRecord } from "@t2code/shared/composerContextReferences";
+import {
+  environmentContextRecord,
+  threadContextRecord,
+} from "@t2code/shared/composerContextReferences";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { DraftId, useComposerDraftStore, type ComposerFileAttachment, type ComposerImageAttachment } from "../../composerDraftStore";
+import {
+  DraftId,
+  useComposerDraftStore,
+  type ComposerFileAttachment,
+  type ComposerImageAttachment,
+} from "../../composerDraftStore";
 import { useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
 import { responseContextRecord } from "../../lib/composerContextRecords";
-import { prepareQueuedEditAttachments, recoverQueuedMessageEdit, stashExitedQueuedMessageEdit } from "./queuedMessageEdit";
+import {
+  prepareQueuedEditAttachments,
+  recoverQueuedMessageEdit,
+  stashExitedQueuedMessageEdit,
+} from "./queuedMessageEdit";
 
 const reserveComposerSendRecovery = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("../../lib/composerSendRecovery", () => ({ reserveComposerSendRecovery }));

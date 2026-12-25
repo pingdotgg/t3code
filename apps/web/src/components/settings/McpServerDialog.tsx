@@ -1,4 +1,21 @@
-import { draftProblem, draftProblemCopy, EVERY_AGENT_NOTE, initialDraft, keepsSavedValue, newVariableDraft, PROJECT_AGENTS_NOTE, saveServerDraft, siblingServers, STARTUP_HINT, STARTUP_LABEL, takenServerNames, type McpServerDraft, type McpServerDraftProblem, type McpServerFormMode, type McpVariableDraft } from "@t2code/client-runtime/mcp-server-form";
+import {
+  draftProblem,
+  draftProblemCopy,
+  EVERY_AGENT_NOTE,
+  initialDraft,
+  keepsSavedValue,
+  newVariableDraft,
+  PROJECT_AGENTS_NOTE,
+  saveServerDraft,
+  siblingServers,
+  STARTUP_HINT,
+  STARTUP_LABEL,
+  takenServerNames,
+  type McpServerDraft,
+  type McpServerDraftProblem,
+  type McpServerFormMode,
+  type McpVariableDraft,
+} from "@t2code/client-runtime/mcp-server-form";
 import { canSetMcpStartup } from "@t2code/client-runtime/tools-settings";
 import type { AgentMcpServer, McpServerConfig } from "@t2code/contracts/agentTools";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
@@ -14,7 +31,15 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
-import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Switch } from "../ui/switch";

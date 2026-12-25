@@ -1,16 +1,39 @@
 import { APP_DISPLAY_NAME } from "~/branding";
 import { useBroadcastModeEnabled } from "~/hooks/useBroadcastMode";
 import { GuestMessageId } from "@t2code/contracts/baseSchemas";
-import { GUEST_MESSAGE_MAX_LENGTH, GUEST_HISTORY_ROUTE, GUEST_NAME_MAX_LENGTH, GUEST_ROUTE_PREFIX, GUEST_SHARE_PARAM, type GuestRedeemRequest, type ThreadGuestMessage, type ThreadGuestMessageStatus } from "@t2code/contracts/guestShare";
+import {
+  GUEST_MESSAGE_MAX_LENGTH,
+  GUEST_HISTORY_ROUTE,
+  GUEST_NAME_MAX_LENGTH,
+  GUEST_ROUTE_PREFIX,
+  GUEST_SHARE_PARAM,
+  type GuestRedeemRequest,
+  type ThreadGuestMessage,
+  type ThreadGuestMessageStatus,
+} from "@t2code/contracts/guestShare";
 import type { GuestShareView, GuestThreadModel } from "@t2code/contracts/guestStream";
-import { OrchestrationV2ThreadHistoryPage, type OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
+import {
+  OrchestrationV2ThreadHistoryPage,
+  type OrchestrationV2ThreadProjection,
+} from "@t2code/contracts/orchestrationV2";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { formatAttachmentSize } from "@t2code/client-runtime/state/attachments";
-import { EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET, nextEarlierHistoryContinuationBudget } from "@t2code/client-runtime/state/thread-history-merge";
+import {
+  EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
+  nextEarlierHistoryContinuationBudget,
+} from "@t2code/client-runtime/state/thread-history-merge";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { ArrowUpIcon, PaperclipIcon, XIcon } from "lucide-react";
-import { useEffect, useReducer, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useReducer,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
 import { getMessages, msg, T, useGT, useMessages, type Msg } from "gt-react";
 
 import { useDeadlinePassed } from "~/hooks/useDeadline";
@@ -34,7 +57,19 @@ import type { TimelineRow } from "../chat/timelineRowContext";
 import { GuestHtmlRender } from "./GuestHtmlRender";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { applyGuestStreamEvent, formatGuestExpiry, guestAttachmentUrl, guestMediaUrl, createGuestAttachmentUrls, guestFilesProblem, initialGuestStreamState, inviteShareId, type GuestStreamState, parseGuestStreamEvent, unplacedGuestMessages } from "./guestStream.logic";
+import {
+  applyGuestStreamEvent,
+  formatGuestExpiry,
+  guestAttachmentUrl,
+  guestMediaUrl,
+  createGuestAttachmentUrls,
+  guestFilesProblem,
+  initialGuestStreamState,
+  inviteShareId,
+  type GuestStreamState,
+  parseGuestStreamEvent,
+  unplacedGuestMessages,
+} from "./guestStream.logic";
 import { guestTurnItemSource } from "./guestTurnItemSource";
 
 interface GuestEntry {

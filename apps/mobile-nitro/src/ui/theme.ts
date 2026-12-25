@@ -1,13 +1,25 @@
 import { useAtomValue } from "@effect/atom-react";
 import { ProjectIconColor } from "@t2code/contracts/project";
-import { DEFAULT_MOBILE_THEME_ID, PROJECT_ICON_COLORS, flattenThemeColor, getMobileThemeVariables, type MobileThemeAppearance, type MobileThemeVariables, themeColorWithAlpha, themeColorWithContrast } from "@t2code/shared/mobileTheme";
+import {
+  DEFAULT_MOBILE_THEME_ID,
+  PROJECT_ICON_COLORS,
+  flattenThemeColor,
+  getMobileThemeVariables,
+  type MobileThemeAppearance,
+  type MobileThemeVariables,
+  themeColorWithAlpha,
+  themeColorWithContrast,
+} from "@t2code/shared/mobileTheme";
 import { useSyncExternalStore } from "react";
 import { Platform } from "nitro-ui-core";
 import { Appearance } from "nitro-ui-renderer";
 
 import { preferencesAtom } from "../state/preferences.ts";
 import type { ThemeId } from "../state/preferences.logic.ts";
-import { materialYouPaletteToMobileThemeVariables, readSystemColorPalettes } from "./materialYou.ts";
+import {
+  materialYouPaletteToMobileThemeVariables,
+  readSystemColorPalettes,
+} from "./materialYou.ts";
 
 // Not theme variables in apps/mobile either: its adaptive Tailwind pairs (600 light, 400 dark),
 // the composer shadow, and GitHub's syntax palette from EnrichedMarkdownText.

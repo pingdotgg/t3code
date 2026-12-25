@@ -20,8 +20,17 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { ConnectionDiagnosisDetails, reconnectEnvironment, setEnvironmentPinned } from "../settings/EnvironmentRows.tsx";
-import { connectionDiagnosis, connectionState, environmentStatusText, phaseColor } from "../settings/environmentStatus.ts";
+import {
+  ConnectionDiagnosisDetails,
+  reconnectEnvironment,
+  setEnvironmentPinned,
+} from "../settings/EnvironmentRows.tsx";
+import {
+  connectionDiagnosis,
+  connectionState,
+  environmentStatusText,
+  phaseColor,
+} from "../settings/environmentStatus.ts";
 import { useNewChatContext } from "./newChatContext.ts";
 
 function EnvironmentRow(props: {

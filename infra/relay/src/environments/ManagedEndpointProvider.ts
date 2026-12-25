@@ -16,10 +16,19 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import type { RelayManagedEndpoint, RelayManagedEndpointOrigin, RelayManagedEndpointRuntimeConfig } from "@t2code/contracts/relay";
+import type {
+  RelayManagedEndpoint,
+  RelayManagedEndpointOrigin,
+  RelayManagedEndpointRuntimeConfig,
+} from "@t2code/contracts/relay";
 
 import * as RelayConfiguration from "../Config.ts";
-import { managedEndpointDigestInput, managedEndpointForHostname, managedEndpointHostname, managedEndpointTunnelName } from "../deploymentConfig.ts";
+import {
+  managedEndpointDigestInput,
+  managedEndpointForHostname,
+  managedEndpointHostname,
+  managedEndpointTunnelName,
+} from "../deploymentConfig.ts";
 import * as CloudflareApiPause from "./CloudflareApiPause.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
 import * as ManagedEndpointConnectorTokens from "./ManagedEndpointConnectorTokens.ts";

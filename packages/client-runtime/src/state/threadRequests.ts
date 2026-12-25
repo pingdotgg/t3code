@@ -1,11 +1,24 @@
 import type { EnvironmentId, ThreadId, RuntimeRequestId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import type { OrchestrationV2ThreadProjection, OrchestrationV2RuntimeRequest, OrchestrationV2UserInputQuestion } from "@t2code/contracts/orchestrationV2";
-import type { ProviderApprovalFullAccessOverride, ProviderApprovalOption, ProviderApprovalPushHooks, ProviderApprovalDecision, ProviderRequestKind } from "@t2code/contracts/providerPolicy";
+import type {
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2RuntimeRequest,
+  OrchestrationV2UserInputQuestion,
+} from "@t2code/contracts/orchestrationV2";
+import type {
+  ProviderApprovalFullAccessOverride,
+  ProviderApprovalOption,
+  ProviderApprovalPushHooks,
+  ProviderApprovalDecision,
+  ProviderRequestKind,
+} from "@t2code/contracts/providerPolicy";
 import * as Atom from "effect/reactivity/Atom";
 import { parseThreadKey, threadKey } from "./entities.ts";
-import { getProjectionArrayReplacementIndex, replaceProjectionArrayItem } from "./orchestrationV2Projection.ts";
+import {
+  getProjectionArrayReplacementIndex,
+  replaceProjectionArrayItem,
+} from "./orchestrationV2Projection.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import type { PendingUserInputDraftAnswer } from "./pendingUserInput.ts";
 import * as DateTime from "effect/DateTime";

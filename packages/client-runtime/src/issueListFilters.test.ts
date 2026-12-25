@@ -2,11 +2,15 @@ import { expect, it } from "vite-plus/test";
 
 import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import { IssueListInput } from "@t2code/contracts/issue";
-import { EnvironmentId, ProjectId } from "@t2code/contracts";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
-import { issueProjectChoiceKey, issueProjectChoices, issueSearchQuery, unofferedIssueFilters } from "./issueList.ts";
+import {
+  issueProjectChoiceKey,
+  issueProjectChoices,
+  issueSearchQuery,
+  unofferedIssueFilters,
+} from "./issueList.ts";
 
 it("keeps the picks the listed scopes no longer offer", () => {
   const offered = { labels: [{ name: "bug" }], assignees: [{ login: "alice" }] };

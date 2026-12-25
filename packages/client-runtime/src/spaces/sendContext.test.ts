@@ -2,10 +2,10 @@ import { SpaceId, SpacePageId } from "@t2code/contracts/spaces";
 import { describe, expect, it } from "@effect/vitest";
 import {
   ComposerContextId,
-  EnvironmentId,
   type PageContextRecord,
   type SpaceContextSelector,
-} from "@t2code/contracts";
+} from "@t2code/contracts/composerContext";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { prepareSpaceContextSend } from "./sendContext.ts";
 
 const environmentId = EnvironmentId.make("env");

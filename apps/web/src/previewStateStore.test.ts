@@ -3,7 +3,18 @@ import { type EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { PreviewEvent, PreviewSessionSnapshot } from "@t2code/contracts/preview";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
-import { __testing, applyPreviewDesktopState, applyPreviewServerEvent as applyPreviewServerEventImpl, applyPreviewServerSnapshot, beginPreviewSessionClose, previewStateAtom, readThreadPreviewState, reconcilePreviewServerSessions, resetPreviewStateForTests, setActivePreviewTab } from "./previewStateStore";
+import {
+  __testing,
+  applyPreviewDesktopState,
+  applyPreviewServerEvent as applyPreviewServerEventImpl,
+  applyPreviewServerSnapshot,
+  beginPreviewSessionClose,
+  previewStateAtom,
+  readThreadPreviewState,
+  reconcilePreviewServerSessions,
+  resetPreviewStateForTests,
+  setActivePreviewTab,
+} from "./previewStateStore";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 
 const environmentId = "env-1" as EnvironmentId;

@@ -39,7 +39,7 @@ function runRelay() {
     addEventListener: (type: string, listener: Listener) => {
       listeners.set(type, listener);
     },
-    __t3McpAppReceive: undefined as ((message: unknown) => void) | undefined,
+    __t2McpAppReceive: undefined as ((message: unknown) => void) | undefined,
   };
   // The relay exists only as page source; this runs that source.
   new Function("window", "document", "navigator", "location", script)(
@@ -54,7 +54,7 @@ function runRelay() {
     fromFrame: (data: unknown, ports: ReadonlyArray<unknown> = []) =>
       listeners.get("message")!({ source: frameWindow, data, ports }),
     frameLoaded: () => listeners.get("frame:load")!({}),
-    toApp: (message: unknown) => page.__t3McpAppReceive!(message),
+    toApp: (message: unknown) => page.__t2McpAppReceive!(message),
   };
 }
 

@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ModelSelection, ProjectId } from "@t2code/contracts";
+import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import { useGT } from "gt-react-native";
 import { useMemo } from "react";
 

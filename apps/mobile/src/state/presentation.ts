@@ -1,6 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentConnectionPresentation, EnvironmentPresentation } from "@t2code/client-runtime/connection";
-import { createEnvironmentPresentationAtoms, createEnvironmentSummaryAtoms } from "@t2code/client-runtime/state/presentation";
+import type {
+  EnvironmentConnectionPresentation,
+  EnvironmentPresentation,
+} from "@t2code/client-runtime/connection";
+import {
+  createEnvironmentPresentationAtoms,
+  createEnvironmentSummaryAtoms,
+} from "@t2code/client-runtime/state/presentation";
 import { createMcpFailuresAtom } from "@t2code/client-runtime/tools-settings";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";

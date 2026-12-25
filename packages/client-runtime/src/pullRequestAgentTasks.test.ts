@@ -1,7 +1,11 @@
 import { IsoDateTime, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
-import { appendPullRequestAgentPrompt, pullRequestAgentPrompt, pullRequestAgentThread } from "./pullRequestAgentTasks.ts";
+import {
+  appendPullRequestAgentPrompt,
+  pullRequestAgentPrompt,
+  pullRequestAgentThread,
+} from "./pullRequestAgentTasks.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
 
 const GITHUB = sourceControlClients.get("github").changeRequest;

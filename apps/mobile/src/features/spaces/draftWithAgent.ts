@@ -1,5 +1,6 @@
 import type { SpaceAskTargetMemory } from "@t2code/client-runtime/spaces";
-import type { EnvironmentId, ModelSelection, ProjectId } from "@t2code/contracts";
+import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import type { SpacePageId } from "@t2code/contracts/spaces";
 
 import { buildAskInput } from "./agentActions";

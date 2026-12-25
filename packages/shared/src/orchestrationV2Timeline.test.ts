@@ -2,7 +2,11 @@ import { NodeId, RunId } from "@t2code/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { createOrchestrationV2TurnItemVisibility, isOrchestrationV2TurnItemVisible, looksLikeInterimNarration } from "./orchestrationV2Timeline.ts";
+import {
+  createOrchestrationV2TurnItemVisibility,
+  isOrchestrationV2TurnItemVisible,
+  looksLikeInterimNarration,
+} from "./orchestrationV2Timeline.ts";
 
 const runId = RunId.make("run:timeline-visibility");
 const nodeId = NodeId.make("node:timeline-visibility");

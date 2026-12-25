@@ -1,12 +1,25 @@
-import { getPromptControlledTraits, getTraitSelectChange } from "@t2code/client-runtime/model-traits";
+import {
+  getPromptControlledTraits,
+  getTraitSelectChange,
+} from "@t2code/client-runtime/model-traits";
 import type { ManagedPolicySummary } from "@t2code/contracts/managedPolicy";
 import type { ProviderOptionDescriptor } from "@t2code/contracts/model";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
 import { describe, expect, it } from "vite-plus/test";
 
-import { applyProviderOptionSelection, resolveProviderOptionDescriptors, withImplicitFastModeSelection } from "../../lib/providerOptions";
-import { RUNTIME_MODE_CHOICES, resolveNewThreadRuntimeMode, compatibleRuntimeModeForChoices, runtimeModeChoicesForSupportedModes, withManagedRuntimeModeLimits } from "./thread-settings-options";
+import {
+  applyProviderOptionSelection,
+  resolveProviderOptionDescriptors,
+  withImplicitFastModeSelection,
+} from "../../lib/providerOptions";
+import {
+  RUNTIME_MODE_CHOICES,
+  resolveNewThreadRuntimeMode,
+  compatibleRuntimeModeForChoices,
+  runtimeModeChoicesForSupportedModes,
+  withManagedRuntimeModeLimits,
+} from "./thread-settings-options";
 
 const policy = (organization: string, maxRuntimeMode?: RuntimeMode): ManagedPolicySummary => ({
   organization,

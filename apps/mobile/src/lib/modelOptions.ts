@@ -1,4 +1,9 @@
-import { normalizeProviderAccentColor, resolveProviderInstanceDisplayName, resolveProviderInstanceInitials, shouldShowInstanceBadge } from "@t2code/client-runtime/state/provider-instance-display";
+import {
+  normalizeProviderAccentColor,
+  resolveProviderInstanceDisplayName,
+  resolveProviderInstanceInitials,
+  shouldShowInstanceBadge,
+} from "@t2code/client-runtime/state/provider-instance-display";
 import { msg, type M, mSource } from "gt-react-native";
 
 import type { ProjectId } from "@t2code/contracts/baseSchemas";

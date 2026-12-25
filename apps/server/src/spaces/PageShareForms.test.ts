@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { SPACE_PAGE_SHARE_FORM_ROUTE } from "@t2code/contracts";
+import { SPACE_PAGE_SHARE_FORM_ROUTE } from "@t2code/contracts/spacePageShareForm";
 import * as C from "@t2code/contracts/spaces";
 import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
 import * as Duration from "effect/Duration";

@@ -6,7 +6,17 @@ import { toastReadAloudError } from "./ReadAloudButton";
 import { T, useGT, useMessages, Var } from "gt-react";
 import type { SideThreadOpenIntent } from "@t2code/client-runtime/side-thread";
 import type { ThreadRunSummary } from "@t2code/client-runtime/state/models";
-import { historyGapSeamsByRow, INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE, threadErrorText, transitionThreadHistoryAutoLoad, type ThreadHistoryAutoLoadBoundary, type ThreadHistoryAutoLoadGap, type ThreadHistoryAutoLoadState, type ThreadHistoryAutoLoadViewport, type ThreadHistoryGapSeam } from "@t2code/client-runtime/state/threads";
+import {
+  historyGapSeamsByRow,
+  INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
+  threadErrorText,
+  transitionThreadHistoryAutoLoad,
+  type ThreadHistoryAutoLoadBoundary,
+  type ThreadHistoryAutoLoadGap,
+  type ThreadHistoryAutoLoadState,
+  type ThreadHistoryAutoLoadViewport,
+  type ThreadHistoryGapSeam,
+} from "@t2code/client-runtime/state/threads";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
@@ -16,15 +26,24 @@ import { MarkdownFindContext } from "./markdownFindContext";
 import { ChatCanvasTimelineContext } from "./ChatCanvasContext";
 import { WorkLogBlock, WorkLogRow } from "./WorkLog";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
-import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
-import { type EnvironmentId, type MessageId, type RunAttemptId, type RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
-import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
-import type { WorktreeSetupSnapshot } from "@t2code/contracts";
+import type { AssistantCitation } from "@t2code/contracts/assistantCitations";
+import {
+  type EnvironmentId,
+  type MessageId,
+  type RunAttemptId,
+  type RunId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import type { WorktreeSetupSnapshot } from "@t2code/contracts/worktreeSetup";
 import { deriveTimelineMinimapItems } from "./timelineMinimapItems";
-import { expandRunFold, INITIAL_RUN_FOLDS, runFoldsAfterLatestRunChange, toggleRunFold } from "@t3tools/client-runtime/work-log/run-folds";
-import { type AssistantCitation, type EnvironmentId, type MessageId, type OrchestrationV2TurnItem, type RunAttemptId, type RunId, ThreadId } from "@t2code/contracts";
 import { parseScopedThreadKey } from "@t2code/client-runtime/environment";
+import {
+  expandRunFold,
+  INITIAL_RUN_FOLDS,
+  runFoldsAfterLatestRunChange,
+  toggleRunFold,
+} from "@t2code/client-runtime/work-log/run-folds";
 import { resolveWorkGroupScrollAnchor } from "@t2code/client-runtime/work-log/scroll-anchor";
 import type { WorkflowOpening } from "@t2code/client-runtime/state/subagentRuntime";
 import { flushSync } from "react-dom";
@@ -40,16 +59,49 @@ const NOOP_OPEN_ATTACHMENT = (_attachment: ChatFileAttachment) => {};
 
 import { resolveChatListAnchoredEndSpace } from "@t2code/shared/chatList";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
-import { memo, use, useContext, useLayoutEffect, useEffect, useEffectEvent, useId, useImperativeHandle, useRef, useState, type ComponentRef, type ReactNode, type Ref, type SyntheticEvent } from "react";
-import { LegendList, type LegendListRef, type MaintainScrollAtEndOptions } from "@legendapp/list/react";
+import {
+  memo,
+  use,
+  useContext,
+  useLayoutEffect,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type ComponentRef,
+  type ReactNode,
+  type Ref,
+  type SyntheticEvent,
+} from "react";
+import {
+  LegendList,
+  type LegendListRef,
+  type MaintainScrollAtEndOptions,
+} from "@legendapp/list/react";
 import { type PendingApproval, type TimelineEntry } from "../../session-logic";
 import type { CodexArtifactTemplate } from "@t2code/shared/codexArtifactTemplates";
 import { type ChatFileAttachment, type TurnDiffSummary } from "../../types";
-import { ArrowRightIcon, BotIcon, CircleAlertIcon, MessageSquareIcon, MessagesSquareIcon, Minimize2Icon, ChevronDownIcon, ChevronRightIcon } from "lucide-react";
+import {
+  ArrowRightIcon,
+  BotIcon,
+  CircleAlertIcon,
+  MessageSquareIcon,
+  MessagesSquareIcon,
+  Minimize2Icon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+} from "lucide-react";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { Skeleton } from "../ui/skeleton";
 import { ExpandedImagePreview } from "./ExpandedImagePreview";
-import { CHAT_TIMELINE_ANCHOR_OFFSET, readTimelinePosition, type RememberedTimelinePosition, rememberTimelinePosition } from "./timelineScrollAnchoring";
+import {
+  CHAT_TIMELINE_ANCHOR_OFFSET,
+  readTimelinePosition,
+  type RememberedTimelinePosition,
+  rememberTimelinePosition,
+} from "./timelineScrollAnchoring";
 import { AssistantSelectionToolbar } from "./AssistantSelectionToolbar";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import type { ShortcutMatchContext } from "~/keybindings";
@@ -57,7 +109,20 @@ import { type AssistantCitationRequest } from "./AssistantCitationSource";
 import { useAssistantCitationTarget } from "./useAssistantCitationTarget";
 import { worktreeSetupAgentStarted } from "@t2code/client-runtime/worktree-setup";
 import { resolveCitationPhase, type CitedHistory } from "./citationProcedure";
-import { resolveTimelineIsAtEnd, resolveTimelineMinimapHasPersistentGutter, resolveTimelineMinimapCurrentIndex, isTimelineMinimapTurnVisible, resolveTimelineMinimapVisibleRange, resolveTimelineMinimapHitStrip, TIMELINE_MINIMAP_TARGET_OFFSET, timelineTurnFoldRunIdsByEntryId, timelineRowHistoryEndOrdinal, liveAnswerPreview, type MessagesTimelineRow, type TimelineLatestRun } from "./MessagesTimeline.logic";
+import {
+  resolveTimelineIsAtEnd,
+  resolveTimelineMinimapHasPersistentGutter,
+  resolveTimelineMinimapCurrentIndex,
+  isTimelineMinimapTurnVisible,
+  resolveTimelineMinimapVisibleRange,
+  resolveTimelineMinimapHitStrip,
+  TIMELINE_MINIMAP_TARGET_OFFSET,
+  timelineTurnFoldRunIdsByEntryId,
+  timelineRowHistoryEndOrdinal,
+  liveAnswerPreview,
+  type MessagesTimelineRow,
+  type TimelineLatestRun,
+} from "./MessagesTimeline.logic";
 import { type ThreadFindMatch } from "./threadFind";
 import { useThreadFindNavigation } from "./useThreadFindNavigation";
 import { TooltipProvider, TooltipScrollDismissArea } from "../ui/tooltip";
@@ -70,17 +135,50 @@ import { type HandoffTimelineRun } from "./V2LifecycleRow";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 
 import { TimelineMinimap } from "./TimelineMinimap";
-import { type TimelineRowSharedState, type TimelineRowActivityState, TimelineRowCtx, TimelineRowActivityCtx, type WorkGroupViewState, type TimelineRow } from "./timelineRowContext";
+import {
+  type TimelineRowSharedState,
+  type TimelineRowActivityState,
+  TimelineRowCtx,
+  TimelineRowActivityCtx,
+  type WorkGroupViewState,
+  type TimelineRow,
+} from "./timelineRowContext";
 import { threadLinkOrigins } from "./MarkdownThreadLink";
 import { McpServerIconsProvider } from "./McpServerIconsContext";
 import { TimelineRowTimestamp, ActivityShimmerOverlay } from "./TimelineRowParts";
-import { WorkGroupSection, WorkingTimelineRow, WorkDisclosure, ThinkingTimelineRow, LiveWorkEntryTimelineRow, WorkGroupToggleTimelineRow } from "./TimelineWorkGroupRows";
+import {
+  WorkGroupSection,
+  WorkingTimelineRow,
+  WorkDisclosure,
+  ThinkingTimelineRow,
+  LiveWorkEntryTimelineRow,
+  WorkGroupToggleTimelineRow,
+} from "./TimelineWorkGroupRows";
 import { ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
 import { UserMessageRow } from "./TimelineUserMessageRow";
-import { AssistantTimelineRow, AssistantMetaTimelineRow, ProposedPlanTimelineRow, HtmlRenderTimelineRow, SentMessageTimelineRow, HomeWidgetTimelineRow, McpAppTimelineRow } from "./TimelineAssistantRows";
+import {
+  AssistantTimelineRow,
+  AssistantMetaTimelineRow,
+  ProposedPlanTimelineRow,
+  HtmlRenderTimelineRow,
+  SentMessageTimelineRow,
+  HomeWidgetTimelineRow,
+  McpAppTimelineRow,
+} from "./TimelineAssistantRows";
 import { V2EventTimelineRow } from "./TimelineV2EventRow";
-import { lastUserMessageRowIndex, resolveTimelineOpeningTarget, holdTimelineRowTarget, startTimelinePositionRestore, type TimelineRowTarget } from "./useTimelinePositionRestore";
-import { attachTimelineViewport, nextListOpening, type TimelineListOpening, type TimelineViewport } from "./timelineViewport";
+import {
+  lastUserMessageRowIndex,
+  resolveTimelineOpeningTarget,
+  holdTimelineRowTarget,
+  startTimelinePositionRestore,
+  type TimelineRowTarget,
+} from "./useTimelinePositionRestore";
+import {
+  attachTimelineViewport,
+  nextListOpening,
+  type TimelineListOpening,
+  type TimelineViewport,
+} from "./timelineViewport";
 import { useThreadFindPositionReader } from "./useThreadFindPositionReader";
 import { ThreadActivityAnnouncer } from "./ThreadActivityAnnouncer";
 import { useStableHandoffRuns, useIncrementalTimelineRows, useStableRows } from "./useTimelineRows";

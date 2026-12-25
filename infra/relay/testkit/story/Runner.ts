@@ -1,5 +1,15 @@
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { RelayAccessTokenType, RelayDpopTokenExchangeGrantType, RelayEnvironmentConnectScope, RelayEnvironmentLinkResponse, RelayEnvironmentStatusScope, RelayJwtSubjectTokenType, RelayMobileClientId, RelayMobileRegistrationScope, type RelayPublicClientId } from "@t2code/contracts/relay";
+import {
+  RelayAccessTokenType,
+  RelayDpopTokenExchangeGrantType,
+  RelayEnvironmentConnectScope,
+  RelayEnvironmentLinkResponse,
+  RelayEnvironmentStatusScope,
+  RelayJwtSubjectTokenType,
+  RelayMobileClientId,
+  RelayMobileRegistrationScope,
+  type RelayPublicClientId,
+} from "@t2code/contracts/relay";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

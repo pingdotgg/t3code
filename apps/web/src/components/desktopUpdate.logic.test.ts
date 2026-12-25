@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { DesktopUpdateState } from "@t2code/contracts/ipc";
 
-import { canCheckForUpdate, getDesktopUpdateButtonTooltip, getDesktopUpdateReleaseHistoryUrl, getDesktopUpdateActionError, getDesktopUpdateReleaseUrl, installDesktopUpdate, resolveDesktopUpdateButtonAction } from "./desktopUpdate.logic";
+import {
+  canCheckForUpdate,
+  getDesktopUpdateButtonTooltip,
+  getDesktopUpdateReleaseHistoryUrl,
+  getDesktopUpdateActionError,
+  getDesktopUpdateReleaseUrl,
+  installDesktopUpdate,
+  resolveDesktopUpdateButtonAction,
+} from "./desktopUpdate.logic";
 
 const baseState: DesktopUpdateState = {
   enabled: true,

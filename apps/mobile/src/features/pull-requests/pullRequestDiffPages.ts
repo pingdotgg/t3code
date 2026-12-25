@@ -5,7 +5,11 @@ import type { PullRequestDiffResult } from "@t2code/contracts/pullRequest";
 import { mSource, msg, select } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
-import { buildReviewParsedDiff, type ReviewParsedDiff, type ReviewRenderableFile } from "../review/reviewModel";
+import {
+  buildReviewParsedDiff,
+  type ReviewParsedDiff,
+  type ReviewRenderableFile,
+} from "../review/reviewModel";
 
 export interface PullRequestDiffPage {
   readonly cursor: string | null;

@@ -1,4 +1,4 @@
-import { makePackageManagedProviderMaintenanceResolver } from "@t3tools/provider-core/server/maintenanceResolver";
+import { makePackageManagedProviderMaintenanceResolver } from "@t2code/provider-core/server/maintenanceResolver";
 
 import { COPILOT_PROVIDER } from "./sdk.ts";
 

@@ -3,8 +3,22 @@ import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSe
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { safeDecodeURIComponent } from "@t2code/shared/markdownLinks";
 import { isNetworkPath } from "@t2code/shared/path";
-import { clampHtmlRenderHeight, HTML_RENDER_COLUMN_WIDTH, HTML_RENDER_MAX_TITLE_LENGTH, HTML_RENDER_MEASURE_FONTS, HTML_RENDER_MEASURE_WIDTHS, htmlRenderTheme, htmlRenderThemeFragment, injectHtmlRenderBootstrap, type HtmlRenderReference } from "@t2code/shared/htmlRender";
-import { T2_CODE_DARK_THEME_COLORS, T2_CODE_LIGHT_THEME_COLORS, type ThemeAppearance } from "@t2code/shared/themePalettes";
+import {
+  clampHtmlRenderHeight,
+  HTML_RENDER_COLUMN_WIDTH,
+  HTML_RENDER_MAX_TITLE_LENGTH,
+  HTML_RENDER_MEASURE_FONTS,
+  HTML_RENDER_MEASURE_WIDTHS,
+  htmlRenderTheme,
+  htmlRenderThemeFragment,
+  injectHtmlRenderBootstrap,
+  type HtmlRenderReference,
+} from "@t2code/shared/htmlRender";
+import {
+  T2_CODE_DARK_THEME_COLORS,
+  T2_CODE_LIGHT_THEME_COLORS,
+  type ThemeAppearance,
+} from "@t2code/shared/themePalettes";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

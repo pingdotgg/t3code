@@ -1,8 +1,6 @@
-import {
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  type ExecutionEnvironmentDescriptor,
-} from "@t2code/contracts";
+import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ExecutionEnvironmentDescriptor } from "@t2code/contracts/environment";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

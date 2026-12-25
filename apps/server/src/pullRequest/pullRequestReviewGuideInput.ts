@@ -1,4 +1,8 @@
-import { pullRequestConversationThreads, type PullRequestActivity, type PullRequestDetail } from "@t2code/contracts/pullRequest";
+import {
+  pullRequestConversationThreads,
+  type PullRequestActivity,
+  type PullRequestDetail,
+} from "@t2code/contracts/pullRequest";
 import type { ReviewGuideGenerationInput } from "@t2code/provider-core/server/textGeneration";
 import { graphemePrefix } from "@t2code/shared/graphemes";
 

@@ -1,10 +1,21 @@
 import { TrimmedNonEmptyString, TrimmedString } from "@t2code/contracts/baseSchemas";
 import type { RepositoryIdentity } from "@t2code/contracts/environment";
-import type { PullRequestAction, PullRequestActor, PullRequestReviewVerdict } from "@t2code/contracts/pullRequest";
+import type {
+  PullRequestAction,
+  PullRequestActor,
+  PullRequestReviewVerdict,
+} from "@t2code/contracts/pullRequest";
 import { secretSetting } from "@t2code/contracts/settings";
 import { SettingsSecretValue } from "@t2code/contracts/settingsSecretValue";
-import { SourceControlProviderKind, type SourceControlProviderInfo } from "@t2code/contracts/sourceControl";
-import { canonicalRepositoryPath, normalizeGitRemoteUrl, parseGitRemoteRepository } from "@t2code/shared/git";
+import {
+  SourceControlProviderKind,
+  type SourceControlProviderInfo,
+} from "@t2code/contracts/sourceControl";
+import {
+  canonicalRepositoryPath,
+  normalizeGitRemoteUrl,
+  parseGitRemoteRepository,
+} from "@t2code/shared/git";
 import { userlessScpRemoteHost } from "@t2code/shared/sourceControl";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

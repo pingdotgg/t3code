@@ -1,14 +1,22 @@
-import { thrownErrorMessage, markedTextEnglish, type MarkedText } from "@t2code/client-runtime/errors";
+import {
+  markedTextEnglish,
+  type MarkedText,
+  thrownErrorMessage,
+} from "@t2code/client-runtime/errors";
 import type { AuthBrowserSessionResult, AuthSessionState } from "@t2code/contracts/auth";
-import { EnvironmentHttpCommonError, type EnvironmentHttpCommonError as EnvironmentHttpCommonErrorType } from "@t2code/contracts/environmentHttp";
+import {
+  EnvironmentHttpCommonError,
+  type EnvironmentHttpCommonError as EnvironmentHttpCommonErrorType,
+} from "@t2code/contracts/environmentHttp";
 import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t2code/contracts/ipc";
-import type { EnvironmentHttpCommonError as EnvironmentHttpCommonErrorType } from "@t2code/contracts";
-import { EnvironmentHttpCommonError, PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t2code/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as HttpClientError from "effect/http/HttpClientError";
 
-import { getPairingTokenFromUrl, stripPairingTokenFromUrl as stripPairingTokenUrl } from "@t2code/shared/remote";
+import {
+  getPairingTokenFromUrl,
+  stripPairingTokenFromUrl as stripPairingTokenUrl,
+} from "@t2code/shared/remote";
 
 import { PrimaryEnvironmentHttpClient } from "./httpClient";
 import { runPrimaryHttp } from "../../lib/runtime";

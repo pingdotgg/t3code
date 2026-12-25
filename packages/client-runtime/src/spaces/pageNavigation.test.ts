@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
-import { WS_METHODS, EnvironmentId } from "@t2code/contracts";
+import { WS_METHODS } from "@t2code/contracts/rpc";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import {
   SpaceReceiptEpoch,
   SpaceBlockId,
@@ -31,7 +32,9 @@ import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { createSpacesEnvironmentAtoms } from "../state/spaces.ts";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { createSpacePageNavigationFactory } from "./pageNavigation.ts";
 
 const environmentId = EnvironmentId.make("destination");

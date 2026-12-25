@@ -6,12 +6,21 @@ import { voiceMessageDuration } from "@t2code/shared/speech";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { findRevealRef } from "./markdownFindContext";
-import { type EnvironmentId, type MessageId, type ScheduledTaskId, ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  type EnvironmentId,
+  type MessageId,
+  type ScheduledTaskId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t2code/contracts/environment";
 import type { OrchestrationV2LinkedSender } from "@t2code/contracts/orchestrationV2";
 import { isThreadMoveMessage } from "@t2code/contracts/orchestratorMcp";
 import { messageSenderReference, threadReferenceRef } from "@t2code/client-runtime/thread-origin";
-import { resolveUserMessageDelivery, resolveUserMessagePresentation, splitUserMessageFileQuotes } from "@t2code/client-runtime/user-message";
+import {
+  resolveUserMessageDelivery,
+  resolveUserMessagePresentation,
+  splitUserMessageFileQuotes,
+} from "@t2code/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import { SideThreadsOpenContext } from "../../hooks/useSideThreadTrigger";
 import { useThreadTitle } from "../../state/threadTitles";
@@ -22,26 +31,64 @@ import { serverEnvironment } from "../../state/server";
 import { replaceComposerContextReferences } from "@t2code/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t2code/shared/composerInlineTokens";
 import { memo, use, useState, type ReactNode } from "react";
-import { createMessageAttachmentPreviewProjector, selectMessageImageResources } from "../../session-logic";
-import { type ChatFileAttachment, isFileAttachment, isImageAttachment, isVideoAttachment } from "../../types";
+import {
+  createMessageAttachmentPreviewProjector,
+  selectMessageImageResources,
+} from "../../session-logic";
+import {
+  type ChatFileAttachment,
+  isFileAttachment,
+  isImageAttachment,
+  isVideoAttachment,
+} from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
-import { ArrowRightIcon, CalendarClockIcon, ChevronDownIcon, DownloadIcon, EyeIcon, type LucideIcon, MessagesSquareIcon, MonitorUpIcon, Redo2Icon, PencilIcon, LinkIcon } from "lucide-react";
+import {
+  ArrowRightIcon,
+  CalendarClockIcon,
+  ChevronDownIcon,
+  DownloadIcon,
+  EyeIcon,
+  type LucideIcon,
+  MessagesSquareIcon,
+  MonitorUpIcon,
+  Redo2Icon,
+  PencilIcon,
+  LinkIcon,
+} from "lucide-react";
 import { Button } from "../ui/button";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { FreshSessionRow, useModelSwitchNote } from "./V2LifecycleRow";
 import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
-import { buildAttachmentVideoAsset, buildAttachmentVideoPreview, buildExpandedImagePreview } from "./ExpandedImagePreview";
-import { SNAP_SHOT_ATTACHMENT_FRAME_CLASS, SnapShotAttachmentDetails } from "./SnapShotAttachmentDetails";
+import {
+  buildAttachmentVideoAsset,
+  buildAttachmentVideoPreview,
+  buildExpandedImagePreview,
+} from "./ExpandedImagePreview";
+import {
+  SNAP_SHOT_ATTACHMENT_FRAME_CLASS,
+  SnapShotAttachmentDetails,
+} from "./SnapShotAttachmentDetails";
 import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { promptLinkFor } from "../promptLinks/copyPromptLink";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { formatBytes } from "../../lib/formatBytes";
-import { asKnownContextRecord, resolveUserMessageContext, selectedMessageContextFragment } from "~/lib/composerContextRecords";
-import { collectComposerContextReferences, formatComposerContextReference } from "@t2code/shared/composerContextReferences";
-import { COMPOSER_CONTEXT_CLIPBOARD_MIME, encodeComposerContextClipboardHtml, encodeComposerContextFragment } from "@t2code/shared/composerContextClipboard";
+import {
+  asKnownContextRecord,
+  resolveUserMessageContext,
+  selectedMessageContextFragment,
+} from "~/lib/composerContextRecords";
+import {
+  collectComposerContextReferences,
+  formatComposerContextReference,
+} from "@t2code/shared/composerContextReferences";
+import {
+  COMPOSER_CONTEXT_CLIPBOARD_MIME,
+  encodeComposerContextClipboardHtml,
+  encodeComposerContextFragment,
+} from "@t2code/shared/composerContextClipboard";
 import { chatMarkdownClipboardPayload } from "@t2code/shared/markdownClipboard";
 import type { ChatMarkdownContextReference } from "../ChatMarkdown";
 import { cn } from "~/lib/utils";
@@ -51,11 +98,21 @@ import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../times
 import { WorkflowOpeningBlock } from "./WorkflowOpeningBlock";
 import { useTallEnoughToFold } from "./useTallEnoughToFold";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
-import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading, OwnerMessageAuthorContext, TimelineRowTimestamp } from "./TimelineRowParts";
+import {
+  MESSAGE_HEADING_LEVEL,
+  MessageAuthorHeading,
+  OwnerMessageAuthorContext,
+  TimelineRowTimestamp,
+} from "./TimelineRowParts";
 import { linkPastedSecretReferences } from "@t2code/client-runtime/secret-request";
 import { SavedSecretChip } from "./SavedSecretChip";
 import { UserMessageContextReferenceChip } from "./UserMessageContextChips";
-import { LONE_IMAGE_MIN_SIDE_PX, loneImageFrameSize, resolvePreviewAnnotationImage, userMessageFileLabel } from "./TimelineUserMessageRow.logic";
+import {
+  LONE_IMAGE_MIN_SIDE_PX,
+  loneImageFrameSize,
+  resolvePreviewAnnotationImage,
+  userMessageFileLabel,
+} from "./TimelineUserMessageRow.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 // Drawn inside the media so dark screenshots keep an edge on the dark background.

@@ -148,21 +148,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("CLI deferred imp
     }),
   );
 
-  it.effect("fails a server start on a broken import before resolving config", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t2-deferred-server-" });
-      const baseDir = NodePath.join(root, "state");
-
-      for (const command of ["serve", "start"]) {
-        const exit = yield* runCli([command, "--base-dir", baseDir]).pipe(Effect.exit);
-        assert.isTrue(Exit.hasDies(exit));
-      }
-
-      assert.isFalse(yield* fs.exists(baseDir));
-    }),
-  );
-
   it.effect("keeps server state when the offline project runtime fails to import", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

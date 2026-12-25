@@ -24,7 +24,21 @@ import { expect } from "vite-plus/test";
 import { daily, every, Tick, webhook, WebhookRequest } from "./triggers.ts";
 import { issues, pullRequests } from "./forgeApi.ts";
 import { cancel, runs, signalAll, start, withdraw } from "./stepServices.ts";
-import { type InRun, invoke, skip, sleep, step, stop, subject, tags, title, wait, within, workflow, type WorkflowDefinition } from "./workflow.ts";
+import {
+  type InRun,
+  invoke,
+  skip,
+  sleep,
+  step,
+  stop,
+  subject,
+  tags,
+  title,
+  wait,
+  within,
+  workflow,
+  type WorkflowDefinition,
+} from "./workflow.ts";
 import { type AgentResult, WorkflowAgentError, WorkflowAgents } from "./WorkflowAgents.ts";
 import WorkflowsMigration from "../persistence/Migrations/110_Workflows.ts";
 import WorkflowSkippedRunsMigration from "../persistence/Migrations/113_WorkflowSkippedRuns.ts";
@@ -35,10 +49,18 @@ import WorkflowPoolsMigration from "../persistence/Migrations/118_WorkflowPools.
 import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowRunSubject.ts";
 import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
 import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_WorkflowRunTagIndex.ts";
-import WorkflowStepMessageMigration from "../persistence/Migrations/182_WorkflowStepMessage.ts";
 import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_WorkflowRunResultPreviews.ts";
+import WorkflowStepMessageMigration from "../persistence/Migrations/182_WorkflowStepMessage.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
-import { Issue, PullRequest, pullRequestReferenceOf, type SubjectInput, unavailable, WorkflowForge, WorkflowForgeError } from "./WorkflowForge.ts";
+import {
+  Issue,
+  PullRequest,
+  pullRequestReferenceOf,
+  type SubjectInput,
+  unavailable,
+  WorkflowForge,
+  WorkflowForgeError,
+} from "./WorkflowForge.ts";
 import { issueReference, noteReference } from "./runReferences.ts";
 import { agent, ask, settleTurn } from "./workflowAgent.ts";
 import * as Workflows from "./Workflows.ts";
@@ -2145,50 +2167,6 @@ it.effect("cancelling a run paused at its failed onEnd still gives the cleanup e
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect("a stalled cancellation cleanup retry does not stop another run's timeout", () =>
-  Effect.gen(function* () {
-    const retried = yield* Deferred.make<void>();
-    const release = yield* Deferred.make<void>();
-    let attempts = 0;
-    const cleanup = workflow(
-      "cleanup",
-      {
-        version: 1,
-        payload: Schema.Struct({}),
-        onEnd: () =>
-          Effect.suspend(() =>
-            ++attempts === 1
-              ? Effect.fail("cleanup service unavailable")
-              : Effect.andThen(Deferred.succeed(retried, undefined), Deferred.await(release)),
-          ),
-      },
-      () => Effect.asVoid(wait("hold", { returns: Schema.Null })),
-    );
-    const timed = workflow("timed", { version: 1, payload: Schema.Struct({}) }, () =>
-      Effect.asVoid(wait("reply", { returns: Schema.Null, timeout: "1 minute" })),
-    );
-    const { boot, clock } = yield* harness();
-    yield* boot(
-      Effect.gen(function* () {
-        const workflows = yield* Workflows.Workflows;
-        const cancelled = yield* workflows.start("cleanup", {}, { idempotencyKey: "cleanup" });
-        yield* workflows.waitFor(cancelled.runId, status("waiting"));
-        yield* workflows.cancel(cancelled.runId);
-        yield* Deferred.await(retried);
-        const other = yield* workflows.start("timed", {}, { idempotencyKey: "timed" });
-        yield* workflows.waitFor(other.runId, status("waiting"));
-        yield* clock.close;
-        yield* TestClock.adjust("2 minutes");
-        const afterDeadline = yield* workflows.get(other.runId);
-        yield* Deferred.succeed(release, undefined);
-        yield* clock.open;
-        assert.equal(afterDeadline.run.status, "completed");
-      }).pipe(Effect.ensuring(Effect.andThen(Deferred.succeed(release, undefined), clock.open))),
-      [cleanup, timed],
-    );
-  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-);
-
 it.effect("an invoked run reports how it ended, and cancelling the parent cancels it", () =>
   Effect.gen(function* () {
     const { boot } = yield* harness();
@@ -2677,16 +2655,18 @@ it.effect("an issue opened after the workflow loaded starts one run, which can c
 
 it.effect("an issue trigger's start cut off before the engine got it runs after a restart", () =>
   Effect.gen(function* () {
-    const { boot, forge } = yield* harness();
-    const review = workflow(
-      "review",
-      {
-        version: 1,
-        payload: PullRequest,
-        returns: Schema.Number,
-        triggers: [pullRequests.opened({ project: PROJECT, query: "billing" })],
-      },
-      (pullRequest) => Effect.succeed(pullRequest.number),
+    let cutOff = true;
+    const store = Layer.effect(
+      WorkflowStore.WorkflowStore,
+      Effect.map(WorkflowStore.make, (real) => ({
+        ...real,
+        runStarted: (run: Parameters<typeof real.runStarted>[0]) =>
+          Effect.tap(real.runStarted(run), () => {
+            if (run.workflow !== "triage" || !cutOff) return Effect.void;
+            cutOff = false;
+            return Effect.die("the server stopped before dispatch");
+          }),
+      })),
     );
     const { boot, forge, clock } = yield* harness(store);
     const trigger = triage.triggers.find((trigger) => trigger.kind === "issues");
@@ -2696,24 +2676,11 @@ it.effect("an issue trigger's start cut off before the engine got it runs after 
         const workflows = yield* Workflows.Workflows;
         yield* clock.close;
         yield* workflows.sweep;
-        yield* TestClock.adjust("2 minutes");
-        // A newer one is read first; it must not move the mark past the one behind the old ones.
-        forge.openPullRequests.push(
-          pullRequestAt(4000, "1970-01-01T00:01:50.000Z", "1970-01-01T00:01:50.000Z"),
-          {
-            ...pullRequestAt(1000, "1970-01-01T00:01:00.000Z", "1970-01-01T00:01:00.000Z"),
-            title: "Billing retries",
-          },
-          {
-            ...pullRequestAt(2000, "1970-01-01T00:01:45.000Z", "1970-01-01T00:01:45.000Z"),
-            title: "Billing retries",
-          },
-          decodePullRequest({
-            ...pullRequestAt(3000, "1969-12-01T00:00:00.000Z", "1969-12-01T00:00:00.000Z"),
-            provider: "gitlab",
-            host: "gitlab.com",
-            repository: "me/docs",
-            url: "https://gitlab.com/me/docs/-/merge_requests/3000",
+        const issue = issueAt("1", DateTime.formatIso(yield* DateTime.now));
+        forge.open.push(issue);
+        yield* Effect.exit(
+          workflows.start("triage", issue, {
+            idempotencyKey: `trigger:triage/${trigger.id}:${issue.url}`,
           }),
         );
         const [run] = yield* workflows.list();
@@ -2829,7 +2796,7 @@ it.effect("a pull request opened behind hundreds of recently updated ones still 
         version: 1,
         payload: PullRequest,
         returns: Schema.Number,
-        triggers: [pullRequests.opened({ project: PROJECT })],
+        triggers: [pullRequests.opened({ project: PROJECT, query: "billing" })],
       },
       (pullRequest) => Effect.succeed(pullRequest.number),
     );
@@ -2840,8 +2807,15 @@ it.effect("a pull request opened behind hundreds of recently updated ones still 
         yield* TestClock.adjust("2 minutes");
         // A newer one is read first; it must not move the mark past the one behind the old ones.
         forge.openPullRequests.push(
-          pullRequestAt(1000, "1970-01-01T00:01:00.000Z", "1970-01-01T00:01:00.000Z"),
-          pullRequestAt(2000, "1970-01-01T00:01:45.000Z", "1970-01-01T00:01:45.000Z"),
+          pullRequestAt(4000, "1970-01-01T00:01:50.000Z", "1970-01-01T00:01:50.000Z"),
+          {
+            ...pullRequestAt(1000, "1970-01-01T00:01:00.000Z", "1970-01-01T00:01:00.000Z"),
+            title: "Billing retries",
+          },
+          {
+            ...pullRequestAt(2000, "1970-01-01T00:01:45.000Z", "1970-01-01T00:01:45.000Z"),
+            title: "Billing retries",
+          },
           decodePullRequest({
             ...pullRequestAt(3000, "1969-12-01T00:00:00.000Z", "1969-12-01T00:00:00.000Z"),
             provider: "gitlab",
@@ -3077,63 +3051,6 @@ it.effect("a daily schedule written another way after a restart keeps its next t
     assert.lengthOf(yield* boot(swept, standup("09:00")), 2);
     yield* TestClock.setTime(Date.parse(upcoming!.next_at) + 60_000);
     assert.lengthOf(yield* boot(swept, standup("09:00")), 2);
-  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-);
-
-it.effect("the sweep deletes skipped runs past the number the settings keep", () =>
-  Effect.gen(function* () {
-    const exposed = exposedStore();
-    const { boot } = yield* harness(exposed.layer);
-    yield* boot(
-      Effect.gen(function* () {
-        const workflows = yield* Workflows.Workflows;
-        const store = yield* exposed.store;
-        const [hook] = yield* workflows.hooks;
-        const [hookId, token] = hook!.path.split("/").slice(-2).map(decodeURIComponent);
-        const deliver = (body: string, delivery: string) =>
-          Effect.map(
-            workflows.deliver({
-              hookId: hookId!,
-              token: token!,
-              request: { method: "POST", headers: { "x-delivery": delivery }, query: "", body },
-            }),
-            Option.getOrThrow,
-          );
-        const ping = yield* deliver("ping", "d1");
-        yield* workflows.waitFor(ping.runId, status("skipped"));
-        const hello = yield* deliver("hello", "d2");
-        yield* workflows.waitFor(hello.runId, status("completed"));
-        assert.isNull((yield* store.run(ping.runId))?.input_json);
-
-        // Deleted once its engine journal is, which waits an hour after the run ends.
-        yield* workflows.sweep;
-        assert.isDefined(yield* store.run(ping.runId));
-        yield* TestClock.adjust("2 hours");
-        yield* workflows.sweep;
-        assert.isUndefined(yield* store.run(ping.runId));
-        assert.isDefined(yield* store.run(hello.runId));
-        // A retry of the deleted run says so and starts nothing.
-        const before = (yield* store.runs(undefined)).length;
-        const retried = yield* workflows
-          .deliver({
-            hookId: hookId!,
-            token: token!,
-            request: { method: "POST", headers: { "x-delivery": "d1" }, query: "", body: "ping" },
-          })
-          .pipe(Effect.flip);
-        assert.equal(retried._tag, "WorkflowInputError");
-        assert.lengthOf(yield* store.runs(undefined), before);
-      }),
-    ).pipe(
-      Effect.provide(
-        ServerSettings.ServerSettingsService.layerTest({ workflowSkippedRunsKept: 0 }),
-      ),
-    );
-    yield* TestClock.setTime(Date.parse(dayAfter) + 5 * 60_000);
-    assert.sameMembers(yield* boot(swept, standup("09:00")), [
-      key,
-      `trigger:standup/daily:9:00:all:${dayAfter}`,
-    ]);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 

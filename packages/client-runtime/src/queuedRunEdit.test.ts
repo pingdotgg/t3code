@@ -3,7 +3,12 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "vite-plus/test";
 
-import { makeQueuedRunEditStore, makeQueuedRunsAtom, resolveQueuedEditExit, type QueuedRunStatus } from "./queuedRunEdit.ts";
+import {
+  makeQueuedRunEditStore,
+  makeQueuedRunsAtom,
+  resolveQueuedEditExit,
+  type QueuedRunStatus,
+} from "./queuedRunEdit.ts";
 
 const RUN = RunId.make("run-1");
 const queued = (status = "queued"): ReadonlyArray<QueuedRunStatus> => [{ id: RUN, status }];

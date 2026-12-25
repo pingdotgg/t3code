@@ -4,14 +4,38 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import type { PullRequestAction, PullRequestCheck, PullRequestComment, PullRequestInvolvement, PullRequestLabel, PullRequestListState, PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
-import type { PullRequestAction, PullRequestCheck, PullRequestComment, PullRequestInvolvement, PullRequestLabel, PullRequestListState, PullRequestMergeMethod } from "@t2code/contracts";
+import type {
+  PullRequestAction,
+  PullRequestCheck,
+  PullRequestComment,
+  PullRequestInvolvement,
+  PullRequestLabel,
+  PullRequestListState,
+  PullRequestMergeMethod,
+} from "@t2code/contracts/pullRequest";
 
 import { sortChecks } from "@t2code/source-control-core/server/pullRequestChecks";
 
 import * as AzureDevOpsCli from "./AzureDevOpsCli.ts";
 import { blobContent, readBlobZip } from "./azureDevOpsBlobZip.ts";
-import { decodeItemContentJson, decodeIterationChangesJson, decodeIterationsJson, decodeLabelsJson, decodePolicyChecksJson, decodePullRequestCompletionJson, decodePullRequestJson, decodePullRequestListJson, decodeThreadsJson, decodeViewerJson, type AzureDevOpsChangeEntry, type AzureDevOpsItemContent, type AzureDevOpsIteration, type AzureDevOpsMergeStrategy, type AzureDevOpsPullRequest, type AzureDevOpsRepositoryLocation } from "./azureDevOpsPullRequestJson.ts";
+import {
+  decodeItemContentJson,
+  decodeIterationChangesJson,
+  decodeIterationsJson,
+  decodeLabelsJson,
+  decodePolicyChecksJson,
+  decodePullRequestCompletionJson,
+  decodePullRequestJson,
+  decodePullRequestListJson,
+  decodeThreadsJson,
+  decodeViewerJson,
+  type AzureDevOpsChangeEntry,
+  type AzureDevOpsItemContent,
+  type AzureDevOpsIteration,
+  type AzureDevOpsMergeStrategy,
+  type AzureDevOpsPullRequest,
+  type AzureDevOpsRepositoryLocation,
+} from "./azureDevOpsPullRequestJson.ts";
 import type { ProviderListCursor } from "@t2code/source-control-core/server/PullRequestProvider";
 
 export class AzureDevOpsPullRequestReadError extends Schema.TaggedError<AzureDevOpsPullRequestReadError>()(
@@ -612,7 +636,7 @@ export const make = Effect.gen(function* () {
       const mergeStrategy: AzureDevOpsMergeStrategy =
         forbidden.has("rebase") && !forbidden.has("rebaseMerge") ? "rebaseMerge" : "rebase";
       const directory = yield* fileSystem
-        .makeTempDirectoryScoped({ prefix: "t3-azure-merge-" })
+        .makeTempDirectoryScoped({ prefix: "t2-azure-merge-" })
         .pipe(Effect.mapError(readFailure));
       const request = `${directory}/${mergeStrategy}.json`;
       yield* fileSystem

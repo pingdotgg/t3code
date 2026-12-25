@@ -42,6 +42,7 @@ vi.mock("../../state/query", () => ({
 }));
 vi.mock("../../state/presentation", () => ({
   useEnvironmentPresentation: () => ({ isReady: true, presentation: null }),
+  useEnvironmentConnection: () => ({ isReady: true, connection: null }),
 }));
 vi.mock("../../state/projects", () => ({
   projectEnvironment: { fileMetadata: () => "metadata", readFile: () => "read" },
@@ -55,7 +56,10 @@ vi.mock("../../state/use-thread-selection", () => ({
 vi.mock("../../state/use-selected-thread-worktree", () => ({
   useSelectedThreadWorktree: () => ({ selectedThreadCwd: "/repo" }),
 }));
-vi.mock("../../state/assets", () => ({ useFreshAssetUrl: () => ({ _tag: "Initial" }) }));
+vi.mock("../../state/assets", () => ({
+  useFreshAssetUrl: () => ({ _tag: "Initial" }),
+  useUnloadedAssetUrl: () => ({ url: null, setLoaded: () => {} }),
+}));
 vi.mock("../../state/mediaActions", () => ({ useMediaActions: () => ({ actions: [] }) }));
 vi.mock("../layout/AdaptiveWorkspaceLayout", () => ({
   Inspector: stub,

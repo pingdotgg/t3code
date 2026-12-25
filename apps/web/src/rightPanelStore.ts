@@ -1,4 +1,8 @@
-import { parseScopedThreadKey, scopedThreadKey, scopeThreadRef } from "@t2code/client-runtime/environment";
+import {
+  parseScopedThreadKey,
+  scopedThreadKey,
+  scopeThreadRef,
+} from "@t2code/client-runtime/environment";
 import { EnvironmentId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import * as Schema from "effect/Schema";
@@ -10,7 +14,11 @@ import { useClosedViewStore } from "./closedViewStore";
 import { resolveStorage } from "./lib/storage";
 import type { LinkedThreadTarget } from "@t2code/client-runtime/linked-thread";
 import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
-import { decodeLinkedThreadSurface, linkedThreadSurface, type LinkedThreadSurface } from "./linkedThreadSurface";
+import {
+  decodeLinkedThreadSurface,
+  linkedThreadSurface,
+  type LinkedThreadSurface,
+} from "./linkedThreadSurface";
 import type { ThreadPanelPresentation } from "./rightPanelLayout";
 import type { ChatFileAttachment } from "./types";
 

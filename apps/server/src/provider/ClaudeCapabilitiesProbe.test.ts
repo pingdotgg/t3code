@@ -2,7 +2,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ServerProvider } from "@t2code/contracts/server";
 import { ClaudeSettings } from "@t2code/contracts/settings";
-import { ClaudeSettings, type ServerProvider, ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -11,8 +10,13 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { buildClaudeCapabilitiesProbeQueryOptions, probeClaudeCapabilities, probeClaudeWorkspaceSnapshot } from "./ClaudeProvider.ts";
 import * as HostProcess from "@t2code/shared/HostProcess";
+
+import {
+  buildClaudeCapabilitiesProbeQueryOptions,
+  probeClaudeCapabilities,
+  probeClaudeWorkspaceSnapshot,
+} from "./ClaudeProvider.ts";
 
 const hostPath = process.env.PATH;
 

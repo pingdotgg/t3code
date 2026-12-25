@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ModelSelection, ProjectId } from "@t2code/contracts";
+import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import { createModelSelection } from "@t2code/shared/model";
 import { resolveProjectSettings } from "@t2code/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t2code/shared/usageLimits";

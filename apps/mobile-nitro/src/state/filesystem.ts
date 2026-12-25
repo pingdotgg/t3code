@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { createFilesystemEnvironmentAtoms, resolveFilesystemReadAccess } from "@t2code/client-runtime/state/filesystem";
+import {
+  createFilesystemEnvironmentAtoms,
+  resolveFilesystemReadAccess,
+} from "@t2code/client-runtime/state/filesystem";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 

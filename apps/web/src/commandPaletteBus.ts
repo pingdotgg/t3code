@@ -2,7 +2,11 @@ import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { PullRequestLinkedThreadsResult } from "@t2code/contracts/pullRequest";
 
 import type { DraftId } from "./composerDraftStore";
-import { dispatchCommandPalette, isCommandPaletteMounted, isCommandPalettePopupMounted } from "./commandPaletteStore";
+import {
+  dispatchCommandPalette,
+  isCommandPaletteMounted,
+  isCommandPalettePopupMounted,
+} from "./commandPaletteStore";
 
 export interface CommandPaletteLinkedThreads {
   readonly environmentId: EnvironmentId;

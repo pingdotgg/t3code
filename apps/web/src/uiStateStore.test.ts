@@ -1,7 +1,19 @@
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { legacyProjectCwdPreferenceKey, markThreadUnread, markThreadVisited, parsePersistedState, PERSISTED_STATE_KEY, type PersistedUiState, persistState, reorderProjects, resolveProjectExpanded, setProjectExpanded, type UiState } from "./uiStateStore";
+import {
+  legacyProjectCwdPreferenceKey,
+  markThreadUnread,
+  markThreadVisited,
+  parsePersistedState,
+  PERSISTED_STATE_KEY,
+  type PersistedUiState,
+  persistState,
+  reorderProjects,
+  resolveProjectExpanded,
+  setProjectExpanded,
+  type UiState,
+} from "./uiStateStore";
 
 function makeUiState(overrides: Partial<UiState> = {}): UiState {
   return {

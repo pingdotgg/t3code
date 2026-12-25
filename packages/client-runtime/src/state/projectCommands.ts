@@ -13,15 +13,29 @@ import * as Stream from "effect/Stream";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
-import { type EnvironmentRpcInput, type EnvironmentRpcSuccess, request, requestGuarded } from "../rpc/client.ts";
+import {
+  type EnvironmentRpcInput,
+  type EnvironmentRpcSuccess,
+  request,
+  requestGuarded,
+} from "../rpc/client.ts";
 import type { EnvironmentProject } from "./models.ts";
-import { createAtomCommandScheduler, createEnvironmentCommand, createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily } from "./runtime.ts";
+import {
+  createAtomCommandScheduler,
+  createEnvironmentCommand,
+  createEnvironmentRpcCommand,
+  createEnvironmentRpcQueryAtomFamily,
+} from "./runtime.ts";
 import { createProject, deleteProject, updateProject } from "../operations/commands.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { createFileMetadataAtoms } from "./fileMetadata.ts";
 import { normalizeProjectPathForComparison, resolveWorkspaceFilePath } from "@t2code/shared/path";
 
-export type { CreateProjectInput, DeleteProjectInput, UpdateProjectInput } from "../operations/commands.ts";
+export type {
+  CreateProjectInput,
+  DeleteProjectInput,
+  UpdateProjectInput,
+} from "../operations/commands.ts";
 
 export type OptimisticProjectFile = {
   readonly data: ProjectReadFileResult;

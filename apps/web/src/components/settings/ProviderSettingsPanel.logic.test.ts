@@ -1,7 +1,10 @@
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildProviderEnvironmentOptions, resolveSelectedProviderEnvironmentId } from "./ProviderSettingsPanel.logic";
+import {
+  buildProviderEnvironmentOptions,
+  resolveSelectedProviderEnvironmentId,
+} from "./ProviderSettingsPanel.logic";
 
 describe("buildProviderEnvironmentOptions", () => {
   it("orders pinned environments ahead of the primary and unpinned environments", () => {

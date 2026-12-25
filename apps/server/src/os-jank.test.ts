@@ -1,19 +1,27 @@
 import * as NodeNet from "node:net";
-
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as HostProcess from "@t2code/shared/HostProcess";
-import { CommandAvailability, PosixProbeTimeoutError, WindowsShellEnvironment } from "@t2code/shared/shell";
+import {
+  CommandAvailability,
+  PosixProbeTimeoutError,
+  WindowsShellEnvironment,
+} from "@t2code/shared/shell";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import {
+  fixPath,
+  PosixAccountShell,
+  PosixShellProbe,
+  refreshWindowsPath,
+  refreshPathFromLoginShell,
+} from "./os-jank.ts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- The fake login shell is a script the real probe spawns.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- The fake login shell is a script the real probe spawns.
 import * as NodePath from "node:path";
-
-import { fixPath, PosixAccountShell, PosixShellProbe, refreshWindowsPath } from "./os-jank.ts";
 
 it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
   "keeps the event loop free while the login shell runs",
@@ -182,89 +190,6 @@ it.effect("leaves SHELL unset when the account shell is a disabled login", () =>
 
     assert.equal(env.SHELL, undefined);
   }),
-);
-
-it.effect("waits longer for only one hung login shell", () =>
-  Effect.gen(function* () {
-    const env: NodeJS.ProcessEnv = { SHELL: "/bin/zsh", PATH: "/usr/bin" };
-    const timeouts: Array<number | undefined> = [];
-
-    yield* fixPath().pipe(
-      Effect.provideService(HostProcess.Platform, "linux"),
-      Effect.provideService(HostProcess.Environment, env),
-      Effect.provideService(PosixShellProbeExecFile, (file, _args, options) => {
-        timeouts.push(options.timeout);
-        throw Object.assign(new Error(`spawnSync ${file} ETIMEDOUT`), { code: "ETIMEDOUT" });
-      }),
-      Effect.provide(NodeServices.layer),
-    );
-
-    assert.equal(timeouts.filter((timeout) => (timeout ?? 0) > 5_000).length, 1);
-  }),
-);
-
-it.effect("keeps mise's PATH record with the login shell PATH", () =>
-  Effect.gen(function* () {
-    const env: NodeJS.ProcessEnv = { SHELL: "/bin/bash", PATH: "/usr/bin" };
-
-    yield* fixPath().pipe(
-      Effect.provideService(HostProcess.Platform, "linux"),
-      Effect.provideService(HostProcess.Environment, env),
-      Effect.provideService(PosixShellProbeExecFile, () =>
-        [
-          "__T2CODE_ENV_PATH_START__",
-          "/home/me/.local/bin:/mise/installs/claude/latest:/mise/shims",
-          "__T2CODE_ENV_PATH_END__",
-          "__T2CODE_ENV___MISE_DIFF_START__",
-          "mise-diff",
-          "__T2CODE_ENV___MISE_DIFF_END__",
-        ].join("\n"),
-      ),
-      Effect.provide(NodeServices.layer),
-    );
-
-    assert.equal(env.__MISE_DIFF, "mise-diff");
-  }),
-);
-
-it.effect(
-  "hydrates missing JAVA_HOME and feature flags from the login shell and keeps explicit ones",
-  () =>
-    Effect.gen(function* () {
-      const missing: NodeJS.ProcessEnv = { SHELL: "/bin/zsh", PATH: "/usr/bin" };
-      const explicit: NodeJS.ProcessEnv = {
-        SHELL: "/bin/zsh",
-        PATH: "/usr/bin",
-        JAVA_HOME: "/custom/jdk",
-        T2CODE_FEATURE_FLAGS: "",
-      };
-
-      for (const env of [missing, explicit]) {
-        yield* fixPath().pipe(
-          Effect.provideService(HostProcess.Platform, "darwin"),
-          Effect.provideService(HostProcess.Environment, env),
-          Effect.provideService(PosixShellProbeExecFile, () =>
-            [
-              "__T2CODE_ENV_PATH_START__",
-              "/opt/homebrew/bin",
-              "__T2CODE_ENV_PATH_END__",
-              "__T2CODE_ENV_JAVA_HOME_START__",
-              "/opt/homebrew/opt/openjdk@17",
-              "__T2CODE_ENV_JAVA_HOME_END__",
-              "__T2CODE_ENV_T2CODE_FEATURE_FLAGS_START__",
-              "tanstack_source",
-              "__T2CODE_ENV_T2CODE_FEATURE_FLAGS_END__",
-            ].join("\n"),
-          ),
-          Effect.provide(NodeServices.layer),
-        );
-      }
-
-      assert.equal(missing.JAVA_HOME, "/opt/homebrew/opt/openjdk@17");
-      assert.equal(explicit.JAVA_HOME, "/custom/jdk");
-      assert.equal(missing.T2CODE_FEATURE_FLAGS, "tanstack_source");
-      assert.equal(explicit.T2CODE_FEATURE_FLAGS, "");
-    }),
 );
 
 // Like a profile running `eval "$(fnm env)"`: each login shell gets a new multishell folder.

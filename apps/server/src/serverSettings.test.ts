@@ -7,7 +7,12 @@ import { ModelSelection } from "@t2code/contracts/modelSelection";
 import { ProjectScript } from "@t2code/contracts/project";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { SecretProviderId } from "@t2code/contracts/secretReference";
-import { DEFAULT_SERVER_SETTINGS, ServerSettings, ServerSettingsPatch, UsageLimitSourceConfig } from "@t2code/contracts/settings";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  ServerSettings,
+  ServerSettingsPatch,
+  UsageLimitSourceConfig,
+} from "@t2code/contracts/settings";
 import type { SettingsSecretValue } from "@t2code/contracts/settingsSecretValue";
 import { UsageLimitSourceId } from "@t2code/contracts/usageLimitSourceId";
 import { mcpServerStartsEagerly } from "@t2code/shared/agentTools";
@@ -250,7 +255,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
-          ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t3-settings-disk-" }),
+          ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t2-settings-disk-" }),
           ManagedPolicy.layerTest(),
         ),
       ),
@@ -1630,6 +1635,29 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         },
       });
 
+      // A client edits one server with its secret redacted; the secret and the other servers stay.
+      const edited = {
+        enabled: true,
+        transport: {
+          ...linear.transport,
+          url: "https://mcp.linear.app/v2",
+          headers: [
+            { name: "Authorization", value: "", sensitive: true, valueRedacted: true as const },
+          ],
+        },
+      };
+      const { projectSettingsOverrides } = yield* serverSettings.updateSettings({
+        setProjectMcpServer: { projectId: project, name: "linear", server: edited },
+      });
+      const after = projectSettingsOverrides[project]?.mcpServers;
+      assert.deepStrictEqual(after?.docs, { enabled: false });
+      const transport = after?.linear?.transport;
+      assert.isTrue(transport?.type === "http" && transport.url === edited.transport.url);
+      assert.strictEqual(
+        transport?.type === "http" ? transport.headers[0]?.value : undefined,
+        "Bearer lin-secret",
+      );
+
       const removal = { removeProjectMcpServer: { projectId: project, name: "linear" } };
       yield* serverSettings.updateProjectMcpServer(project, "docs", null);
       const removed = yield* serverSettings.updateSettings(removal);
@@ -1699,190 +1727,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           },
           docs: {
             enabled: false,
-            transport: {
-              type: "stdio",
-              command: "npx",
-              args: ["-y", "docs-mcp"],
-              env: [{ name: "DOCS_TOKEN", value: "${DOCS_TOKEN}", sensitive: false }],
-            },
-          },
-        });
-        // A project's server is added, not read as a switch for one it lacks.
-        assert.deepEqual(
-          settings.projectSettingsOverrides[ProjectId.make("project-a")]?.mcpServers?.tracker,
-          {
-            enabled: true,
-            transport: { type: "stdio", command: "tracker-mcp", args: [], env: [] },
-          },
-        );
-        // Even a key typed into the file is left where it is.
-        assert.equal(yield* fileSystem.readFileString(serverConfig.settingsPath), file);
-
-        // A client sees the header and client secret redacted; saving that view keeps their values.
-        const forClient = ServerSettingsModule.redactServerSettingsForClient(settings, {
-          secretReferences: true,
-        });
-        const headers = (server: (typeof settings.mcpServers)[string] | undefined) =>
-          server?.transport.type === "http" ? server.transport.headers : [];
-        const clientSecret = (server: (typeof settings.mcpServers)[string] | undefined) =>
-          server?.transport.type === "http" ? server.transport.oauth?.clientSecret : undefined;
-        assert.deepEqual(headers(forClient.mcpServers.linear), [
-          { name: "Authorization", value: "", sensitive: true, valueRedacted: true },
-        ]);
-        assert.deepEqual(clientSecret(forClient.mcpServers.gmail), {
-          value: "",
-          sensitive: true,
-          valueRedacted: true,
-        });
-        yield* serverSettings.updateSettings({
-          mcpServers: { linear: forClient.mcpServers.linear!, gmail: forClient.mcpServers.gmail! },
-        });
-        const saved = yield* serverSettings.getSettings;
-        assert.equal(headers(saved.mcpServers.linear)[0]?.value, "Bearer hand-edited");
-        assert.equal(clientSecret(saved.mcpServers.gmail)?.value, "hand-edited-secret");
-        const savedFile = yield* fileSystem.readFileString(serverConfig.settingsPath);
-        assert.notInclude(savedFile, "Bearer hand-edited");
-        assert.notInclude(savedFile, "hand-edited-secret");
-      }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
-  );
-
-
-  it.effect("keeps both MCP secrets when two variables swap names", () =>
-    Effect.gen(function* () {
-      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
-      const server = (
-        env: ReadonlyArray<{
-          name: string;
-          value: string;
-          sensitive: boolean;
-          valueRedacted?: boolean;
-          storedAs?: { server: string; variable: string };
-        }>,
-      ) => ({
-        enabled: true,
-        transport: { type: "stdio" as const, command: "npx", args: [], env },
-      });
-      yield* serverSettings.updateSettings({
-        mcpServers: {
-          db: server([
-            { name: "A", value: "value-a", sensitive: true },
-            { name: "B", value: "value-b", sensitive: true },
-          ]),
-        },
-      });
-
-      const swapped = yield* serverSettings.updateSettings({
-        mcpServers: {
-          db: server([
-            {
-              name: "A",
-              value: "",
-              sensitive: true,
-              valueRedacted: true,
-              storedAs: { server: "db", variable: "B" },
-            },
-            {
-              name: "B",
-              value: "",
-              sensitive: true,
-              valueRedacted: true,
-              storedAs: { server: "db", variable: "A" },
-            },
-          ]),
-        },
-      });
-
-      // A client edits one server with its secret redacted; the secret and the other servers stay.
-      const edited = {
-        enabled: true,
-        transport: {
-          ...linear.transport,
-          url: "https://mcp.linear.app/v2",
-          headers: [
-            { name: "Authorization", value: "", sensitive: true, valueRedacted: true as const },
-          ],
-        },
-      };
-      const { projectSettingsOverrides } = yield* serverSettings.updateSettings({
-        setProjectMcpServer: { projectId: project, name: "linear", server: edited },
-      });
-      const after = projectSettingsOverrides[project]?.mcpServers;
-      assert.deepStrictEqual(after?.docs, { enabled: false });
-      const transport = after?.linear?.transport;
-      assert.isTrue(transport?.type === "http" && transport.url === edited.transport.url);
-      assert.strictEqual(
-        transport?.type === "http" ? transport.headers[0]?.value : undefined,
-        "Bearer lin-secret",
-      );
-
-      const removal = { removeProjectMcpServer: { projectId: project, name: "linear" } };
-      yield* serverSettings.updateProjectMcpServer(project, "docs", null);
-      const removed = yield* serverSettings.updateSettings(removal);
-      assert.deepStrictEqual(removed.projectSettingsOverrides[project], {
-        defaultAutoPull: false,
-        mcpServers: {},
-      });
-    }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
-  );
-
-  it.effect(
-    "reads MCP servers pasted into settings.json as written, showing their secrets redacted",
-    () =>
-      Effect.gen(function* () {
-        const serverConfig = yield* ServerConfig.ServerConfig;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
-        // The shape servers' docs and other agents' configs use.
-        const file = JSON.stringify({
-          defaultRuntimeMode: "full-access",
-          mcpServers: {
-            linear: {
-              url: "https://mcp.linear.app/mcp",
-              headers: { Authorization: "Bearer hand-edited" },
-            },
-            gmail: {
-              serverUrl: "https://gmailmcp.googleapis.com/mcp/v1",
-              oauth: { clientId: "client-id", clientSecret: "hand-edited-secret" },
-            },
-            docs: {
-              command: "npx",
-              args: ["-y", "docs-mcp"],
-              env: { DOCS_TOKEN: "${DOCS_TOKEN}" },
-            },
-          },
-          projectSettingsOverrides: {
-            "project-a": { mcpServers: { tracker: { command: "tracker-mcp" } } },
-          },
-        });
-        yield* fileSystem.writeFileString(serverConfig.settingsPath, file);
-
-        const settings = yield* serverSettings.getSettings;
-
-        // The rest of the file still counts.
-        assert.equal(settings.defaultRuntimeMode, "full-access");
-        assert.deepEqual(settings.mcpServers, {
-          linear: {
-            enabled: true,
-            transport: {
-              type: "http",
-              url: "https://mcp.linear.app/mcp",
-              headers: [{ name: "Authorization", value: "Bearer hand-edited", sensitive: true }],
-            },
-          },
-          gmail: {
-            enabled: true,
-            transport: {
-              type: "http",
-              url: "https://gmailmcp.googleapis.com/mcp/v1",
-              headers: [],
-              oauth: {
-                clientId: "client-id",
-                clientSecret: { value: "hand-edited-secret", sensitive: true },
-              },
-            },
-          },
-          docs: {
-            enabled: true,
             transport: {
               type: "stdio",
               command: "npx",

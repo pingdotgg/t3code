@@ -1,5 +1,13 @@
 import type { ThreadId } from "@t2code/contracts/baseSchemas";
-import { injectMcpAppCsp, MCP_APP_MAX_HTML_BYTES, MCP_APP_MIME_TYPE, MCP_APP_RESOURCE_SCHEME, readMcpAppCsp, readMcpAppPermissions, type McpAppReference } from "@t2code/shared/mcpApp";
+import {
+  injectMcpAppCsp,
+  MCP_APP_MAX_HTML_BYTES,
+  MCP_APP_MIME_TYPE,
+  MCP_APP_RESOURCE_SCHEME,
+  readMcpAppCsp,
+  readMcpAppPermissions,
+  type McpAppReference,
+} from "@t2code/shared/mcpApp";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Predicate from "effect/Predicate";

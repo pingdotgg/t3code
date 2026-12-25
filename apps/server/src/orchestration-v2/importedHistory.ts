@@ -1,5 +1,9 @@
 import { EventId, MessageId, TurnItemId, type ThreadId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2ConversationMessage, OrchestrationV2DomainEvent, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 
 /** One message of a conversation that happened before its thread ran here. */

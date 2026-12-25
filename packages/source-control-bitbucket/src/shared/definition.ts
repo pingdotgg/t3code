@@ -4,7 +4,17 @@ import { SettingsSecretValue } from "@t2code/contracts/settingsSecretValue";
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { buildCommitUrl, changeRequestUrlBelow, defineSourceControl, isChangeRequestInProjectRepository, isChangeRequestOnProjectHost, parseChangeRequestPath, parseCommitPath, repositoryUrlFromPagePath, projectChangeRequestHost } from "@t2code/source-control-core/shared/definition";
+import {
+  buildCommitUrl,
+  changeRequestUrlBelow,
+  defineSourceControl,
+  isChangeRequestInProjectRepository,
+  isChangeRequestOnProjectHost,
+  parseChangeRequestPath,
+  parseCommitPath,
+  repositoryUrlFromPagePath,
+  projectChangeRequestHost,
+} from "@t2code/source-control-core/shared/definition";
 import { parseUrl } from "@t2code/shared/url";
 import { icon } from "./icon.ts";
 

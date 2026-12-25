@@ -1,7 +1,12 @@
 // oxlint-disable effecttsgo/global-date -- Clients call this from React handlers and store snapshots, outside an Effect runtime.
 import type { MessageId } from "@t2code/contracts/baseSchemas";
 
-import { messageFoldRunId, threadFeedEntryMatchesSource, type ThreadFeedEntry, type ThreadFeedLatestRun } from "./work-log/threadFeed.ts";
+import {
+  messageFoldRunId,
+  threadFeedEntryMatchesSource,
+  type ThreadFeedEntry,
+  type ThreadFeedLatestRun,
+} from "./work-log/threadFeed.ts";
 
 // A palette message result opens its thread at that message. The thread
 // screen reads the request while it shows that thread, and finishes it once

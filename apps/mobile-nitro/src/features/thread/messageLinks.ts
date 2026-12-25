@@ -1,7 +1,15 @@
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
-import { normalizeMarkdownLinkDestination, parseMarkdownFileLink } from "@t2code/shared/markdownLinks";
-import { guessThreadLinkRef, parseThreadLinkHref, type ThreadLink, threadLinkCandidates } from "@t2code/shared/threadLinks";
+import {
+  normalizeMarkdownLinkDestination,
+  parseMarkdownFileLink,
+} from "@t2code/shared/markdownLinks";
+import {
+  guessThreadLinkRef,
+  parseThreadLinkHref,
+  type ThreadLink,
+  threadLinkCandidates,
+} from "@t2code/shared/threadLinks";
 import { parseWorkflowRunHref, type WorkflowRunLink } from "@t2code/shared/workflowRunLinks";
 
 import { loopbackUrlForDevice } from "../browser/browserTabs.ts";

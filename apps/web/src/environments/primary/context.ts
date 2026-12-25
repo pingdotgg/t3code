@@ -1,4 +1,4 @@
-import type { ExecutionEnvironmentDescriptor } from "@t2code/contracts";
+import type { ExecutionEnvironmentDescriptor } from "@t2code/contracts/environment";
 import * as Effect from "effect/Effect";
 
 import { PrimaryEnvironmentRequestError, retryTransientBootstrap } from "./auth";

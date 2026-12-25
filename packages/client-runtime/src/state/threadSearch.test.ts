@@ -1,5 +1,8 @@
 import { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2SearchThreadsInput, OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2SearchThreadsInput,
+  OrchestrationV2ThreadShell,
+} from "@t2code/contracts/orchestrationV2";
 import type { OrchestrationSearchThreadsResult } from "@t2code/contracts/threadSearch";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -9,7 +12,18 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { searchThreadList } from "./threadList.ts";
 
-import { createThreadSearchResultsAtomFamily, makeThreadOpenLedger, filterSearchableThreads, groupProjectIdsByEnvironment, makeThreadSearchKey, leadFor, nextShownOrder, type ShownOrder, threadSearchMatchKey, threadTitleMatchesQuery } from "./threadSearch.ts";
+import {
+  createThreadSearchResultsAtomFamily,
+  makeThreadOpenLedger,
+  filterSearchableThreads,
+  groupProjectIdsByEnvironment,
+  makeThreadSearchKey,
+  leadFor,
+  nextShownOrder,
+  type ShownOrder,
+  threadSearchMatchKey,
+  threadTitleMatchesQuery,
+} from "./threadSearch.ts";
 
 const envA = EnvironmentId.make("env-a");
 const envB = EnvironmentId.make("env-b");
@@ -201,7 +215,7 @@ describe("searchThreadList", () => {
       },
     ];
     const result = searchThreadList(multiEnvThreads, "beebox auth", new Map(), now, {
-      projectTitleOf: () => "t3code",
+      projectTitleOf: () => "t2code",
       environmentLabelOf: (thread) => (thread.environmentId === envB ? "BeeBox" : "MacBook"),
     });
     expect(result.results.map((thread) => thread.id)).toEqual(["thread-remote"]);

@@ -3,7 +3,13 @@ import { EnvironmentNotRegisteredError } from "@t2code/client-runtime/connection
 import { isTransportConnectionErrorMessage } from "@t2code/client-runtime/errors";
 import { EnvironmentRpcUnavailableError } from "@t2code/client-runtime/rpc";
 import { EnvironmentAuthorizationError } from "@t2code/contracts/auth";
-import { CommandId, EnvironmentId, MessageId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import { OrchestrationDispatchCommandError } from "@t2code/contracts/orchestrationDispatch";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { mSource } from "gt-react-native";
@@ -69,7 +75,17 @@ vi.mock("expo-file-system", () => {
   };
 });
 
-import { decodeQueuedThreadMessage, encodeQueuedThreadMessage, isQueuedThreadCreationSendable, resolveThreadOutboxDeliveryAction, resolveThreadOutboxDispatchStep, resolveThreadOutboxFailureAction, resolveQueuedThreadSettings, shouldRetryThreadOutboxDelivery, type QueuedThreadMessage } from "./thread-outbox-model";
+import {
+  decodeQueuedThreadMessage,
+  encodeQueuedThreadMessage,
+  isQueuedThreadCreationSendable,
+  resolveThreadOutboxDeliveryAction,
+  resolveThreadOutboxDispatchStep,
+  resolveThreadOutboxFailureAction,
+  resolveQueuedThreadSettings,
+  shouldRetryThreadOutboxDelivery,
+  type QueuedThreadMessage,
+} from "./thread-outbox-model";
 import { createThreadOutboxManager, ThreadOutboxManagerError } from "./thread-outbox-manager";
 import { expoThreadOutboxStorage, type ThreadOutboxStorage } from "./thread-outbox-storage";
 

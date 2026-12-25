@@ -1,4 +1,7 @@
-import type { PullRequestReviewGuideExcerpt, PullRequestReviewGuideStop } from "@t2code/contracts/pullRequestReviewGuide";
+import type {
+  PullRequestReviewGuideExcerpt,
+  PullRequestReviewGuideStop,
+} from "@t2code/contracts/pullRequestReviewGuide";
 import type { ReviewGuideGenerationResult } from "@t2code/provider-core/server/textGeneration";
 import { unquoteGitPatchPath } from "@t2code/shared/gitPatchPath";
 

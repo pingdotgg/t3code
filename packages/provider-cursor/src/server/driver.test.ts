@@ -2,7 +2,15 @@ import type { AgentOptions, SDKModel } from "@cursor/sdk";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { MessageId, NodeId, ProjectId, ProviderSessionId, RunAttemptId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  MessageId,
+  NodeId,
+  ProjectId,
+  ProviderSessionId,
+  RunAttemptId,
+  RunId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Fiber from "effect/Fiber";
@@ -17,7 +25,10 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Deferred from "effect/Deferred";
 
-import { DEFAULT_HANDOFF_TOKEN_CAP, handoffBudget } from "@t2code/provider-core/server/handoffBudget";
+import {
+  DEFAULT_HANDOFF_TOKEN_CAP,
+  handoffBudget,
+} from "@t2code/provider-core/server/handoffBudget";
 import * as ProviderEventLoggers from "@t2code/provider-core/server/ProviderEventLoggers";
 import * as TestProviderHost from "@t2code/provider-testing/TestProviderHost";
 import { CursorDriver } from "./driver.ts";

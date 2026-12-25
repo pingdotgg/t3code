@@ -13,7 +13,10 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { type IssueCommentAudience, IssueTrackerKind } from "@t2code/contracts/issue";
-import { IssueTrackerError, type IssueTrackerCredential } from "@t2code/source-control-core/server/IssueTracker";
+import {
+  IssueTrackerError,
+  type IssueTrackerCredential,
+} from "@t2code/source-control-core/server/IssueTracker";
 import * as IssueTrackerHost from "@t2code/source-control-core/server/IssueTrackerHost";
 
 import type { AdfNode } from "./adf.ts";

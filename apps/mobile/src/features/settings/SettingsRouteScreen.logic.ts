@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 
 export function resolveAutoSettleReferenceEnvironmentId(
   environments: ReadonlyArray<{

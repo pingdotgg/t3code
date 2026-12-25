@@ -2,15 +2,11 @@ import { useMessages, useGT } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { useRouter } from "@tanstack/react-router";
 import { useEffect } from "react";
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type ModelSelection,
-  type ProjectId,
-  type ProviderInteractionMode,
-  type RuntimeMode,
-  type ThreadId,
-} from "@t2code/contracts";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import type { ProviderInteractionMode, RuntimeMode } from "@t2code/contracts/providerPolicy";
+import type { ResolvedKeybindingsConfig } from "@t2code/contracts/keybindings";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -20,7 +16,6 @@ import { formatSendLaterLabel } from "@t2code/client-runtime/state/send-later";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { resolveShortcutCommand } from "../../keybindings";
-import type { ResolvedKeybindingsConfig } from "@t2code/contracts";
 import { readEnvironmentScope } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";

@@ -7,10 +7,22 @@ import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Input } from "../ui/input";
 import { Spinner } from "../ui/spinner";
-import { Dialog, DialogPopup, DialogHeader, DialogTitle, DialogDescription, DialogPanel, DialogFooter } from "../ui/dialog";
+import {
+  Dialog,
+  DialogPopup,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogPanel,
+  DialogFooter,
+} from "../ui/dialog";
 import { DeviceHostAvailability } from "../device/DeviceHostAvailability";
 import { useHostConnectionChecks } from "./useHostConnectionChecks";
-import { deviceHostConnectionKey, parseDeviceHostDraft, type DeviceHostCheckTarget } from "./deviceHostConnectionChecks";
+import {
+  deviceHostConnectionKey,
+  parseDeviceHostDraft,
+  type DeviceHostCheckTarget,
+} from "./deviceHostConnectionChecks";
 
 const EXAMPLE_HOST_NAME = "Mac mini";
 

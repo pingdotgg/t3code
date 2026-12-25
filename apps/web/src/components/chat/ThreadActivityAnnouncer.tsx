@@ -6,8 +6,17 @@ import { useMessages } from "gt-react";
 
 import type { TimelineEntry } from "../../session-logic";
 
-import { nextThreadAnnouncement, type ThreadActivitySnapshot, type ThreadAnnouncementMemory } from "@t2code/client-runtime/state/thread-activity-announcement";
-import { nextTurnDetailAnnouncement, NO_TURN_DETAIL, turnDetail, type TurnDetailMemory } from "./turnDetailAnnouncement";
+import {
+  nextThreadAnnouncement,
+  type ThreadActivitySnapshot,
+  type ThreadAnnouncementMemory,
+} from "@t2code/client-runtime/state/thread-activity-announcement";
+import {
+  nextTurnDetailAnnouncement,
+  NO_TURN_DETAIL,
+  turnDetail,
+  type TurnDetailMemory,
+} from "./turnDetailAnnouncement";
 
 // Long enough for a screen reader to finish a short label before the next one.
 const ACTIVITY_GAP_MS = 2_000;

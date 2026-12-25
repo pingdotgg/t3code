@@ -8,7 +8,7 @@ import * as Stream from "effect/Stream";
 import * as Clock from "effect/Clock";
 import * as TestClock from "effect/testing/TestClock";
 import * as FileSystem from "effect/FileSystem";
-import { EnvironmentId } from "../../../../../packages/contracts/src/index.ts";
+import { EnvironmentId } from "../../../../../packages/contracts/src/baseSchemas.ts";
 import * as Config from "../../../../server/src/config.ts";
 import * as Secrets from "../../../../server/src/auth/ServerSecretStore.ts";
 import * as Identity from "../../../../server/src/environment/ServerEnvironment.ts";

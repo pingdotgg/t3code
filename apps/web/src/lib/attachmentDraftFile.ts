@@ -1,4 +1,4 @@
-import { type EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { parseScopedThreadKey } from "@t2code/client-runtime/environment";
 
 import {

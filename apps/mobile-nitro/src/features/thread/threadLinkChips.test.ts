@@ -1,8 +1,21 @@
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { themeColorContrastRatio } from "@t2code/shared/mobileTheme";
 import { describe, expect, it } from "vite-plus/test";
-import { mentionedSkills, mentionLinkPattern, mentionLinksJson, mentionLinkTarget } from "./mentionLinks.logic.ts";
-import { liveThreadLinkMarkdown, messageChipColor, messageTextColor, THREAD_CHIP_ACCENT, threadLinkEntries, threadLinkKey, type ThreadLinkTitle } from "./threadLinkChips.logic.ts";
+import {
+  mentionedSkills,
+  mentionLinkPattern,
+  mentionLinksJson,
+  mentionLinkTarget,
+} from "./mentionLinks.logic.ts";
+import {
+  liveThreadLinkMarkdown,
+  messageChipColor,
+  messageTextColor,
+  THREAD_CHIP_ACCENT,
+  threadLinkEntries,
+  threadLinkKey,
+  type ThreadLinkTitle,
+} from "./threadLinkChips.logic.ts";
 
 const environmentId = EnvironmentId.make("env-a");
 const resolve = (message: unknown) => String(message);

@@ -14,7 +14,7 @@ export class PrivateNetworkListener extends Context.Service<
     /** Listens on exactly these addresses from now on, and returns the ones that work. */
     readonly listen: (addresses: ReadonlyArray<string>) => Effect.Effect<ReadonlySet<string>>;
   }
->()("t3/environment/PrivateNetworkListener") {}
+>()("t2/environment/PrivateNetworkListener") {}
 
 interface OpenListener {
   readonly listener: NodeNet.Server;

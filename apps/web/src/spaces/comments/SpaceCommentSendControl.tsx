@@ -2,7 +2,7 @@ import { useMessages, useGT, T } from "gt-react";
 import { SendIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { spaceCommentThreadChoices } from "@t2code/client-runtime/spaces";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceCommentDispatchMode } from "@t2code/contracts/spaces";
 
 import { Button } from "~/components/ui/button";

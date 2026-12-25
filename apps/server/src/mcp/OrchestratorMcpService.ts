@@ -1,18 +1,101 @@
 import { graphemePrefix } from "@t2code/shared/graphemes";
 
-import { CommandId, MessageId, NodeId, TurnItemId, ThreadId, type RunId, type ProjectId } from "@t2code/contracts/baseSchemas";
+import {
+  CommandId,
+  MessageId,
+  NodeId,
+  TurnItemId,
+  ThreadId,
+  type RunId,
+  type ProjectId,
+} from "@t2code/contracts/baseSchemas";
 import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t2code/contracts/model";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import { sideChatContextThreadId, idleCompactionOf, isOrchestrationV2WorkActive, latestProviderTurnForAttempt, liveQuestionRequestIds, type OrchestrationV2ForceStopThreadResult, type OrchestrationV2Run, type OrchestrationV2Subagent, type OrchestrationV2ThreadProjection, type OrchestrationV2ThreadShell, type OrchestrationV2ThreadLaunchWorkspaceStrategy, type OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
-import { ORCHESTRATOR_MCP_RUNNING_TASK_NEXT, OrchestratorMcpFailure, orchestratorMcpThreadMovedTo, orchestratorMcpThreadReadOnly, type OrchestratorMcpCapabilitiesInput, type OrchestratorMcpCapabilitiesResult, type OrchestratorMcpModelOption, type OrchestratorMcpCreateThreadsInput, type OrchestratorMcpCreateThreadsResult, type OrchestratorMcpCreatedThread, type OrchestratorMcpDelegateTaskInput, type OrchestratorMcpDelegateTaskResult, type OrchestratorMcpDeleteScheduledTaskInput, type OrchestratorMcpRequestSecretInput, type OrchestratorMcpRequestSecretResult, type OrchestratorMcpDeleteScheduledTaskResult, type OrchestratorMcpListScheduledTasksResult, type OrchestratorMcpScheduledTask, type OrchestratorMcpScheduleTaskInput, type OrchestratorMcpScheduleTaskResult, type OrchestratorMcpTarget, type OrchestratorMcpTaskCancelInput, type OrchestratorMcpTaskCancelResult, type OrchestratorMcpUpdateScheduledTaskInput, type OrchestratorMcpListScheduledTasksInput, type OrchestratorMcpThreadDetail, type OrchestratorMcpThreadForceStopInput, type OrchestratorMcpThreadInterruptInput, type OrchestratorMcpThreadInterruptResult, type OrchestratorMcpThreadListInput, type OrchestratorMcpThreadListItem, type OrchestratorMcpThreadListResult, type OrchestratorMcpThreadListRow, type OrchestratorMcpThreadReadInput, type OrchestratorMcpThreadReadResult, type OrchestratorMcpThreadRun, type OrchestratorMcpThreadSendInput, type OrchestratorMcpThreadSendResult, type OrchestratorMcpThreadTimelineItem, type OrchestratorMcpThreadWaitInput, type OrchestratorMcpThreadWaitResult } from "@t2code/contracts/orchestratorMcp";
+import {
+  sideChatContextThreadId,
+  idleCompactionOf,
+  isOrchestrationV2WorkActive,
+  latestProviderTurnForAttempt,
+  liveQuestionRequestIds,
+  type OrchestrationV2ForceStopThreadResult,
+  type OrchestrationV2Run,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadShell,
+  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  type OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
+import {
+  ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
+  OrchestratorMcpFailure,
+  orchestratorMcpThreadMovedTo,
+  orchestratorMcpThreadReadOnly,
+  type OrchestratorMcpCapabilitiesInput,
+  type OrchestratorMcpCapabilitiesResult,
+  type OrchestratorMcpModelOption,
+  type OrchestratorMcpCreateThreadsInput,
+  type OrchestratorMcpCreateThreadsResult,
+  type OrchestratorMcpCreatedThread,
+  type OrchestratorMcpDelegateTaskInput,
+  type OrchestratorMcpDelegateTaskResult,
+  type OrchestratorMcpDeleteScheduledTaskInput,
+  type OrchestratorMcpRequestSecretInput,
+  type OrchestratorMcpRequestSecretResult,
+  type OrchestratorMcpDeleteScheduledTaskResult,
+  type OrchestratorMcpListScheduledTasksResult,
+  type OrchestratorMcpScheduledTask,
+  type OrchestratorMcpScheduleTaskInput,
+  type OrchestratorMcpScheduleTaskResult,
+  type OrchestratorMcpTarget,
+  type OrchestratorMcpTaskCancelInput,
+  type OrchestratorMcpTaskCancelResult,
+  type OrchestratorMcpUpdateScheduledTaskInput,
+  type OrchestratorMcpListScheduledTasksInput,
+  type OrchestratorMcpThreadDetail,
+  type OrchestratorMcpThreadForceStopInput,
+  type OrchestratorMcpThreadInterruptInput,
+  type OrchestratorMcpThreadInterruptResult,
+  type OrchestratorMcpThreadListInput,
+  type OrchestratorMcpThreadListItem,
+  type OrchestratorMcpThreadListResult,
+  type OrchestratorMcpThreadListRow,
+  type OrchestratorMcpThreadReadInput,
+  type OrchestratorMcpThreadReadResult,
+  type OrchestratorMcpThreadRun,
+  type OrchestratorMcpThreadSendInput,
+  type OrchestratorMcpThreadSendResult,
+  type OrchestratorMcpThreadTimelineItem,
+  type OrchestratorMcpThreadWaitInput,
+  type OrchestratorMcpThreadWaitResult,
+} from "@t2code/contracts/orchestratorMcp";
 import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
-import { type ProviderInteractionMode, type RuntimeMode, ProviderRequestKind } from "@t2code/contracts/providerPolicy";
-import { type ScheduledTask, type ScheduledTaskUpsertInput, scheduledTaskEffectiveSendMode, scheduledTaskThreadMode } from "@t2code/contracts/scheduledTask";
+import {
+  type ProviderInteractionMode,
+  type RuntimeMode,
+  ProviderRequestKind,
+} from "@t2code/contracts/providerPolicy";
+import {
+  type ScheduledTask,
+  type ScheduledTaskUpsertInput,
+  scheduledTaskEffectiveSendMode,
+  scheduledTaskThreadMode,
+} from "@t2code/contracts/scheduledTask";
 import { SECRET_REQUEST_UNSAVED_NOTE } from "@t2code/contracts/secretRequest";
-import { isProviderAvailable, type ServerProvider, type ServerProviderModel } from "@t2code/contracts/server";
-import { resolveProjectProviderInstanceEnabled, type ServerSettings as ServerSettingsValues } from "@t2code/contracts/settings";
+import {
+  isProviderAvailable,
+  type ServerProvider,
+  type ServerProviderModel,
+} from "@t2code/contracts/server";
+import {
+  resolveProjectProviderInstanceEnabled,
+  type ServerSettings as ServerSettingsValues,
+} from "@t2code/contracts/settings";
 import { expandAssistantCitationsForProvider } from "@t2code/shared/assistantCitations";
-import { getProviderOptionCurrentValue, selectableProviderOptionChoices, withLegacyUltracodeEffort } from "@t2code/shared/model";
+import {
+  getProviderOptionCurrentValue,
+  selectableProviderOptionChoices,
+  withLegacyUltracodeEffort,
+} from "@t2code/shared/model";
 import { foldSearchText } from "@t2code/shared/path";
 import { backgroundWorkHoldsCompletion } from "@t2code/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t2code/shared/orchestrationV2ThreadError";
@@ -21,7 +104,10 @@ import { resolveModelFavoriteSlug } from "@t2code/shared/serverSettings";
 import { formatThreadLink } from "@t2code/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@t2code/shared/threadPullRequests";
 import { fileChangeOperation } from "@t2code/shared/toolActivity";
-import { normalizeThreadPullRequestKey, visibleThreadPullRequests } from "../sourceControl/threadPullRequests.ts";
+import {
+  normalizeThreadPullRequestKey,
+  visibleThreadPullRequests,
+} from "../sourceControl/threadPullRequests.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -39,10 +125,28 @@ import * as Stream from "effect/Stream";
 import * as ServerConfig from "../config.ts";
 import * as ContextHandoffService from "../orchestration-v2/ContextHandoffService.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import { SUBAGENT_RESULT_TURN_ITEM_TYPES, subagentResultForRun, subagentStopNotice, delegatedTaskProgress, delegatedTaskReportRuns, monitorUpdateRunIds } from "@t2code/provider-core/server/subagentProjection";
-import { DispatchModeLimit, type DispatchModeRefusal } from "../orchestration-v2/DispatchModeLimit.ts";
-import type { ProjectionRecordField, ProjectionRecordFilter } from "../orchestration-v2/ProjectionStore.ts";
-import { delegatedTaskAwaitsWork, delegatedTaskResultRun, delegatedTaskRuns, runOutcome } from "../orchestration-v2/RestartBackgroundNote.ts";
+import {
+  SUBAGENT_RESULT_TURN_ITEM_TYPES,
+  subagentResultForRun,
+  subagentStopNotice,
+  delegatedTaskProgress,
+  delegatedTaskReportRuns,
+  monitorUpdateRunIds,
+} from "@t2code/provider-core/server/subagentProjection";
+import {
+  DispatchModeLimit,
+  type DispatchModeRefusal,
+} from "../orchestration-v2/DispatchModeLimit.ts";
+import type {
+  ProjectionRecordField,
+  ProjectionRecordFilter,
+} from "../orchestration-v2/ProjectionStore.ts";
+import {
+  delegatedTaskAwaitsWork,
+  delegatedTaskResultRun,
+  delegatedTaskRuns,
+  runOutcome,
+} from "../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
 import { firstLineTitle } from "./firstLineTitle.ts";
@@ -55,12 +159,38 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { callerThread, clientModeCeiling, type McpInvocationScope, type McpThreadInvocationScope, requireThreadScope, threadLinkFor } from "./McpInvocationContext.ts";
+import {
+  callerThread,
+  clientModeCeiling,
+  type McpInvocationScope,
+  type McpThreadInvocationScope,
+  requireThreadScope,
+  threadLinkFor,
+} from "./McpInvocationContext.ts";
 import * as SpawnGroup from "./spawnGroup.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
-import { interactionModeRank, refuseAgentModePick, resolveInteractionMode, resolveRuntimeMode, runtimeModeRank, taskPrompt, withoutAgentModePicks } from "./delegatedTaskModes.ts";
-import { assertSendableThread, DEFAULT_WAIT_TIMEOUT_MS, MAX_WAIT_TIMEOUT_MS, assertTargetWithinLimits, isLiveCallerShell, launchCommandId, readableDelegatedTaskId, targetRequired, threadNotFound, validateThreadWaitTimeoutMs } from "./threadAccess.ts";
+import {
+  interactionModeRank,
+  refuseAgentModePick,
+  resolveInteractionMode,
+  resolveRuntimeMode,
+  runtimeModeRank,
+  taskPrompt,
+  withoutAgentModePicks,
+} from "./delegatedTaskModes.ts";
+import {
+  assertSendableThread,
+  DEFAULT_WAIT_TIMEOUT_MS,
+  MAX_WAIT_TIMEOUT_MS,
+  assertTargetWithinLimits,
+  isLiveCallerShell,
+  launchCommandId,
+  readableDelegatedTaskId,
+  targetRequired,
+  threadNotFound,
+  validateThreadWaitTimeoutMs,
+} from "./threadAccess.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";

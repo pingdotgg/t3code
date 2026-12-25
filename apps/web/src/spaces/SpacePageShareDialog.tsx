@@ -4,8 +4,12 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t2code/client-runtime/state/runtime";
-import { SPACE_PAGE_SHARE_TTL_MS, SpacePageShareError } from "@t2code/contracts";
-import type { EnvironmentId, SpacePageShareLink } from "@t2code/contracts";
+import {
+  SPACE_PAGE_SHARE_TTL_MS,
+  SpacePageShareError,
+  type SpacePageShareLink,
+} from "@t2code/contracts/spacePageShare";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceBlockId, SpacePageId, SpaceViewId } from "@t2code/contracts/spaces";
 import * as Schema from "effect/Schema";
 import { Link, useRouter } from "@tanstack/react-router";
@@ -19,7 +23,7 @@ import { useEnvironment } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
 import { spacesEnvironment } from "~/state/spaces";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { formatExpiresInLabel } from "~/timestampFormat";
+import { formatExpiresInLabel } from "@t2code/client-runtime/relative-time";
 import { Button } from "../components/ui/button";
 import {
   Dialog,

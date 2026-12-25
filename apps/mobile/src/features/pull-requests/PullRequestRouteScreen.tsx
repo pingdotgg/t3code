@@ -1,6 +1,17 @@
-import { isFileDiffCollapsed, withFileDiffFold, type FileDiffFoldChoices } from "@t2code/client-runtime/pull-request-diff-fold";
+import {
+  isFileDiffCollapsed,
+  withFileDiffFold,
+  type FileDiffFoldChoices,
+} from "@t2code/client-runtime/pull-request-diff-fold";
 import { updatedAgo } from "@t2code/client-runtime/relative-time";
-import { parsePullRequestAnchor, pullRequestAnchorMatchesUrl, pullRequestDiffPathMatches, pullRequestLinkCommit, resolvePullRequestAnchorRange, resolvePullRequestReviewAnchor } from "@t2code/shared/pullRequestAnchor";
+import {
+  parsePullRequestAnchor,
+  pullRequestAnchorMatchesUrl,
+  pullRequestDiffPathMatches,
+  pullRequestLinkCommit,
+  resolvePullRequestAnchorRange,
+  resolvePullRequestReviewAnchor,
+} from "@t2code/shared/pullRequestAnchor";
 import { pullRequestArtifactDocument } from "@t2code/shared/pullRequestArtifact";
 import { WebView } from "react-native-webview";
 import { T, useGT, useMessages, useLocale, plural, part, select } from "gt-react-native";
@@ -10,13 +21,21 @@ import { pullRequestTabOffset } from "./pullRequestTabScroll";
 import { guideFocusedRows, type GuideDiffFocus } from "@t2code/client-runtime/review-guide-tour";
 import { PullRequestGuideContent } from "./guide/PullRequestGuideScreen";
 import { useReviewGuidesEnabled } from "./guide/useReviewGuide";
-import { filterPullRequestActivity, type ActivityFilter } from "@t2code/client-runtime/pull-request-activity-filter";
+import {
+  filterPullRequestActivity,
+  type ActivityFilter,
+} from "@t2code/client-runtime/pull-request-activity-filter";
 import { PullRequestActivityFilters } from "./PullRequestActivityFilters";
 import { usePullRequestActivityFilter } from "./usePullRequestActivityFilter";
 import type { LegendListRef } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import Animated from "react-native-reanimated";
-import { PR_ROW_LAYOUT, PR_ROW_ENTER, PR_ROW_EXIT, PR_POSITION_LAYOUT } from "./pullRequestAnimations";
+import {
+  PR_ROW_LAYOUT,
+  PR_ROW_ENTER,
+  PR_ROW_EXIT,
+  PR_POSITION_LAYOUT,
+} from "./pullRequestAnimations";
 import { canPerformPullRequestAction } from "@t2code/client-runtime/pull-request-actions";
 import { openOnProviderLabel, PR_ACTION_ICONS, pullRequestActionLabel } from "./pullRequestActions";
 import * as Clipboard from "expo-clipboard";
@@ -28,21 +47,41 @@ import { usePullRequestDescription } from "./usePullRequestDescription";
 import { usePullRequestAction } from "./usePullRequestAction";
 import { annotatePullRequestDiff, reviewPosition } from "./pullRequestDiffComments";
 import { usePullRequestFileFilter } from "./usePullRequestFileFilter";
-import { handlePullRequestDiffDebugEvent, pullRequestDiffInitialPosition } from "./pullRequestDiffDebug";
+import {
+  handlePullRequestDiffDebugEvent,
+  pullRequestDiffInitialPosition,
+} from "./pullRequestDiffDebug";
 import { usePullRequestDiffHighlightFiles } from "./usePullRequestDiffHighlightFiles";
 import { isTestChangedFile } from "@t2code/shared/changedFileKind";
-import { useFocusEffect, useNavigation, useRoute, type StaticScreenProps } from "@react-navigation/native";
+import {
+  useFocusEffect,
+  useNavigation,
+  useRoute,
+  type StaticScreenProps,
+} from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { pullRequestArtifactPage, type PullRequestArtifactPage, type PullRequestArtifactSelection } from "@t2code/client-runtime/state/pull-requests";
+import {
+  pullRequestArtifactPage,
+  type PullRequestArtifactPage,
+  type PullRequestArtifactSelection,
+} from "@t2code/client-runtime/state/pull-requests";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
-import { pullRequestReviewKey, reviewDraftReplacement } from "@t2code/client-runtime/pull-request-review-drafts";
+import {
+  pullRequestReviewKey,
+  reviewDraftReplacement,
+} from "@t2code/client-runtime/pull-request-review-drafts";
 import { pullRequestReferenceHostTarget } from "@t2code/client-runtime/change-request-links";
 import { scopeProjectRef } from "@t2code/client-runtime/environment";
 import { workflowRunsAboutPullRequest } from "@t2code/client-runtime/workflows";
 import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
-import { pullRequestConversationThreads, type PullRequestDetail, type PullRequestListEntry, type PullRequestSummary } from "@t2code/contracts/pullRequest";
+import {
+  pullRequestConversationThreads,
+  type PullRequestDetail,
+  type PullRequestListEntry,
+  type PullRequestSummary,
+} from "@t2code/contracts/pullRequest";
 import { PullRequestOverviewLoading } from "./PullRequestOverviewLoading";
 import { copyPullRequestLink, sharePullRequestLink } from "./pullRequestLink";
 import { pullRequestStatus } from "./pullRequestStatus";
@@ -74,27 +113,58 @@ import { useProject } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { SourceControlAppAccessNotice } from "./SourceControlAppAccessNotice";
 import { usePullToRefresh } from "../../state/use-pull-to-refresh";
-import { resolveNativeReviewDiffView, type NativeReviewDiffViewHandle, type NativeReviewDiffViewProps } from "../diffs/nativeReviewDiffSurface";
-import { getCachedNativeReviewDiffData, NATIVE_REVIEW_DIFF_CONTENT_WIDTH } from "../review/nativeReviewDiffAdapter";
+import {
+  resolveNativeReviewDiffView,
+  type NativeReviewDiffViewHandle,
+  type NativeReviewDiffViewProps,
+} from "../diffs/nativeReviewDiffSurface";
+import {
+  getCachedNativeReviewDiffData,
+  NATIVE_REVIEW_DIFF_CONTENT_WIDTH,
+} from "../review/nativeReviewDiffAdapter";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useAppearanceCodeSurface } from "../settings/appearance/useAppearanceCodeSurface";
 import { useNativeReviewDiffBridge } from "../review/useNativeReviewDiffBridge";
 import { pullRequestTimelineRows } from "./PullRequestTimeline";
-import { PullRequestActionToolbar, PullRequestCardGroup, PullRequestCardRow, usePullRequestVerticalControls } from "./PullRequestControls";
-import { pullRequestParams, pullRequestTarget as requestTarget, usePullRequestDiff, usePullRequestDiffEntry, type PullRequestDiffParams, type PullRequestParams } from "./usePullRequestDiff";
-import { PullRequestAvatar, PullRequestDiffStats, PullRequestReadStatus } from "./PullRequestPresentation";
+import {
+  PullRequestActionToolbar,
+  PullRequestCardGroup,
+  PullRequestCardRow,
+  usePullRequestVerticalControls,
+} from "./PullRequestControls";
+import {
+  pullRequestParams,
+  pullRequestTarget as requestTarget,
+  usePullRequestDiff,
+  usePullRequestDiffEntry,
+  type PullRequestDiffParams,
+  type PullRequestParams,
+} from "./usePullRequestDiff";
+import {
+  PullRequestAvatar,
+  PullRequestDiffStats,
+  PullRequestReadStatus,
+} from "./PullRequestPresentation";
 import { usePullRequestFilesSection } from "./PullRequestFiles";
 import { usePullRequestMaintainerEdits } from "./usePullRequestMaintainerEdits";
 import { PullRequestDescription } from "./PullRequestDescription";
 import { PullRequestMediaVisibleContext } from "./PullRequestMedia";
 import { PullRequestMarkdown, PullRequestMarkdownRepository } from "./PullRequestMarkdown";
-import { PullRequestStatusMenu, PullRequestChecksRow, PullRequestBranchRow, PullRequestReviewersRow } from "./PullRequestStatusRows";
+import {
+  PullRequestStatusMenu,
+  PullRequestChecksRow,
+  PullRequestBranchRow,
+  PullRequestReviewersRow,
+} from "./PullRequestStatusRows";
 import { PullRequestMergeControls } from "./PullRequestMergeControls";
 import { PullRequestStackCard } from "./PullRequestStackCard";
 import { usePullRequestStack, type PullRequestStackState } from "./usePullRequestStack";
 import { usePullRequestEnvironmentFallback } from "./usePullRequestEnvironmentFallback";
 import { subscribePullRequestFileJump } from "./pullRequestFileJump";
-import { pullRequestAuthenticationSettingsProvider, sourceControlClients } from "@t2code/client-runtime/source-control-clients";
+import {
+  pullRequestAuthenticationSettingsProvider,
+  sourceControlClients,
+} from "@t2code/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
 

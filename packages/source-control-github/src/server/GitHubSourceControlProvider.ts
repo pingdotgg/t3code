@@ -1,6 +1,13 @@
 import { TrimmedNonEmptyString, trimAsciiWhitespace } from "@t2code/contracts/baseSchemas";
 import { requireSettingsSecretLiteral } from "@t2code/contracts/settingsSecretValue";
-import { SourceControlFailureReason, SourceControlProviderKind, SourceControlProviderError, type ChangeRequest, type SourceControlProviderDiscoveryItem, type SourceControlRepositoryCloneUrls } from "@t2code/contracts/sourceControl";
+import {
+  SourceControlFailureReason,
+  SourceControlProviderKind,
+  SourceControlProviderError,
+  type ChangeRequest,
+  type SourceControlProviderDiscoveryItem,
+  type SourceControlRepositoryCloneUrls,
+} from "@t2code/contracts/sourceControl";
 import * as Cache from "effect/Cache";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -27,18 +34,49 @@ import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubChangeRequestTemplate from "./gitHubChangeRequestTemplate.ts";
 import * as GitHubGraphQlClient from "./gitHubGraphQlClient.ts";
-import { normalizeGitHubPullRequestRecord, type NormalizedGitHubPullRequestRecord } from "./gitHubPullRequests.ts";
-import { gitHubApiHostForRemote, parseFetchRemotes, parseGitHubRepositorySelector, parsePullRequestReference, resolveGitHubRepository, type GitHubRepositoryLocator } from "./gitHubRepositoryResolution.ts";
+import {
+  normalizeGitHubPullRequestRecord,
+  type NormalizedGitHubPullRequestRecord,
+} from "./gitHubPullRequests.ts";
+import {
+  gitHubApiHostForRemote,
+  parseFetchRemotes,
+  parseGitHubRepositorySelector,
+  parsePullRequestReference,
+  resolveGitHubRepository,
+  type GitHubRepositoryLocator,
+} from "./gitHubRepositoryResolution.ts";
 import * as SourceControlRateLimit from "@t2code/source-control-core/server/SourceControlRateLimit";
-import { effectiveGitHubAccount, findAuthenticatedGitHubAccount, parseGitHubAuthStatus, type GitHubAuthStatusAccount } from "./gitHubAuthStatus.ts";
+import {
+  effectiveGitHubAccount,
+  findAuthenticatedGitHubAccount,
+  parseGitHubAuthStatus,
+  type GitHubAuthStatusAccount,
+} from "./gitHubAuthStatus.ts";
 import * as SourceControlProvider from "@t2code/source-control-core/server/SourceControlProvider";
-import { combinedAuthOutput, firstSafeAuthLine, probeSourceControlProvider, providerAuth, type SourceControlAuthProbeInput, type SourceControlCliDiscoverySpec, type SourceControlManagedCliDiscoverySpec } from "@t2code/source-control-core/server/discovery";
+import {
+  combinedAuthOutput,
+  firstSafeAuthLine,
+  probeSourceControlProvider,
+  providerAuth,
+  type SourceControlAuthProbeInput,
+  type SourceControlCliDiscoverySpec,
+  type SourceControlManagedCliDiscoverySpec,
+} from "@t2code/source-control-core/server/discovery";
 import * as SourceControlHost from "@t2code/source-control-core/server/SourceControlHost";
-import { parseGitRemoteHost, readSourceControlHostSettings, unknownRemoteProvider } from "@t2code/source-control-core/shared/definition";
+import {
+  parseGitRemoteHost,
+  readSourceControlHostSettings,
+  unknownRemoteProvider,
+} from "@t2code/source-control-core/shared/definition";
 
 import * as GitHubClient from "../shared/definition.ts";
 import { makeGhProcess } from "./gitHubCliProcess.ts";
-import { PullRequestByNumber, PullRequestNode, PullRequestsByHead } from "./sourceControlProvider.graphql.ts";
+import {
+  PullRequestByNumber,
+  PullRequestNode,
+  PullRequestsByHead,
+} from "./sourceControlProvider.graphql.ts";
 
 // Decode rows separately to isolate malformed PRs within shared documents.
 const LenientPullRequestsByHead = GraphQL.query(PullRequestsByHead.name, {

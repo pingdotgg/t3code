@@ -1,14 +1,23 @@
 import { useAtomValue } from "@effect/atom-react";
-import { RelayConnectionRegistration, RelayConnectionTarget } from "@t2code/client-runtime/connection";
+import {
+  RelayConnectionRegistration,
+  RelayConnectionTarget,
+} from "@t2code/client-runtime/connection";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import type { RelayClientEnvironmentRecord, RelayEnvironmentStatusResponse } from "@t2code/contracts/relay";
+import type {
+  RelayClientEnvironmentRecord,
+  RelayEnvironmentStatusResponse,
+} from "@t2code/contracts/relay";
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import { useMessages } from "gt-react-native";
 import * as Option from "effect/Option";
 import { useCallback, useMemo } from "react";
 
 import { environmentCatalog } from "../../connection/catalog";
-import { connectPairingUrl as connectPairingUrlAtom, updateBearerConnection } from "../../connection/onboarding";
+import {
+  connectPairingUrl as connectPairingUrlAtom,
+  updateBearerConnection,
+} from "../../connection/onboarding";
 import { useWorkspaceEnvironments } from "../../state/workspace";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";

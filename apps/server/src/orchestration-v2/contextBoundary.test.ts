@@ -1,10 +1,27 @@
 import { assert, describe, it } from "@effect/vitest";
-import { MessageId, ProviderThreadId, RunId, ScheduledTaskId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2ProviderThread, OrchestrationV2Run, OrchestrationV2ThreadProjection, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import {
+  MessageId,
+  ProviderThreadId,
+  RunId,
+  ScheduledTaskId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
+import type {
+  OrchestrationV2ProviderThread,
+  OrchestrationV2Run,
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 
-import { contextBoundaryOrdinal, providerThreadsRetiredByCompaction, scheduledRunTaskId, turnItemsSinceContextBoundary } from "./contextBoundary.ts";
+import {
+  contextBoundaryOrdinal,
+  providerThreadsRetiredByCompaction,
+  scheduledRunTaskId,
+  turnItemsSinceContextBoundary,
+} from "./contextBoundary.ts";
 
 const now = DateTime.makeUnsafe("2026-12-16T00:00:00.000Z");
 const instanceId = ProviderInstanceId.make("claude");

@@ -1,6 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
-import { isAtomCommandInterrupted, runAtomCommand, atomCommandFailureMessage } from "@t2code/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  atomCommandFailureMessage,
+} from "@t2code/client-runtime/state/runtime";
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
 import type { HomeWidget } from "@t2code/contracts/homeWidget";
 import * as Cause from "effect/Cause";

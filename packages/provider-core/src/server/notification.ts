@@ -1,6 +1,13 @@
 import { graphemePrefix } from "@t2code/shared/graphemes";
 import type { ThreadId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2ConversationMessage, OrchestrationV2Notification, OrchestrationV2NotificationSource, OrchestrationV2Subagent, OrchestrationV2ThreadReference, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2Notification,
+  OrchestrationV2NotificationSource,
+  OrchestrationV2Subagent,
+  OrchestrationV2ThreadReference,
+  OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
 
 type NotificationOutcome = OrchestrationV2Notification["outcome"];
 

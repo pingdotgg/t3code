@@ -1,6 +1,20 @@
 import type { ProjectIconColor } from "@t2code/contracts/project";
-import { BUILT_IN_THEMES, T2_CHAT_THEME, T2_CODE_LIGHT_THEME_COLORS, T2_CODE_DARK_THEME_COLORS, getThemeColorsForAppearance, MOBILE_DEFAULT_THEME_ID, MOBILE_THEME_IDS as SHARED_MOBILE_THEME_IDS, type MobileThemeId as SharedMobileThemeId, type ThemeAppearance, type ThemeColors } from "@t2code/shared/themePalettes";
-import { STANDARD_THEME_PREVIEW_COLORS, type ThemePreviewColors } from "@t2code/shared/themePreview";
+import {
+  BUILT_IN_THEMES,
+  T2_CHAT_THEME,
+  T2_CODE_LIGHT_THEME_COLORS,
+  T2_CODE_DARK_THEME_COLORS,
+  getThemeColorsForAppearance,
+  MOBILE_DEFAULT_THEME_ID,
+  MOBILE_THEME_IDS as SHARED_MOBILE_THEME_IDS,
+  type MobileThemeId as SharedMobileThemeId,
+  type ThemeAppearance,
+  type ThemeColors,
+} from "@t2code/shared/themePalettes";
+import {
+  STANDARD_THEME_PREVIEW_COLORS,
+  type ThemePreviewColors,
+} from "@t2code/shared/themePreview";
 
 export const PROJECT_ICON_COLORS: Record<ProjectIconColor, string> = {
   gray: "#6b7280",

@@ -10,8 +10,8 @@ import type {
   PullRequestOverviewThread,
   PullRequestState,
   PullRequestThreadComment,
-} from "@t3tools/contracts/pullRequest";
-import type { ProviderCheck } from "@t3tools/source-control-core/server/PullRequestProvider";
+} from "@t2code/contracts/pullRequest";
+import type { ProviderCheck } from "@t2code/source-control-core/server/PullRequestProvider";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -390,7 +390,7 @@ export const toCommit = (commit: typeof Commit.Type, baseUrl: string): PullReque
   ],
 });
 
-/** Bitbucket's emoticon shortcuts for the reactions T3 Code offers. */
+/** Bitbucket's emoticon shortcuts for the reactions T2 Code offers. */
 export const REACTION_EMOTICON: Readonly<Record<PullRequestReactionContent, string>> = {
   "thumbs-up": "thumbsup",
   "thumbs-down": "thumbsdown",

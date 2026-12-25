@@ -1,18 +1,31 @@
 import { useEffect } from "react";
 import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t2code/contracts/chatAttachment";
+import {
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+} from "@t2code/contracts/chatAttachment";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
-import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t2code/contracts";
 import { makeThreadRequestsResolvedAnnouncer } from "@t2code/client-runtime/state/thread-requests";
 import { PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES } from "@t2code/client-runtime/text-paste";
 import { expect, it, vi } from "vite-plus/test";
 import { act, render } from "../../../test/render";
-import { type ComposerImageAttachment, DraftId, composerTargetKey, useComposerDraftStore } from "../../composerDraftStore";
+import {
+  type ComposerImageAttachment,
+  DraftId,
+  composerTargetKey,
+  useComposerDraftStore,
+} from "../../composerDraftStore";
 import { questionAttachmentDraftId } from "../../questionAttachments";
 import { readComposerImageBytes } from "./composerAttachmentFiles";
 import { MAX_COMPRESSIBLE_SOURCE_BYTES } from "../../lib/imageCompression";
-import { getPreparingComposerImages, useSubmitAfterPreparingImages } from "./preparingComposerImages";
-import { type LocalFilePathFallbackEntry, useComposerAttachmentIntake } from "./useComposerAttachmentIntake";
+import {
+  getPreparingComposerImages,
+  useSubmitAfterPreparingImages,
+} from "./preparingComposerImages";
+import {
+  type LocalFilePathFallbackEntry,
+  useComposerAttachmentIntake,
+} from "./useComposerAttachmentIntake";
 
 const compression = vi.hoisted(() => ({ prepare: vi.fn() }));
 vi.mock("../../lib/imageCompression", async (importOriginal) => ({

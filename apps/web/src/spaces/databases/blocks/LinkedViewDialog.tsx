@@ -1,5 +1,5 @@
 import { T } from "gt-react";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceDatabaseId, SpaceId } from "@t2code/contracts/spaces";
 
 import {

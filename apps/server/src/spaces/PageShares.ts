@@ -1,5 +1,8 @@
-import type { SpacePageShare, SpaceSharedPage } from "@t2code/contracts";
-import { SpacePageShareId } from "@t2code/contracts";
+import {
+  type SpacePageShare,
+  type SpaceSharedPage,
+  SpacePageShareId,
+} from "@t2code/contracts/spacePageShare";
 import * as C from "@t2code/contracts/spaces";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

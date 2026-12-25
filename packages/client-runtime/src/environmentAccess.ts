@@ -19,15 +19,15 @@ import {
   AuthTerminalReadScope,
   type ServerAuthSessionMethod,
   sessionGrantsScope,
-} from "@t3tools/contracts/auth";
-import type { AuthSessionId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
-import type { ServerDirectEndpoint } from "@t3tools/contracts/server";
-import { createAdvertisedEndpoint } from "@t3tools/shared/advertisedEndpoint";
-import { isLocalLoopbackHost, isWildcardHost } from "@t3tools/shared/hostClassification";
-import { setPairingTokenOnUrl } from "@t3tools/shared/remote";
-import { parseUrl } from "@t3tools/shared/url";
-import { sessionPermissionsUnavailableMessage } from "@t3tools/shared/authScopeOptions";
+} from "@t2code/contracts/auth";
+import type { AuthSessionId, EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { AdvertisedEndpoint } from "@t2code/contracts/remoteAccess";
+import type { ServerDirectEndpoint } from "@t2code/contracts/server";
+import { createAdvertisedEndpoint } from "@t2code/shared/advertisedEndpoint";
+import { isLocalLoopbackHost, isWildcardHost } from "@t2code/shared/hostClassification";
+import { setPairingTokenOnUrl } from "@t2code/shared/remote";
+import { parseUrl } from "@t2code/shared/url";
+import { sessionPermissionsUnavailableMessage } from "@t2code/shared/authScopeOptions";
 import * as DateTime from "effect/DateTime";
 import { mSource, msg, part as gtPart, plural, type M } from "gt-i18n";
 
@@ -39,10 +39,10 @@ import {
   directAddressKind,
   isLearned,
   routeHttpBaseUrl,
-  T3_CONNECT_NAME,
+  T2_CONNECT_NAME,
 } from "./connection/routes.ts";
 
-// Sessions T3 Connect minted for a device signed in to the linked account.
+// Sessions T2 Connect minted for a device signed in to the linked account.
 const CLOUD_CONNECT_SESSION_SUBJECT = "cloud-connect";
 
 export interface AccessPairingLink {
@@ -116,7 +116,7 @@ function toAccessClientSession(clientSession: AuthClientSession): AccessClientSe
 
 export interface EnvironmentAccessLists {
   readonly pairingLinks: ReadonlyArray<AccessPairingLink>;
-  /** T3 Connect devices waiting for approval, which are listed apart from pairing links. */
+  /** T2 Connect devices waiting for approval, which are listed apart from pairing links. */
   readonly connectDeviceRequests: ReadonlyArray<AccessPairingLink>;
   readonly clientSessions: ReadonlyArray<AccessClientSession>;
   /** Null on older servers, which cannot hold devices for approval. */
@@ -182,7 +182,7 @@ export const isClientSessionLive = (
 ): boolean => session.current || session.connected;
 
 /**
- * Whether "revoke all others" has anything to revoke: another session, or an approved T3 Connect
+ * Whether "revoke all others" has anything to revoke: another session, or an approved T2 Connect
  * device, which can sign in again without one. The server spares only the device whose key signed
  * the asking session. Null lists, or a null key, are unknown, and then a revoke is offered.
  */
@@ -200,7 +200,7 @@ export const isConnectClientSession = (session: Pick<AccessClientSession, "subje
   session.subject === CLOUD_CONNECT_SESSION_SUBJECT;
 
 /**
- * Whether "revoke all others" cuts off T3 Connect devices, which may sign straight back in. While
+ * Whether "revoke all others" cuts off T2 Connect devices, which may sign straight back in. While
  * the lists are unknown, it may.
  */
 export function revokesConnectDevices(
@@ -241,7 +241,7 @@ export function revokeClientConsequence(
     ? msg("It needs a new pairing link to connect again.")
     : approvalRequired === true
       ? msg("It needs approval to connect again.")
-      : msg("It can sign back in through T3 Connect, because approval is off.");
+      : msg("It can sign back in through T2 Connect, because approval is off.");
   return [...scope, resolve(returns)].join(" ");
 }
 
@@ -492,7 +492,7 @@ export function resolveAdvertisedEndpointPairingUrl(
 
 /** Whether `url` names the same machine on another device, rather than that device itself. */
 function namesThisMachineElsewhere(url: URL): boolean {
-  // The packaged desktop window loads from t3code://app, which no other device can open.
+  // The packaged desktop window loads from t2code://app, which no other device can open.
   if (
     (url.protocol !== "http:" && url.protocol !== "https:") ||
     isLocalLoopbackHost(url.hostname) ||
@@ -596,7 +596,7 @@ export function selectPairingShareOption<
 /**
  * Where another device can reach an environment this client is only connected to, for clients that
  * do not run on its machine. The address in use comes first, since it answers right now; then what
- * the server reports, what the user paired, and its T3 Connect address. Addresses that would name
+ * the server reports, what the user paired, and its T2 Connect address. Addresses that would name
  * the other device itself are left out, so the list can be empty.
  */
 export function connectedPairingEndpoints(
@@ -643,7 +643,7 @@ export function connectedPairingEndpoints(
       url.origin,
       createAdvertisedEndpoint({
         id: `connected:${url.origin}`,
-        label: relay ? T3_CONNECT_NAME : addressLabelText(kind, httpBaseUrl, resolve),
+        label: relay ? T2_CONNECT_NAME : addressLabelText(kind, httpBaseUrl, resolve),
         provider: { id: "connected", label: "connected", kind: "core", isAddon: false },
         httpBaseUrl,
         reachability: kind === "tailnet" || kind === "vpn" ? "private-network" : kind,

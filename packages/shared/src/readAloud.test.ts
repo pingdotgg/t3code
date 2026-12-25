@@ -233,9 +233,9 @@ it("locates a spoken word by markdown range and by its repeats in the block", ()
     ["| 1 | 2 | 12 |\n| - | - | - |", "12", 0],
     ["Log\\\nin with your Login", "Login", 0],
     ["See https://example.com/docs/setup then run setup", "setup", 1],
-    ["See http://localhost:3773/threads/env/setup then run setup", "setup", 0],
+    ["See http://localhost:3772/threads/env/setup then run setup", "setup", 0],
   ] as const) {
-    const split = readAloudSpeech(reply, true, { appOrigins: ["http://localhost:3773"] });
+    const split = readAloudSpeech(reply, true, { appOrigins: ["http://localhost:3772"] });
     const at = split.text.lastIndexOf(word);
     expect(readAloudPosition(split, at, at + word.length)?.word.cue).toEqual({
       text: word,
@@ -674,10 +674,10 @@ it("reads a path that is a link's label as written, since the label shows as the
 });
 
 it("reads a drive path in prose as a file only where the host shows it as one", () => {
-  const markdown = "Open C:\\Users\\me\\.t3\\shot.png and C:/work/a.ts:3 too";
+  const markdown = "Open C:\\Users\\me\\.t2\\shot.png and C:/work/a.ts:3 too";
   expect(readAloudText(markdown, false)).toBe("Open shot.png and a.ts line 3 too.");
   expect(readAloudText(markdown, false, { windowsDrivePaths: false })).toBe(
-    "Open C:\\Users\\me\\.t3\\shot.png and C:/work/a.ts:3 too.",
+    "Open C:\\Users\\me\\.t2\\shot.png and C:/work/a.ts:3 too.",
   );
 });
 

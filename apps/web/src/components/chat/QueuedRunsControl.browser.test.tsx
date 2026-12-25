@@ -1,7 +1,6 @@
 import { RegistryContext } from "@effect/atom-react";
 import type { EnvironmentThreadState } from "@t2code/client-runtime/state/threads";
 import { RunId } from "@t2code/contracts/baseSchemas";
-import { RunId } from "@t2code/contracts";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as Atom from "effect/reactivity/Atom";

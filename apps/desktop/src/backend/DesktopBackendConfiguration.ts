@@ -2,7 +2,11 @@ import * as NodeOS from "node:os";
 
 import { parsePersistedServerObservabilitySettings } from "@t2code/shared/serverSettings";
 import { currentDesktopBootstrapToken } from "@t2code/shared/desktopBootstrapToken";
-import { DESKTOP_READINESS_CHALLENGE_PARAM, DESKTOP_READINESS_PROOF_PATH, isValidDesktopReadinessProof } from "@t2code/shared/desktopReadinessProof";
+import {
+  DESKTOP_READINESS_CHALLENGE_PARAM,
+  DESKTOP_READINESS_PROOF_PATH,
+  isValidDesktopReadinessProof,
+} from "@t2code/shared/desktopReadinessProof";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

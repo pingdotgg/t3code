@@ -1,8 +1,18 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Test key generation (Ed25519/P-256/RSA) needs Node crypto.
 import * as NodeCrypto from "node:crypto";
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
-import type { RelayAgentActivityState, RelayEnvironmentLinkScope, RelayManagedEndpointOrigin } from "@t2code/contracts/relay";
-import { RELAY_ACTIVITY_PUBLISH_TYP, RELAY_HOST_REQUEST_TYP, RELAY_LINK_PROOF_TYP, RELAY_MANAGED_TUNNEL_RECOVERY_TYP, signRelayJwt } from "@t2code/shared/relayJwt";
+import type {
+  RelayAgentActivityState,
+  RelayEnvironmentLinkScope,
+  RelayManagedEndpointOrigin,
+} from "@t2code/contracts/relay";
+import {
+  RELAY_ACTIVITY_PUBLISH_TYP,
+  RELAY_HOST_REQUEST_TYP,
+  RELAY_LINK_PROOF_TYP,
+  RELAY_MANAGED_TUNNEL_RECOVERY_TYP,
+  signRelayJwt,
+} from "@t2code/shared/relayJwt";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 

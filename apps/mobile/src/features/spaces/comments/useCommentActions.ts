@@ -1,6 +1,6 @@
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import {
   SpaceMutationId,
   type SpaceCommentDispatchInput,

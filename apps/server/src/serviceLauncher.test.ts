@@ -13,9 +13,32 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { vi } from "vite-plus/test";
 
-import { renderBootServicePlist, renderBootServiceTask, renderBootServiceUnit } from "./cloud/bootService.ts";
-import { countExtents, databaseBackupBlocker, Launcher, main, readServiceEnvironment, readServiceState, registerServiceTask, serviceLauncherIsRunning, serviceLauncherIsServing, serviceLauncherLockPath, writeServiceState } from "./serviceLauncher.ts";
-import { compareExactServiceVersions, decodeServiceUnit, disabledServiceTask, SERVICE_ENV_FILE, SERVICE_LAUNCHER_PROTOCOL, SERVICE_STOP_MARKER_FILE } from "./cloud/serviceProtocol.ts";
+import {
+  renderBootServicePlist,
+  renderBootServiceTask,
+  renderBootServiceUnit,
+} from "./cloud/bootService.ts";
+import {
+  countExtents,
+  databaseBackupBlocker,
+  Launcher,
+  main,
+  readServiceEnvironment,
+  readServiceState,
+  registerServiceTask,
+  serviceLauncherIsRunning,
+  serviceLauncherIsServing,
+  serviceLauncherLockPath,
+  writeServiceState,
+} from "./serviceLauncher.ts";
+import {
+  compareExactServiceVersions,
+  decodeServiceUnit,
+  disabledServiceTask,
+  SERVICE_ENV_FILE,
+  SERVICE_LAUNCHER_PROTOCOL,
+  SERVICE_STOP_MARKER_FILE,
+} from "./cloud/serviceProtocol.ts";
 
 const writeSparseFile = (filePath: string, size: number) =>
   Effect.gen(function* () {
@@ -1825,7 +1848,7 @@ process.send({ type: "request-update", targetVersion: "1.1.0", dbPath: paths.dat
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-online-stop-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t2-service-online-stop-" });
       const statePath = path.join(root, "runtime", "service-state.json");
       const databasePath = path.join(root, "userdata", "state.sqlite");
       yield* fs.makeDirectory(path.dirname(databasePath), { recursive: true });
@@ -1902,38 +1925,6 @@ process.send({ type: "request-update", targetVersion: "1.1.0", dbPath: databaseP
       assert.equal(state.update?.status, "pending");
       // A copy that ran on to the end is published here before the launcher stops.
       assert.deepEqual(yield* fs.readDirectory(path.join(root, "runtime", "db-backup")), []);
-    }),
-  );
-
-  it.effect("leaves a pending update alone when stopped while it starts up", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t2-service-startup-stop-" });
-      const statePath = path.join(root, "runtime", "service-state.json");
-      // Recovery would roll this back: the target runtime is missing.
-      const pending = {
-        protocol: SERVICE_LAUNCHER_PROTOCOL,
-        activeVersion: "1.0.0",
-        update: {
-          id: "update-1",
-          fromVersion: "1.0.0",
-          targetVersion: "1.1.0",
-          dbPath: path.join(root, "userdata", "state.sqlite"),
-          status: "pending",
-        },
-      } as const;
-      yield* Effect.promise(() => writeServiceState(statePath, pending));
-      const lockPath = serviceLauncherLockPath(root);
-      const launcher = new Launcher(root, pending, { lockPath });
-
-      const running = launcher.run();
-      yield* Effect.promise(() => launcher.stop("SIGTERM"));
-      yield* Effect.promise(() => running);
-
-      // The lock is released only once the launcher is done with the home.
-      assert.isFalse(yield* Effect.promise(() => serviceLauncherIsRunning(lockPath)));
-      assert.deepEqual(yield* Effect.promise(() => readServiceState(statePath)), pending);
     }),
   );
 

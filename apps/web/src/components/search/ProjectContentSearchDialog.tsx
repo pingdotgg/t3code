@@ -1,7 +1,6 @@
 import { Spinner } from "~/components/ui/spinner";
 import { AuthFilesystemReadScope } from "@t2code/contracts/auth";
 import type { ProjectContentMatch } from "@t2code/contracts/project";
-import { AuthFilesystemReadScope, type ProjectContentMatch } from "@t2code/contracts";
 
 import { plural, T, useGT, useMessages } from "gt-react";
 import { useState, type ReactNode } from "react";
@@ -12,7 +11,10 @@ import { useRenderedAppearance, useTheme } from "~/hooks/useTheme";
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useProjectContentSearch } from "~/state/queries";
-import { contentSearchFileCount, groupContentMatches } from "@t2code/client-runtime/project-content-search";
+import {
+  contentSearchFileCount,
+  groupContentMatches,
+} from "@t2code/client-runtime/project-content-search";
 import { projectPanelPath } from "@t2code/client-runtime/project-entry-path";
 import { readEnvironmentScope } from "~/state/session";
 

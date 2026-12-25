@@ -8,12 +8,20 @@ import { SubagentPaneHeader } from "./SideThreadPane";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { type LinkedThreadSurface, linkedThreadTitle } from "../../linkedThreadSurface";
 import { useEnvironmentLabel } from "../../state/environments";
-import { linkedThreadItemSource, useConnectLinkedEnvironment, useLinkedThreadView } from "../../state/linkedThreadView";
+import {
+  linkedThreadItemSource,
+  useConnectLinkedEnvironment,
+  useLinkedThreadView,
+} from "../../state/linkedThreadView";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
 import { ComposerSurface } from "./ComposerSurface";
-import { ReadOnlyComposerBar, ReadOnlyComposerLead, ReadOnlyComposerStatus } from "./ReadOnlyComposerBar";
+import {
+  ReadOnlyComposerBar,
+  ReadOnlyComposerLead,
+  ReadOnlyComposerStatus,
+} from "./ReadOnlyComposerBar";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import type { MessagesTimelineHistoryControls } from "./MessagesTimeline";

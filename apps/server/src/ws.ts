@@ -1,31 +1,129 @@
-import { AcpRegistryOperationError, type AcpRegistryDisableProviderInput, type AcpRegistryListProvidersInput, type AcpRegistrySetProviderInput } from "@t2code/contracts/acpRegistry";
+import {
+  AcpRegistryOperationError,
+  type AcpRegistryDisableProviderInput,
+  type AcpRegistryListProvidersInput,
+  type AcpRegistrySetProviderInput,
+} from "@t2code/contracts/acpRegistry";
 import { AgentToolsListError } from "@t2code/contracts/agentTools";
 import type { ApplicationStoredEvent } from "@t2code/contracts/applicationEvent";
-import { AssetWorkspaceContextNotFoundError, AssetWorkspaceContextResolutionError, SOURCE_CONTROL_MEDIA_ASSET } from "@t2code/contracts/assets";
-import { authScopeResponse, AuthAccessStreamError, AuthOrchestrationOperateScope, AuthTerminalOperateScope, AuthProvidersManageScope, AuthSettingsWriteScope, EnvironmentAuthorizationError, type AuthAccessStreamEvent, type AuthEnvironmentScope } from "@t2code/contracts/auth";
-import { CommandId, AuthSessionId, ClientConnectionMethod, ClientDeviceType, ClientOs, ClientSurface, ClientWebDeployment, RpcClientId, ThreadId, type MessageId } from "@t2code/contracts/baseSchemas";
-import { PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES, ChatAttachmentId, PersistChatAttachmentsError } from "@t2code/contracts/chatAttachment";
-import { OrchestrationGetFullThreadDiffError, OrchestrationGetTurnDiffError } from "@t2code/contracts/checkpointDiff";
+import {
+  AssetWorkspaceContextNotFoundError,
+  AssetWorkspaceContextResolutionError,
+  SOURCE_CONTROL_MEDIA_ASSET,
+} from "@t2code/contracts/assets";
+import {
+  authScopeResponse,
+  AuthAccessStreamError,
+  AuthOrchestrationOperateScope,
+  AuthTerminalOperateScope,
+  AuthProvidersManageScope,
+  AuthSettingsWriteScope,
+  EnvironmentAuthorizationError,
+  type AuthAccessStreamEvent,
+  type AuthEnvironmentScope,
+} from "@t2code/contracts/auth";
+import {
+  CommandId,
+  AuthSessionId,
+  ClientConnectionMethod,
+  ClientDeviceType,
+  ClientOs,
+  ClientSurface,
+  ClientWebDeployment,
+  RpcClientId,
+  ThreadId,
+  type MessageId,
+} from "@t2code/contracts/baseSchemas";
+import {
+  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+  ChatAttachmentId,
+  PersistChatAttachmentsError,
+} from "@t2code/contracts/chatAttachment";
+import {
+  OrchestrationGetFullThreadDiffError,
+  OrchestrationGetTurnDiffError,
+} from "@t2code/contracts/checkpointDiff";
 import type { EditorId, FileManagerRevealKind } from "@t2code/contracts/editor";
-import { type ExecutionEnvironmentCapabilities, ORCHESTRATION_PROTOCOL_QUERY_PARAM, CLIENT_CAPABILITIES_QUERY_PARAM, HTTP_USAGE_LIMIT_SOURCES_CAPABILITY, SETTINGS_SECRET_REFERENCES_CAPABILITY, ORCHESTRATION_PROTOCOL_VERSION } from "@t2code/contracts/environment";
+import {
+  type ExecutionEnvironmentCapabilities,
+  ORCHESTRATION_PROTOCOL_QUERY_PARAM,
+  CLIENT_CAPABILITIES_QUERY_PARAM,
+  HTTP_USAGE_LIMIT_SOURCES_CAPABILITY,
+  SETTINGS_SECRET_REFERENCES_CAPABILITY,
+  ORCHESTRATION_PROTOCOL_VERSION,
+} from "@t2code/contracts/environment";
 import { type FilesystemBrowseFailure, FilesystemBrowseError } from "@t2code/contracts/filesystem";
-import { GitCommandError, type GitActionProgressEvent, type GitManagerServiceError, type GitRunStackedActionInput, type GitRunStackedActionResult } from "@t2code/contracts/git";
+import {
+  GitCommandError,
+  type GitActionProgressEvent,
+  type GitManagerServiceError,
+  type GitRunStackedActionInput,
+  type GitRunStackedActionResult,
+} from "@t2code/contracts/git";
 import type { ResolvedKeybindingsConfig } from "@t2code/contracts/keybindings";
 import { OrchestrationDispatchCommandError } from "@t2code/contracts/orchestrationDispatch";
 import type { OrchestrationProjectShell } from "@t2code/contracts/orchestrationProject";
-import { type OrchestrationV2Command, type OrchestrationV2SearchThreadInput, type OrchestrationV2ThreadProjection, type OrchestrationV2GetArchivedShellSnapshotInput, type OrchestrationV2ShellSnapshot, type OrchestrationV2ShellStreamItem, type OrchestrationV2ThreadStreamItem, OrchestrationV2SearchThreadError, ORCHESTRATION_V2_WS_METHODS, OrchestrationV2DispatchCommandError, OrchestrationV2GetShellSnapshotError, OrchestrationV2GetThreadProjectionError, OrchestrationV2ThreadLaunchError } from "@t2code/contracts/orchestrationV2";
+import {
+  type OrchestrationV2Command,
+  type OrchestrationV2SearchThreadInput,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2GetArchivedShellSnapshotInput,
+  type OrchestrationV2ShellSnapshot,
+  type OrchestrationV2ShellStreamItem,
+  type OrchestrationV2ThreadStreamItem,
+  OrchestrationV2SearchThreadError,
+  ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2DispatchCommandError,
+  OrchestrationV2GetShellSnapshotError,
+  OrchestrationV2GetThreadProjectionError,
+  OrchestrationV2ThreadLaunchError,
+} from "@t2code/contracts/orchestrationV2";
 import type { DiscoveredLocalServerList } from "@t2code/contracts/preview";
-import { type ProjectEntriesFailure, type ProjectFileFailure, type ProjectFileOperation, type ProjectMutation, ProjectListEntriesError, ProjectReadFileError, ProjectSearchContentsError, ProjectSearchEntriesError, ProjectWriteFileError, ProjectMutationError } from "@t2code/contracts/project";
+import {
+  type ProjectEntriesFailure,
+  type ProjectFileFailure,
+  type ProjectFileOperation,
+  type ProjectMutation,
+  ProjectListEntriesError,
+  ProjectReadFileError,
+  ProjectSearchContentsError,
+  ProjectSearchEntriesError,
+  ProjectWriteFileError,
+  ProjectMutationError,
+} from "@t2code/contracts/project";
 import { ProviderUploadFeedbackError } from "@t2code/contracts/provider";
 import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
 import { ProviderSetupError } from "@t2code/contracts/providerSetup";
 import type { UsageLimitSourceSnapshot } from "@t2code/contracts/providerUsageLimits";
 import type { PullRequestRef } from "@t2code/contracts/pullRequest";
-import { RelayClientInstallFailedError, type RelayClientInstallProgressEvent } from "@t2code/contracts/relayClient";
+import {
+  RelayClientInstallFailedError,
+  type RelayClientInstallProgressEvent,
+} from "@t2code/contracts/relayClient";
 import { type RpcScopeAuthorization, WS_METHODS, WsRpcGroup } from "@t2code/contracts/rpc";
 import type { ScheduledTaskListResult } from "@t2code/contracts/scheduledTask";
-import { type CompactServerConfig, type ServerConfig as ClientServerConfig, type ServerConfigStreamEvent, type ServerDirectEndpoint, type ServerTelemetryStatus, type ServerLifecycleStreamEvent, type ServerProvider, compactProviderModelCapabilities, serverConfigSnapshotDigest, serverConfigSnapshotUnchangedEvent, serverProviderCheckStamps, serverProviderDeltas, usageLimitSourceCheckStamps } from "@t2code/contracts/server";
-import { CLIENT_LABS_SETTING_KEYS, SERVER_SETTINGS_DEFAULTS_DIGEST, diffServerSettingsWire, encodeSparseServerSettings, type ServerSettings as ContractServerSettings } from "@t2code/contracts/settings";
+import {
+  type CompactServerConfig,
+  type ServerConfig as ClientServerConfig,
+  type ServerConfigStreamEvent,
+  type ServerDirectEndpoint,
+  type ServerTelemetryStatus,
+  type ServerLifecycleStreamEvent,
+  type ServerProvider,
+  compactProviderModelCapabilities,
+  serverConfigSnapshotDigest,
+  serverConfigSnapshotUnchangedEvent,
+  serverProviderCheckStamps,
+  serverProviderDeltas,
+  usageLimitSourceCheckStamps,
+} from "@t2code/contracts/server";
+import {
+  CLIENT_LABS_SETTING_KEYS,
+  SERVER_SETTINGS_DEFAULTS_DIGEST,
+  diffServerSettingsWire,
+  encodeSparseServerSettings,
+  type ServerSettings as ContractServerSettings,
+} from "@t2code/contracts/settings";
 import type { TerminalMetadataStreamEvent } from "@t2code/contracts/terminal";
 import { OrchestrationSearchThreadsError } from "@t2code/contracts/threadSearch";
 import { WorkflowRequestError } from "@t2code/contracts/workflow";
@@ -34,7 +132,10 @@ import * as NodeCrypto from "node:crypto";
 import * as FeatureFlags from "@t2code/shared/FeatureFlags";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as HttpObservability from "@t2code/shared/httpObservability";
-import { KEYBINDINGS_DEFAULTS_DIGEST, extractKeybindingOverrides } from "@t2code/shared/keybindings";
+import {
+  KEYBINDINGS_DEFAULTS_DIGEST,
+  extractKeybindingOverrides,
+} from "@t2code/shared/keybindings";
 import * as Context from "effect/Context";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -47,7 +148,6 @@ import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
-
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Base64 from "effect/encoding/Base64";
@@ -72,7 +172,6 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as RpcServer from "effect/rpc/RpcServer";
-
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
@@ -96,18 +195,66 @@ import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
-import { SHELL_EVENT_BATCH_SIZE, applyShellStreamWireOptions, bufferShellLiveStream, coalesceShellApplicationEvents, composeShellStreamWithEnrichment, dedupeShellEnrichment, loadOlderSettledThreadsPage, loadShellSnapshotParts, guardShellChains, shellStreamItemFromEnrichmentRefresh, shellStreamItemFromThreadShell, shellStreamItemsFromInitialSnapshot, loadSubscriberShellSnapshot, planShellResume, resumeIdentityRoots, shellStreamItemsFromResumeSnapshot, shouldPublishShellApplicationEvent, skipUnchangedThreadShells, toShellApplicationEvent, type ShellApplicationEvent } from "./orchestration-v2/ShellStream.ts";
+import {
+  SHELL_EVENT_BATCH_SIZE,
+  applyShellStreamWireOptions,
+  bufferShellLiveStream,
+  coalesceShellApplicationEvents,
+  composeShellStreamWithEnrichment,
+  dedupeShellEnrichment,
+  loadOlderSettledThreadsPage,
+  loadShellSnapshotParts,
+  guardShellChains,
+  shellStreamItemFromEnrichmentRefresh,
+  shellStreamItemFromThreadShell,
+  shellStreamItemsFromInitialSnapshot,
+  loadSubscriberShellSnapshot,
+  planShellResume,
+  resumeIdentityRoots,
+  shellStreamItemsFromResumeSnapshot,
+  shouldPublishShellApplicationEvent,
+  skipUnchangedThreadShells,
+  toShellApplicationEvent,
+  type ShellApplicationEvent,
+} from "./orchestration-v2/ShellStream.ts";
 import { shellReplayFromChanges } from "./orchestration-v2/ShellChangeLog.ts";
-import { ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION, ProjectionStoreThreadNotFoundError } from "./orchestration-v2/ProjectionStore.ts";
-import { coalesceLiveUpdatedEvents, coalesceThreadLiveStream } from "./orchestration-v2/ThreadLiveEventCoalescer.ts";
-import { buildBoundedThreadStreamSnapshot, decideThreadResume, isThreadReplayRawPayloadSafe, threadReplayEncodedBytes, THREAD_RESUME_MAX_REPLAY_EVENTS, withLiveTextDeltas } from "./orchestration-v2/ThreadStream.ts";
-import { buildBoundedThreadProjection, THREAD_HISTORY_PAGE_POLICY, THREAD_HISTORY_SNAPSHOT_ROW_LIMIT } from "./orchestration-v2/threadHistoryPaging.ts";
-import { compactThreadStreamItemForWire, makeLiveBodyDeduper, omitProjectionCheckpointFilesForWire, projectDomainEventForWire, projectThreadProjectionForWire, threadStreamEventItem } from "./orchestration-v2/WireProjection.ts";
+import {
+  ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
+  ProjectionStoreThreadNotFoundError,
+} from "./orchestration-v2/ProjectionStore.ts";
+import {
+  coalesceLiveUpdatedEvents,
+  coalesceThreadLiveStream,
+} from "./orchestration-v2/ThreadLiveEventCoalescer.ts";
+import {
+  buildBoundedThreadStreamSnapshot,
+  decideThreadResume,
+  isThreadReplayRawPayloadSafe,
+  threadReplayEncodedBytes,
+  THREAD_RESUME_MAX_REPLAY_EVENTS,
+  withLiveTextDeltas,
+} from "./orchestration-v2/ThreadStream.ts";
+import {
+  buildBoundedThreadProjection,
+  THREAD_HISTORY_PAGE_POLICY,
+  THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+} from "./orchestration-v2/threadHistoryPaging.ts";
+import {
+  compactThreadStreamItemForWire,
+  makeLiveBodyDeduper,
+  omitProjectionCheckpointFilesForWire,
+  projectDomainEventForWire,
+  projectThreadProjectionForWire,
+  threadStreamEventItem,
+} from "./orchestration-v2/WireProjection.ts";
 import { dedupeSnapshotBodies } from "@t2code/shared/orchestrationV2DedupedBodies";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
-import { dispatchErrorCode, userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErrors.ts";
+import {
+  dispatchErrorCode,
+  userFacingDispatchErrorMessage,
+} from "./orchestration-v2/UserFacingErrors.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
@@ -138,7 +285,11 @@ import * as DeviceService from "./device/DeviceService.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import { issueAssetUrl } from "./assets/AssetAccess.ts";
-import { attachmentRelativePath, chatAttachmentStableKey, createDeterministicAttachmentId } from "./attachmentStore.ts";
+import {
+  attachmentRelativePath,
+  chatAttachmentStableKey,
+  createDeterministicAttachmentId,
+} from "./attachmentStore.ts";
 import { parseBase64DataUrl } from "./imageMime.ts";
 import { deletePendingAttachment, issueAttachmentUploadUrl } from "./assets/AttachmentUpload.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
@@ -148,7 +299,6 @@ import * as LayoutCommandApprovalWrites from "./workspace/LayoutCommandApprovalW
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import * as KnownWorkspaces from "./workspace/KnownWorkspaces.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
-import { issueProjectFileUploadUrl } from "./workspace/WorkspaceFileUpload.ts";
 import { readWorkflowScript } from "./orchestration-v2/workflowScriptQuery.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
@@ -168,13 +318,6 @@ import * as ProjectCloneTracker from "./project/ProjectCloneTracker.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
-import * as SpacesService from "./spaces/SpacesService.ts";
-import * as SpaceFormLinkService from "./spaces/FormLinkService.ts";
-import * as SpacePageShareService from "./spaces/PageShareService.ts";
-import * as SpacesRpc from "./spaces/Rpc.ts";
-import * as CommentDispatchService from "./spaces/CommentDispatchService.ts";
-import * as SpaceAgentService from "./spaces/agent/SpaceAgentService.ts";
-import * as SpaceBookmarkService from "./spaces/bookmarks/SpaceBookmarkService.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as DefectReporter from "./observability/DefectReporter.ts";
@@ -220,13 +363,26 @@ import { isDirectRouteRequest, isTailscalePeerRequest } from "./auth/utils.ts";
 import * as SourceControlRateLimit from "@t2code/source-control-core/server/SourceControlRateLimit";
 import { isNetworkPath } from "@t2code/shared/path";
 import * as RelayClient from "@t2code/shared/relayClient";
-import { parseSocketAckWindow, SOCKET_ACK_WINDOW_QUERY_PARAM, SOCKET_FRAME_PARTS_QUERY_PARAM, splitLargeSocketFrames } from "@t2code/shared/socketFrameParts";
+import {
+  parseSocketAckWindow,
+  SOCKET_ACK_WINDOW_QUERY_PARAM,
+  SOCKET_FRAME_PARTS_QUERY_PARAM,
+  splitLargeSocketFrames,
+} from "@t2code/shared/socketFrameParts";
 import { isTelemetryIdHash } from "@t2code/shared/telemetryId";
 import { sameUsageLimitCommandCoverage, withUsageLimitsCommands } from "@t2code/shared/usageLimits";
 import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import { requestUrl } from "./requestUrl.ts";
+import { issueProjectFileUploadUrl } from "./workspace/WorkspaceFileUpload.ts";
+import * as SpacesService from "./spaces/SpacesService.ts";
+import * as SpaceFormLinkService from "./spaces/FormLinkService.ts";
+import * as SpacePageShareService from "./spaces/PageShareService.ts";
+import * as SpacesRpc from "./spaces/Rpc.ts";
+import * as CommentDispatchService from "./spaces/CommentDispatchService.ts";
+import * as SpaceAgentService from "./spaces/agent/SpaceAgentService.ts";
+import * as SpaceBookmarkService from "./spaces/bookmarks/SpaceBookmarkService.ts";
 
 const CONFIG_DISCOVERY_TIMEOUT = Duration.seconds(5);
 const isProviderUploadFeedbackError = Schema.is(ProviderUploadFeedbackError);
@@ -418,13 +574,25 @@ export const withLateConfigDiscovery = <E, R>(
           case "providerStatuses":
             return [{ ...current, providers: event.payload.providers }, [event]];
           case "settingsUpdatedWithLabel": {
-            const { settings, ...telemetryStatus } = event.event.payload;
+            const { settings, spaces: nextSpaces, ...telemetryStatus } = event.event.payload;
+            let environment = current.environment;
+            if (nextSpaces !== undefined) {
+              const { spaces: _spaces, ...capabilities } = environment.capabilities;
+              environment = {
+                ...environment,
+                capabilities: {
+                  ...capabilities,
+                  ...(nextSpaces === null ? {} : { spaces: nextSpaces }),
+                },
+              };
+            }
             const updated = {
               ...current,
               settings,
+              environment,
               observability: { ...current.observability, ...telemetryStatus },
             };
-            if (event.label === current.environment.label) return [updated, [event.event]];
+            if (event.label === environment.label) return [updated, [event.event]];
             // Clients read the environment's label from snapshots, so a rename resends one.
             const next = {
               ...updated,
@@ -1170,7 +1338,9 @@ const ServerWsRpcGroup = WsRpcGroup.omit(
   .middleware(RpcInstrumentation.RpcInstrumentation);
 
 type ServerWsRpc = RpcGroup.Rpcs<typeof ServerWsRpcGroup>;
+type SpacesWsRpc = Extract<ServerWsRpc, { readonly _tag: `spaces.${string}` }>;
 const serverWsRpcs = Array.from(ServerWsRpcGroup.requests.values());
+const isSpacesWsRpc = (rpc: ServerWsRpc): rpc is SpacesWsRpc => rpc._tag.startsWith("spaces.");
 
 const pickServerWsRpcGroup = <const Tags extends ReadonlyArray<ServerWsRpc["_tag"]>>(
   tags: Tags,
@@ -1267,7 +1437,7 @@ type RemainingWsRpc = Exclude<ServerWsRpc, { readonly _tag: ExtractedWsRpcTag }>
 
 // RpcGroup.toLayer derives each handler's requirements by scanning every RPC in
 // the group, so its type cost grows with handlers × RPCs. Register remaining
-// handlers in two disjoint groups to stay below TypeScript's instantiation limit.
+// handlers in disjoint groups to stay below TypeScript's instantiation limit.
 const SPLIT_WS_RPC_PREFIXES = [
   "server",
   "pullRequests",
@@ -2781,7 +2951,14 @@ export const layerServerConfigWsRpc = (options: {
               const settingsUpdates = Stream.merge(
                 settingsChanges.pipe(
                   Stream.tap((settings) => Ref.set(lastSettings, settings)),
-                  Stream.map((settings) => ({ settings, extra: {} })),
+                  Stream.mapEffect((settings) =>
+                    (settings.spacesEnabled
+                      ? spacesService
+                          .getCapability(environmentDescriptor.environmentId)
+                          .pipe(Effect.orElseSucceed(() => null))
+                      : Effect.succeed(null)
+                    ).pipe(Effect.map((spaces) => ({ settings, extra: { spaces } }))),
+                  ),
                 ),
                 telemetryUpdates,
               ).pipe(
@@ -2795,6 +2972,20 @@ export const layerServerConfigWsRpc = (options: {
                     ),
                     ...extra,
                   },
+                })),
+              );
+              const environmentLabelUpdates = serverSettings.streamChanges.pipe(
+                Stream.map((settings) => settings.environmentLabel),
+                Stream.changes,
+                Stream.mapEffect((environmentLabel) =>
+                  serverEnvironment
+                    .setEnvironmentLabel(environmentLabel)
+                    .pipe(Effect.andThen(serverEnvironment.getDescriptor)),
+                ),
+                Stream.map((environment) => ({
+                  version: 1 as const,
+                  type: "environmentLabelUpdated" as const,
+                  payload: { label: environment.label },
                 })),
                 // The snapshot already carried this label; only later changes are news.
                 Stream.dropWhile((event) => event.payload.label === environmentDescriptor.label),
@@ -2874,7 +3065,7 @@ export const layerServerConfigWsRpc = (options: {
     }),
   );
 
-const layerServerLifecycleAndTelemetryWsRpc = (currentSessionId: AuthSessionId) =>
+export const layerServerLifecycleAndTelemetryWsRpc = (currentSessionId: AuthSessionId) =>
   ServerLifecycleAndTelemetryWsRpcGroup.toLayer(
     Effect.gen(function* () {
       const analytics = yield* AnalyticsService.AnalyticsService;
@@ -3193,7 +3384,7 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
   }),
 );
 
-const layerOrchestrationDispatchWsRpc = (options: {
+export const layerOrchestrationDispatchWsRpc = (options: {
   readonly currentSession: EnvironmentAuth.AuthenticatedSession;
   readonly clientAnalyticsProps: Readonly<Record<string, unknown>>;
 }) =>
@@ -3297,7 +3488,7 @@ const layerOrchestrationDispatchWsRpc = (options: {
     }),
   );
 
-const layerVcsStatusAndWorkspaceWsRpc = VcsStatusAndWorkspaceWsRpcGroup.toLayer(
+export const layerVcsStatusAndWorkspaceWsRpc = VcsStatusAndWorkspaceWsRpcGroup.toLayer(
   Effect.gen(function* () {
     const vcsStatusBroadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
     const review = yield* ReviewService.ReviewService;
@@ -3320,7 +3511,7 @@ const layerVcsStatusAndWorkspaceWsRpc = VcsStatusAndWorkspaceWsRpcGroup.toLayer(
   }),
 );
 
-const layerTerminalWsRpc = TerminalWsRpcGroup.toLayer(
+export const layerTerminalWsRpc = TerminalWsRpcGroup.toLayer(
   Effect.gen(function* () {
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
     const terminalManager = yield* TerminalManager.TerminalManager;

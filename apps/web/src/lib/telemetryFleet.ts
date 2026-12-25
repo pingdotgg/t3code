@@ -1,10 +1,10 @@
-import type { ServerTelemetryStatus } from "@t3tools/contracts/server";
+import type { ServerTelemetryStatus } from "@t2code/contracts/server";
 import {
   isTelemetryTierBelow,
   CLIENT_LABS_SETTING_KEYS,
   isTelemetryTier,
   type TelemetryTier,
-} from "@t3tools/contracts/settings";
+} from "@t2code/contracts/settings";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 
@@ -79,7 +79,7 @@ export const primaryTelemetryLockAtom = Atom.make(
 
 // The lock level from the last session, for the time before the own computer reports again: a
 // saved remote computer can connect first. Storage can be blocked, which only drops this.
-const LOCK_TIER_KEY = "t3code:telemetry-primary-lock";
+const LOCK_TIER_KEY = "t2code:telemetry-primary-lock";
 const readStoredLockTier = (): TelemetryTier | undefined => {
   try {
     const stored = window.localStorage.getItem(LOCK_TIER_KEY);

@@ -1,9 +1,17 @@
-import type { AssetCreateUrlInput, AssetCreateUrlResult, AssetImageDimensions, AssetResource } from "@t2code/contracts/assets";
+import type {
+  AssetCreateUrlInput,
+  AssetCreateUrlResult,
+  AssetImageDimensions,
+  AssetResource,
+} from "@t2code/contracts/assets";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ProjectCloneSnapshot } from "@t2code/contracts/projectClone";
 import { mediaMimeTypeFromExtension } from "@t2code/shared/mediaPreview";
 import { isWindowsAbsolutePath } from "@t2code/shared/path";
-import { getProjectFaviconResourceKey, isProjectFaviconFallbackUrl } from "@t2code/shared/projectFavicon";
+import {
+  getProjectFaviconResourceKey,
+  isProjectFaviconFallbackUrl,
+} from "@t2code/shared/projectFavicon";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

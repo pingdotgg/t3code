@@ -1,16 +1,53 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { AuthAccessWriteScope } from "@t2code/contracts/auth";
-import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { type ConnectionRouteKind, connectionRouteId, connectionRouteKind, connectionRouteLabelText, connectionRoutes, routeHttpBaseUrl } from "@t2code/client-runtime/connection";
-import { ANOTHER_ADDRESS, linkableMachines, offersLinkedEnvironments } from "@t2code/client-runtime/link-request";
+import {
+  type ConnectionRouteKind,
+  connectionRouteId,
+  connectionRouteKind,
+  connectionRouteLabelText,
+  connectionRoutes,
+  routeHttpBaseUrl,
+} from "@t2code/client-runtime/connection";
+import {
+  ANOTHER_ADDRESS,
+  linkableMachines,
+  offersLinkedEnvironments,
+} from "@t2code/client-runtime/link-request";
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import type { PeerLinkHealth } from "@t2code/client-runtime/state/peerLinks";
-import { AuthAccessWriteScope, type EnvironmentId } from "@t2code/contracts";
+import { AuthAccessWriteScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { useGT, useMessages, plural, part, n } from "gt-react";
-import { AppWindowIcon, ArrowUpDownIcon, CheckIcon, CircleHelpIcon, CloudIcon, GlobeIcon, MaximizeIcon, MinusIcon, PlusIcon, SearchIcon, TriangleAlertIcon, UnfoldVerticalIcon, FoldVerticalIcon, XIcon } from "lucide-react";
-import { memo, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, useContext, useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  AppWindowIcon,
+  ArrowUpDownIcon,
+  CheckIcon,
+  CircleHelpIcon,
+  CloudIcon,
+  GlobeIcon,
+  MaximizeIcon,
+  MinusIcon,
+  PlusIcon,
+  SearchIcon,
+  TriangleAlertIcon,
+  UnfoldVerticalIcon,
+  FoldVerticalIcon,
+  XIcon,
+} from "lucide-react";
+import {
+  memo,
+  type FocusEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { isElectron } from "~/env";
@@ -20,7 +57,12 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
-import { type EnvironmentPresentation, useEnvironments, useRelayEnvironmentDiscovery, useRetainedRelayEnvironments } from "~/state/environments";
+import {
+  type EnvironmentPresentation,
+  useEnvironments,
+  useRelayEnvironmentDiscovery,
+  useRetainedRelayEnvironments,
+} from "~/state/environments";
 import { environmentIdsKey } from "~/state/environmentAtomList";
 import { peerLinkEnvironment, peerLinkListsAtom, usePeerLinkHosts } from "~/state/peerLinks";
 import { formatEnvironmentQueryError } from "~/state/query";
@@ -34,8 +76,63 @@ import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { buildFleetGraph, anchorFleetView, fitFleetLayout, fleetCanvasHeight, FLEET_CLIENT_NODE_ID, fleetDrawnLinkId, fleetEnvironmentNodeId, fleetFocusRects, fleetLinkAction, fleetLinkOffer, fleetMoreNodeId, fleetNeighborhood, fleetNodesInBox, fleetSearch, fleetLayoutWidth, fleetShapeKey, fleetStackPartial, fleetStacks, fleetTwoWayLinks, type FleetArrow, type FleetColumn, type FleetDirection, type FleetEnvironmentInput, type FleetEnvironmentNode, type FleetFocus, type FleetFoldGroup, type FleetGraph, type FleetHeldView, type FleetLayout, type FleetLinkAction, type FleetLinkEdge, type FleetLinkOffer, type FleetNode, type FleetRect, type FleetRouteEdge, type FleetRouteState, type FleetStack, type FleetViewTransform, isLinkEdge, isRouteEdge, layoutFleetGraph, linkNeedsAttention, linkTroubleRank, worseLinkHealth, zoomFleetView, nextFleetNode } from "@t2code/client-runtime/environments-map";
-import { AccessMeter, accessLevel, FleetDetails, type FleetDetailsProps, HealthGlyph, healthLabel, healthTone } from "./EnvironmentsMapDetails";
+import {
+  buildFleetGraph,
+  anchorFleetView,
+  fitFleetLayout,
+  fleetCanvasHeight,
+  FLEET_CLIENT_NODE_ID,
+  fleetDrawnLinkId,
+  fleetEnvironmentNodeId,
+  fleetFocusRects,
+  fleetLinkAction,
+  fleetLinkOffer,
+  fleetMoreNodeId,
+  fleetNeighborhood,
+  fleetNodesInBox,
+  fleetSearch,
+  fleetLayoutWidth,
+  fleetShapeKey,
+  fleetStackPartial,
+  fleetStacks,
+  fleetTwoWayLinks,
+  type FleetArrow,
+  type FleetColumn,
+  type FleetDirection,
+  type FleetEnvironmentInput,
+  type FleetEnvironmentNode,
+  type FleetFocus,
+  type FleetFoldGroup,
+  type FleetGraph,
+  type FleetHeldView,
+  type FleetLayout,
+  type FleetLinkAction,
+  type FleetLinkEdge,
+  type FleetLinkOffer,
+  type FleetNode,
+  type FleetRect,
+  type FleetRouteEdge,
+  type FleetRouteState,
+  type FleetStack,
+  type FleetViewTransform,
+  isLinkEdge,
+  isRouteEdge,
+  layoutFleetGraph,
+  linkNeedsAttention,
+  linkTroubleRank,
+  worseLinkHealth,
+  zoomFleetView,
+  nextFleetNode,
+} from "@t2code/client-runtime/environments-map";
+import {
+  AccessMeter,
+  accessLevel,
+  FleetDetails,
+  type FleetDetailsProps,
+  HealthGlyph,
+  healthLabel,
+  healthTone,
+} from "./EnvironmentsMapDetails";
 import { LinkEnvironmentDialog, type LinkEnvironmentPrefill } from "./LinkedEnvironmentsSettings";
 import { LinkSeveralEnvironmentsDialog } from "./LinkSeveralEnvironments";
 import { savedBackendStatus } from "./SavedEnvironmentRows";

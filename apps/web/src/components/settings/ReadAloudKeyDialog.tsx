@@ -1,4 +1,7 @@
-import { configuredSecretSources, secretRequestReference } from "@t2code/client-runtime/secret-request";
+import {
+  configuredSecretSources,
+  secretRequestReference,
+} from "@t2code/client-runtime/secret-request";
 import { hasFeatureFlag } from "@t2code/client-runtime/state/server";
 import { getCloudSpeechKeys, setCloudSpeechKey } from "@t2code/client-runtime/voice-input";
 import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t2code/contracts/auth";
@@ -15,7 +18,15 @@ import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
 import type { EnvironmentPresentation } from "../../state/environments";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import { Button } from "../ui/button";
-import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { useCloudRead } from "./CloudVoiceConfiguration";

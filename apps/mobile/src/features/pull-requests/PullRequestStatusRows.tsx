@@ -2,8 +2,7 @@ import { parsePullRequestAnchor } from "@t2code/shared/pullRequestAnchor";
 import { usePullRequestConnected } from "./usePullRequestConnected";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
-import type { PullRequestAction, PullRequestDetail } from "@t3tools/contracts/pullRequest";
-import type { PullRequestAction, PullRequestDetail } from "@t2code/contracts";
+import type { PullRequestAction, PullRequestDetail } from "@t2code/contracts/pullRequest";
 import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import Animated from "react-native-reanimated";
@@ -23,7 +22,14 @@ import { composerPullRequests } from "../../state/pull-requests";
 import { useEnvironmentQuery } from "../../state/query";
 import { allowedPullRequestUpdateMethods } from "@t2code/client-runtime/pull-request-actions";
 import { PR_ACTION_ICONS, pullRequestActionLabel } from "./pullRequestActions";
-import { checkStatus, isFailingCheck, pullRequestBranchSummary, pullRequestChecksSummary, pullRequestReviewSummary, pullRequestStatus } from "./pullRequestStatus";
+import {
+  checkStatus,
+  isFailingCheck,
+  pullRequestBranchSummary,
+  pullRequestChecksSummary,
+  pullRequestReviewSummary,
+  pullRequestStatus,
+} from "./pullRequestStatus";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
 import { usePullRequestAction } from "./usePullRequestAction";
 import { usePullRequestAgentActions } from "./usePullRequestAgentActions";

@@ -1,12 +1,40 @@
-import { TurnItemId, NodeId, MessageId, ProviderThreadId, ProviderSessionId, ProviderTurnId, RunAttemptId, RunId, RuntimeRequestId } from "@t2code/contracts/baseSchemas";
-import { WORKSPACE_MISSING_ERROR_CODE, type OrchestrationV2RunStatus, type OrchestrationV2RuntimeRequest } from "@t2code/contracts/orchestrationV2";
+import {
+  TurnItemId,
+  NodeId,
+  MessageId,
+  ProviderThreadId,
+  ProviderSessionId,
+  ProviderTurnId,
+  RunAttemptId,
+  RunId,
+  RuntimeRequestId,
+} from "@t2code/contracts/baseSchemas";
+import {
+  WORKSPACE_MISSING_ERROR_CODE,
+  type OrchestrationV2RunStatus,
+  type OrchestrationV2RuntimeRequest,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
-import { usageLimitBlockedRun, usageLimitNoticeResetAt } from "@t2code/shared/orchestrationV2ThreadError";
+import {
+  usageLimitBlockedRun,
+  usageLimitNoticeResetAt,
+} from "@t2code/shared/orchestrationV2ThreadError";
 import { describe, expect, it } from "vite-plus/test";
 
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
-import { canResumeThread, deriveLatestThreadRun, deriveResumableRunId, deriveThreadActivityRun, deriveThreadRuntime, formatSelectedEffort, isBackgroundWorkStopPending, presentRunStop, threadRuntimeHasInterruptibleRun, deriveThreadPendingBackgroundTasks } from "./threadExecution.ts";
+import {
+  canResumeThread,
+  deriveLatestThreadRun,
+  deriveResumableRunId,
+  deriveThreadActivityRun,
+  deriveThreadRuntime,
+  formatSelectedEffort,
+  isBackgroundWorkStopPending,
+  presentRunStop,
+  threadRuntimeHasInterruptibleRun,
+  deriveThreadPendingBackgroundTasks,
+} from "./threadExecution.ts";
 
 const now = DateTime.makeUnsafe("2026-07-28T10:00:00.000Z");
 

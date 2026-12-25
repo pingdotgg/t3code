@@ -1,14 +1,28 @@
-import { type AtomCommandResult, isAtomCommandInterrupted, runAtomCommand } from "@t2code/client-runtime/state/runtime";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  runAtomCommand,
+} from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { PullRequestFilesViewedResult, PullRequestRef } from "@t2code/contracts/pullRequest";
 
 import { getMessages, msg } from "gt-react";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { pullRequestEnvironment, subscribePullRequestFilesViewedAnswers } from "~/state/pullRequests";
+import {
+  pullRequestEnvironment,
+  subscribePullRequestFilesViewedAnswers,
+} from "~/state/pullRequests";
 
 import { toastManager } from "../ui/toast";
-import { revertFileViewedOverlay, settleFileViewedOverlay, toFileViewedBatch, toFileViewedStates, type FileViewedOverlay, type FileViewedPress } from "./pullRequestFilesViewed.logic";
+import {
+  revertFileViewedOverlay,
+  settleFileViewedOverlay,
+  toFileViewedBatch,
+  toFileViewedStates,
+  type FileViewedOverlay,
+  type FileViewedPress,
+} from "./pullRequestFilesViewed.logic";
 
 export interface FilesViewedTarget {
   readonly environmentId: EnvironmentId;

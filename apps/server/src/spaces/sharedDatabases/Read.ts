@@ -1,15 +1,13 @@
-import type {
-  EnvironmentId,
-  SpaceSharedDatabase,
-  SpaceSharedDatabaseRow,
-  SpaceSharedDatabaseRowPage,
-  SpaceSharedDatabaseWindow,
-} from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import {
+  type SpaceSharedDatabase,
+  type SpaceSharedDatabaseRow,
+  type SpaceSharedDatabaseRowPage,
+  type SpaceSharedDatabaseWindow,
   SPACE_SHARED_DATABASE_GROUP_ROWS,
   SPACE_SHARED_DATABASE_RANGE_DAYS,
   SPACE_SHARED_DATABASE_WINDOW_ROWS,
-} from "@t2code/contracts";
+} from "@t2code/contracts/spacePageShareDatabase";
 import * as C from "@t2code/contracts/spaces";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

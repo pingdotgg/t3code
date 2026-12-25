@@ -3,9 +3,19 @@ import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Schema from "effect/Schema";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
-import { EnvironmentHttpBadRequestError, EnvironmentHttpConflictError, EnvironmentHttpForbiddenError, EnvironmentHttpInternalServerError, EnvironmentHttpUnauthorizedError } from "@t2code/contracts/environmentConnectHttp";
+import {
+  EnvironmentHttpBadRequestError,
+  EnvironmentHttpConflictError,
+  EnvironmentHttpForbiddenError,
+  EnvironmentHttpInternalServerError,
+  EnvironmentHttpUnauthorizedError,
+} from "@t2code/contracts/environmentConnectHttp";
 import { EnvironmentCloudEndpointUnavailableError } from "@t2code/contracts/environmentHttp";
-import { RelayOkResponse, type RelayEnvironmentLinkResponse as RelayEnvironmentLinkResponseType, type RelayManagedEndpointProviderKind } from "@t2code/contracts/relay";
+import {
+  RelayOkResponse,
+  type RelayEnvironmentLinkResponse as RelayEnvironmentLinkResponseType,
+  type RelayManagedEndpointProviderKind,
+} from "@t2code/contracts/relay";
 import { EnvironmentSupervisor } from "@t2code/client-runtime/connection";
 import { findErrorTraceId } from "@t2code/client-runtime/errors";
 import { ManagedRelay, relayRequestFailureDetail } from "@t2code/client-runtime/relay";

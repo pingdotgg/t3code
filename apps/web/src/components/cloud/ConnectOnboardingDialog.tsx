@@ -1,25 +1,50 @@
 import { useAuth } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
 import { managedCapabilityDenial } from "@t2code/client-runtime/contract-labels";
-import { AuthAccessWriteScope, AuthRelayReadScope, AuthRelayWriteScope, type AuthSessionState } from "@t2code/contracts/auth";
+import {
+  AuthAccessWriteScope,
+  AuthRelayReadScope,
+  AuthRelayWriteScope,
+  type AuthSessionState,
+} from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
-import { CONNECT_ONBOARDING_OPT_OUT_STORAGE_KEY, ConnectOnboardingOptOutSchema, EMPTY_CONNECT_ONBOARDING_OPT_OUT_STATE } from "~/cloud/connectOnboarding";
+import {
+  CONNECT_ONBOARDING_OPT_OUT_STORAGE_KEY,
+  ConnectOnboardingOptOutSchema,
+  EMPTY_CONNECT_ONBOARDING_OPT_OUT_STATE,
+} from "~/cloud/connectOnboarding";
 import { useManagedTunnelUsage } from "~/cloud/managedRelayState";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useUpdatePrimarySettings } from "~/hooks/useSettings";
 import { isHostedStaticApp } from "~/hostedPairing";
-import { useEnvironments, usePrimaryEnvironment, usePrimaryEnvironmentId } from "~/state/environments";
+import {
+  useEnvironments,
+  usePrimaryEnvironment,
+  usePrimaryEnvironmentId,
+} from "~/state/environments";
 import { usePrimaryManagedPolicy } from "~/state/managedPolicy";
-import { environmentSession, readEnvironmentCanConfigureRelay, readEnvironmentScope, useEnvironmentCanConfigureRelay, useEnvironmentScope } from "~/state/session";
-import { type T2ConnectAccountPageUrl, useT2ConnectAccountPage } from "../clerk/T2ConnectAccountPages";
-import { CloudEnvironmentConnectRows, RemoteEnvironmentRowsSkeleton } from "./CloudEnvironmentConnectList";
+import {
+  environmentSession,
+  readEnvironmentCanConfigureRelay,
+  readEnvironmentScope,
+  useEnvironmentCanConfigureRelay,
+  useEnvironmentScope,
+} from "~/state/session";
+import {
+  type T2ConnectAccountPageUrl,
+  useT2ConnectAccountPage,
+} from "../clerk/T2ConnectAccountPages";
+import {
+  CloudEnvironmentConnectRows,
+  RemoteEnvironmentRowsSkeleton,
+} from "./CloudEnvironmentConnectList";
 import { TunnelLimitAlert } from "./TunnelUsage";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";

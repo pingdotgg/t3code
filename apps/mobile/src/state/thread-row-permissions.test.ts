@@ -6,7 +6,10 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "vite-plus/test";
 
-import { createThreadRowPermissionsAtom, DEFAULT_THREAD_ROW_PERMISSIONS } from "./thread-row-permissions";
+import {
+  createThreadRowPermissionsAtom,
+  DEFAULT_THREAD_ROW_PERMISSIONS,
+} from "./thread-row-permissions";
 
 const ENV_A = EnvironmentId.make("env-a");
 const ENV_B = EnvironmentId.make("env-b");

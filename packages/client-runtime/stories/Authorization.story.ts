@@ -282,8 +282,8 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
   );
 
   const lanEndpoint = {
-    httpBaseUrl: "http://192.168.1.77:3773",
-    wsBaseUrl: "ws://192.168.1.77:3773",
+    httpBaseUrl: "http://192.168.1.77:3772",
+    wsBaseUrl: "ws://192.168.1.77:3772",
   };
   const rotatedRelay = "https://deep-relay-v2.example.test";
   const lanBox = Story.Host.define("env-dpop-lan", {
@@ -337,7 +337,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         );
         expect(requests[exchange - 1]).toMatchObject({
           method: "GET",
-          url: `${lanEndpoint.httpBaseUrl}/.well-known/t3/environment`,
+          url: `${lanEndpoint.httpBaseUrl}/.well-known/t2/environment`,
           cache: "no-store",
         });
         const cached = state.storage.dpopTokens.get(lanBox.environmentId);

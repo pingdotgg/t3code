@@ -1,11 +1,17 @@
-import { parsePullRequestAnchor, pullRequestAnchorMatchesUrl } from "@t2code/shared/pullRequestAnchor";
+import {
+  parsePullRequestAnchor,
+  pullRequestAnchorMatchesUrl,
+} from "@t2code/shared/pullRequestAnchor";
 import { PullRequestEntryRow } from "./PullRequestEntryRow";
 import { PullRequestBodyToggle } from "./PullRequestBodyToggle";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import IconGitCommit from "@tabler/icons-react-native/IconGitCommit";
-import { pullRequestConversationThreads, type PullRequestActivity, type PullRequestComment } from "@t2code/contracts/pullRequest";
+import {
+  pullRequestConversationThreads,
+  type PullRequestActivity,
+  type PullRequestComment,
+} from "@t2code/contracts/pullRequest";
 import type { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
-import { pullRequestConversationThreads, type PullRequestActivity, type PullRequestComment } from "@t2code/contracts";
 import { StackActions, type NavigationProp } from "@react-navigation/native";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { useMemo, useState, type ComponentProps, type ReactNode } from "react";
@@ -121,7 +127,7 @@ function TimelineComment({
           <Text className="text-sm">
             {historical ? (
               <T>
-                <Text className="font-t3-medium">
+                <Text className="font-t2-medium">
                   <Var>{comment.author?.login ?? gt`Unknown author`}</Var>
                 </Text>
                 <Text className="text-foreground-muted"> previously approved</Text>
@@ -135,7 +141,7 @@ function TimelineComment({
               </T>
             ) : isGitLabApprovalWithdrawal(comment, actions.provider) ? (
               <T>
-                <Text className="font-t3-medium">
+                <Text className="font-t2-medium">
                   <Var>{comment.author?.login ?? gt`Unknown author`}</Var>
                 </Text>
                 <Text className="text-foreground-muted"> withdrew approval</Text>

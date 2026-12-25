@@ -2,7 +2,12 @@ import type { AgentSessionProjectCandidate } from "@t2code/contracts/agentSessio
 import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
-import { groupOnboardingProjects, isNewOnboardingProject, partitionOnboardingProjects, resolveOnboardingProjectId } from "./projectImport.logic";
+import {
+  groupOnboardingProjects,
+  isNewOnboardingProject,
+  partitionOnboardingProjects,
+  resolveOnboardingProjectId,
+} from "./projectImport.logic";
 
 const now = Date.parse("2026-08-22T12:00:00.000Z");
 

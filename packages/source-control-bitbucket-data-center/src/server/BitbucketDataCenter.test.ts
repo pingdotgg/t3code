@@ -1,11 +1,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
-import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
-import type { SourceControlDriverInstance } from "@t3tools/source-control-core/server/driver";
-import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
+import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
+import * as FeatureFlags from "@t2code/shared/FeatureFlags";
+import * as SourceControlRateLimit from "@t2code/source-control-core/server/SourceControlRateLimit";
+import type { SourceControlDriverInstance } from "@t2code/source-control-core/server/driver";
+import * as TestSourceControlHost from "@t2code/source-control-testing/TestSourceControlHost";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";

@@ -1,12 +1,38 @@
-import { CheckpointId, CheckpointRef, CheckpointScopeId, NodeId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  CheckpointId,
+  CheckpointRef,
+  CheckpointScopeId,
+  NodeId,
+  RunId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import type { VcsStatusResult } from "@t2code/contracts/git";
-import type { OrchestrationV2Checkpoint, OrchestrationV2CheckpointScope } from "@t2code/contracts/orchestrationV2";
-import { type VcsStatusResult } from "@t2code/contracts";
+import type {
+  OrchestrationV2Checkpoint,
+  OrchestrationV2CheckpointScope,
+} from "@t2code/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import { deriveThreadCheckpointSummaries } from "./threadCheckpoints.ts";
-import { addableTaskFolderRepositories, deriveTurnRepositoryChanges, repositoryCheckpointScopeIds, repositoryFilePath, repositorySectionForPath, repositorySectionSummary, resolveWorktreeRepositorySelection, rewindFileRestore, THREAD_REPOSITORY_SECTIONS_VISIBLE, isRelativePathInsideFolder, threadChangedRepositories, threadGitRepositories, threadRepositoryScopes, threadRepositorySections, turnDiffSections, worktreeRepositoryChoices } from "./threadRepositories.ts";
+import {
+  addableTaskFolderRepositories,
+  deriveTurnRepositoryChanges,
+  repositoryCheckpointScopeIds,
+  repositoryFilePath,
+  repositorySectionForPath,
+  repositorySectionSummary,
+  resolveWorktreeRepositorySelection,
+  rewindFileRestore,
+  THREAD_REPOSITORY_SECTIONS_VISIBLE,
+  isRelativePathInsideFolder,
+  threadChangedRepositories,
+  threadGitRepositories,
+  threadRepositoryScopes,
+  threadRepositorySections,
+  turnDiffSections,
+  worktreeRepositoryChoices,
+} from "./threadRepositories.ts";
 
 const now = DateTime.makeUnsafe("2026-11-10T00:00:00.000Z");
 const rootScopeId = CheckpointScopeId.make("scope-root");

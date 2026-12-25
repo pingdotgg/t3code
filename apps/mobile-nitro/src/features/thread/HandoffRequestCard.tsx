@@ -1,8 +1,22 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
-import { HANDOFF_LINK_DEFAULT_ACCESS, handoffLinkCandidates, handoffRequestDisplay, type HandoffRequestItem, handoffRequestTarget } from "@t2code/client-runtime/handoff-request";
-import { linkRequestFailureMessage, type LinkableMachine } from "@t2code/client-runtime/link-request";
-import { type AtomCommandResult, isAtomCommandInterrupted, runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  HANDOFF_LINK_DEFAULT_ACCESS,
+  handoffLinkCandidates,
+  handoffRequestDisplay,
+  type HandoffRequestItem,
+  handoffRequestTarget,
+} from "@t2code/client-runtime/handoff-request";
+import {
+  linkRequestFailureMessage,
+  type LinkableMachine,
+} from "@t2code/client-runtime/link-request";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { AuthAccessWriteScope, type AuthMcpClientAccess } from "@t2code/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import type { OrchestrationV2ProjectedTurnItem } from "@t2code/contracts/orchestrationV2";
@@ -14,7 +28,13 @@ import { useRef, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import { mintPairingCodeOn, peerLinkEnvironment, threadHandoffEnvironment, useCanMoveThreads, useLinkableMachines } from "../../state/peerLinks.ts";
+import {
+  mintPairingCodeOn,
+  peerLinkEnvironment,
+  threadHandoffEnvironment,
+  useCanMoveThreads,
+  useLinkableMachines,
+} from "../../state/peerLinks.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { threadOutboxAtom } from "../../state/threadOutbox.ts";

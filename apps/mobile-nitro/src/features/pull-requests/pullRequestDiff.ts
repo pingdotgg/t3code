@@ -7,9 +7,20 @@ import { useCallback, useMemo, useState } from "react";
 
 import { useLocale, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { commandError, filesViewedReadsFamily, filesViewedReadsKey, formatQueryError, pullRequests } from "../../state/forge.ts";
+import {
+  commandError,
+  filesViewedReadsFamily,
+  filesViewedReadsKey,
+  formatQueryError,
+  pullRequests,
+} from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { getCachedPullRequestDiffPages, retainPullRequestDiffPage, withWithheldFiles, type PullRequestDiffPage } from "../review/pullRequestDiffPages.ts";
+import {
+  getCachedPullRequestDiffPages,
+  retainPullRequestDiffPage,
+  withWithheldFiles,
+  type PullRequestDiffPage,
+} from "../review/pullRequestDiffPages.ts";
 import type { ReviewParsedDiff } from "../review/reviewModel.ts";
 
 export type PullRequestParams = DetailRoutes["PullRequest"];

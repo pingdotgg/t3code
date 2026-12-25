@@ -2,12 +2,19 @@ import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import { formatFilePathForClipboard } from "@t2code/client-runtime/media-actions";
 import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
-import { resolveThreadReferenceCopyTarget, threadChipCopyTarget, type ThreadReferenceCopyTarget } from "@t2code/client-runtime/thread-reference";
+import {
+  resolveThreadReferenceCopyTarget,
+  threadChipCopyTarget,
+  type ThreadReferenceCopyTarget,
+} from "@t2code/client-runtime/thread-reference";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ComposerContextClipboardFragment } from "@t2code/contracts/composerContextClipboard";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
-import { COMPOSER_CONTEXT_CLIPBOARD_MIME, encodeComposerContextFragment } from "@t2code/shared/composerContextClipboard";
+import {
+  COMPOSER_CONTEXT_CLIPBOARD_MIME,
+  encodeComposerContextFragment,
+} from "@t2code/shared/composerContextClipboard";
 import { resolvePathLinkTarget } from "@t2code/shared/fileLinks";
 import { mSource, getMessages, msg, select } from "gt-react";
 

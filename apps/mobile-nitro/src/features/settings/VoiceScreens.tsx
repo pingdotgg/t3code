@@ -2,15 +2,35 @@ import { foldSearchText } from "@t2code/shared/path";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { connectionCatalogDisplayUrl } from "@t2code/client-runtime/connection";
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
-import { configuredSecretSources, secretRequestReference } from "@t2code/client-runtime/secret-request";
-import { runAtomCommand, squashAtomCommandFailure, type AtomCommand } from "@t2code/client-runtime/state/runtime";
+import {
+  configuredSecretSources,
+  secretRequestReference,
+} from "@t2code/client-runtime/secret-request";
+import {
+  runAtomCommand,
+  squashAtomCommandFailure,
+  type AtomCommand,
+} from "@t2code/client-runtime/state/runtime";
 import { speechLanguageLabel } from "@t2code/client-runtime/speech-model-search";
 import { hasFeatureFlag } from "@t2code/client-runtime/state/server";
-import { AuthFilesystemReadScope, AuthProvidersManageScope, AuthSettingsWriteScope } from "@t2code/contracts/auth";
+import {
+  AuthFilesystemReadScope,
+  AuthProvidersManageScope,
+  AuthSettingsWriteScope,
+} from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SecretProviderId } from "@t2code/contracts/secretReference";
 import { isSecretReference, type SettingsSecretValue } from "@t2code/contracts/settingsSecretValue";
-import { CLOUD_SPEECH_LABELS, CLOUD_SPEECH_PROVIDER_NAMES, CloudSpeechApiKey, CloudSpeechModelId, CloudSpeechProvider, type CloudSpeechModel, type EnvironmentSpeechModel, type SpeechBenchmarkTier } from "@t2code/contracts/speech";
+import {
+  CLOUD_SPEECH_LABELS,
+  CLOUD_SPEECH_PROVIDER_NAMES,
+  CloudSpeechApiKey,
+  CloudSpeechModelId,
+  CloudSpeechProvider,
+  type CloudSpeechModel,
+  type EnvironmentSpeechModel,
+  type SpeechBenchmarkTier,
+} from "@t2code/contracts/speech";
 import { formatBytes } from "@t2code/shared/formatBytes";
 import { chooseSetupSpeechModel, speechModelDownloadPercent } from "@t2code/shared/speech";
 import { cloudSpeechDisclosure } from "@t2code/shared/speechCopy";
@@ -27,19 +47,58 @@ import { t2Platform } from "../../platform/native.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { preferencesAtom, preferencesLoadedAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
+import {
+  preferencesAtom,
+  preferencesLoadedAtom,
+  readPreferences,
+  savePreferences,
+} from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/server.ts";
-import { cancelVoiceModelDownload, chooseVoiceDestination, cloudVoiceConnectionAtom, cloudVoiceKeysAtom, cloudVoiceModelsAtom, type CloudVoiceDestination, getNativeVoice, installVoiceModel, pendingCloudVoiceChoice, removeVoiceModel, selectVoiceModel, setCloudVoiceKey, unloadVoiceModel, voiceBenchmarksAtom, voiceConnectionAtom, voiceGrantAtom, voiceModelsAtom, voiceStatusAtom } from "../../state/voice.ts";
+import {
+  cancelVoiceModelDownload,
+  chooseVoiceDestination,
+  cloudVoiceConnectionAtom,
+  cloudVoiceKeysAtom,
+  cloudVoiceModelsAtom,
+  type CloudVoiceDestination,
+  getNativeVoice,
+  installVoiceModel,
+  pendingCloudVoiceChoice,
+  removeVoiceModel,
+  selectVoiceModel,
+  setCloudVoiceKey,
+  unloadVoiceModel,
+  voiceBenchmarksAtom,
+  voiceConnectionAtom,
+  voiceGrantAtom,
+  voiceModelsAtom,
+  voiceStatusAtom,
+} from "../../state/voice.ts";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { SwipeActions } from "../../ui/SwipeActions.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, chooseOption, confirmAlert, promptSecret } from "../../ui/uikit.ts";
-import { isMicrophoneDevice, type MicrophoneEntry, type MicrophoneKind, microphoneEntryKey, rememberMicrophones } from "../voice/microphonePriority.ts";
+import {
+  isMicrophoneDevice,
+  type MicrophoneEntry,
+  type MicrophoneKind,
+  microphoneEntryKey,
+  rememberMicrophones,
+} from "../voice/microphonePriority.ts";
 import { deviceMicrophoneOrder, useLocalSpeechAvailable } from "../voice/voiceSession.ts";
-import { ActionRow, ChoiceRow, ConfirmRow, Note, SETTINGS_SECTION_GAP, SettingsPage, TextBlock, ToggleRow } from "./controls.tsx";
+import {
+  ActionRow,
+  ChoiceRow,
+  ConfirmRow,
+  Note,
+  SETTINGS_SECTION_GAP,
+  SettingsPage,
+  TextBlock,
+  ToggleRow,
+} from "./controls.tsx";
 
 const isDownloading = (model: EnvironmentSpeechModel) =>
   model.state === "downloading" || model.state === "verifying";

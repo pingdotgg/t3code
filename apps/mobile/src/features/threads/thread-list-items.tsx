@@ -1,8 +1,22 @@
-import { threadGroupRowLayout, type ThreadGroupRow } from "@t2code/client-runtime/state/thread-groups";
+import {
+  threadGroupRowLayout,
+  type ThreadGroupRow,
+} from "@t2code/client-runtime/state/thread-groups";
 import { useAtomValue } from "@effect/atom-react";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
-import { THREAD_LIST_FOLDER_ROW_CONTENT_CLASS_NAME, THREAD_LIST_GROUP_INSETS, THREAD_LIST_GROUP_RAIL_LIGHT_OPACITY, THREAD_LIST_ROW_CONTENT_CLASS_NAME, THREAD_LIST_ROW_DIVIDERS, THREAD_LIST_SIDEBAR_FOLDER_ROW_CONTENT_CLASS_NAME, THREAD_LIST_SIDEBAR_ROW_STYLE, selectedThreadRowColors, getThreadListNewBranchMenuTitle, getThreadListRowAppearance } from "./thread-list-row-appearance";
+import {
+  THREAD_LIST_FOLDER_ROW_CONTENT_CLASS_NAME,
+  THREAD_LIST_GROUP_INSETS,
+  THREAD_LIST_GROUP_RAIL_LIGHT_OPACITY,
+  THREAD_LIST_ROW_CONTENT_CLASS_NAME,
+  THREAD_LIST_ROW_DIVIDERS,
+  THREAD_LIST_SIDEBAR_FOLDER_ROW_CONTENT_CLASS_NAME,
+  THREAD_LIST_SIDEBAR_ROW_STYLE,
+  selectedThreadRowColors,
+  getThreadListNewBranchMenuTitle,
+  getThreadListRowAppearance,
+} from "./thread-list-row-appearance";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
@@ -12,9 +26,16 @@ import { staleThreadRowEnvironmentIdsAtom, threadEnvironment } from "../../state
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import type { ThreadMoveDestination } from "./threadOrder";
-import type { EnvironmentProject, EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t2code/client-runtime/state/shell";
 import type { EnvironmentThreadSearchMatch } from "@t2code/client-runtime/state/thread-search";
-import { formatWorkingDurationLabel, resolveThreadWorkingStartedAt, workingDurationShownMs } from "@t2code/client-runtime/state/models";
+import {
+  formatWorkingDurationLabel,
+  resolveThreadWorkingStartedAt,
+  workingDurationShownMs,
+} from "@t2code/client-runtime/state/models";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t2code/contracts/environment";
 import type { ThreadIssueLink } from "@t2code/contracts/issue";
@@ -30,9 +51,36 @@ import { shouldRecedeThreadListRow } from "@t2code/client-runtime/state/thread-s
 import { threadChipCopyTarget } from "@t2code/client-runtime/thread-reference";
 import type { MenuAction } from "@react-native-menu/menu";
 import { StackActions, useNavigation } from "@react-navigation/native";
-import { type M, mSource, msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react-native";
-import { memo, useCallback, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import { Platform, Pressable, Text as RNText, useWindowDimensions, View, type AccessibilityActionEvent, type GestureResponderEvent, type TextLayoutEvent } from "react-native";
+import {
+  type M,
+  mSource,
+  msg,
+  T,
+  useGT,
+  useMessages,
+  plural,
+  part,
+  type Msg,
+} from "gt-react-native";
+import {
+  memo,
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
+import {
+  Platform,
+  Pressable,
+  Text as RNText,
+  useWindowDimensions,
+  View,
+  type AccessibilityActionEvent,
+  type GestureResponderEvent,
+  type TextLayoutEvent,
+} from "react-native";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 
 import type { ThreadListProvider } from "../../state/thread-list-environments";
@@ -43,9 +91,19 @@ import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSym
 import { ThreadGroupIcon, ThreadGroupTint } from "./ThreadGroupEditSheet";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { groupIconFallbacks, sameProjects } from "@t2code/client-runtime/state/project-grouping";
-import type { ProjectFolderDot, ThreadListGroupHeading, ThreadListProjectFolderListItem, ThreadListProjectFolderMoreListItem, ThreadListVariant } from "@t2code/client-runtime/state/thread-list";
+import type {
+  ProjectFolderDot,
+  ThreadListGroupHeading,
+  ThreadListProjectFolderListItem,
+  ThreadListProjectFolderMoreListItem,
+  ThreadListVariant,
+} from "@t2code/client-runtime/state/thread-list";
 import type { HomeProjectScope } from "../home/homeThreadList";
-import { ProviderIcon, ProviderInstanceIcon, providerInstanceNameLabel } from "../../components/ProviderIcon";
+import {
+  ProviderIcon,
+  ProviderInstanceIcon,
+  providerInstanceNameLabel,
+} from "../../components/ProviderIcon";
 import { useNowAfter } from "../../lib/clock";
 import { cn } from "../../lib/cn";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
@@ -54,31 +112,74 @@ import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { flattenThemeColor, themeColorWithAlpha } from "../../lib/mobileTheme";
 import { useControlTheme } from "../../components/ui/useControlTheme";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
-import { pendingDraftBranchNeedsRefs, resolvePendingDraftBranch } from "../../state/pending-new-tasks-model";
+import {
+  pendingDraftBranchNeedsRefs,
+  resolvePendingDraftBranch,
+} from "../../state/pending-new-tasks-model";
 import { useBranches } from "../../state/queries";
 import { useNewTaskProjectDefaults } from "./use-new-task-project-defaults";
-import { presentThreadLinkedPullRequests, resolveThreadPrBadgeAction, type ThreadPrPresentation } from "../../state/thread-pr-presentation";
+import {
+  presentThreadLinkedPullRequests,
+  resolveThreadPrBadgeAction,
+  type ThreadPrPresentation,
+} from "../../state/thread-pr-presentation";
 import { useThreadPr } from "../../state/use-thread-pr";
 import { useSwipeRowDormant } from "../home/swipe-row-activation";
 import { ThreadSwipeable, type ThreadSwipeAccessibility } from "../home/thread-swipe-actions";
 import { buildThreadTitleRegenerationMenuItems } from "./thread-title-regeneration-menu";
 import { useCanMoveThreadWorkspace } from "./useThreadWorkspace";
 import { canTurnThreadIntoProject, turnThreadIntoProject } from "./turnThreadIntoProject";
-import { addThreadToNewGroup, joinThreadGroup, removeThreadFromGroup, runThreadGroupHeadingAction, ungroupThreadGroup, type ThreadGroupHeadingChoice } from "./threadGroupActions";
+import {
+  addThreadToNewGroup,
+  joinThreadGroup,
+  removeThreadFromGroup,
+  runThreadGroupHeadingAction,
+  ungroupThreadGroup,
+  type ThreadGroupHeadingChoice,
+} from "./threadGroupActions";
 import type { BulkThreadListHandlers } from "./ThreadListSelectionBar";
-import { layoutThreadListRowMenuActions, resolveThreadListProviderStack, resolveThreadListRowStatus, resolveThreadListSnoozeGateExpiryMs, resolveThreadListSnoozeMenuSelection, resolveThreadListSnoozePresets, resolveThreadListStatus, resolveThreadListSwipeActions, resolveThreadSwipeButtons, THREAD_LIST_SETTLED_PAGE_COUNT, threadHasUnseenCompletion, threadListMinute, type ThreadListStatus, type ThreadSwipePreferences } from "@t2code/client-runtime/state/thread-list";
+import {
+  layoutThreadListRowMenuActions,
+  resolveThreadListProviderStack,
+  resolveThreadListRowStatus,
+  resolveThreadListSnoozeGateExpiryMs,
+  resolveThreadListSnoozeMenuSelection,
+  resolveThreadListSnoozePresets,
+  resolveThreadListStatus,
+  resolveThreadListSwipeActions,
+  resolveThreadSwipeButtons,
+  THREAD_LIST_SETTLED_PAGE_COUNT,
+  threadHasUnseenCompletion,
+  threadListMinute,
+  type ThreadListStatus,
+  type ThreadSwipePreferences,
+} from "@t2code/client-runtime/state/thread-list";
 import { threadGroupPinnable } from "@t2code/client-runtime/state/thread-groups";
 import { threadCanArchive } from "../home/threadArchive";
-import { threadCanChangeProject, threadCanStartHandoff } from "@t2code/client-runtime/state/peerLinks";
-import { threadListRowAccessibilityLabel, threadListShowMoreAccessibilityLabel } from "./threadList";
+import {
+  threadCanChangeProject,
+  threadCanStartHandoff,
+} from "@t2code/client-runtime/state/peerLinks";
+import {
+  threadListRowAccessibilityLabel,
+  threadListShowMoreAccessibilityLabel,
+} from "./threadList";
 import { QueuedMessageIcon } from "./queued-message-icon";
 import { shouldFadeThreadRow } from "./thread-row-emphasis";
 import { ThreadSearchMatchExcerpt } from "./thread-search-match";
-import { ThreadHostPressureIcon, showThreadHostPressureNote, useThreadHostPressureNote } from "./ThreadHostPressureIcon";
+import {
+  ThreadHostPressureIcon,
+  showThreadHostPressureNote,
+  useThreadHostPressureNote,
+} from "./ThreadHostPressureIcon";
 import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
-import { resolveSidebarRowLines, type SidebarRowLayout, type SidebarRowToken } from "@t2code/client-runtime/thread-row-layout";
+import {
+  resolveSidebarRowLines,
+  type SidebarRowLayout,
+  type SidebarRowToken,
+} from "@t2code/client-runtime/thread-row-layout";
 
 interface StatusLabel {
   // Null when the icon and timer carry the status on their own.

@@ -1,9 +1,22 @@
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import type { ServerConfig } from "@t2code/contracts/server";
-import { DEFAULT_SERVER_SETTINGS, MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS, MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS, type ServerSettings } from "@t2code/contracts/settings";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
+  MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
+  type ServerSettings,
+} from "@t2code/contracts/settings";
 
-import { clampAutoSettleDays, planAutoSettleSettingsSync, planMobileScopedSettingsClear, planMobileScopedSettingsPatch, resolveMobileSettingsTargets, toggleSettingsEnvironment, uniformMobileSetting } from "./scopedServerSettings.ts";
+import {
+  clampAutoSettleDays,
+  planAutoSettleSettingsSync,
+  planMobileScopedSettingsClear,
+  planMobileScopedSettingsPatch,
+  resolveMobileSettingsTargets,
+  toggleSettingsEnvironment,
+  uniformMobileSetting,
+} from "./scopedServerSettings.ts";
 
 function makeConfig(overrides: Partial<ServerSettings> = {}): ServerConfig {
   return {

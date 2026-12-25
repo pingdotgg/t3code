@@ -3,7 +3,13 @@ import type { ScreenReaderAnnouncements } from "@t2code/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { TimelineEntry, WorkLogEntry } from "../../session-logic";
-import { nextTurnDetailAnnouncement, turnDetail, type TurnDetailMemory, type TurnDetailSnapshot, type TurnMessage } from "./turnDetailAnnouncement";
+import {
+  nextTurnDetailAnnouncement,
+  turnDetail,
+  type TurnDetailMemory,
+  type TurnDetailSnapshot,
+  type TurnMessage,
+} from "./turnDetailAnnouncement";
 
 const run = RunId.make("run-1");
 const at = "2026-01-01T00:00:00.000Z";

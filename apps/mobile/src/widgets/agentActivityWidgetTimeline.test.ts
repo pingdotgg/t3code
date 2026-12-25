@@ -3,7 +3,10 @@ import { describe, expect, it } from "vite-plus/test";
 import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { RelayAgentActivityAggregateState } from "@t2code/contracts/relay";
 
-import { AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS, agentActivityWidgetTimeline } from "./agentActivityWidgetTimeline";
+import {
+  AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS,
+  agentActivityWidgetTimeline,
+} from "./agentActivityWidgetTimeline";
 
 const now = Date.parse("2026-10-18T10:00:00.000Z");
 

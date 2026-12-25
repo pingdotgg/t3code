@@ -5,8 +5,26 @@
  */
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import type { IssueActor, IssueCapabilities, IssueComment, IssueEvent, IssueExternalTemplate, IssueLinkedPullRequest, IssueReaction, IssueReactionContent, IssueState, IssueTemplate, IssueViewerPermissions, StandaloneIssueTrackerDescriptor } from "@t2code/contracts/issue";
-import { IssueTrackerError, type IssueInvolvementFilter, type StandaloneIssueTrackerApi, type TrackerIssueSummary } from "@t2code/source-control-core/server/IssueTracker";
+import type {
+  IssueActor,
+  IssueCapabilities,
+  IssueComment,
+  IssueEvent,
+  IssueExternalTemplate,
+  IssueLinkedPullRequest,
+  IssueReaction,
+  IssueReactionContent,
+  IssueState,
+  IssueTemplate,
+  IssueViewerPermissions,
+  StandaloneIssueTrackerDescriptor,
+} from "@t2code/contracts/issue";
+import {
+  IssueTrackerError,
+  type IssueInvolvementFilter,
+  type StandaloneIssueTrackerApi,
+  type TrackerIssueSummary,
+} from "@t2code/source-control-core/server/IssueTracker";
 
 import { LINEAR_HOST, parseLinearIssueUrl } from "../shared/issueUrl.ts";
 import * as LinearApi from "./LinearApi.ts";

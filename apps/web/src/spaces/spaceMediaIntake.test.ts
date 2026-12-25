@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t2code/contracts";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { SpaceBlockId, SpacePageId } from "@t2code/contracts/spaces";
 import type { SpaceImageInsertion } from "@t2code/client-runtime/spaces";
 import { describe, expect, it } from "vite-plus/test";

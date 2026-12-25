@@ -1,7 +1,17 @@
 import { requireSettingsSecretLiteral } from "@t2code/contracts/settingsSecretValue";
-import { SourceControlProviderError, type ChangeRequest, type SourceControlProviderAuth, type SourceControlProviderDiscoveryItem } from "@t2code/contracts/sourceControl";
+import {
+  SourceControlProviderError,
+  type ChangeRequest,
+  type SourceControlProviderAuth,
+  type SourceControlProviderDiscoveryItem,
+} from "@t2code/contracts/sourceControl";
 import * as HostProcess from "@t2code/shared/HostProcess";
-import { isExecutableOnPath, isMissingExecutable, providerAuth, type SourceControlManagedCliDiscoverySpec } from "@t2code/source-control-core/server/discovery";
+import {
+  isExecutableOnPath,
+  isMissingExecutable,
+  providerAuth,
+  type SourceControlManagedCliDiscoverySpec,
+} from "@t2code/source-control-core/server/discovery";
 import * as SourceControlHost from "@t2code/source-control-core/server/SourceControlHost";
 import * as SourceControlProvider from "@t2code/source-control-core/server/SourceControlProvider";
 import { readSourceControlHostSettings } from "@t2code/source-control-core/shared/definition";

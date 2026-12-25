@@ -7,7 +7,10 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { composerTargetKey, DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { clearPendingKeysWhere, hasPendingKeys, usePendingKeys } from "../chat/pendingKeys";
 
-import { addPreparingComposerImages, countPreparingComposerImages } from "../chat/preparingComposerImages";
+import {
+  addPreparingComposerImages,
+  countPreparingComposerImages,
+} from "../chat/preparingComposerImages";
 import { toastManager } from "../ui/toast";
 import { placeLinkedPrompt } from "./linkedPrompt";
 

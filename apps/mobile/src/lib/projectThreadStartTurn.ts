@@ -3,7 +3,10 @@ import type { ChatAttachment } from "@t2code/contracts/chatAttachment";
 import type { OrchestrationMessageContext } from "@t2code/contracts/composerContext";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import type { ProviderInteractionMode, RuntimeMode } from "@t2code/contracts/providerPolicy";
-import { deriveThreadTitleSeed, threadTitleTextFromPrompt } from "@t2code/client-runtime/operations";
+import {
+  deriveThreadTitleSeed,
+  threadTitleTextFromPrompt,
+} from "@t2code/client-runtime/operations";
 import { splitsSurrogatePair } from "@t2code/shared/assistantCitations";
 import { graphemeCutIndex, trimCutPrefix } from "@t2code/shared/String";
 import { mSource, msg, plural, part } from "gt-react-native";

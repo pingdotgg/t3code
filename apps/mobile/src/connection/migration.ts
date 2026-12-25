@@ -1,5 +1,16 @@
-import { BearerConnectionCredential, BearerConnectionProfile, BearerConnectionRegistration, RelayConnectionRegistration, RelayConnectionTarget, BearerConnectionTarget } from "@t2code/client-runtime/connection";
-import { type ConnectionCatalogDocument, EMPTY_CONNECTION_CATALOG_DOCUMENT, registerConnectionInCatalog } from "@t2code/client-runtime/platform";
+import {
+  BearerConnectionCredential,
+  BearerConnectionProfile,
+  BearerConnectionRegistration,
+  RelayConnectionRegistration,
+  RelayConnectionTarget,
+  BearerConnectionTarget,
+} from "@t2code/client-runtime/connection";
+import {
+  type ConnectionCatalogDocument,
+  EMPTY_CONNECTION_CATALOG_DOCUMENT,
+  registerConnectionInCatalog,
+} from "@t2code/client-runtime/platform";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

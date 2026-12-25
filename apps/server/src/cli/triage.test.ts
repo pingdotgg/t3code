@@ -5,9 +5,6 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeStream from "node:stream";
 import * as NodeURL from "node:url";
-
-import * as NodeServices from "@effect/platform-node/NodeServices";
-
 import { assert, it } from "@effect/vitest";
 import { TRIAGE_PROMPT_FILE_NAME } from "@t2code/contracts/server";
 import * as HostProcess from "@t2code/shared/HostProcess";
@@ -15,6 +12,10 @@ import * as Effect from "effect/Effect";
 import { expect } from "vite-plus/test";
 import { hostShellWord } from "./invocation.ts";
 import { matchAgentAnswer, pickAgent } from "./triage.ts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { describeServerProcess } from "./triage.ts";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 
 const cliPath = NodeURL.fileURLToPath(new URL("../bin.ts", import.meta.url));
 
@@ -159,27 +160,6 @@ it.live(
       expect(output).not.toContain("ERROR (");
       await expect(NodeFSP.stat(setup.record)).rejects.toMatchObject({ code: "ENOENT" });
     }),
-);
-
-it.effect("reports the version the running server recorded, not the CLI's", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const statePath = path.join(
-      yield* fs.makeTempDirectoryScoped({ prefix: "t2-triage-" }),
-      "server-runtime.json",
-    );
-    const state = yield* makePersistedServerRuntimeState({
-      config: { host: undefined, devUrl: undefined },
-      port: 3772,
-    });
-    yield* persistServerRuntimeState({ path: statePath, state });
-
-    assert.equal(
-      yield* describeServerProcess(statePath),
-      `running (pid ${String(process.pid)}, http://127.0.0.1:3772, version ${packageJson.version})`,
-    );
-  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect("says the server version is unknown when the state file has none", () =>

@@ -1,4 +1,7 @@
-import { presentThreadShell, type EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
+import {
+  presentThreadShell,
+  type EnvironmentThreadShell,
+} from "@t2code/client-runtime/state/shell";
 import { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";

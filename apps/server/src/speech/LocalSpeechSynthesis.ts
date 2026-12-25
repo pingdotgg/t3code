@@ -1,6 +1,17 @@
 import * as NodeOS from "node:os";
-import { SpeechSynthesisError, WORD_TIMING_MODEL_ID, type SpeechSynthesisCatalog, type SpeechSynthesisModelInstall, type SpeechSynthesisRequest } from "@t2code/contracts/readAloud";
-import { AUDIO_CPP_ESPEAK_DATA, AUDIO_CPP_VERSION, audioCppRuntime, type AudioCppRuntime } from "@t2code/audio-cpp";
+import {
+  SpeechSynthesisError,
+  WORD_TIMING_MODEL_ID,
+  type SpeechSynthesisCatalog,
+  type SpeechSynthesisModelInstall,
+  type SpeechSynthesisRequest,
+} from "@t2code/contracts/readAloud";
+import {
+  AUDIO_CPP_ESPEAK_DATA,
+  AUDIO_CPP_VERSION,
+  audioCppRuntime,
+  type AudioCppRuntime,
+} from "@t2code/audio-cpp";
 import { cliArchiveTarCommand } from "@t2code/shared/cliRelease";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Cause from "effect/Cause";
@@ -23,7 +34,12 @@ import * as Stream from "effect/Stream";
 import * as ServerConfig from "../config.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
 import type { SpeechSynthesisPart } from "./CloudSpeech.ts";
-import { loadLocalAlignmentModel, loadLocalSynthesisModel, type LocalAlignmentModel, type LocalSynthesisModel } from "./localSynthesisWorker.ts";
+import {
+  loadLocalAlignmentModel,
+  loadLocalSynthesisModel,
+  type LocalAlignmentModel,
+  type LocalSynthesisModel,
+} from "./localSynthesisWorker.ts";
 import { speechSentenceSpans, supertonicText } from "./synthesisAudio.ts";
 
 /** A preset the model names itself, one it reads from its own file, or a speaker it imitates. */
@@ -1392,7 +1408,7 @@ const make = Effect.gen(function* () {
   // eSpeak 1.52 truncates the data directory at 160 bytes on Unix and 230 on Windows.
   // audio.cpp appends its own subdirectories and a fingerprint to our cache path.
   const shortCache = yield* Effect.cached(
-    fs.makeTempDirectoryScoped({ prefix: "t3-voice-" }).pipe(Scope.provide(scope)),
+    fs.makeTempDirectoryScoped({ prefix: "t2-voice-" }).pipe(Scope.provide(scope)),
   );
   // Written last, so a directory without it is an interrupted extraction.
   const completeMarker = path.join(runtimeDirectory, ".t2-complete");

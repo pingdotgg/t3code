@@ -15,7 +15,10 @@ import { TextGenerationError } from "@t2code/contracts/git";
 import type { PullRequestActivity, PullRequestRef } from "@t2code/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import * as TextGenerationOperations from "@t2code/provider-core/server/textGenerationOperations";
-import type { ProviderChangeRequestDetail, ProviderChangeRequestStack } from "@t2code/source-control-core/server/PullRequestProvider";
+import type {
+  ProviderChangeRequestDetail,
+  ProviderChangeRequestStack,
+} from "@t2code/source-control-core/server/PullRequestProvider";
 import { fakePullRequestProvider } from "@t2code/source-control-testing/fakeSourceControlDriver";
 
 import * as ServerConfig from "../config.ts";

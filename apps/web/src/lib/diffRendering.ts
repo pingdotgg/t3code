@@ -1,12 +1,22 @@
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
-import { getResolvedOrResolveTheme, hasResolvedThemes, parseDiffFromFile, processFile, registerCustomTheme, resolveTheme } from "@pierre/diffs";
+import {
+  getResolvedOrResolveTheme,
+  hasResolvedThemes,
+  parseDiffFromFile,
+  processFile,
+  registerCustomTheme,
+  resolveTheme,
+} from "@pierre/diffs";
 import type { FileDiffMetadata } from "@pierre/diffs/types";
 import type { ThemeSyntax } from "@t2code/shared/themePalettes";
 import { type M, mSource, msg } from "gt-react";
 import { useSyncExternalStore } from "react";
-
 import type { MessageResolver } from "../i18n/messages";
-import { getAppliedThemeSyntax, notifyThemeSyntaxListeners, subscribeToThemeSyntax } from "../themePalette";
+import {
+  getAppliedThemeSyntax,
+  notifyThemeSyntaxListeners,
+  subscribeToThemeSyntax,
+} from "../themePalette";
 import { READABLE_LIGHT_THEME_NAME } from "./readableSyntaxTheme";
 
 // Light mode uses a darker pierre-light so syntax stays readable on every code surface.

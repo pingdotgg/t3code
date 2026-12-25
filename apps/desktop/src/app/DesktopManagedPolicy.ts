@@ -5,7 +5,11 @@
  * @module DesktopManagedPolicy
  */
 import type { ManagedPolicyDocument } from "@t2code/contracts/managedPolicy";
-import { layerWindowsRegistry, ManagedPolicyFileError, readManagedPolicy } from "@t2code/shared/managedPolicyFile";
+import {
+  layerWindowsRegistry,
+  ManagedPolicyFileError,
+  readManagedPolicy,
+} from "@t2code/shared/managedPolicyFile";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

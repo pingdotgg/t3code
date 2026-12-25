@@ -1,5 +1,7 @@
 import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
-import { ProjectId, type PullRequestStack, type ThreadPullRequestLink } from "@t2code/contracts";
+import { ProjectId } from "@t2code/contracts/baseSchemas";
+import type { PullRequestStack } from "@t2code/contracts/pullRequest";
+import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
 import { describe, expect, it } from "vite-plus/test";
 import {
   pullRequestLayerParams,

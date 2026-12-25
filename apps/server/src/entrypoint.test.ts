@@ -112,7 +112,7 @@ describe("t2 CLI", () => {
       const baseDir = NodePath.join(dir, "t2-home");
       const stateDir = NodePath.join(baseDir, "userdata");
       const binDir = NodePath.join(dir, "bin");
-      const unitPath = NodePath.join(dir, ".config", "systemd", "user", "t3code.service");
+      const unitPath = NodePath.join(dir, ".config", "systemd", "user", "t2code.service");
       const calls = NodePath.join(dir, "calls.log");
       for (const path of [stateDir, binDir, NodePath.dirname(unitPath)]) {
         NodeFS.mkdirSync(path, { recursive: true });

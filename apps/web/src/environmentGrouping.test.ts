@@ -1,7 +1,13 @@
 import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
-import { buildPhysicalToLogicalProjectKeyMap, buildSidebarProjectPickerEntries, buildSidebarProjectSnapshots, filterSidebarProjectScopeKeysByEnvironment, resolveSidebarProjectScope } from "./sidebarProjectGrouping";
+import {
+  buildPhysicalToLogicalProjectKeyMap,
+  buildSidebarProjectPickerEntries,
+  buildSidebarProjectSnapshots,
+  filterSidebarProjectScopeKeysByEnvironment,
+  resolveSidebarProjectScope,
+} from "./sidebarProjectGrouping";
 import type { Project } from "./types";
 
 const primaryEnvironmentId = EnvironmentId.make("env-primary");

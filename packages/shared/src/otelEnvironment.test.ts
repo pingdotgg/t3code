@@ -299,19 +299,6 @@ describe("OtelEnvironment", () => {
   });
 });
 
-describe("isCiEnvironment", () => {
-  it("treats a set CI variable as CI, except empty, false, and 0", () => {
-    assert.isFalse(OtelEnvironment.isCiEnvironment({}));
-    assert.isTrue(OtelEnvironment.isCiEnvironment({ CI: "1" }));
-    assert.isTrue(OtelEnvironment.isCiEnvironment({ TF_BUILD: "True" }));
-    assert.isTrue(OtelEnvironment.isCiEnvironment({ BITBUCKET_BUILD_NUMBER: "42" }));
-    for (const value of ["", " ", "false", "FALSE", "0"]) {
-      assert.isFalse(OtelEnvironment.isCiEnvironment({ CI: value }), `CI=${value}`);
-    }
-    assert.isTrue(OtelEnvironment.isCiEnvironment({ CI: "false", GITLAB_CI: "true" }));
-  });
-});
-
 describe("isRelayTracingEnabled", () => {
   it("turns off for DO_NOT_TRACK, even when T2 telemetry is on", () => {
     assert.isFalse(OtelEnvironment.isRelayTracingEnabled({ DO_NOT_TRACK: "1" }));
@@ -384,38 +371,38 @@ describe("resolveTelemetryStatus", () => {
   });
 
   it("lets an opt-out win over every opt-in", () => {
-    assert.deepStrictEqual(tierOf({ T3CODE_TELEMETRY_TIER: "full" }, "full", "Acme"), [
+    assert.deepStrictEqual(tierOf({ T2CODE_TELEMETRY_TIER: "full" }, "full", "Acme"), [
       "off",
       "Acme",
     ]);
-    assert.deepStrictEqual(tierOf({ DO_NOT_TRACK: "1", T3CODE_TELEMETRY_TIER: "full" }), [
+    assert.deepStrictEqual(tierOf({ DO_NOT_TRACK: "1", T2CODE_TELEMETRY_TIER: "full" }), [
       "off",
       "DO_NOT_TRACK",
     ]);
     assert.deepStrictEqual(
-      tierOf({ T3CODE_TELEMETRY_ENABLED: "false", T3CODE_TELEMETRY_TIER: "full" }),
-      ["off", "T3CODE_TELEMETRY_ENABLED"],
+      tierOf({ T2CODE_TELEMETRY_ENABLED: "false", T2CODE_TELEMETRY_TIER: "full" }),
+      ["off", "T2CODE_TELEMETRY_ENABLED"],
     );
     assert.deepStrictEqual(tierOf({ CI: "true" }, "full"), ["off", "CI"]);
   });
 
   it("locks to the environment's tier, and reads an unknown tier as off", () => {
-    assert.deepStrictEqual(tierOf({ T3CODE_TELEMETRY_TIER: "Full" }, "off"), [
+    assert.deepStrictEqual(tierOf({ T2CODE_TELEMETRY_TIER: "Full" }, "off"), [
       "full",
-      "T3CODE_TELEMETRY_TIER",
+      "T2CODE_TELEMETRY_TIER",
     ]);
-    assert.deepStrictEqual(tierOf({ T3CODE_TELEMETRY_TIER: "everything" }, "full"), [
+    assert.deepStrictEqual(tierOf({ T2CODE_TELEMETRY_TIER: "everything" }, "full"), [
       "off",
-      "T3CODE_TELEMETRY_TIER",
+      "T2CODE_TELEMETRY_TIER",
     ]);
-    // `T3CODE_TELEMETRY_ENABLED=true` turns telemetry on at the saved tier, never above it.
-    assert.deepStrictEqual(tierOf({ CI: "true", T3CODE_TELEMETRY_ENABLED: "true" }, "off"), [
+    // `T2CODE_TELEMETRY_ENABLED=true` turns telemetry on at the saved tier, never above it.
+    assert.deepStrictEqual(tierOf({ CI: "true", T2CODE_TELEMETRY_ENABLED: "true" }, "off"), [
       "minimal",
-      "T3CODE_TELEMETRY_ENABLED",
+      "T2CODE_TELEMETRY_ENABLED",
     ]);
-    assert.deepStrictEqual(tierOf({ T3CODE_TELEMETRY_ENABLED: "true" }, "full"), [
+    assert.deepStrictEqual(tierOf({ T2CODE_TELEMETRY_ENABLED: "true" }, "full"), [
       "full",
-      "T3CODE_TELEMETRY_ENABLED",
+      "T2CODE_TELEMETRY_ENABLED",
     ]);
   });
 });

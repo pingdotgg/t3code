@@ -1,4 +1,9 @@
-import { parsePullRequestAnchor, pullRequestAnchorMatchesUrl, pullRequestLinkCommit, resolvePullRequestReviewAnchor } from "@t2code/shared/pullRequestAnchor";
+import {
+  parsePullRequestAnchor,
+  pullRequestAnchorMatchesUrl,
+  pullRequestLinkCommit,
+  resolvePullRequestReviewAnchor,
+} from "@t2code/shared/pullRequestAnchor";
 import { stripInlineContextReferences } from "@t2code/client-runtime/composer-editor/inline-context-references";
 import type { PullRequestDetailTab } from "~/rightPanelStore";
 import type { Nodes } from "hast";
@@ -9,22 +14,62 @@ import { expandGithubEmojiAliases } from "@t2code/client-runtime/pull-request-ma
 import { pullRequestReviewerEntries } from "@t2code/client-runtime/pull-request-reviewers";
 import { matchesPullRequestCommentFilter } from "@t2code/client-runtime/pull-request-activity-filter";
 import { orderByTime } from "@t2code/client-runtime/time-order";
-import { allowedPullRequestUpdateMethods, canPerformPullRequestAction, type PullRequestActionSubject } from "@t2code/client-runtime/pull-request-actions";
+import {
+  allowedPullRequestUpdateMethods,
+  canPerformPullRequestAction,
+  type PullRequestActionSubject,
+} from "@t2code/client-runtime/pull-request-actions";
 
-import { isEscapedAlertQuote, isMarkdownHardBreak, markdownHtmlComments, markdownTree } from "~/markdown/wordsHast";
+import {
+  isEscapedAlertQuote,
+  isMarkdownHardBreak,
+  markdownHtmlComments,
+  markdownTree,
+} from "~/markdown/wordsHast";
 import { PREVIEW_BLOCK_TAGS } from "./pullRequestMarkdown.logic";
 import { markdownProseDirection, type TextDirection } from "~/textDirection";
-import { sourceControlClients, type ChangeRequestTerminology } from "@t2code/client-runtime/source-control-clients";
+import {
+  sourceControlClients,
+  type ChangeRequestTerminology,
+} from "@t2code/client-runtime/source-control-clients";
 import * as Schema from "effect/Schema";
 import type * as AsyncResult from "effect/reactivity/AsyncResult";
-import { COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS, type PullRequestContextMetadata } from "@t2code/contracts/composerContext";
+import {
+  COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
+  type PullRequestContextMetadata,
+} from "@t2code/contracts/composerContext";
 import type { RepositoryIdentity } from "@t2code/contracts/environment";
 import { GitCommandError, type VcsRef } from "@t2code/contracts/git";
-import { PullRequestDetail, PullRequestOperationError, type PullRequestAction, type PullRequestActor, type PullRequestCheck, type PullRequestChecksState as ContractPullRequestChecksState, type PullRequestComment, type PullRequestActivity, type PullRequestCommit, type PullRequestDetailView, type PullRequestMergeability, type PullRequestReaction, type PullRequestMergeMethod, type PullRequestRef, type PullRequestConversationThread, type PullRequestReviewThread, type PullRequestState, type PullRequestUpdateMethod } from "@t2code/contracts/pullRequest";
+import {
+  PullRequestDetail,
+  PullRequestOperationError,
+  type PullRequestAction,
+  type PullRequestActor,
+  type PullRequestCheck,
+  type PullRequestChecksState as ContractPullRequestChecksState,
+  type PullRequestComment,
+  type PullRequestActivity,
+  type PullRequestCommit,
+  type PullRequestDetailView,
+  type PullRequestMergeability,
+  type PullRequestReaction,
+  type PullRequestMergeMethod,
+  type PullRequestRef,
+  type PullRequestConversationThread,
+  type PullRequestReviewThread,
+  type PullRequestState,
+  type PullRequestUpdateMethod,
+} from "@t2code/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
-import type { ThreadLinkedPullRequest, ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
-import { COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS, GitCommandError, PullRequestDetail, PullRequestOperationError, type PullRequestAction, type PullRequestActor, type PullRequestCheck, type PullRequestChecksState as ContractPullRequestChecksState, type PullRequestComment, type PullRequestActivity, type PullRequestCommit, type PullRequestContextMetadata, type PullRequestDetailView, type PullRequestMergeability, type PullRequestReaction, type PullRequestMergeMethod, type PullRequestRef, type RepositoryIdentity, type PullRequestConversationThread, type PullRequestReviewThread, type PullRequestState, type PullRequestUpdateMethod, SourceControlProviderKind, type ThreadLinkedPullRequest, type ThreadPullRequestLink, type VcsRef } from "@t2code/contracts";
-import { resolveThreadCurrentPullRequestLink, threadPullRequestKeysEqual, visibleThreadPullRequests } from "@t2code/client-runtime/thread-pull-requests";
+import type {
+  ThreadLinkedPullRequest,
+  ThreadPullRequestLink,
+} from "@t2code/contracts/threadPullRequest";
+import {
+  resolveThreadCurrentPullRequestLink,
+  threadPullRequestKeysEqual,
+  visibleThreadPullRequests,
+} from "@t2code/client-runtime/thread-pull-requests";
 
 import { type M, mSource, msg, select } from "gt-react";
 
@@ -343,7 +388,7 @@ export function resolveThreadPanelPullRequestAction(
 }
 
 // One saved order for the Summary comments and the Timeline, kept across pull requests.
-export const PULL_REQUEST_COMMENT_ORDER_STORAGE_KEY = "t3code:pull-request-comment-order:v1";
+export const PULL_REQUEST_COMMENT_ORDER_STORAGE_KEY = "t2code:pull-request-comment-order:v1";
 export const PullRequestCommentOrderSchema = Schema.Literals(["newest", "oldest"]);
 
 export function orderPullRequestComments<T extends { readonly createdAt: string }>(

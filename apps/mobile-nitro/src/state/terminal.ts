@@ -1,5 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
-import { combineTerminalSessionState, createTerminalEnvironmentAtoms, EMPTY_TERMINAL_BUFFER_STATE, EMPTY_TERMINAL_SESSION_STATE, type KnownTerminalSession, type TerminalSessionState } from "@t2code/client-runtime/state/terminal";
+import {
+  combineTerminalSessionState,
+  createTerminalEnvironmentAtoms,
+  EMPTY_TERMINAL_BUFFER_STATE,
+  EMPTY_TERMINAL_SESSION_STATE,
+  type KnownTerminalSession,
+  type TerminalSessionState,
+} from "@t2code/client-runtime/state/terminal";
 import { AuthTerminalOperateScope, AuthTerminalReadScope } from "@t2code/contracts/auth";
 import { type EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { TerminalAttachInput } from "@t2code/contracts/terminal";

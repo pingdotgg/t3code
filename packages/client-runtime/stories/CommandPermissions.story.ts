@@ -1,4 +1,14 @@
-import { AuthAccessReadScope, AuthAccessWriteScope, AuthEnvironmentMaintainScope, AuthOrchestrationOperateScope, AuthOrchestrationReadScope, AuthProvidersManageScope, AuthSettingsWriteScope, AuthSourceControlWriteScope, AuthTerminalOperateScope } from "@t2code/contracts/auth";
+import {
+  AuthAccessReadScope,
+  AuthAccessWriteScope,
+  AuthEnvironmentMaintainScope,
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
+  AuthSettingsWriteScope,
+  AuthSourceControlWriteScope,
+  AuthTerminalOperateScope,
+} from "@t2code/contracts/auth";
 import { EnvironmentId, ScheduledTaskId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { PeerLinkSummary } from "@t2code/contracts/peerLink";
 import { WS_METHODS } from "@t2code/contracts/rpc";
@@ -14,7 +24,11 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as EnvironmentSupervisor from "../src/connection/supervisor.ts";
 
-import { BearerConnectionCredential, BearerConnectionProfile, BearerConnectionRegistration } from "../src/connection/catalog.ts";
+import {
+  BearerConnectionCredential,
+  BearerConnectionProfile,
+  BearerConnectionRegistration,
+} from "../src/connection/catalog.ts";
 import { BearerConnectionTarget } from "../src/connection/model.ts";
 import * as EnvironmentSessions from "../src/state/environmentSessions.ts";
 import * as Story from "../testkit/story/Story.ts";

@@ -4,11 +4,19 @@ import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { VcsStatusResult } from "@t2code/contracts/git";
 import type { ThreadLinkedPullRequest } from "@t2code/contracts/threadPullRequest";
 import { scopedThreadKey } from "@t2code/client-runtime/environment";
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { useMessages, msg } from "gt-react";
 import { useEffectEvent, useEffect, useRef } from "react";
 
-import { openPanelInPlace, selectActiveRightPanelSurface, useRightPanelStore, withPullRequestUrlHost } from "../../rightPanelStore";
+import {
+  openPanelInPlace,
+  selectActiveRightPanelSurface,
+  useRightPanelStore,
+  withPullRequestUrlHost,
+} from "../../rightPanelStore";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { useLinkedThreadPullRequest } from "../ThreadStatusIndicators";

@@ -1,22 +1,25 @@
-import * as Schema from "effect/Schema";
-import {
-  PageContextRecord as PageContextRecordSchema,
-  BlockContextRecord as BlockContextRecordSchema,
-} from "@t2code/contracts";
-import { SpaceContextChip } from "./SpaceContextChip";
-import type {
-  ComposerContextDraft,
-  PageContextRecord,
-  BlockContextRecord,
-  SpaceContextSelector,
-} from "@t2code/contracts";
 import ChatMarkdown from "./ChatMarkdown";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
-import { isFileQuoteReviewComment, isFileReviewSectionId, isUserAuthoredReviewComment, resolveReviewCommentSectionTitle } from "@t2code/shared/reviewCommentFormat";
+import {
+  isFileQuoteReviewComment,
+  isFileReviewSectionId,
+  isUserAuthoredReviewComment,
+  resolveReviewCommentSectionTitle,
+} from "@t2code/shared/reviewCommentFormat";
 import { ReadOnlySourcePreview } from "./files/AttachmentFilePreview";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ChatAttachment } from "@t2code/contracts/chatAttachment";
-import type { ComposerContextId, EnvironmentContextRecord, ThreadContextRecord } from "@t2code/contracts/composerContext";
+import {
+  type ComposerContextId,
+  type EnvironmentContextRecord,
+  type ThreadContextRecord,
+  PageContextRecord as PageContextRecordSchema,
+  BlockContextRecord as BlockContextRecordSchema,
+  type ComposerContextDraft,
+  type PageContextRecord,
+  type BlockContextRecord,
+  type SpaceContextSelector,
+} from "@t2code/contracts/composerContext";
 import type { PreviewAnnotationPayload } from "@t2code/contracts/ipc";
 import { formatAttachmentSize } from "@t2code/client-runtime/state/attachments";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -28,13 +31,32 @@ import { createContext, type ReactElement, type ReactNode, use } from "react";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import { ComposerContextActionsContext } from "./composerContextActions";
-
-import type { ComposerFileAttachment, ComposerImageAttachment } from "~/composerDraftStore";
-import { composerFileNeedsReattach } from "~/composerDraftStore";
-import { attachmentUploadFailureText, type AttachmentUploadState } from "~/lib/attachmentUploadState";
+import {
+  type ComposerFileAttachment,
+  type ComposerImageAttachment,
+  composerFileNeedsReattach,
+} from "~/composerDraftStore";
+import {
+  attachmentUploadFailureText,
+  type AttachmentUploadState,
+} from "~/lib/attachmentUploadState";
 import { useAttachmentUploadProgress } from "~/hooks/useAttachmentUploadProgress";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
-import { fileContextReference, imageContextReference, isPullRequestSummaryContext, previewAnnotationContextId, previewAnnotationContextLabel, pullRequestContextDisplayState, pullRequestContextKindLabel, reviewCommentContextId, reviewCommentContextLabel, reviewCommentRangeText, reviewCommentSectionText, terminalContextReference, uploadedAttachmentContextRecord } from "~/lib/composerContextRecords";
+import {
+  fileContextReference,
+  imageContextReference,
+  isPullRequestSummaryContext,
+  previewAnnotationContextId,
+  previewAnnotationContextLabel,
+  pullRequestContextDisplayState,
+  pullRequestContextKindLabel,
+  reviewCommentContextId,
+  reviewCommentContextLabel,
+  reviewCommentRangeText,
+  reviewCommentSectionText,
+  terminalContextReference,
+  uploadedAttachmentContextRecord,
+} from "~/lib/composerContextRecords";
 import type { TerminalContextDraft } from "~/lib/terminalContext";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 import { isQueuedFileAttachment, isQueuedImageAttachment } from "./chat/queuedMessageEdit";
@@ -42,10 +64,27 @@ import { ComposerPendingTerminalContextChip } from "./chat/ComposerPendingTermin
 import { EnvironmentContextChip } from "./EnvironmentContextChip";
 import { ThreadContextChip } from "./ThreadContextChip";
 import { useLinkedEnvironments } from "~/state/peerLinks";
-import { createContextPresentationRegistry, type ContextPresentationCapability } from "./contextPresentationRegistry";
+import {
+  createContextPresentationRegistry,
+  type ContextPresentationCapability,
+} from "./contextPresentationRegistry";
 import type { ContextChipKind } from "./ContextChip";
-import { ContextChipPopover, ContextChipShell, FileChip, ImageChipButton, PULL_REQUEST_CHIP_KINDS, PullRequestChip, UnresolvedChip } from "./contextChipParts";
+import {
+  ContextChipPopover,
+  ContextChipShell,
+  FileChip,
+  ImageChipButton,
+  PULL_REQUEST_CHIP_KINDS,
+  PullRequestChip,
+  UnresolvedChip,
+} from "./contextChipParts";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+export {
+  ComposerContextActionsContext,
+  type ComposerContextActions,
+} from "./composerContextActions";
+import * as Schema from "effect/Schema";
+import { SpaceContextChip } from "./SpaceContextChip";
 
 export interface ComposerImageContextAttachment extends Omit<ComposerImageAttachment, "file"> {
   readonly file: File | null;
@@ -81,8 +120,6 @@ export type ComposerDraftContextRecord =
       kind: "page" | "block";
       record: SpaceContextSelector | PageContextRecord | BlockContextRecord;
     };
-
-export { ComposerContextActionsContext, type ComposerContextActions } from "./composerContextActions";
 
 export type ComposerDraftContextRecords = ReadonlyMap<string, ComposerDraftContextRecord>;
 

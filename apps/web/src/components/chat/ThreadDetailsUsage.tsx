@@ -2,17 +2,27 @@ import { useAtomValue } from "@effect/atom-react";
 import { AuthProvidersManageScope } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import type { ServerProviderUsageWindow, UsageLimitSourceSnapshots } from "@t2code/contracts/providerUsageLimits";
+import type {
+  ServerProviderUsageWindow,
+  UsageLimitSourceSnapshots,
+} from "@t2code/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t2code/contracts/server";
-import { type LimitPace, type LimitPoolWindow, paceOf, paceRemainingPercent, remainingPercent, usageLimitDisplayPercent, type LimitPoolMember } from "@t2code/shared/usageLimits";
+import {
+  type LimitPace,
+  type LimitPoolMember,
+  type LimitPoolWindow,
+  paceOf,
+  paceRemainingPercent,
+  remainingPercent,
+  usageLimitDisplayPercent,
+} from "@t2code/shared/usageLimits";
 import { formatDuration, limitsNotice } from "@t2code/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 import * as Arr from "effect/Array";
-import { msg, useGT, useMessages, part, plural } from "gt-react";
-import { useState, type ReactNode, useId, useRef, type RefObject } from "react";
-import { groupBy } from "effect/Array";
 import * as Schema from "effect/Schema";
+import { msg, part, plural, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, TrendingUpIcon } from "lucide-react";
+import { useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
@@ -37,7 +47,12 @@ import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { THREAD_DETAILS_PANEL_CHEVRON_CLASS } from "./threadDetailsPanelStyles";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
-import { nextPoolReset, poolSources, resolveThreadDetailsLimits, resolveThreadHttpQuotas } from "./ThreadDetailsUsage.logic";
+import {
+  nextPoolReset,
+  poolSources,
+  resolveThreadDetailsLimits,
+  resolveThreadHttpQuotas,
+} from "./ThreadDetailsUsage.logic";
 
 const LegacyCollapsedLimitGroups = Schema.Array(Schema.String);
 const isLegacyCollapsed = Schema.is(LegacyCollapsedLimitGroups);
@@ -127,7 +142,7 @@ export function ThreadDetailsUsage({
     return { key, group, limits, weeklyLimits };
   });
   const [saved, setCollapsed] = useLocalStorage(
-    `t3code:thread-details:collapsed-limits:${JSON.stringify([environmentId, providerInstanceId])}`,
+    `t2code:thread-details:collapsed-limits:${JSON.stringify([environmentId, providerInstanceId])}`,
     {},
     CollapsedLimitGroups,
   );

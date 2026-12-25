@@ -8,8 +8,6 @@ import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 import * as GlobalFlag from "effect/cli/GlobalFlag";
 import * as Prompt from "effect/cli/Prompt";
-import * as Path from "effect/Path";
-
 import * as BootService from "../cloud/bootService.ts";
 import * as ServerConfig from "../config.ts";
 import * as DatabaseMaintenance from "../persistence/DatabaseMaintenance.ts";
@@ -17,9 +15,10 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { readServerSettingsFileReport } from "../serverSettings.ts";
-import * as SpacesDatabaseTools from "../spaces/SpacesDatabaseTools.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import * as CliService from "./service.ts";
+import * as Path from "effect/Path";
+import * as SpacesDatabaseTools from "../spaces/SpacesDatabaseTools.ts";
 
 const formatBytes = DatabaseMaintenance.formatDatabaseBytes;
 

@@ -1,7 +1,13 @@
 import * as NodeZlib from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { compressImageForStash, compressImageToByteLimit, MAX_COMPRESSIBLE_SOURCE_BYTES, MAX_STASH_IMAGE_DATA_URL_CHARS, prepareImageForAttachment } from "./imageCompression";
+import {
+  compressImageForStash,
+  compressImageToByteLimit,
+  MAX_COMPRESSIBLE_SOURCE_BYTES,
+  MAX_STASH_IMAGE_DATA_URL_CHARS,
+  prepareImageForAttachment,
+} from "./imageCompression";
 
 import type { SnapShotSource } from "@t2code/contracts/chatAttachment";
 import { hydrateImagesFromPersisted } from "../composerDraftStore";

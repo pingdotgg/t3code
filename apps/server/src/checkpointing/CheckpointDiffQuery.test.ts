@@ -1,9 +1,21 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { CheckpointId, CheckpointRef, CheckpointScopeId, NodeId, ProviderThreadId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  CheckpointId,
+  CheckpointRef,
+  CheckpointScopeId,
+  NodeId,
+  ProviderThreadId,
+  RunId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import { OrchestrationGetTurnDiffResult } from "@t2code/contracts/checkpointDiff";
-import type { OrchestrationV2Checkpoint, OrchestrationV2CheckpointScope, OrchestrationV2Run } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2Checkpoint,
+  OrchestrationV2CheckpointScope,
+  OrchestrationV2Run,
+} from "@t2code/contracts/orchestrationV2";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -17,9 +29,20 @@ import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import { makeRun, makeThread, runEvent, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
+import {
+  makeRun,
+  makeThread,
+  runEvent,
+  threadCreatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-import { checkpointCapturedEvent, checkpointScopeCreatedEvent, checkpointStoreTestLayer, makeCheckpoint, makeCheckpointScope } from "../../testkit/CheckpointFixtures.ts";
+import {
+  checkpointCapturedEvent,
+  checkpointScopeCreatedEvent,
+  checkpointStoreTestLayer,
+  makeCheckpoint,
+  makeCheckpointScope,
+} from "../../testkit/CheckpointFixtures.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
@@ -34,7 +57,7 @@ const firstRunId = RunId.make("run:checkpoint-diff-v2:1");
 const secondRunId = RunId.make("run:checkpoint-diff-v2:2");
 const firstScopeId = CheckpointScopeId.make("scope:checkpoint-diff-v2:1");
 const secondScopeId = CheckpointScopeId.make("scope:checkpoint-diff-v2:2");
-const secondRef = CheckpointRef.make("refs/t3/test/second");
+const secondRef = CheckpointRef.make("refs/t2/test/second");
 const decodeTurnDiffResult = Schema.decodeEffect(OrchestrationGetTurnDiffResult);
 
 interface SeedCheckpointThreadInput {
@@ -139,7 +162,7 @@ it.effect("excludes ready checkpoints from rolled-back runs", () => {
         makeCheckpoint(threadId, firstScopeId, 1, NOW, {
           runId: firstRunId,
           appRunOrdinal: 1,
-          ref: CheckpointRef.make("refs/t3/test/first"),
+          ref: CheckpointRef.make("refs/t2/test/first"),
         }),
         ...seed.checkpoints,
       ],
@@ -170,7 +193,7 @@ function makeStoppedRunSeed(
     makeCheckpoint(threadId, firstScopeId, ordinalWithinScope, NOW, {
       runId,
       appRunOrdinal: runId === null ? null : ordinalWithinScope,
-      ref: CheckpointRef.make(`refs/t3/test/ordinal/${ordinalWithinScope}`),
+      ref: CheckpointRef.make(`refs/t2/test/ordinal/${ordinalWithinScope}`),
     });
   return {
     runs: [
@@ -184,7 +207,7 @@ function makeStoppedRunSeed(
     ],
     checkpoints: [
       makeCheckpoint(threadId, secondScopeId, 2, NOW, {
-        ref: CheckpointRef.make("refs/t3/test/tool/2"),
+        ref: CheckpointRef.make("refs/t2/test/tool/2"),
       }),
       checkpoint(0, null),
       checkpoint(1, firstRunId),
@@ -224,14 +247,14 @@ it.effect.each([
           to: input.toCheckpointRef,
         })),
         [
-          { from: "refs/t3/test/ordinal/2", to: "refs/t3/test/ordinal/3" },
-          { from: "refs/t3/test/ordinal/1", to: "refs/t3/test/ordinal/3" },
+          { from: "refs/t2/test/ordinal/2", to: "refs/t2/test/ordinal/3" },
+          { from: "refs/t2/test/ordinal/1", to: "refs/t2/test/ordinal/3" },
           {
             from: yield* checkpointRefForScopeOrdinal({
               scopeId: firstScopeId,
               ordinalWithinScope: 0,
             }),
-            to: "refs/t3/test/ordinal/3",
+            to: "refs/t2/test/ordinal/3",
           },
         ],
       );
@@ -242,7 +265,7 @@ it.effect.each([
         const stoppedInput = calls.at(-1)!;
         assert.deepEqual(
           { from: stoppedInput.fromCheckpointRef, to: stoppedInput.toCheckpointRef },
-          { from: "refs/t3/test/ordinal/1", to: "refs/t3/test/ordinal/2" },
+          { from: "refs/t2/test/ordinal/1", to: "refs/t2/test/ordinal/2" },
         );
         return;
       }
@@ -292,7 +315,7 @@ it.effect("shares the turn and full-thread diff budget across real Git batches",
       scopeId,
       ordinalWithinScope: 0,
     });
-    const toCheckpointRef = CheckpointRef.make("refs/t3/test/aggregate-after");
+    const toCheckpointRef = CheckpointRef.make("refs/t2/test/aggregate-after");
     yield* store.captureCheckpoint({ cwd, checkpointRef: fromCheckpointRef });
     // The old commit models files imported by a pull after the baseline was captured.
     yield* fs.writeFileString(path.join(cwd, "upstream.ts"), "imported\n");
@@ -385,7 +408,7 @@ it.effect("adds a patch for each tracked repository that changed in the range", 
       checkpoints: entries.map(([ordinalWithinScope, runId]) =>
         makeCheckpoint(threadId, id, ordinalWithinScope, NOW, {
           runId,
-          ref: CheckpointRef.make(`refs/t3/test/${name}/${ordinalWithinScope}`),
+          ref: CheckpointRef.make(`refs/t2/test/${name}/${ordinalWithinScope}`),
         }),
       ),
     };
@@ -438,7 +461,7 @@ it.effect("adds a patch for each tracked repository that changed in the range", 
         makeCheckpoint(threadId, firstScopeId, 1, NOW, {
           runId: firstRunId,
           appRunOrdinal: 1,
-          ref: CheckpointRef.make("refs/t3/test/first"),
+          ref: CheckpointRef.make("refs/t2/test/first"),
         }),
         ...seed.checkpoints,
         ...sibling.checkpoints,
@@ -458,19 +481,19 @@ it.effect("adds a patch for each tracked repository that changed in the range", 
         name: "earlier",
         repositoryPath: "/work/earlier",
         relativePath: "../earlier",
-        diff: "patch of /work/earlier (refs/t3/test/earlier/0..refs/t3/test/earlier/1)",
+        diff: "patch of /work/earlier (refs/t2/test/earlier/0..refs/t2/test/earlier/1)",
       },
       {
         name: "shared",
         repositoryPath: "/work/shared",
         relativePath: "../shared",
-        diff: "patch of /work/shared (refs/t3/test/shared/1..refs/t3/test/shared/2)",
+        diff: "patch of /work/shared (refs/t2/test/shared/1..refs/t2/test/shared/2)",
       },
       {
         name: "spaced",
         repositoryPath: "/work/repo ",
         relativePath: "../repo ",
-        diff: "patch of /work/repo  (refs/t3/test/spaced/0..refs/t3/test/spaced/1)",
+        diff: "patch of /work/repo  (refs/t2/test/spaced/0..refs/t2/test/spaced/1)",
       },
     ]);
     // The thread's own patch leaves the folder of the repository inside it alone.
@@ -558,7 +581,7 @@ it.effect.each([
       checkpoints: [null, firstRunId].map((runId, ordinalWithinScope) =>
         makeCheckpoint(threadId, id, ordinalWithinScope, NOW, {
           runId,
-          ref: CheckpointRef.make(`refs/t3/test/${name}/${ordinalWithinScope}`),
+          ref: CheckpointRef.make(`refs/t2/test/${name}/${ordinalWithinScope}`),
         }),
       ),
     };
@@ -591,7 +614,7 @@ it.effect.each([
         makeCheckpoint(threadId, firstScopeId, 1, NOW, {
           runId: firstRunId,
           appRunOrdinal: 1,
-          ref: CheckpointRef.make("refs/t3/test/first"),
+          ref: CheckpointRef.make("refs/t2/test/first"),
         }),
         ...seed.checkpoints,
         ...tracked.flatMap((entry) => entry.checkpoints),
@@ -737,8 +760,8 @@ it.effect("resolves the thread baseline after a second root run replaces scope o
 it.effect(
   "opens a turn diff from its materialized predecessor when the previous turn row is not ready",
   () => {
-    const firstRef = CheckpointRef.make("refs/t3/test/ordinal/1");
-    const nextRef = CheckpointRef.make("refs/t3/test/ordinal/2");
+    const firstRef = CheckpointRef.make("refs/t2/test/ordinal/1");
+    const nextRef = CheckpointRef.make("refs/t2/test/ordinal/2");
     const calls: Array<CheckpointStore.DiffCheckpointsInput> = [];
     const availableRefs = new Set<CheckpointRef>([firstRef]);
 
@@ -799,9 +822,9 @@ it.effect(
 
 it.effect("resolves full-thread and multi-turn diffs after initializing Git mid-thread", () => {
   const thirdRunId = RunId.make("run:checkpoint-diff-v2:3");
-  const firstRef = CheckpointRef.make("refs/t3/test/ordinal/1");
-  const secondRef = CheckpointRef.make("refs/t3/test/ordinal/2");
-  const thirdRef = CheckpointRef.make("refs/t3/test/ordinal/3");
+  const firstRef = CheckpointRef.make("refs/t2/test/ordinal/1");
+  const secondRef = CheckpointRef.make("refs/t2/test/ordinal/2");
+  const thirdRef = CheckpointRef.make("refs/t2/test/ordinal/3");
   const calls: Array<{ readonly from: CheckpointRef; readonly to: CheckpointRef }> = [];
   const availableRefs = new Set<CheckpointRef>([firstRef, secondRef, thirdRef]);
 

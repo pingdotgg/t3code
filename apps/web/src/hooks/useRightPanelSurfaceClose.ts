@@ -1,4 +1,8 @@
-import { AuthOrchestrationOperateScope, AuthPreviewOperateScope, AuthTerminalOperateScope } from "@t2code/contracts/auth";
+import {
+  AuthOrchestrationOperateScope,
+  AuthPreviewOperateScope,
+  AuthTerminalOperateScope,
+} from "@t2code/contracts/auth";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import { getTerminalLabel } from "@t2code/shared/terminalLabelsCopy";
@@ -13,7 +17,12 @@ import { confirmTerminalClose } from "../lib/terminalCloseConfirm";
 import { focusPanelTerminalAfterClose } from "../lib/terminalFocus";
 import { readLocalApi } from "../localApi";
 import { readThreadPreviewState, setActivePreviewTab } from "../previewStateStore";
-import { selectActiveRightPanelSurface, selectThreadRightPanelState, useRightPanelStore, type RightPanelSurface } from "../rightPanelStore";
+import {
+  selectActiveRightPanelSurface,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+  type RightPanelSurface,
+} from "../rightPanelStore";
 import { readThreadShell, waitForThreadShellRemoval } from "../state/entities";
 import { previewEnvironment } from "../state/preview";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";

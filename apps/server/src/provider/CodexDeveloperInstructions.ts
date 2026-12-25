@@ -2,7 +2,11 @@ import type { AgentFeedbackMode } from "@t2code/contracts/settings";
 import type { V2AdditionalContextEntry } from "effect-codex-app-server/schema";
 import { buildRuntimeInstructions } from "@t2code/provider-core/server/runtimeInstructions";
 
-import { T2_CODE_BROWSER_TOOL_INSTRUCTIONS, T2_CODE_DEVICE_TOOL_INSTRUCTIONS, t2CodeOrchestrationSections } from "@t2code/provider-core/server/orchestrationInstructions";
+import {
+  T2_CODE_BROWSER_TOOL_INSTRUCTIONS,
+  T2_CODE_DEVICE_TOOL_INSTRUCTIONS,
+  t2CodeOrchestrationSections,
+} from "@t2code/provider-core/server/orchestrationInstructions";
 
 /** Codex silently truncates additionalContext values over 1,000 tokens, counted as UTF-8 bytes / 4. */
 export const CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES = 4_000;

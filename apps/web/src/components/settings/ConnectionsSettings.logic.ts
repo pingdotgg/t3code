@@ -7,10 +7,19 @@ import { readHostedPairingRequest } from "../../hostedPairing";
 import type { MessageResolver } from "../../i18n/messages";
 import { formatDateTimeTimestamp } from "../../timestampFormat";
 import type { AuthClientMetadata, ServerAuthPolicy } from "@t2code/contracts/auth";
-import type { DesktopBridge, DesktopServerExposureState, DesktopSshEnvironmentTarget, DesktopUpdateState, DesktopWslState } from "@t2code/contracts/ipc";
+import type {
+  DesktopBridge,
+  DesktopServerExposureState,
+  DesktopSshEnvironmentTarget,
+  DesktopUpdateState,
+  DesktopWslState,
+} from "@t2code/contracts/ipc";
 import type { AdvertisedEndpoint } from "@t2code/contracts/remoteAccess";
 import type { ServerDirectEndpoint } from "@t2code/contracts/server";
-import { getDesktopUpdateDownloadedVersion, resolveDesktopUpdateButtonAction } from "../desktopUpdate.logic";
+import {
+  getDesktopUpdateDownloadedVersion,
+  resolveDesktopUpdateButtonAction,
+} from "../desktopUpdate.logic";
 
 type WslEnableBridge = Pick<DesktopBridge, "setWslBackendEnabled" | "setWslDistro" | "setWslOnly">;
 

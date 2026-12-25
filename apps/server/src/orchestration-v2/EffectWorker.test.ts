@@ -1,5 +1,17 @@
 import { assert, it } from "@effect/vitest";
-import { CheckpointId, CheckpointScopeId, CommandId, MessageId, ProviderSessionId, ProviderThreadId, ProviderTurnId, RunAttemptId, RunId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import {
+  CheckpointId,
+  CheckpointScopeId,
+  CommandId,
+  MessageId,
+  ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunAttemptId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { VcsProcessExitError } from "@t2code/contracts/vcs";
 import * as Cause from "effect/Cause";

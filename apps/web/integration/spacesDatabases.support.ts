@@ -1,4 +1,4 @@
-import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t2code/contracts";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t2code/contracts/auth";
 import * as C from "@t2code/contracts/spaces";
 import * as Effect from "effect/Effect";
 import { vi } from "vite-plus/test";

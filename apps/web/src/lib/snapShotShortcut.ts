@@ -1,6 +1,12 @@
 import { canWhenClauseMatch } from "@t2code/client-runtime/keybinding-when";
 import type { KeybindingShortcut, KeybindingWhenNode } from "@t2code/contracts/keybindings";
-import { isModifierPairShortcut, snapShotModifierPairLabel, snapShotShortcutModifierPair, type SnapShotModifier, type SnapShotShortcut } from "@t2code/contracts/settings";
+import {
+  isModifierPairShortcut,
+  snapShotModifierPairLabel,
+  snapShotShortcutModifierPair,
+  type SnapShotModifier,
+  type SnapShotShortcut,
+} from "@t2code/contracts/settings";
 import { parseKeybindingShortcut } from "@t2code/shared/keybindings";
 
 import { formatShortcutKeyLabel, formatShortcutLabel, shortcutConflictKey } from "../keybindings";

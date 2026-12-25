@@ -1,19 +1,43 @@
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { ISSUE_SUMMARY_BATCH_LIMIT, IssueListResult, type IssueAssigneeCandidate, type IssueCandidates, type IssueComment, type IssueCommentAudience, type IssueCommentsPage, type IssueDetail, type IssueLabelCandidate, type IssueListEntry, type IssueListInput, type IssueRef, type IssueState, type IssueSummary, type IssueCandidatesInput, type ThreadIssueLink } from "@t2code/contracts/issue";
+import {
+  ISSUE_SUMMARY_BATCH_LIMIT,
+  IssueListResult,
+  type IssueAssigneeCandidate,
+  type IssueCandidates,
+  type IssueComment,
+  type IssueCommentAudience,
+  type IssueCommentsPage,
+  type IssueDetail,
+  type IssueLabelCandidate,
+  type IssueListEntry,
+  type IssueListInput,
+  type IssueRef,
+  type IssueState,
+  type IssueSummary,
+  type IssueCandidatesInput,
+  type ThreadIssueLink,
+} from "@t2code/contracts/issue";
 import { WS_METHODS } from "@t2code/contracts/rpc";
-import { ISSUE_SUMMARY_BATCH_LIMIT, type IssueSummary } from "@t2code/contracts";
 import * as Arr from "effect/Array";
 import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
+import * as Request from "effect/Request";
+import * as RequestResolver from "effect/RequestResolver";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import * as Request from "effect/Request";
-import * as RequestResolver from "effect/RequestResolver";
 
-import { type AtomCommandResult, createAtomCommandScheduler, createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily, createEnvironmentQueryAtomFamily, isAwaitingAnswer, selectEnvironmentQueryData } from "./runtime.ts";
+import {
+  type AtomCommandResult,
+  createAtomCommandScheduler,
+  createEnvironmentRpcCommand,
+  createEnvironmentRpcQueryAtomFamily,
+  createEnvironmentQueryAtomFamily,
+  isAwaitingAnswer,
+  selectEnvironmentQueryData,
+} from "./runtime.ts";
 import { createLinkedThreadRefreshesAtomFamily } from "./pullRequests.ts";
 import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";

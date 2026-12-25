@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import SpaceRecoveryControls, { type SpaceRecoveryHandle } from "./SpaceRecoveryControls";
 import SpaceStructureControls, { type SpaceStructureHandle } from "./SpaceStructureControls";
 import type { SpaceTreeRowAction } from "./SpaceTreeRowMenu";

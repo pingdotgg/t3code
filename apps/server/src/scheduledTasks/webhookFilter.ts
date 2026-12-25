@@ -1,6 +1,11 @@
 import type { ScheduledTaskWebhookFilter } from "@t2code/contracts/scheduledTask";
 
-import { hasWebhookWildcard, isWebhookRawNumber, webhookExpressionResolver, type WebhookRequest } from "./webhookTemplate.ts";
+import {
+  hasWebhookWildcard,
+  isWebhookRawNumber,
+  webhookExpressionResolver,
+  type WebhookRequest,
+} from "./webhookTemplate.ts";
 
 export interface FailedWebhookFilter {
   readonly index: number;

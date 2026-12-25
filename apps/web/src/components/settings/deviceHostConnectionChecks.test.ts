@@ -2,7 +2,11 @@ import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { DeviceHostSummary } from "@t2code/contracts/device";
-import { checkDeviceHostConnections, parseDeviceHostDraft, type DeviceHostCheck } from "./deviceHostConnectionChecks";
+import {
+  checkDeviceHostConnections,
+  parseDeviceHostDraft,
+  type DeviceHostCheck,
+} from "./deviceHostConnectionChecks";
 
 const host = { kind: "ssh" as const, id: "mac", label: "Mac mini", target: "user@mac" };
 const ids = ["a", "b", "c", "d"].map((id) => EnvironmentId.make(id));

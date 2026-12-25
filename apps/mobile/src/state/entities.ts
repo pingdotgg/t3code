@@ -2,14 +2,24 @@ import { useAtomValue } from "@effect/atom-react";
 import { deriveReportedModelSelection } from "@t2code/client-runtime/state/thread-execution";
 
 import { appAtomRegistry } from "./atom-registry";
-import type { EnvironmentProject, EnvironmentThread, EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
+import type {
+  EnvironmentProject,
+  EnvironmentThread,
+  EnvironmentThreadShell,
+} from "@t2code/client-runtime/state/shell";
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t2code/contracts/environment";
 import { allowsPreviewTunnel } from "@t2code/contracts/managedPolicy";
 import type { ServerConfig } from "@t2code/contracts/server";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import { quietThreadShellList } from "@t2code/client-runtime/state/threads";
-import { guessThreadLinkRef, hasThreadLinks, threadLinkCandidates, threadLinkRefs, type ThreadLink } from "@t2code/shared/threadLinks";
+import {
+  guessThreadLinkRef,
+  hasThreadLinks,
+  threadLinkCandidates,
+  threadLinkRefs,
+  type ThreadLink,
+} from "@t2code/shared/threadLinks";
 import { relabelThreadLinks } from "@t2code/shared/threadLinksCopy";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";

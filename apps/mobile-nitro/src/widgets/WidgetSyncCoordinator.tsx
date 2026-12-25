@@ -9,16 +9,31 @@ import { Platform } from "nitro-ui-core";
 import { useLocale, useMessages, type MessageResolver } from "../i18n/messages.ts";
 import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
 import { t2Platform } from "../platform/native.ts";
-import { environmentCatalog, environmentPresentations, environmentShell } from "../state/environments.ts";
+import {
+  environmentCatalog,
+  environmentPresentations,
+  environmentShell,
+} from "../state/environments.ts";
 import { preferencesAtom, preferencesLoadedAtom } from "../state/preferences.ts";
 import { appAtomRegistry } from "../state/registry.ts";
 import { serverEnvironment } from "../state/server.ts";
 import { themeFor } from "../ui/theme.ts";
 import { republishAppShortcuts } from "../features/shortcuts/appShortcutsRuntime.ts";
 import { republishAgentActivityWidget } from "./agentActivityWidget.ts";
-import { buildSubscriptionUsageSnapshot, subscriptionUsageDeadlines, WIDGET_REFRESH_INTERVAL } from "./subscriptionUsageSnapshot.ts";
-import { createWidgetPresenceTracker, installGatedSubscriptionUsageRefresh } from "./subscriptionUsageWidgetGate.ts";
-import { homeWidgetSourcesAtom, publishHomeWidgets, syncHomeWidgetEdits } from "./homeWidgetsRuntime.ts";
+import {
+  buildSubscriptionUsageSnapshot,
+  subscriptionUsageDeadlines,
+  WIDGET_REFRESH_INTERVAL,
+} from "./subscriptionUsageSnapshot.ts";
+import {
+  createWidgetPresenceTracker,
+  installGatedSubscriptionUsageRefresh,
+} from "./subscriptionUsageWidgetGate.ts";
+import {
+  homeWidgetSourcesAtom,
+  publishHomeWidgets,
+  syncHomeWidgetEdits,
+} from "./homeWidgetsRuntime.ts";
 import { createWidgetTheme } from "./widgetTheme.ts";
 
 // Defer initial widget IPC/disk work past cold launch (<500ms) and coalesce bursts during hydration.

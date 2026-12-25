@@ -1,5 +1,9 @@
 import { EnvironmentRegistry } from "@t2code/client-runtime/connection";
-import { EnvironmentRpcSubscriptionObserver, request, type EnvironmentRpcSubscriptionObservation } from "@t2code/client-runtime/rpc";
+import {
+  EnvironmentRpcSubscriptionObserver,
+  request,
+  type EnvironmentRpcSubscriptionObservation,
+} from "@t2code/client-runtime/rpc";
 import type { BackgroundScope, ClientActivityReportInput } from "@t2code/contracts/background";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { WS_METHODS } from "@t2code/contracts/rpc";

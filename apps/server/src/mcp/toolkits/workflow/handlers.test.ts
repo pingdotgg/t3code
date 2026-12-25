@@ -3,7 +3,6 @@ import { expect, it } from "@effect/vitest";
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { WorkflowHook, WorkflowRun } from "@t2code/contracts/workflow";
-import { type WorkflowHook, type WorkflowRun } from "@t2code/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Schema from "effect/Schema";

@@ -1,6 +1,17 @@
-import { CommandId, GitRefName, MessageId, ThreadId, ProjectId, type EnvironmentId, type RunId } from "@t2code/contracts/baseSchemas";
+import {
+  CommandId,
+  GitRefName,
+  MessageId,
+  ThreadId,
+  ProjectId,
+  type EnvironmentId,
+  type RunId,
+} from "@t2code/contracts/baseSchemas";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import { linkOriginIsFenced, type OrchestrationV2ThreadLaunchWorkspaceStrategy } from "@t2code/contracts/orchestrationV2";
+import {
+  linkOriginIsFenced,
+  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
+} from "@t2code/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t2code/contracts/orchestratorMcp";
 import type { Project as ProjectRecord } from "@t2code/contracts/project";
 import type { ServerProvider } from "@t2code/contracts/server";
@@ -31,17 +42,31 @@ import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as DateTime from "effect/DateTime";
 import { resolveNewThreadModelSelection } from "@t2code/shared/usageLimits";
-import { resolveProjectFileBackedSetting, resolveProjectSettings } from "@t2code/shared/projectSettings";
+import {
+  resolveProjectFileBackedSetting,
+  resolveProjectSettings,
+} from "@t2code/shared/projectSettings";
 import { resolveProjectScripts } from "@t2code/shared/projectScripts";
 import { parseT2ProjectFile } from "@t2code/shared/t2ProjectFile";
-import { providerOptionDescriptors, refuseAgentModePick, resolveRuntimeMode } from "../../delegatedTaskModes.ts";
+import {
+  providerOptionDescriptors,
+  refuseAgentModePick,
+  resolveRuntimeMode,
+} from "../../delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as SpawnGroup from "../../spawnGroup.ts";
-import { launchCommandId, loadCaller, newCommandId, readCaller, resolveProjectId, unavailable } from "../../threadAccess.ts";
+import {
+  launchCommandId,
+  loadCaller,
+  newCommandId,
+  readCaller,
+  resolveProjectId,
+  unavailable,
+} from "../../threadAccess.ts";
 import { ThreadToolkit } from "../thread/tools.ts";
 import { type ProjectListRow, ProjectToolkit } from "./tools.ts";
 

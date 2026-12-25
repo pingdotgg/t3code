@@ -1,8 +1,26 @@
-import type { DesktopHostTelemetrySnapshot, ResourceMonitorSnapshotEvent, ResourceTelemetryHealth, ResourceTelemetryHistory, ResourceTelemetryHistoryBucket, ResourceTelemetryProcess, ResourceTelemetryProcessSummary } from "@t2code/contracts/resourceTelemetry";
+import type {
+  DesktopHostTelemetrySnapshot,
+  ResourceMonitorSnapshotEvent,
+  ResourceTelemetryHealth,
+  ResourceTelemetryHistory,
+  ResourceTelemetryHistoryBucket,
+  ResourceTelemetryProcess,
+  ResourceTelemetryProcessSummary,
+} from "@t2code/contracts/resourceTelemetry";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
-import { categoryGroup, emptyTelemetryCounters, isFixedCommandLabel, MAX_DELTA_INTERVAL_MS, mergeProcesses, processIdentityKey, sampleProcessDelta, type ProcessDelta, type ProcessState } from "./Model.ts";
+import {
+  categoryGroup,
+  emptyTelemetryCounters,
+  isFixedCommandLabel,
+  MAX_DELTA_INTERVAL_MS,
+  mergeProcesses,
+  processIdentityKey,
+  sampleProcessDelta,
+  type ProcessDelta,
+  type ProcessState,
+} from "./Model.ts";
 
 const MAX_HISTORY_WINDOW_MS = 60 * 60_000;
 
@@ -417,7 +435,7 @@ export function buildResourceTelemetryHistory(
       }
     }
     let deltas: ReadonlyArray<ProcessDelta>;
-    let allT3: SampleTotals;
+    let allT2: SampleTotals;
     let backend: SampleTotals;
     if (layout !== undefined && layoutMatches(layout, snapshot)) {
       const sampledAt = DateTime.makeUnsafe(snapshot.sampledAtUnixMs);
@@ -455,7 +473,7 @@ export function buildResourceTelemetryHistory(
         }
       }
       deltas = replayedDeltas;
-      allT3 = { cpuPercent, rssBytes, processCount: replayedDeltas.length };
+      allT2 = { cpuPercent, rssBytes, processCount: replayedDeltas.length };
       backend = {
         cpuPercent: backendCpuPercent,
         rssBytes: backendRssBytes,
@@ -480,10 +498,10 @@ export function buildResourceTelemetryHistory(
         previous.set(identityKey, state);
       }
       deltas = merged.deltas;
-      allT3 = {
-        cpuPercent: merged.groups.allT3.currentCpuPercent,
-        rssBytes: merged.groups.allT3.currentRssBytes,
-        processCount: merged.groups.allT3.processCount,
+      allT2 = {
+        cpuPercent: merged.groups.allT2.currentCpuPercent,
+        rssBytes: merged.groups.allT2.currentRssBytes,
+        processCount: merged.groups.allT2.processCount,
       };
       backend = {
         cpuPercent: merged.groups.backend.currentCpuPercent,

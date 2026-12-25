@@ -1,4 +1,4 @@
-import { plainTypedText } from "@t3tools/client-runtime/typed-text";
+import { plainTypedText } from "@t2code/client-runtime/typed-text";
 import { useGT } from "gt-react-native";
 import { useRef } from "react";
 import { Pressable, useWindowDimensions, View } from "react-native";

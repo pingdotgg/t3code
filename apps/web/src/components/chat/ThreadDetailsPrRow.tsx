@@ -7,12 +7,18 @@ import { PullRequestChangeBreakdownRows } from "../pullRequest/PullRequestChange
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { preloadPullRequestDetailPanel } from "./rightPanelSurfacePreload";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
-import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
-import type { PullRequestRef } from "@t2code/contracts/pullRequest";
 import { selectEnvironmentQueryData } from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
-import type { EnvironmentId, ProjectId, PullRequestRef } from "@t2code/contracts";
-import { ArrowUpRightIcon, EyeIcon, EyeOffIcon, FileDiffIcon, GitBranchIcon, TriangleAlertIcon } from "lucide-react";
+import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import type { PullRequestRef } from "@t2code/contracts/pullRequest";
+import {
+  ArrowUpRightIcon,
+  EyeIcon,
+  EyeOffIcon,
+  FileDiffIcon,
+  GitBranchIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useState, type MouseEvent as ReactMouseEvent } from "react";
 
@@ -23,21 +29,61 @@ import { cn } from "~/lib/utils";
 import { useServerConfigs } from "~/state/entities";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useUiStateStore } from "~/uiStateStore";
-import { useEnvironmentQueryIsNewer, useEnvironmentQueryRefresh, useEnvironmentQuerySelector } from "~/state/query";
+import {
+  useEnvironmentQueryIsNewer,
+  useEnvironmentQueryRefresh,
+  useEnvironmentQuerySelector,
+} from "~/state/query";
 
-import { buildFixFindingsHandoff, buildResolveConflictsPrompt, classifyPullRequestChecks, describePullRequestChecks, isPullRequestConflicting, resolvePullRequestMergeMethod, resolveThreadPanelPullRequestAction } from "../pullRequest/pullRequestDetail.logic";
+import {
+  buildFixFindingsHandoff,
+  buildResolveConflictsPrompt,
+  classifyPullRequestChecks,
+  describePullRequestChecks,
+  isPullRequestConflicting,
+  resolvePullRequestMergeMethod,
+  resolveThreadPanelPullRequestAction,
+} from "../pullRequest/pullRequestDetail.logic";
 import { allowedPullRequestMergeMethods } from "@t2code/client-runtime/pull-request-actions";
 import { PullRequestChecksPopover } from "../pullRequest/PullRequestChecksPopover";
-import { pullRequestChecksState, PullRequestCheckStatusIcon, PullRequestDiffStat, resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
-import { usePullRequestActionRunner, usePullRequestDefaultMergeMethodResolver, usePullRequestHandoffs, writeHandoffToComposer, type PullRequestThreadTask } from "../pullRequest/usePullRequestActions";
-import { ChangeRequestStatusIcon, type PrStatusIndicator, type ThreadPr } from "../ThreadStatusIndicators";
-import { AlertDialog, AlertDialogClose, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogPopup, AlertDialogTitle } from "../ui/alert-dialog";
+import {
+  pullRequestChecksState,
+  PullRequestCheckStatusIcon,
+  PullRequestDiffStat,
+  resolvePullRequestState,
+} from "../pullRequest/pullRequestPresentation";
+import {
+  usePullRequestActionRunner,
+  usePullRequestDefaultMergeMethodResolver,
+  usePullRequestHandoffs,
+  writeHandoffToComposer,
+  type PullRequestThreadTask,
+} from "../pullRequest/usePullRequestActions";
+import {
+  ChangeRequestStatusIcon,
+  type PrStatusIndicator,
+  type ThreadPr,
+} from "../ThreadStatusIndicators";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { textDirection } from "~/textDirection";
-import { THREAD_DETAILS_PANEL_ICON_CLASS, THREAD_DETAILS_PANEL_LABEL_CLASS, THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS, THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS } from "./threadDetailsPanelStyles";
+import {
+  THREAD_DETAILS_PANEL_ICON_CLASS,
+  THREAD_DETAILS_PANEL_LABEL_CLASS,
+  THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS,
+  THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS,
+} from "./threadDetailsPanelStyles";
 
 // A null checks response is settled; polling cannot find checks.
 const isSettledWithoutChecks = (result: AsyncResult.AsyncResult<unknown, unknown>) =>

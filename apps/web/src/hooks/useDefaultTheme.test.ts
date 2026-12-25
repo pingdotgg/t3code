@@ -56,7 +56,11 @@ vi.mock(import("../state/primaryEnvironment"), async () => {
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { THEME_APPEARANCE_MODE_STORAGE_KEY } from "../themePalette";
-import { defaultThemeGeneration, defaultThemeToApply, startDefaultThemeAdoption } from "./useDefaultTheme";
+import {
+  defaultThemeGeneration,
+  defaultThemeToApply,
+  startDefaultThemeAdoption,
+} from "./useDefaultTheme";
 import { getThemeSnapshot, refreshTheme } from "./useTheme";
 
 const BASE = {

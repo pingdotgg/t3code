@@ -1,15 +1,33 @@
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, type EnvironmentSpeechModel } from "@t2code/contracts/speech";
+import {
+  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+  type EnvironmentSpeechModel,
+} from "@t2code/contracts/speech";
 import { encodeSpeechPcmRequest, speechPcm16ToFloat32 } from "@t2code/shared/speech";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
-import { BearerConnectionTarget, PrimaryConnectionTarget, type PreparedConnection } from "../connection/model.ts";
+import {
+  BearerConnectionTarget,
+  PrimaryConnectionTarget,
+  type PreparedConnection,
+} from "../connection/model.ts";
 import { errorI18nMessage } from "../errors/translatable.ts";
 import * as RpcHttp from "../rpc/http.ts";
-import { downloadSpeechSynthesisModel, finishOpenRouterSignIn, getCloudSpeechKeys, installEnvironmentSpeechModel, isSpeechModelBusyError, linkEnvironmentSpeechModels, requireCloudSpeechKey, speechModelDownloadErrorDetail, startSpeechSynthesis, transcribeEnvironmentPcm } from "./environment.ts";
+import {
+  downloadSpeechSynthesisModel,
+  finishOpenRouterSignIn,
+  getCloudSpeechKeys,
+  installEnvironmentSpeechModel,
+  isSpeechModelBusyError,
+  linkEnvironmentSpeechModels,
+  requireCloudSpeechKey,
+  speechModelDownloadErrorDetail,
+  startSpeechSynthesis,
+  transcribeEnvironmentPcm,
+} from "./environment.ts";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 const PREPARED: PreparedConnection = {

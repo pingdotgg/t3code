@@ -1,5 +1,13 @@
-import { dedupeProvidersByDriver, getProviderUpdatedDescription, type ProviderUpdateCandidate, providerUpdateTargets } from "@t2code/client-runtime/provider-update-all";
-import { getProviderRestartNotice, isProviderUpdateActive } from "@t2code/client-runtime/provider-update";
+import {
+  dedupeProvidersByDriver,
+  getProviderUpdatedDescription,
+  type ProviderUpdateCandidate,
+  providerUpdateTargets,
+} from "@t2code/client-runtime/provider-update-all";
+import {
+  getProviderRestartNotice,
+  isProviderUpdateActive,
+} from "@t2code/client-runtime/provider-update";
 import { formatConjunctionList } from "@t2code/client-runtime/list-format";
 import { PROVIDER_DISPLAY_NAMES } from "@t2code/contracts/model";
 import type { ProviderDriverKind } from "@t2code/contracts/providerInstance";

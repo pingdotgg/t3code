@@ -1,12 +1,54 @@
 import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t2code/contracts/assistantCitations";
 import { AssistantSelectionMenu } from "../chat/AssistantSelectionMenu";
-import { intersectSelectionRects, resolveSelectionToolbarPosition, selectionClipRects } from "~/lib/selectionActions";
+import {
+  intersectSelectionRects,
+  resolveSelectionToolbarPosition,
+  selectionClipRects,
+} from "~/lib/selectionActions";
 import { useAtomValue } from "@effect/atom-react";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
-import { type KeybindingCommand, type KeybindingShortcut, MODEL_PICKER_JUMP_KEYBINDING_COMMANDS, THREAD_JUMP_KEYBINDING_COMMANDS } from "@t2code/contracts/keybindings";
-import { type FilePreviewScroll, filePreviewRestoreScrollMessage, isFilePreviewScrollRestored, readFilePreviewScroll, type HtmlRenderShortcut, htmlRenderShortcutsMessage, HTML_RENDER_CONTAIN_SCROLL_FRAGMENT, HTML_RENDER_INERT_LINKS_FRAGMENT, htmlRenderThemeFragment, htmlRenderThemeMessage, htmlRenderHeightFollower, htmlRenderResult, readHtmlRenderContentSize, readHtmlRenderImageRequest, readHtmlRenderSelection, readHtmlRenderKeyDown, readHtmlRenderLinkRequest } from "@t2code/shared/htmlRender";
-import { isMacPlatform, matchesKeybindingShortcut, matchesKeybindingShortcutModifiers, normalizeEventKey } from "@t2code/shared/keybindings";
-import { lazy, type ReactNode, Suspense, useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import {
+  type KeybindingCommand,
+  type KeybindingShortcut,
+  MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
+  THREAD_JUMP_KEYBINDING_COMMANDS,
+} from "@t2code/contracts/keybindings";
+import {
+  type FilePreviewScroll,
+  filePreviewRestoreScrollMessage,
+  isFilePreviewScrollRestored,
+  readFilePreviewScroll,
+  type HtmlRenderShortcut,
+  htmlRenderShortcutsMessage,
+  HTML_RENDER_CONTAIN_SCROLL_FRAGMENT,
+  HTML_RENDER_INERT_LINKS_FRAGMENT,
+  htmlRenderThemeFragment,
+  htmlRenderThemeMessage,
+  htmlRenderHeightFollower,
+  htmlRenderResult,
+  readHtmlRenderContentSize,
+  readHtmlRenderImageRequest,
+  readHtmlRenderSelection,
+  readHtmlRenderKeyDown,
+  readHtmlRenderLinkRequest,
+} from "@t2code/shared/htmlRender";
+import {
+  isMacPlatform,
+  matchesKeybindingShortcut,
+  matchesKeybindingShortcutModifiers,
+  normalizeEventKey,
+} from "@t2code/shared/keybindings";
+import {
+  lazy,
+  type ReactNode,
+  Suspense,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { isElectron } from "~/env";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
 import { createPositionMemory, PreviewPositionKey } from "./previewPosition";

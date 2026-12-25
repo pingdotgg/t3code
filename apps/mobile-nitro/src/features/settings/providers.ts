@@ -1,11 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import { createAcpAgentSearchAtom } from "@t3tools/client-runtime/acp-agents";
-import { matrixEnvironmentIds } from "@t3tools/client-runtime/environment-matrix";
+import { createAcpAgentSearchAtom } from "@t2code/client-runtime/acp-agents";
+import { matrixEnvironmentIds } from "@t2code/client-runtime/environment-matrix";
 import {
   buildProviderRows,
   createProvidersEnvironmentsAtom,
   providersEnvironmentsInScope,
-} from "@t3tools/client-runtime/providers-matrix";
+} from "@t2code/client-runtime/providers-matrix";
 
 import { environmentPresentations } from "../../state/environments.ts";
 import { environmentSession, serverEnvironment } from "../../state/server.ts";

@@ -1,5 +1,11 @@
 import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
-import { IssueTrackerKind, type IssueComment, type IssueCommentsPage, type IssueListEntry, type IssueListResult } from "@t2code/contracts/issue";
+import {
+  IssueTrackerKind,
+  type IssueComment,
+  type IssueCommentsPage,
+  type IssueListEntry,
+  type IssueListResult,
+} from "@t2code/contracts/issue";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -7,7 +13,13 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "@effect/vitest";
-import { createIssueCommentPager, createMergedIssueListAtoms, issueListPersistence, mergeIssueListPage, type IssueListTarget } from "./issues.ts";
+import {
+  createIssueCommentPager,
+  createMergedIssueListAtoms,
+  issueListPersistence,
+  mergeIssueListPage,
+  type IssueListTarget,
+} from "./issues.ts";
 import { EnvironmentQueryStore } from "./queryPersistence.ts";
 
 function entry(overrides: Partial<IssueListEntry> & { key: string }): IssueListEntry {

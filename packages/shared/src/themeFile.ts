@@ -2,8 +2,21 @@ import { THEME_CSS_MAX_LENGTH } from "@t2code/contracts/server";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import { createVividThemeColors, getDefaultThemeColors, localizedError, toCanonicalThemeColor } from "./themeColors.ts";
-import { RESERVED_THEME_IDS, THEME_COLOR_ROLES, type ThemeAppearance, type ThemeColorRole, type ThemeColors, type ThemeDefinition, type ThemeSyntax } from "./themePalettes.ts";
+import {
+  createVividThemeColors,
+  getDefaultThemeColors,
+  localizedError,
+  toCanonicalThemeColor,
+} from "./themeColors.ts";
+import {
+  RESERVED_THEME_IDS,
+  THEME_COLOR_ROLES,
+  type ThemeAppearance,
+  type ThemeColorRole,
+  type ThemeColors,
+  type ThemeDefinition,
+  type ThemeSyntax,
+} from "./themePalettes.ts";
 
 export const THEME_FILE_VERSION = 1 as const;
 

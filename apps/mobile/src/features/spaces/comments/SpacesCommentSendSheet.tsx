@@ -1,5 +1,5 @@
 import { useMessages, useGT } from "gt-react-native";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import {
   commentRunsFromText,
   spaceCommentThreadChoices,

@@ -1,4 +1,4 @@
-import { settleFormSave, startFormSave } from "@t3tools/client-runtime/environment-form";
+import { settleFormSave, startFormSave } from "@t2code/client-runtime/environment-form";
 import {
   addProviderTo,
   type NewProviderForm,
@@ -7,11 +7,11 @@ import {
   newProviderLateFailure,
   type NewProviderView,
   sameSentProvider,
-} from "@t3tools/client-runtime/new-provider";
-import type { ProvidersEnvironment } from "@t3tools/client-runtime/providers-matrix";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+} from "@t2code/client-runtime/new-provider";
+import type { ProvidersEnvironment } from "@t2code/client-runtime/providers-matrix";
+import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import * as Atom from "effect/reactivity/Atom";
 

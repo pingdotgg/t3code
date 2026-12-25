@@ -1,14 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as SqlError from "effect/sql/SqlError";
+import { toPersistenceSqlError } from "../persistence/Errors.ts";
+import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
-
-import { toPersistenceSqlError } from "../persistence/Errors.ts";
-import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 
 describe("userFacingDispatchErrorMessage", () => {
   it.effect("explains a real database open failure through dispatch and persistence wrappers", () =>

@@ -5,21 +5,45 @@ import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { previewPdfAssetUrl } from "@t2code/shared/preview";
 import { useEnvironmentHttpBaseUrl } from "~/state/environments";
 import { PanelRightIcon, PictureInPicture2, XIcon } from "lucide-react";
-import { type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 import { useMessages, T, useGT } from "gt-react";
 
 import { useChatCanvas } from "../chat/ChatCanvasContext";
 import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
-import { findActiveBrowserRecordingRuntimeTabId, useActiveBrowserRecordingTabIds } from "~/browser/browserRecording";
+import {
+  findActiveBrowserRecordingRuntimeTabId,
+  useActiveBrowserRecordingTabIds,
+} from "~/browser/browserRecording";
 import type { BrowserViewportResizeDirection } from "~/browser/browserViewportLayout";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { type ServerBrowserHandle, ServerBrowserSurface } from "~/browser/ServerBrowserSurface";
-import { closeServerPictureInPicture, openServerPictureInPicture, serverPictureInPictureKey, supportsServerPictureInPicture, useServerPictureInPictureKey } from "~/browser/serverPictureInPicture";
+import {
+  closeServerPictureInPicture,
+  openServerPictureInPicture,
+  serverPictureInPictureKey,
+  supportsServerPictureInPicture,
+  useServerPictureInPictureKey,
+} from "~/browser/serverPictureInPicture";
 import { Button } from "~/components/ui/button";
 import { toastManager } from "~/components/ui/toast";
 import { cn } from "~/lib/utils";
 import { useOwnerWindow } from "~/lib/ownerWindow";
-import { type PreviewMiniPlayerSize, type PreviewMiniPlayerSource, type PreviewMiniPlayerState, browserMiniPlayerSource, previewMiniPlayerSourceKey, previewMiniPlayerSourceThreadRef, usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
+import {
+  type PreviewMiniPlayerSize,
+  type PreviewMiniPlayerSource,
+  type PreviewMiniPlayerState,
+  browserMiniPlayerSource,
+  previewMiniPlayerSourceKey,
+  previewMiniPlayerSourceThreadRef,
+  usePreviewMiniPlayerStore,
+} from "~/previewMiniPlayerStore";
 import { whenPreviewTabKnown } from "~/previewStateStore";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useDeviceState } from "~/state/device";
@@ -29,9 +53,27 @@ import { DeviceStreamView } from "../device/DeviceStreamView";
 import { previewBridge } from "./previewBridge";
 import { PreviewUnreachable } from "./PreviewUnreachable";
 import { showPreviewPopup } from "./showPreviewPopup";
-import { type PreviewMiniPlayerGesture, settlePreviewMiniPlayerResize, stepPreviewMiniPlayerGesture } from "./previewMiniPlayerGesture";
-import { PREVIEW_MINI_PLAYER_CORNER_RADIUS, PREVIEW_MINI_PLAYER_WEBVIEW_Z_INDEX, type PreviewMiniPlayerFrame, type PreviewMiniPlayerSourceSize, resolveDeviceMiniPlayerCornerRadius, resolveDeviceMiniPlayerSourceSize } from "./previewMiniPlayerLayout";
-import { miniPlayerDeviceViewId, streamedSourceKey, useBrowserMiniPlayerSource, useControlBarHeight, useHeldSourceSize, useStreamedSourceSize } from "./threadPreviewMiniPlayerState";
+import {
+  type PreviewMiniPlayerGesture,
+  settlePreviewMiniPlayerResize,
+  stepPreviewMiniPlayerGesture,
+} from "./previewMiniPlayerGesture";
+import {
+  PREVIEW_MINI_PLAYER_CORNER_RADIUS,
+  PREVIEW_MINI_PLAYER_WEBVIEW_Z_INDEX,
+  type PreviewMiniPlayerFrame,
+  type PreviewMiniPlayerSourceSize,
+  resolveDeviceMiniPlayerCornerRadius,
+  resolveDeviceMiniPlayerSourceSize,
+} from "./previewMiniPlayerLayout";
+import {
+  miniPlayerDeviceViewId,
+  streamedSourceKey,
+  useBrowserMiniPlayerSource,
+  useControlBarHeight,
+  useHeldSourceSize,
+  useStreamedSourceSize,
+} from "./threadPreviewMiniPlayerState";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
 interface Props {

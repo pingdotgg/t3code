@@ -1,7 +1,21 @@
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import { getModelSelectionBooleanOptionValue, getModelSelectionStringOptionValue, getProviderOptionDescriptors, resolvePromptInjectedEffort } from "@t2code/shared/model";
+import {
+  getModelSelectionBooleanOptionValue,
+  getModelSelectionStringOptionValue,
+  getProviderOptionDescriptors,
+  resolvePromptInjectedEffort,
+} from "@t2code/shared/model";
 
-import { BUNDLED_CLAUDE_MODEL_CATALOG, getClaudeCatalogModelCapabilities, normalizeClaudeCatalogEffort, resolveClaudeCatalogApiModelId, resolveClaudeCatalogEffort, resolveClaudeCatalogModel, resolveClaudeModelSlug, type ClaudeModelCatalog } from "./provider/ClaudeModelCatalog.ts";
+import {
+  BUNDLED_CLAUDE_MODEL_CATALOG,
+  getClaudeCatalogModelCapabilities,
+  normalizeClaudeCatalogEffort,
+  resolveClaudeCatalogApiModelId,
+  resolveClaudeCatalogEffort,
+  resolveClaudeCatalogModel,
+  resolveClaudeModelSlug,
+  type ClaudeModelCatalog,
+} from "./provider/ClaudeModelCatalog.ts";
 
 const CLAUDE_CODE_MODEL_ALIASES = new Set(["opus", "sonnet", "haiku", "fable"]);
 

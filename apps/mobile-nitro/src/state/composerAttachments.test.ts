@@ -1,6 +1,12 @@
 import type { EditQueuedRunInput } from "@t2code/client-runtime/operations";
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
-import { MessageId, RunId, EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  MessageId,
+  RunId,
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import { ChatAttachmentId } from "@t2code/contracts/chatAttachment";
 import { ComposerContextId } from "@t2code/contracts/composerContext";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
@@ -11,8 +17,22 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
 
-import { addPastedImages, addPastedTextAttachment, clearDraftAttachments, draftImportsPending, readDraftAttachments, restoreDraftAttachments, takeDraftAttachments, uploadAttachmentsForSend } from "./composerAttachments.ts";
-import { composerDraftContext, readComposerDraft, setComposerDraftText, setNewChatTarget } from "./composerDrafts.ts";
+import {
+  addPastedImages,
+  addPastedTextAttachment,
+  clearDraftAttachments,
+  draftImportsPending,
+  readDraftAttachments,
+  restoreDraftAttachments,
+  takeDraftAttachments,
+  uploadAttachmentsForSend,
+} from "./composerAttachments.ts";
+import {
+  composerDraftContext,
+  readComposerDraft,
+  setComposerDraftText,
+  setNewChatTarget,
+} from "./composerDrafts.ts";
 
 const {
   registry,
@@ -303,8 +323,8 @@ it("attaches a document pasted on iOS under its original name, within the server
     environmentId,
     existingCount: 0,
     fileURLs: [
-      `file:///tmp/t3-composer-paste/${staged}-Q3%20report%20100%25.pdf`,
-      `file:///tmp/t3-composer-paste/${staged}-scan.pdf`,
+      `file:///tmp/t2-composer-paste/${staged}-Q3%20report%20100%25.pdf`,
+      `file:///tmp/t2-composer-paste/${staged}-scan.pdf`,
     ],
     providerFailed: false,
     onFailure,

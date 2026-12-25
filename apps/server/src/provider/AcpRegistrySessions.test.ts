@@ -1,10 +1,19 @@
 import * as AcpRegistryRuntimeCoordinator from "@t2code/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
-import { defaultProviderContinuationIdentity, type ProviderInstance } from "@t2code/provider-core/server/driver";
+import {
+  defaultProviderContinuationIdentity,
+  type ProviderInstance,
+} from "@t2code/provider-core/server/driver";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t2code/provider-core/server/maintenanceResolver";
 import { fromRunner } from "@t2code/provider-core/server/textGenerationOperations";
 import { assert, it } from "@effect/vitest";
 import { AcpRegistryOperationError } from "@t2code/contracts/acpRegistry";
-import { MessageId, ProjectId, ProviderThreadId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  MessageId,
+  ProjectId,
+  ProviderThreadId,
+  RunId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import type { OrchestrationV2DomainEvent } from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ServerProvider } from "@t2code/contracts/server";
@@ -19,7 +28,14 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as AgentSessionImporter from "../project/AgentSessionImporter.ts";
 import * as ServerRuntimeStartup from "../serverRuntimeStartup.ts";
 import { makeMcpTestBaseLayer } from "../../testkit/McpToolkitSupport.ts";
-import { makeProviderThread, makeRun, makeThread, providerThreadUpdatedEvent, runEvent, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
+import {
+  makeProviderThread,
+  makeRun,
+  makeThread,
+  providerThreadUpdatedEvent,
+  runEvent,
+  threadCreatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import * as AcpRegistrySessions from "./AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 

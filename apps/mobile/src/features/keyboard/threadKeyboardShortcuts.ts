@@ -1,11 +1,17 @@
 import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
-import { createThreadJumpHints, threadJumpHintLabels } from "@t2code/client-runtime/thread-jump-hints";
+import {
+  createThreadJumpHints,
+  threadJumpHintLabels,
+} from "@t2code/client-runtime/thread-jump-hints";
 import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t2code/contracts/keybindings";
 import { useSyncExternalStore } from "react";
 
 import type { PendingNewTask } from "../../state/pending-new-tasks-model";
 import type { ThreadListRowItem } from "../threads/threadList";
-import { useHardwareKeyboardCommand, type HardwareKeyboardCommand } from "./hardwareKeyboardCommands";
+import {
+  useHardwareKeyboardCommand,
+  type HardwareKeyboardCommand,
+} from "./hardwareKeyboardCommands";
 
 type ThreadShortcutListItem = ThreadListRowItem | { readonly type: "list-show-more" };
 type ThreadJumpListItem = Extract<ThreadShortcutListItem, { type: "list-thread" | "list-pending" }>;

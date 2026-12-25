@@ -1,11 +1,19 @@
-import { type DraftId, deriveEffectiveComposerModelState, useComposerDraftModelState } from "../../composerDraftStore";
+import {
+  type DraftId,
+  deriveEffectiveComposerModelState,
+  useComposerDraftModelState,
+} from "../../composerDraftStore";
 import { draftModelSelectionApplies } from "../../lib/chatThreadActions";
 import type { ProjectId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
 import type { ServerProvider } from "@t2code/contracts/server";
-import { NO_PROVIDER_MODEL_SELECTION, providerInstanceEntriesFor, type ProviderInstanceEntry } from "../../providerInstances";
+import {
+  NO_PROVIDER_MODEL_SELECTION,
+  providerInstanceEntriesFor,
+  type ProviderInstanceEntry,
+} from "../../providerInstances";
 import { type UnifiedSettings } from "@t2code/contracts/settings";
 import { getComposerPromptInjectionState, getComposerProviderState } from "./composerProviderState";
 import { resolveComposerProviderSelection } from "../ChatView.logic";

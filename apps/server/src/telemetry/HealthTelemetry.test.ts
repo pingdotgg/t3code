@@ -1,7 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t2code/contracts/orchestrationV2";
+import { WS_METHODS } from "@t2code/contracts/rpc";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
@@ -90,7 +90,7 @@ const runServer = (
     );
     const stopped = JSON.parse(yield* fileSystem.readFileString(statePath));
     return { events, running, stopped };
-  }).pipe(Effect.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-health-" })));
+  }).pipe(Effect.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t2-health-" })));
 
 it.layer(NodeServices.layer)("HealthTelemetry", (it) => {
   it.effect("reports an unclean exit only when the level was Full then and is Full now", () =>
@@ -177,8 +177,8 @@ it.layer(NodeServices.layer)("HealthTelemetry", (it) => {
 describe("tool names", () => {
   it("counts a name from the closed list, and any other name as other", () => {
     assert.equal(toolNameKey("Read"), "Read");
-    assert.equal(toolNameKey("mcp__t3-code__delegate_task"), "t3.delegate_task");
-    assert.equal(toolNameKey("t3-code.delegate_task"), "t3.delegate_task");
+    assert.equal(toolNameKey("mcp__t2-code__delegate_task"), "t2.delegate_task");
+    assert.equal(toolNameKey("t2-code.delegate_task"), "t2.delegate_task");
     for (const custom of ["mcp__acme-internal__deploy", "acme.deploy", "Run manage_task", null]) {
       assert.equal(toolNameKey(custom), "other");
     }

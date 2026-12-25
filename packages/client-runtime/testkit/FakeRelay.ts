@@ -1,6 +1,13 @@
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ExecutionEnvironmentDescriptor } from "@t2code/contracts/environment";
-import { RelayAccessTokenType, RelayMobileClientId, type RelayClientEnvironmentRecord, type RelayEnvironmentConnectResponse, type RelayEnvironmentStatusResponse, type RelayManagedEndpoint } from "@t2code/contracts/relay";
+import {
+  RelayAccessTokenType,
+  RelayMobileClientId,
+  type RelayClientEnvironmentRecord,
+  type RelayEnvironmentConnectResponse,
+  type RelayEnvironmentStatusResponse,
+  type RelayManagedEndpoint,
+} from "@t2code/contracts/relay";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

@@ -6,7 +6,10 @@ import type { PreviewAnnotationPayload } from "@t2code/contracts/ipc";
 import type { IssueTrackerKind } from "@t2code/contracts/issue";
 import type { ResolvedKeybindingsConfig } from "@t2code/contracts/keybindings";
 import type { ProjectScript } from "@t2code/contracts/project";
-import type { ThreadLinkedPullRequest, ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
+import type {
+  ThreadLinkedPullRequest,
+  ThreadPullRequestLink,
+} from "@t2code/contracts/threadPullRequest";
 import { scopedThreadKey } from "@t2code/client-runtime/environment";
 import { lazy, Suspense, useState } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
@@ -17,15 +20,28 @@ import type { ShortcutMatchContext } from "../../keybindings";
 import { trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
 import { lazyPanel } from "../../lib/lazyPanel";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
-import { type FileTabMode, type RightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
-import { PersistentThreadTerminalPanel, type PersistentThreadTerminalPanelProps } from "../PersistentThreadTerminals";
+import {
+  type FileTabMode,
+  type RightPanelSurface,
+  useRightPanelStore,
+} from "../../rightPanelStore";
+import {
+  PersistentThreadTerminalPanel,
+  type PersistentThreadTerminalPanelProps,
+} from "../PersistentThreadTerminals";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { getConfiguredPreviewUrls } from "../preview/previewEmptyStateLogic";
 import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
 import { isOfficeDocumentSurface, keptDocumentSurfaceIds } from "./rightPanelKeptDocuments.logic";
-import { IssueDetailPanel, loadPullRequestDetailPanel, ThreadPullRequestsPanel } from "./rightPanelSurfacePreload";
+import {
+  IssueDetailPanel,
+  loadPullRequestDetailPanel,
+  ThreadPullRequestsPanel,
+} from "./rightPanelSurfacePreload";
+
+const SpacePageSurface = lazyPanel(() => import("../../spaces/SpacePageSurface"));
 
 const PreviewPanel = lazyPanel(async () => ({
   default: (await import("../preview/PreviewPanel")).PreviewPanel,

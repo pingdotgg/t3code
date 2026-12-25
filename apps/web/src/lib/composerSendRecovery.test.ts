@@ -1,13 +1,8 @@
 import * as NodeBuffer from "node:buffer";
 import { afterEach, expect, it, vi } from "vite-plus/test";
-import {
-  ComposerContextId,
-  EnvironmentId,
-  MessageId,
-  ThreadId,
-  TurnItemId,
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-} from "@t2code/contracts";
+import { ComposerContextId } from "@t2code/contracts/composerContext";
+import { EnvironmentId, MessageId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t2code/contracts/chatAttachment";
 import { SpacePageId } from "@t2code/contracts/spaces";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import { prepareSpaceContextSend } from "@t2code/client-runtime/spaces";

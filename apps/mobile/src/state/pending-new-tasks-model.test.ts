@@ -1,8 +1,19 @@
-import { CommandId, EnvironmentId, MessageId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildPendingNewTasks, type PendingDraftProjectDefaults, pendingDraftBranchNeedsRefs, resolvePendingDraftBranch } from "./pending-new-tasks-model";
+import {
+  buildPendingNewTasks,
+  type PendingDraftProjectDefaults,
+  pendingDraftBranchNeedsRefs,
+  resolvePendingDraftBranch,
+} from "./pending-new-tasks-model";
 import type { QueuedThreadMessage } from "./thread-outbox-model";
 import type { ComposerDraft, ComposerDraftWorkspaceSelection } from "./use-composer-drafts";
 

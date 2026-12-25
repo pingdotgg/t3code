@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vite-plus/test";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ServerProvider } from "@t2code/contracts/server";
-import { dismissProviderStatusBannerForSession, getProviderStatusBannerKey, getProviderStatusDismissalKey, isProviderStatusBannerDismissedForSession, shouldShowProviderStatusBanner, welcomeSetupFor } from "./ProviderStatusBanner";
+import {
+  dismissProviderStatusBannerForSession,
+  getProviderStatusBannerKey,
+  getProviderStatusDismissalKey,
+  isProviderStatusBannerDismissedForSession,
+  shouldShowProviderStatusBanner,
+  welcomeSetupFor,
+} from "./ProviderStatusBanner";
 
 const provider: ServerProvider = {
   instanceId: ProviderInstanceId.make("codex-work"),

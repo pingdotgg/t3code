@@ -2,7 +2,6 @@ import { resolveProviderProbeTimeoutMs } from "@t2code/provider-core/server/snap
 import type { SDKModel, SDKUser } from "@cursor/sdk";
 import type { ModelCapabilities, ProviderOptionDescriptor } from "@t2code/contracts/model";
 import type { ServerProviderAuth, ServerProviderModel } from "@t2code/contracts/server";
-import type { ModelCapabilities, ProviderOptionDescriptor, ServerProviderAuth, ServerProviderModel, ServerProviderState } from "@t2code/contracts";
 import type { CursorSettings } from "../settings.ts";
 import { createModelCapabilities } from "@t2code/shared/model";
 import * as DateTime from "effect/DateTime";
@@ -11,7 +10,14 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 
 import { cursorSdkParameterPriority, cursorSdkProviderOptionId } from "./sdkModel.ts";
-import { buildBooleanOptionDescriptor, buildSelectOptionDescriptor, buildServerProvider, COMPACT_SLASH_COMMAND, providerModelsFromSettings, type ServerProviderDraft } from "@t2code/provider-core/server/snapshotProbe";
+import {
+  buildBooleanOptionDescriptor,
+  buildSelectOptionDescriptor,
+  buildServerProvider,
+  COMPACT_SLASH_COMMAND,
+  providerModelsFromSettings,
+  type ServerProviderDraft,
+} from "@t2code/provider-core/server/snapshotProbe";
 import * as CursorSdkCatalog from "./CursorSdkCatalog.ts";
 import packageJson from "../../package.json" with { type: "json" };
 

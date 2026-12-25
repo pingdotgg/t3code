@@ -6,14 +6,24 @@ import * as Option from "effect/Option";
 import type { PreparedConnection } from "@t2code/client-runtime/connection";
 import { EnvironmentId, type ProjectId } from "@t2code/contracts/baseSchemas";
 import { DEFAULT_CLIENT_SETTINGS, DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
-import type { EnvironmentSpeechModel, SpeechCustomWords, SpeechPostProcessingOptions, SpeechTranscriptionOptions } from "@t2code/contracts/speech";
+import type {
+  EnvironmentSpeechModel,
+  SpeechCustomWords,
+  SpeechPostProcessingOptions,
+  SpeechTranscriptionOptions,
+} from "@t2code/contracts/speech";
 
 import { act, render, stubGlobal } from "../../test/render";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
 import { VoiceInputSetup } from "../components/chat/VoiceInputSetup";
 import type { createBrowserVoiceInputPlatform } from "./browserVoiceInput";
 import { useEnvironmentSpeechInput } from "./useEnvironmentSpeechInput";
-import { chooseAudioDestination, chooseTranscriptCleanup, bindAudioGrant, pendingCloudAudioChoice } from "./voiceConsent";
+import {
+  chooseAudioDestination,
+  chooseTranscriptCleanup,
+  bindAudioGrant,
+  pendingCloudAudioChoice,
+} from "./voiceConsent";
 import { writeBrowserClientSettings } from "../clientPersistenceStorage";
 
 const mocks = vi.hoisted(() => ({

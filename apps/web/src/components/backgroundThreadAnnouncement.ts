@@ -1,12 +1,18 @@
 import type { RunId } from "@t2code/contracts/baseSchemas";
 import type { OrchestrationV2RunStatus } from "@t2code/contracts/orchestrationV2";
-import { backgroundWorkHoldsCompletion, monitorHoldsWakeCompletion } from "@t2code/shared/orchestrationV2PendingBackgroundWork";
+import {
+  backgroundWorkHoldsCompletion,
+  monitorHoldsWakeCompletion,
+} from "@t2code/shared/orchestrationV2PendingBackgroundWork";
 
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../i18n/messages";
 import type { SidebarThreadSummary } from "../types";
-import { runOutcomeText, THREAD_STATUS_TEXT } from "@t2code/client-runtime/state/thread-activity-announcement";
+import {
+  runOutcomeText,
+  THREAD_STATUS_TEXT,
+} from "@t2code/client-runtime/state/thread-activity-announcement";
 
 export interface BackgroundThreadSnapshot {
   readonly key: string;

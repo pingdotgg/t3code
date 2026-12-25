@@ -1,6 +1,12 @@
 import { graphemePrefix } from "@t2code/shared/graphemes";
 import { ProviderThreadId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { type OrchestrationV2AppThread, type OrchestrationV2TurnItem, type OrchestrationV2Run, type OrchestrationV2ThreadProjection, OrchestrationV2ContextHandoff } from "@t2code/contracts/orchestrationV2";
+import {
+  type OrchestrationV2AppThread,
+  type OrchestrationV2TurnItem,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
+  OrchestrationV2ContextHandoff,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -12,12 +18,25 @@ import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
 
-import { DEFAULT_HANDOFF_TOKEN_CAP, handoffTokenCapConfig, handoffByteCap, handoffCoverage, historicalMessage, limitCommandOutput, renderHistory, selectHistory } from "@t2code/provider-core/server/handoffBudget";
+import {
+  DEFAULT_HANDOFF_TOKEN_CAP,
+  handoffTokenCapConfig,
+  handoffByteCap,
+  handoffCoverage,
+  historicalMessage,
+  limitCommandOutput,
+  renderHistory,
+  selectHistory,
+} from "@t2code/provider-core/server/handoffBudget";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import { collectComposerContextReferences } from "@t2code/shared/composerContextReferences";
 import { createOrchestrationV2TurnItemVisibility } from "@t2code/shared/orchestrationV2Timeline";
 import { turnItemsSinceContextBoundary } from "./contextBoundary.ts";
-import type { HandoffHistoryItem, ProjectionStoreV2Shape, ProviderSwitchHistoryItem } from "./ProjectionStore.ts";
+import type {
+  HandoffHistoryItem,
+  ProjectionStoreV2Shape,
+  ProviderSwitchHistoryItem,
+} from "./ProjectionStore.ts";
 
 export class ContextHandoffPrepareError extends Schema.TaggedError<ContextHandoffPrepareError>()(
   "ContextHandoffPrepareError",

@@ -1,7 +1,8 @@
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import { isListedThreadLineage, type EnvironmentId } from "@t2code/contracts";
+import { isListedThreadLineage } from "@t2code/contracts/orchestrationV2";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type {
   SpaceBlockId,
   SpaceCapability,

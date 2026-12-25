@@ -5,12 +5,31 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import { resolvePathLinkTarget } from "@t2code/shared/fileLinks";
 import { clientHostEnvironmentAtom } from "../state/clientHostEnvironment";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t2code/shared/fileLinks";
-import { isMarkdownFileLinkLabel, isWindowsDrivePathHref, shouldRenderMarkdownImageAsFileLink, extractInlineCodeSpans, encodeMarkdownLinkBoundaryWhitespace, extractMarkdownLinkHrefs, inlineCodeFilePathCandidate, parseMarkdownFileLink, parseMarkdownSandboxFileLink, markdownImageSizeKey, safeDecodeURIComponent } from "@t2code/shared/markdownLinks";
+import {
+  isMarkdownFileLinkLabel,
+  isWindowsDrivePathHref,
+  shouldRenderMarkdownImageAsFileLink,
+  extractInlineCodeSpans,
+  encodeMarkdownLinkBoundaryWhitespace,
+  extractMarkdownLinkHrefs,
+  inlineCodeFilePathCandidate,
+  parseMarkdownFileLink,
+  parseMarkdownSandboxFileLink,
+  markdownImageSizeKey,
+  safeDecodeURIComponent,
+} from "@t2code/shared/markdownLinks";
 import { maskMarkdownFrontmatter } from "@t2code/shared/markdownFrontmatter";
 import { isHostPath, isWindowsDrivePath, resolveWorkspaceFilePath } from "@t2code/shared/path";
 import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
-import { SOURCE_CONTROL_MEDIA_ASSET, AssetWorkspaceAssetNotFoundError } from "@t2code/contracts/assets";
-import { AuthFilesystemReadScope, AuthOrchestrationOperateScope, AuthPreviewOperateScope } from "@t2code/contracts/auth";
+import {
+  SOURCE_CONTROL_MEDIA_ASSET,
+  AssetWorkspaceAssetNotFoundError,
+} from "@t2code/contracts/assets";
+import {
+  AuthFilesystemReadScope,
+  AuthOrchestrationOperateScope,
+  AuthPreviewOperateScope,
+} from "@t2code/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import type { EditorId } from "@t2code/contracts/editor";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
@@ -19,13 +38,42 @@ import type { ServerConfig } from "@t2code/contracts/server";
 import type { ThreadPullRequestKey } from "@t2code/contracts/threadPullRequest";
 import { chatMarkdownImageSource } from "@t2code/shared/markdownHast";
 import { useAtomValue } from "@effect/atom-react";
-import { COMPOSER_CONTEXT_CLIPBOARD_MIME, encodeComposerContextClipboardHtml } from "@t2code/shared/composerContextClipboard";
-import { Code2Icon, EyeIcon, FileSpreadsheetIcon, FileTextIcon, GlobeIcon, ImageIcon, InfoIcon, LightbulbIcon, MailIcon, MessageSquareIcon, MessageSquareWarningIcon, OctagonAlertIcon, PresentationIcon, StarIcon, TriangleAlertIcon, type LucideIcon } from "lucide-react";
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  COMPOSER_CONTEXT_CLIPBOARD_MIME,
+  encodeComposerContextClipboardHtml,
+} from "@t2code/shared/composerContextClipboard";
+import {
+  Code2Icon,
+  EyeIcon,
+  FileSpreadsheetIcon,
+  FileTextIcon,
+  GlobeIcon,
+  ImageIcon,
+  InfoIcon,
+  LightbulbIcon,
+  MailIcon,
+  MessageSquareIcon,
+  MessageSquareWarningIcon,
+  OctagonAlertIcon,
+  PresentationIcon,
+  StarIcon,
+  TriangleAlertIcon,
+  type LucideIcon,
+} from "lucide-react";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { scopedThreadKey } from "@t2code/client-runtime/environment";
-import type { CodexArtifactTemplate, CodexArtifactTemplateKind } from "@t2code/shared/codexArtifactTemplates";
+import type {
+  CodexArtifactTemplate,
+  CodexArtifactTemplateKind,
+} from "@t2code/shared/codexArtifactTemplates";
 import { codexArtifactTemplatePresentationLabel } from "@t2code/shared/codexArtifactTemplatesCopy";
-import { classifyMarkdownImageSource, markdownImageSourceFragment } from "@t2code/client-runtime/markdown-images";
+import {
+  classifyMarkdownImageSource,
+  markdownImageSourceFragment,
+} from "@t2code/client-runtime/markdown-images";
 import { mediaUrlReference } from "@t2code/client-runtime/media-reference";
 import { mediaKindFromPath, mediaMimeTypeFromExtension } from "@t2code/shared/mediaPreview";
 import { InlineAudioPreview } from "./files/InlineAudioPreview";
@@ -35,7 +83,19 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import React, { Suspense, type ComponentProps, type ClipboardEvent as ReactClipboardEvent, type MouseEvent as ReactMouseEvent, use, memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import React, {
+  Suspense,
+  type ComponentProps,
+  type ClipboardEvent as ReactClipboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  use,
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { parseAssistantCitationHref } from "@t2code/shared/assistantCitations";
 import { parseComposerContextHref } from "@t2code/shared/composerContextReferences";
 import { parseThreadLinkHref } from "@t2code/shared/threadLinks";
@@ -44,31 +104,58 @@ import { Link } from "@tanstack/react-router";
 import { AssistantCitationEmbed } from "./chat/AssistantCitationChip";
 import { MarkdownThreadLink, threadLinkOrigins } from "./chat/MarkdownThreadLink";
 import { artifactTemplateFromHastProperties } from "@t2code/shared/codexArtifactTemplates";
-import { decodeMarkdownLinkEscapes, renderCodexInlineDirectivesAsMarkdown } from "../markdown/markdownText";
+import {
+  decodeMarkdownLinkEscapes,
+  renderCodexInlineDirectivesAsMarkdown,
+} from "../markdown/markdownText";
 import { renderSkillInlineMarkdownChildren } from "./chat/SkillInlineText";
-import { resolveMarkdownMediaPreview, type ExpandedImagePreview } from "./chat/ExpandedImagePreview";
+import {
+  resolveMarkdownMediaPreview,
+  type ExpandedImagePreview,
+} from "./chat/ExpandedImagePreview";
 import { ExpandedImageDialog } from "./chat/ExpandedImageDialog";
 import { markdownImageGallery } from "./chat/markdownImageGallery";
 import { type MediaActionSource } from "./media/MediaActions";
 import { useFileCopy } from "./files/useFileCopy";
 import { useFileDownload } from "./files/useFileDownload";
 import { resolveProtocolRelativeMediaUrl } from "./media/mediaContent";
-import { revealInFileExplorerLabelForKind, revealInFileExplorerLabelForOs } from "./preview/fileExplorerLabel";
-import { resolveExternalWebLinkHost, showExternalLinkContextMenu } from "./chat/externalLinkContextMenu";
+import {
+  revealInFileExplorerLabelForKind,
+  revealInFileExplorerLabelForOs,
+} from "./preview/fileExplorerLabel";
+import {
+  resolveExternalWebLinkHost,
+  showExternalLinkContextMenu,
+} from "./chat/externalLinkContextMenu";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { recordVisitForThread } from "../browserHistoryStore";
 import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../contextMenuSource";
-import { PreferredEditorEnvironmentRequiredError, useOpenInPreferredEditor, usePreferredEditor } from "../editorPreferences";
+import {
+  PreferredEditorEnvironmentRequiredError,
+  useOpenInPreferredEditor,
+  usePreferredEditor,
+} from "../editorPreferences";
 import { openInEditorMenuLabel } from "../editorLabels";
 import { useDiffThemeName } from "../lib/diffRendering";
 import { RenderErrorBoundary } from "./RenderErrorBoundary";
 import { useRenderedAppearance } from "../hooks/useTheme";
 import { useClientSettings } from "../hooks/useSettings";
 import { chatMarkdownClipboardPayload } from "@t2code/shared/markdownClipboard";
-import { isLocalEditorFileHref, normalizeMarkdownLinkHrefKey, resolveInlineCodeFileLinkMeta, resolveMarkdownFileLinkMeta, rewriteMarkdownFileUriHref, type MarkdownFileLinkMeta } from "../markdown-links";
-import { markdownFileCopyPaths, markdownFileEditorTarget, resolveMarkdownFileHostPath } from "../markdownFileHostPath";
+import {
+  isLocalEditorFileHref,
+  normalizeMarkdownLinkHrefKey,
+  resolveInlineCodeFileLinkMeta,
+  resolveMarkdownFileLinkMeta,
+  rewriteMarkdownFileUriHref,
+  type MarkdownFileLinkMeta,
+} from "../markdown-links";
+import {
+  markdownFileCopyPaths,
+  markdownFileEditorTarget,
+  resolveMarkdownFileHostPath,
+} from "../markdownFileHostPath";
 import { isElectron } from "../env";
 import { readLocalApi } from "../localApi";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -80,31 +167,60 @@ import { FileLinkOpenerContext } from "./files/fileLinkOpener";
 import { useDiffPanelStore } from "../diffPanelStore";
 import { findLatestTurnChangingFile } from "@t2code/client-runtime/state/thread-checkpoints";
 import { useOpenIssueLink } from "../lib/openIssueLink";
-import { preloadIssueDetailPanel, preloadPullRequestDetailPanel } from "./chat/rightPanelSurfacePreload";
+import {
+  preloadIssueDetailPanel,
+  preloadPullRequestDetailPanel,
+} from "./chat/rightPanelSurfacePreload";
 import { issueTrackerEnvironment } from "../state/issueTrackers";
 import { useEnvironmentQuery } from "../state/query";
 import { readThreadCheckpointSummaries, readThreadShell, useProjects } from "../state/entities";
 import { environmentServerConfigsAtom, serverEnvironment } from "../state/server";
 import { shellEnvironment } from "../state/shell";
 import { assetEnvironment } from "../state/assets";
-import { readEnvironmentScope, readPreparedConnection, useEnvironmentScope } from "../state/session";
+import {
+  readEnvironmentScope,
+  readPreparedConnection,
+  useEnvironmentScope,
+} from "../state/session";
 import { previewEnvironment } from "../state/preview";
 import { useAtomCommand } from "../state/use-atom-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { projectEnvironment } from "../state/projects";
 import { filesystemEnvironment } from "../state/filesystem";
-import { findAgentReplyFile, type AgentDirectoryGroup, needsWorkspaceBasenameLookup, pickCaseInsensitiveLinkMatch, pickProjectLinkMatch, pickWorkspaceLinkMatch, WORKSPACE_BASENAME_LOOKUP_LIMIT, workspaceLinkLookupQuery } from "@t2code/client-runtime/workspace-basename-lookup";
+import {
+  findAgentReplyFile,
+  type AgentDirectoryGroup,
+  needsWorkspaceBasenameLookup,
+  pickCaseInsensitiveLinkMatch,
+  pickProjectLinkMatch,
+  pickWorkspaceLinkMatch,
+  WORKSPACE_BASENAME_LOOKUP_LIMIT,
+  workspaceLinkLookupQuery,
+} from "@t2code/client-runtime/workspace-basename-lookup";
 import { resolvePullRequestPreviewTarget } from "@t2code/client-runtime/change-request-links";
-import { mayContainStandaloneIssueLink, resolveIssueLinkTarget } from "@t2code/client-runtime/issue-links";
+import {
+  mayContainStandaloneIssueLink,
+  resolveIssueLinkTarget,
+} from "@t2code/client-runtime/issue-links";
 import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
-import { pullRequestLinkPanelTarget, startDeferredChangeRequestLinkOpen, useOpenChangeRequestLink } from "~/lib/openPullRequestLink";
+import {
+  pullRequestLinkPanelTarget,
+  startDeferredChangeRequestLinkOpen,
+  useOpenChangeRequestLink,
+} from "~/lib/openPullRequestLink";
 import { textDirection } from "~/textDirection";
 import { useOpenLink } from "../browser/useOpenLink";
 import { loopbackWebPort, useOpenInSystemBrowser } from "../browser/useOpenInSystemBrowser";
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { isPreviewAvailableFor } from "../browser/previewRuntime";
 import { isPreviewSupportedInRuntime } from "../previewStateStore";
-import { isBrowserPreviewFile, openFileInPreview, openUrlInPreview, BrowserPreviewUnavailableError, isBrowserSettingsReadError } from "../browser/openFileInPreview";
+import {
+  isBrowserPreviewFile,
+  openFileInPreview,
+  openUrlInPreview,
+  BrowserPreviewUnavailableError,
+  isBrowserSettingsReadError,
+} from "../browser/openFileInPreview";
 import { resolveLinkTarget } from "../browser/browserLinkTarget";
 import { PullRequestLinkPreview } from "./pullRequest/PullRequestLinkPreview";
 import { IssueLinkPreview, IssueLinkPreviewFallback } from "./issue/IssueLinkPreview";
@@ -112,21 +228,46 @@ import { MarkdownCodeBlock, SuspenseShikiCodeBlock } from "./chat/MarkdownCodeBl
 import { MarkdownFindContext } from "./chat/markdownFindContext";
 import { createMarkdownRenderer, type MarkdownParseOptions } from "./chat/markdownRenderer";
 import type { MarkdownExtensions } from "../markdown/wordsHast";
-import { type MarkdownIslandOptions, renderHastWithIslands, withProperties } from "./chat/markdownIslands";
+import {
+  type MarkdownIslandOptions,
+  renderHastWithIslands,
+  withProperties,
+} from "./chat/markdownIslands";
 import type { Element as HastElement } from "hast";
 import { matchInlineSkills } from "@t2code/shared/inlineSkills";
 import { collectComposerModelMentions } from "@t2code/client-runtime/composer-model-mentions";
-import { splitMarkdownStreamBlocks, type MarkdownStreamBlocks } from "@t2code/shared/markdownStreamBlocks";
+import {
+  splitMarkdownStreamBlocks,
+  type MarkdownStreamBlocks,
+} from "@t2code/shared/markdownStreamBlocks";
 import { MarkdownMermaidCodeBlock } from "./chat/MarkdownMermaidCodeBlock";
 import { MarkdownTable } from "./chat/MarkdownTable";
 import { MarkdownDetails } from "./chat/MarkdownDetails";
-import { authoredImageSizeStyle, ChatMarkdownAssetImage, ChatMarkdownImage, ChatMarkdownImageFallback, ChatMarkdownVideo, MarkdownLinkContext, markdownDestination, markdownImageCopy, resolvePanelFilePath, threadPanelRoot } from "./chat/ChatMarkdownMedia";
+import {
+  authoredImageSizeStyle,
+  ChatMarkdownAssetImage,
+  ChatMarkdownImage,
+  ChatMarkdownImageFallback,
+  ChatMarkdownVideo,
+  MarkdownLinkContext,
+  markdownDestination,
+  markdownImageCopy,
+  resolvePanelFilePath,
+  threadPanelRoot,
+} from "./chat/ChatMarkdownMedia";
 import { MarkdownExternalLinkContent } from "./chat/MarkdownExternalLink";
 import { MarkdownFileLink } from "./chat/MarkdownFileLink";
 import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
 import { handleMarkdownFragmentClick } from "./chat/markdownFragments";
 import { hastHasText, hastPlainTextDeep, plainHastText } from "./chat/markdownHast.logic";
-import { extractCodeBlock, extractFenceLanguage, extractFenceTitle, extractPreCodeMeta, isClosedCodeFence, nodeToPlainText } from "./chat/MarkdownCodeBlock.logic";
+import {
+  extractCodeBlock,
+  extractFenceLanguage,
+  extractFenceTitle,
+  extractPreCodeMeta,
+  isClosedCodeFence,
+  nodeToPlainText,
+} from "./chat/MarkdownCodeBlock.logic";
 import { reportMarkdownActionFailure } from "./chat/markdownActionFailure";
 
 const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);

@@ -4,12 +4,15 @@ import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import { enabledEnvironmentIds } from "@t2code/client-runtime/state/connections";
 import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/models";
 import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
-import { searchableThreadGroups, threadGroupName, threadGroupSearch } from "@t2code/client-runtime/state/thread-groups";
+import {
+  searchableThreadGroups,
+  threadGroupName,
+  threadGroupSearch,
+} from "@t2code/client-runtime/state/thread-groups";
 import { filterVisibleThreadListThreads } from "@t2code/client-runtime/state/thread-list";
 import type { ThreadGroup } from "@t2code/contracts/orchestrationV2";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
-import { Atom } from "effect/reactivity";
 import { T, useGT, useMessages } from "gt-react";
 import { ListTreeIcon } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
@@ -18,12 +21,20 @@ import { create } from "zustand";
 import { environmentCatalog } from "../connection/catalog";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readEnvironmentThreadGroupsEnabled, readThreadShells } from "../state/entities";
-import { threadEnvironment, threadFamilies, environmentThreadShells } from "../state/threads";
+import { environmentThreadShells, threadEnvironment, threadFamilies } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { textDirection } from "../textDirection";
 import { Button } from "./ui/button";
 import { DialogWindow } from "./DialogWindow";
-import { Dialog, DialogPopup, DialogHeader, DialogTitle, DialogDescription, DialogPanel, DialogFooter } from "./ui/dialog";
+import {
+  Dialog,
+  DialogPopup,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogPanel,
+  DialogFooter,
+} from "./ui/dialog";
 import { Input } from "./ui/input";
 import { toastManager } from "./ui/toast";
 import { ThreadGroupIcon } from "./ProjectFavicon";
@@ -326,7 +337,6 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
             ) : removing ? null : (
               <Input
                 aria-label={gt`Group name`}
-                dir="auto"
                 autoFocus
                 placeholder={gt`Group name`}
                 value={name}

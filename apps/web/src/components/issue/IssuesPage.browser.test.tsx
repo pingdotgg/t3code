@@ -1,6 +1,11 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
-import { IssueTrackerKind, type IssueDetail, type IssueListInput, type IssueListResult } from "@t2code/contracts/issue";
+import {
+  IssueTrackerKind,
+  type IssueDetail,
+  type IssueListInput,
+  type IssueListResult,
+} from "@t2code/contracts/issue";
 import type { WorkspaceEnvironment } from "@t2code/client-runtime/state/workspace";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -9,7 +14,7 @@ import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t2code/shared/keybindings";
 import { Profiler } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { act, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 
 const selectedIssue = {
   who: "all",
@@ -131,7 +136,11 @@ vi.mock(import("~/state/use-atom-command"), async (original) => {
   };
 });
 
-import { ISSUES_PANEL_REF, selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
+import {
+  ISSUES_PANEL_REF,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "~/rightPanelStore";
 import { LIVE_REFRESH_MIN_INTERVAL_MS } from "~/hooks/useLiveRefresh";
 import { IssuesPage } from "./IssuesPage";
 

@@ -1,4 +1,8 @@
-import { parseScopedThreadKey, scopedThreadKey, scopeThreadRef } from "@t2code/client-runtime/environment";
+import {
+  parseScopedThreadKey,
+  scopedThreadKey,
+  scopeThreadRef,
+} from "@t2code/client-runtime/environment";
 import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { DeviceServiceState } from "@t2code/contracts/device";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
@@ -9,9 +13,26 @@ import type * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { getClientSettings } from "../../hooks/useSettings";
-import { browserMiniPlayerSource, type PreviewMiniPlayerSource, previewMiniPlayerSourceKey, previewMiniPlayerSourceThreadRef, usePreviewMiniPlayerStore } from "../../previewMiniPlayerStore";
-import { previewNavStatus, previewStateAtom, previewThreadRefsAtom, setActivePreviewTab, type ThreadPreviewState } from "../../previewStateStore";
-import { rightPanelHostRef, type RightPanelSurface, selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
+import {
+  browserMiniPlayerSource,
+  type PreviewMiniPlayerSource,
+  previewMiniPlayerSourceKey,
+  previewMiniPlayerSourceThreadRef,
+  usePreviewMiniPlayerStore,
+} from "../../previewMiniPlayerStore";
+import {
+  previewNavStatus,
+  previewStateAtom,
+  previewThreadRefsAtom,
+  setActivePreviewTab,
+  type ThreadPreviewState,
+} from "../../previewStateStore";
+import {
+  rightPanelHostRef,
+  type RightPanelSurface,
+  selectActiveRightPanelSurface,
+  useRightPanelStore,
+} from "../../rightPanelStore";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../../rightPanelLayout";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { deviceEnvironment } from "../../state/device";

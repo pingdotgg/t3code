@@ -3,19 +3,59 @@ import { isProviderUpdateActive } from "@t2code/client-runtime/provider-update";
 import { SettingsGroup } from "./SettingsGroup";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import type { AcpRegistryUrlAuthAction } from "@t2code/contracts/acpRegistry";
-import { AuthSettingsWriteScope, AuthProvidersManageScope, AuthOrchestrationReadScope } from "@t2code/contracts/auth";
+import {
+  AuthSettingsWriteScope,
+  AuthProvidersManageScope,
+  AuthOrchestrationReadScope,
+} from "@t2code/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import { PROVIDER_DISPLAY_NAMES } from "@t2code/contracts/model";
-import { ProviderDriverKind, type ProviderInstanceConfig, type ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import {
+  ProviderDriverKind,
+  type ProviderInstanceConfig,
+  type ProviderInstanceId,
+} from "@t2code/contracts/providerInstance";
 import { type ServerProvider, resolveEnvironmentMachineKind } from "@t2code/contracts/server";
 import { resolveProviderInstanceEnabled, type UnifiedSettings } from "@t2code/contracts/settings";
 import { useEnvironmentScope, readEnvironmentScope } from "../../state/session";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { connectionStatusTitle } from "@t2code/client-runtime/connection";
-import { errorDisplayMessage, safeErrorLogAttributes, thrownErrorMessage } from "@t2code/client-runtime/errors";
-import { buildProviderInstanceOverridePatch, canManageProviderAccount, canWriteProviderOverride, classifyProviderEnvironmentAccess, deriveProviderInstanceRows, isProviderSettingsEnvironmentAvailable, planProviderInstanceUpdate, type ProviderEnvironmentAccess, providerEnvironmentUnavailableText, providerInstanceFailureText, type ProviderInstanceRow as ProviderInstanceRowModel, providerInstanceRemovalPrompt, type ProviderOperateAccess, readCodexSetupMode, removedInstanceManagedAgent, resolveProviderInstanceEnablement, resolveRemoteOperateAccess, settleProviderInstanceSave, withCodexSetupMode, withProviderEnabled } from "@t2code/client-runtime/provider-instance-settings";
-import { isAtomCommandInterrupted, settlePromise, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
-import { getBackgroundActivityPresetSettings, resolveServerBackgroundActivitySettings } from "@t2code/shared/backgroundActivitySettings";
+import {
+  errorDisplayMessage,
+  safeErrorLogAttributes,
+  thrownErrorMessage,
+} from "@t2code/client-runtime/errors";
+import {
+  buildProviderInstanceOverridePatch,
+  canManageProviderAccount,
+  canWriteProviderOverride,
+  classifyProviderEnvironmentAccess,
+  deriveProviderInstanceRows,
+  isProviderSettingsEnvironmentAvailable,
+  planProviderInstanceUpdate,
+  type ProviderEnvironmentAccess,
+  providerEnvironmentUnavailableText,
+  providerInstanceFailureText,
+  type ProviderInstanceRow as ProviderInstanceRowModel,
+  providerInstanceRemovalPrompt,
+  type ProviderOperateAccess,
+  readCodexSetupMode,
+  removedInstanceManagedAgent,
+  resolveProviderInstanceEnablement,
+  resolveRemoteOperateAccess,
+  settleProviderInstanceSave,
+  withCodexSetupMode,
+  withProviderEnabled,
+} from "@t2code/client-runtime/provider-instance-settings";
+import {
+  isAtomCommandInterrupted,
+  settlePromise,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
+import {
+  getBackgroundActivityPresetSettings,
+  resolveServerBackgroundActivitySettings,
+} from "@t2code/shared/backgroundActivitySettings";
 import * as Arr from "effect/Array";
 import * as Duration from "effect/Duration";
 import * as Result from "effect/Result";
@@ -25,21 +65,49 @@ import { getMessages, msg, plural, T, useGT, useMessages, Var } from "gt-react";
 import { type MessageResolver } from "../../i18n/messages";
 
 import { isDesktopLocalConnectionTarget } from "../../connection/desktopLocal";
-import { useEnvironmentSettings, usePersistEnvironmentProviderInstanceMutation, useUpdateEnvironmentSettings, useUpdateEnvironmentModelPreferences, useToggleEnvironmentModelFavorite } from "../../hooks/useSettings";
+import {
+  useEnvironmentSettings,
+  usePersistEnvironmentProviderInstanceMutation,
+  useUpdateEnvironmentSettings,
+  useUpdateEnvironmentModelPreferences,
+  useToggleEnvironmentModelFavorite,
+} from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { ensureLocalApi } from "../../localApi";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { cn } from "../../lib/utils";
-import { useEnvironments, usePrimaryEnvironmentId, type EnvironmentPresentation } from "../../state/environments";
-import { EMPTY_SERVER_PROVIDERS, latestProviderCheckedAt, providerLastCheckedAtAtom, providerManualRefreshStampAtom, providersIgnoringCheckedAtAtom, serverEnvironment } from "../../state/server";
+import {
+  useEnvironments,
+  usePrimaryEnvironmentId,
+  type EnvironmentPresentation,
+} from "../../state/environments";
+import {
+  EMPTY_SERVER_PROVIDERS,
+  latestProviderCheckedAt,
+  providerLastCheckedAtAtom,
+  providerManualRefreshStampAtom,
+  providersIgnoringCheckedAtAtom,
+  serverEnvironment,
+} from "../../state/server";
 import { useEnvironmentSessionState } from "../../state/session";
 import { useProjects } from "../../state/entities";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
-import { ConnectionStatusDot, connectionPhaseDotClassName, connectionPhasePingClassName } from "../ConnectionStatusDot";
+import {
+  ConnectionStatusDot,
+  connectionPhaseDotClassName,
+  connectionPhasePingClassName,
+} from "../ConnectionStatusDot";
 import { ProviderUpdatesAction } from "../ProviderUpdatesAction";
 import { Button } from "../ui/button";
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "../ui/empty";
 import { ScrollArea } from "../ui/scroll-area";
 import { Switch } from "../ui/switch";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
@@ -60,8 +128,19 @@ import { providerClients } from "./providerDriverMeta";
 import { useSearchableSetting } from "./settingsSearch";
 import { CompactIdleThreadsRow } from "./SettingsPanels";
 import { durationToSeconds, PROVIDER_HEALTH_INTERVAL_STEP_SECONDS } from "./SettingsPanels.logic";
-import { PolicyTooltip, SettingResetButton, SettingsPageContainer, SettingsRow, SettingsSection, useSettingsSearchTargetId } from "./settingsLayout";
-import { buildProviderEnvironmentOptions, compareProviderEnvironmentBaseOrder, resolveSelectedProviderEnvironmentId } from "./ProviderSettingsPanel.logic";
+import {
+  PolicyTooltip,
+  SettingResetButton,
+  SettingsPageContainer,
+  SettingsRow,
+  SettingsSection,
+  useSettingsSearchTargetId,
+} from "./settingsLayout";
+import {
+  buildProviderEnvironmentOptions,
+  compareProviderEnvironmentBaseOrder,
+  resolveSelectedProviderEnvironmentId,
+} from "./ProviderSettingsPanel.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 async function confirmProviderInstanceRemoval(row: ProviderInstanceRowModel): Promise<boolean> {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
-import type * as Command from "effect/cli/Command";
 import * as Effect from "effect/Effect";
+import type * as Command from "effect/cli/Command";
 
 import { makeCli } from "../binCli.ts";
 import { resolveFeedbackSubject } from "./FeedbackReport.ts";
@@ -34,8 +34,8 @@ describe("resolveFeedbackSubject", () => {
       ["mcp_t2-code_tool_search", "tool_search"],
       ["t2-code_t2_feedback", "t2_feedback"],
       ["t2-code-direct.tool_call", "tool_call"],
-      ["mcp_t2-code_not_a_tool", undefined],
-      ["t2-code-thread_1_not_a_tool", undefined],
+      ["mcp_t2-code_not_a_tool", "general"],
+      ["t2-code-thread_1_not_a_tool", "general"],
     ] as const) {
       expect(resolveFeedbackSubject(name, tools), name).toBe(subject);
     }

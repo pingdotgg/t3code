@@ -1,7 +1,12 @@
+import { scopedIdleCompaction } from "@t2code/client-runtime/provider-advanced";
 import { EnvironmentAuthorizationError } from "@t2code/contracts/auth";
 import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { DEFAULT_SERVER_SETTINGS, type ServerSettings, type ServerSettingsPatch } from "@t2code/contracts/settings";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  type ServerSettings,
+  type ServerSettingsPatch,
+} from "@t2code/contracts/settings";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { applyServerSettingsPatch } from "@t2code/shared/serverSettings";
 import * as Cause from "effect/Cause";
@@ -11,7 +16,23 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
-import { applyPendingScopedWrites, createScopedSettingsWriter, listProjectOverrides, pendingScopedWritesAtom, persistScopedSettingsPatch, planProjectOverridesClear, planScopedSettingsClear, planScopedSettingsPatch, scopedIdleCompaction, resolveScopedSettingsTargets, scopedSettingsAreMixed, scopedSettingsSource, scopedSettingsTargetMember, selectScopedSettingsEnvironments, settlePendingScopedWrites, type PendingScopedWrite } from "./scopedSettings";
+import {
+  applyPendingScopedWrites,
+  createScopedSettingsWriter,
+  listProjectOverrides,
+  pendingScopedWritesAtom,
+  persistScopedSettingsPatch,
+  planProjectOverridesClear,
+  planScopedSettingsClear,
+  planScopedSettingsPatch,
+  resolveScopedSettingsTargets,
+  scopedSettingsAreMixed,
+  scopedSettingsSource,
+  scopedSettingsTargetMember,
+  selectScopedSettingsEnvironments,
+  settlePendingScopedWrites,
+  type PendingScopedWrite,
+} from "./scopedSettings";
 import { resolveSettingsScope } from "./settingsScope";
 import { useUpdateScopedSettings } from "./useScopedSettings";
 

@@ -1,22 +1,43 @@
-import { type ActiveTurnComposerAction, resolveComposerDispatchMode } from "@t2code/client-runtime/state/composer-dispatch";
+import {
+  type ActiveTurnComposerAction,
+  resolveComposerDispatchMode,
+} from "@t2code/client-runtime/state/composer-dispatch";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { parseScopedThreadKey, scopedThreadKey } from "@t2code/client-runtime/environment";
 import { createEnvironmentProjectAtoms } from "@t2code/client-runtime/state/projects";
-import { createSteadyShellAtoms, type EnvironmentProject } from "@t2code/client-runtime/state/shell";
+import {
+  createSteadyShellAtoms,
+  type EnvironmentProject,
+} from "@t2code/client-runtime/state/shell";
 import { createChildThreadApprovalsAtom } from "@t2code/client-runtime/state/thread-requests";
-import { createEnvironmentThreadDetailAtoms, createEnvironmentThreadShellAtoms, createEnvironmentThreadStateAtoms, startIdleThreadPageSaver, createOlderSettledThreadAtoms, createThreadEnvironmentAtoms, createThreadFamilyAtoms, resolveListedAncestorThreadRef, unloadedOlderSettledCount } from "@t2code/client-runtime/state/threads";
+import {
+  createEnvironmentThreadDetailAtoms,
+  createEnvironmentThreadShellAtoms,
+  createEnvironmentThreadStateAtoms,
+  startIdleThreadPageSaver,
+  createOlderSettledThreadAtoms,
+  createThreadEnvironmentAtoms,
+  createThreadFamilyAtoms,
+  resolveListedAncestorThreadRef,
+  unloadedOlderSettledCount,
+} from "@t2code/client-runtime/state/threads";
 import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/models";
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
-import { type EnvironmentId, type ProjectId, type ThreadId, MessageId } from "@t2code/contracts/baseSchemas";
+import {
+  type EnvironmentId,
+  type ProjectId,
+  type ThreadId,
+  MessageId,
+} from "@t2code/contracts/baseSchemas";
 import type { ChatAttachment } from "@t2code/contracts/chatAttachment";
 import type { OrchestrationMessageContext } from "@t2code/contracts/composerContext";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t2code/shared/composerContextReferences";
-import { modelSelectionsEqual, draftModelPickMatchesThread } from "@t2code/shared/model";
+import { draftModelPickMatchesThread, modelSelectionsEqual } from "@t2code/shared/model";
+import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import * as Option from "effect/Option";
 
 import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts";
 import { connectionAtomRuntime } from "../connection/runtime.ts";

@@ -1,10 +1,28 @@
-import type { ProjectionRecordField, ProjectionRecordFilter } from "../orchestration-v2/ProjectionStore.ts";
+import type {
+  ProjectionRecordField,
+  ProjectionRecordFilter,
+} from "../orchestration-v2/ProjectionStore.ts";
 import { CommandId, EnvironmentId, ThreadId, type ProjectId } from "@t2code/contracts/baseSchemas";
-import { isProviderNativeSubagentThread, type OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
-import { OrchestratorMcpFailure, orchestratorMcpReadOnlySubagentSend } from "@t2code/contracts/orchestratorMcp";
+import {
+  isProviderNativeSubagentThread,
+  type OrchestrationV2ThreadShell,
+} from "@t2code/contracts/orchestrationV2";
+import {
+  OrchestratorMcpFailure,
+  orchestratorMcpReadOnlySubagentSend,
+} from "@t2code/contracts/orchestratorMcp";
 import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { isRuntimeModeAbove, type ProviderInteractionMode, type RuntimeMode } from "@t2code/contracts/providerPolicy";
-import { hasThreadLinks, parseThreadLinkHref, threadLinkCandidates, threadLinkRefs } from "@t2code/shared/threadLinks";
+import {
+  isRuntimeModeAbove,
+  type ProviderInteractionMode,
+  type RuntimeMode,
+} from "@t2code/contracts/providerPolicy";
+import {
+  hasThreadLinks,
+  parseThreadLinkHref,
+  threadLinkCandidates,
+  threadLinkRefs,
+} from "@t2code/shared/threadLinks";
 import { hasPendingBackgroundSubagent } from "@t2code/shared/orchestrationV2PendingBackgroundWork";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -323,7 +341,7 @@ export const targetRequired = (
     message:
       scope.client?.linked === true
         ? `Pass ${target} explicitly for calls to a linked environment.`
-        : `Pass ${target}: this MCP client is not running inside a T3 thread.`,
+        : `Pass ${target}: this MCP client is not running inside a T2 thread.`,
   });
 
 export const resolveProjectId = (context: Caller, projectId: ProjectId | undefined) =>

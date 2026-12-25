@@ -8,8 +8,16 @@ import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { GitRunStackedActionResult, VcsStatusResult } from "@t2code/contracts/git";
 import type { ProjectScript } from "@t2code/contracts/project";
 import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
-import { type GitActionRequestInput, requiresDefaultBranchConfirmation, resolveQuickAction } from "@t2code/client-runtime/state/vcs";
-import { linkedPullRequestMenuTitle, selectInlineLinkedPullRequests, threadPullRequestKeyOf } from "@t2code/client-runtime/thread-pull-requests";
+import {
+  type GitActionRequestInput,
+  requiresDefaultBranchConfirmation,
+  resolveQuickAction,
+} from "@t2code/client-runtime/state/vcs";
+import {
+  linkedPullRequestMenuTitle,
+  selectInlineLinkedPullRequests,
+  threadPullRequestKeyOf,
+} from "@t2code/client-runtime/thread-pull-requests";
 import { useNavigation } from "@react-navigation/native";
 import { compactBranchLabel, resolveCheckoutBranch } from "@t2code/client-runtime/checkout-branch";
 import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
@@ -22,7 +30,11 @@ import { useEnvironmentScope } from "../../state/session";
 import { useRemoteEnvironmentRuntime } from "../../state/use-remote-environment-registry";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { buildThreadTerminalMenu, type TerminalMenuSession } from "../terminal/terminalMenu";
-import { compactMenuStatus, linkedPullRequestMenuIcon, linkedPullRequestMenuSubtitle } from "./ThreadGitControls.logic";
+import {
+  compactMenuStatus,
+  linkedPullRequestMenuIcon,
+  linkedPullRequestMenuSubtitle,
+} from "./ThreadGitControls.logic";
 
 const NO_LINKED_PULL_REQUESTS: ReadonlyArray<ThreadPullRequestLink> = [];
 

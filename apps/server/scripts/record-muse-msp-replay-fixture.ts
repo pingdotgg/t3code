@@ -5,7 +5,10 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { createUuidV7Mint } from "@muse-code/sdk";
-import type { ProviderReplayEntry, ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
+import type {
+  ProviderReplayEntry,
+  ProviderReplayTranscript,
+} from "@t2code/contracts/orchestrationV2";
 import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -15,14 +18,34 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
-import { connectMuseTransport, layer as museReplayLayer, materializeMuseReplayWorkspace, MUSE_MSP_REPLAY_PROTOCOL, MUSE_PROVIDER_KIND, museRecordLabel, MuseOrchestratorReplayHarness } from "../src/orchestration-v2/Adapters/MuseAdapter.testkit.ts";
+import {
+  connectMuseTransport,
+  layer as museReplayLayer,
+  materializeMuseReplayWorkspace,
+  MUSE_MSP_REPLAY_PROTOCOL,
+  MUSE_PROVIDER_KIND,
+  museRecordLabel,
+  MuseOrchestratorReplayHarness,
+} from "../src/orchestration-v2/Adapters/MuseAdapter.testkit.ts";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
-import { makeMuseEnvironment, museLaunch, museServeArgs, museWorkspaceRoot, parseMuseVersion } from "@t2code/provider-muse/testing";
+import {
+  makeMuseEnvironment,
+  museLaunch,
+  museServeArgs,
+  museWorkspaceRoot,
+  parseMuseVersion,
+} from "@t2code/provider-muse/testing";
 import { provideDeterministicTestRuntime } from "../testkit/DeterministicRuntime.ts";
 import { ORCHESTRATOR_REPLAY_FIXTURES } from "../testkit/fixtures/index.ts";
 import { materializeFixtureInput } from "../testkit/fixtures/shared.ts";
-import { enabledInstanceSettings, runOrchestratorV2ProviderReplayScenario } from "../testkit/ProviderReplayHarness.ts";
-import { checkpointWorkspace, makeCheckpointWorkspace } from "@t2code/provider-testing/replayWorkspace";
+import {
+  enabledInstanceSettings,
+  runOrchestratorV2ProviderReplayScenario,
+} from "../testkit/ProviderReplayHarness.ts";
+import {
+  checkpointWorkspace,
+  makeCheckpointWorkspace,
+} from "@t2code/provider-testing/replayWorkspace";
 
 const CLOCK_TICK = Duration.millis(20);
 

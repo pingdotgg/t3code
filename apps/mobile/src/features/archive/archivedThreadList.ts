@@ -1,8 +1,18 @@
 import { foldSearchText } from "@t2code/shared/path";
 import type { ArchivedSnapshotEntry } from "@t2code/client-runtime/state/threads";
-import { scopeProject, scopeThreadShell, type EnvironmentProject, type EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
+import {
+  scopeProject,
+  scopeThreadShell,
+  type EnvironmentProject,
+  type EnvironmentThreadShell,
+} from "@t2code/client-runtime/state/shell";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { foldSearchQuery, projectSearchPathTerm, rankSearchItems, scoreThreadSearch } from "@t2code/shared/paletteSearch";
+import {
+  foldSearchQuery,
+  projectSearchPathTerm,
+  rankSearchItems,
+  scoreThreadSearch,
+} from "@t2code/shared/paletteSearch";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 

@@ -1,13 +1,13 @@
-// Starts T3 Code's command servers for agents that connect to them over HTTP, each on its first
+// Starts T2 Code's command servers for agents that connect to them over HTTP, each on its first
 // call. Claude's adapter prepares its own, since Claude's settings decide what they inherit.
-import { mcpServerVariableRecord, type ResolvedMcpServer } from "@t3tools/contracts/agentTools";
+import { mcpServerVariableRecord, type ResolvedMcpServer } from "@t2code/contracts/agentTools";
 import type {
   McpCommandHost,
   McpProviderSessionConfig,
-} from "@t3tools/provider-core/server/mcpSession";
-import { AgentScope } from "@t3tools/shared/AgentScope";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
+} from "@t2code/provider-core/server/mcpSession";
+import { AgentScope } from "@t2code/shared/AgentScope";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { resolveSpawnCommand } from "@t2code/shared/shell";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -26,13 +26,13 @@ import { type Connect, connectStdio, makeSharedStdioRoute, type StdioServer } fr
 export class CommandRelay extends Context.Service<
   CommandRelay,
   {
-    /** The session with its command servers pointed at T3, except those that start with every session. */
+    /** The session with its command servers pointed at T2, except those that start with every session. */
     readonly relay: (
       session: McpProviderSessionConfig,
       host: McpCommandHost,
     ) => Effect.Effect<McpProviderSessionConfig>;
   }
->()("t3/mcp/CommandRelay") {}
+>()("t2/mcp/CommandRelay") {}
 
 const make = Effect.gen(function* () {
   const gateway = yield* McpGateway.McpGateway;

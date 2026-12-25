@@ -1,12 +1,15 @@
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import { usePullRequestConnected } from "./usePullRequestConnected";
 import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import type { PullRequestDetail } from "@t3tools/contracts/pullRequest";
 import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
-import type { PullRequestDetail } from "@t2code/contracts";
+import type { PullRequestDetail } from "@t2code/contracts/pullRequest";
 import { useMessages, msg } from "gt-react-native";
 import { use, useState } from "react";
-import { composerPullRequests, filesViewedReadsFamily, filesViewedReadsKey } from "../../state/pull-requests";
+import {
+  composerPullRequests,
+  filesViewedReadsFamily,
+  filesViewedReadsKey,
+} from "../../state/pull-requests";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";

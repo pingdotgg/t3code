@@ -2,16 +2,48 @@ import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 
 import { useEnvironmentScope } from "../../state/session";
 import { useEnvironmentsWithScope, readEnvironmentScope } from "../../state/session";
-import { ChevronDownIcon, CircleXIcon, EllipsisIcon, FileJsonIcon, MinusIcon, PlusIcon, SearchIcon, TriangleAlertIcon, XIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  CircleXIcon,
+  EllipsisIcon,
+  FileJsonIcon,
+  MinusIcon,
+  PlusIcon,
+  SearchIcon,
+  TriangleAlertIcon,
+  XIcon,
+} from "lucide-react";
 import { useLocation } from "@tanstack/react-router";
-import { type KeyboardEvent, memo, type ReactNode, type RefObject, useDeferredValue, useReducer, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  memo,
+  type ReactNode,
+  type RefObject,
+  useDeferredValue,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
 import { flushSync } from "react-dom";
 import { T, useGT, useMessages } from "gt-react";
 import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t2code/contracts/auth";
-import type { KeybindingCommand, KeybindingShortcut, KeybindingWhenNode } from "@t2code/contracts/keybindings";
-import type { ServerRemoveKeybindingInput, ServerUpsertKeybindingInput } from "@t2code/contracts/server";
-import { mergeWithDefaultKeybindings, parseKeybindingWhenExpression } from "@t2code/shared/keybindings";
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import type {
+  KeybindingCommand,
+  KeybindingShortcut,
+  KeybindingWhenNode,
+} from "@t2code/contracts/keybindings";
+import type {
+  ServerRemoveKeybindingInput,
+  ServerUpsertKeybindingInput,
+} from "@t2code/contracts/server";
+import {
+  mergeWithDefaultKeybindings,
+  parseKeybindingWhenExpression,
+} from "@t2code/shared/keybindings";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 
 import { isElectron } from "../../env";
 import { useOpenInPreferredEditor } from "../../editorPreferences";
@@ -28,11 +60,47 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group"
 import { Kbd, KbdGroup } from "../ui/kbd";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
-import { Combobox, ComboboxTrigger, ComboboxPopup, ComboboxSearchInput, ComboboxEmpty, ComboboxList, ComboboxItem } from "../ui/combobox";
-import { SelectButton, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
+import {
+  Combobox,
+  ComboboxTrigger,
+  ComboboxPopup,
+  ComboboxSearchInput,
+  ComboboxEmpty,
+  ComboboxList,
+  ComboboxItem,
+} from "../ui/combobox";
+import {
+  SelectButton,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "../ui/select";
 import { Toggle } from "../ui/toggle";
 import { toastManager } from "../ui/toast";
-import { buildKeybindingRows, filterKeybindingRows, KEYBINDING_SOURCE_LABELS, buildKeybindingCommandOptions, buildWhenVariableOptions, commandLabel, commandMatchesQuery, DEFAULT_WHEN_VARIABLE, isKnownWhenVariable, keybindingConflictLabels, keybindingFromKeyboardEvent, parseWhenExpressionDraft, groupKeybindingRows, type KeybindingCommandOption, type KeybindingGroup, type KeybindingRow, type WhenVariableOption, unknownWhenVariables, whenAstToExpression, whenNodeRemoveLabel } from "./KeybindingsSettings.logic";
+import {
+  buildKeybindingRows,
+  filterKeybindingRows,
+  KEYBINDING_SOURCE_LABELS,
+  buildKeybindingCommandOptions,
+  buildWhenVariableOptions,
+  commandLabel,
+  commandMatchesQuery,
+  DEFAULT_WHEN_VARIABLE,
+  isKnownWhenVariable,
+  keybindingConflictLabels,
+  keybindingFromKeyboardEvent,
+  parseWhenExpressionDraft,
+  groupKeybindingRows,
+  type KeybindingCommandOption,
+  type KeybindingGroup,
+  type KeybindingRow,
+  type WhenVariableOption,
+  unknownWhenVariables,
+  whenAstToExpression,
+  whenNodeRemoveLabel,
+} from "./KeybindingsSettings.logic";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { keybindingSearchAnchorId, useSearchableSetting } from "./settingsSearch";

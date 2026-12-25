@@ -1,5 +1,4 @@
 import { getLocale, msg } from "gt-i18n";
-
 import type { CustomFrontendSource } from "../app/DesktopCustomFrontend.ts";
 import { m } from "../i18n/messages.ts";
 import { escapeHtml, renderHtml } from "../DesktopHtml.ts";
@@ -36,7 +35,7 @@ export function pickerHtml(source: string, error?: string) {
         ),
       ),
     ),
-    liability: escapeHtml(m(msg("Use at your own risk. T3 Tools’ liability is limited."))),
+    liability: escapeHtml(m(msg("Use at your own risk. T2 Code’s liability is limited."))),
     termsLabel: escapeHtml(m(msg("Terms of Service"))),
     guideLabel: escapeHtml(m(msg("Custom frontend guide"))),
     cancel: escapeHtml(m(msg("Cancel"))),

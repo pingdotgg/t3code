@@ -3,7 +3,10 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { CommandId, MessageId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import type { OrchestrationV2Command, ProviderReplayEntry } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2Command,
+  ProviderReplayEntry,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import { readProviderReplayTranscript } from "@t2code/provider-testing/replayTranscript";
@@ -12,10 +15,19 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import { OpenCodeOrchestratorReplayHarness } from "../src/orchestration-v2/Adapters/OpenCodeAdapter.testkit.ts";
-import { OPENCODE2_HTTP_PROTOCOL, OpenCode2OrchestratorReplayHarness } from "../src/orchestration-v2/Adapters/OpenCode2Adapter.testkit.ts";
+import {
+  OPENCODE2_HTTP_PROTOCOL,
+  OpenCode2OrchestratorReplayHarness,
+} from "../src/orchestration-v2/Adapters/OpenCode2Adapter.testkit.ts";
 import { provideDeterministicTestRuntime } from "../testkit/DeterministicRuntime.ts";
 import type { OrchestratorV2ScenarioStep } from "../testkit/OrchestratorScenario.ts";
-import { findReplayFixture, itRunsReplayFixtures, readReplayFixtureTranscript, runReplayFixture, type ReplayFixtureCase } from "../testkit/ProviderReplayFixtures.ts";
+import {
+  findReplayFixture,
+  itRunsReplayFixtures,
+  readReplayFixtureTranscript,
+  runReplayFixture,
+  type ReplayFixtureCase,
+} from "../testkit/ProviderReplayFixtures.ts";
 import { runOrchestratorV2ProviderReplayScenario } from "../testkit/ProviderReplayHarness.ts";
 
 // OpenCode fixtures are recorded against either the v1 or the v2 HTTP protocol.

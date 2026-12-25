@@ -1,4 +1,8 @@
-import type { PullRequestActor, PullRequestMergeability, PullRequestState } from "@t2code/contracts/pullRequest";
+import type {
+  PullRequestActor,
+  PullRequestMergeability,
+  PullRequestState,
+} from "@t2code/contracts/pullRequest";
 import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
@@ -6,7 +10,11 @@ import { textDirection } from "~/textDirection";
 import { RelativeTime } from "~/components/RelativeTime";
 
 import { MiddleTruncate } from "../ui/middle-truncate";
-import { PullRequestActorAvatar, PullRequestConflictGlyph, PullRequestStateGlyph } from "./pullRequestPresentation";
+import {
+  PullRequestActorAvatar,
+  PullRequestConflictGlyph,
+  PullRequestStateGlyph,
+} from "./pullRequestPresentation";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export const PULL_REQUEST_ROW_CLASS =

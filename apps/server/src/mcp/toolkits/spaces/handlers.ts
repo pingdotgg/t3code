@@ -1,4 +1,4 @@
-import { type EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as C from "@t2code/contracts/spaces";
 import * as Digest from "effect/crypto/Digest";
 import * as Hex from "effect/encoding/Hex";

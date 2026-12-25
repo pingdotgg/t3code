@@ -1,6 +1,9 @@
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
-import { decodeComposerContextFragment, encodeComposerContextFragment } from "@t2code/shared/composerContextClipboard";
+import {
+  decodeComposerContextFragment,
+  encodeComposerContextFragment,
+} from "@t2code/shared/composerContextClipboard";
 import { threadLinkContextReferences } from "@t2code/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
 

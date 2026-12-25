@@ -1,9 +1,24 @@
-import { AgentSessionImportProjectChangedError, AgentSessionImportProjectNotFoundError, AgentSessionScanError, AgentSessionSource, type AgentSessionImportInput, type AgentSessionImportResult } from "@t2code/contracts/agentSessions";
+import {
+  AgentSessionImportProjectChangedError,
+  AgentSessionImportProjectNotFoundError,
+  AgentSessionScanError,
+  AgentSessionSource,
+  type AgentSessionImportInput,
+  type AgentSessionImportResult,
+} from "@t2code/contracts/agentSessions";
 import { EventId, ProjectId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
 import { DEFAULT_MODEL, DEFAULT_MODEL_BY_PROVIDER } from "@t2code/contracts/model";
-import type { OrchestrationV2AppThread, OrchestrationV2DomainEvent, OrchestrationV2ProviderThread } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ProviderThread,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
-import { DEFAULT_PROVIDER_INTERACTION_MODE, DEFAULT_RUNTIME_MODE, isRuntimeModeAbove } from "@t2code/contracts/providerPolicy";
+import {
+  DEFAULT_PROVIDER_INTERACTION_MODE,
+  DEFAULT_RUNTIME_MODE,
+  isRuntimeModeAbove,
+} from "@t2code/contracts/providerPolicy";
 import { normalizeProjectPathForComparison } from "@t2code/shared/path";
 import { resolveProjectSettings } from "@t2code/shared/projectSettings";
 import * as Context from "effect/Context";
@@ -13,7 +28,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ImportedHistory from "../orchestration-v2/importedHistory.ts";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
@@ -210,7 +224,13 @@ const make = Effect.gen(function* () {
         }
       }
     }
-    const outcomes = scanner.recentThreads(project.workspaceRoot, completedSources);
+    const outcomes = scanner.recentThreads(
+      project.workspaceRoot,
+      completedSources,
+      input.since == null
+        ? undefined
+        : { sinceMs: DateTime.toEpochMillis(DateTime.makeUnsafe(input.since)) },
+    );
     const importedThreadIds = new Set<ThreadId>();
     let importedCount = 0;
     let skippedCount = 0;

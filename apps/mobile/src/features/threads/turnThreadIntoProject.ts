@@ -1,4 +1,8 @@
-import { isAtomCommandInterrupted, runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";

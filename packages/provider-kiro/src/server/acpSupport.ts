@@ -7,9 +7,17 @@ import type * as Scope from "effect/Scope";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as EffectAcpErrors from "effect-acp/errors";
 
-import { acpPermissionDisposition, unknownRecord, type AcpPermissionDisposition, type AcpRuntimePolicy } from "@t2code/provider-acp/server/clientPolicy";
+import {
+  acpPermissionDisposition,
+  unknownRecord,
+  type AcpPermissionDisposition,
+  type AcpRuntimePolicy,
+} from "@t2code/provider-acp/server/clientPolicy";
 import type { AcpApprovalPresentation } from "@t2code/provider-acp/server/adapter";
-import { extractPermissionFilePaths, type AcpPermissionRequest } from "@t2code/provider-acp/server/runtimeModel";
+import {
+  extractPermissionFilePaths,
+  type AcpPermissionRequest,
+} from "@t2code/provider-acp/server/runtimeModel";
 import * as AcpSessionRuntime from "@t2code/provider-acp/server/AcpSessionRuntime";
 
 /**

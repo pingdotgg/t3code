@@ -1,31 +1,115 @@
 import * as Layer from "effect/Layer";
 import * as DocumentText from "../../provider/DocumentText.ts";
-import { compactDynamicToolOutput, mcpToolResultOutput, toolOutputImages } from "@t2code/shared/toolOutput";
+import {
+  compactDynamicToolOutput,
+  mcpToolResultOutput,
+  toolOutputImages,
+} from "@t2code/shared/toolOutput";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
-import { canSuggestPrompt, offerablePromptSuggestion } from "@t2code/provider-core/server/promptSuggestion";
+import {
+  canSuggestPrompt,
+  offerablePromptSuggestion,
+} from "@t2code/provider-core/server/promptSuggestion";
 import { claudeTaskOutputRoot, tailClaudeTaskOutput } from "./ClaudeTaskOutputTail.ts";
-import { commandDescription, dynamicToolTitle, formatReadToolLabel, formatSearchToolLabel } from "@t2code/shared/toolActivity";
+import {
+  commandDescription,
+  dynamicToolTitle,
+  formatReadToolLabel,
+  formatSearchToolLabel,
+} from "@t2code/shared/toolActivity";
 import { field, text } from "../unknownField.ts";
 import { shouldPrepareBackgroundCompaction } from "../BackgroundCompaction.ts";
 import { mergeWorkflowAgentMetadata, type WorkflowAgentMetadata } from "../workflowAgentAnswers.ts";
-import { initialWorkflowAgentTranscriptCursor, readWorkflowAgentTranscript, type WorkflowAgentTranscriptCursor } from "../workflowAgentTranscript.ts";
-import { CLAUDE_WORKFLOW_TASK_TYPE, failedClaudeWorkflowAttempts, hasClaudeWorkflowSnapshot, mergeClaudeWorkflowProgress, parseClaudeWorkflowRunHandles } from "./claudeWorkflowProgress.ts";
-import { createClaudeAutoMemoryRestoreCollector, isUnchangedSinceRemovedWrite } from "./claudeAutoMemoryRollback.ts";
-import { CLAUDE_COMPACTION_TITLE, claudeCompactionCutPoint, claudeCopyOf, claudeCursorInTranscript, claudeTranscriptLines, claudeTranscriptReader, type ClaudeTranscriptReadOptions, claudePreparedCompactionTail, detachClaudeCompactionTask, isUnusedClaudeCompaction } from "./claudePreparedCompaction.ts";
+import {
+  initialWorkflowAgentTranscriptCursor,
+  readWorkflowAgentTranscript,
+  type WorkflowAgentTranscriptCursor,
+} from "../workflowAgentTranscript.ts";
+import {
+  CLAUDE_WORKFLOW_TASK_TYPE,
+  failedClaudeWorkflowAttempts,
+  hasClaudeWorkflowSnapshot,
+  mergeClaudeWorkflowProgress,
+  parseClaudeWorkflowRunHandles,
+} from "./claudeWorkflowProgress.ts";
+import {
+  createClaudeAutoMemoryRestoreCollector,
+  isUnchangedSinceRemovedWrite,
+} from "./claudeAutoMemoryRollback.ts";
+import {
+  CLAUDE_COMPACTION_TITLE,
+  claudeCompactionCutPoint,
+  claudeCopyOf,
+  claudeCursorInTranscript,
+  claudeTranscriptLines,
+  claudeTranscriptReader,
+  type ClaudeTranscriptReadOptions,
+  claudePreparedCompactionTail,
+  detachClaudeCompactionTask,
+  isUnusedClaudeCompaction,
+} from "./claudePreparedCompaction.ts";
 
 import { imageMimeTypeFromBytes } from "@t2code/shared/image";
 import { viewedImagePreviewPath } from "@t2code/shared/mediaPreview";
 import { pastedUrl } from "@t2code/shared/oauthCallback";
-import { addClaudeLedgerUsage, claudeLedgerDelta, claudeModelLedger, claudeReportedContextWindow, claudeReportedContextWindows, normalizeClaudeTurnTokenUsage, type ClaudeLedgerUsage, type ClaudeModelLedger } from "../../provider/ClaudeTurnTokenUsage.ts";
-import { mcpElicitationOffersSessionApproval, toMcpElicitationResponse } from "../../provider/CodexMcpElicitation.ts";
-import { type CanUseTool, type ElicitationRequest, type ElicitationResult, type EffortLevel, type ForkSessionOptions, getSubagentMessages, type GetSubagentMessagesOptions, type HookCallback, type McpServerStatus as ClaudeMcpServerStatus, query, resolveSettings as resolveClaudeSettings, type Options as ClaudeQueryOptions, type PermissionMode, type PermissionResult, type PermissionUpdate, type Query as ClaudeQuery, type Settings as ClaudeSdkSettings, type SpawnOptions as ClaudeSpawnOptions, type SpawnedProcess as ClaudeSpawnedProcess, type SDKAssistantMessage, type SDKAPIRetryMessage, type SDKMessage, type SDKRateLimitInfo, type SDKResultMessage, type SDKUserMessage, type SessionCronSummary } from "@anthropic-ai/claude-agent-sdk";
-import type { AskUserQuestionInput, WebSearchOutput } from "@anthropic-ai/claude-agent-sdk/sdk-tools";
+import {
+  addClaudeLedgerUsage,
+  claudeLedgerDelta,
+  claudeModelLedger,
+  claudeReportedContextWindow,
+  claudeReportedContextWindows,
+  normalizeClaudeTurnTokenUsage,
+  type ClaudeLedgerUsage,
+  type ClaudeModelLedger,
+} from "../../provider/ClaudeTurnTokenUsage.ts";
+import {
+  mcpElicitationOffersSessionApproval,
+  toMcpElicitationResponse,
+} from "../../provider/CodexMcpElicitation.ts";
+import {
+  type CanUseTool,
+  type ElicitationRequest,
+  type ElicitationResult,
+  type EffortLevel,
+  type ForkSessionOptions,
+  getSubagentMessages,
+  type GetSubagentMessagesOptions,
+  type HookCallback,
+  type McpServerStatus as ClaudeMcpServerStatus,
+  query,
+  resolveSettings as resolveClaudeSettings,
+  type Options as ClaudeQueryOptions,
+  type PermissionMode,
+  type PermissionResult,
+  type PermissionUpdate,
+  type Query as ClaudeQuery,
+  type Settings as ClaudeSdkSettings,
+  type SpawnOptions as ClaudeSpawnOptions,
+  type SpawnedProcess as ClaudeSpawnedProcess,
+  type SDKAssistantMessage,
+  type SDKAPIRetryMessage,
+  type SDKMessage,
+  type SDKRateLimitInfo,
+  type SDKResultMessage,
+  type SDKUserMessage,
+  type SessionCronSummary,
+} from "@anthropic-ai/claude-agent-sdk";
+import type {
+  AskUserQuestionInput,
+  WebSearchOutput,
+} from "@anthropic-ai/claude-agent-sdk/sdk-tools";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- the SDK takes a Node ChildProcess for the CLI.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
 import { parseCliArgs } from "@t2code/shared/cliArgs";
 import { fromLenientJson } from "@t2code/shared/schemaJson";
-import { claudeMcpToolName, claudeMcpToolNamePart, claudeMcpToolPrefix, MCP_APP_OUTPUT_KEY, mcpAppToolResourceUri } from "@t2code/shared/mcpApp";
+import {
+  claudeMcpToolName,
+  claudeMcpToolNamePart,
+  claudeMcpToolPrefix,
+  MCP_APP_OUTPUT_KEY,
+  mcpAppToolResourceUri,
+} from "@t2code/shared/mcpApp";
 import { AgentScope, createScopeStopper } from "@t2code/shared/AgentScope";
 import * as LaunchedChild from "../../process/launchedChild.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
@@ -35,17 +119,64 @@ import { routineSpan } from "@t2code/shared/observability";
 import { applyClaudePromptEffortPrefix, SLASH_COMMAND_PATTERN } from "@t2code/shared/model";
 import { quoteGitPatchPath } from "@t2code/shared/gitPatchPath";
 import { compareSemverVersions, parseSemver } from "@t2code/shared/semver";
-import { CLAUDE_RESUME_COMPACTION_COMPACT_ANSWER, CLAUDE_RESUME_COMPACTION_NEVER_ANSWER, formatClaudeResumeCompactionQuestion } from "@t2code/shared/claudeCompaction";
+import {
+  CLAUDE_RESUME_COMPACTION_COMPACT_ANSWER,
+  CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
+  formatClaudeResumeCompactionQuestion,
+} from "@t2code/shared/claudeCompaction";
 import { mcpServerVariableRecord, type ResolvedMcpServer } from "@t2code/contracts/agentTools";
-import { TrimmedNonEmptyString, type MessageId, type ProviderThreadId, type RunId, type ThreadId } from "@t2code/contracts/baseSchemas";
-import { type ChatAttachment, PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t2code/contracts/chatAttachment";
+import {
+  TrimmedNonEmptyString,
+  type MessageId,
+  type ProviderThreadId,
+  type RunId,
+  type ThreadId,
+} from "@t2code/contracts/baseSchemas";
+import {
+  type ChatAttachment,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+} from "@t2code/contracts/chatAttachment";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import { isCompactionCommandMessage, parseGoalCommand, OrchestrationV2ProviderGoal, isDelegatedAppThread, type OrchestrationV2ConversationMessage, type OrchestrationV2ExecutionNode, type OrchestrationV2ProviderFailure, type OrchestrationV2PlanArtifact, type OrchestrationV2PlanStep, type OrchestrationV2PendingBackgroundTask, type OrchestrationV2ProviderRetry, type OrchestrationV2ProviderSession, type OrchestrationV2ProviderThread, type OrchestrationV2ProviderTurn, type OrchestrationV2RuntimeRequest, type OrchestrationV2UserInputQuestion, type OrchestrationV2Subagent, type OrchestrationV2AppThread, type OrchestrationV2SubagentWorkflow, type OrchestrationV2WorkflowRunHandles, type OrchestrationV2TurnItem, type OrchestrationV2WebSearchResult } from "@t2code/contracts/orchestrationV2";
+import {
+  isCompactionCommandMessage,
+  parseGoalCommand,
+  OrchestrationV2ProviderGoal,
+  isDelegatedAppThread,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2ExecutionNode,
+  type OrchestrationV2ProviderFailure,
+  type OrchestrationV2PlanArtifact,
+  type OrchestrationV2PlanStep,
+  type OrchestrationV2PendingBackgroundTask,
+  type OrchestrationV2ProviderRetry,
+  type OrchestrationV2ProviderSession,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
+  type OrchestrationV2RuntimeRequest,
+  type OrchestrationV2UserInputQuestion,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2SubagentWorkflow,
+  type OrchestrationV2WorkflowRunHandles,
+  type OrchestrationV2TurnItem,
+  type OrchestrationV2WebSearchResult,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderMcpSignInError } from "@t2code/contracts/provider";
 import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import type { ProviderApprovalDecision, ProviderApprovalFullAccessOverride, ProviderApprovalOption, ProviderApprovalPushHooks, ProviderRequestKind, ProviderUserInputAnswers } from "@t2code/contracts/providerPolicy";
+import type {
+  ProviderApprovalDecision,
+  ProviderApprovalFullAccessOverride,
+  ProviderApprovalOption,
+  ProviderApprovalPushHooks,
+  ProviderRequestKind,
+  ProviderUserInputAnswers,
+} from "@t2code/contracts/providerPolicy";
 import type { ProviderRuntimeModeLimitReason } from "@t2code/contracts/server";
-import { type AgentFeedbackMode, ClaudeSettings, resolveIdleCompaction } from "@t2code/contracts/settings";
+import {
+  type AgentFeedbackMode,
+  ClaudeSettings,
+  resolveIdleCompaction,
+} from "@t2code/contracts/settings";
 
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure note filter.
@@ -81,12 +212,34 @@ import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import * as McpGateway from "../../mcp/McpGateway.ts";
 import { prepareClaudeStdio } from "./ClaudeStdio.ts";
 import { snapshotMcpApp } from "../../mcpApps/McpAppSnapshot.ts";
-import { claudeProgramReader, claudeProgramWasReplaced, resolveClaudeSdkExecutablePath } from "../../provider/Drivers/ClaudeExecutable.ts";
+import {
+  claudeProgramReader,
+  claudeProgramWasReplaced,
+  resolveClaudeSdkExecutablePath,
+} from "../../provider/Drivers/ClaudeExecutable.ts";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
-import { hasClaudeInChromeExtension, readClaudeInChromeDefaultEnabled } from "../../provider/Drivers/ClaudeChrome.ts";
-import { hasClaudeSkillMention, planClaudeSkillDispatch, type ClaudeSkillTarget } from "../../provider/Drivers/ClaudeSkillDispatch.ts";
-import { claudeLaunchArgDirectories, claudeLaunchArgParseOptions, claudeLaunchArgPluginDirectories, customClaudeApiEndpointHost, discoverClaudeSkills, readClaudeLaunchArgSettings, readClaudeSettingsEnv } from "../../provider/Drivers/ClaudeSkills.ts";
-import { compileClaudeModelSelection, type CompiledClaudeModelSelection } from "../../claudeModelOptions.ts";
+import {
+  hasClaudeInChromeExtension,
+  readClaudeInChromeDefaultEnabled,
+} from "../../provider/Drivers/ClaudeChrome.ts";
+import {
+  hasClaudeSkillMention,
+  planClaudeSkillDispatch,
+  type ClaudeSkillTarget,
+} from "../../provider/Drivers/ClaudeSkillDispatch.ts";
+import {
+  claudeLaunchArgDirectories,
+  claudeLaunchArgParseOptions,
+  claudeLaunchArgPluginDirectories,
+  customClaudeApiEndpointHost,
+  discoverClaudeSkills,
+  readClaudeLaunchArgSettings,
+  readClaudeSettingsEnv,
+} from "../../provider/Drivers/ClaudeSkills.ts";
+import {
+  compileClaudeModelSelection,
+  type CompiledClaudeModelSelection,
+} from "../../claudeModelOptions.ts";
 import * as ServerConfig from "../../config.ts";
 import { NativeTelemetryClient } from "../../resourceTelemetry/NativeTelemetryClient.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
@@ -95,29 +248,97 @@ import * as ServerSettings from "../../serverSettings.ts";
 import { expandHomePath } from "@t2code/provider-core/server/pathExpansion";
 import { spawnAndCollect } from "@t2code/provider-core/server/snapshotProbe";
 import { signalProcessGroup } from "@t2code/provider-core/server/processGroup";
-import { claudeLocalSettingsDirectory, claudeSignedOutMessage, makeClaudeEnvironment, mergeClaudeProcessEnvironment, resolveClaudeHomePath } from "../../provider/Drivers/ClaudeHome.ts";
-import { BUNDLED_CLAUDE_MODEL_CATALOG, resolveClaudeCatalogContextWindowTokens, type ClaudeModelCatalog, getClaudeCatalogModelCapabilities, resolveClaudeModelSlug, resolveClaudeReportedModelSlug, scopeClaudeModelCatalog } from "../../provider/ClaudeModelCatalog.ts";
-import { boundProviderEventForLogging, shouldPersistProviderEvent } from "../../provider/EventNdjsonLogger.ts";
+import {
+  claudeLocalSettingsDirectory,
+  claudeSignedOutMessage,
+  makeClaudeEnvironment,
+  mergeClaudeProcessEnvironment,
+  resolveClaudeHomePath,
+} from "../../provider/Drivers/ClaudeHome.ts";
+import {
+  BUNDLED_CLAUDE_MODEL_CATALOG,
+  resolveClaudeCatalogContextWindowTokens,
+  type ClaudeModelCatalog,
+  getClaudeCatalogModelCapabilities,
+  resolveClaudeModelSlug,
+  resolveClaudeReportedModelSlug,
+  scopeClaudeModelCatalog,
+} from "../../provider/ClaudeModelCatalog.ts";
+import {
+  boundProviderEventForLogging,
+  shouldPersistProviderEvent,
+} from "../../provider/EventNdjsonLogger.ts";
 import * as ProviderEventLoggers from "@t2code/provider-core/server/ProviderEventLoggers";
-import { claudeRateLimitEventToUpdate, type ClaudeScopedLimitNames } from "../../provider/claudeUsageLimits.ts";
+import {
+  claudeRateLimitEventToUpdate,
+  type ClaudeScopedLimitNames,
+} from "../../provider/claudeUsageLimits.ts";
 import type { ManagedServerProvider } from "@t2code/provider-core/server/snapshot";
-import { T2_CODE_BROWSER_TOOL_INSTRUCTIONS, T2_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH, t2CodeOrchestrationInstructions } from "@t2code/provider-core/server/orchestrationInstructions";
+import {
+  T2_CODE_BROWSER_TOOL_INSTRUCTIONS,
+  T2_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
+  t2CodeOrchestrationInstructions,
+} from "@t2code/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t2code/provider-core/server/runtimeInstructions";
-import { extractStreamedToolField, mcpToolPresentation, normalizeMcpText, STREAMED_TOOL_JSON_SCAN_LIMIT } from "@t2code/provider-core/server/mcpToolPresentation";
+import {
+  extractStreamedToolField,
+  mcpToolPresentation,
+  normalizeMcpText,
+  STREAMED_TOOL_JSON_SCAN_LIMIT,
+} from "@t2code/provider-core/server/mcpToolPresentation";
 import * as McpProviderSession from "@t2code/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
-import { makeProviderFailure, makeProviderRetryTurnItem, PROVIDER_RETRY_BUDGET_MS, providerProcessExitGuidance } from "@t2code/provider-core/server/failure";
+import {
+  makeProviderFailure,
+  makeProviderRetryTurnItem,
+  PROVIDER_RETRY_BUDGET_MS,
+  providerProcessExitGuidance,
+} from "@t2code/provider-core/server/failure";
 import { turnScopedSelectionTransition } from "@t2code/provider-core/server/selectionTransition";
 import { providerMessageTextWithAttachmentPaths } from "@t2code/provider-core/server/attachmentPrompt";
 import * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
-import { ProviderAdapterDriverCreateError, type ProviderAdapterDriverCreateInput } from "@t2code/provider-core/server/adapterDriver";
-import { type BackgroundWorkReport, backgroundWorkNotification } from "@t2code/provider-core/server/notification";
+import {
+  ProviderAdapterDriverCreateError,
+  type ProviderAdapterDriverCreateInput,
+} from "@t2code/provider-core/server/adapterDriver";
+import {
+  type BackgroundWorkReport,
+  backgroundWorkNotification,
+} from "@t2code/provider-core/server/notification";
 import * as ProviderContinuationRequests from "@t2code/provider-core/server/ProviderContinuationRequests";
-import { makeSubagentChildThread, makeSubagentConversationArtifacts, subagentThreadTitle } from "@t2code/provider-core/server/subagentProjection";
+import {
+  makeSubagentChildThread,
+  makeSubagentConversationArtifacts,
+  subagentThreadTitle,
+} from "@t2code/provider-core/server/subagentProjection";
 
-import { CLAUDE_DEFAULT_INSTANCE_ID, CLAUDE_PROVIDER, CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL, ClaudeAgentSdkQueryRunner, ClaudeAgentSdkQueryRunnerError, ClaudeProviderCapabilities, layerQueryRunner, type ClaudeAdapterDriverEnv, type ClaudeAgentSdkQueryOpenInput, type ClaudeAgentSdkQueryOptions, type ClaudeAgentSdkQueryRunnerShape, type ClaudeAgentSdkQuerySession, type ClaudeAgentSdkSessionForkInput, type ClaudeAgentSdkSubagentLookupInput, type ClaudeAgentSdkThreadIdentity, type ClaudeFlagSettings, type ClaudePermissionRule, type ClaudeQueryRunnerLayerEnv } from "./ClaudeAdapterSupport.ts";
-import { ClaudeBypassSettings, claudeSdkBypassSettings, resolveClaudeModeAvailability, type ClaudeBypassAvailability } from "./ClaudeModeAvailability.ts";
+import {
+  CLAUDE_DEFAULT_INSTANCE_ID,
+  CLAUDE_PROVIDER,
+  CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
+  ClaudeAgentSdkQueryRunner,
+  ClaudeAgentSdkQueryRunnerError,
+  ClaudeProviderCapabilities,
+  layerQueryRunner,
+  type ClaudeAdapterDriverEnv,
+  type ClaudeAgentSdkQueryOpenInput,
+  type ClaudeAgentSdkQueryOptions,
+  type ClaudeAgentSdkQueryRunnerShape,
+  type ClaudeAgentSdkQuerySession,
+  type ClaudeAgentSdkSessionForkInput,
+  type ClaudeAgentSdkSubagentLookupInput,
+  type ClaudeAgentSdkThreadIdentity,
+  type ClaudeFlagSettings,
+  type ClaudePermissionRule,
+  type ClaudeQueryRunnerLayerEnv,
+} from "./ClaudeAdapterSupport.ts";
+import {
+  ClaudeBypassSettings,
+  claudeSdkBypassSettings,
+  resolveClaudeModeAvailability,
+  type ClaudeBypassAvailability,
+} from "./ClaudeModeAvailability.ts";
 
 export {
   CLAUDE_DEFAULT_INSTANCE_ID,
@@ -1816,7 +2037,7 @@ export const makeClaudeQueryRunner = (
         !Object.hasOwn(options.extraArgs ?? {}, "sdk-url") &&
         !options.executableArgs?.some((arg) => arg.startsWith("--sdk-url"))
           ? Object.entries(mcpServers ?? {}).filter(
-              ([name]) => name !== CLAUDE_T3_MCP_SERVER && input.retryMcpInBackground?.(name),
+              ([name]) => name !== CLAUDE_T2_MCP_SERVER && input.retryMcpInBackground?.(name),
             )
           : [];
       const closeStdio = Effect.sync(() => stdio?.close());
@@ -2649,7 +2870,7 @@ const CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS = `
 To wait for background work (not dev servers), call \`t2_background_wait\` before your turn ends. If only the user can end it (sign-in), add \`needsUserAction: true\`.
 `;
 
-// Claude Code words every `Query.backgroundTasks` move as the user's, and only T3 calls it.
+// Claude Code words every `Query.backgroundTasks` move as the user's, and only T2 calls it.
 const CLAUDE_BACKGROUND_MOVE_INSTRUCTIONS = `
 
 "Manually backgrounded by user" means T2 Code moved it to deliver a message, not the user.`;
@@ -6164,7 +6385,7 @@ interface ClaudeLiveQueryContext {
   transcriptPath: string | undefined;
 }
 
-// Once T3 stops the process or its output ends, it takes no further input.
+// Once T2 stops the process or its output ends, it takes no further input.
 const hasClaudeQueryEnded = (query: ClaudeLiveQueryContext): boolean =>
   query.stopping || query.streamEnded;
 
@@ -7621,7 +7842,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
           >(),
         );
-        // The last turn whose first event is out. T3 drops a request that comes before that event.
+        // The last turn whose first event is out. T2 drops a request that comes before that event.
         let announcedTurn: ActiveClaudeTurnContext | null = null;
         // Completes when a turn is announced or a wake is retired; replaced each time.
         let turnChange = Deferred.makeUnsafe<void>();
@@ -15240,7 +15461,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           return undefined;
         });
 
-        // Claude can start a turn on its own and ask before T3 opens the run that shows it. Asking in
+        // Claude can start a turn on its own and ask before T2 opens the run that shows it. Asking in
         // that run keeps its card, answer, plan and stop where every other turn has them.
         const askerOf = Effect.fnUntraced(
           function* (agentId: string | undefined, holder: "agent" | "turn", _signal: AbortSignal) {
@@ -15269,7 +15490,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   }
                 }
                 const wake = (yield* Ref.get(requestedContinuations)).get(live.nativeThreadId);
-                // Claude's own request proves a wake, but T3 may not have read that wake's start.
+                // Claude's own request proves a wake, but T2 may not have read that wake's start.
                 // A cancelled wake never gets a run.
                 if (
                   wake === undefined ? agentId !== undefined || unoffered : wake.retired !== null
@@ -16703,7 +16924,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       }
                     }
                   }
-                  // A new process reports subagents lost in a crash as stopped, as if T3 had asked.
+                  // A new process reports subagents lost in a crash as stopped, as if T2 had asked.
                   if (
                     message.type === "system" &&
                     (message.subtype === "task_started" ||

@@ -1,4 +1,11 @@
-import { type BackgroundActivityProfile, type BackgroundActivitySettings, type ServerSettings, DEFAULT_BACKGROUND_ACTIVITY_PROFILE, DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL, DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL } from "@t2code/contracts/settings";
+import {
+  type BackgroundActivityProfile,
+  type BackgroundActivitySettings,
+  type ServerSettings,
+  DEFAULT_BACKGROUND_ACTIVITY_PROFILE,
+  DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL,
+  DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL,
+} from "@t2code/contracts/settings";
 import * as Duration from "effect/Duration";
 
 export interface ResolvedBackgroundActivitySettings {

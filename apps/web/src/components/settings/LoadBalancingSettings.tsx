@@ -1,7 +1,11 @@
 import { resolveEnvironmentMachineKind } from "@t2code/contracts/server";
 import { msg, T, useGT, useMessages } from "gt-react";
 
-import { useClientSettings, useClientSettingsHydrated, updateClientSettings } from "~/hooks/useSettings";
+import {
+  useClientSettings,
+  useClientSettingsHydrated,
+  updateClientSettings,
+} from "~/hooks/useSettings";
 import type { MessageResolver } from "~/i18n/messages";
 import type { EnvironmentPresentation } from "~/state/environments";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";

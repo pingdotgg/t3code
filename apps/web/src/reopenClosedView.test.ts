@@ -9,7 +9,12 @@ import { type ClosedViewEntry, useClosedViewStore } from "./closedViewStore";
 import { __setClientSettingsForTests } from "./hooks/useSettings";
 import { readThreadPreviewState, resetPreviewStateForTests } from "./previewStateStore";
 import { planNextReopen, type ReopenOwnerState, reopenClosedView } from "./reopenClosedView";
-import { selectThreadRightPanelState, showPanelOnPage, type ThreadRightPanelState, useRightPanelStore } from "./rightPanelStore";
+import {
+  selectThreadRightPanelState,
+  showPanelOnPage,
+  type ThreadRightPanelState,
+  useRightPanelStore,
+} from "./rightPanelStore";
 
 const threadRef = {
   environmentId: "local" as ScopedThreadRef["environmentId"],

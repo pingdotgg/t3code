@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- canonical request binding uses the platform SHA-256 implementation.
 import * as NodeCrypto from "node:crypto";
 
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as C from "@t2code/contracts/spaces";
 import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";

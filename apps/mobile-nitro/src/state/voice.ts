@@ -1,14 +1,32 @@
+import type { PreparedConnection } from "@t2code/client-runtime/connection";
+import { createRuntimeCommand } from "@t2code/client-runtime/state/runtime";
+import {
+  cancelEnvironmentSpeechModelDownload,
+  getCloudSpeechKeys,
+  getCloudSpeechModels,
+  getEnvironmentSpeechModels,
+  getEnvironmentSpeechStatus,
+  installEnvironmentSpeechModel,
+  prewarmEnvironmentSpeech,
+  removeEnvironmentSpeechModel,
+  requireCloudSpeechKey,
+  selectEnvironmentSpeechModel,
+  setCloudSpeechKey,
+  transcribeCloudPcm,
+  transcribeEnvironmentPcm,
+  unloadEnvironmentSpeechModel,
+  VoiceTranscriptionError,
+} from "@t2code/client-runtime/voice-input";
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { VoiceTranscriptionDestination } from "@t2code/contracts/settings";
 import type { SettingsSecretValue } from "@t2code/contracts/settingsSecretValue";
-import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, type CloudSpeechModelId, type CloudSpeechProvider } from "@t2code/contracts/speech";
-import { voiceM4aMode } from "@t2code/shared/speech";
-import type { PreparedConnection } from "@t2code/client-runtime/connection";
-import { createRuntimeCommand } from "@t2code/client-runtime/state/runtime";
-import { cancelEnvironmentSpeechModelDownload, getCloudSpeechKeys, getCloudSpeechModels, getEnvironmentSpeechModels, getEnvironmentSpeechStatus, installEnvironmentSpeechModel, prewarmEnvironmentSpeech, removeEnvironmentSpeechModel, requireCloudSpeechKey, selectEnvironmentSpeechModel, setCloudSpeechKey, transcribeCloudPcm, transcribeEnvironmentPcm, unloadEnvironmentSpeechModel, VoiceTranscriptionError } from "@t2code/client-runtime/voice-input";
-import { AuthOrchestrationOperateScope, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, type CloudSpeechModelId, type CloudSpeechProvider, type EnvironmentId, type SettingsSecretValue, type VoiceTranscriptionDestination } from "@t2code/contracts";
-import { effectiveSpeechLanguage } from "@t2code/shared/speech";
+import {
+  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+  type CloudSpeechModelId,
+  type CloudSpeechProvider,
+} from "@t2code/contracts/speech";
+import { voiceM4aMode, effectiveSpeechLanguage } from "@t2code/shared/speech";
 import { T2Voice } from "app-t2voice";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -21,7 +39,11 @@ import { msg } from "gt-i18n";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { createEnvironmentTranscriber } from "../features/voice/environmentTranscriber.ts";
-import { readVoiceGrant, type VoiceGrant, writeVoiceGrant } from "../features/voice/voiceGrantStorage.ts";
+import {
+  readVoiceGrant,
+  type VoiceGrant,
+  writeVoiceGrant,
+} from "../features/voice/voiceGrantStorage.ts";
 import { translatableMessage } from "@t2code/client-runtime/errors";
 import { onAppStateChange } from "../platform/deviceSignals.ts";
 import { platformFetch } from "../platform/globals.ts";

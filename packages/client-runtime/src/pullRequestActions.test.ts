@@ -1,7 +1,10 @@
 import type { PullRequestAction } from "@t2code/contracts/pullRequest";
 import { describe, expect, it } from "vite-plus/test";
 
-import { canPerformPullRequestAction, type PullRequestActionSubject } from "./pullRequestActions.ts";
+import {
+  canPerformPullRequestAction,
+  type PullRequestActionSubject,
+} from "./pullRequestActions.ts";
 
 const ACTIONS: ReadonlyArray<PullRequestAction> = [
   "merge",

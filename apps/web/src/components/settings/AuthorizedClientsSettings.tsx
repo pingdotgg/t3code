@@ -1,27 +1,58 @@
-import { type AccessPairingLink, accessScopeCountLabel, isHostedAppPairingUrl, isTailscaleHttpsEndpoint, pairingScopePreset, pairingScopeWarning, pairingShareOptions, resolveAdvertisedEndpointPairingUrl, resolveCurrentOriginPairingUrl, resolveDirectPairingUrl, resolveHostedPairingUrl, selectedPairingScopes, selectPairingEndpoint, selectPairingShareOption, togglePairingScopeSelection } from "@t2code/client-runtime/environment-access";
+import {
+  type AccessPairingLink,
+  accessScopeCountLabel,
+  isHostedAppPairingUrl,
+  isTailscaleHttpsEndpoint,
+  pairingScopePreset,
+  pairingScopeWarning,
+  pairingShareOptions,
+  resolveAdvertisedEndpointPairingUrl,
+  resolveCurrentOriginPairingUrl,
+  resolveDirectPairingUrl,
+  resolveHostedPairingUrl,
+  selectedPairingScopes,
+  selectPairingEndpoint,
+  selectPairingShareOption,
+  togglePairingScopeSelection,
+} from "@t2code/client-runtime/environment-access";
 import { toServerClock } from "@t2code/client-runtime/clock";
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import { formatExpiresInLabel } from "@t2code/client-runtime/relative-time";
-
 import { managedCapabilityDenial } from "@t2code/client-runtime/contract-labels";
 import { AUTH_SCOPE_OPTIONS as PAIRING_SCOPE_OPTIONS } from "@t2code/shared/authScopeOptions";
 import { CheckIcon, PlusIcon, QrCodeIcon } from "lucide-react";
 import { type ReactNode, memo, useId, useRef, useState } from "react";
 import { T, useGT, useMessages } from "gt-react";
-import { AuthAccessWriteScope, AuthStandardClientScopes, type AuthEnvironmentScope, type AuthGrantScope, type AuthPairingCredentialResult } from "@t2code/contracts/auth";
+import {
+  AuthAccessWriteScope,
+  AuthStandardClientScopes,
+  type AuthEnvironmentScope,
+  type AuthGrantScope,
+  type AuthPairingCredentialResult,
+} from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { AdvertisedEndpoint } from "@t2code/contracts/remoteAccess";
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
-
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { configuredHostedAppUrl } from "../../hostedPairing";
-import { endpointDefaultPreferenceKey, endpointShareHint, formatAccessTimestamp, isHostedAppPairingUrl, isTailscaleHttpsEndpoint, resolveAdvertisedEndpointPairingUrl, resolveCurrentOriginPairingUrl, selectPairingEndpoint } from "./ConnectionsSettings.logic";
 import { useNowSecond } from "../../hooks/useNowSecond";
 import { Input } from "../ui/input";
 import { Checkbox } from "../ui/checkbox";
-import { Dialog, DialogFooter, DialogDescription, DialogHeader, DialogPanel, DialogPopup, DialogTitle, DialogTrigger } from "../ui/dialog";
+import {
+  Dialog,
+  DialogFooter,
+  DialogDescription,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+  DialogTrigger,
+} from "../ui/dialog";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { QRCodeSvg } from "../ui/qr-code";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -34,6 +65,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { ManagedControl } from "../ManagedPolicy";
 import { ConnectionStatusDot } from "../ConnectionStatusDot";
 import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "./itemRows";
+import { formatAccessTimestamp } from "./ConnectionsSettings.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 /** The server stamps expiry and connection times, so they are read against its clock. */

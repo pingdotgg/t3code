@@ -8,9 +8,31 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { browserMiniPlayerSource, usePreviewMiniPlayerStore } from "../../previewMiniPlayerStore";
-import { __testing as previewStateTesting, applyPreviewServerEvent, applyPreviewServerSnapshot, beginPreviewSessionClose, cancelPreviewSessionClose, readThreadPreviewState, reconcilePreviewServerSessions, resetPreviewStateForTests, setActivePreviewTab, type ThreadPreviewState } from "../../previewStateStore";
+import {
+  __testing as previewStateTesting,
+  applyPreviewServerEvent,
+  applyPreviewServerSnapshot,
+  beginPreviewSessionClose,
+  cancelPreviewSessionClose,
+  readThreadPreviewState,
+  reconcilePreviewServerSessions,
+  resetPreviewStateForTests,
+  setActivePreviewTab,
+  type ThreadPreviewState,
+} from "../../previewStateStore";
 import { hostRightPanel, useRightPanelStore } from "../../rightPanelStore";
-import { applyDeviceSnapshot, dockFloatingPreviewInPanel, floatPanelSurfaceOnClose, followPreviewSessions, panelBrowserTabId, resetDeviceSessionBaselinesForTests, revealServerTabs, shouldWatchEnvironmentDevices, startAgentOpenedPreviews, startEnvironmentDeviceWatches } from "./agentOpenedPreviews";
+import {
+  applyDeviceSnapshot,
+  dockFloatingPreviewInPanel,
+  floatPanelSurfaceOnClose,
+  followPreviewSessions,
+  panelBrowserTabId,
+  resetDeviceSessionBaselinesForTests,
+  revealServerTabs,
+  shouldWatchEnvironmentDevices,
+  startAgentOpenedPreviews,
+  startEnvironmentDeviceWatches,
+} from "./agentOpenedPreviews";
 
 vi.mock("../../state/entities", () => ({
   readEnvironmentSupportsServerBrowser: () => true,

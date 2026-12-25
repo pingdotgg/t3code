@@ -1,4 +1,4 @@
-package expo.modules.t3composereditor
+package expo.modules.t2composereditor
 
 import android.app.Activity
 import android.os.Looper

@@ -23,7 +23,11 @@ vi.mock("./vcs", async () => {
 });
 
 import { appAtomRegistry } from "./atom-registry";
-import { dismissGitActionResult, showGitActionResult, useGitActionProgress } from "./use-vcs-action-state";
+import {
+  dismissGitActionResult,
+  showGitActionResult,
+  useGitActionProgress,
+} from "./use-vcs-action-state";
 
 const owner = { environmentId: EnvironmentId.make("first"), threadId: ThreadId.make("thread-a") };
 const otherThread = { ...owner, threadId: ThreadId.make("thread-b") };

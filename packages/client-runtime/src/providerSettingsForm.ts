@@ -1,15 +1,15 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type { SecretReference } from "@t3tools/contracts/secretReference";
+import type { SecretReference } from "@t2code/contracts/secretReference";
 import {
   isSecretSetting,
   type ProviderSettingsFormAnnotation,
   type ProviderSettingsFormControl,
   type ProviderSettingsFormOption,
   type ProviderSettingsFormSchemaAnnotation,
-} from "@t3tools/contracts/settings";
-import { acceptsSecretReference } from "@t3tools/contracts/settingsSecretValue";
-import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
+} from "@t2code/contracts/settings";
+import { acceptsSecretReference } from "@t2code/contracts/settingsSecretValue";
+import type { ProviderClientDefinition } from "@t2code/provider-core/client";
 import { mSource, msg, type M, type Msg } from "gt-i18n";
 
 import { type ArgumentRow, newArgumentRow } from "./argumentRows.ts";
@@ -198,8 +198,8 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ],
   ["Path to the OpenCode binary.", msg("Path to the OpenCode binary.")],
   [
-    "Leave blank to let T3 Code spawn the server when needed.",
-    msg("Leave blank to let T3 Code spawn the server when needed."),
+    "Leave blank to let T2 Code spawn the server when needed.",
+    msg("Leave blank to let T2 Code spawn the server when needed."),
   ],
   ["Stored separately on the host.", msg("Stored separately on the host.")],
   ["Path to the Pi coding agent binary.", msg("Path to the Pi coding agent binary.")],

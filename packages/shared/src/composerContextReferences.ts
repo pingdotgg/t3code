@@ -1,12 +1,21 @@
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { COMPOSER_CONTEXT_LABEL_MAX_CHARS, ComposerContextId, type ComposerContextKind, type ComposerContextRecord, type ElementContextDetails, type KnownComposerContextRecord, type EnvironmentContextRecord, type ThreadContextRecord } from "@t2code/contracts/composerContext";
+import {
+  COMPOSER_CONTEXT_LABEL_MAX_CHARS,
+  ComposerContextId,
+  type ComposerContextKind,
+  type ComposerContextRecord,
+  type ElementContextDetails,
+  type KnownComposerContextRecord,
+  type EnvironmentContextRecord,
+  type ThreadContextRecord,
+  type PageContextRecord,
+  type BlockContextRecord,
+  type SpaceContextSnapshot,
+} from "@t2code/contracts/composerContext";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
-import { type PageContextRecord, type BlockContextRecord, type SpaceContextSnapshot } from "@t2code/contracts";
-
 import type { Nodes } from "mdast";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
-
 import { expandAssistantCitationsForProvider } from "./assistantCitations.ts";
 import { graphemeCutIndex, trimCutPrefix } from "./String.ts";
 import { replaceThreadLinks, threadLinkCandidates, threadLinkLabelText } from "./threadLinks.ts";

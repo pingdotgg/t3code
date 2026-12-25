@@ -1,6 +1,9 @@
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { McpCapabilityUnavailableError, PreviewAutomationUnavailableError } from "@t2code/contracts/previewAutomation";
+import {
+  McpCapabilityUnavailableError,
+  PreviewAutomationUnavailableError,
+} from "@t2code/contracts/previewAutomation";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 

@@ -1,20 +1,38 @@
-import { msg, plural, part, mSource as m } from "gt-react";
+import { mSource as m, msg, plural, part } from "gt-react";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
+import {
+  DEFAULT_PROVIDER_INTERACTION_MODE,
+  type RuntimeMode,
+} from "@t2code/contracts/providerPolicy";
 import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
+import {
+  wasBootstrapThreadDeleted,
+  wasBootstrapThreadNotCreated,
+} from "@t2code/client-runtime/errors";
 import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
-import { AuthOrchestrationOperateScope, DEFAULT_PROVIDER_INTERACTION_MODE } from "@t2code/contracts";
-import { wasBootstrapThreadDeleted, wasBootstrapThreadNotCreated } from "@t2code/client-runtime/errors";
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
 import { scopeProjectRef } from "@t2code/client-runtime/environment";
 import { useNavigate } from "@tanstack/react-router";
 import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";
-import { type ComposerThreadTarget, type DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import {
+  type ComposerThreadTarget,
+  type DraftId,
+  useComposerDraftStore,
+} from "../../composerDraftStore";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import { releaseDraftAttachments } from "../../lib/attachmentUploadQueue";
 import type { buildMessageContext } from "../../lib/composerContextRecords";
-import { FanoutRecovery, assertFanoutRetry, fanoutSelectionKey, validateFanoutSelections } from "../../lib/composerFanout";
-import { reserveComposerSendRecovery, assertFanoutRecoveryAdmission } from "../../lib/composerSendRecovery";
+import {
+  FanoutRecovery,
+  assertFanoutRetry,
+  fanoutSelectionKey,
+  validateFanoutSelections,
+} from "../../lib/composerFanout";
+import {
+  reserveComposerSendRecovery,
+  assertFanoutRecoveryAdmission,
+} from "../../lib/composerSendRecovery";
 import { usePromptStashStore } from "../../promptStashStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentProjects } from "../../state/projects";
@@ -24,8 +42,18 @@ import { threadEnvironment } from "../../state/threads";
 import { draftSendGroup } from "../../lib/draftThreadGroup";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { boundAttachmentIds, type ComposerSendSnapshot, deriveComposerSendTitle, type makeThreadErrorSetter, withMessageContext } from "../ChatView.logic";
-import { draftSendState, type MultipleModelTarget, type prepareTurnAttachments } from "./chatViewSend";
+import {
+  boundAttachmentIds,
+  type ComposerSendSnapshot,
+  deriveComposerSendTitle,
+  type makeThreadErrorSetter,
+  withMessageContext,
+} from "../ChatView.logic";
+import {
+  draftSendState,
+  type MultipleModelTarget,
+  type prepareTurnAttachments,
+} from "./chatViewSend";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
 import * as Schema from "effect/Schema";
 

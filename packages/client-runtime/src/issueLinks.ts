@@ -1,6 +1,15 @@
 import type { RepositoryIdentity } from "@t2code/contracts/environment";
-import { IssueTrackerKind, issueTrackerBindingScopes, type IssueRef, type IssueTrackerConnectionList } from "@t2code/contracts/issue";
-import { LINEAR_HOST, LINEAR_KIND, parseLinearIssueUrl } from "@t2code/issue-tracker-linear/shared/issueUrl";
+import {
+  IssueTrackerKind,
+  issueTrackerBindingScopes,
+  type IssueRef,
+  type IssueTrackerConnectionList,
+} from "@t2code/contracts/issue";
+import {
+  LINEAR_HOST,
+  LINEAR_KIND,
+  parseLinearIssueUrl,
+} from "@t2code/issue-tracker-linear/shared/issueUrl";
 
 import { sourceControlClients } from "./sourceControlClients.ts";
 import type { EnvironmentProject } from "./state/shell.ts";

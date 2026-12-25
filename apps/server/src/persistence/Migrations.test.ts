@@ -11,7 +11,10 @@ import * as Logger from "effect/Logger";
 import * as Console from "effect/Console";
 import * as NodeUtil from "node:util";
 import type { DatabaseMigrationProgress as Progress } from "@t2code/contracts/server";
-import { databaseMigrationProgress, DATABASE_MIGRATION_PROGRESS_MESSAGE } from "@t2code/shared/databaseMigrationLog";
+import {
+  databaseMigrationProgress,
+  DATABASE_MIGRATION_PROGRESS_MESSAGE,
+} from "@t2code/shared/databaseMigrationLog";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 
 import { forkMigrationManifest } from "./forkMigrations.ts";

@@ -1,4 +1,4 @@
-import type { EnvironmentMachineKind } from "@t2code/contracts";
+import type { EnvironmentMachineKind } from "@t2code/contracts/environment";
 
 import type { AppSymbolName } from "./ui/AppSymbol";
 

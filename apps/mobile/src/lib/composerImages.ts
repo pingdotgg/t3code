@@ -1,18 +1,38 @@
-import { clampFileAttachmentUploadBytes, fileAttachmentTooLargeMessage } from "@t2code/client-runtime/state/attachments";
+import {
+  clampFileAttachmentUploadBytes,
+  fileAttachmentTooLargeMessage,
+} from "@t2code/client-runtime/state/attachments";
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { isProviderSendTurnSupportedImageMimeType, PROVIDER_SEND_TURN_MAX_ATTACHMENTS, PROVIDER_SEND_TURN_MAX_FILE_BYTES, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, type PastedTextAttachmentSource, type UploadChatImageAttachment } from "@t2code/contracts/chatAttachment";
+import {
+  isProviderSendTurnSupportedImageMimeType,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+  type PastedTextAttachmentSource,
+  type UploadChatImageAttachment,
+} from "@t2code/contracts/chatAttachment";
 import type { AttachmentUploadStatus } from "@t2code/client-runtime/state/attachment-uploads";
 import * as Schema from "effect/Schema";
 import type { ImagePickerResult } from "expo-image-picker";
 import type { DocumentPickerResult } from "expo-document-picker";
 import { getMessages, msg } from "gt-react-native";
 import { estimateBase64ByteSize } from "./base64";
-import { COMPOSER_ATTACHMENT_DIRECTORY, isComposerAttachmentFileRetained, resolveOwnedComposerAttachmentFileUri, isDocumentPickerCacheFile } from "./composerAttachmentFiles";
+import {
+  COMPOSER_ATTACHMENT_DIRECTORY,
+  isComposerAttachmentFileRetained,
+  resolveOwnedComposerAttachmentFileUri,
+  isDocumentPickerCacheFile,
+} from "./composerAttachmentFiles";
 import { imageMimeType, imageMimeTypeFromBytes } from "@t2code/shared/image";
 import { voiceMessageDuration } from "@t2code/shared/speech";
 import { videoMimeType } from "@t2code/shared/video";
-import { fitComposerImage, fitComposerImageFile, renderPhoto, renderPhotoFile } from "./composerImageFit";
+import {
+  fitComposerImage,
+  fitComposerImageFile,
+  renderPhoto,
+  renderPhotoFile,
+} from "./composerImageFit";
 import { beginForegroundHandoff } from "./foreground-handoff";
 import { uuidv4 } from "./uuid";
 import { writeFileAtomically } from "./atomic-file";

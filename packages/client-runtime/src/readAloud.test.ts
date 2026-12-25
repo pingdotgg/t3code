@@ -1,8 +1,17 @@
 import { expect, it, vi } from "vite-plus/test";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { DEFAULT_READ_ALOUD_SETTINGS } from "@t2code/contracts/readAloud";
-import { appleSystemSpeechRate, createReadAloudController, createReadAloudWarmup, createTimedWords, isAppleWebKit, readAloudButtonAction, type SpeechPlayback, type SpokenWord } from "./readAloud.ts";
 import { readAloudTapAtShown } from "@t2code/shared/read-aloud";
+import {
+  appleSystemSpeechRate,
+  createReadAloudController,
+  createReadAloudWarmup,
+  createTimedWords,
+  isAppleWebKit,
+  readAloudButtonAction,
+  type SpeechPlayback,
+  type SpokenWord,
+} from "./readAloud.ts";
 
 function deferred<A>() {
   let resolve: (value: A) => void = () => {};
@@ -770,7 +779,7 @@ it("scales Apple system speech rates above 1x and detects Apple WebKit user agen
 
   for (const ua of [
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) T3Code/0.1.16 Chrome/134.0.6998.179 Electron/35.1.3 Safari/537.36",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) T2Code/0.1.16 Chrome/134.0.6998.179 Electron/35.1.3 Safari/537.36",
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
     "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36",
   ]) {

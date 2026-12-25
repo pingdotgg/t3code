@@ -4,7 +4,18 @@ import { SecretRequestError } from "@t2code/contracts/secretRequest";
 import { SecretProviderKind } from "@t2code/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
-import { detectPastedSecret, detectPastedSecrets, pastedSecretsInEdit, secretRequestAnswerInput, secretRequestDisplay, secretRequestFailureMessage, secretRequestLink, secretRequestPrivacyNote, secretRequestReasonParts, configuredSecretSources } from "./secretRequest.ts";
+import {
+  detectPastedSecret,
+  detectPastedSecrets,
+  pastedSecretsInEdit,
+  secretRequestAnswerInput,
+  secretRequestDisplay,
+  secretRequestFailureMessage,
+  secretRequestLink,
+  secretRequestPrivacyNote,
+  secretRequestReasonParts,
+  configuredSecretSources,
+} from "./secretRequest.ts";
 
 describe("secretRequestDisplay", () => {
   it("never offers the form for a request inherited from another thread", () => {

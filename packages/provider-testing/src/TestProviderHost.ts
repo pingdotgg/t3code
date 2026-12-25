@@ -1,5 +1,8 @@
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t2code/contracts/settings";
-import { noCompatibilityPolicy, type ProviderCompatibilityLookup } from "@t2code/provider-core/server/compatibility";
+import {
+  noCompatibilityPolicy,
+  type ProviderCompatibilityLookup,
+} from "@t2code/provider-core/server/compatibility";
 import * as ProviderHost from "@t2code/provider-core/server/ProviderHost";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

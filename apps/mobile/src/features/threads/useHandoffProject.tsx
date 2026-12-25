@@ -1,5 +1,8 @@
 import { StackActions, useNavigation } from "@react-navigation/native";
-import { getCloneDirectoryName, projectSubdirectory } from "@t2code/client-runtime/operations/projects";
+import {
+  getCloneDirectoryName,
+  projectSubdirectory,
+} from "@t2code/client-runtime/operations/projects";
 import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope } from "@t2code/contracts/auth";
 import type { EnvironmentId, ProjectId, TurnItemId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";

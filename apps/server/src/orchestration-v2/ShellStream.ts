@@ -1,7 +1,23 @@
 import type { ApplicationStoredEvent } from "@t2code/contracts/applicationEvent";
 import type { ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { type OrchestrationProjectShell, OrchestrationProjectShell as ProjectShellSchema } from "@t2code/contracts/orchestrationProject";
-import { type OrchestrationV2OlderSettledCount, type OrchestrationV2OlderSettledThreads, type OrchestrationV2ShellSnapshot, type OrchestrationV2ThreadShell, type OrchestrationV2ThreadShellPatch, type OrchestrationV2ThreadShellSnapshot, type OrchestrationV2ShellStreamItem, type OrchestrationV2StoredEvent, isListedThreadLineage, isLiveSubagentShell, isMovedThreadId, isOlderSettledThreadShell } from "@t2code/contracts/orchestrationV2";
+import {
+  type OrchestrationProjectShell,
+  OrchestrationProjectShell as ProjectShellSchema,
+} from "@t2code/contracts/orchestrationProject";
+import {
+  type OrchestrationV2OlderSettledCount,
+  type OrchestrationV2OlderSettledThreads,
+  type OrchestrationV2ShellSnapshot,
+  type OrchestrationV2ThreadShell,
+  type OrchestrationV2ThreadShellPatch,
+  type OrchestrationV2ThreadShellSnapshot,
+  type OrchestrationV2ShellStreamItem,
+  type OrchestrationV2StoredEvent,
+  isListedThreadLineage,
+  isLiveSubagentShell,
+  isMovedThreadId,
+  isOlderSettledThreadShell,
+} from "@t2code/contracts/orchestrationV2";
 import { turnItemCanChangeUserWait } from "@t2code/shared/agentAwareness";
 import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- a synchronous digest of a few project rows.

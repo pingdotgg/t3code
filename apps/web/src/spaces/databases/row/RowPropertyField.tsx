@@ -2,7 +2,7 @@ import { useMessages, useGT, T } from "gt-react";
 import { type CellTextContext, cellPlainText } from "@t2code/client-runtime/spaces";
 import { CheckIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type {
   SpaceCellValue,
   SpaceDatabaseProperty,

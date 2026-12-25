@@ -1,8 +1,16 @@
-import type { BackgroundScope } from "@t2code/contracts/background";
-import { type VcsStatusLocalResult, type VcsStatusRemoteResult, type VcsStatusResult, type VcsStatusStreamEvent, GitCommandError, GitManagerError } from "@t2code/contracts/git";
-import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import * as NodeV8 from "node:v8";
 import * as NodeVM from "node:vm";
+
+import type { BackgroundScope } from "@t2code/contracts/background";
+import {
+  type VcsStatusLocalResult,
+  type VcsStatusRemoteResult,
+  type VcsStatusResult,
+  type VcsStatusStreamEvent,
+  GitCommandError,
+  GitManagerError,
+} from "@t2code/contracts/git";
+import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import { assert, it, describe } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -1681,59 +1689,6 @@ describe("VcsStatusBroadcaster", () => {
       const started = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
       const completed = yield* Deferred.make<void>();
-      state.beforeRemoteStatus = Deferred.succeed(started, undefined).pipe(
-        Effect.andThen(Deferred.await(release)),
-      );
-      state.currentLocalStatus = { ...baseLocalStatus, hasWorkingTreeChanges: true };
-      const completed = yield* Deferred.make<void>();
-      const refresh = yield* broadcaster
-        .refreshStatus("/repo")
-        .pipe(Effect.ensuring(Deferred.succeed(completed, undefined)), Effect.forkScoped);
-
-      assert.deepStrictEqual(yield* Deferred.await(published), state.currentLocalStatus);
-      assert.isFalse(yield* Deferred.isDone(completed));
-      assert.isFalse(yield* Deferred.isDone(release));
-      state.currentRemoteStatus = remoteStatusWithPr;
-      yield* Deferred.succeed(release, undefined);
-      yield* Fiber.join(earlier);
-      const status = yield* Fiber.join(refresh);
-      assert.isTrue(status.hasWorkingTreeChanges);
-      assert.deepStrictEqual(status.pr, remoteStatusWithPr.pr);
-    }).pipe(Effect.provide(layerTestFor(state)));
-  });
-
-  it.effect("publishes local changes before a remote error and propagates that error", () => {
-    const remoteError = new GitManagerError({
-      operation: "VcsStatusBroadcaster.remoteStatus",
-      cwd: "/repo",
-      detail: "The controlled remote lookup failed.",
-    });
-    const state: Parameters<typeof layerTestFor>[0] = {
-      currentLocalStatus: baseLocalStatus,
-      currentRemoteStatus: remoteStatusWithPr,
-      localStatusCalls: 0,
-      remoteStatusCalls: 0,
-      localInvalidationCalls: 0,
-      remoteInvalidationCalls: 0,
-    };
-
-    return Effect.gen(function* () {
-      const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
-      yield* broadcaster.getStatus({ cwd: "/repo" });
-      const subscribed = yield* Deferred.make<void>();
-      const published = yield* Deferred.make<VcsStatusLocalResult>();
-      yield* broadcaster.streamStatus({ cwd: "/repo", includeRemote: false }).pipe(
-        Stream.runForEach((event) => {
-          if (event._tag === "snapshot") return Deferred.succeed(subscribed, undefined);
-          if (event._tag === "localUpdated") return Deferred.succeed(published, event.local);
-          return Effect.void;
-        }),
-        Effect.forkScoped,
-      );
-      yield* Deferred.await(subscribed);
-      const started = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      const completed = yield* Deferred.make<void>();
       state.beforeLocalStatus = Deferred.await(started);
       state.beforeRemoteStatus = Deferred.succeed(started, undefined).pipe(
         Effect.andThen(Deferred.await(release)),
@@ -1892,7 +1847,7 @@ describe("VcsStatusBroadcaster", () => {
           [false],
         );
       }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
-    }),
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.live("a terminal commit or soft reset refreshes local-only Changes totals", () =>

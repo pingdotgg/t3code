@@ -1,6 +1,5 @@
 import type { DesktopBridge, DesktopCliCommandState } from "@t2code/contracts/ipc";
 import { describe, expect, it, vi } from "vite-plus/test";
-import type { DesktopUpdateState } from "@t2code/contracts";
 
 import { type BootErrorEnvironment, buildErrorReport, resolveTriageCommand } from "./bootError";
 

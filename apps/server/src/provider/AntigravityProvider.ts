@@ -5,7 +5,11 @@ import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
 import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
 import type { ProviderSetupError } from "@t2code/contracts/providerSetup";
 import type { ServerProviderUsageLimits } from "@t2code/contracts/providerUsageLimits";
-import type { ServerProvider, ServerProviderModel, ServerProviderSlashCommand } from "@t2code/contracts/server";
+import type {
+  ServerProvider,
+  ServerProviderModel,
+  ServerProviderSlashCommand,
+} from "@t2code/contracts/server";
 import type { AntigravitySettings } from "@t2code/contracts/settings";
 import { createModelCapabilities } from "@t2code/shared/model";
 import * as Clock from "effect/Clock";
@@ -25,12 +29,28 @@ import type * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import type * as AcpSessionRuntime from "@t2code/provider-acp/server/AcpSessionRuntime";
-import { acpProviderOptionDescriptors, parseSessionModeState } from "@t2code/provider-acp/server/sessionConfig";
-import { DeferringFailedCheck, makeManagedServerProvider } from "@t2code/provider-core/server/managedProvider";
-import { makeManualOnlyProviderMaintenanceCapabilities, type ProviderMaintenanceCapabilities } from "@t2code/provider-core/server/maintenanceResolver";
-import { buildServerProvider, isCommandMissingCause, type ServerProviderDraft } from "@t2code/provider-core/server/snapshotProbe";
+import {
+  acpProviderOptionDescriptors,
+  parseSessionModeState,
+} from "@t2code/provider-acp/server/sessionConfig";
+import {
+  DeferringFailedCheck,
+  makeManagedServerProvider,
+} from "@t2code/provider-core/server/managedProvider";
+import {
+  makeManualOnlyProviderMaintenanceCapabilities,
+  type ProviderMaintenanceCapabilities,
+} from "@t2code/provider-core/server/maintenanceResolver";
+import {
+  buildServerProvider,
+  isCommandMissingCause,
+  type ServerProviderDraft,
+} from "@t2code/provider-core/server/snapshotProbe";
 import type { ManagedServerProvider } from "@t2code/provider-core/server/snapshot";
-import { resolveUsageLimitsAfterProbe, withUsageAccess } from "@t2code/provider-core/server/usageLimits";
+import {
+  resolveUsageLimitsAfterProbe,
+  withUsageAccess,
+} from "@t2code/provider-core/server/usageLimits";
 
 import { antigravityThinkingConfig } from "./acp/AntigravityConfig.ts";
 

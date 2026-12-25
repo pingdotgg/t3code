@@ -1,10 +1,23 @@
-import type { DesktopDiscoveredSshHost, DesktopSshEnvironmentBootstrap, DesktopSshEnvironmentTarget, DesktopSshEnvironmentEnsureOptions } from "@t2code/contracts/ipc";
+import type {
+  DesktopDiscoveredSshHost,
+  DesktopSshEnvironmentBootstrap,
+  DesktopSshEnvironmentTarget,
+  DesktopSshEnvironmentEnsureOptions,
+} from "@t2code/contracts/ipc";
 import { CLI_RELEASE_BASE_URL_ENV } from "@t2code/shared/cliRelease";
 import * as NetService from "@t2code/shared/Net";
 import * as SshAuth from "@t2code/ssh/auth";
 import { resolveSshTarget } from "@t2code/ssh/command";
 import { discoverSshHosts } from "@t2code/ssh/config";
-import { SshCommandError, SshHostDiscoveryError, SshInvalidTargetError, SshLaunchError, SshPairingError, SshPasswordPromptError, SshReadinessError } from "@t2code/ssh/errors";
+import {
+  SshCommandError,
+  SshHostDiscoveryError,
+  SshInvalidTargetError,
+  SshLaunchError,
+  SshPairingError,
+  SshPasswordPromptError,
+  SshReadinessError,
+} from "@t2code/ssh/errors";
 import * as SshTunnel from "@t2code/ssh/tunnel";
 import * as Context from "effect/Context";
 import type * as Digest from "effect/crypto/Digest";

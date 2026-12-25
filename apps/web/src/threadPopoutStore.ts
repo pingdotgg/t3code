@@ -1,7 +1,6 @@
 import { scopedThreadKey } from "@t2code/client-runtime/environment";
 import type { AssistantCitation } from "@t2code/contracts/assistantCitations";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
-import type { AssistantCitation } from "@t2code/contracts";
 import { isMacPlatform } from "@t2code/shared/keybindings";
 import { create } from "zustand";
 

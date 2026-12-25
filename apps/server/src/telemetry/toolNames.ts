@@ -1,7 +1,7 @@
-import { resolveT3McpToolId, T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
+import { resolveT2McpToolId, T2_MCP_TOOL_NAMES } from "@t2code/shared/t2McpToolPresentation";
 
 /**
- * Provider tools that reach T3 Code as a generic tool call. A tool with its own kind, such as a
+ * Provider tools that reach T2 Code as a generic tool call. A tool with its own kind, such as a
  * shell command or a file edit, is counted by that kind. The list is closed, and ingest keeps
  * the same one.
  */
@@ -40,18 +40,18 @@ const OTHER_TOOL = "other";
 const MAX_TOOL_NAME_KEYS = 24;
 const BUILT_IN: ReadonlySet<string> = new Set(BUILT_IN_TOOL_NAMES);
 
-/** Every key `toolNameCounts` can hold. T3 Code's own MCP tools carry the `t3.` prefix. */
+/** Every key `toolNameCounts` can hold. T2 Code's own MCP tools carry the `t2.` prefix. */
 export const TOOL_NAME_KEYS: ReadonlySet<string> = new Set([
   ...BUILT_IN_TOOL_NAMES,
-  ...Array.from(T3_MCP_TOOL_NAMES, (tool) => `t3.${tool}`),
+  ...Array.from(T2_MCP_TOOL_NAMES, (tool) => `t2.${tool}`),
   OTHER_TOOL,
 ]);
 
 /** The key a generic tool call is counted under. Never an MCP server or a custom tool name. */
 export function toolNameKey(toolName: string | null): string {
   if (toolName !== null && BUILT_IN.has(toolName)) return toolName;
-  const t3Tool = resolveT3McpToolId(toolName);
-  return t3Tool === null ? OTHER_TOOL : `t3.${t3Tool}`;
+  const t2Tool = resolveT2McpToolId(toolName);
+  return t2Tool === null ? OTHER_TOOL : `t2.${t2Tool}`;
 }
 
 /** Counts by key for one turn. The most used keys stay, and the rest go to `other`. */

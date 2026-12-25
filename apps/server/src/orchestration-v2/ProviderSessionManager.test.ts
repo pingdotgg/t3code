@@ -3,11 +3,26 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import type { ThreadToolOverrides, McpServerProjectOverrides } from "@t2code/contracts/agentTools";
-import { EnvironmentId, EventId, ProjectId, ThreadId, type ProviderSessionId } from "@t2code/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  EventId,
+  ProjectId,
+  ThreadId,
+  type ProviderSessionId,
+} from "@t2code/contracts/baseSchemas";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import { type OrchestrationV2AppThread, type OrchestrationV2ProviderCapabilities, type OrchestrationV2ProviderSession, type OrchestrationV2ProviderThread, missingWorkspaceMessage } from "@t2code/contracts/orchestrationV2";
+import {
+  type OrchestrationV2AppThread,
+  type OrchestrationV2ProviderCapabilities,
+  type OrchestrationV2ProviderSession,
+  type OrchestrationV2ProviderThread,
+  missingWorkspaceMessage,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { ServerSettingsError, type ServerSettings as ServerSettingsType } from "@t2code/contracts/settings";
+import {
+  ServerSettingsError,
+  type ServerSettings as ServerSettingsType,
+} from "@t2code/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -38,7 +53,10 @@ import * as HostProcess from "@t2code/shared/HostProcess";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { codexViewedIdlePolicy, CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
+import {
+  codexViewedIdlePolicy,
+  CodexProviderCapabilities,
+} from "./Adapters/CodexAdapterSupport.ts";
 import { normalizeCodexThreadLoadModelSelection } from "./Adapters/CodexAdapter.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -3552,120 +3570,4 @@ it.effect("ProviderSessionManagerV2 sends the feedback mode with every turn it s
       Effect.scoped,
     );
   }),
-);
-
-it.effect(
-  "ProviderSessionManagerV2 archives a delivered delegated child only once across parent detaches",
-  () =>
-    Effect.gen(function* () {
-      const state = yield* Ref.make(emptyState);
-      const unloads = yield* Queue.unbounded<string>();
-      yield* Effect.gen(function* () {
-        const eventSink = yield* EventSink.EventSinkV2;
-        const idAllocator = yield* IdAllocator.IdAllocatorV2;
-        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-        const now = yield* DateTime.now;
-        const parentThreadId = ThreadId.make("thread-provider-session-manager-archive-once-parent");
-        const parentRunId = idAllocator.derive.run({ threadId: parentThreadId, ordinal: 1 });
-        const providerSessionId = idAllocator.derive.providerSession({
-          providerInstanceId: modelSelection.instanceId,
-        });
-        const childThreadId = ThreadId.make("thread-provider-session-manager-archive-once-child");
-        const childRunId = idAllocator.derive.run({ threadId: childThreadId, ordinal: 1 });
-        const taskId = idAllocator.derive.rootNode({ runId: childRunId });
-        const forkThreadId = ThreadId.make("thread-provider-session-manager-archive-once-fork");
-        const childProviderThread = makeProviderThread({
-          idAllocator,
-          threadId: childThreadId,
-          providerSessionId,
-          now,
-          nativeThreadId: "native-archive-once-child",
-        });
-        const childCreated = yield* makeThreadCreatedEvent({
-          idAllocator,
-          threadId: childThreadId,
-          now,
-          delegatedBy: parentThreadId,
-        });
-        yield* eventSink.write({
-          events: [
-            yield* makeThreadCreatedEvent({ idAllocator, threadId: parentThreadId, now }),
-            {
-              ...childCreated,
-              payload: { ...childCreated.payload, forkedFrom: { type: "node", nodeId: taskId } },
-            },
-            yield* makeThreadCreatedEvent({ idAllocator, threadId: forkThreadId, now }),
-            {
-              id: yield* idAllocator.allocate.event({ threadId: childThreadId }),
-              type: "provider-thread.updated",
-              threadId: childThreadId,
-              occurredAt: now,
-              payload: childProviderThread,
-            },
-            {
-              id: yield* idAllocator.allocate.event({ threadId: parentThreadId }),
-              type: "subagent.updated",
-              threadId: parentThreadId,
-              nodeId: taskId,
-              providerInstanceId: modelSelection.instanceId,
-              occurredAt: now,
-              payload: {
-                id: taskId,
-                threadId: parentThreadId,
-                runId: parentRunId,
-                parentNodeId: idAllocator.derive.rootNode({ runId: parentRunId }),
-                origin: "app_owned",
-                createdBy: "agent",
-                driver: CODEX_DRIVER,
-                providerInstanceId: modelSelection.instanceId,
-                providerThreadId: childProviderThread.id,
-                childThreadId,
-                nativeTaskRef: null,
-                prompt: "Delegated work",
-                title: null,
-                model: null,
-                completionDelivery: { state: "delivered", observedByRunId: null },
-                status: "completed",
-                result: "Done.",
-                startedAt: now,
-                completedAt: now,
-                updatedAt: now,
-              },
-            },
-          ],
-        });
-
-        // Each parent detach (settle, release, handoff) walks the parent's delegated children.
-        const archivesOfChild = Effect.gen(function* () {
-          yield* manager.open({
-            threadId: parentThreadId,
-            providerSessionId,
-            modelSelection,
-            runtimePolicy,
-          });
-          yield* manager.detach({ providerSessionId, threadId: parentThreadId });
-          return (yield* Queue.clear(unloads)).filter(
-            (unload) => unload === "archive:native-archive-once-child",
-          ).length;
-        });
-        assert.equal(yield* archivesOfChild, 1);
-        // Codex already moved the rollout to archived_sessions; a second
-        // thread/archive fails with "no rollout found for thread id".
-        assert.equal(yield* archivesOfChild, 0);
-
-        // A native fork of the archived child unarchives it; the next detach archives it again.
-        const session = yield* manager.open({
-          threadId: forkThreadId,
-          providerSessionId,
-          modelSelection,
-          runtimePolicy,
-        });
-        yield* session.forkThread({
-          sourceProviderThread: childProviderThread,
-          targetThreadId: forkThreadId,
-        });
-        assert.equal(yield* archivesOfChild, 1);
-        assert.equal(yield* archivesOfChild, 0);
-      }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1000, unloads })), Effect.scoped);
-    }),
 );

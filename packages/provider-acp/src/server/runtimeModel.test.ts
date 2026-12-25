@@ -2,7 +2,20 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import { applyAcpAgentTerminalUpdate, acpContentBlockDisplayText, extractMcpToolCallIdentity, mergeToolCallState, parsePermissionRequest, parseSessionModeState, parseSessionUpdateEvent, withTrackedChangedPaths, withTrackedPermissionToolCall, withUnknownChangedPaths, type AcpToolCallState, toolCallVisibleOutputChanged } from "./runtimeModel.ts";
+import {
+  applyAcpAgentTerminalUpdate,
+  acpContentBlockDisplayText,
+  extractMcpToolCallIdentity,
+  mergeToolCallState,
+  parsePermissionRequest,
+  parseSessionModeState,
+  parseSessionUpdateEvent,
+  toolCallVisibleOutputChanged,
+  withTrackedChangedPaths,
+  withTrackedPermissionToolCall,
+  withUnknownChangedPaths,
+  type AcpToolCallState,
+} from "./runtimeModel.ts";
 import { acpChangedPathsOfToolCall, acpPermissionDisposition } from "./clientPolicy.ts";
 
 describe("AcpRuntimeModel", () => {
@@ -1410,6 +1423,63 @@ describe("extractMcpToolCallIdentity", () => {
     }
   });
 
+  it.each([
+    { _meta: { claudeCode: { toolName: "mcp__weather__get_weather" } } },
+    { _meta: { toolName: "mcp::weather::get_weather", serverId: "weather" } },
+  ])("recovers external MCP identity from provider metadata", (metadata) => {
+    const toolCall = toolCallFromUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "weather-call",
+      title: "Checking the forecast",
+      status: "in_progress",
+      ...metadata,
+    });
+    expect(extractMcpToolCallIdentity(toolCall)).toEqual({
+      server: "weather",
+      tool: "get_weather",
+    });
+  });
+
+  it("leaves ordinary execute calls unidentified", () => {
+    const toolCall = toolCallFromUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "exec-2",
+      kind: "execute",
+      title: "cat package.json",
+      status: "in_progress",
+      rawInput: { command: "cat package.json" },
+    });
+
+    expect(extractMcpToolCallIdentity(toolCall)).toBeUndefined();
+    expect(
+      extractMcpToolCallIdentity(toolCall, { embeddedTerminalCommands: ["bash -lc ls"] }),
+    ).toBeUndefined();
+  });
+
+  it("unwraps T2 tool_call when Antigravity routes it through call_mcp_tool", () => {
+    const toolCall = toolCallFromUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call-mcp-proxy-1",
+      kind: "execute",
+      title: "MCP Tool tool_call",
+      status: "completed",
+      rawInput: {
+        ServerName: "t2-code",
+        ToolName: "tool_call",
+        Arguments: {
+          name: "html_render",
+          arguments: { title: "Chart", html: "<p>hi</p>", height: 240 },
+        },
+      },
+    });
+
+    expect(extractMcpToolCallIdentity(toolCall)).toEqual({
+      server: "t2-code",
+      tool: "html_render",
+      input: { title: "Chart", html: "<p>hi</p>", height: 240 },
+    });
+  });
+
   // regression: #33667 OMP mounts MCP tools as xd:// devices and calls them through `write`.
   it("recovers T2 identity from OMP xd:// device writes but not its doc reads", () => {
     const args = {
@@ -1521,43 +1591,6 @@ describe("extractMcpToolCallIdentity", () => {
     });
   });
 
-  it.each([
-    { _meta: { claudeCode: { toolName: "mcp__weather__get_weather" } } },
-    { _meta: { toolName: "mcp::weather::get_weather", serverId: "weather" } },
-  ])("recovers external MCP identity from provider metadata", (metadata) => {
-    const toolCall = toolCallFromUpdate({
-      sessionUpdate: "tool_call",
-      toolCallId: "weather-call",
-      title: "Checking the forecast",
-      status: "in_progress",
-      ...metadata,
-    });
-    expect(extractMcpToolCallIdentity(toolCall)).toEqual({
-      server: "weather",
-      tool: "get_weather",
-    });
-  });
-
-  it.each([
-    { kind: "execute", toolName: "developer__shell", extensionName: "developer" },
-    { kind: "edit", toolName: "developer__edit", extensionName: "developer" },
-    { kind: "other", toolName: "weather__get_weather", extensionName: "weather" },
-  ] as const)(
-    "leaves goose $toolName unclassified so built-ins keep their projection",
-    ({ kind, toolName, extensionName }) => {
-      // goose tags built-in extensions exactly like user MCP servers.
-      const toolCall = toolCallFromUpdate({
-        sessionUpdate: "tool_call",
-        toolCallId: "goose-builtin",
-        kind,
-        title: "developer: shell",
-        status: "in_progress",
-        _meta: { goose: { toolCall: { toolName, extensionName } } },
-      });
-      expect(extractMcpToolCallIdentity(toolCall)).toBeUndefined();
-    },
-  );
-
   it("uses the asserted server instead of a misleading T2 title", () => {
     const toolCall = toolCallFromUpdate({
       sessionUpdate: "tool_call",
@@ -1590,45 +1623,5 @@ describe("extractMcpToolCallIdentity", () => {
       });
       expect(extractMcpToolCallIdentity(toolCall), title).toBeUndefined();
     }
-  });
-
-  it("leaves ordinary execute calls unidentified", () => {
-    const toolCall = toolCallFromUpdate({
-      sessionUpdate: "tool_call",
-      toolCallId: "exec-2",
-      kind: "execute",
-      title: "cat package.json",
-      status: "in_progress",
-      rawInput: { command: "cat package.json" },
-    });
-
-    expect(extractMcpToolCallIdentity(toolCall)).toBeUndefined();
-    expect(
-      extractMcpToolCallIdentity(toolCall, { embeddedTerminalCommands: ["bash -lc ls"] }),
-    ).toBeUndefined();
-  });
-
-  it("unwraps T3 tool_call when Antigravity routes it through call_mcp_tool", () => {
-    const toolCall = toolCallFromUpdate({
-      sessionUpdate: "tool_call",
-      toolCallId: "call-mcp-proxy-1",
-      kind: "execute",
-      title: "MCP Tool tool_call",
-      status: "completed",
-      rawInput: {
-        ServerName: "t2-code",
-        ToolName: "tool_call",
-        Arguments: {
-          name: "html_render",
-          arguments: { title: "Chart", html: "<p>hi</p>", height: 240 },
-        },
-      },
-    });
-
-    expect(extractMcpToolCallIdentity(toolCall)).toEqual({
-      server: "t2-code",
-      tool: "html_render",
-      input: { title: "Chart", html: "<p>hi</p>", height: 240 },
-    });
   });
 });

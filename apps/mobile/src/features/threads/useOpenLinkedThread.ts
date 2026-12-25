@@ -4,7 +4,11 @@ import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 
 import { linkedThreadStep } from "../../lib/android-workspace-navigation";
 import { linkedThreadRouteParams } from "./linkedThreadRoute";
-import { ThreadInspectorNavigationContext, type ThreadInspectorTarget, useOpenThreadInspector } from "./thread-inspector-navigation";
+import {
+  ThreadInspectorNavigationContext,
+  type ThreadInspectorTarget,
+  useOpenThreadInspector,
+} from "./thread-inspector-navigation";
 
 export function useOpenLinkedThread() {
   const navigation = useNavigation();

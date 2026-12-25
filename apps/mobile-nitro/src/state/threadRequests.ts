@@ -1,6 +1,25 @@
-import { buildPendingUserInputAnswers, type PendingUserInputDraftAnswer, setPendingUserInputCustomAnswer, togglePendingUserInputOptionSelection } from "@t2code/client-runtime/state/pending-user-input";
+import {
+  buildPendingUserInputAnswers,
+  type PendingUserInputDraftAnswer,
+  setPendingUserInputCustomAnswer,
+  togglePendingUserInputOptionSelection,
+} from "@t2code/client-runtime/state/pending-user-input";
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
-import { appendUnsentAnswers, declinePendingApprovals, displacedCustomAnswer, onThreadRequestsResolved, pruneResolvedUserInputDrafts, questionAnswerModel, sendApprovalFeedback, seedUserInputDraftAnswers, type ThreadPendingApproval, type ThreadPendingUserInput, type ThreadUserInputQuestion, unsentCustomAnswers, userInputDraftKey } from "@t2code/client-runtime/state/thread-requests";
+import {
+  appendUnsentAnswers,
+  declinePendingApprovals,
+  displacedCustomAnswer,
+  onThreadRequestsResolved,
+  pruneResolvedUserInputDrafts,
+  questionAnswerModel,
+  sendApprovalFeedback,
+  seedUserInputDraftAnswers,
+  type ThreadPendingApproval,
+  type ThreadPendingUserInput,
+  type ThreadUserInputQuestion,
+  unsentCustomAnswers,
+  userInputDraftKey,
+} from "@t2code/client-runtime/state/thread-requests";
 import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ProviderApprovalDecision } from "@t2code/contracts/providerPolicy";
 import * as Atom from "effect/reactivity/Atom";
@@ -8,7 +27,12 @@ import * as Atom from "effect/reactivity/Atom";
 import { queueComposerDraft } from "../features/thread/Composer.tsx";
 import { readComposerDraft, waitForComposerDraftsLoaded } from "./composerDrafts.ts";
 import { appAtomRegistry } from "./registry.ts";
-import { composerSettingsAtom, environmentThreadDetails, reconcileAnswerModel, threadEnvironment } from "./threads.ts";
+import {
+  composerSettingsAtom,
+  environmentThreadDetails,
+  reconcileAnswerModel,
+  threadEnvironment,
+} from "./threads.ts";
 
 type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 

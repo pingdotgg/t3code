@@ -23,7 +23,14 @@ import * as Stream from "effect/Stream";
 
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
-import { AcpRegistryDriver, applyAcpRegistryLiveConfiguration, buildCheckedAcpRegistrySnapshot, acpRegistryProbeTtlMs, isAcpRegistryCacheValid, updateAcpRegistryEnrichmentCache } from "./driver.ts";
+import {
+  AcpRegistryDriver,
+  applyAcpRegistryLiveConfiguration,
+  buildCheckedAcpRegistrySnapshot,
+  acpRegistryProbeTtlMs,
+  isAcpRegistryCacheValid,
+  updateAcpRegistryEnrichmentCache,
+} from "./driver.ts";
 import { normalizeAcpRegistryLiveConfiguration } from "./probe.ts";
 
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);

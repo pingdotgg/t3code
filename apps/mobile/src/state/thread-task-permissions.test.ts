@@ -1,29 +1,47 @@
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
-import { EnvironmentId, MessageId, ProjectId, RunId, RuntimeRequestId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationMessageContext } from "@t2code/contracts/composerContext";
+import {
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
+import type {
+  OrchestrationMessageContext,
+  ComposerContextDraft,
+} from "@t2code/contracts/composerContext";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import type { OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
 import type { ServerConfig } from "@t2code/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
-import { AuthOrchestrationOperateScope, DEFAULT_SERVER_SETTINGS, EnvironmentId, MessageId, ProjectId, ProviderDriverKind, ProviderInstanceId, RunId, RuntimeRequestId, ThreadId, TurnItemId, type ModelSelection, type OrchestrationMessageContext, type OrchestrationV2ThreadProjection, type RuntimeMode, type ServerConfig, type ComposerContextDraft } from "@t2code/contracts";
-import { v2Now, v2Projection } from "../../../../packages/client-runtime/src/state/orchestrationV2TestFixtures";
+import {
+  v2Now,
+  v2Projection,
+} from "../../../../packages/client-runtime/src/state/orchestrationV2TestFixtures";
 import type { DraftComposerImageAttachment } from "../lib/composerImages";
 import type { QueuedRunEdit } from "./queued-run-edit";
+import {
+  type PendingThreadRequests,
+  sendApprovalFeedback,
+  makeThreadRequestsResolvedAnnouncer,
+} from "@t2code/client-runtime/state/thread-requests";
 import * as DateTime from "effect/DateTime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as Atom from "effect/reactivity/Atom";
-import type { PendingThreadRequests } from "@t2code/client-runtime/state/thread-requests";
-import { sendApprovalFeedback } from "@t2code/client-runtime/state/thread-requests";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { Alert } from "react-native";
 import { useThreadComposerState } from "./use-thread-composer-state";
 import { useSelectedThreadRequests } from "./use-selected-thread-requests";
 import { appAtomRegistry } from "./atom-registry";
-import { questionAttachmentDraftKey, questionAttachmentPreparationAtom } from "./question-attachments";
+import {
+  questionAttachmentDraftKey,
+  questionAttachmentPreparationAtom,
+} from "./question-attachments";
 import { appendComposerDraftText, composerDraftsAtom } from "./use-composer-drafts";
-import { makeThreadRequestsResolvedAnnouncer } from "@t2code/client-runtime/state/thread-requests";
-import { Alert } from "react-native";
 
 const state = vi.hoisted(() => ({
   grantedEnvironments: new Set<string>(),
@@ -828,45 +846,6 @@ describe("mobile task permissions", () => {
         await useSelectedThreadRequests().onDismissUserInput();
         expect(state.dismiss).toHaveBeenCalledOnce();
       }
-      const announce = makeThreadRequestsResolvedAnnouncer(environmentId, threadId);
-      announce([{ id: requestId, status: "pending" }]);
-      announce([{ id: requestId, status }]);
-
-      const threadDraftWrites = [
-        state.draft.text,
-        ...vi.mocked(appendComposerDraftText).mock.calls,
-        ...state.mergeDraft.mock.calls,
-      ].filter((write) => JSON.stringify(write).includes(typed));
-      expect(threadDraftWrites).not.toEqual([]);
-    },
-  );
-
-  it.each(["cancelled", "expired"] as const)(
-    "returns a typed custom answer to the thread draft when its question is %s",
-    (status) => {
-      const requestId = RuntimeRequestId.make(`unsent-${status}`);
-      const environmentId = EnvironmentId.make("secondary");
-      const threadId = ThreadId.make("thread");
-      state.draft.text = "";
-      state.pendingRequests = {
-        approvals: [],
-        userInputs: [
-          {
-            requestId,
-            createdAt: "2026-09-05T00:00:00.000Z",
-            responseCapability: "live",
-            dismissible: false,
-            questions: [state.question],
-          },
-        ],
-      };
-      const typed = "A long answer I typed but did not send";
-      useSelectedThreadRequests().onChangeUserInputCustomAnswer(
-        requestId,
-        state.question.id,
-        typed,
-      );
-
       const announce = makeThreadRequestsResolvedAnnouncer(environmentId, threadId);
       announce([{ id: requestId, status: "pending" }]);
       announce([{ id: requestId, status }]);

@@ -1,6 +1,13 @@
 import { EasDeviceHostConfig, SimlockDeviceHostConfig } from "@t2code/contracts/device";
-import { type ServerSettings, TextGeneratorConfig, UsageLimitSourceConfig } from "@t2code/contracts/settings";
-import { isSecretReference, secretReferencesInSettings } from "@t2code/contracts/settingsSecretValue";
+import {
+  type ServerSettings,
+  TextGeneratorConfig,
+  UsageLimitSourceConfig,
+} from "@t2code/contracts/settings";
+import {
+  isSecretReference,
+  secretReferencesInSettings,
+} from "@t2code/contracts/settingsSecretValue";
 import { CLOUD_SPEECH_LABELS, CloudSpeechProvider } from "@t2code/contracts/speech";
 import { getProviderClient } from "@t2code/client-runtime/provider-clients";
 import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
@@ -8,7 +15,10 @@ import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
 
-import { deriveProviderSettingsFields, type SettingsFormDefinition } from "@t2code/client-runtime/provider-settings-form";
+import {
+  deriveProviderSettingsFields,
+  type SettingsFormDefinition,
+} from "@t2code/client-runtime/provider-settings-form";
 
 type SecretUseSettings = Pick<
   ServerSettings,

@@ -1,4 +1,4 @@
-import { SwitchView } from "app-t3uikit";
+import { SwitchView } from "app-t2uikit";
 import { Platform } from "nitro-ui-core";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";

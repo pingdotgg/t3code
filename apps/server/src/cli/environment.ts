@@ -1,7 +1,11 @@
 import { AuthMcpClientAccess } from "@t2code/contracts/auth";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { ENVIRONMENT_NAME_MAX_LENGTH } from "@t2code/contracts/environment";
-import { PeerLinkError, peerLinkFailureKind, type PeerLinkSummary } from "@t2code/contracts/peerLink";
+import {
+  PeerLinkError,
+  peerLinkFailureKind,
+  type PeerLinkSummary,
+} from "@t2code/contracts/peerLink";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -28,7 +32,12 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { expandHomePath } from "../os-jank.ts";
 import * as ProcessRunner from "../processRunner.ts";
-import { authLocationFlags, baseDirFlag, type CliAuthLocationFlags, resolveCliAuthConfig } from "./config.ts";
+import {
+  authLocationFlags,
+  baseDirFlag,
+  type CliAuthLocationFlags,
+  resolveCliAuthConfig,
+} from "./config.ts";
 import { readSettingsObject, resolveSettingsPaths, updateSettingsFile } from "./theme.ts";
 
 /**

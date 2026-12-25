@@ -1,7 +1,8 @@
 import { act, useEffect, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
-import { ComposerContextId, EnvironmentId, type ComposerContextRecord } from "@t2code/contracts";
+import { ComposerContextId, type ComposerContextRecord } from "@t2code/contracts/composerContext";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 
 import type { FilePreviewModalProps, FilePreviewViewerProps } from "./ui/FilePreviewModal.types";
 

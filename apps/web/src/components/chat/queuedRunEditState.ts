@@ -1,12 +1,10 @@
+import type { ChatAttachment } from "@t2code/contracts/chatAttachment";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import type {
-  ChatAttachment,
-  ModelSelection,
   ResponseContextRecord,
-  MessageId,
   OrchestrationMessageContext,
-  RunId,
-  ThreadId,
-} from "@t2code/contracts";
+} from "@t2code/contracts/composerContext";
+import type { MessageId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { makeQueuedRunEditStore } from "@t2code/client-runtime/queued-run-edit";
 import type { ComposerThreadTarget } from "../../composerDraftStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";

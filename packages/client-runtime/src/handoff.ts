@@ -1,8 +1,16 @@
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import type { OrchestrationV2ModelSwitch, OrchestrationV2Run, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2ModelSwitch,
+  OrchestrationV2Run,
+  OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ServerProvider, ServerProviderModel } from "@t2code/contracts/server";
-import { DEFAULT_VARIANT_CHOICE_ID, getModelSelectionStringOptionValue, getProviderOptionCurrentValue } from "@t2code/shared/model";
+import {
+  DEFAULT_VARIANT_CHOICE_ID,
+  getModelSelectionStringOptionValue,
+  getProviderOptionCurrentValue,
+} from "@t2code/shared/model";
 
 import { isReasoningSelect } from "./modelTraits.ts";
 import { resolveModelShortName } from "./providerClients.ts";

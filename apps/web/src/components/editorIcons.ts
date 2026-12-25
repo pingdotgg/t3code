@@ -2,8 +2,34 @@ import type { EditorId } from "@t2code/contracts/editor";
 import { FolderClosedIcon } from "lucide-react";
 
 import { isMacPlatform, isWindowsPlatform } from "~/lib/utils";
-import { AntigravityIcon, CursorIcon, DevinIcon, FileExplorerIcon, FinderIcon, type Icon, KiroIcon, TraeIcon, VisualStudioCode, VisualStudioCodeInsiders, VSCodium, Zed } from "./Icons";
-import { AquaIcon, CLionIcon, DataGripIcon, DataSpellIcon, GoLandIcon, IntelliJIdeaIcon, PhpStormIcon, PyCharmIcon, RiderIcon, RubyMineIcon, RustRoverIcon, WebStormIcon } from "./JetBrainsIcons";
+import {
+  AntigravityIcon,
+  CursorIcon,
+  DevinIcon,
+  FileExplorerIcon,
+  FinderIcon,
+  type Icon,
+  KiroIcon,
+  TraeIcon,
+  VisualStudioCode,
+  VisualStudioCodeInsiders,
+  VSCodium,
+  Zed,
+} from "./Icons";
+import {
+  AquaIcon,
+  CLionIcon,
+  DataGripIcon,
+  DataSpellIcon,
+  GoLandIcon,
+  IntelliJIdeaIcon,
+  PhpStormIcon,
+  PyCharmIcon,
+  RiderIcon,
+  RubyMineIcon,
+  RustRoverIcon,
+  WebStormIcon,
+} from "./JetBrainsIcons";
 
 export interface EditorIconOption {
   readonly Icon: Icon;

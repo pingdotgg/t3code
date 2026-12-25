@@ -1,5 +1,18 @@
-import { EnvironmentId, EventId, MessageId, RunId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import { ORCHESTRATION_V2_WS_METHODS, type OrchestrationV2ConversationMessage, type OrchestrationV2SubscribeThreadInput, type OrchestrationV2ThreadProjection, type OrchestrationV2ThreadStreamItem, type OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import {
+  EnvironmentId,
+  EventId,
+  MessageId,
+  RunId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2SubscribeThreadInput,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadStreamItem,
+  type OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import type { ServerConfig } from "@t2code/contracts/server";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -11,7 +24,12 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 
-import { AVAILABLE_CONNECTION_STATE, PrimaryConnectionTarget, type PreparedConnection, type SupervisorConnectionState } from "../connection/model.ts";
+import {
+  AVAILABLE_CONNECTION_STATE,
+  PrimaryConnectionTarget,
+  type PreparedConnection,
+  type SupervisorConnectionState,
+} from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as Persistence from "../platform/persistence.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
@@ -19,7 +37,11 @@ import type { RpcSession } from "../rpc/session.ts";
 import { v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
 import * as ThreadSnapshotLoader from "./threadSnapshotHttp.ts";
 import { EMPTY_ENVIRONMENT_THREAD_STATE, type EnvironmentThreadState } from "./threadState.ts";
-import { applyThreadHistoryPage, applyThreadStreamItem, initialThreadStreamState } from "./threadStream.ts";
+import {
+  applyThreadHistoryPage,
+  applyThreadStreamItem,
+  initialThreadStreamState,
+} from "./threadStream.ts";
 import { makeEnvironmentThreadState } from "./environmentThreads.ts";
 
 const LATER = DateTime.makeUnsafe("2026-06-20T00:00:01.000Z");

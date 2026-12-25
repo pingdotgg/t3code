@@ -1,7 +1,6 @@
 import "~/index.css";
 
-import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { EnvironmentId, MessageId, ThreadId } from "@t2code/contracts";
+import { EnvironmentId, MessageId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { serializeAssistantCitation } from "@t2code/shared/assistantCitations";
 import { expect, it } from "vite-plus/test";
 

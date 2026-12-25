@@ -1,4 +1,12 @@
-import { EventId, MessageId, NodeId, RunAttemptId, RunId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import {
+  EventId,
+  MessageId,
+  NodeId,
+  RunAttemptId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { describe, expect, it } from "@effect/vitest";
@@ -18,7 +26,12 @@ import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
 import * as KeepAwake from "./KeepAwake.ts";
-import { ES_CONTINUOUS, ES_CONTINUOUS_SYSTEM_REQUIRED, NativeBinding, holdWindowsSleepInhibitorNative } from "./windowsKeepAwake.ts";
+import {
+  ES_CONTINUOUS,
+  ES_CONTINUOUS_SYSTEM_REQUIRED,
+  NativeBinding,
+  holdWindowsSleepInhibitorNative,
+} from "./windowsKeepAwake.ts";
 
 describe("KeepAwake.holdWhileWanted", () => {
   it.effect("keeps one hold across a gap shorter than the grace and releases after it", () =>

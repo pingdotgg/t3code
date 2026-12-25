@@ -1,10 +1,15 @@
 import { ProjectId } from "@t2code/contracts/baseSchemas";
+import type { PullRequestSummary } from "@t2code/contracts/pullRequest";
 import type { VcsStatusResult } from "@t2code/contracts/git";
 import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
-import { type PullRequestSummary } from "@t2code/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
-import { prStatusIndicator, resolveDisplayedThreadPr, resolveDisplayedThreadPrProvider, resolveThreadPullRequestBadgePresentation } from "./ThreadStatusIndicators";
+import {
+  prStatusIndicator,
+  resolveDisplayedThreadPr,
+  resolveDisplayedThreadPrProvider,
+  resolveThreadPullRequestBadgePresentation,
+} from "./ThreadStatusIndicators";
 import { PullRequestGlyph } from "./pullRequest/pullRequestIcons";
 import { newestPullRequestSummary } from "../state/pullRequests";
 

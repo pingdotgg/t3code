@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
-import type { ScopedThreadRef } from "@t2code/contracts";
 import { resolveProviderInstanceDisplayName } from "@t2code/client-runtime/state/provider-instance-display";
 import * as Atom from "effect/reactivity/Atom";
 import { CircleAlertIcon, GitBranchIcon } from "lucide-react";

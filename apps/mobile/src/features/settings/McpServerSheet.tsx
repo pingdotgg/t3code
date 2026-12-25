@@ -15,7 +15,7 @@ import {
   type McpServerDraft,
   type McpServerFormMode,
   type McpVariableDraft,
-} from "@t3tools/client-runtime/mcp-server-form";
+} from "@t2code/client-runtime/mcp-server-form";
 import {
   environmentFormChoice,
   environmentFormFixedNote,
@@ -23,7 +23,7 @@ import {
   settleFormSave,
   startFormSave,
   toggleFormEnvironment,
-} from "@t3tools/client-runtime/environment-form";
+} from "@t2code/client-runtime/environment-form";
 import {
   saveServerDraftTo,
   toolFormDraft,
@@ -31,8 +31,8 @@ import {
   toolNames,
   sameServerDraft,
   type ToolFormChoice,
-} from "@t3tools/client-runtime/tools-matrix";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+} from "@t2code/client-runtime/tools-matrix";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { Keyboard, View } from "react-native";
@@ -164,7 +164,7 @@ export function McpServerSheet(props: {
           ? gt`Add an MCP server`
           : mode.kind === "edit"
             ? gt`Edit ${{ server: mode.name }}`
-            : gt`Add ${{ server: mode.name }} to T3 Code`
+            : gt`Add ${{ server: mode.name }} to T2 Code`
       }
       fullHeight
       open={finished === null}
@@ -210,7 +210,7 @@ export function McpServerSheet(props: {
     >
       <SheetFormScrollView ref={scroll}>
         {mode.kind === "add" ? (
-          <ListSection title={gt`How T3 Code reaches it`} separated>
+          <ListSection title={gt`How T2 Code reaches it`} separated>
             <ListChoiceRow
               label={gt`Command`}
               selected={!http}
@@ -239,7 +239,7 @@ export function McpServerSheet(props: {
             }
             footer={[
               mode.kind === "import"
-                ? gt`Every agent gets it from T3 Code. The agent's own config stays as it is.`
+                ? gt`Every agent gets it from T2 Code. The agent's own config stays as it is.`
                 : listed.length > 1
                   ? gt`Every agent on the environments you choose gets it.`
                   : m(
@@ -254,7 +254,7 @@ export function McpServerSheet(props: {
                 : []),
               ...(mode.kind === "import" && mode.server.dropped.length > 0
                 ? [
-                    gt`T3 Code doesn't keep these settings: ${{ settings: mode.server.dropped.join(", ") }}.`,
+                    gt`T2 Code doesn't keep these settings: ${{ settings: mode.server.dropped.join(", ") }}.`,
                   ]
                 : []),
             ].join("\n")}
@@ -398,10 +398,10 @@ export function McpServerSheet(props: {
               footer={
                 draft.oauth.manual
                   ? [
-                      gt`Use a client you registered with the server, for servers such as Google's that don't let T3 Code register one.`,
+                      gt`Use a client you registered with the server, for servers such as Google's that don't let T2 Code register one.`,
                       gt`Set the issuer only if it isn't the server itself, and the token endpoint only if it isn't on the issuer's address.`,
                     ].join("\n")
-                  : gt`T3 Code registers a client itself when the server signs in with OAuth and allows it.`
+                  : gt`T2 Code registers a client itself when the server signs in with OAuth and allows it.`
               }
             >
               <ListChoiceRow
@@ -492,7 +492,7 @@ function VariablePage(props: {
           value={variable.name}
           keyboard="verbatim"
           disabled={fixed}
-          // oxlint-disable-next-line t3code/no-untranslated-copy -- example names, which stay English
+          // oxlint-disable-next-line t2code/no-untranslated-copy -- example names, which stay English
           placeholder={http ? "Authorization" : "API_KEY"}
           onChangeText={(name) => props.onChange({ name })}
         />

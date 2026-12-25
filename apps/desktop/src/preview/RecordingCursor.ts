@@ -1,6 +1,15 @@
-import type { DesktopPreviewAnnotationTheme, DesktopPreviewRecordingInput } from "@t2code/contracts/ipc";
+import type {
+  DesktopPreviewAnnotationTheme,
+  DesktopPreviewRecordingInput,
+} from "@t2code/contracts/ipc";
 
-import { DEFAULT_RECORDING_INPUT_OPTIONS, recordingKeyLabel, recordingKeysAreSensitive, type RecordingInputOptions, type RecordingKeyPress } from "./RecordingInput.ts";
+import {
+  DEFAULT_RECORDING_INPUT_OPTIONS,
+  recordingKeyLabel,
+  recordingKeysAreSensitive,
+  type RecordingInputOptions,
+  type RecordingKeyPress,
+} from "./RecordingInput.ts";
 import { createSvg } from "./SvgIcon.ts";
 
 // Modal dialogs, popovers and fullscreen elements paint above any z-index, so the cursors live in

@@ -1,5 +1,6 @@
 import { assert } from "@effect/vitest";
-import { EnvironmentId, WS_METHODS } from "@t2code/contracts";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { WS_METHODS } from "@t2code/contracts/rpc";
 import {
   AVAILABLE_CONNECTION_STATE,
   PrimaryConnectionTarget,

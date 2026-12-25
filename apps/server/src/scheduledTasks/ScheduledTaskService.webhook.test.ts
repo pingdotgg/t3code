@@ -6,7 +6,6 @@ import { ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ManagedPolicyDocument } from "@t2code/contracts/managedPolicy";
 import { ScheduledTaskUpsertInput } from "@t2code/contracts/scheduledTask";
 import { SecretRequestError } from "@t2code/contracts/secretRequest";
-import { ThreadId } from "@t2code/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -18,7 +17,10 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 
 import type * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
-import { makeScheduledTaskServiceLayer, makeStubLaunchResult } from "../../testkit/ScheduledTaskHarness.ts";
+import {
+  makeScheduledTaskServiceLayer,
+  makeStubLaunchResult,
+} from "../../testkit/ScheduledTaskHarness.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 
 const decodeUpsertInput = Schema.decodeUnknownEffect(ScheduledTaskUpsertInput);

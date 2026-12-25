@@ -1,5 +1,14 @@
 import { ProjectId, ThreadId, TrimmedNonEmptyString } from "@t2code/contracts/baseSchemas";
-import { IssueCapabilities, IssueCommentAudience, IssueListState, IssueOperationError, IssueState, IssueTrackerKind, IssueUnavailableError, ThreadIssueLinkSource } from "@t2code/contracts/issue";
+import {
+  IssueCapabilities,
+  IssueCommentAudience,
+  IssueListState,
+  IssueOperationError,
+  IssueState,
+  IssueTrackerKind,
+  IssueUnavailableError,
+  ThreadIssueLinkSource,
+} from "@t2code/contracts/issue";
 import { OrchestratorMcpFailure } from "@t2code/contracts/orchestratorMcp";
 import { McpCapabilityUnavailableError } from "@t2code/contracts/previewAutomation";
 import * as Schema from "effect/Schema";

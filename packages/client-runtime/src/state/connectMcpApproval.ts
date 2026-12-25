@@ -4,7 +4,11 @@
  */
 import { msg } from "gt-i18n";
 import { type MarkedText, markedTextEnglish } from "../errors/translatable.ts";
-import type { AuthMcpApprovalDecisionRequest, AuthMcpApprovalDetails, AuthMcpAuthorizationRequest } from "@t2code/contracts/auth";
+import type {
+  AuthMcpApprovalDecisionRequest,
+  AuthMcpApprovalDetails,
+  AuthMcpAuthorizationRequest,
+} from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

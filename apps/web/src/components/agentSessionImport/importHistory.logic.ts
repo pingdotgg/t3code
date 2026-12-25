@@ -1,12 +1,10 @@
 import { mSource as m, msg, plural, part } from "gt-react";
 
-import {
-  CommandId,
-  type AgentSessionImportResult,
-  type AgentSessionProjectCandidate,
-  type EnvironmentId,
-  type ProjectId,
-} from "@t2code/contracts";
+import { CommandId, type EnvironmentId, type ProjectId } from "@t2code/contracts/baseSchemas";
+import type {
+  AgentSessionImportResult,
+  AgentSessionProjectCandidate,
+} from "@t2code/contracts/agentSessions";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,

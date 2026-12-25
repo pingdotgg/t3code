@@ -8,7 +8,11 @@ import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 import * as NodeWorkerThreads from "node:worker_threads";
 
-import { NativeModulePath, NativeWorkerGate, readWindowsFixedDrivesNative } from "./windowsFixedDrives.ts";
+import {
+  NativeModulePath,
+  NativeWorkerGate,
+  readWindowsFixedDrivesNative,
+} from "./windowsFixedDrives.ts";
 
 const writeFakeKoffiModule = Effect.fn("writeFakeKoffiModule")(function* (body: string) {
   const fs = yield* FileSystem.FileSystem;

@@ -1,7 +1,14 @@
 import { projectPanelPath } from "@t2code/client-runtime/project-entry-path";
 import { msg, useGT, useMessages } from "gt-react";
-import { legacyThreadPullRequestKey, threadPullRequestKeyOf } from "@t2code/client-runtime/thread-pull-requests";
-import { matchComposerEnvironmentItems, matchComposerProjectItems, matchComposerThreadItems } from "@t2code/client-runtime/composerThreadItems";
+import {
+  legacyThreadPullRequestKey,
+  threadPullRequestKeyOf,
+} from "@t2code/client-runtime/thread-pull-requests";
+import {
+  matchComposerEnvironmentItems,
+  matchComposerProjectItems,
+  matchComposerThreadItems,
+} from "@t2code/client-runtime/composerThreadItems";
 import { useAtomValue } from "@effect/atom-react";
 import { useSpaceContextSearch } from "../../spaces/useSpaceReferences";
 import { useState } from "react";
@@ -10,20 +17,31 @@ import type { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/p
 import type { PullRequestListInput } from "@t2code/contracts/pullRequest";
 import type { ServerProvider } from "@t2code/contracts/server";
 import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
-import { matchesPullRequestQuery } from "@t2code/shared/pullRequestComposerTrigger";
-import type { EnvironmentId, ProjectId, ProviderDriverKind, ProviderInstanceId, PullRequestListInput, ServerProvider, ThreadId, ThreadPullRequestLink } from "@t2code/contracts";
-import { composerPullRequestsFromLinks, filterComposerPullRequestMatches, withLinkedComposerPullRequestsFirst } from "@t2code/shared/composerPullRequestMatches";
+import {
+  composerPullRequestsFromLinks,
+  filterComposerPullRequestMatches,
+  withLinkedComposerPullRequestsFirst,
+} from "@t2code/shared/composerPullRequestMatches";
 import { formatProviderSkillDisplayName } from "@t2code/shared/inlineSkills";
+import { matchesPullRequestQuery } from "@t2code/shared/pullRequestComposerTrigger";
 
 import type { ComposerTrigger } from "../../composer-logic";
 import type { DraftId } from "../../composerDraftStore";
 import { basenameOfPath } from "../../pierre-icons";
-import { dedupeSlashMenuItems, getProviderSkillsForSlashMenu, getProviderSlashCommandsForSlashMenu } from "@t2code/client-runtime/providerSkills";
+import {
+  dedupeSlashMenuItems,
+  getProviderSkillsForSlashMenu,
+  getProviderSlashCommandsForSlashMenu,
+} from "@t2code/client-runtime/providerSkills";
 import { searchProviderSkills } from "../../providerSkillSearch";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { useEnvironmentIdentities, useEnvironmentMachines } from "~/state/environments";
 import { offersLinkedEnvironmentsAtom } from "~/state/peerLinks";
-import { pullRequestEnvironment, usePullRequestList, type EnvironmentQueryTarget } from "~/state/pullRequests";
+import {
+  pullRequestEnvironment,
+  usePullRequestList,
+  type EnvironmentQueryTarget,
+} from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
 import { useComposerPathSearch, useDebouncedValue, useThreadSearch } from "~/state/queries";
 import { rankPullRequestMatches } from "../pullRequest/pullRequestList.logic";
@@ -31,7 +49,10 @@ import type { ComposerCommandItem } from "./ComposerCommandMenu";
 import { matchComposerModelItems } from "./composerModelMentions";
 import type { ModelEsque } from "./providerIconUtils";
 import type { ProviderInstanceEntry } from "../../providerInstances";
-import { searchSlashCommandItems, slashCommandItemsForPromptPosition } from "./composerSlashCommandSearch";
+import {
+  searchSlashCommandItems,
+  slashCommandItemsForPromptPosition,
+} from "./composerSlashCommandSearch";
 import { threadOpens } from "~/state/threadOpens";
 
 const COMPOSER_PULL_REQUEST_LIST_LIMIT = 99;
@@ -225,7 +246,7 @@ export function useComposerMenuItems({
             label: hit.page.title || gt`Untitled page`,
             description: `${hit.blockId ? "Block" : "Page"}${includeChildPages ? " + child pages" : ""} · ${hit.snippet}`,
             query: window.query,
-            select: (id: import("@t2code/contracts").ComposerContextId) => {
+            select: (id: import("@t2code/contracts/composerContext").ComposerContextId) => {
               const selector = window.select(index, id, includeChildPages);
               setIncludeChildPages(false);
               return selector;

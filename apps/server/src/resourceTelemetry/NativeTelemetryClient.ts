@@ -1,5 +1,17 @@
 import type { HostPowerSnapshot } from "@t2code/contracts/background";
-import { type ResourceMonitorCapabilities, type ResourceMonitorCommand, type ResourceMonitorEvent, type ResourceMonitorExternalProcess, type ResourceMonitorHelloEvent, type ResourceMonitorProcessTableEntry, type ResourceMonitorSnapshotEvent, type ResourceTelemetrySourceStatus, RESOURCE_MONITOR_PROTOCOL_VERSION, ResourceMonitorCommand as ResourceMonitorCommandSchema, ResourceMonitorEvent as ResourceMonitorEventSchema } from "@t2code/contracts/resourceTelemetry";
+import {
+  type ResourceMonitorCapabilities,
+  type ResourceMonitorCommand,
+  type ResourceMonitorEvent,
+  type ResourceMonitorExternalProcess,
+  type ResourceMonitorHelloEvent,
+  type ResourceMonitorProcessTableEntry,
+  type ResourceMonitorSnapshotEvent,
+  type ResourceTelemetrySourceStatus,
+  RESOURCE_MONITOR_PROTOCOL_VERSION,
+  ResourceMonitorCommand as ResourceMonitorCommandSchema,
+  ResourceMonitorEvent as ResourceMonitorEventSchema,
+} from "@t2code/contracts/resourceTelemetry";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";

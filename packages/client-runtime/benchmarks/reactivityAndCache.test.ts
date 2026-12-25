@@ -1,5 +1,20 @@
-import { EnvironmentId, MessageId, RunId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import { ORCHESTRATION_V2_WS_METHODS, OrchestrationV2ShellStreamItem, OrchestrationV2ThreadStreamItem, type OrchestrationV2ConversationMessage, type OrchestrationV2ShellSnapshot, type OrchestrationV2ThreadProjection, type OrchestrationV2ThreadShell, type OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import {
+  EnvironmentId,
+  MessageId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2ShellStreamItem,
+  OrchestrationV2ThreadStreamItem,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2ShellSnapshot,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadShell,
+  type OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import type { ServerConfigStreamEvent } from "@t2code/contracts/server";
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
@@ -16,7 +31,12 @@ import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { createEnvironmentCatalogAtoms } from "../src/state/connections.ts";
-import { v2Now, v2ShellSnapshot, v2ThreadId, v2ThreadShell } from "../src/state/orchestrationV2TestFixtures.ts";
+import {
+  v2Now,
+  v2ShellSnapshot,
+  v2ThreadId,
+  v2ThreadShell,
+} from "../src/state/orchestrationV2TestFixtures.ts";
 import { createServerEnvironmentAtoms } from "../src/state/server.ts";
 import { createEnvironmentSessionAtoms } from "../src/state/session.ts";
 import { makeEnvironmentShellState } from "../src/state/environmentShells.ts";

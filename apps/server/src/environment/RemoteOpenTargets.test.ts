@@ -306,10 +306,10 @@ describe("RemoteOpenTargets", () => {
           },
           tailscale: { status: noTailscale, prefs: noTailscale },
           hostname: "bb-1",
-          username: "t3-user",
+          username: "t2-user",
           extraAddresses: bridgeGateways,
         });
-        expect(targets).toEqual([{ kind: "mdns", host: "bb-1.local", username: "t3-user" }]);
+        expect(targets).toEqual([{ kind: "mdns", host: "bb-1.local", username: "t2-user" }]);
         expect(peakInFlight).toBeLessThanOrEqual(4);
         expect(dials).toBeLessThanOrEqual(4);
       }),

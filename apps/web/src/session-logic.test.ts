@@ -1,15 +1,52 @@
-import { MessageId, RuntimeRequestId, CheckpointId, CheckpointRef, CheckpointScopeId, NodeId, PlanId, ProviderThreadId, RunAttemptId, RunId, ScheduledTaskId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2PlanArtifact, OrchestrationV2ProjectedTurnItem, OrchestrationV2ExecutionNode, OrchestrationV2Run, OrchestrationV2RunAttempt, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import {
+  MessageId,
+  RuntimeRequestId,
+  CheckpointId,
+  CheckpointRef,
+  CheckpointScopeId,
+  NodeId,
+  PlanId,
+  ProviderThreadId,
+  RunAttemptId,
+  RunId,
+  ScheduledTaskId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
+import type {
+  OrchestrationV2PlanArtifact,
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2ExecutionNode,
+  OrchestrationV2Run,
+  OrchestrationV2RunAttempt,
+  OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { MessageId, RuntimeRequestId, CheckpointId, CheckpointRef, CheckpointScopeId, NodeId, PlanId, ProviderInstanceId, ProviderThreadId, RunAttemptId, RunId, ScheduledTaskId, ThreadId, TurnItemId, type OrchestrationV2PlanArtifact, type OrchestrationV2ProjectedTurnItem, type OrchestrationV2ExecutionNode, type OrchestrationV2Run, type OrchestrationV2RunAttempt, type OrchestrationV2TurnItem } from "@t2code/contracts";
 import type { ThreadRuntimeSummary } from "@t2code/client-runtime/state/shell";
 import { deriveMessagesTimelineRows } from "./components/chat/MessagesTimeline.logic";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { deriveCanInterruptRunningThread, deriveTimelineEntriesFromVisibleTurnItems, deriveTimelineEntriesFromVisibleTurnItemsWithState, deriveRevertTurnCountByUserMessageId, derivePhase, findLatestTaskList, isLatestRunSettled, selectMessageImageResources, type TimelineEntry, workEntryDisplayIndicatesToolFailure, workEntryIndicatesToolSuccess } from "./session-logic";
+import {
+  deriveCanInterruptRunningThread,
+  deriveTimelineEntriesFromVisibleTurnItems,
+  deriveTimelineEntriesFromVisibleTurnItemsWithState,
+  deriveRevertTurnCountByUserMessageId,
+  derivePhase,
+  findLatestTaskList,
+  isLatestRunSettled,
+  selectMessageImageResources,
+  type TimelineEntry,
+  workEntryDisplayIndicatesToolFailure,
+  workEntryIndicatesToolSuccess,
+} from "./session-logic";
 import { findRevertCheckpoint } from "@t2code/client-runtime/state/thread-checkpoints";
-import { makeStreamingTimelineFixture, makeStreamingWorkTimelineFixture, makeThreadProjectionFixture, withStreamedText } from "./test-fixtures";
+import {
+  makeStreamingTimelineFixture,
+  makeStreamingWorkTimelineFixture,
+  makeThreadProjectionFixture,
+  withStreamedText,
+} from "./test-fixtures";
 import type { ChatMessage } from "./types";
 
 function streamingPlanArtifact(

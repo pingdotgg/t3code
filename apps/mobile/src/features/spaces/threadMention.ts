@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceKnownMark } from "@t2code/contracts/spaces";
 
 type ThreadMentionMark = Extract<SpaceKnownMark, { type: "thread_mention" }>;

@@ -1,17 +1,36 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
-import type { EnvironmentThreadShell, ThreadStructureTurnItem } from "@t2code/client-runtime/state/models";
-import { isAtomCommandInterrupted, runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import type {
+  EnvironmentThreadShell,
+  ThreadStructureTurnItem,
+} from "@t2code/client-runtime/state/models";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { subagentCardDetail } from "@t2code/client-runtime/state/subagent-display";
-import { BACKGROUND_WORK_STOP_RETRY_AFTER_MS, type PendingBackgroundWorkItem, presentPendingBackgroundWork, splitPendingBackgroundWork } from "@t2code/client-runtime/state/thread-execution";
-import { type SubagentThreadTarget, subagentThreadTarget } from "@t2code/client-runtime/state/thread-subagents";
+import {
+  BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
+  type PendingBackgroundWorkItem,
+  presentPendingBackgroundWork,
+  splitPendingBackgroundWork,
+} from "@t2code/client-runtime/state/thread-execution";
+import {
+  type SubagentThreadTarget,
+  subagentThreadTarget,
+} from "@t2code/client-runtime/state/thread-subagents";
 import { pullRequestAuthorPriority } from "@t2code/client-runtime/thread-pull-requests";
 import { commandDisplayText } from "@t2code/client-runtime/work-log/command-label";
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { isOrchestrationV2WorkActive } from "@t2code/contracts/orchestrationV2";
 import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
-import { isPullRequestWatchTask, type PendingBackgroundWorkTask, pullRequestWatchTaskId } from "@t2code/shared/orchestrationV2PendingBackgroundWork";
+import {
+  isPullRequestWatchTask,
+  type PendingBackgroundWorkTask,
+  pullRequestWatchTaskId,
+} from "@t2code/shared/orchestrationV2PendingBackgroundWork";
 import { formatDuration, formatLiveDuration } from "@t2code/shared/orchestrationTimingCopy";
 import { terminalOutputPlainText } from "@t2code/shared/terminalOutput";
 import * as DateTime from "effect/DateTime";
@@ -21,14 +40,23 @@ import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
-import { m as mNow, type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
+import {
+  m as mNow,
+  type MessageResolver,
+  useFormattingLocale,
+  useMessages,
+} from "../../i18n/messages.ts";
 import { useElapsedClock } from "../../lib/useSecondClock.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { useReconciledThreadPullRequests } from "../../state/pullRequestObservations.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
-import { environmentThreadDetails, environmentThreadShells, threadEnvironment } from "../../state/threads.ts";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  threadEnvironment,
+} from "../../state/threads.ts";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -37,7 +65,11 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
-import { pullRequestListChecks, pullRequestStatus, toneColor } from "../pull-requests/pullRequestPresentation.ts";
+import {
+  pullRequestListChecks,
+  pullRequestStatus,
+  toneColor,
+} from "../pull-requests/pullRequestPresentation.ts";
 import { DiffStats } from "../pull-requests/PullRequestUI.tsx";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation.ts";
 import { useLinkedThreadReach } from "./ThreadAgentsScreen.tsx";

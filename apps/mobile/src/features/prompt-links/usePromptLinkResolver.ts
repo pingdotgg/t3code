@@ -16,7 +16,7 @@ import {
   squashAtomCommandFailure,
 } from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
-import type { EnvironmentId, ThreadId } from "@t2code/contracts";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import {
   type LinkedPrompt,
   type PromptLinkPullRequest,

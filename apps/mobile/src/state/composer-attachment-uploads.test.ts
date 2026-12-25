@@ -191,12 +191,25 @@ vi.mock("./use-thread-outbox", async () => {
   };
 });
 
-import { composerAttachmentUploadBlockReason, composerAttachmentUploadKey } from "../lib/composerAttachmentUploadQueue";
+import {
+  composerAttachmentUploadBlockReason,
+  composerAttachmentUploadKey,
+} from "../lib/composerAttachmentUploadQueue";
 import type { DraftComposerAttachment } from "../lib/composerImages";
 import * as Atom from "effect/reactivity/Atom";
 import { appAtomRegistry } from "./atom-registry";
-import { composerAttachmentUploadRequests, composerAttachmentUploadsAtom, createComposerAttachmentUploadWorker } from "./composer-attachment-uploads";
-import { confirmThreadOutboxMessageQueued, enqueueThreadOutboxMessage, flattenQueuedThreadMessages, flushThreadOutbox, threadOutboxManager } from "./thread-outbox";
+import {
+  composerAttachmentUploadRequests,
+  composerAttachmentUploadsAtom,
+  createComposerAttachmentUploadWorker,
+} from "./composer-attachment-uploads";
+import {
+  confirmThreadOutboxMessageQueued,
+  enqueueThreadOutboxMessage,
+  flattenQueuedThreadMessages,
+  flushThreadOutbox,
+  threadOutboxManager,
+} from "./thread-outbox";
 import type { QueuedThreadMessage } from "./thread-outbox-model";
 import * as drafts from "./use-composer-drafts";
 import { prepareQueuedMessageAttachments } from "./use-thread-outbox-drain";

@@ -3,7 +3,13 @@ import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t2code/contracts/
 import { describe, expect, it } from "vite-plus/test";
 
 import type { SettingsTarget } from "./settings-environment-filter";
-import { managedSettingReason, planMobileScopedSettingsClear, planMobileScopedSettingsPatch, resolveMobileSettingsTargets, uniformMobileSetting } from "./settings-scoped-server";
+import {
+  managedSettingReason,
+  planMobileScopedSettingsClear,
+  planMobileScopedSettingsPatch,
+  resolveMobileSettingsTargets,
+  uniformMobileSetting,
+} from "./settings-scoped-server";
 
 const firstId = "first" as EnvironmentId;
 const secondId = "second" as EnvironmentId;

@@ -1,12 +1,26 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { CommandId, EventId, MessageId, ProjectId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import { GUEST_HISTORY_ROUTE, GUEST_ROUTE_PREFIX, GUEST_SHARE_PARAM, guestSessionCookieName } from "@t2code/contracts/guestShare";
+import {
+  CommandId,
+  EventId,
+  MessageId,
+  ProjectId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
+import {
+  GUEST_HISTORY_ROUTE,
+  GUEST_ROUTE_PREFIX,
+  GUEST_SHARE_PARAM,
+  guestSessionCookieName,
+} from "@t2code/contracts/guestShare";
 import { GuestStreamEvent } from "@t2code/contracts/guestStream";
-import { OrchestrationV2ThreadHistoryPage, type OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import {
+  OrchestrationV2ThreadHistoryPage,
+  type OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { CommandId, EventId, MessageId, type OrchestrationV2TurnItem, ProjectId, ProviderDriverKind, ProviderInstanceId, TurnItemId } from "@t2code/contracts";
 import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import * as RelayClient from "@t2code/shared/relayClient";
 import { assert, it } from "@effect/vitest";
@@ -56,7 +70,7 @@ const adapter = {
 
 const makeLayerGuest = () => {
   const layerDatabase = SqlitePersistence.layerMemory;
-  const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix: "t3-guest-http-" });
+  const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix: "t2-guest-http-" });
   const layerPolicy = ManagedPolicy.layerTest({
     schemaVersion: 1,
     organization: "Test",

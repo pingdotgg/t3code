@@ -25,7 +25,7 @@ function continuesCluster(text: string, end: number): boolean {
 
 // Built on first use: constructing ICU segmenters at import is a measurable share of server cold boot.
 export function graphemeSegmenter(): Intl.Segmenter {
-  // oxlint-disable-next-line t3code/no-hermes-unsupported-apis -- server and web only; mobile uses graphemeCutIndex from ./String
+  // oxlint-disable-next-line t2code/no-hermes-unsupported-apis -- server and web only; mobile uses graphemeCutIndex from ./String
   return (segmenter ??= new Intl.Segmenter(undefined, { granularity: "grapheme" }));
 }
 

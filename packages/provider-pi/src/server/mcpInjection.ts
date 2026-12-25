@@ -4,7 +4,15 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
 import type { McpProviderSessionConfig } from "@t2code/provider-core/server/mcpSession";
-import { PI_T2_MCP_EXTENSION_FILENAME, PI_T2_MCP_EXTENSION_SOURCE, T2_MCP_BEARER_ENV, T2_MCP_BROWSER_TOOLS_ENV, T2_MCP_URL_ENV, T2_PI_RUNTIME_MODE_ENV, T2_PI_MCP_EXTENSION_PATH_ENV } from "./mcpExtensionSource.ts";
+import {
+  PI_T2_MCP_EXTENSION_FILENAME,
+  PI_T2_MCP_EXTENSION_SOURCE,
+  T2_MCP_BEARER_ENV,
+  T2_MCP_BROWSER_TOOLS_ENV,
+  T2_MCP_URL_ENV,
+  T2_PI_RUNTIME_MODE_ENV,
+  T2_PI_MCP_EXTENSION_PATH_ENV,
+} from "./mcpExtensionSource.ts";
 
 const RESERVED_PI_LAUNCH_ARGUMENTS = new Set([
   "--continue",

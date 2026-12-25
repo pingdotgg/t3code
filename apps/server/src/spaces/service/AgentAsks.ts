@@ -1,4 +1,4 @@
-import { ProjectId, RunId, ThreadId, type EnvironmentId } from "@t2code/contracts";
+import { ProjectId, RunId, ThreadId, type EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as C from "@t2code/contracts/spaces";
 import * as Effect from "effect/Effect";
 import * as Liveness from "../databases/Liveness.ts";

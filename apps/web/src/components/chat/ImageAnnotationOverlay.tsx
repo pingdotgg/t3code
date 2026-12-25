@@ -1,4 +1,10 @@
-import { addStrokePoint, openStrokePath, startStroke, strokeBounds, type StrokeGeometry } from "~/lib/annotationStroke";
+import {
+  addStrokePoint,
+  openStrokePath,
+  startStroke,
+  strokeBounds,
+  type StrokeGeometry,
+} from "~/lib/annotationStroke";
 import type { PreviewAnnotationPoint, PreviewAnnotationRect } from "@t2code/contracts/ipc";
 import { resolveEventKeys } from "@t2code/shared/keybindingMatching";
 import { useGT } from "gt-react";

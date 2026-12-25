@@ -10,7 +10,7 @@ import * as HostProcess from "@t2code/shared/HostProcess";
 import type * as SourceControlHost from "@t2code/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t2code/source-control-testing/TestSourceControlHost";
 import * as GitLabCli from "./GitLabCli.ts";
-import { VcsProcessExitError } from "@t2code/contracts";
+import { VcsProcessExitError } from "@t2code/contracts/vcs";
 
 const mockedRun = vi.fn<SourceControlHost.SourceControlHost["Service"]["process"]["run"]>();
 const layer = it.layer(

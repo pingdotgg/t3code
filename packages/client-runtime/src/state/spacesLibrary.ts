@@ -1,6 +1,7 @@
 import { msg } from "gt-i18n";
-import { WS_METHODS, type EnvironmentId } from "@t2code/contracts";
-import type { SpaceFormLinkGetInput } from "@t2code/contracts";
+import { WS_METHODS } from "@t2code/contracts/rpc";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { SpaceFormLinkGetInput } from "@t2code/contracts/spaceFormLink";
 import {
   SpacesUnavailableError,
   type SpaceAllPagesInput,
@@ -9,7 +10,8 @@ import {
   type SpaceTemplateListInput,
 } from "@t2code/contracts/spaces";
 import * as Effect from "effect/Effect";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";

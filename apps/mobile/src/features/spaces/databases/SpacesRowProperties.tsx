@@ -7,7 +7,7 @@ import {
   knownProperty,
   type CellTextContext,
 } from "@t2code/client-runtime/spaces";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import {
   SPACE_TITLE_PROPERTY_ID,
   type SpaceCellValue,

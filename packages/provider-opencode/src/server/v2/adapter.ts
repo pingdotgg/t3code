@@ -2,14 +2,52 @@ import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 import * as NodeURL from "node:url";
 
-import { AbsolutePath, Agent, type Event, Form, Location, Model, Permission, Provider, Session, SessionMessage, Skill, type OpenCodeEvent } from "@opencode/client/effect";
+import {
+  AbsolutePath,
+  Agent,
+  type Event,
+  Form,
+  Location,
+  Model,
+  Permission,
+  Provider,
+  Session,
+  SessionMessage,
+  Skill,
+  type OpenCodeEvent,
+} from "@opencode/client/effect";
 import * as Shell from "@opencode/schema/shell";
 import { Mcp } from "@opencode/schema/mcp";
 import { mcpServerVariableRecord } from "@t2code/contracts/agentTools";
-import { type MessageId, type PlanId, type RunId, type RuntimeRequestId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, type ChatAttachment } from "@t2code/contracts/chatAttachment";
+import {
+  type MessageId,
+  type PlanId,
+  type RunId,
+  type RuntimeRequestId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
+import {
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+  type ChatAttachment,
+} from "@t2code/contracts/chatAttachment";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import { isOrchestrationV2WorkActive, parseGoalCommand, type OrchestrationV2AppThread, type OrchestrationV2ConversationMessage, type OrchestrationV2ExecutionNode, type OrchestrationV2ProviderFailure, type OrchestrationV2ProviderRetry, type OrchestrationV2ProviderSession, type OrchestrationV2ProviderThread, type OrchestrationV2ProviderTurn, type OrchestrationV2PlanStep, type OrchestrationV2RuntimeRequest, type OrchestrationV2Subagent, type OrchestrationV2TurnItem, type OrchestrationV2UserInputQuestion } from "@t2code/contracts/orchestrationV2";
+import {
+  isOrchestrationV2WorkActive,
+  parseGoalCommand,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2ExecutionNode,
+  type OrchestrationV2ProviderFailure,
+  type OrchestrationV2ProviderRetry,
+  type OrchestrationV2ProviderSession,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
+  type OrchestrationV2PlanStep,
+  type OrchestrationV2RuntimeRequest,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2TurnItem,
+  type OrchestrationV2UserInputQuestion,
+} from "@t2code/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ProviderApprovalDecision } from "@t2code/contracts/providerPolicy";
 import type * as Cause from "effect/Cause";
@@ -44,22 +82,46 @@ import { t2OrchestrationSystemPrompt } from "@t2code/provider-core/server/orches
 import { splitsSurrogatePair } from "@t2code/shared/assistantCitations";
 import { SKILL_MENTION_PATTERN } from "@t2code/shared/composerInlineTokens";
 import { HTML_RENDER_TOOL_NAME } from "@t2code/shared/htmlRender";
-import { htmlRenderFromToolItem, SEND_TO_USER_TOOL_NAME, sentMessageFromToolItem } from "@t2code/shared/toolOutput";
+import {
+  htmlRenderFromToolItem,
+  SEND_TO_USER_TOOL_NAME,
+  sentMessageFromToolItem,
+} from "@t2code/shared/toolOutput";
 import { compareSemverVersions } from "@t2code/shared/semver";
 import * as KeyedLock from "@t2code/shared/KeyedLock";
 import { modelSelectionsEqual, trimMessageText } from "@t2code/shared/model";
 import { causeErrorTag } from "@t2code/shared/observability";
 
-import { isProviderNativeImageAttachment, providerMessageTextWithAttachmentPaths } from "@t2code/provider-core/server/attachmentPrompt";
+import {
+  isProviderNativeImageAttachment,
+  providerMessageTextWithAttachmentPaths,
+} from "@t2code/provider-core/server/attachmentPrompt";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
-import { backgroundWorkNotification, type BackgroundWorkReport } from "@t2code/provider-core/server/notification";
+import {
+  backgroundWorkNotification,
+  type BackgroundWorkReport,
+} from "@t2code/provider-core/server/notification";
 import * as ProviderContinuationRequests from "@t2code/provider-core/server/ProviderContinuationRequests";
-import { makeProviderFailure, makeProviderFailureTurnItem, makeProviderRetryTurnItem } from "@t2code/provider-core/server/failure";
-import { makeSubagentChildThread, makeSubagentConversationArtifacts, subagentThreadTitle } from "@t2code/provider-core/server/subagentProjection";
+import {
+  makeProviderFailure,
+  makeProviderFailureTurnItem,
+  makeProviderRetryTurnItem,
+} from "@t2code/provider-core/server/failure";
+import {
+  makeSubagentChildThread,
+  makeSubagentConversationArtifacts,
+  subagentThreadTitle,
+} from "@t2code/provider-core/server/subagentProjection";
 import * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import { turnScopedSelectionTransition } from "@t2code/provider-core/server/selectionTransition";
 import { OPENCODE_PROVIDER, openCodePermissionRequestKind } from "../adapter.ts";
-import { openCodeCodeModeHtmlRenders, openCodeCodeModeSentMessages, openCodeCommandFailed, openCodeToolTurnItem, stripOpenCodeReturnedSentMessage } from "../toolItems.ts";
+import {
+  openCodeCodeModeHtmlRenders,
+  openCodeCodeModeSentMessages,
+  openCodeCommandFailed,
+  openCodeToolTurnItem,
+  stripOpenCodeReturnedSentMessage,
+} from "../toolItems.ts";
 
 const NativeGoal = Schema.NullOr(
   Schema.Struct({
@@ -243,7 +305,7 @@ interface ThreadState {
   policy: RulesPolicy;
   readonly grants: Array<Rule>;
   readonly calls: Map<string, SubagentCall>;
-  /** When a stored thread was loaded; T3 does not track children created before it. */
+  /** When a stored thread was loaded; T2 does not track children created before it. */
   loadedAt?: DateTime.Utc;
   subagent:
     | {
@@ -331,10 +393,9 @@ interface PendingRequest {
 
 const rule = (action: string, effect: Rule["effect"]): Rule => ({ action, resource: "*", effect });
 
-/** OpenCode hides tools for names over 64 chars and rejects names over 100; hash long thread IDs. */
+/** OpenCode names tools `<server>_<tool>` and models reject names over 64 chars; a short hashed
+ * server name leaves room for the longest T2 tool name. */
 export const t2McpServerName = Effect.fn("t2McpServerName")(function* (threadId: string) {
-  const name = `t2-code-${threadId.replaceAll(/[^a-zA-Z0-9_-]/g, "_")}`;
-  if (name.length <= 64) return name;
   const crypto = yield* Digest.Digest;
   const digest = yield* crypto
     .digest(Digest.sha256, new TextEncoder().encode(threadId))
@@ -3894,7 +3955,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             Effect.annotateLogs({ errorTag: error._tag }),
           );
         }),
-        // oxlint-disable-next-line t3code/no-unbounded-retry -- a new execution, Stop, or the turn's end interrupts this fiber
+        // oxlint-disable-next-line t2code/no-unbounded-retry -- a new execution, Stop, or the turn's end interrupts this fiber
         Effect.retry({
           schedule: RECOVERY_BACKOFF,
           while: (error) =>
@@ -4874,7 +4935,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         policy.runtimeMode === "full-access" ? [] : thread.grants,
         appThreadId === null ? null : yield* mcpServerNameFor(appThreadId),
         {
-          // External servers never receive T3's scheduler. A temporary MCP failure on a managed
+          // External servers never receive T2's scheduler. A temporary MCP failure on a managed
           // server must not silently send a follow-up outside the thread.
           denyNativeScheduler: appThreadId !== null && !connection.external,
           mcpServers,
@@ -5286,7 +5347,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         toAdd,
         Effect.fnUntraced(function* ({ server, mcp }) {
           // One start at a time: a second one beside it could connect the server twice.
-          // Its settings stay the same meanwhile: T3 reads them only when it attaches the thread.
+          // Its settings stay the same meanwhile: T2 reads them only when it attaches the thread.
           if (mcp.start === undefined || mcp.start.fiber.pollUnsafe() !== undefined) {
             // OpenCode adds one server of a directory at a time and connects it before the next, so
             // one that hangs would hold up all others. Added disabled, each connects on its own.

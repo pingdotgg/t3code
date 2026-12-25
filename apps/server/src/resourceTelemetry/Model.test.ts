@@ -1,10 +1,22 @@
-import { type DesktopElectronProcessMetric, type DesktopHostTelemetrySnapshot, type ResourceMonitorProcessSample, type ResourceMonitorSnapshotEvent, ResourceTelemetryAggregate, ResourceTelemetryProcess } from "@t2code/contracts/resourceTelemetry";
+import {
+  type DesktopElectronProcessMetric,
+  type DesktopHostTelemetrySnapshot,
+  type ResourceMonitorProcessSample,
+  type ResourceMonitorSnapshotEvent,
+  ResourceTelemetryAggregate,
+  ResourceTelemetryProcess,
+} from "@t2code/contracts/resourceTelemetry";
 import { describe, expect, it, vi } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { emptyTelemetryCounters, macAgentUsage, mergeProcesses, type MergeProcessesResult } from "./Model.ts";
+import {
+  emptyTelemetryCounters,
+  macAgentUsage,
+  mergeProcesses,
+  type MergeProcessesResult,
+} from "./Model.ts";
 
 const SERVER_PID = 100;
 const BASE_TIME_MS = DateTime.toEpochMillis(DateTime.makeUnsafe("2026-06-17T12:00:00.000Z"));

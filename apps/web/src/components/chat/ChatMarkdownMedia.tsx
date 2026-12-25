@@ -1,14 +1,35 @@
 import { projectPanelPath } from "@t2code/client-runtime/project-entry-path";
 import { mediaFileReference, mediaUrlReference } from "@t2code/client-runtime/media-reference";
-import type { AssetImageDimensions, AssetResource, SOURCE_CONTROL_MEDIA_ASSET } from "@t2code/contracts/assets";
+import type {
+  AssetImageDimensions,
+  AssetResource,
+  SOURCE_CONTROL_MEDIA_ASSET,
+} from "@t2code/contracts/assets";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
-import { isWindowsAbsolutePath, normalizeProjectPathForComparison, resolveWorkspaceFilePath } from "@t2code/shared/path";
+import {
+  isWindowsAbsolutePath,
+  normalizeProjectPathForComparison,
+  resolveWorkspaceFilePath,
+} from "@t2code/shared/path";
 import { msg, useGT, useMessages } from "gt-react";
 import { TriangleAlertIcon } from "lucide-react";
-import { createContext, memo, use, useState, type ComponentProps, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
+import {
+  createContext,
+  memo,
+  use,
+  useState,
+  type ComponentProps,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 
-import { useAssetUrlRefresh, useAssetUrlState, useShownImageAssetUrlState } from "../../assets/assetUrls";
+import {
+  useAssetUrlRefresh,
+  useAssetUrlState,
+  useShownImageAssetUrlState,
+} from "../../assets/assetUrls";
 import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import { DRIVE_COLON } from "@t2code/shared/markdownClipboard";

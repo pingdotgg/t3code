@@ -1,10 +1,11 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useContext, useEffect, useRef, useState } from "react";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Option from "effect/Option";
 import { environmentCatalog } from "../connection/catalog";
 import * as Cause from "effect/Cause";
-import { AuthOrchestrationReadScope, type EnvironmentId } from "@t2code/contracts";
+import { AuthOrchestrationReadScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { SpaceReferenceController, type SpaceSearchWindow } from "@t2code/client-runtime/spaces";
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import { spacesEnvironment } from "../state/spaces";

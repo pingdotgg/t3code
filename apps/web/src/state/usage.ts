@@ -3,14 +3,20 @@ import { AuthProvidersManageScope, AuthDiagnosticsReadScope } from "@t2code/cont
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { UsageProviderKind, UsageSummaryInput } from "@t2code/contracts/usage";
 import { refreshUsage, usageSummaryInput } from "@t2code/client-runtime/state/usage";
-import { resolveUsageAccess, unansweredUsageAccessRequests } from "@t2code/client-runtime/state/usage-access";
+import {
+  resolveUsageAccess,
+  unansweredUsageAccessRequests,
+} from "@t2code/client-runtime/state/usage-access";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, mSource, useLocale, useMessages } from "gt-react";
 import { useState } from "react";
 
 import type { MergedUsage } from "@t2code/shared/usageMerge";
-import { selectEnvironmentUsage, type EnvironmentUsageStatus } from "@t2code/client-runtime/state/usage-selection";
+import {
+  selectEnvironmentUsage,
+  type EnvironmentUsageStatus,
+} from "@t2code/client-runtime/state/usage-selection";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations } from "./presentation";
 import { serverEnvironment } from "./server";

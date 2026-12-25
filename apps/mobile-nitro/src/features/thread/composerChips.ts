@@ -1,14 +1,29 @@
-import { collectComposerModelMentions, type ComposerModelMentionOccurrence } from "@t2code/client-runtime/composer-model-mentions";
+import {
+  collectComposerModelMentions,
+  type ComposerModelMentionOccurrence,
+} from "@t2code/client-runtime/composer-model-mentions";
 import { pastedSecretReferenceFiles } from "@t2code/client-runtime/secret-request";
 import { formatAttachmentSize } from "@t2code/client-runtime/state/attachments";
 import type { ComposerContextRecord } from "@t2code/contracts/composerContext";
-import { assistantCitationLabel, collectAssistantCitations } from "@t2code/shared/assistantCitations";
+import {
+  assistantCitationLabel,
+  collectAssistantCitations,
+} from "@t2code/shared/assistantCitations";
 import { collectComposerContextReferences } from "@t2code/shared/composerContextReferences";
-import { collectComposerInlineTokens, composerMathRanges, excludeOverlappingRanges, type ComposerInlineToken } from "@t2code/shared/composerInlineTokens";
+import {
+  collectComposerInlineTokens,
+  composerMathRanges,
+  excludeOverlappingRanges,
+  type ComposerInlineToken,
+} from "@t2code/shared/composerInlineTokens";
 import { imageMimeType } from "@t2code/shared/image";
 import { resolveMarkdownFileIcon } from "@t2code/shared/markdownFileIcon";
 import { markdownMathRanges } from "@t2code/shared/markdownMath";
-import { flattenThemeColor, isDarkThemeColor, themeAccentWithContrast } from "@t2code/shared/mobileTheme";
+import {
+  flattenThemeColor,
+  isDarkThemeColor,
+  themeAccentWithContrast,
+} from "@t2code/shared/mobileTheme";
 import { fileDisplayName } from "@t2code/shared/path";
 import { videoMimeType } from "@t2code/shared/video";
 import { msg } from "gt-i18n";

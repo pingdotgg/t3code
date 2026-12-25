@@ -1,7 +1,7 @@
 import { useGT, plural, part, T } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { spaceHistoryEntries } from "@t2code/client-runtime/spaces";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceActor } from "@t2code/contracts/spaces";
 import { useState } from "react";
 

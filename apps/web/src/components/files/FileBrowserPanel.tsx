@@ -1,8 +1,10 @@
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 import { projectEntryPath, projectPanelPath } from "@t2code/client-runtime/project-entry-path";
-
 import { contextMenuSourceOf } from "../../contextMenuSource";
-import type { ContextMenuItem as TreeContextMenuItem, ContextMenuOpenContext as TreeContextMenuOpenContext } from "@pierre/trees";
+import type {
+  ContextMenuItem as TreeContextMenuItem,
+  ContextMenuOpenContext as TreeContextMenuOpenContext,
+} from "@pierre/trees";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ContextMenuSource } from "@t2code/contracts/ipc";
 import type { ProjectEntry } from "@t2code/contracts/project";
@@ -15,27 +17,33 @@ import * as Cause from "effect/Cause";
 import { T, useGT, useMessages } from "gt-react";
 import { ChevronsDownUpIcon, ChevronsUpDownIcon, Upload } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-
 import { dismissChatOverlaysIn } from "~/components/chat/dismissChatOverlaysIn";
-import { makeWorkspaceFileDropHandlers } from "~/components/chat/workspaceFileDrop";
 import { Button } from "~/components/ui/button";
 import { toastManager } from "~/components/ui/toast";
 import { useComposerHandleContext } from "~/composerHandleContext";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
-import { uploadWorkspaceFiles, type WorkspaceFileUploadProgress } from "~/lib/workspaceFileUploads";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
 import { useWorkspaceMutationRefresh } from "~/hooks/useWorkspaceMutationRefresh";
 import { useFileContextMenu, type FileContextMenuAction } from "~/fileContextMenu";
 import { readLocalApi } from "~/localApi";
 import { T2_PIERRE_ICONS } from "~/pierre-icons";
-import { PIERRE_TREE_UNSAFE_CSS, pierreTreeStyle, titleClippedPierreTreeRow } from "~/pierre-tree-theme";
-
-import { FileSearchField, RefreshFilesButton } from "./FileBrowserToolbar";
+import {
+  PIERRE_TREE_UNSAFE_CSS,
+  pierreTreeStyle,
+  titleClippedPierreTreeRow,
+} from "~/pierre-tree-theme";
 import { joinHostPath } from "./filePath";
 import { isMarkdownPreviewFile } from "./filePreviewMode";
 import { createFileTreeDragMentionController } from "./fileTreeDragMention";
-import { areAllDirectoriesExpanded, coalesceReentrantCalls, onlyChildren, readExpandedDirectories, setAllDirectoriesExpanded, writeExpandedDirectories } from "./fileTreeExpansion";
+import {
+  areAllDirectoriesExpanded,
+  coalesceReentrantCalls,
+  onlyChildren,
+  readExpandedDirectories,
+  setAllDirectoriesExpanded,
+  writeExpandedDirectories,
+} from "./fileTreeExpansion";
 import { buildFileTreePathUpdates, shouldRebuildFileTree } from "./fileTreePathReconciliation";
 import { loadFileAncestors } from "./loadFileAncestors";
 import { useDirectoryEntries } from "./useDirectoryEntries";
@@ -47,6 +55,9 @@ import { isMacPlatform } from "~/lib/utils";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { type PreviewAction, subscribePreviewAction } from "../preview/previewActionBus";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { makeWorkspaceFileDropHandlers } from "~/components/chat/workspaceFileDrop";
+import { uploadWorkspaceFiles, type WorkspaceFileUploadProgress } from "~/lib/workspaceFileUploads";
+import { FileSearchField, RefreshFilesButton } from "./FileBrowserToolbar";
 
 interface FileBrowserPanelProps {
   environmentId: EnvironmentId;
@@ -66,71 +77,6 @@ interface FileBrowserPanelProps {
 
 function treePath(entry: ProjectEntry): string {
   return entry.kind === "directory" ? `${entry.path}/` : entry.path;
-}
-
-function RefreshFilesButton(props: { isPending: boolean; onRefresh: () => void }) {
-  const gt = useGT();
-  return (
-    <SharedTooltipTrigger
-      render={
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          aria-label={gt`Refresh workspace files`}
-          onClick={props.onRefresh}
-        />
-      }
-      label={props.isPending ? gt`Refreshing…` : gt`Refresh files`}
-    >
-      <RefreshIcon refreshing={props.isPending} />
-    </SharedTooltipTrigger>
-  );
-}
-
-function FileSearchField({
-  ref,
-  ...props
-}: {
-  ariaLabel: string;
-  name: string;
-  onClose: () => void;
-  onValueChange: (value: string) => void;
-  ref: Ref<HTMLInputElement>;
-  value: string;
-}) {
-  const gt = useGT();
-  return (
-    <InputGroup variant="ghost" className="h-7 min-w-0 flex-1">
-      {/* Native search inputs clear on Escape even during IME composition. */}
-      <InputGroupInput
-        dir="ltr"
-        ref={ref}
-        type="text"
-        role="searchbox"
-        name={props.name}
-        size="sm"
-        value={props.value}
-        aria-label={props.ariaLabel}
-        placeholder={gt`Search files`}
-        data-workspace-focus-default
-        spellCheck={false}
-        onChange={(event) => props.onValueChange(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229)
-            return;
-          if (props.value || event.repeat) {
-            event.preventDefault();
-            event.stopPropagation();
-            if (props.value) props.onClose();
-            return;
-          }
-          props.onClose();
-          event.currentTarget.blur();
-        }}
-      />
-    </InputGroup>
-  );
 }
 
 function buildTreeEntries(

@@ -5,8 +5,8 @@ import {
 } from "@t2code/client-runtime/spaces";
 import { canBrowseSpaces, spacesAvailability } from "@t2code/client-runtime/state/spaces";
 import { runAtomCommand, executeAtomQuery } from "@t2code/client-runtime/state/runtime";
-import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t2code/contracts";
-import type { EnvironmentId } from "@t2code/contracts";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type {
   SpaceBlockId,
   SpaceLimits,
@@ -15,7 +15,8 @@ import type {
 } from "@t2code/contracts/spaces";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
-import { AsyncResult, type AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { environmentCatalog } from "../../connection/catalog";
 import { environmentPresentations } from "../../state/presentation";

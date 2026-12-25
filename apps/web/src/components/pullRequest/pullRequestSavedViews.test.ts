@@ -1,7 +1,10 @@
 import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
-import { pullRequestListPreferences, type PullRequestListPreferences } from "./pullRequestListPreferences";
+import {
+  pullRequestListPreferences,
+  type PullRequestListPreferences,
+} from "./pullRequestListPreferences";
 import { pullRequestSavedViewPatch } from "./pullRequestSavedViews";
 
 const preferences = {

@@ -2,7 +2,13 @@ import { assert } from "@effect/vitest";
 import type { ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import { assertBaseProjection, assertSemanticProjectionIntegrity, assertVisibleTurnItemsMirrorLocalTurnItems, field, projectionFor } from "../shared.ts";
+import {
+  assertBaseProjection,
+  assertSemanticProjectionIntegrity,
+  assertVisibleTurnItemsMirrorLocalTurnItems,
+  field,
+  projectionFor,
+} from "../shared.ts";
 import { MUSE_PERMISSION_APPROVED_FILE, MUSE_PERMISSION_DECLINED_FILE } from "./input.ts";
 
 /** Decline uses Muse Reject (abort); the command never runs and the turn can settle. */

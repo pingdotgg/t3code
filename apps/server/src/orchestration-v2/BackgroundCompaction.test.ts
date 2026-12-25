@@ -1,6 +1,22 @@
 import { describe, expect, it } from "@effect/vitest";
-import { EventId, MessageId, NodeId, ProviderSessionId, ProviderThreadId, ProviderTurnId, RunAttemptId, RunId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2DomainEvent, OrchestrationV2ProviderThread, OrchestrationV2ProviderTurnTokenUsage, OrchestrationV2Run } from "@t2code/contracts/orchestrationV2";
+import {
+  EventId,
+  MessageId,
+  NodeId,
+  ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunAttemptId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ProviderThread,
+  OrchestrationV2ProviderTurnTokenUsage,
+  OrchestrationV2Run,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -11,7 +27,16 @@ import * as Stream from "effect/Stream";
 
 import { ServerSettingsService } from "../serverSettings.ts";
 
-import { backgroundCompactionApplyReason, backgroundCompactionMatches, backgroundCompactionTokenCounts, invalidatesBackgroundCompaction, providerThreadUsageByRun, shouldPrepareBackgroundCompaction, type BackgroundCompactionSource, type PreparedBackgroundCompaction } from "./BackgroundCompaction.ts";
+import {
+  backgroundCompactionApplyReason,
+  backgroundCompactionMatches,
+  backgroundCompactionTokenCounts,
+  invalidatesBackgroundCompaction,
+  providerThreadUsageByRun,
+  shouldPrepareBackgroundCompaction,
+  type BackgroundCompactionSource,
+  type PreparedBackgroundCompaction,
+} from "./BackgroundCompaction.ts";
 import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import { ProjectionStoreV2 } from "./ProjectionStore.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";

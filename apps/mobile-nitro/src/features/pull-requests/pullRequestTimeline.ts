@@ -1,4 +1,10 @@
-import { pullRequestConversationThreads, type PullRequestActivity, type PullRequestComment, type PullRequestCommit, type PullRequestConversationThread } from "@t2code/contracts/pullRequest";
+import {
+  pullRequestConversationThreads,
+  type PullRequestActivity,
+  type PullRequestComment,
+  type PullRequestCommit,
+  type PullRequestConversationThread,
+} from "@t2code/contracts/pullRequest";
 import { orderByTime } from "@t2code/client-runtime/time-order";
 
 export type ActivityEvent =

@@ -1,5 +1,16 @@
-import { EventId, MessageId, ProjectId, ThreadId, RunId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2ThreadProjection, OrchestrationV2ThreadStreamItem, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import {
+  EventId,
+  MessageId,
+  ProjectId,
+  ThreadId,
+  RunId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
+import type {
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadStreamItem,
+  OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -7,7 +18,11 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { describe, expect } from "vite-plus/test";
-import { coalesceLiveUpdatedEvents, coalesceThreadLiveStream, makeThreadLiveEventCoalescer } from "./ThreadLiveEventCoalescer.ts";
+import {
+  coalesceLiveUpdatedEvents,
+  coalesceThreadLiveStream,
+  makeThreadLiveEventCoalescer,
+} from "./ThreadLiveEventCoalescer.ts";
 
 import { applyOrchestrationV2ProjectionEvent } from "../../../../packages/client-runtime/src/state/orchestrationV2Projection.ts";
 

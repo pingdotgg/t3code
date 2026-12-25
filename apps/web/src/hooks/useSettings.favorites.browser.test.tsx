@@ -1,8 +1,15 @@
 import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { DEFAULT_SERVER_SETTINGS, type ServerSettings, type ServerSettingsPatch } from "@t2code/contracts/settings";
-import { AVAILABLE_CONNECTION_STATE, type SupervisorConnectionState } from "@t2code/client-runtime/connection";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  type ServerSettings,
+  type ServerSettingsPatch,
+} from "@t2code/contracts/settings";
+import {
+  AVAILABLE_CONNECTION_STATE,
+  type SupervisorConnectionState,
+} from "@t2code/client-runtime/connection";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -85,7 +92,11 @@ vi.mock(import("~/state/use-atom-command"), async (original) => ({
 }));
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { ensureClientSettingsHydrated, startModelPreferencesMigration, useToggleEnvironmentModelFavorite } from "./useSettings";
+import {
+  ensureClientSettingsHydrated,
+  startModelPreferencesMigration,
+  useToggleEnvironmentModelFavorite,
+} from "./useSettings";
 
 const primaryId = EnvironmentId.make("primary");
 const remoteId = EnvironmentId.make("remote");

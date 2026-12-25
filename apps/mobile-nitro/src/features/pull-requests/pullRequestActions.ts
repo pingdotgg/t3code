@@ -1,7 +1,10 @@
-import type { PullRequestAction, PullRequestDetail, PullRequestUpdateMethod } from "@t3tools/contracts/pullRequest";
 import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
-import type { PullRequestAction, PullRequestDetail, PullRequestUpdateMethod } from "@t2code/contracts";
+import type {
+  PullRequestAction,
+  PullRequestDetail,
+  PullRequestUpdateMethod,
+} from "@t2code/contracts/pullRequest";
 import { msg, select } from "gt-i18n";
 import { useCallback, useMemo, useRef, useState } from "react";
 

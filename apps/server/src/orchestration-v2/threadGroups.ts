@@ -2,7 +2,11 @@
 import { graphemePrefix } from "@t2code/shared/graphemes";
 import * as NodeCrypto from "node:crypto";
 
-import { isListedThreadLineage, type OrchestrationV2ThreadShell, type ThreadGroup } from "@t2code/contracts/orchestrationV2";
+import {
+  isListedThreadLineage,
+  type OrchestrationV2ThreadShell,
+  type ThreadGroup,
+} from "@t2code/contracts/orchestrationV2";
 
 const NAME_MAX_LENGTH = 80;
 

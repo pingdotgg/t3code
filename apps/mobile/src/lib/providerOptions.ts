@@ -1,8 +1,16 @@
-import type { ModelCapabilities, ProviderOptionDescriptor, ProviderOptionSelection } from "@t2code/contracts/model";
+import type {
+  ModelCapabilities,
+  ProviderOptionDescriptor,
+  ProviderOptionSelection,
+} from "@t2code/contracts/model";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ServerProviderModel } from "@t2code/contracts/server";
-import { buildProviderOptionSelectionsFromDescriptors, getProviderOptionDescriptors, withImplicitFastModeDefault } from "@t2code/shared/model";
+import {
+  buildProviderOptionSelectionsFromDescriptors,
+  getProviderOptionDescriptors,
+  withImplicitFastModeDefault,
+} from "@t2code/shared/model";
 
 export function resolveProviderOptionDescriptors(input: {
   readonly capabilities: ModelCapabilities | null | undefined;

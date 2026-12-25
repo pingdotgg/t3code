@@ -1,7 +1,11 @@
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import { type M, useGT, useMessages } from "gt-react-native";
 import type { SourceControlSignInPrompt } from "@t2code/contracts/sourceControl";
-import { readHostCredentialSettings, type SourceControlAppSignIn, type SourceControlDefinition } from "@t2code/client-runtime/source-control-clients";
+import {
+  readHostCredentialSettings,
+  type SourceControlAppSignIn,
+  type SourceControlDefinition,
+} from "@t2code/client-runtime/source-control-clients";
 import * as Cause from "effect/Cause";
 import * as Clipboard from "expo-clipboard";
 import { useRef, useState } from "react";

@@ -8,13 +8,12 @@ import { memo, useEffect, useEffectEvent, useRef, useState, type RefObject } fro
 import { assistantCitationsToPlainText } from "@t2code/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@t2code/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t2code/shared/composerInlineTokens";
-
 import { RelativeTime } from "../RelativeTime";
 import type { MessageResolver } from "~/i18n/messages";
 import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection, type TextDirection } from "~/textDirection";
-import { type PromptStashEntry } from "../../promptStashStore";
+import type { PromptStashEntry } from "../../promptStashStore";
 import { ComposerBanner } from "./ComposerBanner";
 import { modelMentionKey, modelMentionKeysAtom } from "./ModelMentionChip";
 
@@ -349,6 +348,9 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
           ) : (
             entries.map((entry) => {
               const { text: snippet, direction } = stashEntrySnippet(entry, m, modelKeys);
+              const fanoutCounts = entry.recovery?.fanout
+                ? fanoutOutcomeCounts(entry.recovery.fanout)
+                : undefined;
               return (
                 <ComposerBanner.Row
                   render={<li />}

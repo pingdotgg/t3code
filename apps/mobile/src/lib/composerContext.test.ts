@@ -1,13 +1,27 @@
 import { EnvironmentId, MessageId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { ComposerContextId, type OrchestrationMessageContext } from "@t2code/contracts/composerContext";
+import {
+  ComposerContextId,
+  type OrchestrationMessageContext,
+} from "@t2code/contracts/composerContext";
 import type { ServerProviderSkill } from "@t2code/contracts/server";
-import { ComposerContextId, EnvironmentId, MessageId, ThreadId, type OrchestrationMessageContext, type ServerProviderSkill } from "@t2code/contracts";
 import { collectComposerInlineTokens } from "@t2code/shared/composerInlineTokens";
 import { markdownMathRanges } from "@t2code/shared/markdownMath";
 import { serializeAssistantCitation } from "@t2code/shared/assistantCitations";
-import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT, formatComposerContextReference, projectComposerContextForProvider } from "@t2code/shared/composerContextReferences";
+import {
+  ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+  formatComposerContextReference,
+  projectComposerContextForProvider,
+} from "@t2code/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
-import { composerContextEditorTokens, composerSkillLabels, composerContextSendBlockReason, composerMentionPath, referencedComposerContext, uploadedComposerContext, serializeComposerMessageForServer } from "./composerContext";
+import {
+  composerContextEditorTokens,
+  composerSkillLabels,
+  composerContextSendBlockReason,
+  composerMentionPath,
+  referencedComposerContext,
+  uploadedComposerContext,
+  serializeComposerMessageForServer,
+} from "./composerContext";
 import { pullRequestComposerContext } from "@t2code/client-runtime/pull-request-agent-tasks";
 
 const terminal = {

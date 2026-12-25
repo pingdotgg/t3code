@@ -3,9 +3,6 @@ import { assert, it } from "@effect/vitest";
 import {
   CheckpointId,
   CheckpointScopeId,
-  type OrchestrationV2ThreadShell,
-  type Project,
-  type RepositoryIdentity,
   CommandId,
   EventId,
   NodeId,
@@ -13,8 +10,11 @@ import {
   ProviderThreadId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+} from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
+import type { Project } from "@t2code/contracts/project";
+import type { RepositoryIdentity } from "@t2code/contracts/environment";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

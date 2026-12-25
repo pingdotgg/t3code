@@ -2,7 +2,18 @@ import { assert } from "@effect/vitest";
 import type { ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import { assertAssistantTextIncludes, assertBaseProjection, assertExecutionNodeKinds, assertNoExtraAppRunsForProviderChildren, assertRunProviderTurnCardinality, assertSemanticProjectionIntegrity, assertTurnItemTypes, assertUserMessagesInclude, projectionFor, SUBAGENT_PROMPT } from "../shared.ts";
+import {
+  assertAssistantTextIncludes,
+  assertBaseProjection,
+  assertExecutionNodeKinds,
+  assertNoExtraAppRunsForProviderChildren,
+  assertRunProviderTurnCardinality,
+  assertSemanticProjectionIntegrity,
+  assertTurnItemTypes,
+  assertUserMessagesInclude,
+  projectionFor,
+  SUBAGENT_PROMPT,
+} from "../shared.ts";
 
 export function assertCursorSubagentOutput(
   result: OrchestratorV2ScenarioResult,

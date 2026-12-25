@@ -1,9 +1,20 @@
-import { AuthMcpClientAccess, AuthMcpRegistrationError, AuthMcpTokenError, MCP_PEER_LINK_SOFTWARE_ID } from "@t2code/contracts/auth";
+import {
+  AuthMcpClientAccess,
+  AuthMcpRegistrationError,
+  AuthMcpTokenError,
+  MCP_PEER_LINK_SOFTWARE_ID,
+} from "@t2code/contracts/auth";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ExecutionEnvironmentCapabilities } from "@t2code/contracts/environment";
 import { EnvironmentHttpApi } from "@t2code/contracts/environmentHttp";
 import { managedCapabilityDenial } from "@t2code/contracts/managedPolicy";
-import { type PeerLink, type PeerLinkCreateInput, type PeerLinkName, type PeerLinkSummary, PeerLinkError } from "@t2code/contracts/peerLink";
+import {
+  type PeerLink,
+  type PeerLinkCreateInput,
+  type PeerLinkName,
+  type PeerLinkSummary,
+  PeerLinkError,
+} from "@t2code/contracts/peerLink";
 import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

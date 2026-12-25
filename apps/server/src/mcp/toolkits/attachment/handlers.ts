@@ -13,8 +13,18 @@ import * as Upload from "../../../assets/AttachmentUpload.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { isThreadManagementError, stableCommandId, threadManagementFailure } from "../../OrchestratorMcpService.ts";
-import { assertSendableThread, dispatchFailure, newCommandId, readThread, unavailable } from "../../threadAccess.ts";
+import {
+  isThreadManagementError,
+  stableCommandId,
+  threadManagementFailure,
+} from "../../OrchestratorMcpService.ts";
+import {
+  assertSendableThread,
+  dispatchFailure,
+  newCommandId,
+  readThread,
+  unavailable,
+} from "../../threadAccess.ts";
 import { AttachmentToolkit } from "./tools.ts";
 
 const attachmentSendIds = Effect.fn("mcp.attachmentSendIds")(function* (

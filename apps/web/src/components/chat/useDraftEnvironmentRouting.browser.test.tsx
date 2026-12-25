@@ -11,10 +11,13 @@ import type { ServerProvider } from "@t2code/contracts/server";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type { EnvironmentPresentation } from "../../state/environments";
-import { scopedThreadKey, scopeProjectRef, scopeThreadRef } from "@t2code/client-runtime/environment";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t2code/client-runtime/environment";
 import { createModelSelection } from "@t2code/shared/model";
 import { DEFAULT_UNIFIED_SETTINGS } from "@t2code/contracts/settings";
-import { ThreadId } from "@t2code/contracts";
 import { threadContextRecord } from "@t2code/shared/composerContextReferences";
 import { expect, it, vi } from "vite-plus/test";
 

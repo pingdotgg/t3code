@@ -1,5 +1,12 @@
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
-import { saveUsageAccess, type UsageAccessAgent, usageAccessAgentKeys, usageAccessAgents, type UsageAccessPrompt, usageAccessReadsLabel } from "@t2code/client-runtime/state/usage-access";
+import {
+  saveUsageAccess,
+  type UsageAccessAgent,
+  usageAccessAgentKeys,
+  usageAccessAgents,
+  type UsageAccessPrompt,
+  usageAccessReadsLabel,
+} from "@t2code/client-runtime/state/usage-access";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";

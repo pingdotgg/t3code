@@ -1,4 +1,4 @@
-import { NonNegativeInt } from "@t2code/contracts";
+import { NonNegativeInt } from "@t2code/contracts/baseSchemas";
 import {
   SPACE_AGENT_REVIEW_MAX_BLOCKS,
   SpaceBlockId,

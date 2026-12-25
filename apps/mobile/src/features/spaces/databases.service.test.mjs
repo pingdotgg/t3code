@@ -7,12 +7,12 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Cause from "effect/Cause";
 import * as Stream from "effect/Stream";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
+import { EnvironmentId } from "../../../../../packages/contracts/src/baseSchemas.ts";
 import {
-  EnvironmentId,
   AuthOrchestrationReadScope,
   AuthOrchestrationOperateScope,
-  WS_METHODS,
-} from "../../../../../packages/contracts/src/index.ts";
+} from "../../../../../packages/contracts/src/auth.ts";
+import { WS_METHODS } from "../../../../../packages/contracts/src/rpc.ts";
 import { SpaceBlockId } from "../../../../../packages/contracts/src/spaces.ts";
 import { createSpacesEnvironmentAtoms } from "../../../../../packages/client-runtime/src/state/spaces.ts";
 import { executeAtomQuery } from "../../../../../packages/client-runtime/src/state/runtime.ts";

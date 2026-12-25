@@ -1,6 +1,10 @@
 import { getMessages, msg, mSource } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
-import { type EnvironmentThreadShell, type PendingSubagentRequest, presentThreadShell } from "@t2code/client-runtime/state/models";
+import {
+  type EnvironmentThreadShell,
+  type PendingSubagentRequest,
+  presentThreadShell,
+} from "@t2code/client-runtime/state/models";
 import { resolveThreadAlertKinds } from "@t2code/client-runtime/state/thread-alert-kinds";
 import { isShownUnderParent } from "@t2code/client-runtime/state/threads";
 import type { AnyRouter } from "@tanstack/react-router";
@@ -11,7 +15,12 @@ import { monitorHoldsWakeCompletion } from "@t2code/shared/orchestrationV2Pendin
 import type { ClientSettings } from "@t2code/contracts/settings";
 import * as Option from "effect/Option";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { CircleAlertIcon, CircleCheckIcon, MessageCircleQuestionIcon, ShieldQuestionIcon } from "lucide-react";
+import {
+  CircleAlertIcon,
+  CircleCheckIcon,
+  MessageCircleQuestionIcon,
+  ShieldQuestionIcon,
+} from "lucide-react";
 
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
 import { resolveThreadOpenRoute } from "../lib/sideChatPane";
@@ -20,14 +29,32 @@ import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanel
 import { environmentSummaries } from "../state/presentation";
 import { environmentShell } from "../state/shell";
 import { environmentThreadShells } from "../state/threads";
-import { hasDesktopNotifications, hasNotificationSound, playNotificationSound, setNotificationBadge, threadNotificationTag, unlockNotificationAudio } from "../threadNotifications";
+import {
+  hasDesktopNotifications,
+  hasNotificationSound,
+  playNotificationSound,
+  setNotificationBadge,
+  threadNotificationTag,
+  unlockNotificationAudio,
+} from "../threadNotifications";
 import { resolveBackgroundThreadRequest } from "./backgroundThreadAnnouncement";
-import { resolveThreadListStatus, type ThreadListStatus } from "@t2code/client-runtime/state/thread-status";
-import { createThreadNotificationGate, isSnoozedForNotification, type ThreadNotificationKind, type ThreadNotificationObservation } from "./ThreadNotificationCoordinator.logic";
+import {
+  resolveThreadListStatus,
+  type ThreadListStatus,
+} from "@t2code/client-runtime/state/thread-status";
+import {
+  createThreadNotificationGate,
+  isSnoozedForNotification,
+  type ThreadNotificationKind,
+  type ThreadNotificationObservation,
+} from "./ThreadNotificationCoordinator.logic";
 import { isThreadPoppedOut, isThreadPopoutFocused, revealThreadPopout } from "../threadPopoutStore";
 import { toastManager } from "./ui/toast";
 import { selectProjectGroupingSettings } from "@t2code/client-runtime/state/project-grouping";
-import { buildSidebarProjectSnapshots, resolveSidebarProjectScope } from "../sidebarProjectGrouping";
+import {
+  buildSidebarProjectSnapshots,
+  resolveSidebarProjectScope,
+} from "../sidebarProjectGrouping";
 import { useUiStateStore } from "../uiStateStore";
 import { environmentProjects } from "../state/projects";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
@@ -212,7 +239,7 @@ export function startThreadNotifications(
     pending.clear();
     clearBadge();
   };
-  // macOS can focus T3 before Notification Center finishes delivery. Withdrawing then
+  // macOS can focus T2 before Notification Center finishes delivery. Withdrawing then
   // leaves an empty banner with no click target. Let the user open or dismiss it.
   const clearOnFocus = macDesktop ? clearBadge : clearPending;
 

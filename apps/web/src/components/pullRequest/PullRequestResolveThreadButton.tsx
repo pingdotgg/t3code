@@ -1,5 +1,9 @@
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import type { PullRequestDetailView, PullRequestRef, PullRequestConversationThread } from "@t2code/contracts/pullRequest";
+import type {
+  PullRequestDetailView,
+  PullRequestRef,
+  PullRequestConversationThread,
+} from "@t2code/contracts/pullRequest";
 import { canResolvePullRequestThread } from "@t2code/client-runtime/pull-request-editing";
 import { useMessages, msg, useGT } from "gt-react";
 import { useState } from "react";

@@ -1,4 +1,4 @@
-import type { OrchestrationV2RunStatus } from "@t2code/contracts";
+import type { OrchestrationV2RunStatus } from "@t2code/contracts/orchestrationV2";
 import type * as C from "@t2code/contracts/spaces";
 
 const TERMINAL: ReadonlySet<OrchestrationV2RunStatus> = new Set([

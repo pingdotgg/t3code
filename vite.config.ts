@@ -58,9 +58,9 @@ const RESTRICTED_IMPORT_PATHS = [
       "Import from an explicit @t2code/client-runtime/* subpath. The package has no root export.",
   },
   {
-    name: "@t3tools/contracts",
+    name: "@t2code/contracts",
     message:
-      "Import from an explicit @t3tools/contracts/* subpath. The package has no root export: a barrel loads every schema.",
+      "Import from an explicit @t2code/contracts/* subpath. The package has no root export: a barrel loads every schema.",
   },
   {
     name: "@pierre/diffs/react",
@@ -780,9 +780,9 @@ export default defineConfig({
                     "A forge's client entry is UI-only; the server reads its `shared/definition`.",
                 },
                 {
-                  group: ["@t3tools/shared/*Copy"],
+                  group: ["@t2code/shared/*Copy"],
                   message:
-                    "The server stays English without gt-i18n; import the non-Copy sibling from @t3tools/shared.",
+                    "The server stays English without gt-i18n; import the non-Copy sibling from @t2code/shared.",
                 },
               ],
             },

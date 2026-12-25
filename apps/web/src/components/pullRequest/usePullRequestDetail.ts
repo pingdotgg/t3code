@@ -3,15 +3,29 @@ import { resolvePullRequestDetailChecks } from "@t2code/client-runtime/pull-requ
 import { pullRequestPendingEditsFor } from "@t2code/client-runtime/state/pull-requests";
 import { AuthSourceControlWriteScope } from "@t2code/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
-import type { PullRequestActivity, PullRequestListEntry, PullRequestRef } from "@t2code/contracts/pullRequest";
+import type {
+  PullRequestActivity,
+  PullRequestListEntry,
+  PullRequestRef,
+} from "@t2code/contracts/pullRequest";
 import { useState } from "react";
 
 import { usePullRequestChecksRefresh } from "~/hooks/usePullRequestChecksRefresh";
 import { useServerConfigs } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
-import { newestDisplayedPullRequestSummary, newestPullRequestSummary, pullRequestEnvironment, pullRequestListEntryToSummary, useSharedPullRequestSummary } from "~/state/pullRequests";
-import { readPullRequestDetailSnapshot, resolveDisplayedPullRequestDetail, samePullRequestReadExceptStamps } from "./pullRequestDetail.logic";
+import {
+  newestDisplayedPullRequestSummary,
+  newestPullRequestSummary,
+  pullRequestEnvironment,
+  pullRequestListEntryToSummary,
+  useSharedPullRequestSummary,
+} from "~/state/pullRequests";
+import {
+  readPullRequestDetailSnapshot,
+  resolveDisplayedPullRequestDetail,
+  samePullRequestReadExceptStamps,
+} from "./pullRequestDetail.logic";
 
 // Query atoms key on JSON order, so the panel and the row prefetch must build the ref here.
 export function pullRequestPanelReference(target: {

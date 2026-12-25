@@ -30,7 +30,7 @@ describe("AcpSessionRuntime process scope", () => {
             Effect.provideService(AgentScope, {
               ...AgentScope.defaultValue(),
               wrap: ({ command, args }) =>
-                Effect.succeed({ command, args, unit: "t3code-acp.scope" }),
+                Effect.succeed({ command, args, unit: "t2code-acp.scope" }),
               stop: (_unit, options) =>
                 Deferred.succeed(stopped, options?.sigkill).pipe(Effect.asVoid),
             }),

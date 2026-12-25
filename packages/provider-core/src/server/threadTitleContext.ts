@@ -1,5 +1,9 @@
 import type { ChatAttachment } from "@t2code/contracts/chatAttachment";
-import { isCompactionCommandMessage, type OrchestrationV2Actor, type OrchestrationV2CreationSource } from "@t2code/contracts/orchestrationV2";
+import {
+  isCompactionCommandMessage,
+  type OrchestrationV2Actor,
+  type OrchestrationV2CreationSource,
+} from "@t2code/contracts/orchestrationV2";
 import { assistantCitationsToPlainText } from "@t2code/shared/assistantCitations";
 import { isAttachmentOnlyBootstrapPrompt } from "@t2code/shared/composerContextReferences";
 import { voiceMessageDuration } from "@t2code/shared/speech";

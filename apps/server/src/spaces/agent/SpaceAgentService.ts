@@ -1,9 +1,5 @@
-import {
-  CommandId,
-  MessageId,
-  type OrchestrationMessageContext,
-  ThreadId,
-} from "@t2code/contracts";
+import { CommandId, MessageId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationMessageContext } from "@t2code/contracts/composerContext";
 import * as C from "@t2code/contracts/spaces";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

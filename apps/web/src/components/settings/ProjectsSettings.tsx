@@ -16,7 +16,11 @@ import { scopeProjectSettingsGroup } from "./ProjectSettingsPanel.logic";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsScopeNotice } from "./SettingsScopeNotice";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
-import { ALL_ENVIRONMENTS_VALUE, projectScopeMenuGroups, selectEnvironmentAxis } from "./settingsScopeAxis";
+import {
+  ALL_ENVIRONMENTS_VALUE,
+  projectScopeMenuGroups,
+  selectEnvironmentAxis,
+} from "./settingsScopeAxis";
 import { textDirection } from "~/textDirection";
 
 export function ProjectsSettings() {

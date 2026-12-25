@@ -76,7 +76,7 @@ const sentBy = <E>(
         AnalyticsService.layer.pipe(
           Layer.provide(
             Layer.mergeAll(
-              ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t3-telemetry-" }),
+              ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t2-telemetry-" }),
               ConfigProvider.layer(
                 ConfigProvider.fromUnknown({
                   T2CODE_TELEMETRY_HOST: "http://localhost",
@@ -112,7 +112,7 @@ const TURN = {
   model: "custom:codex",
   rawModel: "acme-internal-model",
   commandExecutionCount: 3,
-  toolNameCounts: { Read: 2, "t3.delegate_task": 1, "mcp__acme-internal__deploy": 4 },
+  toolNameCounts: { Read: 2, "t2.delegate_task": 1, "mcp__acme-internal__deploy": 4 },
   providerCliVersion: "2.1.34",
   repo: "never listed, so never sent",
   prompt: "never listed, so never sent",
@@ -213,7 +213,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         rawModel: "acme-internal-model",
         commandExecutionCount: 3,
         // A tool name outside the closed list never leaves the device.
-        toolNameCounts: { Read: 2, "t3.delegate_task": 1 },
+        toolNameCounts: { Read: 2, "t2.delegate_task": 1 },
         providerCliVersion: "2.1.34",
       });
       assert.isUndefined(turn?.properties.repo);
@@ -492,7 +492,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         AnalyticsService.layer.pipe(
           Layer.provide(
             Layer.mergeAll(
-              ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t3-telemetry-" }),
+              ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t2-telemetry-" }),
               Layer.succeed(HostProcess.Environment, {}),
               Layer.succeed(
                 HttpClient.HttpClient,

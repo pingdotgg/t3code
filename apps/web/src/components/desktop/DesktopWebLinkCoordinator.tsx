@@ -1,7 +1,10 @@
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 
 import { scopeProjectRef, scopeThreadRef } from "@t2code/client-runtime/environment";
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";

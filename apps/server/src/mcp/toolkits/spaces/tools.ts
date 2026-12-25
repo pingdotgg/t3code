@@ -1,10 +1,10 @@
+import { McpCapabilityUnavailableError } from "@t2code/contracts/previewAutomation";
+import { OrchestratorMcpFailure } from "@t2code/contracts/orchestratorMcp";
 import {
-  McpCapabilityUnavailableError,
-  OrchestratorMcpFailure,
   SpaceContextCaptureInput,
   SpaceContextCaptureResult,
-  EnvironmentId,
-} from "@t2code/contracts";
+} from "@t2code/contracts/composerContext";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as C from "@t2code/contracts/spaces";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -21,7 +21,8 @@ import * as Favicon from "../../../project/ProjectFaviconResolver.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
-import { Tool, Toolkit } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 import * as SpacesService from "../../../spaces/SpacesService.ts";
 import { strictSpacePayload, type AdvertisedDocument } from "../../../spaces/InputCodec.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";

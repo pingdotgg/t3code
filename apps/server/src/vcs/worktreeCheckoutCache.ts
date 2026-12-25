@@ -1,7 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Git index stat data needs bigint lstat, which FileSystem lacks.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
-
 import { GitCommandError } from "@t2code/contracts/git";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Clock from "effect/Clock";
@@ -13,7 +12,6 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-
 import * as CheckoutCloner from "./CheckoutCloner.ts";
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
 import { indexEntryStat, parseIndex, restatIndex, type IndexEntryStat } from "./gitIndexStat.ts";
@@ -337,7 +335,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
   });
 
   const writeIndex = (target: string, index: Uint8Array) => {
-    const temporary = `${target}.t3-${NodeCrypto.randomUUID()}`;
+    const temporary = `${target}.t2-${NodeCrypto.randomUUID()}`;
     return Effect.uninterruptible(
       fileSystem
         .writeFile(temporary, index)

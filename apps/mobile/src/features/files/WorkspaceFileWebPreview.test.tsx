@@ -84,7 +84,7 @@ it("reports a page that iOS cut while it loaded, but no page that finished", asy
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
-  const url = "http://192.168.1.20:3773/api/assets/abc/report.html?token=t";
+  const url = "http://192.168.1.20:3772/api/assets/abc/report.html?token=t";
   const onLoadError = vi.fn();
   act(() => root.render(<WorkspaceFileWebPreview uri={url} onLoadError={onLoadError} />));
   const progress = (value: number) =>

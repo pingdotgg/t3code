@@ -1,13 +1,27 @@
 import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
-import { isListedThreadLineage, type OrchestrationV2SearchThreadsInput, type OrchestrationV2SearchThreadsResult, type OrchestrationV2ThreadFamily } from "@t2code/contracts/orchestrationV2";
-import { OrchestrationSearchThreadsInput, type OrchestrationThreadSearchMatch } from "@t2code/contracts/threadSearch";
+import {
+  isListedThreadLineage,
+  type OrchestrationV2SearchThreadsInput,
+  type OrchestrationV2SearchThreadsResult,
+  type OrchestrationV2ThreadFamily,
+} from "@t2code/contracts/orchestrationV2";
+import {
+  OrchestrationSearchThreadsInput,
+  type OrchestrationThreadSearchMatch,
+} from "@t2code/contracts/threadSearch";
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { foldSearchQuery, foldWords, messageSearchTokens, THREAD_OPEN_DEDUPE_MS, type ThreadSearchSubject } from "@t2code/shared/paletteSearch";
+import {
+  foldSearchQuery,
+  foldWords,
+  messageSearchTokens,
+  THREAD_OPEN_DEDUPE_MS,
+  type ThreadSearchSubject,
+} from "@t2code/shared/paletteSearch";
 import { foldLatinDiacritics } from "@t2code/shared/path";
 import { threadSearchPullRequests } from "@t2code/shared/threadPullRequests";
 

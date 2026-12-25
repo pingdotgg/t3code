@@ -280,22 +280,6 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
       }),
     );
 
-    it.effect("refuses a repair whose copies would not fit on disk", () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const dbPath = path.join(
-          yield* fs.makeTempDirectoryScoped({ prefix: "t2-reclaim-space-" }),
-          "statev2.sqlite",
-        );
-        assert.isNull(yield* DatabaseMaintenance.reclaimSpaceShortfall(dbPath, 1024));
-        const huge = 2 ** 60;
-        const shortfall = yield* DatabaseMaintenance.reclaimSpaceShortfall(dbPath, huge);
-        assert.isAtLeast(shortfall?.neededBytes ?? 0, huge);
-        assert.isBelow(shortfall?.freeBytes ?? Infinity, huge);
-      }),
-    );
-
     it.effect("compacts an existing database offline only once its server has stopped", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;

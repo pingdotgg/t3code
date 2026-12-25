@@ -2,7 +2,11 @@ import { speechLanguageLabel } from "@t2code/client-runtime/speech-model-search"
 import { useMessages, T, Var, msg, useGT, useLocale } from "gt-react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { listBrowserMicrophones, updateMicrophoneOrder, type BrowserMicrophone } from "../../speech/browserMicrophones";
+import {
+  listBrowserMicrophones,
+  updateMicrophoneOrder,
+  type BrowserMicrophone,
+} from "../../speech/browserMicrophones";
 import { AuthSettingsWriteScope } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { EnvironmentSpeechModel, EnvironmentSpeechStatus } from "@t2code/contracts/speech";
@@ -11,7 +15,12 @@ import { CircleAlertIcon, MicIcon, RefreshCwIcon } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
 
 import { useClientSettings } from "../../hooks/useSettings";
-import { isSystemDefaultDeviceId, microphoneOrder, preferMicrophone, preferredMicrophone } from "../../speech/microphoneOrder";
+import {
+  isSystemDefaultDeviceId,
+  microphoneOrder,
+  preferMicrophone,
+  preferredMicrophone,
+} from "../../speech/microphoneOrder";
 import { useEnvironmentLabel } from "../../state/environments";
 import { speechModelDownloadPercent } from "@t2code/shared/speech";
 import { useEnvironmentScope } from "../../state/session";

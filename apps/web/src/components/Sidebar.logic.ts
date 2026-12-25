@@ -1,14 +1,25 @@
 import { scopeThreadRef, scopedThreadKey } from "@t2code/client-runtime/environment";
-import { resolveThreadConnectionStatus, resolveThreadWorkingStartedAt } from "@t2code/client-runtime/state/models";
+import {
+  resolveThreadConnectionStatus,
+  resolveThreadWorkingStartedAt,
+} from "@t2code/client-runtime/state/models";
 import { isShownUnderParent } from "@t2code/client-runtime/state/threads";
 import { type ThreadListSection } from "@t2code/client-runtime/state/thread-list";
-import { hasUnseenCompletion, resolveThreadListStatus, type ThreadListStatusInput, waitsOnlyOnUserAction } from "@t2code/client-runtime/state/thread-status";
+import {
+  hasUnseenCompletion,
+  resolveThreadListStatus,
+  type ThreadListStatusInput,
+  waitsOnlyOnUserAction,
+} from "@t2code/client-runtime/state/thread-status";
 import { backgroundWorkHoldsCompletion } from "@t2code/shared/orchestrationV2PendingBackgroundWork";
 import { threadPullRequestSearchTerms } from "@t2code/shared/threadPullRequests";
 import * as React from "react";
 import { type M, mSource, msg } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
-import { isAtomCommandInterrupted, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  type AtomCommandResult,
+} from "@t2code/client-runtime/state/runtime";
 import { defaultAnimateLayoutChanges, type AnimateLayoutChanges } from "@dnd-kit/sortable";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t2code/contracts/environment";
@@ -16,8 +27,19 @@ import type { ContextMenuItem } from "@t2code/contracts/ipc";
 import type { ResolvedKeybindingsConfig } from "@t2code/contracts/keybindings";
 import type { SidebarProjectSortOrder, SidebarThreadSortOrder } from "@t2code/contracts/settings";
 import type * as AsyncResult from "effect/reactivity/AsyncResult";
-import { effectiveSnoozed, hasUnseenRunFailure, type ThreadSnoozeShell } from "@t2code/client-runtime/state/thread-settled";
-import { activeOrderKeyAt, getThreadSortTimestamp, pinOrderKeyBetween, planPinnedReorder, toSortableTimestamp, type ThreadSortInput } from "@t2code/client-runtime/state/thread-sort";
+import {
+  effectiveSnoozed,
+  hasUnseenRunFailure,
+  type ThreadSnoozeShell,
+} from "@t2code/client-runtime/state/thread-settled";
+import {
+  activeOrderKeyAt,
+  getThreadSortTimestamp,
+  pinOrderKeyBetween,
+  planPinnedReorder,
+  toSortableTimestamp,
+  type ThreadSortInput,
+} from "@t2code/client-runtime/state/thread-sort";
 import type { SidebarThreadSummary, Thread } from "../types";
 import { normalizeSearchText } from "../lib/utils";
 import { isLatestRunSettled } from "../session-logic";
@@ -34,7 +56,10 @@ import { isModelPickerOpen, subscribeToModelPickerVisibility } from "../modelPic
 import { shortcutModifierStore } from "../shortcutModifierState";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
-import { isRecentThreadSwitcherOpen, subscribeToRecentThreadSwitcherOpen } from "./recentThreads/recentThreadVisitsStore";
+import {
+  isRecentThreadSwitcherOpen,
+  subscribeToRecentThreadSwitcherOpen,
+} from "./recentThreads/recentThreadVisitsStore";
 
 export function shouldNavigateAfterThreadPark(input: {
   readonly threadKey: string;

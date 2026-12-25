@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { type HostStorageSummary, percentOf, summarizeHostStorage } from "@t2code/client-runtime/host-storage";
+import {
+  type HostStorageSummary,
+  percentOf,
+  summarizeHostStorage,
+} from "@t2code/client-runtime/host-storage";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { HostPressureLevel, HostResourcesSnapshot } from "@t2code/contracts/resourceTelemetry";
 import * as AsyncResult from "effect/reactivity/AsyncResult";

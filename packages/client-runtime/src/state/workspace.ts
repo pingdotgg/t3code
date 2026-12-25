@@ -4,11 +4,22 @@ import * as Atom from "effect/reactivity/Atom";
 import { mSource, msg, part, plural, type M } from "gt-i18n";
 
 import type { NetworkStatus } from "../connection/model.ts";
-import { connectionErrorText, type EnvironmentConnectionPhase, type EnvironmentPresentation } from "../connection/presentation.ts";
+import {
+  connectionErrorText,
+  type EnvironmentConnectionPhase,
+  type EnvironmentPresentation,
+} from "../connection/presentation.ts";
 import type { MarkedText } from "../errors/translatable.ts";
 import type { EnvironmentCatalogState } from "./connections.ts";
-import { createEnvironmentSummaryAtoms, type EnvironmentConnectionSummary as WorkspaceEnvironment } from "./presentation.ts";
-import { EMPTY_SHELL_STATE, type EnvironmentShellState, type EnvironmentShellSummary } from "./shell.ts";
+import {
+  createEnvironmentSummaryAtoms,
+  type EnvironmentConnectionSummary as WorkspaceEnvironment,
+} from "./presentation.ts";
+import {
+  EMPTY_SHELL_STATE,
+  type EnvironmentShellState,
+  type EnvironmentShellSummary,
+} from "./shell.ts";
 
 export type { EnvironmentConnectionSummary as WorkspaceEnvironment } from "./presentation.ts";
 

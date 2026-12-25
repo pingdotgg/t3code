@@ -4,7 +4,12 @@ import type * as Scope from "effect/Scope";
 
 import { CheckpointRef } from "@t2code/contracts/baseSchemas";
 import type { VcsInitInput } from "@t2code/contracts/git";
-import type { VcsError, VcsListRemotesResult, VcsListWorkspaceFilesResult, VcsRepositoryIdentity } from "@t2code/contracts/vcs";
+import type {
+  VcsError,
+  VcsListRemotesResult,
+  VcsListWorkspaceFilesResult,
+  VcsRepositoryIdentity,
+} from "@t2code/contracts/vcs";
 import * as VcsProcess from "./VcsProcess.ts";
 
 export const CHECKPOINT_REFS_PREFIX = "refs/t3/orchestration-v2/checkpoints";

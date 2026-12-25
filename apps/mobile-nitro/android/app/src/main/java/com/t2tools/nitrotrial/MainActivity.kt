@@ -45,7 +45,7 @@ class MainActivity : NitroActivity() {
 
   override fun onWindowFocusChanged(hasFocus: Boolean) {
     super.onWindowFocusChanged(hasFocus)
-    if (!hasFocus) HybridT3UIKit.releaseJumpModifier()
+    if (!hasFocus) HybridT2UIKit.releaseJumpModifier()
   }
 
   private fun isLaunchedFromHistory(intent: Intent?): Boolean =

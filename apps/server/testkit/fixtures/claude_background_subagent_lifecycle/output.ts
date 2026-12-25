@@ -1,10 +1,26 @@
 import { assert } from "@effect/vitest";
 import type { ThreadId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2ThreadProjection, ProviderReplayTranscript } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2ThreadProjection,
+  ProviderReplayTranscript,
+} from "@t2code/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import { assertBaseProjection, assertSemanticProjectionIntegrity, assertUserMessagesInclude, assistantTexts, backgroundNotifications, projectionFor, runTexts } from "../shared.ts";
-import { CLAUDE_BACKGROUND_SUBAGENT_LIFECYCLE_FINAL_PROMPT, CLAUDE_BACKGROUND_SUBAGENT_LIFECYCLE_LAUNCH_PROMPT, CLAUDE_BACKGROUND_SUBAGENT_LIFECYCLE_RESUME_PROMPT, CLAUDE_BACKGROUND_SUBAGENT_LIFECYCLE_STOP_PROMPT } from "./input.ts";
+import {
+  assertBaseProjection,
+  assertSemanticProjectionIntegrity,
+  assertUserMessagesInclude,
+  assistantTexts,
+  backgroundNotifications,
+  projectionFor,
+  runTexts,
+} from "../shared.ts";
+import {
+  CLAUDE_BACKGROUND_SUBAGENT_LIFECYCLE_FINAL_PROMPT,
+  CLAUDE_BACKGROUND_SUBAGENT_LIFECYCLE_LAUNCH_PROMPT,
+  CLAUDE_BACKGROUND_SUBAGENT_LIFECYCLE_RESUME_PROMPT,
+  CLAUDE_BACKGROUND_SUBAGENT_LIFECYCLE_STOP_PROMPT,
+} from "./input.ts";
 
 const AGENT_A_TASK_ID = "a1a715b7d0bdfefea";
 const AGENT_B_TASK_ID = "af44d5c14aa3ce867";

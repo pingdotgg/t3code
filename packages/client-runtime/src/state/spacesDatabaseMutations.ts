@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import {
   SpaceMutationAdmissionError,
   SpaceMutationId,
@@ -6,7 +6,7 @@ import {
 } from "@t2code/contracts/spaces";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
-import type { AtomRegistry } from "effect/reactivity";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
   executeAtomQuery,

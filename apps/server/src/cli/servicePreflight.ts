@@ -8,8 +8,15 @@ import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 
 import packageJson from "../../package.json" with { type: "json" };
-import { installedLauncherVersion, runningLauncherVersion, runServicePreflight } from "../cloud/servicePreflight.ts";
-import { decodeServiceLauncherContext, SERVICE_LAUNCHER_CONTEXT_ENV } from "../cloud/serviceProtocol.ts";
+import {
+  installedLauncherVersion,
+  runningLauncherVersion,
+  runServicePreflight,
+} from "../cloud/servicePreflight.ts";
+import {
+  decodeServiceLauncherContext,
+  SERVICE_LAUNCHER_CONTEXT_ENV,
+} from "../cloud/serviceProtocol.ts";
 import { databaseLiveBytes } from "../persistence/databaseMigrationHead.ts";
 import { migrationPrefetchBytes } from "../persistence/Migrations.ts";
 import { AGENT_THREAD_ENV } from "../preview/PortScanner.ts";

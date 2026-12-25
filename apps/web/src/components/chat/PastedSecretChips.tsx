@@ -1,7 +1,16 @@
-import { pastedSecretNameProblem, secretRequestPrivacyNote } from "@t2code/client-runtime/secret-request";
+import {
+  pastedSecretNameProblem,
+  secretRequestPrivacyNote,
+} from "@t2code/client-runtime/secret-request";
 import type { SecretReference } from "@t2code/contracts/secretReference";
 import { T, useGT, useMessages } from "gt-react";
-import { ChevronDownIcon, EyeIcon, EyeOffIcon, KeyRoundIcon, TriangleAlertIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  EyeIcon,
+  EyeOffIcon,
+  KeyRoundIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
 import { useState } from "react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";

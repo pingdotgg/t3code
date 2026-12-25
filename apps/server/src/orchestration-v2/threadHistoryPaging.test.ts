@@ -1,10 +1,36 @@
-import { MessageId, NodeId, RunId, RuntimeRequestId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2ProjectedTurnItem, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import {
+  MessageId,
+  NodeId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
+import type {
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
-import { buildBoundedThreadProjection, deferWorkHistoryRows, boundedTimelineEncodedBytes, computeLatestLocalTurnOrdinal, decodeThreadHistoryCursor, encodeThreadHistoryCursor, OLDER_THREAD_HISTORY_PAGE_POLICY, projectedRowBoundedSnapshotEncodedBytes, projectedRowEncodedBytes, selectDeferredWorkPage, selectHistoryPageFromCursor, selectRecentTimelineWindow, selectTurnFoldCandidateRuns, type SelectTimelinePageResult, THREAD_HISTORY_PAGE_POLICY } from "./threadHistoryPaging.ts";
+import {
+  buildBoundedThreadProjection,
+  deferWorkHistoryRows,
+  boundedTimelineEncodedBytes,
+  computeLatestLocalTurnOrdinal,
+  decodeThreadHistoryCursor,
+  encodeThreadHistoryCursor,
+  OLDER_THREAD_HISTORY_PAGE_POLICY,
+  projectedRowBoundedSnapshotEncodedBytes,
+  projectedRowEncodedBytes,
+  selectDeferredWorkPage,
+  selectHistoryPageFromCursor,
+  selectRecentTimelineWindow,
+  selectTurnFoldCandidateRuns,
+  type SelectTimelinePageResult,
+  THREAD_HISTORY_PAGE_POLICY,
+} from "./threadHistoryPaging.ts";
 import { projectThreadProjectionForWire } from "./WireProjection.ts";
 
 const NOW = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");

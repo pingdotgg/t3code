@@ -1,11 +1,26 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
-import { canHideHostPressureUntilClear, type HostPressureHide, hideHostPressure, hostPressureExplanation, hostPressureSummary, hostPressureTitle, macOSMemoryMessage, shownHostPressureKinds } from "@t2code/client-runtime/host-pressure-dismissals";
+import {
+  canHideHostPressureUntilClear,
+  type HostPressureHide,
+  hideHostPressure,
+  hostPressureExplanation,
+  hostPressureSummary,
+  hostPressureTitle,
+  macOSMemoryMessage,
+  shownHostPressureKinds,
+} from "@t2code/client-runtime/host-pressure-dismissals";
 import { hostReportsMoveBlockers, threadCanMoveNow } from "@t2code/client-runtime/state/peerLinks";
 import { isAtomCommandInterrupted } from "@t2code/client-runtime/state/runtime";
 import type { EnvironmentId, RunId } from "@t2code/contracts/baseSchemas";
-import { HOST_PRESSURE_KINDS, hostPressureRanking, type HostPressure, type HostPressureAgent, type HostPressureKind } from "@t2code/contracts/resourceTelemetry";
+import {
+  HOST_PRESSURE_KINDS,
+  hostPressureRanking,
+  type HostPressure,
+  type HostPressureAgent,
+  type HostPressureKind,
+} from "@t2code/contracts/resourceTelemetry";
 import { formatBytes } from "@t2code/shared/formatBytes";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useMessages } from "gt-react-native";

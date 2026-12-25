@@ -1,5 +1,13 @@
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
-import type { IssueListCursors, IssueListEntry, IssueListProjectError, IssueListResult, IssueListSort, IssueScopeRef, IssueTrackerSummary } from "@t2code/contracts/issue";
+import type {
+  IssueListCursors,
+  IssueListEntry,
+  IssueListProjectError,
+  IssueListResult,
+  IssueListSort,
+  IssueScopeRef,
+  IssueTrackerSummary,
+} from "@t2code/contracts/issue";
 import type { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 
 import { splitsSurrogatePair } from "@t2code/shared/assistantCitations";

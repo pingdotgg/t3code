@@ -1,14 +1,26 @@
-import { EnvironmentId, ForwardCompatibleArray } from "@t2code/contracts/baseSchemas";
-import { ComposerContextRecord } from "@t2code/contracts/composerContext";
-import { ChatAttachment, RunId, MessageId, ThreadId, SpaceContextSelector } from "@t2code/contracts";
-import { FanoutRecovery, type FanoutOutcome } from "./lib/composerFanout";
-import { collectComposerContextReferences, toKindScopedComposerContextId } from "@t2code/shared/composerContextReferences";
+import {
+  EnvironmentId,
+  ForwardCompatibleArray,
+  RunId,
+  MessageId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
+import { ComposerContextRecord, SpaceContextSelector } from "@t2code/contracts/composerContext";
+import {
+  collectComposerContextReferences,
+  toKindScopedComposerContextId,
+} from "@t2code/shared/composerContextReferences";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
-
-import { PersistedComposerFileAttachment, PersistedComposerImageAttachment, PersistedComposerContext } from "./composerDraftStore";
+import {
+  PersistedComposerFileAttachment,
+  PersistedComposerImageAttachment,
+  PersistedComposerContext,
+} from "./composerDraftStore";
 import { removeInlineContextReference } from "@t2code/client-runtime/composer-editor/inline-context-references";
 import { createMemoryStorage, type StateStorage } from "./lib/storage";
+import { ChatAttachment } from "@t2code/contracts/chatAttachment";
+import { FanoutRecovery, type FanoutOutcome } from "./lib/composerFanout";
 
 export const PROMPT_STASH_STORAGE_KEY = "t2code:prompt-stash:v2";
 const LEGACY_PROMPT_STASH_STORAGE_KEY = "t2code:prompt-stash:v1";

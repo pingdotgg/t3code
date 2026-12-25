@@ -6,13 +6,15 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SelectionRow } from "../../components/ui/SelectionRow";
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
 import { shouldCheckoutNewTaskBranch } from "./new-task-context-presentation";
+import type { VcsRef } from "@t2code/client-runtime/state/vcs";
 import { AuthSourceControlWriteScope } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t2code/contracts/server";
-import type { VcsRef } from "@t2code/client-runtime/state/vcs";
-import { AuthSourceControlWriteScope, resolveEnvironmentMachineKind, type EnvironmentId } from "@t2code/contracts";
 import { LegendList } from "@legendapp/list/react-native";
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import * as Haptics from "expo-haptics";
 import { useNavigation } from "@react-navigation/native";
 import { T, useGT, useMessages, Var } from "gt-react-native";
@@ -44,7 +46,10 @@ import { setPendingConnectionError } from "../../state/use-remote-environment-re
 import { useEnvironmentPresentation } from "../../state/presentation";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import { ConnectionStatusDot } from "../connection/ConnectionStatusDot";
-import { ConnectionDiagnosisDetails, useConnectionDiagnosis } from "../connection/ConnectionDiagnosisDetails";
+import {
+  ConnectionDiagnosisDetails,
+  useConnectionDiagnosis,
+} from "../connection/ConnectionDiagnosisDetails";
 import { environmentStatusText } from "../connection/environmentStatusText";
 
 const BRANCH_SEARCH_DEBOUNCE_MS = 150;

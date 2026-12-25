@@ -10,7 +10,10 @@ import { isElectron } from "~/env";
 import { isPreviewSupportedInRuntime } from "~/previewStateStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
-import { readEnvironmentSupportsServerBrowser, useEnvironmentSupportsServerBrowser } from "~/state/entities";
+import {
+  readEnvironmentSupportsServerBrowser,
+  useEnvironmentSupportsServerBrowser,
+} from "~/state/entities";
 import { readPreparedConnection } from "~/state/session";
 
 import { readPreviewHostConnected, usePreviewHostConnected } from "./previewHost";

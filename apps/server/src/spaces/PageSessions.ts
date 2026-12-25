@@ -1,4 +1,4 @@
-import { ThreadId } from "@t2code/contracts";
+import { ThreadId } from "@t2code/contracts/baseSchemas";
 import * as C from "@t2code/contracts/spaces";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

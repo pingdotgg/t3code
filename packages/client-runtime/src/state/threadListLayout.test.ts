@@ -8,7 +8,20 @@ import { previewThreads } from "../threadRowPreviewThreads.ts";
 import { threadGroupEditTargets } from "./threadGroups.ts";
 import { sortActiveThreadsByOrderKey } from "./threadSort.ts";
 // Import through the same entry as the apps so threadList.ts initializes before threadListLayout.ts.
-import { buildThreadListItems, buildThreadListRowItems, changeThreadSwipe, DEFAULT_THREAD_SWIPES, getThreadListOrderedSection, partitionThreadList, resolveThreadGroupHeadingAction, resolveThreadSwipeButtons, threadGroupHeadingsEqual, threadListRowsAreEqual, threadTitleActions, type ThreadListItem } from "./threadList.ts";
+import {
+  buildThreadListItems,
+  buildThreadListRowItems,
+  changeThreadSwipe,
+  DEFAULT_THREAD_SWIPES,
+  getThreadListOrderedSection,
+  partitionThreadList,
+  resolveThreadGroupHeadingAction,
+  resolveThreadSwipeButtons,
+  threadGroupHeadingsEqual,
+  threadListRowsAreEqual,
+  threadTitleActions,
+  type ThreadListItem,
+} from "./threadList.ts";
 
 const NOW = "2026-06-02T00:00:00.000Z";
 const [pinned, active, working, settledOpen, settledOther] = previewThreads({

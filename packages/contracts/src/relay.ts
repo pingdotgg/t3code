@@ -1081,7 +1081,7 @@ const RelayHealthGroup = HttpApiGroup.make("health")
   .annotate(OpenApi.Description, "Service health and readiness.");
 
 /**
- * The relay's signed mint key manifests (`t3-relay-key-manifest+jwt`), oldest generation first.
+ * The relay's signed mint key manifests (`t2-relay-key-manifest+jwt`), oldest generation first.
  * Each is signed by a key of the generation before it; environments advance through them from the
  * key they pinned at link time, and keys a manifest omits are retired. Environments skip entries
  * that are not compact JWS strings, so later formats can be added beside them.

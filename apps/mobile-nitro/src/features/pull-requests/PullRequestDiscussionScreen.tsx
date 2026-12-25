@@ -1,8 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import { pullRequestConversationThreads, type PullRequestThreadComment } from "@t2code/contracts/pullRequest";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
-import { pullRequestConversationThreads, type PullRequestThreadComment } from "@t2code/contracts";
+import {
+  pullRequestConversationThreads,
+  type PullRequestThreadComment,
+} from "@t2code/contracts/pullRequest";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";

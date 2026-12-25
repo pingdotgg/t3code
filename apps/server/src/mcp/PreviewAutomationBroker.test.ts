@@ -4,7 +4,13 @@ import * as Layer from "effect/Layer";
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { PreviewTabId } from "@t2code/contracts/preview";
-import { PreviewAutomationClientDisconnectedError, SERVER_BROWSER_AUTOMATION_CLIENT_ID, type PreviewAutomationHost, type PreviewAutomationRequest, type PreviewAutomationStreamEvent } from "@t2code/contracts/previewAutomation";
+import {
+  PreviewAutomationClientDisconnectedError,
+  SERVER_BROWSER_AUTOMATION_CLIENT_ID,
+  type PreviewAutomationHost,
+  type PreviewAutomationRequest,
+  type PreviewAutomationStreamEvent,
+} from "@t2code/contracts/previewAutomation";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";

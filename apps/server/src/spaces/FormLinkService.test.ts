@@ -1,13 +1,15 @@
 import { assert, it } from "@effect/vitest";
 import {
   SPACE_PAGE_SHARE_ASSET_ROUTE,
+  SPACE_PAGE_SHARE_PAGE_ROUTE,
+  SPACE_PAGE_SHARE_TTL_MS,
+} from "@t2code/contracts/spacePageShare";
+import {
   SPACE_PAGE_SHARE_DATABASE_QUERY_ROUTE,
   SPACE_PAGE_SHARE_DATABASE_ROUTE,
   SPACE_PAGE_SHARE_DATABASE_ROW_ROUTE,
-  SPACE_PAGE_SHARE_FORM_ROUTE,
-  SPACE_PAGE_SHARE_PAGE_ROUTE,
-  SPACE_PAGE_SHARE_TTL_MS,
-} from "@t2code/contracts";
+} from "@t2code/contracts/spacePageShareDatabase";
+import { SPACE_PAGE_SHARE_FORM_ROUTE } from "@t2code/contracts/spacePageShareForm";
 import * as C from "@t2code/contracts/spaces";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

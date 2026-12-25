@@ -1,7 +1,10 @@
 import { msg } from "gt-i18n";
 import { MarkedText, translatableMessage } from "../errors/translatable.ts";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
-import { ORCHESTRATION_PROTOCOL_VERSION, type ExecutionEnvironmentDescriptor } from "@t2code/contracts/environment";
+import {
+  ORCHESTRATION_PROTOCOL_VERSION,
+  type ExecutionEnvironmentDescriptor,
+} from "@t2code/contracts/environment";
 import { WS_METHODS } from "@t2code/contracts/rpc";
 import type { ServerSelfUpdateInput, ServerSelfUpdateResult } from "@t2code/contracts/server";
 import * as Duration from "effect/Duration";
@@ -20,11 +23,21 @@ import * as Socket from "effect/socket/Socket";
 
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import { makeWsRpcProtocolClient, PING_TIMEOUT } from "../rpc/protocol.ts";
-import { isLegacyUpdateHandoffLoss, localizeServerSelfUpdateError, resolveServerUpdateProgressResult } from "../state/server.ts";
+import {
+  isLegacyUpdateHandoffLoss,
+  localizeServerSelfUpdateError,
+  resolveServerUpdateProgressResult,
+} from "../state/server.ts";
 import * as RelayEnvironmentDiscovery from "../relay/discovery.ts";
 import * as ConnectionResolver from "./resolver.ts";
 import * as EnvironmentRegistry from "./registry.ts";
-import { connectionRoutes, hasRelayRoute, routeEntry, routeHttpBaseUrl, usableRoutes } from "./routes.ts";
+import {
+  connectionRoutes,
+  hasRelayRoute,
+  routeEntry,
+  routeHttpBaseUrl,
+  usableRoutes,
+} from "./routes.ts";
 
 // A v1 host restarting into v2 runs migrations before its descriptor answers again.
 const OUTDATED_HOST_RESTART_TIMEOUT = Duration.minutes(4);

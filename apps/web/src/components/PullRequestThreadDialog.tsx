@@ -1,6 +1,9 @@
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
-import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 
 import { useDebouncedValue } from "@tanstack/react-pacer";
@@ -8,18 +11,33 @@ import { useRef, useState } from "react";
 import { T, useGT, Var, select, part, useMessages } from "gt-react";
 import { changeRequestTermKind } from "./pullRequest/changeRequestTerm";
 
-import { readCachedPullRequestResolution, usePreparePullRequestThreadAction, usePullRequestResolutionState } from "~/state/sourceControlActions";
+import {
+  readCachedPullRequestResolution,
+  usePreparePullRequestThreadAction,
+  usePullRequestResolutionState,
+} from "~/state/sourceControlActions";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { parsePullRequestReference } from "@t2code/client-runtime/pull-request-link-input";
-import { getSourceControlPresentation, getSourceControlPresentationForKind } from "~/sourceControlPresentation";
+import {
+  getSourceControlPresentation,
+  getSourceControlPresentationForKind,
+} from "~/sourceControlPresentation";
 import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
 import { useEnvironmentQuery } from "~/state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { vcsEnvironment } from "~/state/vcs";
 import { offHeadPullRequestCheckoutToast } from "./pullRequest/pullRequestCheckoutToast";
 import { Button } from "./ui/button";
-import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "./ui/dialog";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "./ui/dialog";
 import { Input } from "./ui/input";
 import { Spinner } from "./ui/spinner";
 import { toastManager } from "./ui/toast";

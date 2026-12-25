@@ -1,4 +1,8 @@
-import { OpenRouterSignInError, type OpenRouterSignIn as SignIn, type OpenRouterSignInStatus } from "@t2code/contracts/speech";
+import {
+  OpenRouterSignInError,
+  type OpenRouterSignIn as SignIn,
+  type OpenRouterSignInStatus,
+} from "@t2code/contracts/speech";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";

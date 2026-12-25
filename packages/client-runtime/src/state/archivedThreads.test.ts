@@ -6,7 +6,10 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "vite-plus/test";
 
-import { createArchivedThreadSnapshotsAtomFamily, makeArchivedThreadsEnvironmentKey } from "./archivedThreads.ts";
+import {
+  createArchivedThreadSnapshotsAtomFamily,
+  makeArchivedThreadsEnvironmentKey,
+} from "./archivedThreads.ts";
 import { v2Project, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 
 describe("archived delegated tasks follow their parent on another machine", () => {

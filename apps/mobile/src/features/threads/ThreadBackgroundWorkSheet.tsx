@@ -3,12 +3,18 @@ import { StackActions, useNavigation, type StaticScreenProps } from "@react-navi
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import { subagentCardDetail } from "@t2code/client-runtime/state/subagent-display";
 import { presentPendingBackgroundWork } from "@t2code/client-runtime/state/thread-execution";
-import { subagentThreadTarget, type SubagentThreadTarget } from "@t2code/client-runtime/state/thread-subagents";
+import {
+  subagentThreadTarget,
+  type SubagentThreadTarget,
+} from "@t2code/client-runtime/state/thread-subagents";
 import { pullRequestAuthorPriority } from "@t2code/client-runtime/thread-pull-requests";
 import { commandDisplayText } from "@t2code/client-runtime/work-log/command-label";
 import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
-import { isPullRequestWatchTask, pullRequestWatchTaskId } from "@t2code/shared/orchestrationV2PendingBackgroundWork";
+import {
+  isPullRequestWatchTask,
+  pullRequestWatchTaskId,
+} from "@t2code/shared/orchestrationV2PendingBackgroundWork";
 import * as Haptics from "expo-haptics";
 import { T, Var, useGT, useMessages, plural, part } from "gt-react-native";
 import { useState, type ReactNode } from "react";
@@ -27,7 +33,11 @@ import { useReconciledThreadPullRequests } from "../../state/pull-request-observ
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
 import { PullRequestDiffStats } from "../pull-requests/PullRequestPresentation";
 import { pullRequestListReviewStatus } from "../pull-requests/pullRequestList";
-import { pullRequestChecksStatus, pullRequestConflict, pullRequestStatus } from "../pull-requests/pullRequestStatus";
+import {
+  pullRequestChecksStatus,
+  pullRequestConflict,
+  pullRequestStatus,
+} from "../pull-requests/pullRequestStatus";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useSubagentElapsed } from "./ThreadAgentsSheet";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";

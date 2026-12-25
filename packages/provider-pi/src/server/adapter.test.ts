@@ -1,9 +1,24 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { CheckpointId, EnvironmentId, MessageId, NodeId, ProviderSessionId, ProviderThreadId, ProviderTurnId, ThreadId } from "@t2code/contracts/baseSchemas";
+import {
+  CheckpointId,
+  EnvironmentId,
+  MessageId,
+  NodeId,
+  ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
 import { ChatAttachmentId, type ChatAttachment } from "@t2code/contracts/chatAttachment";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
-import { type OrchestrationV2ProviderThread, type OrchestrationV2ProviderTurn, type OrchestrationV2Subagent, type OrchestrationV2TurnItem, OrchestrationV2UserInputQuestion } from "@t2code/contracts/orchestrationV2";
+import {
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2TurnItem,
+  OrchestrationV2UserInputQuestion,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
@@ -38,9 +53,29 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { turnItemOutputText } from "../../../client-runtime/src/work-log/itemDetail.ts";
 import { PI_PROVIDER } from "./adapter.ts";
-import { FAKE_SESSION_FILE, type FakePi, PI_COMPACTING_PROMPT_ERROR, PI_INSTANCE_ID, at, makeFakeChildHandle, makeFakePi, makeFakePiAdapter, makeSessionTreeFake, pi, piRef, recordedIdleState, sessionMessage, textResult } from "./fakePi.testkit.ts";
+import {
+  FAKE_SESSION_FILE,
+  type FakePi,
+  PI_COMPACTING_PROMPT_ERROR,
+  PI_INSTANCE_ID,
+  at,
+  makeFakeChildHandle,
+  makeFakePi,
+  makeFakePiAdapter,
+  makeSessionTreeFake,
+  pi,
+  piRef,
+  recordedIdleState,
+  sessionMessage,
+  textResult,
+} from "./fakePi.testkit.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
-import { PI_T2_COMPACTION_POINT_COMMAND, PI_T2_COMPACTION_POINT_STATUS, PI_T2_PREPARED_COMPACTION_COMMAND, PI_T2_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
+import {
+  PI_T2_COMPACTION_POINT_COMMAND,
+  PI_T2_COMPACTION_POINT_STATUS,
+  PI_T2_PREPARED_COMPACTION_COMMAND,
+  PI_T2_SERVICE_TIER_COMMAND,
+} from "./mcpExtensionSource.ts";
 import { makePiRpcConnection, PiRpcTimeoutError } from "./rpc.ts";
 
 const layerTest = AdapterHarness.testLayer();
@@ -2381,7 +2416,7 @@ describe("PiAdapter", () => {
       );
       assert.deepEqual(forkedEntries(), ["u3"]);
 
-      // An adopted wake precedes its T3 turn, but follows turn 1 and its steer.
+      // An adopted wake precedes its T2 turn, but follows turn 1 and its steer.
       fake.queueEntries(UNCAPTURED_TREE);
       yield* rollBackToFirst(uncapturedTurns(id));
       assert.deepEqual(forkedEntries(), ["u3", "u2"]);
@@ -4041,7 +4076,7 @@ describe("PiRpc framing", () => {
       const push = (text: string) =>
         Queue.offer(stdout, new TextEncoder().encode(text)).pipe(Effect.asVoid);
       yield* push(
-        '{"id":"t3-0","type":"response","command":"get_entries","success":true,"data":{"entries":[{"text":"',
+        '{"id":"t2-0","type":"response","command":"get_entries","success":true,"data":{"entries":[{"text":"',
       );
       const chunk = new TextEncoder().encode("x".repeat(8 * 1024 * 1024));
       for (let i = 0; i < 32; i++) yield* Queue.offer(stdout, chunk);

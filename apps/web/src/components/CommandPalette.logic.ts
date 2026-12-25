@@ -1,16 +1,45 @@
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import { resolveThreadActivityTimestamp } from "@t2code/client-runtime/state/thread-sort";
-import { foldSearchQuery, isMessagePhraseMatch, isWholeNameMatch, PALETTE_SECONDARY_LIMIT, PALETTE_THREAD_LIMIT, projectSearchPathTerm, rankSearchGroups, scoreSearchTerms, scoreThreadSearch, type SearchMatchHint, type SearchRange, type ThreadSearchSubject } from "@t2code/shared/paletteSearch";
-import { filterSearchableThreads, insertLead, threadSearchSubject } from "@t2code/client-runtime/state/thread-search";
+import {
+  foldSearchQuery,
+  isMessagePhraseMatch,
+  isWholeNameMatch,
+  PALETTE_SECONDARY_LIMIT,
+  PALETTE_THREAD_LIMIT,
+  projectSearchPathTerm,
+  rankSearchGroups,
+  scoreSearchTerms,
+  scoreThreadSearch,
+  type SearchMatchHint,
+  type SearchRange,
+  type ThreadSearchSubject,
+} from "@t2code/shared/paletteSearch";
+import {
+  filterSearchableThreads,
+  insertLead,
+  threadSearchSubject,
+} from "@t2code/client-runtime/state/thread-search";
 import type { CommandPaletteLinkedThreads } from "../commandPaletteBus";
 import type { DraftId } from "../composerDraftStore";
 import type { ShortcutMatchContext } from "../keybindings";
-import { addProjectRemoteSourceLabel, addProjectRemoteSourcePathHint, buildAddProjectRemoteSourceReadiness, type AddProjectRemoteSource, type AddProjectRemoteSourceReadiness } from "@t2code/client-runtime/operations/projects";
+import {
+  addProjectRemoteSourceLabel,
+  addProjectRemoteSourcePathHint,
+  buildAddProjectRemoteSourceReadiness,
+  type AddProjectRemoteSource,
+  type AddProjectRemoteSourceReadiness,
+} from "@t2code/client-runtime/operations/projects";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef, EnvironmentMachineKind } from "@t2code/contracts/environment";
 import type { FilesystemBrowseEntry } from "@t2code/contracts/filesystem";
-import { type KeybindingCommand, THREAD_JUMP_KEYBINDING_COMMANDS } from "@t2code/contracts/keybindings";
-import type { SourceControlDiscoveryResult, SourceControlRepositoryInfo } from "@t2code/contracts/sourceControl";
+import {
+  type KeybindingCommand,
+  THREAD_JUMP_KEYBINDING_COMMANDS,
+} from "@t2code/contracts/keybindings";
+import type {
+  SourceControlDiscoveryResult,
+  SourceControlRepositoryInfo,
+} from "@t2code/contracts/sourceControl";
 import { filterFilesystemBrowseEntries } from "@t2code/client-runtime/state/filesystem";
 import { type ReactNode } from "react";
 import { mSource, msg } from "gt-react";

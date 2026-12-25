@@ -1,13 +1,13 @@
 import { assert, it } from "@effect/vitest";
+import { SPACE_PAGE_SHARE_ASSET_ROUTE } from "@t2code/contracts/spacePageShare";
 import {
-  SPACE_PAGE_SHARE_ASSET_ROUTE,
   SPACE_PAGE_SHARE_DATABASE_QUERY_ROUTE,
   SPACE_PAGE_SHARE_DATABASE_ROUTE,
   SPACE_PAGE_SHARE_DATABASE_ROW_ROUTE,
   SpaceSharedDatabase,
   SpaceSharedDatabaseRowPage,
   SpaceSharedDatabaseWindow,
-} from "@t2code/contracts";
+} from "@t2code/contracts/spacePageShareDatabase";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

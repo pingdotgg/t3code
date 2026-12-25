@@ -6,7 +6,11 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { readAloudController } from "../../speech/readAloud";
-import { readAloudAway, returnToReadAloud, subscribeReadAloudAway } from "../../speech/readAloudHighlight";
+import {
+  readAloudAway,
+  returnToReadAloud,
+  subscribeReadAloudAway,
+} from "../../speech/readAloudHighlight";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";

@@ -2,10 +2,27 @@ import { useAtomValue } from "@effect/atom-react";
 import { FORK_UNAVAILABLE } from "@t2code/client-runtime/state/composer-dispatch";
 import { threadRuntimeIsActive } from "@t2code/client-runtime/state/models";
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
-import { type AtomCommandResult, isAtomCommandInterrupted, isAtomCommandOutcomeUnknown, runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  isAtomCommandOutcomeUnknown,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
 import { deriveThreadTitleSeed } from "@t2code/client-runtime/operations";
-import { type CodexFeedbackSubmission, resolveLatestForkTarget, submitCodexFeedback } from "@t2code/client-runtime/state/threads";
-import { FORGET_SIDE_CHAT_ATTEMPT, FORGET_SIDE_CHAT_WARNING, SIDE_CHAT_UNCONFIRMED, makeUnconfirmedSideChatForks, sideChatHasStarted, sideChatTurnKey } from "@t2code/client-runtime/unconfirmed-side-chat-fork";
+import {
+  type CodexFeedbackSubmission,
+  resolveLatestForkTarget,
+  submitCodexFeedback,
+} from "@t2code/client-runtime/state/threads";
+import {
+  FORGET_SIDE_CHAT_ATTEMPT,
+  FORGET_SIDE_CHAT_WARNING,
+  SIDE_CHAT_UNCONFIRMED,
+  makeUnconfirmedSideChatForks,
+  sideChatHasStarted,
+  sideChatTurnKey,
+} from "@t2code/client-runtime/unconfirmed-side-chat-fork";
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
 import { CommandId, MessageId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ChatAttachment } from "@t2code/contracts/chatAttachment";
@@ -27,8 +44,16 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { randomUUID, t2Platform } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
-import { armLiveActivityForThread, isCurrentQueuedRunEdit, useQueuedRunEdit } from "../../state/threadRun.ts";
-import { environmentThreadDetails, environmentThreadShells, threadEnvironment } from "../../state/threads.ts";
+import {
+  armLiveActivityForThread,
+  isCurrentQueuedRunEdit,
+  useQueuedRunEdit,
+} from "../../state/threadRun.ts";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  threadEnvironment,
+} from "../../state/threads.ts";
 
 const NO_SHELL = Atom.make(null);
 const SHELL_WAIT_MS = 2_000;

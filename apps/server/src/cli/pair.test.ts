@@ -24,13 +24,24 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
-import { CliError } from "effect/cli";
+import * as CliError from "effect/cli/CliError";
 import { runCliWith } from "../binCli.ts";
-import { SERVICE_LAUNCHER_CONTEXT_ENV, SERVICE_LAUNCHER_PROTOCOL } from "../cloud/serviceProtocol.ts";
-import { DevServerNotProxiableError, ServePortOccupiedError, resolveTailscaleLocalTarget } from "./pair.ts";
+import {
+  SERVICE_LAUNCHER_CONTEXT_ENV,
+  SERVICE_LAUNCHER_PROTOCOL,
+} from "../cloud/serviceProtocol.ts";
+import {
+  DevServerNotProxiableError,
+  ServePortOccupiedError,
+  resolveTailscaleLocalTarget,
+} from "./pair.ts";
 import { buildPairingAppLink } from "@t2code/shared/remote";
 import * as ServiceLauncherClient from "../cloud/serviceLauncherClient.ts";
-import { makePersistedServerRuntimeState, persistServerRuntimeState, type PersistedServerRuntimeState } from "../serverRuntimeState.ts";
+import {
+  makePersistedServerRuntimeState,
+  persistServerRuntimeState,
+  type PersistedServerRuntimeState,
+} from "../serverRuntimeState.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";

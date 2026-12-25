@@ -6,22 +6,37 @@ import { Radio as RadioPrimitive } from "@base-ui/react/radio";
 import { CheckIcon, ChevronDownIcon } from "lucide-react";
 import { useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { acpRegistryAgentConfig } from "@t3tools/client-runtime/acp-agents";
-import { NEW_PROVIDER_DEFINITIONS, newProviderInstance, newProviderInstanceId, newProviderInstanceIdProblem, takenProviderInstanceIds } from "@t3tools/client-runtime/new-provider";
-import type { AcpRegistrySearchAgent } from "@t3tools/contracts/acpRegistry";
-import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
-import { ProviderInstanceId, ProviderDriverKind, type ProviderInstanceEnvironmentVariable } from "@t3tools/contracts/providerInstance";
-import { deriveAvailableInstanceId, deriveInstanceId } from "@t2code/client-runtime/provider-instance-ids";
+import {
+  deriveAvailableInstanceId,
+  deriveInstanceId,
+} from "@t2code/client-runtime/provider-instance-ids";
+import { acpRegistryAgentConfig } from "@t2code/client-runtime/acp-agents";
+import {
+  NEW_PROVIDER_DEFINITIONS,
+  newProviderInstance,
+  newProviderInstanceId,
+  newProviderInstanceIdProblem,
+  takenProviderInstanceIds,
+} from "@t2code/client-runtime/new-provider";
 import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import type { ProviderClientDefinition } from "@t2code/provider-core/client";
-import { type AcpRegistrySearchAgent, AuthProvidersManageScope, ProviderInstanceId, ProviderDriverKind, type EnvironmentId, type ProviderInstanceConfig, type ProviderInstanceEnvironmentVariable, isManagedDriverAllowed } from "@t2code/contracts";
+import type { AcpRegistrySearchAgent } from "@t2code/contracts/acpRegistry";
+import { AuthProvidersManageScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { isManagedDriverAllowed } from "@t2code/contracts/managedPolicy";
+import {
+  ProviderInstanceId,
+  ProviderDriverKind,
+  type ProviderInstanceEnvironmentVariable,
+} from "@t2code/contracts/providerInstance";
 
-import { useEnvironmentSettings, usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
+import {
+  useEnvironmentSettings,
+  usePersistEnvironmentProviderInstanceMutation,
+} from "../../hooks/useSettings";
 
 import { cn } from "../../lib/utils";
-import { managedInstanceLocks } from "@t3tools/client-runtime/provider-instance-settings";
+import { managedInstanceLocks } from "@t2code/client-runtime/provider-instance-settings";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { Button } from "../ui/button";
@@ -35,10 +50,19 @@ import { providerClients } from "./providerDriverMeta";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./settingsLayout";
-import { deriveProviderSettingsFields } from "@t3tools/client-runtime/provider-settings-form";
+import { deriveProviderSettingsFields } from "@t2code/client-runtime/provider-settings-form";
 import { ProviderSettingsForm } from "./ProviderSettingsForm";
 import { WizardPanel, WizardPopup, WizardHeader, WizardFooter } from "../ui/wizard";
-import { ADD_PROVIDER_WIZARD_STEPS, ACP_REGISTRY_WIZARD_STEPS, LOCAL_ACP_WIZARD_STEPS, resolveAcpRegistryWizardNavigation, resolveWizardNavigation, updateProviderIdentityDraft, type ProviderIdentityDraft, type WizardNavigation } from "./AddProviderInstanceDialog.logic";
+import {
+  ADD_PROVIDER_WIZARD_STEPS,
+  ACP_REGISTRY_WIZARD_STEPS,
+  LOCAL_ACP_WIZARD_STEPS,
+  resolveAcpRegistryWizardNavigation,
+  resolveWizardNavigation,
+  updateProviderIdentityDraft,
+  type ProviderIdentityDraft,
+  type WizardNavigation,
+} from "./AddProviderInstanceDialog.logic";
 import { AddProviderInstanceWizardSteps } from "./AddProviderInstanceWizardSteps";
 import { AcpRegistrySearchStep, useAcpRegistrySearch } from "./AcpRegistrySearchStep";
 import { ProviderWizardAuthenticationStep } from "./ProviderWizardAuthenticationStep";

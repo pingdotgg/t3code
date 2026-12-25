@@ -3,14 +3,25 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { AuthMcpClientAccess } from "@t2code/contracts/auth";
-import { EnvironmentId, EventId, MessageId, ProjectId, ProviderTurnId, RunId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  EventId,
+  MessageId,
+  ProjectId,
+  ProviderTurnId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
 import { managedPolicyDeniedMessage } from "@t2code/contracts/managedPolicy";
-import type { OrchestrationV2DomainEvent, OrchestrationV2Run } from "@t2code/contracts/orchestrationV2";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2Run,
+} from "@t2code/contracts/orchestrationV2";
 import { OrchestratorMcpThreadListItem } from "@t2code/contracts/orchestratorMcp";
 import { Project } from "@t2code/contracts/project";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { SourceControlCloneRepositoryInput } from "@t2code/contracts/sourceControl";
-import { type AuthMcpClientAccess, EventId, MessageId, type OrchestrationV2DomainEvent, ProviderTurnId, TurnItemId } from "@t2code/contracts";
 import * as ProviderContinuationRequests from "@t2code/provider-core/server/ProviderContinuationRequests";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
@@ -651,11 +662,11 @@ it.effect("an agent here works on a linked environment's threads within its own 
           },
         ],
       });
-      const projects = yield* a.call("thread:laptop-full", "t3_project_list", {
+      const projects = yield* a.call("thread:laptop-full", "t2_project_list", {
         environmentId: box.environmentId,
       });
       expect(projects.structuredContent).toEqual({
-        projects: [{ id: boxProject, title: "t3code", workspaceRoot: "/box/t3code" }],
+        projects: [{ id: boxProject, title: "t2code", workspaceRoot: "/box/t2code" }],
         nextCursor: null,
       });
       expect(JSON.stringify(threads.structuredContent)).not.toMatch(
@@ -667,16 +678,16 @@ it.effect("an agent here works on a linked environment's threads within its own 
         a.peers.call({
           environmentId: box.environmentId,
           tool,
-          arguments: tool === "t3_thread_list" ? { projectId: boxProject } : {},
+          arguments: tool === "t2_thread_list" ? { projectId: boxProject } : {},
           limits: { runtimeMode: "auto", interactionMode: "default" },
           success,
         });
       const full = yield* overLink(
-        "t3_thread_list",
+        "t2_thread_list",
         Schema.Struct({ threads: Schema.Array(OrchestratorMcpThreadListItem) }),
       );
       expect(full.threads).toMatchObject([{ threadId: boxThread, snoozed: false, pinned: false }]);
-      yield* overLink("t3_project_list", Schema.Struct({ projects: Schema.Array(Project) }));
+      yield* overLink("t2_project_list", Schema.Struct({ projects: Schema.Array(Project) }));
 
       // A full-access agent here is held to the link's `auto` there, which
       // the box's `auto` thread is within.

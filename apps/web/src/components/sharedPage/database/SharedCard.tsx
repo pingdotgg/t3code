@@ -1,4 +1,4 @@
-import type { SpaceSharedDatabaseRow } from "@t2code/contracts";
+import type { SpaceSharedDatabaseRow } from "@t2code/contracts/spacePageShareDatabase";
 
 import { SharedCover } from "./SharedCover";
 import { renderCell, RowLink, type ViewProps } from "./parts";

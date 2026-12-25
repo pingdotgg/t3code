@@ -4,7 +4,7 @@ import { EllipsisIcon } from "lucide-react";
 import { useState } from "react";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import { commentText } from "@t2code/client-runtime/spaces";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpaceComment, SpaceCommentThread, SpacePageId } from "@t2code/contracts/spaces";
 
 import {

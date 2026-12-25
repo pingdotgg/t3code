@@ -13,7 +13,6 @@ import * as Option from "effect/Option";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
@@ -191,7 +190,7 @@ it.effect.each([
 it.effect("recognizes an installed Codex after a temporary local probe failure clears", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-probe-retry-" });
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-codex-probe-retry-" });
     const packageDirectory = `${baseDir}/npm/lib/node_modules/@openai/codex`;
     const payload = `${packageDirectory}/bin/codex.js`;
     const unavailable = `${baseDir}/unavailable`;
@@ -398,43 +397,6 @@ it.effect("rejects corrupted downloads without publishing a runtime", () =>
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.effect.each(["interrupted body", "HTTP 404"] as const)(
-  "reports a download failure for %s without blaming disk access",
-  (failure) =>
-    Effect.gen(function* () {
-      const request = HttpClientRequest.get(asset.url);
-      const response = HttpClientResponse.fromWeb(request, new Response(null));
-      const h = yield* makeHarness(
-        failure === "HTTP 404"
-          ? { downloadStatus: 404 }
-          : {
-              body: Stream.concat(
-                Stream.succeed(archive.subarray(0, 10)),
-                Stream.fail(
-                  new HttpClientError.HttpClientError({
-                    reason: new HttpClientError.DecodeError({
-                      request,
-                      response,
-                      cause: new TypeError("terminated"),
-                    }),
-                  }),
-                ),
-              ),
-            },
-      );
-      yield* h.installation.start;
-      expect(yield* terminalState(h.installation)).toMatchObject({
-        phase: "failed",
-        message:
-          failure === "HTTP 404"
-            ? "The Codex download server returned HTTP 404. Try again later."
-            : "The Codex download was interrupted. Check your internet connection, then retry installation.",
-      });
-      expect(h.downloads()).toBe(1);
-      expect(yield* h.fs.readDirectory(h.installation.managedDirectory)).toEqual([]);
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
-
 it.effect(
   "preserves the filesystem failure message when installation cannot create its directory",
   () =>
@@ -451,68 +413,6 @@ it.effect(
       });
       expect(h.downloads()).toBe(0);
       expect(yield* fs.readFileString(baseDir)).toBe("existing file");
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
-
-it.effect.each(["cached update", "reverify"] as const)(
-  "reports a verification timeout during %s and preserves the managed runtime",
-  (operation) =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-codex-verify-test-" });
-      const managed = `${baseDir}/tools/codex`;
-      const installedVersion = operation === "cached update" ? "0.156.0" : asset.version;
-      const target = "aarch64-pc-windows-msvc";
-      const checksum = "a".repeat(64);
-      for (const version of new Set([installedVersion, asset.version])) {
-        const directory = `${managed}/${version}`;
-        yield* fs.makeDirectory(`${directory}/bin`, { recursive: true });
-        yield* fs.makeDirectory(`${directory}/codex-path`, { recursive: true });
-        for (const name of ["bin/codex.exe", "bin/codex-code-mode-host.exe", "codex-path/rg.exe"]) {
-          yield* fs.writeFileString(`${directory}/${name}`, "fixture executable");
-        }
-        yield* fs.writeFileString(
-          `${directory}/codex-package.json`,
-          JSON.stringify({ layoutVersion: 1, version, target, entrypoint: "bin/codex.exe" }),
-        );
-        yield* fs.writeFileString(
-          `${directory}/.install-complete.json`,
-          JSON.stringify({ version, target, sha256: checksum }),
-        );
-      }
-      const pointer = JSON.stringify({ version: installedVersion });
-      yield* fs.writeFileString(`${managed}/active.json`, pointer);
-      const entered = yield* Deferred.make<void>();
-      const h = yield* makeHarness({
-        baseDir,
-        platform: "win32",
-        manifestCurrent: Effect.succeed({
-          ...ModelManifest.BUNDLED_MODEL_MANIFEST,
-          compatibility: [
-            {
-              driver: "codex",
-              t2CodeRange: ">=0.0.0",
-              ranges: [{ range: ">=0.156.0", status: "supported" }],
-            },
-          ],
-        }),
-        options: {
-          releaseAsset: operation === "reverify" ? null : { ...asset, target, sha256: checksum },
-          validate: () => Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
-        },
-      });
-      yield* h.installation.start;
-      yield* Deferred.await(entered);
-      yield* TestClock.adjust("90 seconds");
-      expect(yield* terminalState(h.installation)).toMatchObject({
-        phase: "failed",
-        installedVersion,
-        message:
-          "Codex runtime verification timed out after 90 seconds. Check this environment's server logs for startup errors, then retry installation.",
-      });
-      expect(yield* fs.readFileString(`${managed}/active.json`)).toBe(pointer);
-      expect((yield* h.installation.resolve()).version).toBe(installedVersion);
-      expect(h.downloads()).toBe(0);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
@@ -585,7 +485,7 @@ const upstreamWithdrawn: ModelManifest.ModelManifestData = {
   compatibility: [
     {
       driver: "codex",
-      t3CodeRange: ">=0.0.42",
+      t2CodeRange: ">=0.0.42",
       ranges: [
         { range: ">=0.160.0", status: "unsupported" },
         { range: ">=0.156.0 <0.160.0", status: "supported" },

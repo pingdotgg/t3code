@@ -2,7 +2,11 @@ import { expect, it } from "vite-plus/test";
 import type { DesktopSnapShotState } from "@t2code/contracts/ipc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t2code/contracts/settings";
 
-import { snapShotStatus, snapShotSetupButtonLabel, snapShotSetupComplete } from "./SnapShotSettings.logic";
+import {
+  snapShotStatus,
+  snapShotSetupButtonLabel,
+  snapShotSetupComplete,
+} from "./SnapShotSettings.logic";
 
 it("hides macOS setup only while permissions and the shortcut are all in place", () => {
   const ready: DesktopSnapShotState = {

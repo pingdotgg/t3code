@@ -5,9 +5,8 @@ import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import type { PullRequestDetail, PullRequestMergeMethod } from "@t2code/contracts/pullRequest";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
-import type { PullRequestDetail, PullRequestMergeMethod } from "@t2code/contracts";
 import { resolveProjectSettings } from "@t2code/shared/projectSettings";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useMessages, select, part, plural } from "gt-react-native";
 import { useRef, useState } from "react";
 import { View } from "react-native";
@@ -18,9 +17,23 @@ import { useEnvironmentServerConfig } from "../../state/entities";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { allowedPullRequestMergeMethods, canPerformPullRequestAction } from "@t2code/client-runtime/pull-request-actions";
-import { mergeUnavailableReason, MERGE_METHODS, mergeMethodKind, PR_ACTION_ICONS, pullRequestActionLabel, resolveMergeMethod } from "./pullRequestActions";
-import { pullRequestStackMerge, pullRequestStackMergeLabel, singlePullRequestMergeAllowed } from "./pullRequestStack";
+import {
+  allowedPullRequestMergeMethods,
+  canPerformPullRequestAction,
+} from "@t2code/client-runtime/pull-request-actions";
+import {
+  mergeUnavailableReason,
+  MERGE_METHODS,
+  mergeMethodKind,
+  PR_ACTION_ICONS,
+  pullRequestActionLabel,
+  resolveMergeMethod,
+} from "./pullRequestActions";
+import {
+  pullRequestStackMerge,
+  pullRequestStackMergeLabel,
+  singlePullRequestMergeAllowed,
+} from "./pullRequestStack";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
 import { usePullRequestAction } from "./usePullRequestAction";
 import { usePullRequestPermissions } from "./usePullRequestPermissions";

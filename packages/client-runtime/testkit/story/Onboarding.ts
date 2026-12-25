@@ -8,7 +8,13 @@ import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as TokenStore from "../../src/authorization/tokenStore.ts";
-import { BearerConnectionCredential, BearerConnectionProfile, BearerConnectionRegistration, SshConnectionProfile, type ConnectionCatalogEntry } from "../../src/connection/catalog.ts";
+import {
+  BearerConnectionCredential,
+  BearerConnectionProfile,
+  BearerConnectionRegistration,
+  SshConnectionProfile,
+  type ConnectionCatalogEntry,
+} from "../../src/connection/catalog.ts";
 import { BearerConnectionTarget, type ConnectionBlockedError } from "../../src/connection/model.ts";
 import { prepareBearerConnectionUpdate } from "../../src/connection/onboarding.ts";
 import { doStep, expectStep } from "./Actors.ts";

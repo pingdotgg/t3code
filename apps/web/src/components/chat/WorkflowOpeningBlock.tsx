@@ -2,11 +2,16 @@ import { T, useGT, useMessages } from "gt-react";
 import type { SideThreadOpenIntent } from "@t2code/client-runtime/side-thread";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import { isTerminalSubagentStatus, workflowMemberModelSelection, workflowOpeningHeadline, type RuntimeSubagent, type WorkflowOpening } from "@t2code/client-runtime/state/subagentRuntime";
-import type { EnvironmentId, ProviderDriverKind, ProviderInstanceId, ServerProvider } from "@t2code/contracts";
+import {
+  isTerminalSubagentStatus,
+  workflowMemberModelSelection,
+  workflowOpeningHeadline,
+  type RuntimeSubagent,
+  type WorkflowOpening,
+} from "@t2code/client-runtime/state/subagentRuntime";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ServerProvider } from "@t2code/contracts/server";
 import { ChevronRightIcon, WorkflowIcon } from "lucide-react";
 import { useState } from "react";
 

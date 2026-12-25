@@ -1,9 +1,25 @@
 import { assert, it, describe } from "@effect/vitest";
-import { EventId, MessageId, NodeId, PlanId, ProviderThreadId, RunAttemptId, RunId, RuntimeRequestId, TurnItemId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2TurnItem, OrchestrationV2Run, OrchestrationV2RunAttempt, OrchestrationV2ThreadHistoryPage, OrchestrationV2DomainEvent } from "@t2code/contracts/orchestrationV2";
+import {
+  EventId,
+  MessageId,
+  NodeId,
+  PlanId,
+  ProviderThreadId,
+  RunAttemptId,
+  RunId,
+  RuntimeRequestId,
+  TurnItemId,
+  ProjectId,
+  ThreadId,
+} from "@t2code/contracts/baseSchemas";
+import type {
+  OrchestrationV2TurnItem,
+  OrchestrationV2Run,
+  OrchestrationV2RunAttempt,
+  OrchestrationV2ThreadHistoryPage,
+  OrchestrationV2DomainEvent,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { EventId, MessageId, PlanId, RunId, RuntimeRequestId, TurnItemId, type OrchestrationV2TurnItem, type OrchestrationV2Run, type OrchestrationV2ThreadHistoryPage, ProjectId, ProviderDriverKind, ProviderInstanceId, ThreadId, type OrchestrationV2DomainEvent } from "@t2code/contracts";
-import { searchableMessageSegments } from "@t2code/shared/threadFindText";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -15,7 +31,6 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Statement from "effect/sql/Statement";
 import * as Tracer from "effect/Tracer";
-
 import { extractedTextPath } from "../attachmentPaths.ts";
 import { createAttachmentId } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -23,8 +38,14 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as EventStore from "./EventStore.ts";
-import { encodeThreadHistoryCursor, OLDER_THREAD_HISTORY_PAGE_POLICY, selectHistoryPageFromCursor, THREAD_HISTORY_PAGE_POLICY } from "./threadHistoryPaging.ts";
+import {
+  encodeThreadHistoryCursor,
+  OLDER_THREAD_HISTORY_PAGE_POLICY,
+  selectHistoryPageFromCursor,
+  THREAD_HISTORY_PAGE_POLICY,
+} from "./threadHistoryPaging.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
+import { searchableMessageSegments } from "@t2code/shared/threadFindText";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -469,7 +490,7 @@ describe("V2 thread find", () => {
         return {
           ...item(id, ordinal, ""),
           type: "dynamic_tool" as const,
-          toolName: "mcp__t3-code__html_render",
+          toolName: "mcp__t2-code__html_render",
           input: { html: "hidden.example" },
           output: { htmlRender: { attachmentId, title: "Report", height: 140 } },
         };
@@ -510,7 +531,7 @@ describe("V2 thread find", () => {
     }).pipe(
       Effect.provide(
         layerTest.pipe(
-          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-find-" })),
+          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t2-find-" })),
           Layer.provideMerge(NodeServices.layer),
         ),
       ),
@@ -1170,37 +1191,6 @@ describe("V2 thread find", () => {
       const late = shown.toSpliced(1, 0, "completed:late");
       assert.deepEqual(yield* check(threadId), [...late, marker, "local"]);
     }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("matches inline drive paths as code on a host that cannot open them", () =>
-    Effect.gen(function* () {
-      const projection = yield* setup;
-      yield* putItems([item("drive", 1, "Open `C:\\work\\app.ts:42`.")]);
-      const count = (query: string) =>
-        Effect.map(projection.searchThread({ threadId, query }), (result) => result.totalMatches);
-      assert.equal(yield* count("C:\\work\\app.ts:42"), 1);
-      assert.equal(yield* count("app.ts · L42"), 0);
-    }).pipe(
-      Effect.provide(
-        layerTest.pipe(
-          Layer.provide(
-            Layer.succeed(
-              ChildProcessSpawner.ChildProcessSpawner,
-              ChildProcessSpawner.make(() =>
-                Effect.fail(
-                  PlatformError.systemError({
-                    _tag: "NotFound",
-                    module: "ChildProcess",
-                    method: "spawn",
-                  }),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-      Effect.provideService(HostProcess.Platform, "linux"),
-    ),
   );
 
   it.effect("matches inline drive paths as code on a host that cannot open them", () =>

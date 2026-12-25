@@ -1,4 +1,8 @@
-import { linkOriginIsFenced, type OrchestrationV2LinkOrigin, type OrchestrationV2ThreadShell } from "@t2code/contracts/orchestrationV2";
+import {
+  linkOriginIsFenced,
+  type OrchestrationV2LinkOrigin,
+  type OrchestrationV2ThreadShell,
+} from "@t2code/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t2code/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 

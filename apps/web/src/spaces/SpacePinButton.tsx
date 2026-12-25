@@ -3,7 +3,7 @@ import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useContext, useState } from "react";
 import { StarIcon } from "lucide-react";
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { SpacePageSummary } from "@t2code/contracts/spaces";
 import { useEnvironment } from "../state/environments";
 import { spacesEnvironment } from "../state/spaces";

@@ -1,4 +1,8 @@
-import type { ModelSelection as CursorSdkModelSelection, ModelParameterValue, SDKModel } from "@cursor/sdk";
+import type {
+  ModelSelection as CursorSdkModelSelection,
+  ModelParameterValue,
+  SDKModel,
+} from "@cursor/sdk";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import type { ServerProviderModel } from "@t2code/contracts/server";
 import { getProviderOptionCurrentValue } from "@t2code/shared/model";

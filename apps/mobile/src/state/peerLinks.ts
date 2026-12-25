@@ -1,5 +1,10 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { linkableMachines, linkedEnvironmentName, linkedEnvironmentNames, offersLinkedEnvironments } from "@t2code/client-runtime/link-request";
+import {
+  linkableMachines,
+  linkedEnvironmentName,
+  linkedEnvironmentNames,
+  offersLinkedEnvironments,
+} from "@t2code/client-runtime/link-request";
 import { createPeerLinkEnvironmentAtoms } from "@t2code/client-runtime/state/peerLinks";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
@@ -7,7 +12,11 @@ import { useContext, useEffect, useEffectEvent, useMemo } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useEnvironments } from "./environments";
-import { connectedEnvironmentIdsAtom, environmentIdentitiesAtom, environmentPresentations } from "./presentation";
+import {
+  connectedEnvironmentIdsAtom,
+  environmentIdentitiesAtom,
+  environmentPresentations,
+} from "./presentation";
 import { relayEnvironmentDiscovery } from "./relay";
 import { useEnvironmentQuery } from "./query";
 import { useAtomCommand } from "./use-atom-command";

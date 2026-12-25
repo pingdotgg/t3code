@@ -1,9 +1,21 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
-import { deriveProjectGroupLabel, pickableProjectGroups, type ProjectGroup } from "@t2code/client-runtime/state/project-grouping";
+import {
+  deriveProjectGroupLabel,
+  pickableProjectGroups,
+  type ProjectGroup,
+} from "@t2code/client-runtime/state/project-grouping";
 import { planProjectRemoval } from "@t2code/client-runtime/state/projects";
-import { runAtomCommand, squashAtomCommandFailure, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
-import { type EnvironmentThreadShell, type EnvironmentProject, shellSnapshotSequence } from "@t2code/client-runtime/state/shell";
+import {
+  runAtomCommand,
+  squashAtomCommandFailure,
+  type AtomCommandResult,
+} from "@t2code/client-runtime/state/runtime";
+import {
+  type EnvironmentProject,
+  type EnvironmentThreadShell,
+  shellSnapshotSequence,
+} from "@t2code/client-runtime/state/shell";
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, plural, part } from "gt-i18n";
@@ -23,7 +35,15 @@ import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { SwipeActions } from "../../ui/SwipeActions.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirmAlert, showAlert } from "../../ui/uikit.ts";
-import { ActionRow, ConfirmRow, FieldRow, Note, SettingsPage, TextBlock, ToggleRow } from "./controls.tsx";
+import {
+  ActionRow,
+  ConfirmRow,
+  FieldRow,
+  Note,
+  SettingsPage,
+  TextBlock,
+  ToggleRow,
+} from "./controls.tsx";
 import { ProjectRepositoriesSection } from "./ProjectRepositoriesSection.tsx";
 
 type Navigation = StackNavigationProp<SettingsRoutes & AddProjectRoutes>;

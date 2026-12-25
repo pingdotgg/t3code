@@ -2,20 +2,20 @@ import {
   AuthRelayConfigureScope,
   AuthRelayReadScope,
   AuthRelayWriteScope,
-} from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+} from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import {
   connectReachabilityHelpUrl,
   type EnvironmentCloudLinkStateResult,
-} from "@t3tools/contracts/environmentHttp";
+} from "@t2code/contracts/environmentHttp";
 import {
   allowsPreviewTunnel,
   isManagedSettingPath,
   managedCapabilityDenial,
   type ManagedPolicySummary,
-} from "@t3tools/contracts/managedPolicy";
-import type { RelayManagedEndpointProviderKind } from "@t3tools/contracts/relay";
-import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
+} from "@t2code/contracts/managedPolicy";
+import type { RelayManagedEndpointProviderKind } from "@t2code/contracts/relay";
+import type { ServerSettingsPatch } from "@t2code/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -42,7 +42,7 @@ import {
 import { managedRelaySessionAtom } from "./relay/index.ts";
 import type { SwitchTarget } from "./scopedSwitch.ts";
 import { type AtomCommand, type AtomCommandResult, runAtomCommand } from "./state/runtime.ts";
-import { cloudChangeReplacesLink, isManagedTunnelActive } from "./t3ConnectState.ts";
+import { cloudChangeReplacesLink, isManagedTunnelActive } from "./t2ConnectState.ts";
 
 export type AccessSettingId = "approval" | "tunnel" | "preview" | "activity" | "webhooks";
 
@@ -55,7 +55,7 @@ export const ACCESS_SETTINGS: ReadonlyArray<{
   {
     id: "approval",
     label: msg("Require approval"),
-    description: msg("New T3 Connect devices wait"),
+    description: msg("New T2 Connect devices wait"),
   },
   {
     id: "tunnel",
@@ -150,7 +150,7 @@ export function tunnelUse(
   const routes = connectionRoutes(entry);
   const activeId = connectionRouteId(prepared.target);
   const active = routes.find(({ target }) => connectionRouteId(target) === activeId);
-  // Addresses learned from T3 Connect sign in through it, so they stop working too.
+  // Addresses learned from T2 Connect sign in through it, so they stop working too.
   return {
     throughTunnel: false,
     needsTunnel: signsInThroughConnect(active) && routes.every(signsInThroughConnect),
@@ -176,7 +176,7 @@ export function createAccessSettingsAtom(input: {
       }
     >;
   }>;
-  /** False in a build without T3 Connect. */
+  /** False in a build without T2 Connect. */
   readonly cloudConfigured: () => boolean;
 }): Atom.Atom<ReadonlyArray<AccessSettingsEnvironment>> {
   return Atom.make((get) => {
@@ -503,7 +503,7 @@ export function createAccessSettingWriter(app: {
     }
     const { link, relayProviderKind } = current;
     if (link === null) {
-      return { refused: msg("Wait until the current T3 Connect settings can be read.") };
+      return { refused: msg("Wait until the current T2 Connect settings can be read.") };
     }
     const hasScope = (scope: NonNullable<AccessEnvironment["scopes"]>[number]) =>
       read(environmentId)?.environment.scopes?.includes(scope) === true;

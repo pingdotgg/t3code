@@ -1,15 +1,38 @@
-import { parsePullRequestAnchor, pullRequestAnchorMatchesUrl, resolvePullRequestReviewAnchor } from "@t2code/shared/pullRequestAnchor";
+import {
+  parsePullRequestAnchor,
+  pullRequestAnchorMatchesUrl,
+  resolvePullRequestReviewAnchor,
+} from "@t2code/shared/pullRequestAnchor";
 import { holdLinkedNodeInView, holdScrollTop } from "./holdLinkedNodeInView";
 import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
 import { useAtomCommand } from "~/state/use-atom-command";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
-import type { PullRequestActor, PullRequestComment, PullRequestDetailView, PullRequestRef } from "@t2code/contracts/pullRequest";
-import type { EnvironmentId, PullRequestActor, PullRequestComment, PullRequestDetailView, PullRequestRef, ScopedThreadRef } from "@t2code/contracts";
-import { ChevronDownIcon, CircleCheckIcon, ExternalLinkIcon, FileCode2Icon, GitCommitHorizontalIcon, MessageSquareIcon, MessageSquarePlusIcon } from "lucide-react";
+import type {
+  PullRequestActor,
+  PullRequestComment,
+  PullRequestDetailView,
+  PullRequestRef,
+} from "@t2code/contracts/pullRequest";
+import {
+  ChevronDownIcon,
+  CircleCheckIcon,
+  ExternalLinkIcon,
+  FileCode2Icon,
+  GitCommitHorizontalIcon,
+  MessageSquareIcon,
+  MessageSquarePlusIcon,
+} from "lucide-react";
 import { msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
 
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -22,18 +45,42 @@ import { Button } from "../ui/button";
 import { PullRequestEditButton } from "./PullRequestEditButton";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { toastManager } from "../ui/toast";
-import { buildPullRequestTimeline, groupPullRequestTimelineConversations, pullRequestTimelineEventMatches, type PullRequestTimelineRow, pullRequestReviewOutcome, type PullRequestChatSubject, type PullRequestReviewOutcome, type PullRequestTimelineEvent, type PullRequestTimelineThread } from "./pullRequestDetail.logic";
+import {
+  buildPullRequestTimeline,
+  groupPullRequestTimelineConversations,
+  pullRequestTimelineEventMatches,
+  type PullRequestTimelineRow,
+  pullRequestReviewOutcome,
+  type PullRequestChatSubject,
+  type PullRequestReviewOutcome,
+  type PullRequestTimelineEvent,
+  type PullRequestTimelineThread,
+} from "./pullRequestDetail.logic";
 import { canEditPullRequestComment } from "@t2code/client-runtime/pull-request-editing";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { PullRequestMoreReplies } from "./PullRequestMoreReplies";
 import { PullRequestMarkdownEditor } from "./PullRequestMarkdownEditor";
 import { PullRequestReactionBar } from "./PullRequestReactions";
-import { newestPullRequestCommitTime, pullRequestReviewFreshness } from "@t2code/client-runtime/pull-request-reviewers";
+import {
+  newestPullRequestCommitTime,
+  pullRequestReviewFreshness,
+} from "@t2code/client-runtime/pull-request-reviewers";
 import { canReactPullRequestComment } from "@t2code/client-runtime/pull-request-reactions";
 import { PullRequestResolveThreadButton } from "./PullRequestResolveThreadButton";
-import { PullRequestActorAvatar, PullRequestDiffStat, PullRequestMetaLine, PullRequestReviewOutcomeIcon, pullRequestReviewOutcomeLabel, pullRequestReviewOutcomeStaleLabel, pullRequestReviewOutcomeToneClassName } from "./pullRequestPresentation";
+import {
+  PullRequestActorAvatar,
+  PullRequestDiffStat,
+  PullRequestMetaLine,
+  PullRequestReviewOutcomeIcon,
+  pullRequestReviewOutcomeLabel,
+  pullRequestReviewOutcomeStaleLabel,
+  pullRequestReviewOutcomeToneClassName,
+} from "./pullRequestPresentation";
 import { PullRequestGlyph } from "./pullRequestIcons";
-import { type PullRequestCompletionScope, pullRequestCompletionScope } from "./PullRequestMarkdownTextarea";
+import {
+  type PullRequestCompletionScope,
+  pullRequestCompletionScope,
+} from "./PullRequestMarkdownTextarea";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 
 import { changeRequestTermKind, type ChangeRequestTermKind } from "./changeRequestTerm";

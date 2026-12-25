@@ -1,11 +1,14 @@
 import { useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t2code/client-runtime/errors";
 
-import type { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
-import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import { type EnvironmentId, type ProviderInteractionMode, type RunId, type RuntimeMode } from "@t2code/contracts";
+import type { EnvironmentId, RunId } from "@t2code/contracts/baseSchemas";
+import type { ProviderInteractionMode, RuntimeMode } from "@t2code/contracts/providerPolicy";
 import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
-import { isAtomCommandInterrupted, squashAtomCommandFailure, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+  type AtomCommandResult,
+} from "@t2code/client-runtime/state/runtime";
 import { useState } from "react";
 import { newMessageId } from "~/lib/utils";
 import type { ComposerHandleRef } from "../../composerHandleContext";

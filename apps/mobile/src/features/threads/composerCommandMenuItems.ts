@@ -1,5 +1,6 @@
-import type { ServerProvider } from "@t2code/contracts";
+import type { ServerProvider } from "@t2code/contracts/server";
 import { rankComposerModelMentions } from "@t2code/client-runtime/composer-model-mentions";
+import { foldSearchText } from "@t2code/shared/path";
 import { USAGE_LIMITS_COMMAND } from "@t2code/shared/usageLimits";
 import { mSource as m, msg } from "gt-react-native";
 
@@ -27,8 +28,7 @@ export function buildComposerSlashCommandItems(
   },
   resolve: MessageResolver = m,
 ): ComposerCommandItem[] {
-  const query = input.query.toLowerCase();
-  const nfcQuery = query.normalize("NFC");
+  const query = foldSearchText(input.query);
   const items: ComposerCommandItem[] = "model".includes(query)
     ? [
         {
@@ -106,9 +106,8 @@ export function buildComposerSlashCommandItems(
     });
   }
   for (const command of input.selectedProviderStatus?.slashCommands ?? []) {
-    const name = command.name.toLowerCase();
-    if (!name.includes(query) && !name.normalize("NFC").includes(nfcQuery)) continue;
-    if (name === "fork") continue;
+    if (!foldSearchText(command.name).includes(query)) continue;
+    if (command.name.toLowerCase() === "fork") continue;
     if (command.name === "clear" && input.offersFreshSession) continue;
     if (command.name === "compact" && !input.hasCompactableConversation) continue;
     if (command.name === USAGE_LIMITS_COMMAND.name && input.offersUsageLimits && !input.hasThread) {

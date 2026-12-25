@@ -2,7 +2,10 @@ import type { DevicePlatform } from "@t2code/contracts/device";
 import type { PreviewViewportSetting } from "@t2code/contracts/preview";
 
 import type { BrowserSurfaceContentPresentation } from "~/browser/browserSurfaceStore";
-import { resolveFittedBrowserViewport, type BrowserViewportResizeDirection } from "~/browser/browserViewportLayout";
+import {
+  resolveFittedBrowserViewport,
+  type BrowserViewportResizeDirection,
+} from "~/browser/browserViewportLayout";
 import type { PreviewMiniPlayerPosition, PreviewMiniPlayerSize } from "~/previewMiniPlayerStore";
 
 import type { DeviceScreenSize } from "@t2code/client-runtime/device/stream";

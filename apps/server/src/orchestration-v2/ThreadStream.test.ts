@@ -1,5 +1,29 @@
-import { CheckpointId, CheckpointRef, CheckpointScopeId, ContextHandoffId, ContextTransferId, EventId, MessageId, NodeId, PlanId, ProjectId, ProviderThreadId, RunId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import { OrchestrationV2ThreadStreamItem, type OrchestrationV2ContextHandoff, type OrchestrationV2ConversationMessage, type OrchestrationV2DomainEvent, type OrchestrationV2PlanArtifact, type OrchestrationV2ProjectedTurnItem, type OrchestrationV2ThreadProjection, type OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import {
+  CheckpointId,
+  CheckpointRef,
+  CheckpointScopeId,
+  ContextHandoffId,
+  ContextTransferId,
+  EventId,
+  MessageId,
+  NodeId,
+  PlanId,
+  ProjectId,
+  ProviderThreadId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
+import {
+  OrchestrationV2ThreadStreamItem,
+  type OrchestrationV2ContextHandoff,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2PlanArtifact,
+  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -8,8 +32,17 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { boundedSnapshotProjection } from "@t2code/shared/orchestrationV2BoundedSnapshot";
 
-import { applyOrchestrationV2ProjectionEvent, applyOrchestrationV2ThreadTextDelta } from "../../../../packages/client-runtime/src/state/orchestrationV2Projection.ts";
-import { buildBoundedThreadStreamSnapshot, decideThreadResume, THREAD_RESUME_MAX_REPLAY_ENCODED_BYTES, THREAD_RESUME_MAX_REPLAY_EVENTS, withLiveTextDeltas } from "./ThreadStream.ts";
+import {
+  applyOrchestrationV2ProjectionEvent,
+  applyOrchestrationV2ThreadTextDelta,
+} from "../../../../packages/client-runtime/src/state/orchestrationV2Projection.ts";
+import {
+  buildBoundedThreadStreamSnapshot,
+  decideThreadResume,
+  THREAD_RESUME_MAX_REPLAY_ENCODED_BYTES,
+  THREAD_RESUME_MAX_REPLAY_EVENTS,
+  withLiveTextDeltas,
+} from "./ThreadStream.ts";
 import { makeLiveBodyDeduper } from "./WireProjection.ts";
 import { makeMessage, makeThread, makeTurnItem } from "../../testkit/PersistenceFixtures.ts";
 

@@ -1,6 +1,6 @@
 import { mSource as m } from "gt-react-native";
 
-import type { EnvironmentId } from "@t2code/contracts";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import {
   SpaceRootReorder,
   checkSpaceStructureDrafts,

@@ -1,11 +1,35 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EventId, MessageId, PlanId, ProjectId, NodeId, ProviderThreadId, RunId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import type { OrchestrationV2ConversationMessage, OrchestrationV2DomainEvent, OrchestrationV2ExecutionNode, OrchestrationV2PlanArtifact, OrchestrationV2Run, OrchestrationV2ProviderThread, OrchestrationV2ThreadProjection, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
+import {
+  EventId,
+  MessageId,
+  PlanId,
+  ProjectId,
+  NodeId,
+  ProviderThreadId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t2code/contracts/baseSchemas";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ExecutionNode,
+  OrchestrationV2PlanArtifact,
+  OrchestrationV2Run,
+  OrchestrationV2ProviderThread,
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2TurnItem,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
 import * as DateTime from "effect/DateTime";
 
-import { applyOrchestrationV2ProjectionEvent, applyOrchestrationV2ThreadTextDelta, getProjectionArrayReplacementIndex, restoreCachedProjectionVisibility } from "./orchestrationV2Projection.ts";
+import {
+  applyOrchestrationV2ProjectionEvent,
+  applyOrchestrationV2ThreadTextDelta,
+  getProjectionArrayReplacementIndex,
+  restoreCachedProjectionVisibility,
+} from "./orchestrationV2Projection.ts";
 
 const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
 const threadId = ThreadId.make("thread-reducer");

@@ -2,8 +2,16 @@ import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
 import type { ProviderInstallState } from "@t2code/contracts/providerSetup";
 import { collectUint8StreamText } from "@t2code/provider-core/server/collectStreamText";
 import * as HostProcess from "@t2code/shared/HostProcess";
-import { CommandResolutionCache, resolveCommandPath, resolveSpawnCommand } from "@t2code/shared/shell";
-import { type VendorCliInstallDriver, vendorCliBinary, vendorCliInstallCommand } from "@t2code/shared/vendorCliInstall";
+import {
+  CommandResolutionCache,
+  resolveCommandPath,
+  resolveSpawnCommand,
+} from "@t2code/shared/shell";
+import {
+  type VendorCliInstallDriver,
+  vendorCliBinary,
+  vendorCliInstallCommand,
+} from "@t2code/shared/vendorCliInstall";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";

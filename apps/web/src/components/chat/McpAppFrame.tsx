@@ -1,8 +1,25 @@
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
-import { makeMcpAppHost, McpAppHostRefusal, mcpAppStyleVariables, mcpResourceBytes, type McpAppCallToolResult, type McpAppDisplayMode, type McpAppHost, type McpAppHostContext } from "@t2code/client-runtime/mcp-apps";
+import {
+  makeMcpAppHost,
+  McpAppHostRefusal,
+  mcpAppStyleVariables,
+  mcpResourceBytes,
+  type McpAppCallToolResult,
+  type McpAppDisplayMode,
+  type McpAppHost,
+  type McpAppHostContext,
+} from "@t2code/client-runtime/mcp-apps";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
-import { clampMcpAppHeight, MCP_APP_COLOR_SCHEME_PARAM, MCP_APP_DEFAULT_HEIGHT, MCP_APP_MAX_HEIGHT, mcpAppAllowAttribute, mcpAppFileName, type McpAppReference } from "@t2code/shared/mcpApp";
+import {
+  clampMcpAppHeight,
+  MCP_APP_COLOR_SCHEME_PARAM,
+  MCP_APP_DEFAULT_HEIGHT,
+  MCP_APP_MAX_HEIGHT,
+  mcpAppAllowAttribute,
+  mcpAppFileName,
+  type McpAppReference,
+} from "@t2code/shared/mcpApp";
 import { parseThreadLinkHref, threadLinkCandidates } from "@t2code/shared/threadLinks";
 import { useNavigate } from "@tanstack/react-router";
 import { useMessages, msg, T, useGT, Var } from "gt-react";

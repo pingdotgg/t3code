@@ -13,7 +13,7 @@ import {
   type RefObject,
 } from "react";
 import { ChevronRightIcon } from "lucide-react";
-import type { ScopedThreadRef } from "@t2code/contracts";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { Link, useRouter, useRouterState } from "@tanstack/react-router";
 import {
   validateSpacePageSearch,

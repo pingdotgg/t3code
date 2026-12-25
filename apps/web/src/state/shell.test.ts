@@ -1,4 +1,9 @@
-import { AVAILABLE_CONNECTION_STATE, BearerConnectionTarget, PrimaryConnectionTarget, type SupervisorConnectionState } from "@t2code/client-runtime/connection";
+import {
+  AVAILABLE_CONNECTION_STATE,
+  BearerConnectionTarget,
+  PrimaryConnectionTarget,
+  type SupervisorConnectionState,
+} from "@t2code/client-runtime/connection";
 import type { EnvironmentCatalogState } from "@t2code/client-runtime/state/connections";
 import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "@t2code/client-runtime/state/shell";
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
@@ -9,7 +14,11 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { environmentCatalog } from "../connection/catalog";
-import { allEnvironmentShellsBootstrappedAtom, createAllEnvironmentProjectSnapshotsReadyAtom, environmentShell } from "./shell";
+import {
+  allEnvironmentShellsBootstrappedAtom,
+  createAllEnvironmentProjectSnapshotsReadyAtom,
+  environmentShell,
+} from "./shell";
 
 const LOCAL = EnvironmentId.make("local");
 const REMOTE = EnvironmentId.make("remote");

@@ -171,7 +171,7 @@ const decodeSearchText = (base: string) => {
       i = literal.end;
       continue;
     }
-    // Keep drive paths intact across brackets, as in C:\logs[old]\.t3.
+    // Keep drive paths intact across brackets, as in C:\logs[old]\.t2.
     if (ch === ":" && i > 0 && i >= driveEnd) {
       DRIVE_PATH.lastIndex = i - 1;
       if (DRIVE_PATH.test(base)) driveEnd = DRIVE_PATH.lastIndex;

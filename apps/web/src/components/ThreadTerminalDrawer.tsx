@@ -3,21 +3,52 @@ import { contextMenuSourceOf } from "../contextMenuSource";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { mSource, msg, T, useGT, useMessages, type M } from "gt-react";
-import { isAtomCommandInterrupted, executeAtomQuery, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
-import { INITIAL_TERMINAL_OUTPUT_CURSOR, readTerminalOutputUpdate, type TerminalOutputCursor, type TerminalOutputUpdate, type TerminalSessionState } from "@t2code/client-runtime/state/terminal";
-import { Plus, Square, SquareSplitHorizontal, SquareSplitVertical, TerminalSquare, Trash2, X } from "lucide-react";
-import { AuthPreviewOperateScope, AuthFilesystemReadScope, AuthOrchestrationOperateScope, AuthTerminalOperateScope } from "@t2code/contracts/auth";
+import {
+  isAtomCommandInterrupted,
+  executeAtomQuery,
+  squashAtomCommandFailure,
+} from "@t2code/client-runtime/state/runtime";
+import {
+  INITIAL_TERMINAL_OUTPUT_CURSOR,
+  readTerminalOutputUpdate,
+  type TerminalOutputCursor,
+  type TerminalOutputUpdate,
+  type TerminalSessionState,
+} from "@t2code/client-runtime/state/terminal";
+import {
+  Plus,
+  Square,
+  SquareSplitHorizontal,
+  SquareSplitVertical,
+  TerminalSquare,
+  Trash2,
+  X,
+} from "lucide-react";
+import {
+  AuthPreviewOperateScope,
+  AuthFilesystemReadScope,
+  AuthOrchestrationOperateScope,
+  AuthTerminalOperateScope,
+} from "@t2code/contracts/auth";
 import type { ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { ContextMenuItem } from "@t2code/contracts/ipc";
 import type { ResolvedKeybindingsConfig } from "@t2code/contracts/keybindings";
 import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { TerminalProcessChangedError, type TerminalWriteInput } from "@t2code/contracts/terminal";
-import { AuthPreviewOperateScope, AuthFilesystemReadScope, AuthOrchestrationOperateScope, AuthTerminalOperateScope, TerminalProcessChangedError, type TerminalWriteInput, type ContextMenuItem, type ProviderInstanceId, type ResolvedKeybindingsConfig, type ScopedThreadRef, type ThreadId } from "@t2code/contracts";
 import { getTerminalLabel } from "@t2code/shared/terminalLabelsCopy";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useContext, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import {
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  useEffect,
+  useContext,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { Button } from "~/components/ui/button";
 import { PanelTabCloseButton } from "~/components/ui/panel-tab-close-button";
@@ -25,15 +56,35 @@ import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { readTextFromClipboard, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { cn } from "~/lib/utils";
 import { type TerminalContextSelection } from "~/lib/terminalContext";
-import { GhosttyTerminalSurface, type GhosttyTerminalSurfaceOptions, type TerminalFindMatch } from "@t2code/terminal-ghostty/surface";
+import {
+  GhosttyTerminalSurface,
+  type GhosttyTerminalSurfaceOptions,
+  type TerminalFindMatch,
+} from "@t2code/terminal-ghostty/surface";
 import { webGhosttyHost } from "~/terminal/ghostty/host";
 import { formatThreadFindCount } from "./chat/threadFind";
 import { FindBar } from "./FindBar";
 import { type GhosttyColor, type GhosttyTheme } from "@t2code/terminal-ghostty/core";
 import { useOpenInPreferredEditor } from "../editorPreferences";
 import { isTerminalUrl, resolveTerminalLinkTarget } from "@t2code/terminal-ghostty/links";
-import { isDiffToggleShortcut, isTerminalClearShortcut, isTerminalFindShortcut, isTerminalNewShortcut, isTerminalCycleShortcut, isTerminalSplitShortcut, isTerminalSplitVerticalShortcut, isTerminalToggleShortcut, isThreadNavigationShortcut, terminalDeleteShortcutData, terminalNavigationShortcutData } from "../keybindings";
-import { DEFAULT_THREAD_TERMINAL_HEIGHT, MAX_TERMINALS_PER_GROUP, type ThreadTerminalGroup } from "../types";
+import {
+  isDiffToggleShortcut,
+  isTerminalClearShortcut,
+  isTerminalFindShortcut,
+  isTerminalNewShortcut,
+  isTerminalCycleShortcut,
+  isTerminalSplitShortcut,
+  isTerminalSplitVerticalShortcut,
+  isTerminalToggleShortcut,
+  isThreadNavigationShortcut,
+  terminalDeleteShortcutData,
+  terminalNavigationShortcutData,
+} from "../keybindings";
+import {
+  DEFAULT_THREAD_TERMINAL_HEIGHT,
+  MAX_TERMINALS_PER_GROUP,
+  type ThreadTerminalGroup,
+} from "../types";
 import { readLocalApi } from "~/localApi";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { confirmTerminalClose } from "~/lib/terminalCloseConfirm";
@@ -55,8 +106,17 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { preventTerminalCloseShortcut } from "../lib/terminalCloseShortcut";
 import { observeResize } from "../lib/observeResize";
 import { threadShortcutContext } from "./Sidebar.logic";
-import { consumePendingTerminalFocus, focusTerminal, focusTerminalViewport, registerTerminalFocusTarget } from "../lib/terminalFocus";
-import { resolveTerminalFontPreference, resolveTerminalFontSizePreference, TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../appearanceFonts";
+import {
+  consumePendingTerminalFocus,
+  focusTerminal,
+  focusTerminalViewport,
+  registerTerminalFocusTarget,
+} from "../lib/terminalFocus";
+import {
+  resolveTerminalFontPreference,
+  resolveTerminalFontSizePreference,
+  TYPOGRAPHY_ADVANCED_STORAGE_KEY,
+} from "../appearanceFonts";
 import { isPressMove } from "~/lib/pressPointer";
 
 const MIN_DRAWER_HEIGHT = 180;

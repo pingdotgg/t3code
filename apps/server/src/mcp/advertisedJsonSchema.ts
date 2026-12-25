@@ -158,6 +158,27 @@ const compact = (
   return result;
 };
 
+/** References are root-relative, so definitions nested under a branch must move to the root. */
+const hoistDefinitions = (schema: Json): Json => {
+  if (!Predicate.isObject(schema)) return schema;
+  const collected: JsonObject = {};
+  const strip = (value: Json): Json => {
+    if (Array.isArray(value)) return value.map(strip);
+    if (!Predicate.isObject(value)) return value;
+    const result: JsonObject = {};
+    for (const [key, child] of Object.entries(value)) {
+      if (key === "$defs" && Predicate.isObject(child)) {
+        for (const [name, definition] of Object.entries(child)) {
+          collected[name] ??= strip(definition);
+        }
+      } else result[key] = strip(child);
+    }
+    return result;
+  };
+  const stripped = strip(schema) as JsonObject;
+  return Object.keys(collected).length === 0 ? stripped : { ...stripped, $defs: collected };
+};
+
 /** Paths of the properties annotated `advertiseNull`, through objects nested directly in objects. */
 const advertiseNullPaths = (ast: SchemaAST.AST, path = ""): ReadonlyArray<string> => {
   const encoded = SchemaAST.toEncoded(ast);
@@ -178,7 +199,7 @@ const advertiseNullPaths = (ast: SchemaAST.AST, path = ""): ReadonlyArray<string
  */
 export const advertisedJsonSchema = (tool: Tool.Any) => {
   const keepsNull = new Set(advertiseNullPaths(tool.parametersSchema.ast));
-  return compact(Tool.getJsonSchema(tool), false, keepsNull) as ReturnType<
+  return hoistDefinitions(compact(Tool.getJsonSchema(tool), false, keepsNull)) as ReturnType<
     typeof Tool.getJsonSchema
   >;
 };

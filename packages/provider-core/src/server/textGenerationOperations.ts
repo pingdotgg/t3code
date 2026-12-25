@@ -9,8 +9,18 @@ import { formatGeneratedBranchName, sanitizeFeatureBranchName } from "@t2code/sh
 import { extractJsonObject } from "@t2code/shared/schemaJson";
 
 import type { ProviderTextGeneration } from "./textGeneration.ts";
-import { buildBranchNamePrompt, buildCommitMessagePrompt, buildPrContentPrompt, buildReviewGuidePrompt, buildThreadTitlePrompt } from "./textGenerationPrompts.ts";
-import { sanitizeCommitSubject, sanitizePrTitle, sanitizeThreadTitle } from "./textGenerationUtils.ts";
+import {
+  buildBranchNamePrompt,
+  buildCommitMessagePrompt,
+  buildPrContentPrompt,
+  buildReviewGuidePrompt,
+  buildThreadTitlePrompt,
+} from "./textGenerationPrompts.ts";
+import {
+  sanitizeCommitSubject,
+  sanitizePrTitle,
+  sanitizeThreadTitle,
+} from "./textGenerationUtils.ts";
 
 export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription: Schema.String });
 

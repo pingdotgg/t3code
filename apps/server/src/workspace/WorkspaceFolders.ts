@@ -2,15 +2,21 @@ import { graphemePrefix } from "@t2code/shared/graphemes";
 
 import type { ProjectId } from "@t2code/contracts/baseSchemas";
 import { PROJECT_TRACKED_FOLDERS_MAX, type ProjectTrackedFolder } from "@t2code/contracts/project";
-import { T3_PROJECT_FILE_NAME } from "@t2code/contracts/t3ProjectFile";
-import { type TaskFolder, type WorkspaceFolder, type WorkspaceListFoldersInput, type WorkspaceListFoldersResult, type WorkspaceScanFoldersInput, type WorkspaceScanFoldersResult, WorkspaceFoldersError } from "@t2code/contracts/workspaceFolders";
-import * as Cache from "effect/Cache";
-import { T2_PROJECT_FILE_NAME } from "@t2code/contracts";
+import { T2_PROJECT_FILE_NAME } from "@t2code/contracts/t2ProjectFile";
+import {
+  type TaskFolder,
+  type WorkspaceFolder,
+  type WorkspaceListFoldersInput,
+  type WorkspaceListFoldersResult,
+  type WorkspaceScanFoldersInput,
+  type WorkspaceScanFoldersResult,
+  WorkspaceFoldersError,
+} from "@t2code/contracts/workspaceFolders";
 import { expandHomePath } from "@t2code/provider-core/server/pathExpansion";
-import { splitsSurrogatePair } from "@t2code/shared/assistantCitations";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { fromLenientJson } from "@t2code/shared/schemaJson";
 import { parseT2ProjectFile } from "@t2code/shared/t2ProjectFile";
+import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import { directoryCandidateNames } from "@t2code/shared/directoryEntries";
 import * as Duration from "effect/Duration";

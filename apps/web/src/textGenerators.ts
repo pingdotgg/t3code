@@ -1,15 +1,28 @@
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
-import { createTextGeneratorModelAtoms, textGeneratorBrand, textGeneratorDisplayName, textGeneratorModelsKey } from "@t2code/client-runtime/text-generators";
+import {
+  createTextGeneratorModelAtoms,
+  textGeneratorBrand,
+  textGeneratorDisplayName,
+  textGeneratorModelsKey,
+} from "@t2code/client-runtime/text-generators";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ServerProvider, ServerProviderModel } from "@t2code/contracts/server";
-import type { ServerSettings, TextGeneratorConfig, TextGeneratorModel } from "@t2code/contracts/settings";
+import type {
+  ServerSettings,
+  TextGeneratorConfig,
+  TextGeneratorModel,
+} from "@t2code/contracts/settings";
 import { getMessages, useMessages } from "gt-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
-import { deriveProviderInstanceEntries, type ProviderInstanceEntry, providerInstanceEntriesFor } from "./providerInstances";
+import {
+  deriveProviderInstanceEntries,
+  type ProviderInstanceEntry,
+  providerInstanceEntriesFor,
+} from "./providerInstances";
 import type { MessageResolver } from "./i18n/messages";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { formatEnvironmentQueryError } from "./state/query";

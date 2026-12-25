@@ -1,51 +1,121 @@
 import * as Equal from "effect/Equal";
 import { type M, useMessages, msg } from "gt-react";
-import { thrownErrorMessage } from "@t2code/client-runtime/errors";
-
-import { isClearComposerCommand, isForkComposerCommand, parseSideChatCommand } from "@t2code/shared/composerTrigger";
+import {
+  thrownErrorMessage,
+  wasBootstrapThreadDeleted,
+  wasLaunchThreadIdTaken,
+} from "@t2code/client-runtime/errors";
+import {
+  isClearComposerCommand,
+  isForkComposerCommand,
+  parseSideChatCommand,
+} from "@t2code/shared/composerTrigger";
 import { readWorktreeBaseBranch } from "../../worktreeRepositoryChoiceStore";
-import { assertFanoutRetry, validateFanoutSelections } from "../../lib/composerFanout";
-import { reserveComposerSendRecovery, assertFanoutRecoveryAdmission, hasPendingFileUploads, restoreComposerSendRecovery } from "../../lib/composerSendRecovery";
-import { usePromptStashStore } from "../../promptStashStore";
-import { composerDraftSendGuard, prepareComposerSendContext } from "../../lib/prepareComposerSendContext";
-import type { OrchestrationMessageContext } from "@t2code/contracts";
 import { armFreshSession, disarmFreshSession, readFreshSessionArm } from "./freshSessionArms";
-import { mergeDirectPreviewAnnotation, resolveBackgroundDraftWorkspaceOptions, shouldDockDraftHeroForSubmission, buildExpiredTerminalContextToastCopy, deriveComposerSendState, boundAttachmentIds, formatOutgoingPrompt, optimisticMessageAttachments, planComposerTurn, deriveComposerSendTitle, snapshotComposerSend, withMessageContext, makeThreadErrorSetter } from "../ChatView.logic";
+import {
+  mergeDirectPreviewAnnotation,
+  resolveBackgroundDraftWorkspaceOptions,
+  shouldDockDraftHeroForSubmission,
+  buildExpiredTerminalContextToastCopy,
+  deriveComposerSendState,
+  boundAttachmentIds,
+  formatOutgoingPrompt,
+  optimisticMessageAttachments,
+  planComposerTurn,
+  deriveComposerSendTitle,
+  snapshotComposerSend,
+  withMessageContext,
+  makeThreadErrorSetter,
+} from "../ChatView.logic";
 import { isUsageLimitsCommand } from "@t2code/shared/usageLimits";
 import { isSkillReloadCommand } from "@t2code/client-runtime/providerSkills";
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
-import type { ComposerContextRecord, ResponseContextRecord, ThreadContextRecord } from "@t2code/contracts/composerContext";
+import type {
+  ComposerContextRecord,
+  ResponseContextRecord,
+  ThreadContextRecord,
+  OrchestrationMessageContext,
+} from "@t2code/contracts/composerContext";
 import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { PreviewAnnotationPayload } from "@t2code/contracts/ipc";
 import { DEFAULT_MODEL } from "@t2code/contracts/model";
 import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import { ProviderInteractionMode, RuntimeMode } from "@t2code/contracts/providerPolicy";
-import { wasBootstrapThreadDeleted, wasLaunchThreadIdTaken } from "@t2code/client-runtime/errors";
-import { declinePendingApprovals, sendApprovalFeedback } from "@t2code/client-runtime/state/thread-requests";
-import { parseCodexFeedbackCommand, submitCodexFeedback, type CodexFeedbackSubmission } from "@t2code/client-runtime/state/threads";
-import { scopedThreadKey, scopeProjectRef, scopeThreadRef } from "@t2code/client-runtime/environment";
+import {
+  declinePendingApprovals,
+  sendApprovalFeedback,
+} from "@t2code/client-runtime/state/thread-requests";
+import {
+  parseCodexFeedbackCommand,
+  submitCodexFeedback,
+  type CodexFeedbackSubmission,
+} from "@t2code/client-runtime/state/threads";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t2code/client-runtime/environment";
 import { createModelSelection } from "@t2code/shared/model";
-import { type SetStateAction, useLayoutEffect, useRef } from "react";
+import { type SetStateAction, useLayoutEffect, useRef, type Dispatch } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { isAtomCommandInterrupted, settlePromise, squashAtomCommandFailure, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
-import { type ComposerSubmissionIntent, collapseExpandedComposerCursor, parseStandaloneComposerSlashCommand } from "../../composer-logic";
-import { resolvePlanFollowUpSubmission } from "../../proposedPlan";
-import { type ChatMessage } from "../../types";
+import {
+  isAtomCommandInterrupted,
+  settlePromise,
+  squashAtomCommandFailure,
+  type AtomCommandResult,
+} from "@t2code/client-runtime/state/runtime";
+import {
+  type ComposerSubmissionIntent,
+  collapseExpandedComposerCursor,
+  parseStandaloneComposerSlashCommand,
+} from "../../composer-logic";
+import type { ChatMessage, SessionPhase } from "../../types";
 import { recordPromptSent } from "../GitHubStarPrompt";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { rememberCopiedComposerAttachments } from "~/lib/copiedComposerAttachments";
-import { COMPOSER_CONTEXT_CLIPBOARD_MIME, encodeComposerContextFragment } from "@t2code/shared/composerContextClipboard";
+import {
+  COMPOSER_CONTEXT_CLIPBOARD_MIME,
+  encodeComposerContextFragment,
+} from "@t2code/shared/composerContextClipboard";
 import { newMessageId, newThreadId } from "~/lib/utils";
 import { planAdvanceToNextThread } from "../../advanceToNextThread";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { readPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { beginBackgroundDraftSubmissionByRef, clearBackgroundDraftSubmissionByRef, finalizePromotedDraftThreadByRef, markPromotedDraftThreadByRef, restoreFailedDraftThread, checkoutPullRequestUrlToLink, composerDraftHasUserContent, composerTargetKey, isFollowUpDraft, markFollowUpDraft, type ComposerFileAttachment, type ComposerImageAttachment, type DraftThreadEnvMode, useComposerDraftStore, DraftId } from "../../composerDraftStore";
+import {
+  beginBackgroundDraftSubmissionByRef,
+  clearBackgroundDraftSubmissionByRef,
+  finalizePromotedDraftThreadByRef,
+  markPromotedDraftThreadByRef,
+  restoreFailedDraftThread,
+  checkoutPullRequestUrlToLink,
+  composerDraftHasUserContent,
+  composerTargetKey,
+  isFollowUpDraft,
+  markFollowUpDraft,
+  type ComposerFileAttachment,
+  type ComposerImageAttachment,
+  type DraftThreadEnvMode,
+  useComposerDraftStore,
+  DraftId,
+  type ComposerThreadTarget,
+  type DraftSessionState,
+} from "../../composerDraftStore";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
-import { collectInlineContextIds, ensureInlineContextReferences, formatInlineContextReference } from "@t2code/client-runtime/composer-editor/inline-context-references";
-import { asKnownContextRecord, buildMessageContext, copyableAttachmentContextRecord, previewAnnotationContextReference, responseContextReference } from "../../lib/composerContextRecords";
+import {
+  collectInlineContextIds,
+  ensureInlineContextReferences,
+  formatInlineContextReference,
+} from "@t2code/client-runtime/composer-editor/inline-context-references";
+import {
+  asKnownContextRecord,
+  buildMessageContext,
+  copyableAttachmentContextRecord,
+  previewAnnotationContextReference,
+  responseContextReference,
+} from "../../lib/composerContextRecords";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { startComposerTurn, threadEnvironment } from "../../state/threads";
@@ -54,32 +124,63 @@ import { runMobileComposerTransition } from "./draftHeroTransition";
 import { useClientSettingsHydrated, useEnvironmentSettings } from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { environmentPresentations } from "../../state/presentation";
-import { approvalRedirectNotice, composerDraftContentChanged, loadBalancingSendWarning, multipleModelSendBlock, referencedThreadContexts } from "./composerSend.logic";
-import { usePlanFollowUpSend } from "./useProposedPlanSend";
+import {
+  approvalRedirectNotice,
+  composerDraftContentChanged,
+  loadBalancingSendWarning,
+  multipleModelSendBlock,
+  referencedThreadContexts,
+} from "./composerSend.logic";
 import { useMultipleModelSend } from "./useMultipleModelSend";
 import type { SideChatMessage } from "./useSideChat";
-import { FORK_UNAVAILABLE, type ComposerDispatchMode, type ForkLatest } from "@t2code/client-runtime/state/composer-dispatch";
-import { getUploadedAttachments, refreshExpiredAttachmentUploads, readAttachmentUpload, releaseDraftAttachments, retryAttachmentUpload, startAttachmentUpload } from "../../lib/attachmentUploadQueue";
+import {
+  FORK_UNAVAILABLE,
+  type ComposerDispatchMode,
+  type ForkLatest,
+} from "@t2code/client-runtime/state/composer-dispatch";
+import {
+  getUploadedAttachments,
+  refreshExpiredAttachmentUploads,
+  readAttachmentUpload,
+  releaseDraftAttachments,
+  retryAttachmentUpload,
+  startAttachmentUpload,
+} from "../../lib/attachmentUploadQueue";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { countPreparingComposerImages, holdComposerSend, watchComposerSendEdits } from "./preparingComposerImages";
-import { composerImageDedupKey, environmentFileUploadLimit, fileAttachmentCapabilityBlockReason } from "./composerAttachmentFiles";
+import {
+  countPreparingComposerImages,
+  holdComposerSend,
+  watchComposerSendEdits,
+} from "./preparingComposerImages";
+import {
+  composerImageDedupKey,
+  environmentFileUploadLimit,
+  fileAttachmentCapabilityBlockReason,
+} from "./composerAttachmentFiles";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { readEnvironmentScope, readPreparedConnection } from "../../state/session";
 import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT, threadContextsOutsideEnvironment } from "@t2code/shared/composerContextReferences";
-import { draftFanoutSelectionsAtom, draftSendState, type MultipleModelTarget, resolveMultipleModelTargets, prepareTurnAttachments, restoreComposerDraft } from "./chatViewSend";
-import type { EnvironmentProject, EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
-import type { UnifiedSettings } from "@t2code/contracts";
-import type { Dispatch } from "react";
-import type { ComposerThreadTarget } from "../../composerDraftStore";
+import {
+  ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+  threadContextsOutsideEnvironment,
+} from "@t2code/shared/composerContextReferences";
+import {
+  draftFanoutSelectionsAtom,
+  draftSendState,
+  type MultipleModelTarget,
+  resolveMultipleModelTargets,
+  prepareTurnAttachments,
+  restoreComposerDraft,
+} from "./chatViewSend";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t2code/client-runtime/state/shell";
 import type { ProviderInstanceEntry } from "../../providerInstances";
-import type { SessionPhase } from "../../types";
-import type { DraftSessionState } from "../../composerDraftStore";
 import { draftSendGroup } from "../../lib/draftThreadGroup";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
-import type { LatestProposedPlanState } from "../../session-logic";
 import type { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
 import type { usePendingThreadRequests } from "./usePendingThreadRequests";
@@ -87,6 +188,22 @@ import type { useQueuedRunEdit } from "./useQueuedRunEdit";
 import type { useTimelineFollow } from "./useTimelineFollow";
 import type { useUsageLimitsPanel } from "./useUsageLimitsPanel";
 import type { useWorktreeSetup } from "./useWorktreeSetup";
+import { assertFanoutRetry, validateFanoutSelections } from "../../lib/composerFanout";
+import {
+  reserveComposerSendRecovery,
+  assertFanoutRecoveryAdmission,
+  hasPendingFileUploads,
+  restoreComposerSendRecovery,
+} from "../../lib/composerSendRecovery";
+import { usePromptStashStore } from "../../promptStashStore";
+import {
+  composerDraftSendGuard,
+  prepareComposerSendContext,
+} from "../../lib/prepareComposerSendContext";
+import type { UnifiedSettings } from "@t2code/contracts/settings";
+import { resolvePlanFollowUpSubmission } from "../../proposedPlan";
+import { usePlanFollowUpSend } from "./useProposedPlanSend";
+import type { LatestProposedPlanState } from "../../session-logic";
 
 const ENVIRONMENT_UNAVAILABLE_SEND_TOAST_TRAIL_SIZE = 3;
 
@@ -397,6 +514,102 @@ export function useComposerSend(input: ComposerSendInput) {
     respondingRequestIdsRef.current = respondingRequestIds;
   }, [pendingApprovals, respondingRequestIds]);
 
+  const finishRecovery = (entryId: string) => {
+    if (!usePromptStashStore.getState().settleSendRecovery(entryId, true).durable) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "warning",
+          title: m(msg("Recovery copy remains in the prompt stash")),
+          description: m(
+            msg(
+              "Browser storage rejected removal of this send’s recovery copy. Delete it from the stash when storage is available.",
+            ),
+          ),
+        }),
+      );
+    }
+  };
+  const refuseRecovery = (error: unknown) => {
+    setDockedDraftHeroThreadKey((current) => (current === activeThreadKey ? null : current));
+    sendInFlightRef.current = false;
+    const description =
+      error instanceof Error
+        ? error.message
+        : "Could not save send recovery. Your draft is unchanged.";
+    setThreadError(activeThread!.id, description);
+    toastManager.add(
+      stackedThreadToast({ type: "error", title: m(msg("Message was not sent")), description }),
+    );
+    return null;
+  };
+  /** Admits a send that carries no stash entry, for sends out while file uploads are in flight. */
+  const admitSendWithoutRecovery = (
+    assertCurrent: () => void,
+  ): { id: null; admit: () => boolean } => {
+    const assertSendCurrent = () => {
+      if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
+        throw new Error("This connection cannot change threads. Your draft is unchanged.");
+      assertCurrent();
+    };
+    return {
+      id: null,
+      admit: () => {
+        try {
+          assertSendCurrent();
+          return true;
+        } catch (error) {
+          refuseRecovery(error);
+          return false;
+        }
+      },
+    };
+  };
+  const reserveRecovery = async (
+    contents: Parameters<typeof reserveComposerSendRecovery>[0]["contents"],
+    assertCurrent: () => void,
+  ) => {
+    const id = `send:${newMessageId()}`;
+    let reserved = false;
+    const assertSendCurrent = () => {
+      if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
+        throw new Error("This connection cannot change threads. Your draft is unchanged.");
+      assertCurrent();
+    };
+    const refuse = (error: unknown) => {
+      if (reserved) {
+        usePromptStashStore.getState().settleSendRecovery(id, true);
+        reserved = false;
+      }
+      return refuseRecovery(error);
+    };
+    try {
+      await reserveComposerSendRecovery({
+        id,
+        environmentId,
+        threadId: activeThread!.id,
+        draftId,
+        target: composerDraftTarget,
+        contents,
+        assertCurrent: assertSendCurrent,
+      });
+      reserved = true;
+      return {
+        id,
+        admit: () => {
+          try {
+            assertSendCurrent();
+            return true;
+          } catch (error) {
+            refuse(error);
+            return false;
+          }
+        },
+      };
+    } catch (error) {
+      return refuse(error);
+    }
+  };
+
   // After a wait the composer can show another draft: another thread's, a question's answer, or a
   // queued message opened for an edit. Then only the store takes the prompt.
   const writeToEditor = (
@@ -409,6 +622,78 @@ export function useComposerSend(input: ComposerSendInput) {
     composer.resetCursorState({ prompt, ...cursorState });
     return true;
   };
+  const recoverFailedSend = async (threadIdForSend: ThreadId, entryId: string) => {
+    usePromptStashStore.getState().settleSendRecovery(entryId, false);
+    const restore = async (recoveringSend = false) => {
+      const restored = await restoreComposerSendRecovery({
+        entryId,
+        environmentId,
+        target: composerDraftTarget,
+        isCurrent: () => recoveringSend || !sendInFlightRef.current,
+      });
+      const cursor = collapseExpandedComposerCursor(restored.prompt, restored.prompt.length);
+      if (
+        currentRouteThreadKeyRef.current === routeThreadKey &&
+        writeToEditor(restored.prompt, { cursor, detectTrigger: true })
+      ) {
+        composerImagesRef.current = restored.images;
+        composerFilesRef.current = restored.files;
+        composerTerminalContextsRef.current = restored.terminalContexts;
+      }
+      if (restored.expiredFiles.length)
+        toastManager.add({
+          type: "warning",
+          title: m(msg("Attach expired files again")),
+          description: restored.expiredFiles.join(", "),
+        });
+    };
+    if (
+      !composerDraftHasUserContent(
+        useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
+      )
+    ) {
+      await restore(true).catch(() => {});
+    }
+    const recoveryToastId = toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title: m(msg("Message was not sent")),
+        timeout: 0,
+        description: m(
+          msg(
+            "Your prompt is saved in the prompt stash, including after a reload. Restore into the empty original composer; delete the recovery copy when you no longer need it.",
+          ),
+        ),
+        actionProps: {
+          children: m(msg("Restore prompt")),
+          onClick: async () => {
+            try {
+              await restore();
+              void navigate(
+                draftId
+                  ? { to: "/draft/$draftId", params: { draftId } }
+                  : {
+                      to: "/$environmentId/$threadId",
+                      params: buildThreadRouteParams(
+                        scopeThreadRef(environmentId, threadIdForSend),
+                      ),
+                    },
+              );
+              toastManager.close(recoveryToastId);
+            } catch (error) {
+              toastManager.update(recoveryToastId, {
+                description:
+                  error instanceof Error
+                    ? error.message
+                    : m(msg("The recovery prompt remains in the stash.")),
+              });
+            }
+          },
+        },
+      }),
+    );
+  };
+
   const onSend = async (
     e?: { preventDefault: () => void },
     dispatchMode: ComposerDispatchMode = "auto",
@@ -598,8 +883,9 @@ export function useComposerSend(input: ComposerSendInput) {
         };
       }
     }
+    // A held send outlives the composer, which may show a queued edit by now; its draft is checked.
     const inputStillCurrent = () =>
-      isCurrentRouteThread() ? promptRef.current === promptAtSend : heldForImages !== null;
+      heldForImages !== null || (isCurrentRouteThread() && promptRef.current === promptAtSend);
     const startDraftAttachmentUploads = (
       attachments: ReadonlyArray<ComposerImageAttachment | ComposerFileAttachment>,
     ) => {
@@ -1857,7 +2143,7 @@ export function useComposerSend(input: ComposerSendInput) {
           },
           modelSelection: ctxSelectedModelSelection,
           runtimeMode,
-          interactionMode: DEFAULT_INTERACTION_MODE,
+          interactionMode: sendInteractionMode,
           waitForSession: true,
         },
       });
@@ -2000,6 +2286,7 @@ export function useComposerSend(input: ComposerSendInput) {
             checkoutPullRequestUrl,
           );
         }
+        if (recoveryId) finishRecovery(recoveryId);
         // Like the fresh-session arm, a toggle made during this send belongs to the next message.
         if (keepFullHistory) setKeepFullHistory(routeThreadKey, false);
         if (freshArm !== undefined) disarmFreshSession(routeThreadKey, freshArm);
@@ -2043,6 +2330,9 @@ export function useComposerSend(input: ComposerSendInput) {
 
     // A message can wait while its server is removed, which cleared the drafts of its threads.
     const serverRemoved = readEnvironmentPresentation(environmentId) === undefined;
+    if (failure !== null && recoveryId) {
+      usePromptStashStore.getState().settleSendRecovery(recoveryId, false);
+    }
     if (failure !== null && !serverRemoved) {
       if (isLocalDraftThread && draftId && draftThread) {
         const failureError = squashAtomCommandFailure(failure);

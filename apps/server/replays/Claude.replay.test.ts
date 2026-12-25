@@ -2,7 +2,10 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { CommandId, MessageId } from "@t2code/contracts/baseSchemas";
-import { isProviderNativeSubagentThread, type ProviderReplayEntry } from "@t2code/contracts/orchestrationV2";
+import {
+  isProviderNativeSubagentThread,
+  type ProviderReplayEntry,
+} from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 
@@ -15,8 +18,17 @@ import { subagentInput } from "../testkit/fixtures/subagent/input.ts";
 import { runOrchestratorV2Scenario } from "../testkit/OrchestratorScenario.ts";
 import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 import { materializeReplayTranscriptRuntimeInstructions } from "../testkit/ReplayRuntimeInstructions.ts";
-import { CLAUDE_MODEL_SELECTION, materializeFixtureInput, projectionFor } from "../testkit/fixtures/shared.ts";
-import { findReplayFixture, itRunsReplayFixtures, runReplayFixture, type ReplayFixtureCase } from "../testkit/ProviderReplayFixtures.ts";
+import {
+  CLAUDE_MODEL_SELECTION,
+  materializeFixtureInput,
+  projectionFor,
+} from "../testkit/fixtures/shared.ts";
+import {
+  findReplayFixture,
+  itRunsReplayFixtures,
+  runReplayFixture,
+  type ReplayFixtureCase,
+} from "../testkit/ProviderReplayFixtures.ts";
 import { readProviderReplayTranscript } from "@t2code/provider-testing/replayTranscript";
 
 const readTranscript = Effect.fn("readClaudeReplayFixture")(function* (file: URL) {

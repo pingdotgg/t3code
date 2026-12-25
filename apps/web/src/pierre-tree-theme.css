@@ -17,7 +17,7 @@ button[data-type="item"],
 button[data-type="item"]::before {
   border-radius: var(--radius-md);
 }
-svg[data-icon-name="t3-tree-icon-loading"] {
+svg[data-icon-name="t2-tree-icon-loading"] {
   opacity: 0.6;
 }
 @media (forced-colors: active) {
@@ -34,11 +34,11 @@ svg[data-icon-name="t3-tree-icon-loading"] {
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  svg[data-icon-name="t3-tree-icon-loading"] {
-    animation: t3-tree-spin 1s linear infinite;
+  svg[data-icon-name="t2-tree-icon-loading"] {
+    animation: t2-tree-spin 1s linear infinite;
   }
 }
-@keyframes t3-tree-spin {
+@keyframes t2-tree-spin {
   to {
     transform: rotate(360deg);
   }
