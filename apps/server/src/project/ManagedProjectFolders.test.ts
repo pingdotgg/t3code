@@ -539,6 +539,7 @@ it.effect("keeps the folders T3 Code makes for itself free of named projects", (
 it.effect("keeps its own folder names reserved behind another drive letter", () =>
   Effect.gen(function* () {
     let share = "";
+    let failingLookup = "";
     yield* withScratch(
       ({ baseDir }) =>
         withGitEnv(
@@ -550,16 +551,27 @@ it.effect("keeps its own folder names reserved behind another drive letter", () 
             share = yield* fileSystem.realPath(baseDir);
             const otherLetter = path.join(baseDir, "mapped");
             yield* fileSystem.symlink(share, otherLetter);
-            const created = yield* folders.createNamedProject({
-              name: "Workflows",
-              parentDirectory: otherLetter,
-            });
-            assert.equal(created.workspaceRoot, path.join(otherLetter, "workflows-2"));
+            for (const [name, failing] of [
+              ["workflows", ""],
+              ["tools", baseDir],
+            ] as const) {
+              failingLookup = failing;
+              const created = yield* folders.createNamedProject({
+                name,
+                parentDirectory: otherLetter,
+              });
+              assert.equal(created.workspaceRoot, path.join(otherLetter, `${name}-2`));
+            }
           }),
         ),
       {
-        realPath: async (target) =>
-          (await NodeFSP.realpath(target)).replace(share, "\\\\server\\share\\t3"),
+        realPath: async (target) => {
+          if (target === failingLookup) {
+            failingLookup = "";
+            throw Object.assign(new Error("I/O error"), { code: "EIO" });
+          }
+          return (await NodeFSP.realpath(target)).replace(share, "\\\\server\\share\\t3");
+        },
       },
     );
   }),
@@ -632,6 +644,7 @@ it.effect("leaves whatever takes a new project's place alone", () =>
             const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
             const projects = yield* ProjectService.ProjectService;
             const fileSystem = yield* FileSystem.FileSystem;
+            const realBaseDir = yield* fileSystem.realPath(baseDir);
             for (const [index, [replacement, step, owned]] of (
               [
                 ["file", "claim", false],
@@ -644,9 +657,9 @@ it.effect("leaves whatever takes a new project's place alone", () =>
               ] as const
             ).entries()) {
               const label = `${replacement} after ${step}, owned: ${owned}`;
-              const parentDirectory = path.join(baseDir, `parent-${index}`);
+              const parentDirectory = path.join(realBaseDir, `parent-${index}`);
               const app = path.join(parentDirectory, "app");
-              const other = path.join(baseDir, `other-${index}`);
+              const other = path.join(realBaseDir, `other-${index}`);
               yield* fileSystem.makeDirectory(parentDirectory);
               yield* fileSystem.makeDirectory(other);
               yield* fileSystem.writeFileString(path.join(other, "app"), "mine");
@@ -685,8 +698,6 @@ it.effect("leaves whatever takes a new project's place alone", () =>
                 "mine",
                 label,
               );
-              // An owned name makes it go on to the next one.
-              if (owned) continue;
               assert.isTrue(Exit.isFailure(exit), label);
               assert.deepEqual(yield* fileSystem.readDirectory(other), ["app"], label);
             }
@@ -791,6 +802,7 @@ it.effect("keeps a folder whose owner cannot be looked up", () =>
   Effect.gen(function* () {
     let entered = yield* Deferred.make<void>();
     const failOnce = new Set<string>();
+    let unreachable = "";
     yield* withScratch(
       ({ baseDir }) =>
         withGitEnv(
@@ -804,12 +816,15 @@ it.effect("keeps a folder whose owner cannot be looked up", () =>
             const link = path.join(baseDir, "link");
             yield* fileSystem.makeDirectory(code);
             yield* fileSystem.symlink(code, link);
-            for (const [name, ownerParent] of [
-              ["same-path", code],
-              ["other-path", link],
+            for (const [name, ownerRoot, staysUnreachable] of [
+              ["same-path", path.join(code, "same-path"), false],
+              ["linked-parent", path.join(link, "linked-parent"), false],
+              ["linked", path.join(baseDir, "alias"), false],
+              ["unreachable", path.join(baseDir, "other-alias"), true],
             ] as const) {
               const create = folders.createNamedProject({ name, parentDirectory: code });
-              const ownerRoot = path.join(ownerParent, name);
+              const folder = path.join(code, name);
+              if (path.basename(ownerRoot) !== name) yield* fileSystem.symlink(folder, ownerRoot);
               entered = yield* Deferred.make<void>();
               const cancelled = yield* create.pipe(Effect.forkChild);
               yield* Deferred.await(entered);
@@ -821,13 +836,13 @@ it.effect("keeps a folder whose owner cannot be looked up", () =>
               });
               failOnce.add(ownerRoot);
               yield* Fiber.interrupt(cancelled);
-              const folder = path.join(code, name);
               assert.isTrue(yield* fileSystem.exists(path.join(folder, "README.md")), name);
 
               // A new project does not take the place of the owner's missing folder either.
               yield* fileSystem.remove(folder, { recursive: true });
               failOnce.clear();
-              if (ownerParent === link) failOnce.add(ownerRoot);
+              if (ownerRoot !== folder) failOnce.add(ownerRoot);
+              unreachable = staysUnreachable ? ownerRoot : "";
               entered = yield* Deferred.make<void>();
               const next = yield* create.pipe(Effect.forkChild);
               yield* Deferred.await(entered);
@@ -842,6 +857,10 @@ it.effect("keeps a folder whose owner cannot be looked up", () =>
           failOnce.delete(target)
             ? Promise.reject(Object.assign(new Error("I/O error"), { code: "EIO" }))
             : NodeFSP.realpath(target),
+        fileSystem: (real) => ({
+          ...real,
+          stat: (target) => real.stat(target === unreachable ? `${target}-unreachable` : target),
+        }),
         projects: (real) => ({
           ...real,
           create: () =>
