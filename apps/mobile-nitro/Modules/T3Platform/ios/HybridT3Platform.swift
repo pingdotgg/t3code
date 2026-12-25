@@ -279,7 +279,7 @@ final class HybridT3Platform: HybridT3PlatformSpec {
   func copyText(text: String) throws {
     DispatchQueue.main.async {
       UIPasteboard.general.string = text
-      UINotificationFeedbackGenerator().notificationOccurred(.success)
+      UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
   }
 

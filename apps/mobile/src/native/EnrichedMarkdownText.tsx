@@ -28,6 +28,7 @@ import * as Dialog from "../components/ui/Dialog";
 import { attachComposerContextClipboard } from "../lib/composerContextClipboard";
 import { notifyClipboardWriteStart } from "../lib/clipboardWriteObserver";
 import { writeCopiedSelectionComposerContext } from "./selectionCopyComposerContext";
+import { canWriteClipboard } from "../lib/clipboardWriteAccess";
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
 import type { HighlightScheme } from "../lib/highlights";
 import {
@@ -360,9 +361,10 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     () => decodeComposerContextFragment(props.contextClipboardFragment),
     [props.contextClipboardFragment],
   );
-  // The native code block has already written the clipboard when this fires.
+  // The native code block has already tried to write the clipboard when this fires.
   const onCodeBlockCopy = () => {
     notifyClipboardWriteStart();
+    if (!canWriteClipboard()) return;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
   };
   const onSelectionCopy = (event: SelectionCopyEvent) => {

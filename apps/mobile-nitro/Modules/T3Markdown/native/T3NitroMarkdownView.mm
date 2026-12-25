@@ -640,11 +640,11 @@ static void T3SyncCodeBlockViewport(ENRMCodeBlockContainerView *codeBlock, ENRMV
   [codeBlock updateViewportInVisibleArea:area];
 }
 
-/** Copies with the same success haptic as T3Platform's copyText. */
+/** Copies with the same light haptic as T3Platform's copyText. */
 static void T3CopyText(NSString *text)
 {
   UIPasteboard.generalPasteboard.string = text;
-  [[UINotificationFeedbackGenerator new] notificationOccurred:UINotificationFeedbackTypeSuccess];
+  [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
 }
 
 static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL forceLayout, BOOL refresh)

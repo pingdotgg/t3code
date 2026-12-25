@@ -631,16 +631,21 @@ internal class CodeBlockView(context: Context) : ViewGroup(context) {
   }
 }
 
-/** Copies `text` with a haptic on `view`. False, with no haptic, when the clipboard did not take it. */
-internal fun copyWithHaptic(view: View, label: String, text: String): Boolean {
+/** Copies `text`. False when the clipboard did not take it. */
+internal fun copyToClipboard(context: Context, label: String, text: String): Boolean {
   val clipboard =
-    view.context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
+    context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
   try {
     clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
   } catch (_: Throwable) {
     return false
   }
-  if (!canWriteClipboard(view.context)) return false
+  return canWriteClipboard(context)
+}
+
+/** Copies `text` with a haptic on `view`. False, with no haptic, when the clipboard did not take it. */
+internal fun copyWithHaptic(view: View, label: String, text: String): Boolean {
+  if (!copyToClipboard(view.context, label, text)) return false
   view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
   return true
 }
@@ -940,9 +945,7 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
                 } else {
                   view.text.subSequence(start, end).toString()
                 }
-                context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
-                  ClipData.newPlainText(style.copyMarkdownLabel, text),
-                )
+                copyWithHaptic(view, style.copyMarkdownLabel, text)
               }
               mode.finish()
               true
