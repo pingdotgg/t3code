@@ -7214,6 +7214,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     return {
       toolSearchOverride: claudeToolSearchOverride(readEnv("ENABLE_TOOL_SEARCH")),
       allowMcpRetry: !envSources.some(hasMcpWait),
+      taskOutputTmpDir: readEnv("CLAUDE_CODE_TMPDIR"),
     };
   });
   // Claude Code connects Chrome in SDK sessions only when asked at startup. With browser access on
@@ -16812,7 +16813,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ],
               { concurrency: "unbounded" },
             );
-          const { toolSearchOverride, allowMcpRetry } = startupEnvSettings;
+          const { toolSearchOverride, allowMcpRetry, taskOutputTmpDir } = startupEnvSettings;
           const closingExisting =
             existing !== null && (yield* Ref.get(queryContext)) === existing ? existing : null;
           const closedExistingNativeThreadId =
@@ -17044,7 +17045,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ),
             modelLedger: shouldResume ? modelLedgers.get(nativeThreadId) : new Map(),
             taskOutputRoot: claudeTaskOutputRoot(
-              adapterOptions.environment,
+              { ...adapterOptions.environment, CLAUDE_CODE_TMPDIR: taskOutputTmpDir },
               path,
               resolvedTurnCwd,
               hostPlatform,
