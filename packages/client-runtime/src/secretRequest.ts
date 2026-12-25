@@ -8,6 +8,7 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 import { builtInSecretProviderDefinitions } from "@t3tools/secret-provider-definitions/registry";
+import { textDirection, type TextDirection } from "@t3tools/shared/textDirection";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { mFallback, msg } from "gt-i18n";
@@ -46,6 +47,8 @@ export interface SecretRequestInput {
   /** Key in the card's values: the field name, or "" for a request without fields. */
   readonly key: string;
   readonly label: string;
+  /** Read from the agent's own words: "(optional)" would count towards the interface language. */
+  readonly labelDirection: TextDirection | undefined;
   readonly placeholder: string;
   /** Masked, with a toggle to show it. */
   readonly secret: boolean;
@@ -62,6 +65,7 @@ export function secretRequestInputs(
       {
         key: "",
         label: item.label,
+        labelDirection: textDirection(item.label),
         placeholder: item.placeholder ?? resolve(SECRET_REQUEST_DEFAULT_PLACEHOLDER),
         secret: true,
         optional: false,
@@ -73,6 +77,7 @@ export function secretRequestInputs(
     return {
       key: field.name,
       label: optional ? resolve(msg("{label} (optional)", { label: field.label })) : field.label,
+      labelDirection: textDirection(field.label),
       placeholder: field.placeholder ?? "",
       secret: field.secret !== false,
       optional,

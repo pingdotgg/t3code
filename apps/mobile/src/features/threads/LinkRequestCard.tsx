@@ -28,6 +28,7 @@ import {
   type EnvironmentId,
   type OrchestrationV2ProjectedTurnItem,
 } from "@t3tools/contracts";
+import { textDirection, withTextDirectionMark } from "@t3tools/shared/textDirection";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
@@ -153,7 +154,12 @@ function PendingLinkRequest(props: {
             : gt("Link {target} to this environment", { target: linkDestination(item.url) })}
         </Text>
         {item.reason.trim() ? (
-          <Text className="font-sans text-sm leading-5 text-foreground-muted">{item.reason}</Text>
+          <Text
+            className="font-sans text-sm leading-5 text-foreground-muted"
+            style={{ writingDirection: textDirection(item.reason) }}
+          >
+            {withTextDirectionMark(item.reason)}
+          </Text>
         ) : null}
       </View>
       {error !== null ? (
