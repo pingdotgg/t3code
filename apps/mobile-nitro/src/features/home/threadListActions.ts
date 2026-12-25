@@ -2,10 +2,16 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import {
+  threadDropHeldOrder,
+  threadDropSteps,
+  type PlannedThreadListDrop,
+} from "@t3tools/client-runtime/state/thread-drop";
 import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
 import {
   createPendingThreadOrder,
   createThreadMovePlanner,
+  holdThreadOrder,
   threadDropLifecycle,
   type ThreadMoveDestination,
 } from "@t3tools/client-runtime/state/thread-order";
@@ -877,6 +883,108 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
       ? assignments.filter(({ id }) => id !== threadKey(thread))
       : assignments;
     return sendMoves(filtered, shellByKey, section, title, pending);
+  })();
+  if (moved) pending?.complete();
+  else pending?.cancel();
+  appAtomRegistry.set(threadDropBusyAtom, false);
+  return moved;
+}
+
+/** Sends a drop planned in the Arrange sheet: its moves, pins and group change. */
+export async function dropThread(
+  planned: PlannedThreadListDrop<Thread>,
+  ordered: { readonly pinned: readonly Thread[]; readonly active: readonly Thread[] },
+) {
+  const title = m(msg("Could not move thread"));
+  if (getPendingThreadOrder() !== null || appAtomRegistry.get(threadDropBusyAtom)) return false;
+  const holding = appAtomRegistry.get(steadyShellsHoldingEnvironmentIdsAtom);
+  const shells = appAtomRegistry.get(steadyNavigationThreadShellsAtom);
+  const steps = threadDropSteps(planned, new Map(shells.map((shell) => [threadKey(shell), shell])));
+  if (steps === null) return false;
+  for (const step of steps) {
+    if (holding.has(step.thread.environmentId) || !checkPermission(step.thread, title))
+      return false;
+  }
+  impactHaptic();
+  appAtomRegistry.set(threadDropBusyAtom, true);
+  const held = threadDropHeldOrder(planned);
+  const pending =
+    held && beginPendingThreadOrder(holdThreadOrder({ ...held, ordered: ordered[held.section] }));
+  const moved = await (async () => {
+    for (const step of steps) {
+      if (pending && !pending.isPending()) return false;
+      const { thread } = step;
+      switch (step.kind) {
+        case "settle":
+          if (!(await settleThread(thread))) return false;
+          continue;
+        case "unpin":
+          if (!(await unpinThread(thread))) return false;
+          continue;
+        case "unsettle":
+          if (!(await unsettleThread(thread))) return false;
+          continue;
+        case "unsnooze":
+          if (!(await unsnoozeThread(thread))) return false;
+          continue;
+        case "pin": {
+          for (const kind of ["pin", "settle", "snooze"])
+            ThreadUndo.invalidate(kind, threadKey(thread));
+          const result = await runAtomCommand(
+            appAtomRegistry,
+            threadEnvironment.pin,
+            {
+              environmentId: thread.environmentId,
+              input: {
+                threadId: thread.id,
+                ...(step.orderKey === undefined ? {} : { orderKey: step.orderKey }),
+              },
+            },
+            { reportFailure: false },
+          );
+          if (result._tag === "Success") continue;
+          alert(
+            m(msg("Could not pin thread")),
+            failureText(result.cause, m(msg("The thread could not be pinned."))),
+          );
+          return false;
+        }
+        case "reorder":
+          if (
+            !(await sendMoves(
+              [{ id: threadKey(thread), orderKey: step.orderKey }],
+              new Map([[threadKey(thread), thread]]),
+              step.section,
+              title,
+              pending,
+            ))
+          )
+            return false;
+          continue;
+        case "group": {
+          const result = await runAtomCommand(
+            appAtomRegistry,
+            threadEnvironment.setGroup,
+            {
+              environmentId: thread.environmentId,
+              input: {
+                threadId: thread.id,
+                group: step.group,
+                expectedGroup: thread.group ?? null,
+              },
+            },
+            { reportFailure: false },
+          );
+          if (result._tag === "Success") continue;
+          alert(
+            m(msg("Could not update group")),
+            failureText(result.cause, m(msg("Check the connection and try again."))),
+          );
+          return false;
+        }
+      }
+    }
+    return true;
   })();
   if (moved) pending?.complete();
   else pending?.cancel();
