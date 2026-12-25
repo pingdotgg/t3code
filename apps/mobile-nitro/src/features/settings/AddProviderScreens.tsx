@@ -131,7 +131,7 @@ function ProviderChoices({ id, form, view, environments, saving, change }: Edito
     }
     const { routes } = navigation.getState();
     const pages = routes
-      .slice(routes.findIndex(({ name }) => name === "AddProvider"))
+      .filter(({ name }) => name.startsWith("AddProvider"))
       .map(({ name, params }) => [name, params] as AddProviderPage);
     void askToCloseAddProvider(id, pages, question, view?.title ?? "", m);
   });
@@ -462,7 +462,7 @@ function ProviderDetails(
           <GroupedSection
             key="id"
             problem={problems.has("id") ? (view.idProblem ?? undefined) : undefined}
-            footer={m(msg("Letters, digits, '-', or '_'."))}
+            footer={m(msg("How settings files refer to this provider. It can't be changed later."))}
           >
             <FieldRow
               key={`id:${followed}:${fixed}`}
@@ -505,9 +505,6 @@ function ProviderDetails(
               separated
               title={m(msg("Environment variables"))}
               problem={form.attempted ? [...view.variableProblems.values()][0] : undefined}
-              footer={m(
-                msg("Sensitive values are stored separately and never returned to the app."),
-              )}
             >
               {view.listedVariables.map(({ id: variableId, form: typed }) => (
                 <GroupedRow
@@ -710,6 +707,7 @@ export function AddProviderSignInScreen() {
                 environmentId={environmentId}
                 environmentLabel={label}
                 {...(status === null ? title : {})}
+                always
                 provider={account}
               />
             ),

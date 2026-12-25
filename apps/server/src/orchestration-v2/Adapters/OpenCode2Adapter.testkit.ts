@@ -132,6 +132,7 @@ const operationOf = (
       return { type: "session.revert.commit", input };
     }
     if (method === "DELETE" && rest === "/revert") return { type: "session.revert.clear", input };
+    if (method === "GET" && rest === "/inbox") return { type: "session.inbox.list", input };
     const inbox = /^\/inbox\/([^/]+)$/.exec(rest);
     if (method === "DELETE" && inbox !== null) {
       const inboxID = decodeURIComponent(inbox[1] ?? "");
@@ -270,18 +271,25 @@ export const replayServer = (
       version: transcript.version,
       external: options?.external ?? false,
       environment: {},
-      ...(options?.external ? {} : { processExit: options?.processExit ?? Effect.never }),
+    };
+    const lend = () => {
+      const exits = controller.exits;
+      const exited = Effect.suspend(() => (controller.exits > exits ? Effect.void : Effect.never));
+      return {
+        ...connection,
+        ...(options?.external ? {} : { processExit: options?.processExit ?? exited }),
+      };
     };
     const borrowers = options?.borrowers;
     return OpenCode2Server.OpenCode2Server.of({
       withConnection: (use) =>
         borrowers === undefined
-          ? use(connection)
+          ? Effect.suspend(() => use(lend()))
           : Effect.acquireUseRelease(
               Effect.sync(() => {
                 borrowers.current += 1;
               }),
-              () => use(connection),
+              () => use(lend()),
               () =>
                 Effect.sync(() => {
                   borrowers.current -= 1;
