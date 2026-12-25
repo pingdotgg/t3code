@@ -351,7 +351,9 @@ export const layer = HttpApiBuilder.group(
             ),
             traceLocalHandlerWork,
           );
-          return { looks };
+          return {
+            looks: looks.map((look) => ({ ...look, eventLogId: applicationEvents.eventLogId })),
+          };
         }),
       )
       .handle(

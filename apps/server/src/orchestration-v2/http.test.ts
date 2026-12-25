@@ -834,6 +834,8 @@ it.effect("answers a first look for each named thread in one response", () =>
       "finished-fork",
       "asking",
     ]);
+    // Without it a saved copy from before a restored backup would keep a look out.
+    expect(looks.every((look) => look.eventLogId !== undefined)).toBe(true);
     const asking = looks[2]!.projection;
     expect(asking.runs.filter((run) => run.status === "queued")).toHaveLength(2);
     expect(asking.messages.map((message) => message.text)).toEqual(
