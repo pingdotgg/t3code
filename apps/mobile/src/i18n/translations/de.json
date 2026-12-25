@@ -437,6 +437,7 @@
   "4aaff4a18bbcecf1": "Löschen",
   "05c448e34ad034e3": "Ausstehende Aufgabe konnte nicht gelöscht werden",
   "83a3930d77ed6c30": "Die Aufgabe wird gesendet.",
+  "259f1df0939b5082": "Die Aufgabe war bereits gesendet worden.",
   "170a65c89426fe11": "Thread konnte nicht gestartet werden",
   "ee0820e62d23424b": "Wird gesendet, sobald sich die Umgebung wieder verbindet.",
   "0664e8245ff87941": ["Wird gesendet, sobald sich ", ["environment"], " wieder verbindet."],

@@ -437,6 +437,7 @@
   "4aaff4a18bbcecf1": "Eliminar",
   "05c448e34ad034e3": "No se pudo eliminar la tarea pendiente",
   "83a3930d77ed6c30": "Se está enviando la tarea.",
+  "259f1df0939b5082": "La tarea ya se había enviado.",
   "170a65c89426fe11": "No se pudo iniciar el hilo",
   "ee0820e62d23424b": "Se enviará cuando su entorno se vuelva a conectar.",
   "0664e8245ff87941": ["Se enviará cuando ", ["environment"], " se vuelva a conectar."],

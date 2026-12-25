@@ -437,6 +437,7 @@
   "4aaff4a18bbcecf1": "Delete",
   "05c448e34ad034e3": "Could not delete pending task",
   "83a3930d77ed6c30": "The task is being sent.",
+  "259f1df0939b5082": "The task had already been sent.",
   "170a65c89426fe11": "Could not start thread",
   "ee0820e62d23424b": "Sends when its environment reconnects.",
   "0664e8245ff87941": ["Sends when ", ["environment"], " reconnects."],
