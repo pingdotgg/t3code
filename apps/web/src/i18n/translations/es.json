@@ -852,6 +852,7 @@
   "de5aca7f7ba5564d": "La máquina no respondió. Comprueba que este dispositivo siga conectado a ella.",
   "55abdc92a3a11d4a": "Esta conexión necesita el permiso de gestionar el relay para activar un túnel.",
   "182095eae2c0b258": "Primero actualiza T3 Code en esa máquina. Su versión solo acepta dispositivos a través de un túnel.",
+  "f4752b2f934aaecb": "Tu cuenta tiene más túneles activados de los que permite su límite. Desactiva uno primero y luego activa este.",
   "3d04fa76db44a4c8": ["Esta conexión requiere ", ["scope"], "."],
   "849d98121b8e81c5": [["host"], " no está conectado."],
   "0521142bfed308ba": ["El endpoint del entorno remoto ", ["url"], " devolvió un estado no declarado: ", ["status"], "."],

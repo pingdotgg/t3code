@@ -1062,7 +1062,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
     const { run } = makeReleaseHarness(
       [
         ...linkSecrets,
-        [CLOUD_DIRECT_ACCESS, "true"],
+        [CLOUD_DIRECT_ACCESS, test.mode === "direct" ? CLOUD_ACCESS_WITHOUT_TUNNEL : "true"],
         [CLOUD_CLI_DESIRED_LINK_SECRET, test.mode],
         ...(test.marked ? [[CLOUD_LINK_REVOKED, "true"] as const] : []),
         ...(test.requested ? [[CLOUD_CLI_LINK_REQUESTED_SECRET, "true"] as const] : []),
@@ -1083,12 +1083,15 @@ describe("releaseManagedTunnelOnShutdown", () => {
     }).pipe(run);
   });
 
-  it.effect("does not start a tunnel that was turned off while the server was stopped", () => {
+  it.effect.each([
+    { name: "stopped cleanly", secrets: [] },
+    { name: "crashed", secrets: [tunnelSecret, confirmedOriginSecret] },
+  ])("turns a tunnel off that was turned off after the server $name", ({ secrets }) => {
     const { values, applyConfigCalls, requests, run } = makeReleaseHarness(
       [
         ...linkSecrets,
-        tunnelSecret,
-        confirmedOriginSecret,
+        ...secrets,
+        [CLOUD_DIRECT_ACCESS, "true"],
         [CLOUD_CLI_DESIRED_LINK_SECRET, "direct"],
       ],
       { respond: () => Response.json({ endpoint: manualEndpoint, endpointRuntime: null }) },
@@ -1102,6 +1105,10 @@ describe("releaseManagedTunnelOnShutdown", () => {
       expect(requests.map(({ body }) => sentJson(body)?.enabled)).toEqual([false]);
       expect(applyConfigCalls).toEqual([null]);
       expect(values.has(CLOUD_ENDPOINT_RUNTIME_CONFIG)).toBe(false);
+      // Only then does it tell the account its addresses.
+      expect(new TextDecoder().decode(values.get(CLOUD_DIRECT_ACCESS))).toBe(
+        CLOUD_ACCESS_WITHOUT_TUNNEL,
+      );
     }).pipe(run);
   });
 

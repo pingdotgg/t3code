@@ -3970,6 +3970,7 @@
   "de5aca7f7ba5564d": "Der Rechner hat nicht geantwortet. Prüfe, ob dieses Gerät noch mit ihm verbunden ist.",
   "55abdc92a3a11d4a": "Diese Verbindung braucht die Berechtigung „Relay verwalten“, um einen Tunnel zu aktivieren.",
   "182095eae2c0b258": "Aktualisiere zuerst T3 Code auf diesem Rechner. Die dortige Version akzeptiert Geräte nur über einen Tunnel.",
+  "f4752b2f934aaecb": "In deinem Konto sind mehr Tunnel aktiviert, als das Limit erlaubt. Deaktiviere zuerst einen und aktiviere dann diesen.",
   "3d04fa76db44a4c8": ["Diese Verbindung erfordert ", ["scope"], "."],
   "849d98121b8e81c5": [["host"], " ist nicht verbunden."],
   "0521142bfed308ba": ["Der Endpunkt der Remote-Umgebung ", ["url"], " hat den nicht deklarierten Status ", ["status"], " zurückgegeben."],

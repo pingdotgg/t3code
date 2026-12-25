@@ -7,10 +7,16 @@ import {
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, vi } from "vite-plus/test";
 
+import * as EnvironmentRegistry from "../connection/registry.ts";
+import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { layerRemoteHttpClient } from "../rpc/http.ts";
 import { hostRequestNotice, hostRequestPollMs } from "./hostRequestNotice.ts";
 import * as ManagedRelay from "./managedRelay.ts";
 import {
@@ -20,6 +26,7 @@ import {
   managedRelaySessionAtom,
   setManagedRelaySession,
 } from "./managedRelayState.ts";
+import { switchConnectTunnel } from "./tunnelSwitch.ts";
 
 let registry = AtomRegistry.make();
 
@@ -107,6 +114,78 @@ function clerkToken(expiresAtSeconds: number): string {
     btoa(JSON.stringify(value)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/u, "");
   return `${encode({ alg: "RS256" })}.${encode({ exp: expiresAtSeconds })}.c2lnbmF0dXJl`;
 }
+
+// A phone that locks mid-swap never hears back. The old tunnel can be the only way to its machine.
+it.effect.each([
+  {
+    name: "turns the old tunnel off once the new one is online",
+    status: "online",
+    result: { _tag: "Switched" },
+    off: [environment.environmentId],
+  },
+  {
+    name: "keeps the old tunnel while the new one is offline",
+    status: "offline",
+    result: { _tag: "ConnectTunnelError" },
+    off: [],
+  },
+] as const)("a swap whose answer is lost $name", ({ status, result, off }) =>
+  Effect.gen(function* () {
+    setSession();
+    const turnedOff: string[] = [];
+    const prepared = yield* SubscriptionRef.make(
+      Option.some({
+        httpBaseUrl: "http://192.168.1.20:3773",
+        httpAuthorization: { _tag: "Bearer", token: "token" },
+      }),
+    );
+    const environments = {
+      run: (environmentId, effect) =>
+        Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, {
+          target: { environmentId },
+          prepared,
+        } as unknown as EnvironmentSupervisor.EnvironmentSupervisor["Service"]),
+    } as Pick<
+      EnvironmentRegistry.EnvironmentRegistry["Service"],
+      "run"
+    > as EnvironmentRegistry.EnvironmentRegistry["Service"];
+    const swap = yield* switchConnectTunnel(registry, {
+      accountId: "account-1",
+      environmentId: EnvironmentId.make("environment-2"),
+      enabled: true,
+      insteadOf: environment.environmentId,
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
+          Layer.succeed(
+            ManagedRelay.ManagedRelayClient,
+            createClient({
+              getEnvironmentStatus: ({ environmentId }) =>
+                Effect.succeed({
+                  environmentId,
+                  endpoint: environment.endpoint,
+                  status,
+                  checkedAt: environment.linkedAt,
+                }),
+              turnOffEnvironmentTunnel: ({ environmentId }) =>
+                Effect.sync(() => {
+                  turnedOff.push(environmentId);
+                  return { ok: true };
+                }),
+            }),
+          ),
+          layerRemoteHttpClient(() => Promise.reject(new TypeError("Network request failed"))),
+        ),
+      ),
+      Effect.catch(Effect.succeed),
+      Effect.forkChild,
+    );
+    yield* TestClock.adjust("2 minutes");
+    expect(yield* Fiber.join(swap)).toMatchObject(result);
+    expect(turnedOff).toEqual(off);
+  }),
+);
 
 describe("hostRequestNotice", () => {
   const first: RelayHostRequest = {

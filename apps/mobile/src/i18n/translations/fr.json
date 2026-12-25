@@ -3935,6 +3935,7 @@
   "de5aca7f7ba5564d": "La machine n’a pas répondu. Vérifiez que cet appareil y est toujours connecté.",
   "55abdc92a3a11d4a": "Cette connexion a besoin de l’autorisation de gérer le relais pour activer un tunnel.",
   "182095eae2c0b258": "Mettez d’abord à jour T3 Code sur cette machine. Sa version n’accepte les appareils que par un tunnel.",
+  "f4752b2f934aaecb": "Votre compte a plus de tunnels activés que sa limite. Désactivez-en un d’abord, puis activez celui-ci.",
   "3d04fa76db44a4c8": ["Cette connexion nécessite ", ["scope"], "."],
   "849d98121b8e81c5": [["host"], " n’est pas connecté."],
   "0521142bfed308ba": ["Le point de terminaison distant de l’environnement ", ["url"], " a renvoyé un statut non déclaré ", ["status"], "."],

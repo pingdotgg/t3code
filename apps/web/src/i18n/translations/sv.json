@@ -856,6 +856,7 @@
   "de5aca7f7ba5564d": "Datorn svarade inte. Kontrollera att den här enheten fortfarande är ansluten till den.",
   "55abdc92a3a11d4a": "Anslutningen behöver behörighet att hantera reläet för att slå på en tunnel.",
   "182095eae2c0b258": "Uppdatera T3 Code på den datorn först. Dess version godtar bara enheter via en tunnel.",
+  "f4752b2f934aaecb": "Ditt konto har fler tunnlar på än gränsen tillåter. Stäng av en först och slå sedan på den här.",
   "3d04fa76db44a4c8": ["Den här anslutningen kräver ", ["scope"], "."],
   "849d98121b8e81c5": [["host"], " är inte ansluten."],
   "0521142bfed308ba": ["Fjärrmiljöns slutpunkt ", ["url"], " returnerade odeklarerad status ", ["status"], "."],

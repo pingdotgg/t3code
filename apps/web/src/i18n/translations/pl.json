@@ -1159,6 +1159,7 @@
   "de5aca7f7ba5564d": "Komputer nie odpowiedział. Sprawdź, czy to urządzenie jest nadal z nim połączone.",
   "55abdc92a3a11d4a": "To połączenie wymaga uprawnienia do zarządzania relay, aby włączyć tunel.",
   "182095eae2c0b258": "Najpierw zaktualizuj T3 Code na tamtym komputerze. Jego wersja przyjmuje urządzenia tylko przez tunel.",
+  "f4752b2f934aaecb": "Na Twoim koncie jest włączonych więcej tuneli, niż pozwala limit. Najpierw wyłącz jeden, a potem włącz ten.",
   "3d04fa76db44a4c8": ["To połączenie wymaga ", ["scope"], "."],
   "849d98121b8e81c5": [["host"], " nie jest połączony."],
   "0521142bfed308ba": ["Zdalny punkt końcowy środowiska ", ["url"], " zwrócił niezadeklarowany status ", ["status"], "."],

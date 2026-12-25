@@ -1317,10 +1317,21 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
         yield* resumeDirectAccess();
       }
     }
-    return Option.isSome(yield* secrets.get(CLOUD_DIRECT_ACCESS)) && mode !== "managed"
-      ? { status: "tunnel_off" as const }
-      : notLinked;
+    const access = Option.map(yield* secrets.get(CLOUD_DIRECT_ACCESS), bytesToString);
+    if (Option.isNone(access) || mode === "managed") return notLinked;
+    // A clean stop forgets the tunnel but still counts on getting it back.
+    return mode === "direct" && access.value !== CLOUD_ACCESS_WITHOUT_TUNNEL
+      ? yield* turnOffStoppedTunnel
+      : { status: "tunnel_off" as const };
   });
+
+  /** For a tunnel that `t3 connect tunnel off` turned off while the server was stopped. */
+  const turnOffStoppedTunnel = Effect.suspend(() => setTunnel({ enabled: false })).pipe(
+    Effect.as({ status: "tunnel_off" as const }),
+    Effect.catchTags({
+      CloudLinkNotLinkedError: () => Effect.succeed({ status: "not_linked" as const }),
+    }),
+  );
 
   const registerManagedTunnelRecovery = Effect.fn(
     "environment.cloud.registerManagedCloudTunnelRecovery",
@@ -1340,17 +1351,10 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     }
     if (Option.isNone(runtimeConfig)) return yield* checkLinkWithoutTunnel;
 
-    // Turned off with the CLI while the server was stopped, which left its tunnel configured.
     if ((yield* readDesiredMode) === "direct") {
-      if (Option.isSome(yield* secrets.get(CLOUD_LINK_REVOKED))) {
-        return { status: "revoked" as const };
-      }
-      return yield* setTunnel({ enabled: false }).pipe(
-        Effect.as({ status: "tunnel_off" as const }),
-        Effect.catchTags({
-          CloudLinkNotLinkedError: () => Effect.succeed({ status: "not_linked" as const }),
-        }),
-      );
+      return Option.isSome(yield* secrets.get(CLOUD_LINK_REVOKED))
+        ? { status: "revoked" as const }
+        : yield* turnOffStoppedTunnel;
     }
 
     const config = Option.getOrNull(decodeRuntimeConfig(bytesToString(runtimeConfig.value)));

@@ -853,6 +853,7 @@
   "de5aca7f7ba5564d": "The machine did not answer. Check that this device is still connected to it.",
   "55abdc92a3a11d4a": "This connection needs the Manage relay permission to turn a tunnel on.",
   "182095eae2c0b258": "Update T3 Code on that machine first. Its version only accepts devices through a tunnel.",
+  "f4752b2f934aaecb": "Your account has more tunnels on than its limit. Turn one off first, then turn this one on.",
   "3d04fa76db44a4c8": ["This connection requires ", ["scope"], "."],
   "849d98121b8e81c5": [["host"], " is not connected."],
   "0521142bfed308ba": ["Remote environment endpoint ", ["url"], " returned undeclared status ", ["status"], "."],
