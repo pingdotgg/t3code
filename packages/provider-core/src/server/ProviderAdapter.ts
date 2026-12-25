@@ -134,6 +134,7 @@ export const ProviderAdapterTurnMessage = Schema.Struct({
   attachments: Schema.Array(ChatAttachment),
   createdBy: OrchestrationV2ConversationMessage.fields.createdBy,
   creationSource: OrchestrationV2ConversationMessage.fields.creationSource,
+  delegatedCompletion: OrchestrationV2ConversationMessage.fields.delegatedCompletion,
   scheduledTaskId: OrchestrationV2ConversationMessage.fields.scheduledTaskId,
   senderThreadId: OrchestrationV2ConversationMessage.fields.senderThreadId,
   /** Pending steers included in this prompt, in delivery order. */
@@ -157,6 +158,8 @@ export const ProviderAdapterEvent = Schema.Union([
     driver: ProviderDriverKind,
     appThread: OrchestrationV2AppThread,
     createOnly: Schema.optional(Schema.Boolean),
+    /** The run that shows this child, which takes it in even after its root turn ended. */
+    runId: Schema.optional(RunId),
   }),
   Schema.Struct({
     type: Schema.Literal("provider_session.updated"),
@@ -287,6 +290,8 @@ export const ProviderAdapterEvent = Schema.Union([
     status: Schema.Literals(["completed", "interrupted", "cancelled"]),
     failure: Schema.Null,
     reason: Schema.optional(Schema.String),
+    /** An answer-only interrupt leaves background agents reporting to this run. */
+    childTurnsContinue: Schema.optional(Schema.Literal(true)),
     threadDisposition: Schema.Literals(["reusable", "broken"]),
     /** The provider dropped this turn's request before persisting it to native history. */
     promptDropped: Schema.optional(Schema.Literal(true)),
@@ -680,6 +685,12 @@ export interface ProviderAdapterTurnInput {
   readonly message: ProviderAdapterTurnMessage;
   /** Leading characters of `message.text` that are inline handoff context, not the user's words. */
   readonly inlineContextLength?: number;
+  /**
+   * Run right before the prompt can first reach the provider, after every wait that sends nothing.
+   * A start interrupted before this delivered nothing, so the native session stays usable. If it
+   * fails, fail the start without sending the prompt.
+   */
+  readonly onPromptOffer?: Effect.Effect<void, ProviderAdapterTurnStartError>;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapterRuntimePolicy;
   readonly appContext?: ReadonlyArray<{
@@ -778,8 +789,11 @@ export interface ProviderAdapterForkThreadInput {
   readonly sourceProviderThread: OrchestrationV2ProviderThread;
   readonly sourceProviderTurns?: ReadonlyArray<OrchestrationV2ProviderTurn>;
   readonly providerTurnId?: ProviderTurnId;
+  /** Whether the boundary run saved a reply. Omitted means unknown, so adapters must not skip it. */
+  readonly sourceRunHasAssistantMessage?: Effect.Effect<boolean>;
   /** The message that started the run `providerTurnId` belongs to. */
-  readonly message?: Pick<OrchestrationV2ConversationMessage, "role" | "text" | "attachments">;
+  readonly message?: Pick<OrchestrationV2ConversationMessage, "role" | "text" | "attachments"> &
+    Partial<Pick<OrchestrationV2ConversationMessage, "createdBy" | "creationSource">>;
   readonly targetThreadId: ThreadId;
   readonly ownerNodeId?: NodeId;
   readonly modelSelection?: ModelSelection;
@@ -921,6 +935,8 @@ export interface ProviderAdapterSessionRuntime {
    * resume the conversation, and T3 sees the background work and dev servers it started.
    */
   readonly releaseOnNetworkChange?: Effect.Effect<boolean>;
+  /** Whether something outside T3 deleted or replaced the program this process runs. */
+  readonly programReplaced?: Effect.Effect<boolean>;
   /** A steering interrupt can leave session-owned work that an explicit Stop must end. */
   readonly closeSessionOnStop?: true;
   readonly getModelContextWindow?: (
@@ -1055,8 +1071,12 @@ export interface ProviderAdapterSessionRuntime {
   }) => Effect.Effect<
     {
       readonly matched: ReadonlyArray<string>;
-      /** For analytics when nothing matched: whether this session ever listed one of the ids. */
-      readonly unmatchedKind?: "finished" | "never_listed";
+      /**
+       * Why nothing matched. `foreground_subagent`: the tasks run and were marked, but stop when the
+       * subagent that owns them ends its turn, so they cannot wake it. The others are for analytics:
+       * whether this session ever listed one of the ids.
+       */
+      readonly unmatchedKind?: "finished" | "never_listed" | "foreground_subagent";
     },
     ProviderAdapterError
   >;
@@ -1135,7 +1155,7 @@ export class ProviderAdapter extends Context.Service<
     readonly requiresInstallationWhileRunning?: boolean;
     /** Start importing code in the background without constructing a session or running the CLI. */
     readonly preload?: Effect.Effect<void>;
-    /** Captured before opening each shared runtime. */
+    /** Captured before opening each runtime. */
     readonly viewedIdlePolicy?: () => ViewedIdlePolicy;
     readonly getCapabilities: () => Effect.Effect<
       OrchestrationV2ProviderCapabilities,

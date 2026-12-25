@@ -18,7 +18,7 @@ import type * as CodexClient from "effect-codex-app-server/client";
 import * as Context from "effect/Context";
 import type * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
-import type * as FileSystem from "effect/FileSystem";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import type * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -146,6 +146,8 @@ export interface CodexAppServerClientFactoryShape {
   readonly open: (input: CodexAppServerClientOpenInput) => Effect.Effect<
     CodexClient.CodexAppServerClient["Service"] & {
       readonly windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>;
+      /** Remembers the running program's file. The inner effect tells whether it is gone since. */
+      readonly watchProgram?: Effect.Effect<Effect.Effect<boolean>>;
     },
     ProviderAdapter.ProviderAdapterOpenSessionError,
     Scope.Scope
@@ -172,12 +174,14 @@ export const layerAppServerClientFactory: Layer.Layer<
   CodexAppServerClientFactory,
   never,
   | ChildProcessSpawner.ChildProcessSpawner
+  | FileSystem.FileSystem
   | PortScanner.PortDiscovery
   | ProviderEventLoggers.ProviderEventLoggers
 > = Layer.effect(
   CodexAppServerClientFactory,
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const fileSystem = yield* FileSystem.FileSystem;
     const eventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
     const agentScope = yield* AgentScope;
     const portDiscovery = yield* PortScanner.PortDiscovery;
@@ -196,6 +200,7 @@ export const layerAppServerClientFactory: Layer.Layer<
         });
         return yield* openCodexAppServerClient(input).pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(ProviderEventLoggers.ProviderEventLoggers, eventLoggers),
           Effect.provideService(AgentScope, agentScope),
           Effect.provideService(PortScanner.PortDiscovery, portDiscovery),

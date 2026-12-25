@@ -1,10 +1,13 @@
 import {
   draftProblem,
   draftProblemCopy,
+  EVERY_AGENT_NOTE,
   initialDraft,
   keepsSavedValue,
   newVariableDraft,
+  PROJECT_AGENTS_NOTE,
   saveServerDraft,
+  siblingServers,
   STARTUP_HINT,
   STARTUP_LABEL,
   takenServerNames,
@@ -13,9 +16,10 @@ import {
   type McpServerFormMode,
   type McpVariableDraft,
 } from "@t3tools/client-runtime/mcp-server-form";
-import { mcpStartupChoice } from "@t3tools/client-runtime/tools-settings";
+import { canSetMcpStartup } from "@t3tools/client-runtime/tools-settings";
 import type { AgentMcpServer, McpServerConfig } from "@t3tools/contracts/agentTools";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
 import { PlusIcon, XIcon } from "lucide-react";
 import { useId, useRef, useState } from "react";
@@ -39,15 +43,13 @@ import {
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Switch } from "../ui/switch";
-import { Textarea } from "../ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { toastManager } from "../ui/toast";
+import { ArgumentRows } from "./ArgumentRows";
 
 /** Adding, editing and importing an environment's MCP servers, which every agent there gets. */
 export function useMcpServerDialog(options: {
   readonly environmentId: EnvironmentId;
-  /** The environment's server names. */
-  readonly names: ReadonlySet<string>;
   /** After a server is added, by hand or from an agent's config. */
   readonly onAdded?: (name: string, config: McpServerConfig) => void;
 }) {
@@ -71,7 +73,6 @@ export function useMcpServerDialog(options: {
             key={session.id}
             mode={session.mode}
             environmentId={options.environmentId}
-            names={options.names}
             {...(options.onAdded === undefined ? {} : { onAdded: options.onAdded })}
             // A save that finishes after this dialog was replaced leaves the new one open.
             onClose={() => setSession((current) => (current?.id === session.id ? null : current))}
@@ -82,7 +83,8 @@ export function useMcpServerDialog(options: {
   );
   return {
     add: () => open({ kind: "add" }),
-    edit: (name: string, config: McpServerConfig) => open({ kind: "edit", name, config }),
+    edit: (name: string, config: McpServerConfig, projectId?: ProjectId) =>
+      open({ kind: "edit", name, config, projectId }),
     importServer: (server: AgentMcpServer, name: string) => open({ kind: "import", name, server }),
     dialog,
   };
@@ -91,13 +93,11 @@ export function useMcpServerDialog(options: {
 function McpServerForm({
   mode,
   environmentId,
-  names,
   onAdded,
   onClose,
 }: {
   readonly mode: McpServerFormMode;
   readonly environmentId: EnvironmentId;
-  readonly names: ReadonlySet<string>;
   readonly onAdded?: (name: string, config: McpServerConfig) => void;
   readonly onClose: () => void;
 }) {
@@ -106,14 +106,10 @@ function McpServerForm({
   const formId = useId();
   const save = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const signOut = useAtomCommand(serverEnvironment.mcpGatewaySignOut, { reportFailure: false });
-  const [draft, setDraft] = useState(() =>
-    initialDraft(
-      mode,
-      appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId))?.eagerMcpServers ??
-        [],
-    ),
-  );
-  const startup = mcpStartupChoice(useManagedPolicy(environmentId));
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
+  const names = new Set(Object.keys(siblingServers(settings, mode)));
+  const [draft, setDraft] = useState(() => initialDraft(mode, settings));
+  const canSetStartup = canSetMcpStartup(useManagedPolicy(environmentId));
   const [attempted, setAttempted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -143,10 +139,13 @@ function McpServerForm({
       save: (patch) => save({ environmentId, input: { patch } }),
       hasServer: (server) =>
         Object.hasOwn(
-          appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId))?.mcpServers ?? {},
+          siblingServers(
+            appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)),
+            mode,
+          ),
           server,
         ),
-      canSetStartup: startup === "editable",
+      canSetStartup,
     });
     setSaving(false);
     if (result === null) {
@@ -180,7 +179,7 @@ function McpServerForm({
           {mode.kind === "import" ? (
             <T>Every agent gets it from T3 Code. The agent's own config stays as it is.</T>
           ) : (
-            <T>Every agent in this environment gets it.</T>
+            m(mode.kind === "edit" && mode.projectId ? PROJECT_AGENTS_NOTE : EVERY_AGENT_NOTE)
           )}
         </DialogDescription>
       </DialogHeader>
@@ -249,15 +248,20 @@ function McpServerForm({
                   onChange={(event) => update({ command: event.target.value })}
                 />
               </Field>
-              <Field label={<T>Arguments, one per line</T>}>
-                <Textarea
-                  dir="ltr"
-                  value={draft.args}
-                  rows={3}
-                  spellCheck={false}
-                  onChange={(event) => update({ args: event.target.value })}
-                />
-              </Field>
+              <ArgumentRows rows={draft.args} onChange={(args) => update({ args })}>
+                {({ title, description, addButton, list }) => (
+                  <div className="grid gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Label render={<span />} className="grow basis-0">
+                        {title}
+                      </Label>
+                      {addButton}
+                    </div>
+                    {list}
+                    <p className="text-xs text-muted-foreground">{description}</p>
+                  </div>
+                )}
+              </ArgumentRows>
             </>
           )}
           <div className="grid gap-2">
@@ -296,7 +300,7 @@ function McpServerForm({
               </T>
             </p>
           </div>
-          {http || startup === null ? null : (
+          {http ? null : (
             <label className="flex items-start justify-between gap-6 text-sm">
               <span className="grid gap-0.5">
                 <span className="font-medium">{m(STARTUP_LABEL)}</span>
@@ -304,7 +308,7 @@ function McpServerForm({
               </span>
               <Switch
                 checked={draft.eager}
-                disabled={saving || startup === "locked"}
+                disabled={saving || !canSetStartup}
                 onCheckedChange={(eager) => update({ eager })}
               />
             </label>

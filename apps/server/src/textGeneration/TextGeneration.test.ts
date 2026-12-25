@@ -11,11 +11,14 @@ import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapsh
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { expect } from "vite-plus/test";
 
 import * as Calls from "../../testkit/story/Calls.ts";
@@ -348,4 +351,79 @@ it.effect.each(["openrouter", "opencode"] as const)(
         /^Review guides need a coding agent that can read the checkout/,
       );
     }),
+);
+
+it.effect("a provider update does not hold a branch name past its timeout", () =>
+  Effect.gen(function* () {
+    const instanceId = ProviderInstanceId.make("codex");
+    const driver = ProviderDriverKind.make("codex");
+    const calls: ModelSelection[] = [];
+    const instance = {
+      instanceId,
+      driverKind: driver,
+      continuationIdentity: { driverKind: driver, continuationKey: instanceId },
+      displayName: undefined,
+      enabled: true,
+      snapshot: makeStaticSnapshot({
+        instanceId,
+        driver,
+        enabled: true,
+        installed: true,
+        status: "ready",
+        auth: { status: "authenticated" },
+        version: null,
+        checkedAt: "1970-01-01T00:00:00Z",
+        models: [],
+        slashCommands: [],
+        skills: [],
+      }),
+      orchestrationAdapter: makeTestOrchestrationAdapter(instanceId, driver),
+      textGeneration: makeRecordingTextGeneration(calls, JSON.stringify({ branch: "named" })),
+    } satisfies ProviderInstance;
+    const gate = ProviderInstallationGate.make({
+      isInstalling: () => Effect.succeed(false),
+      hold: () => Effect.void,
+    });
+    const service = yield* TextGeneration.make.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerProviderInstanceRegistry([instance]),
+          TextGenerators.layer.pipe(
+            Layer.provide(
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make(() => Effect.die("unexpected http request")),
+              ),
+            ),
+            Layer.provide(NodeServices.layer),
+            Layer.provide(NodeCrypto.layer),
+          ),
+          layerEmptySourceControlRegistry,
+          Layer.succeed(ProviderInstallationGate.ProviderInstallationGate, gate),
+        ).pipe(Layer.provideMerge(ServerSettings.layerTest({}))),
+      ),
+    );
+    const installing = yield* Deferred.make<void>();
+    const update = yield* gate
+      .update(
+        [instanceId],
+        Deferred.succeed(installing, undefined).pipe(Effect.andThen(Effect.never)),
+      )
+      .pipe(Effect.forkChild);
+    yield* Deferred.await(installing);
+    const generate = service.generateBranchName({
+      cwd: "/tmp",
+      message: "hello",
+      modelSelection: { instanceId, model: "chat-model" },
+      responseTimeout: "20 seconds",
+    });
+
+    const blocked = yield* generate.pipe(Effect.flip, Effect.forkChild);
+    yield* TestClock.adjust("20 seconds");
+    expect((yield* Fiber.join(blocked)).detail).toBe("Timed out after 20 seconds.");
+    expect(calls).toEqual([]);
+
+    yield* Fiber.interrupt(update);
+    expect((yield* generate).branch).toContain("named");
+  }),
 );
