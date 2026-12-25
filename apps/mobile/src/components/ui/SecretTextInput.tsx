@@ -6,7 +6,10 @@ import { AppTextInput, PLAIN_INPUT_CLASS_NAME, PLAIN_INPUT_LINE_STYLE } from "./
 import { SecretRevealButton } from "./SecretRevealButton";
 import type { SecretTextInputProps } from "./SecretTextInput.types";
 
-/** Masked field for a value that must stay out of password managers and suggestions. */
+/**
+ * Masked field kept out of password autofill and saving (iOS uses `oneTimeCode`, so it may still
+ * suggest a one-time code).
+ */
 export function SecretTextInput({
   onMount,
   secret = true,
