@@ -2,9 +2,10 @@ import { pullRequestLabelColor } from "@t3tools/client-runtime/pull-request-list
 import type { PullRequestActor } from "@t3tools/contracts/pullRequest";
 import { msg } from "gt-i18n";
 import { memo, type ReactNode, useEffect } from "react";
-import { Text, View } from "nitro-ui-renderer";
+import { Text as FixedText, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { AppText as Text } from "../../ui/AppText.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { RemoteImage } from "../../ui/RemoteImage.tsx";
@@ -155,9 +156,9 @@ export const PullRequestAvatar = memo(function PullRequestAvatar(props: {
       layout={avatarFallbackLayout(props.size)}
       style={{ background: theme.groupedCard, cornerRadius: props.size / 2 }}
     >
-      <Text fontSize={props.size * 0.45} fontWeight="medium" color={theme.secondary}>
+      <FixedText fontSize={props.size * 0.45} fontWeight="medium" color={theme.secondary}>
         {props.actor ? ([...props.actor.login][0]?.toUpperCase() ?? "?") : "?"}
-      </Text>
+      </FixedText>
     </View>
   );
 });

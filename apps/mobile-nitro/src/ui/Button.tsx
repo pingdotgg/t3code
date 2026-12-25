@@ -3,6 +3,7 @@ import { Text } from "nitro-ui-renderer";
 import { Icon } from "./Icon.tsx";
 import { Pressable } from "./Pressable.tsx";
 import { type Theme, useTheme } from "./theme.ts";
+import { useTextRoles } from "./typography.ts";
 
 export type ButtonTone = "primary" | "secondary" | "danger" | "text" | "contrast";
 
@@ -32,6 +33,7 @@ export function Button(props: {
   readonly compact?: boolean;
 }) {
   const theme = useTheme();
+  const size = useTextRoles();
   const disabled = props.disabled === true;
   const colors = toneColors(theme, props.tone ?? "secondary");
   const background = disabled ? theme.subtleStrong : colors.background;
@@ -57,7 +59,7 @@ export function Button(props: {
     >
       {props.icon ? <Icon name={props.icon} size={18} color={foreground} /> : null}
       <Text
-        fontSize={16}
+        fontSize={size("body")}
         fontWeight="medium"
         color={foreground}
         textAlign="center"

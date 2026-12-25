@@ -24,13 +24,14 @@ import {
   type ReactNode,
 } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { Image, Text, View } from "nitro-ui-renderer";
+import { Image, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useAssetUrlState } from "../../state/assets.ts";
 import { projectAtomOrNone } from "../../state/threads.ts";
+import { AppText as Text } from "../../ui/AppText.tsx";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { imageLoaderFor } from "../../ui/RemoteImage.tsx";

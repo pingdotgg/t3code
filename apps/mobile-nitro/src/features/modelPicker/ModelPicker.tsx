@@ -40,7 +40,6 @@ import {
   List,
   type ListRenderers,
   renderRoot,
-  Text,
   useRootContext,
   View,
   ViewController,
@@ -63,6 +62,7 @@ import {
   selectThreadModel,
   setComposerRuntimeMode,
 } from "../../state/threads.ts";
+import { AppText as Text } from "../../ui/AppText.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";

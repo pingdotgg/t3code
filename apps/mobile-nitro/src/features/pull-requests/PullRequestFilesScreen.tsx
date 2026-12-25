@@ -3,18 +3,12 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, plural, part } from "gt-i18n";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import {
-  ListDataSource,
-  List,
-  type ListItem,
-  type ListRenderers,
-  Text,
-  View,
-} from "nitro-ui-renderer";
+import { ListDataSource, List, type ListItem, type ListRenderers, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { pullRequests } from "../../state/forge.ts";
+import { AppText as Text } from "../../ui/AppText.tsx";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";

@@ -25,13 +25,14 @@ import { msg } from "gt-i18n";
 import { memo, type ReactNode, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
-import { Text, View } from "nitro-ui-renderer";
+import { Text as FixedText, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import type { UsageRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { AppText as Text } from "../../ui/AppText.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { OpenLink } from "../../ui/OpenLink.tsx";
@@ -127,9 +128,9 @@ function AccountChip(props: { readonly email: string }) {
       layout={{ width: 20, height: 20, justifyContent: "center", alignItems: "center" }}
       style={{ background: `hsl(${hue}, 45%, 82%)`, cornerRadius: 10 }}
     >
-      <Text fontSize={9} fontWeight="bold" color={`hsl(${hue}, 45%, 28%)`}>
+      <FixedText fontSize={9} fontWeight="bold" color={`hsl(${hue}, 45%, 28%)`}>
         {emailInitials(props.email)}
-      </Text>
+      </FixedText>
     </View>
   );
 }

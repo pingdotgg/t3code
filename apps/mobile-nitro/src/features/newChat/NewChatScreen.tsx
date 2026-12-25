@@ -16,7 +16,7 @@ import { msg, part, select } from "gt-i18n";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
-import { Text, View } from "nitro-ui-renderer";
+import { View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
@@ -47,6 +47,7 @@ import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { type ComposerSettings, composerSettingsAtom } from "../../state/threads.ts";
+import { AppText as Text } from "../../ui/AppText.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
@@ -54,6 +55,7 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { useTextScale } from "../../ui/typography.ts";
 import { alert, dismissKeyboard } from "../../ui/uikit.ts";
 import { changeRequestTermKind } from "../pull-requests/pullRequestPresentation.ts";
 import { Composer } from "../thread/Composer.tsx";
@@ -134,6 +136,7 @@ function WorkspaceIcon(props: { readonly worktree: boolean }) {
 function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const { draft } = props;
   const theme = useTheme();
+  const size = useTextScale();
   const m = useMessages();
   const insets = useSafeArea("left", "right", "top");
   const bottomInset = useBottomInset();
@@ -620,7 +623,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
               <Text {...headingText}>{headingFirstLine}</Text>
               <View layout={{ flexDirection: "row", alignItems: "center" }}>
                 <Text {...headingText}>{headingLead}</Text>
-                <Pressable onPress={chooseProject} layout={{ maxWidth: 250, flexShrink: 1 }}>
+                <Pressable onPress={chooseProject} layout={{ maxWidth: size(250), flexShrink: 1 }}>
                   <Text {...headingText} numberOfLines={1} iosRenderer="label" ellipsizeMode="tail">
                     {projectLabel ?? project.title}
                   </Text>

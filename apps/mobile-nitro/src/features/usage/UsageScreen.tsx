@@ -35,12 +35,13 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useNavigation } from "nitro-ui-navigation";
-import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
+import { ListDataSource, List, type ListRenderers, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { usageAccessPendingAtom, useUsage } from "../../state/usage.ts";
+import { AppText as Text } from "../../ui/AppText.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { filterMenu, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";

@@ -1,7 +1,8 @@
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { msg } from "gt-i18n";
-import { Text, View } from "nitro-ui-renderer";
+import { View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
+import { AppText as Text } from "../../ui/AppText.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";

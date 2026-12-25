@@ -60,12 +60,12 @@ import {
   type ListDataSourceConfig,
   type ListItem,
   type ListRenderers,
-  Text,
   View,
 } from "nitro-ui-renderer";
 import { msg, plural, part, select } from "gt-i18n";
 
 import { type MessageResolver, m as mNow, useMessages } from "../../i18n/messages.ts";
+import { AppText as Text } from "../../ui/AppText.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { WebView } from "../../ui/WebView.tsx";
 import {

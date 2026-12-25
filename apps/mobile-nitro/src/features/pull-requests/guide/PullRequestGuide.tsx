@@ -1,13 +1,15 @@
 import type { DiffRow } from "@t3tools/client-runtime/review-guide-tour";
 import type { PullRequestReviewGuideStop } from "@t3tools/contracts/pullRequestReviewGuide";
 import { msg, plural, part } from "gt-i18n";
-import { Text, View } from "nitro-ui-renderer";
+import { View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../../i18n/messages.ts";
+import { AppText as Text } from "../../../ui/AppText.tsx";
 import { Button } from "../../../ui/Button.tsx";
 import { Icon } from "../../../ui/Icon.tsx";
 import { Pressable } from "../../../ui/Pressable.tsx";
 import { useTheme } from "../../../ui/theme.ts";
+import { useTextScale } from "../../../ui/typography.ts";
 import { ForgeMarkdown } from "../../forge/ForgeMarkdown.tsx";
 import { createNativeReviewDiffTheme } from "../../review/nativeReviewDiffAdapter.ts";
 import type { guideNoticeState } from "./useReviewGuide.ts";
@@ -226,6 +228,7 @@ export function CodeExcerpt(props: {
 }) {
   const m = useMessages();
   const theme = useTheme();
+  const size = useTextScale();
   const diffTheme = createNativeReviewDiffTheme(theme, theme.appearance === "dark");
   const shown = props.rows.slice(0, MAX_EXCERPT_ROWS);
   return (
@@ -284,7 +287,7 @@ export function CodeExcerpt(props: {
               <Text
                 fontSize={12}
                 color={diffTheme.mutedText}
-                layout={{ width: 36 }}
+                layout={{ width: size(36) }}
                 textAlign="end"
               >
                 {String((row.kind === "deletion" ? row.oldLine : row.newLine) ?? "")}
@@ -304,7 +307,7 @@ export function CodeExcerpt(props: {
             <Text
               fontSize={12}
               color={diffTheme.mutedText}
-              layout={{ paddingLeft: 52, paddingTop: 4 }}
+              layout={{ paddingLeft: size(36) + 16, paddingTop: 4 }}
             >
               {m(
                 msg`${plural({ count: props.rows.length - shown.length }, { one: part`${{ count: props.rows.length - shown.length }} more line`, other: part`${{ count: props.rows.length - shown.length }} more lines` })}`,

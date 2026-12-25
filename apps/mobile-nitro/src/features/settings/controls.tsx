@@ -14,7 +14,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { SecureTextField } from "../../ui/SecureTextField.tsx";
 import { Switch } from "../../ui/Switch.tsx";
-import { rem } from "../../ui/typography.ts";
+import { rem, useTextScale } from "../../ui/typography.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
 
@@ -559,6 +559,7 @@ export function StatusRow(props: {
   readonly onPress?: () => void;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   const content = (
     <View
       layout={{
@@ -576,7 +577,7 @@ export function StatusRow(props: {
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 9 }}>
           {props.mark}
           <Text
-            fontSize={17}
+            fontSize={size(17)}
             color={props.tone === "danger" ? theme.danger : theme.foreground}
             numberOfLines={1}
             layout={{ flexShrink: 1 }}
@@ -586,7 +587,7 @@ export function StatusRow(props: {
         </View>
         {props.line === undefined ? null : (
           <Text
-            fontSize={14}
+            fontSize={size(14)}
             color={props.lineTone === "danger" ? theme.danger : theme.muted}
             numberOfLines={1}
             ellipsizeMode="tail"
@@ -596,7 +597,7 @@ export function StatusRow(props: {
         )}
       </View>
       {props.value === undefined ? null : (
-        <Text fontSize={15} color={theme.secondary} numberOfLines={1}>
+        <Text fontSize={size(15)} color={theme.secondary} numberOfLines={1}>
           {props.value}
         </Text>
       )}

@@ -15,12 +15,14 @@ import type { WorkflowQuestion } from "@t3tools/contracts/workflow";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { msg, plural, part } from "gt-i18n";
 import type { ReactNode } from "react";
-import { Text, View } from "nitro-ui-renderer";
+import { View } from "nitro-ui-renderer";
 
 import { useLocale, useMessages } from "../../i18n/messages.ts";
+import { AppText as Text } from "../../ui/AppText.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
+import { useTextScale } from "../../ui/typography.ts";
 
 type StepTone = "working" | "input" | "quiet" | "done" | "failed" | "ended";
 
@@ -115,6 +117,7 @@ function TimelineRow(props: {
   readonly onPress?: () => void;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   const live = props.tone === "working" || props.tone === "input";
   const verbTone = props.verbTone ?? "working";
   const verbColor =
@@ -150,7 +153,7 @@ function TimelineRow(props: {
           numberOfLines={1}
           iosRenderer="label"
           // apps/mobile caps the name at 60% of the row; Nitro's layout takes points only.
-          layout={{ flexShrink: 1, maxWidth: 180 }}
+          layout={{ flexShrink: 1, maxWidth: size(180) }}
         >
           {props.name}
         </Text>

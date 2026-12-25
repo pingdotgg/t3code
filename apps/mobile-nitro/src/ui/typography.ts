@@ -28,6 +28,13 @@ export function useTextRoles(): (role: TextRole) => number {
   return (role) => textRoleSize(role, appearance.baseFontSize);
 }
 
+/** Scales a size tuned at the default 16 pt base to the reader's Appearance text size. */
+export function useTextScale(): (size: number) => number {
+  const { appearance } = useAppearanceTypography();
+  const scale = appearance.baseFontSize / DEFAULT_BASE_FONT_SIZE;
+  return (size) => Math.round(size * scale);
+}
+
 /**
  * apps/mobile's Tailwind spacing on iOS, where its rem is 14 pt (metro.config.js), so `px-4` is
  * 14 and `min-h-14` 49. Android keeps the 16 pt scale its screens were tuned to.

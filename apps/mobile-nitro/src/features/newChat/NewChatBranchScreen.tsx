@@ -10,7 +10,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";
-import { Text, View } from "nitro-ui-renderer";
+import { View } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { formatQueryError } from "../../state/forge.ts";
@@ -18,6 +18,7 @@ import { type NewChatDraft, newChatDraftAtom, updateNewChat } from "../../state/
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
+import { AppText as Text } from "../../ui/AppText.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -25,6 +26,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { useTextScale } from "../../ui/typography.ts";
 import { alert, dismissKeyboard } from "../../ui/uikit.ts";
 import { ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import { useNewChatContext } from "./newChatContext.ts";
@@ -124,6 +126,7 @@ function BranchRow(props: {
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   const row = (
     <View
       layout={{
@@ -145,7 +148,7 @@ function BranchRow(props: {
           numberOfLines={1}
           iosRenderer="label"
           ellipsizeMode="tail"
-          layout={{ height: 24 }}
+          layout={{ height: size(24) }}
         >
           {props.branch.name}
         </Text>
@@ -155,7 +158,7 @@ function BranchRow(props: {
             color={theme.muted}
             numberOfLines={1}
             iosRenderer="label"
-            layout={{ height: 16 }}
+            layout={{ height: size(16) }}
           >
             {props.subtitle}
           </Text>
