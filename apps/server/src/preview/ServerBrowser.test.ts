@@ -1162,6 +1162,48 @@ it.effect("sends a settle still when a duplicate frame overlaps an in-flight fra
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("sends a still when Chromium draws no frame after a resize", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker, tabId } = yield* ready;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      const session = contexts[0]!.sessions.at(-1)!;
+      yield* Stream.fromQueue(viewer.output).pipe(
+        Stream.filter((item) => item._tag === "frame"),
+        Stream.runHead,
+      );
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+      const resize = (width: number, height: number) =>
+        broker.invoke({
+          scope,
+          tabId,
+          operation: "resize",
+          input: { mode: "freeform", width, height },
+        });
+      const captures = () =>
+        session.send.mock.calls.filter(([method]) => method === "Page.captureScreenshot").length;
+      const frame = (width: number, height: number, sessionId: number) =>
+        session.emit("Page.screencastFrame", {
+          data: makeJpeg(width, height),
+          sessionId,
+          metadata: {},
+        });
+
+      yield* resize(820, 1180);
+      frame(556, 800, 1);
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));
+      session.send.mockClear();
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(1_000));
+      expect(captures()).toBe(0);
+
+      yield* resize(540, 720);
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));
+      expect(captures()).toBe(1);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("caps oversized viewer stills to the viewer's negotiated bounds without clip scale", () =>
   Effect.scoped(
     Effect.gen(function* () {

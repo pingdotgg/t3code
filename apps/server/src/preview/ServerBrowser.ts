@@ -60,6 +60,7 @@ import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { appLinkUrl } from "@t3tools/shared/appLinks";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
+import { previewFrameMatchesViewport } from "@t3tools/shared/previewFrame";
 import { resolvePreviewViewport } from "@t3tools/shared/previewViewport";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -3835,12 +3836,24 @@ const make = Effect.gen(function* () {
       runFork(ack);
       return "dropped" as const;
     };
+    let announced: { readonly width: number; readonly height: number } | null = null;
+    // Chromium can draw no frame after a resize, and an idle page never sends another. Viewers
+    // ignore input while the picture has the old shape, so it would stay that way.
+    const lastFrameIsOldShape = () => {
+      if (!announced || !lastFrameData) return false;
+      try {
+        return !previewFrameMatchesViewport(ServerBrowserPage.jpegSize(lastFrameData), announced);
+      } catch {
+        return false;
+      }
+    };
     const scheduleSettle = () => {
       if (viewerClosed || streamPaused) return;
       if (settleTimer !== null) clearTimeout(settleTimer);
       settleTimer = setTimeout(() => {
         settleTimer = null;
-        if (viewerClosed || streamPaused || (!motion && !mayHaveDropped)) return;
+        if (viewerClosed || streamPaused) return;
+        if (!motion && !mayHaveDropped && !lastFrameIsOldShape()) return;
         mayHaveDropped = false;
         if (motion) {
           motion = false;
@@ -3897,6 +3910,10 @@ const make = Effect.gen(function* () {
       selectPress: null,
       selectMenu: null,
       push: (next) => {
+        if (next._tag === "viewport") {
+          announced = next;
+          scheduleSettle();
+        }
         // Dropped frames must still release Chromium.
         if (Queue.offerUnsafe(output, next)) return;
         if (next._tag === "frame") {

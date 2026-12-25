@@ -534,18 +534,6 @@ export interface PreviewFramePainter {
   readonly stop: () => void;
 }
 
-/**
- * A resized or rotated page announces its size before a frame at that size paints, and a queued old
- * frame can still paint after it. Until they agree, the picture does not show where the page is.
- */
-export const previewFrameMatchesViewport = (
-  frame: { readonly width: number; readonly height: number },
-  viewport: PreviewStreamViewport,
-): boolean =>
-  // Both sizes are rounded, the page's after zoom, so allow one pixel on every side.
-  Math.abs(frame.width * viewport.height - frame.height * viewport.width) <=
-  frame.width + frame.height + viewport.width + viewport.height;
-
 /** One decode at a time, keeping only the latest waiting frame for slow viewers. */
 export function createPreviewFramePainter(
   canvas: HTMLCanvasElement,

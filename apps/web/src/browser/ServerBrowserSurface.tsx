@@ -1,7 +1,6 @@
 import {
   createPreviewFramePainter,
   createPreviewStreamClient,
-  previewFrameMatchesViewport,
   previewStreamControlLabel,
   previewStreamModifiers,
   type PreviewStreamClient,
@@ -16,6 +15,7 @@ import {
   type PreviewStreamViewport,
   previewStreamHostSetupMessage,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
+import { previewFrameMatchesViewport } from "@t3tools/shared/previewFrame";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PreviewStreamHostSetup, PreviewViewportSetting } from "@t3tools/contracts/preview";
 import {
