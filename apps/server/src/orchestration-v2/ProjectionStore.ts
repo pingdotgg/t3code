@@ -12277,7 +12277,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       FROM orchestration_v2_projection_messages message
       WHERE message.thread_id = t.thread_id
         AND message.role = 'user'
-        ${authored ? sql`AND json_extract(message.payload_json, '$.createdBy') = 'user'` : sql``}
+        ${
+          authored
+            ? sql`AND json_valid(message.payload_json)
+                  AND json_extract(message.payload_json, '$.createdBy') = 'user'`
+            : sql``
+        }
         AND NOT ${isIdleCompactionMessage("message")}
       ORDER BY message.updated_at DESC, message.message_id DESC
       LIMIT 1

@@ -496,6 +496,11 @@ const migrationEntries = [
     "DeletedThreadCleanupClaims",
     () => import("./Migrations/167_DeletedThreadCleanupClaims.ts"),
   ],
+  [
+    168,
+    "LatestAuthoredMessageIndex",
+    () => import("./Migrations/168_LatestAuthoredMessageIndex.ts"),
+  ],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
