@@ -159,6 +159,7 @@ vi.mock("@effect/atom-react", async () => {
 vi.mock("./entities", () => ({ useEnvironmentServerConfig: () => null }));
 vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
 vi.mock("./query", () => ({ useEnvironmentQuery: () => ({ data: undefined }) }));
+vi.mock("../connection/catalog", () => ({ environmentCatalog: {} }));
 vi.mock("./server", () => ({ serverEnvironment: {} }));
 vi.mock("./session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
