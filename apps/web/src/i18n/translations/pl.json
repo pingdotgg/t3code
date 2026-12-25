@@ -10279,6 +10279,7 @@
   "945b72d3ecaa2705": "Identyfikator projektu, a nie jego nazwa.",
   "179f379d4573d10f": "np. dsh",
   "41379495b4ddb3c5": ["Spowoduje to też wylogowanie Copilota w terminalu i wszystkich innych dostawców GitHub Copilot, którzy używają tego logowania na ", ["environment"], "."],
+  "78331b9f7518abcd": "Copilot korzysta z Twojego logowania w GitHub CLI, więc nie możesz się tutaj wylogować. Użyj opcji „Zmień konto”, aby Copilot miał własne logowanie.",
   "e5b98b9e13862f12": [["provider"], " nie znalazł systemowego pęku kluczy na ", ["environment"], ". Może zapisać tam dane logowania w pliku bez szyfrowania. Każdy, kto może czytać Twoje pliki, mógłby ich użyć."],
   "f01602eaa3509e7f": "Argumenty",
   "65b8ffd0eb87c542": "Po jednym w wierszu, w kolejności. Każdy jest przekazywany dokładnie tak, jak go wpisano, więc pomiń cudzysłowy.",

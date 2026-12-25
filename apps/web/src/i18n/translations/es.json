@@ -9617,6 +9617,7 @@
   "945b72d3ecaa2705": "El ID del proyecto, no su nombre.",
   "179f379d4573d10f": "p. ej., dsh",
   "41379495b4ddb3c5": ["Esto también cierra la sesión de Copilot en la terminal y de todos los demás proveedores de GitHub Copilot que usan este inicio de sesión en ", ["environment"], "."],
+  "78331b9f7518abcd": "Copilot usa tu sesión de GitHub CLI, así que no puedes cerrarla aquí. Usa «Cambiar de cuenta» para que Copilot tenga su propia sesión.",
   "e5b98b9e13862f12": [["provider"], " no encontró un llavero del sistema en ", ["environment"], ". Puede guardar tu inicio de sesión allí en un archivo sin cifrar. Cualquiera que pueda leer tus archivos podría usarlo."],
   "f01602eaa3509e7f": "Argumentos",
   "65b8ffd0eb87c542": "Uno por fila, en orden. Cada uno se pasa tal como está escrito, así que no pongas comillas.",
