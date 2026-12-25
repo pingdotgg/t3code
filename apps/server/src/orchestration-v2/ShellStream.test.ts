@@ -28,6 +28,7 @@ import {
   composeShellStreamWithEnrichment,
   dedupeShellEnrichment,
   diffThreadShell,
+  groupShellEvents,
   guardShellChains,
   loadSubscriberShellSnapshot,
   omitIdleSubagentShells,
@@ -38,6 +39,7 @@ import {
   shellStreamItemsFromResumeSnapshot,
   shouldPublishShellApplicationEvent,
   skipUnchangedThreadShells,
+  toLiveShellEvent,
   toShellApplicationEvent,
 } from "./ShellStream.ts";
 
@@ -106,6 +108,50 @@ describe("subagent shell events", () => {
     expect(subagents.has("new-child")).toBe(true);
   });
 });
+
+it.effect("holds transcript events for the next second, but never behind a later event", () =>
+  Effect.gen(function* () {
+    const source = yield* Queue.unbounded<ApplicationStoredEvent, Cause.Done>();
+    const groups = yield* Queue.unbounded<ReadonlyArray<number>>();
+    yield* Stream.fromQueue(source).pipe(
+      Stream.map(toLiveShellEvent),
+      groupShellEvents,
+      Stream.runForEach((events) =>
+        Queue.offer(
+          groups,
+          events.map((event) => event.sequence),
+        ),
+      ),
+      Effect.forkScoped,
+    );
+    const send = (sequence: number, type: string, payload: object) =>
+      Queue.offer(source, {
+        sequence,
+        event: { threadId: `thread-${sequence}`, type, payload },
+      } as ApplicationStoredEvent);
+    const command = { type: "command_execution" };
+
+    yield* send(1, "turn-item.updated", command);
+    yield* send(2, "message.updated", { role: "assistant" });
+    yield* TestClock.adjust(Duration.millis(999));
+    expect(yield* Queue.size(groups)).toBe(0);
+    yield* TestClock.adjust(Duration.millis(1));
+    expect(yield* Queue.take(groups)).toEqual([1, 2]);
+
+    yield* send(3, "turn-item.updated", command);
+    yield* send(4, "run.updated", { status: "completed" });
+    yield* TestClock.adjust(Duration.millis(50));
+    expect(yield* Queue.take(groups)).toEqual([3, 4]);
+
+    yield* send(5, "message.updated", { role: "user" });
+    yield* TestClock.adjust(Duration.millis(50));
+    expect(yield* Queue.take(groups)).toEqual([5]);
+
+    yield* send(6, "turn-item.updated", command);
+    yield* Queue.end(source);
+    expect(yield* Queue.take(groups)).toEqual([6]);
+  }),
+);
 
 it.effect("coalesces a slow shell subscriber by identity and location in sequence order", () =>
   Effect.gen(function* () {
