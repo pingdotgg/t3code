@@ -49,6 +49,7 @@ import {
   isUnusedClaudeCompaction,
 } from "./claudePreparedCompaction.ts";
 
+import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { pastedUrl } from "@t3tools/shared/oauthCallback";
@@ -225,6 +226,7 @@ import {
 import {
   hasClaudeSkillMention,
   planClaudeSkillDispatch,
+  steerInvokesClaudeSkill,
   type ClaudeSkillTarget,
 } from "../../provider/Drivers/ClaudeSkillDispatch.ts";
 import {
@@ -7361,8 +7363,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       readonly providerThreadId: string;
     }) {
       const skills = runningTurnSkills.get(providerThreadId)?.skills;
+      // `text` still holds citations as links; `steerTurn` gets them expanded.
       return Effect.succeed(
-        skills !== undefined && planClaudeSkillDispatch(text, skills) !== undefined,
+        skills !== undefined &&
+          steerInvokesClaudeSkill(expandAssistantCitationsForProvider(text), skills),
       );
     }),
     openSession: Effect.fn("ClaudeAdapter.openSession")(
@@ -18008,7 +18012,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             // so a steer naming one would sit unread until this turn ends. Declining runs it next.
             if (hasClaudeSkillMention(turnInput.message.text)) {
               const skills = yield* userInvocableSkills(currentTurn.input.runtimePolicy.cwd);
-              if (planClaudeSkillDispatch(turnInput.message.text, skills) !== undefined) {
+              if (steerInvokesClaudeSkill(turnInput.message.text, skills)) {
                 return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
                   driver: CLAUDE_PROVIDER,
                   providerThreadId: turnInput.providerThread.id,

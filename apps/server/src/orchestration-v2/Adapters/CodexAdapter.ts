@@ -565,6 +565,14 @@ function mentionsCodexSkill(text: string, skillNames: ReadonlySet<string>): bool
   return text.matchAll(SKILL_MENTION_PATTERN).some((match) => skillNames.has(match[2] ?? ""));
 }
 
+/** A skill named only in a quoted reply is not invoked. Quotes are removed only after a match. */
+function steerInvokesCodexSkill(text: string, skillNames: ReadonlySet<string>): boolean {
+  return (
+    mentionsCodexSkill(text, skillNames) &&
+    mentionsCodexSkill(userTextOfExpandedCitations(text), skillNames)
+  );
+}
+
 const BACKGROUND_COMMAND_DETAIL_COMMAND_MAX_LENGTH = 200;
 const BACKGROUND_COMMAND_DETAIL_OUTPUT_TAIL_MAX_LENGTH = 1_000;
 
@@ -2661,10 +2669,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
       // `text` still holds citations as links; `steerTurn` gets them expanded.
       return Effect.succeed(
         skillNames !== undefined &&
-          mentionsCodexSkill(
-            userTextOfExpandedCitations(expandAssistantCitationsForProvider(text)),
-            skillNames,
-          ),
+          steerInvokesCodexSkill(expandAssistantCitationsForProvider(text), skillNames),
       );
     }),
     openSession: Effect.fn("CodexAdapter.openSession")(
@@ -10560,13 +10565,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               }
 
               // Codex loads skills only from turn/start; turn/steer ignores even a typed skill item.
-              // Declining runs the message as the next turn. A skill named in a quote is not invoked.
-              const userText = userTextOfExpandedCitations(turnInput.message.text);
+              // Declining runs the message as the next turn.
               if (
-                userText.search(SKILL_MENTION_PATTERN) !== -1 &&
-                mentionsCodexSkill(
-                  userText,
-                  yield* readSkillNames(activeTurn.input.runtimePolicy.cwd, userText),
+                turnInput.message.text.search(SKILL_MENTION_PATTERN) !== -1 &&
+                steerInvokesCodexSkill(
+                  turnInput.message.text,
+                  yield* readSkillNames(activeTurn.input.runtimePolicy.cwd, turnInput.message.text),
                 )
               ) {
                 return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
