@@ -139,6 +139,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.on(IpcChannels.TRACKPAD_SCROLL_END_CHANNEL, handler);
     return () => ipcRenderer.removeListener(IpcChannels.TRACKPAD_SCROLL_END_CHANNEL, handler);
   },
+  flushLocalStorage: () => ipcRenderer.invoke(IpcChannels.FLUSH_LOCAL_STORAGE_CHANNEL),
   revealWindow: () => ipcRenderer.invoke(IpcChannels.REVEAL_WINDOW_CHANNEL),
   revealChildWindow: (input) => ipcRenderer.invoke(IpcChannels.REVEAL_CHILD_WINDOW_CHANNEL, input),
   getPrimaryPasteEnabled: () => primaryPasteEnabled,

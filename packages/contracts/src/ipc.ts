@@ -1122,6 +1122,8 @@ export interface DesktopBridge {
   onSystemResume: (listener: () => void) => () => void;
   onTrackpadScrollBegin: (listener: () => void) => () => void;
   onTrackpadScrollEnd: (listener: () => void) => () => void;
+  /** Chromium can hold a `localStorage` write in memory for up to a minute; this commits it to disk. */
+  flushLocalStorage?: () => Promise<void>;
   /** Main-process window reveal (renderer focus cannot raise or spend Wayland activation tokens). */
   revealWindow: () => Promise<void>;
   /** Restores, raises to top, and focuses a tracked child tool window by frameName. */
