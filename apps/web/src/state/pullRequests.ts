@@ -653,6 +653,34 @@ export interface SavedPullRequestSummariesState {
   readonly summaries: ReadonlyMap<string, PullRequestSummary>;
 }
 
+// A thread keeps its links array until one of them changes, so its summaries outlive changes to
+// other threads.
+const summariesByThreadLinks = new WeakMap<
+  ReadonlyArray<ThreadPullRequestLink>,
+  {
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+    readonly summaries: ReadonlyArray<readonly [key: string, summary: PullRequestSummary]>;
+  }
+>();
+
+function threadPullRequestSummaries(
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+  links: ReadonlyArray<ThreadPullRequestLink>,
+) {
+  const known = summariesByThreadLinks.get(links);
+  if (known?.environmentId === environmentId && known.projectId === projectId) {
+    return known.summaries;
+  }
+  const summaries = visibleThreadPullRequests(links).flatMap((link) => {
+    const summary = threadPullRequestLinkToSummary(link, projectId);
+    return summary === null ? [] : [[savedPullRequestKey(environmentId, link), summary] as const];
+  });
+  summariesByThreadLinks.set(links, { environmentId, projectId, summaries });
+  return summaries;
+}
+
 export function deriveSavedPullRequestSummaries(
   threads: ReadonlyArray<SavedPullRequestThreadSource>,
   previous: SavedPullRequestSummariesState | null,
@@ -687,10 +715,11 @@ export function deriveSavedPullRequestSummaries(
       projectId: thread.projectId,
       pullRequests: thread.pullRequests,
     });
-    for (const link of visibleThreadPullRequests(thread.pullRequests)) {
-      const summary = threadPullRequestLinkToSummary(link, thread.projectId);
-      if (summary === null) continue;
-      const key = savedPullRequestKey(thread.environmentId, link);
+    for (const [key, summary] of threadPullRequestSummaries(
+      thread.environmentId,
+      thread.projectId,
+      thread.pullRequests,
+    )) {
       summaries.set(key, newestPullRequestSummary(summaries.get(key) ?? null, summary) ?? summary);
     }
   }
