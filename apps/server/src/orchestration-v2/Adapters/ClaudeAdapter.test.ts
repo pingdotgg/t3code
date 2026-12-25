@@ -5600,8 +5600,10 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
       const h = yield* makeClaudeHarness({
         query: {
           mcp: {
+            timedOutMcpServers: ["docs"],
+            // Claude's own retry has replaced the timeout by the end of the turn.
             mcpServerStatus: Effect.succeed([
-              { name: "docs", status: "failed", error: "connection timed out" },
+              { name: "docs", status: "failed", error: "HTTP 502" },
             ]),
           },
         },
@@ -5622,7 +5624,8 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           RUN: Redacted.make(String(h.claude.processCount())),
           ...(customWait && { MCP_TIMEOUT: Redacted.make("10000") }),
         };
-        yield* h.startTurn("Read docs", { runtimePolicy: { environment } });
+        const cwd = `/worktrees/${h.claude.processCount()}`;
+        yield* h.startTurn("Read docs", { runtimePolicy: { environment, cwd } });
         const opened = h.claude.openedInputs().at(-1)!;
         const retry = opened.retryMcpInBackground?.("docs") ?? false;
         yield* h.claude.emitAndWait(
@@ -5638,6 +5641,10 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
       assert.isFalse(yield* launch("failed", true));
       assert.isTrue(yield* launch("connected"));
       assert.isFalse(yield* launch("failed"));
+      yield* TestClock.adjust("10 minutes");
+      assert.isTrue(yield* launch("failed"));
+      yield* TestClock.adjust("10 minutes");
+      assert.isTrue(yield* launch("failed"));
       yield* TestClock.adjust("15 minutes");
       assert.isFalse(yield* launch("failed"));
     }).pipe(Effect.provide(layerAdapterTest)),

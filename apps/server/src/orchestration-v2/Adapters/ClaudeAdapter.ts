@@ -2133,6 +2133,7 @@ export const makeClaudeQueryRunner = (
               ([name]) => name !== CLAUDE_T3_MCP_SERVER && input.retryMcpInBackground?.(name),
             )
           : [];
+      let timedOutMcpServers: ReadonlyArray<string> = [];
       const closeStdio = Effect.sync(() => stdio?.close());
       const spawnClaudeCodeProcess = (spawnOptions: ClaudeSpawnOptions) => {
         const child = spawnProcess(spawnOptions);
@@ -2239,7 +2240,15 @@ export const makeClaudeQueryRunner = (
                     try: () => queryRuntime.setMcpServers(foreground),
                     catch: (cause) => queryRunnerError(cause, "setMcpServers"),
                   }).pipe(
-                    Effect.map((result) => Object.keys(result.errors)),
+                    Effect.map(({ errors }) => {
+                      const names = Object.keys(errors);
+                      // Only Claude's connection timeout counts. Pending, sign-in and immediate
+                      // failures don't tell us a command stalled.
+                      timedOutMcpServers = names.filter((name) =>
+                        errors[name]?.includes("connection timed out"),
+                      );
+                      return names;
+                    }),
                     Effect.orElseSucceed(() => Object.keys(foreground)),
                     Effect.timeoutOrElse({
                       duration: CLAUDE_MCP_REGISTRATION_TIMEOUT,
@@ -2299,7 +2308,7 @@ export const makeClaudeQueryRunner = (
         Array.from(routes?.values() ?? []).flatMap((route) => (route.failed() ? [route.name] : []));
       return {
         ...(stdio && { failedStdio, lostStdioRoute: stdio.lostStdioRoute }),
-        retriedMcpServers: background.map(([name]) => name),
+        timedOutMcpServers,
         messages: Stream.fromAsyncIterable(
           claudeQueryMessages(queryRuntime),
           (cause) => cause,
@@ -6492,7 +6501,6 @@ interface ClaudeLiveQueryContext {
   endedTurn: boolean;
   // Such an init, until a frame shows that Claude started a turn.
   unprovenInit: SDKMessage | undefined;
-  readonly canRetryMcp: boolean;
   // Init listed a server still connecting or needing a sign-in; a result checks which it was.
   checkMcpStartup: boolean;
   // From system/init; feature-detects control requests such as MCP Apps.
@@ -7024,16 +7032,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   adapterOptions: ClaudeAdapterOptions,
 ) {
   // Only keep a digest. Commands, URLs and environment values can contain credentials.
+  // The cwd stays out of it: each worktree would wait out the same dead server again.
   const stalledMcpServers = new Map<string, number>();
+  const markMcpStalled = (key: string) =>
+    Effect.map(Clock.currentTimeMillis, (now) => {
+      stalledMcpServers.set(key, now + 15 * 60_000);
+    });
   const startupKey = (
     options: ClaudeAgentSdkQueryOptions,
     program: string | undefined,
     name: string,
-  ) =>
-    NodeCrypto.hash(
-      "sha256",
-      encodeClaudeJson([program, options.cwd, name, options.mcpServers?.[name]]),
-    );
+  ) => NodeCrypto.hash("sha256", encodeClaudeJson([program, name, options.mcpServers?.[name]]));
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const gatewaySignInRequired = (threadId: ThreadId, server: string) =>
     mcpSessions
@@ -10923,21 +10932,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               if (status.scope === "claudeai" || status.name === CLAUDE_T3_MCP_SERVER) continue;
               if (liveQuery.options.mcpServers?.[status.name]) {
                 const key = startupKey(liveQuery.options, liveQuery.program, status.name);
-                const version = liveQuery.claudeCodeVersion;
-                // Only Claude's connection timeout counts. Pending, sign-in and immediate
-                // failures don't tell us a command stalled. Older CLIs reject stdin setup.
                 if (status.status === "connected") stalledMcpServers.delete(key);
-                else if (
-                  liveQuery.canRetryMcp &&
-                  status.status === "failed" &&
-                  status.error?.includes("connection timed out") &&
-                  version &&
-                  parseSemver(version) &&
-                  compareSemverVersions(version, "2.1.326") >= 0 &&
-                  !liveQuery.query.retriedMcpServers?.includes(status.name) &&
-                  !stalledMcpServers.has(key)
-                )
-                  stalledMcpServers.set(key, (yield* Clock.currentTimeMillis) + 15 * 60_000);
+                else if (status.status === "failed" && stalledMcpServers.has(key))
+                  yield* markMcpStalled(key);
               }
               if (status.status === "connected")
                 yield* mcpSessions.reportStartup(
@@ -16984,7 +16981,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             receivedInit: false,
             endedTurn: false,
             unprovenInit: undefined,
-            canRetryMcp,
             checkMcpStartup: false,
             capabilities: new Set(),
             claudeCodeVersion: undefined,
@@ -17092,7 +17088,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                           server.name,
                           null,
                         );
-                      }
+                      } else if (
+                        // Read before Claude's own retry replaces the timeout with another error.
+                        server.status === "failed" &&
+                        canRetryMcp &&
+                        querySession.timedOutMcpServers?.includes(server.name) &&
+                        // Older CLIs reject stdin setup.
+                        parseSemver(message.claude_code_version ?? "") &&
+                        compareSemverVersions(message.claude_code_version, "2.1.326") >= 0
+                      )
+                        yield* markMcpStalled(startupKey(queryOptions, program, server.name));
                     }
                     // Recorded frames from older CLIs can omit the list.
                     context.checkMcpStartup = (message.mcp_servers ?? []).some(

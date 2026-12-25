@@ -255,7 +255,7 @@ it.effect(
         return {
           added: ["tracker", "offline", "t3-code"],
           removed: [],
-          errors: { offline: "connection timed out" },
+          errors: { offline: "connection timed out", tracker: "HTTP 502" },
         };
       };
       const runner = yield* ClaudeAgentSdkQueryRunner.pipe(
@@ -302,6 +302,7 @@ it.effect(
       }
       assert.deepEqual(secondRegistrationCalls, [input.options.mcpServers]);
       assert.isUndefined(session.unavailableMcpServers);
+      assert.deepEqual(session.timedOutMcpServers, ["offline"]);
       const message = {
         type: "user",
         message: { role: "user", content: "Continue where you left off." },

@@ -209,7 +209,7 @@ export interface ClaudeAgentSdkQuerySession {
     toolUseId: string,
   ) => Effect.Effect<boolean, ClaudeAgentSdkQueryRunnerError>;
   readonly lostStdioRoute?: () => boolean;
-  readonly retriedMcpServers?: ReadonlyArray<string>;
+  readonly timedOutMcpServers?: ReadonlyArray<string>;
   readonly failedStdio?: () => ReadonlyArray<string>;
   readonly mcpServerStatus: Effect.Effect<
     ReadonlyArray<ClaudeMcpServerStatus>,
