@@ -1,3 +1,4 @@
+import { sourceControlClients } from "./sourceControlClients.ts";
 import { describe, expect, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -575,6 +576,20 @@ describe("change request media urls", () => {
       url: `https://gitlab.example.com/group/Sub/app/-/${page}`,
     };
     expect(resolveChangeRequestMediaUrl(url, changeRequest)).toBe(expected);
+  });
+
+  // Gitea writes uploads relative to the repository, Forgejo relative to the server
+  it.each([
+    ["", "https://gitea.example.com/git/team/app/"],
+    ["/", "https://gitea.example.com/"],
+  ])("resolves and proxies a Forgejo or Gitea upload written with prefix '%s'", (prefix, base) => {
+    const upload = "attachments/5b5549d9-9b57-488f-bab0-ec32f841bca8";
+    const url = resolveChangeRequestMediaUrl(prefix + upload, {
+      provider: "forgejo",
+      url: "https://gitea.example.com/git/team/app/pulls/7",
+    });
+    expect(url).toBe(base + upload);
+    expect(sourceControlClients.mediaUrl(url)?.fetchUrl).toBe(url);
   });
 
   it("lifts a video GitLab writes as an image, for clients whose image view cannot play it", () => {

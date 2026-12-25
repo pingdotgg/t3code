@@ -383,8 +383,8 @@ export interface SourceControlDefinition {
    */
   readonly referenceFormat?: RegExp;
   /**
-   * True for a root-relative path in change request text that the host resolves against the
-   * repository's web URL rather than its origin.
+   * True for a path in change request text that the host resolves against the repository's web URL
+   * rather than its origin.
    */
   readonly isRepositoryRelativePath?: (path: string) => boolean;
   /**
