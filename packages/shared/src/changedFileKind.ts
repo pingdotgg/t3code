@@ -22,6 +22,10 @@ export function summarizeChangedFiles(
 }
 
 const GENERATED_FILES = new Set([
+  // Yarn's Plug'n'Play loader, rewritten with yarn.lock.
+  ".pnp.cjs",
+  ".pnp.js",
+  ".pnp.loader.mjs",
   ".terraform.lock.hcl",
   "bun.lock",
   "bun.lockb",
