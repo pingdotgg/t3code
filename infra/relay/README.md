@@ -157,7 +157,7 @@ The repository must define these Actions variables shared by relay deployments:
 
 The repository must define these Actions secrets shared by relay deployments:
 
-- `CLOUDFLARE_API_TOKEN`
+- `CLOUDFLARE_API_TOKEN`, which needs **Zone Settings: Edit** on the tunnel zone to deploy `prod`
 - `PLANETSCALE_API_TOKEN_ID`
 - `PLANETSCALE_API_TOKEN`
 - `AXIOM_TOKEN`

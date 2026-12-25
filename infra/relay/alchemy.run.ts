@@ -13,6 +13,7 @@ import * as Planetscale from "@alchemy.run/planetscale";
 import { PublishClientConfig } from "./src/clientConfig.ts";
 import { AnnotateDeploy } from "./src/deployAnnotation.ts";
 import * as RelayDb from "./src/db.ts";
+import { relayOwnsManagedEndpointZone } from "./src/deploymentConfig.ts";
 import { MobileSourceMapsUploadCredentials, RelayObservability } from "./src/observability.ts";
 import { isPreviewStage } from "./src/previewStages.ts";
 import { PreviewTunnelSweep, PreviewTunnelSweepProvider } from "./src/previewTunnelSweep.ts";
@@ -39,6 +40,15 @@ export default Alchemy.Stack(
     const db = yield* RelayDb.PlanetscaleDatabase;
     const hyperdrive = yield* RelayDb.RelayHyperdrive;
     const managedEndpointZone = yield* ManagedEndpointZone.pipe(Effect.orDie);
+    if (relayOwnsManagedEndpointZone(stage)) {
+      // Browser Integrity Check answers Python's default User-Agent with 403 (error 1010) before the
+      // request reaches the environment, which does its own authentication.
+      yield* Cloudflare.Zone.Setting("ManagedEndpointZoneBrowserCheck", {
+        zoneId: managedEndpointZone.zoneId,
+        settingId: "browser_check",
+        value: "off",
+      });
+    }
     const relayApiZone = yield* RelayApiZone.pipe(Effect.orDie);
     const observability = yield* RelayObservability;
     const mobileSourceMapsUploadCredentials = yield* MobileSourceMapsUploadCredentials;
