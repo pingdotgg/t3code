@@ -1,6 +1,8 @@
 package com.margelo.nitro.app.t3uikit
 
+import android.content.Context
 import android.graphics.Color
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Handler
@@ -19,7 +21,7 @@ import com.margelo.nitro.renderer.ViewState
 class HybridVideoPlayerView
 private constructor(
   private val root: FrameLayout,
-  private val videoView: VideoView,
+  private val videoView: ResumableVideoView,
   override val nativeState: ViewState,
 ) : HybridVideoPlayerViewSpec(), NativeView, ViewOperations by nativeState {
   private val mainHandler = Handler(Looper.getMainLooper())
@@ -93,6 +95,7 @@ private constructor(
 
   private fun loadVideo(urlString: String) {
     videoView.stopPlayback()
+    videoView.resetResume()
     mediaPlayer = null
     if (urlString.isBlank()) return
     videoView.setOnPreparedListener { mp ->
@@ -105,7 +108,12 @@ private constructor(
         mp.videoHeight.toDouble(),
         duration,
       )
-      if (autoplay) videoView.start() else videoView.seekTo(1)
+      val resumeAt = videoView.takeResumePosition()
+      when {
+        resumeAt != null -> videoView.seekTo(maxOf(resumeAt, 1))
+        autoplay -> videoView.start()
+        else -> videoView.seekTo(1)
+      }
     }
     videoView.setOnErrorListener { _, what, extra ->
       onErrorListener?.callAndForget("Could not play video ($what/$extra).")
@@ -122,7 +130,7 @@ private constructor(
     override fun constructor(): HybridVideoPlayerView {
       val context = AndroidHost.context
       val root = FrameLayout(context).apply { setBackgroundColor(Color.BLACK) }
-      val videoView = VideoView(context)
+      val videoView = ResumableVideoView(context)
       root.addView(
         videoView,
         FrameLayout.LayoutParams(
@@ -133,5 +141,51 @@ private constructor(
       )
       return HybridVideoPlayerView(root, videoView, ViewState(root))
     }
+  }
+}
+
+/**
+ * VideoView releases its player when its surface goes away (the app is hidden) and prepares the clip
+ * again from the start when the surface returns. Keep where playback stood, stay paused, and skip the
+ * audio focus request that reopening makes until the user plays again.
+ */
+private class ResumableVideoView(context: Context) : VideoView(context) {
+  private var resumeAt: Int? = null
+  private var focusDeferred = false
+  // The same instance VideoView uses, so a null listener names the same focus owner.
+  private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
+  override fun onWindowVisibilityChanged(visibility: Int) {
+    val hiding = visibility != VISIBLE && resumeAt == null
+    if (hiding) resumeAt = currentPosition
+    super.onWindowVisibilityChanged(visibility)
+    if (hiding) {
+      // Release only abandons focus while the request type is set, so give it up ourselves.
+      focusDeferred = true
+      setAudioFocusRequest(AudioManager.AUDIOFOCUS_NONE)
+      @Suppress("DEPRECATION") audioManager.abandonAudioFocus(null)
+    }
+  }
+
+  fun takeResumePosition(): Int? = resumeAt.also { resumeAt = null }
+
+  fun resetResume() {
+    resumeAt = null
+    restoreAudioFocusRequest()
+  }
+
+  override fun start() {
+    if (focusDeferred) {
+      restoreAudioFocusRequest()
+      @Suppress("DEPRECATION")
+      audioManager.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
+    }
+    super.start()
+  }
+
+  private fun restoreAudioFocusRequest() {
+    if (!focusDeferred) return
+    focusDeferred = false
+    setAudioFocusRequest(AudioManager.AUDIOFOCUS_GAIN)
   }
 }
