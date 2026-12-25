@@ -876,7 +876,6 @@ describe("sidebar settle sweep", () => {
 });
 
 describe("sidebar settle and advance", () => {
-  // regression: #27309 a quick second press landed on the thread that was already settled
   it("opens the next thread before the server answers", async () => {
     const activeProject = project("active");
     const threads = [threadShell(activeProject.id, 0), threadShell(activeProject.id, 1)];

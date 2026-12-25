@@ -267,7 +267,6 @@ describe("delete navigation", () => {
 });
 
 describe("settle and snooze Undo", () => {
-  // regression: #27309 undoing before the reply still sent un-settle after the server refused
   it("sends nothing when the settle it undoes is refused", async () => {
     let refuse!: () => void;
     commands.settle.mockImplementation(() => {
