@@ -104,6 +104,9 @@ const TEST_DIRS = new Set([
 // .NET keeps tests in a project beside the code, such as `Shop.Tests/` or `Shop.Api.IntegrationTests/`.
 const DOTNET_TEST_DIR = /\.(?:[A-Z][A-Za-z0-9]*)?Tests?$/;
 
+// Xcode names a test target's folder after its app, such as `ShopTests/` or `ShopUITests/`.
+const XCODE_TEST_PATH = /[^/]Tests\/.*\.(?:swift|mm?|h|plist)$/;
+
 const DOCS_NAME =
   /^(?:readme|changelog|contributing|authors|contributors|license|licence|copying|notice)$|\.(md|mdx|markdown|rst|adoc|txt)$/i;
 // `LICENSE-MIT`, `LICENSE-APACHE-2.0`. Case-sensitive: `license-check` is a script.
@@ -160,6 +163,7 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     inDir(TEST_DIRS) ||
     segments.some((segment) => DOTNET_TEST_DIR.test(segment)) ||
     GRADLE_TEST_PATH.test(path) ||
+    XCODE_TEST_PATH.test(path) ||
     isCppTest(name, dirs)
   )
     return "tests";

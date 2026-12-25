@@ -9852,7 +9852,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         });
         yield* Effect.addFinalizer(() => Effect.sync(() => rmdir.mockRestore()));
 
-        assert.throws(() => removeWorktreeContents(worktreePath), /older copies are in/);
+        const mark = pathService.join(yield* makeTmpDir("git-worktree-admin-"), "t3-removing");
+        assert.throws(
+          () => removeWorktreeContents(worktreePath, mark, process.pid),
+          /older copies are in/,
+        );
 
         const read = (...parts: string[]) => fs.readFileSync(pathService.join(...parts), "utf8");
         assert.equal(fs.readFileSync(log, "utf8"), "newer\n");
@@ -9870,6 +9874,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       Effect.gen(function* () {
         const pathService = yield* Path.Path;
         const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "finished");
+        const mark = pathService.join(yield* makeTmpDir("git-worktree-admin-"), "t3-removing");
         const files = [".git", "README.md", "src/index.ts"];
         for (const file of files) yield* writeTextFile(worktreePath, file, "content\n");
         const fs = process.getBuiltinModule("node:fs");
@@ -9894,7 +9899,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           }),
         );
 
-        removeWorktreeContents(worktreePath);
+        removeWorktreeContents(worktreePath, mark, process.pid);
 
         assert.deepEqual(fs.readdirSync(pathService.dirname(worktreePath)), []);
       }),
@@ -9906,6 +9911,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         Effect.gen(function* () {
           const pathService = yield* Path.Path;
           const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "busy");
+          const mark = pathService.join(yield* makeTmpDir("git-worktree-admin-"), "t3-removing");
           const files = [".git", "README.md", "build/out.txt", "src/index.ts"];
           for (const file of files) yield* writeTextFile(worktreePath, file, "content\n");
           const fs = process.getBuiltinModule("node:fs");
@@ -9919,7 +9925,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           });
           yield* Effect.addFinalizer(() => Effect.sync(() => mkdir.mockRestore()));
 
-          assert.throws(() => removeWorktreeContents(worktreePath), /EACCES/);
+          assert.throws(() => removeWorktreeContents(worktreePath, mark, process.pid), /EACCES/);
           fs.chmodSync(blocked, 0o755);
 
           for (const file of files)
