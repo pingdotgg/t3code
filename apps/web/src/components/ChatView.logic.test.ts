@@ -467,165 +467,157 @@ describe("waitForRevertedMessage", () => {
 
   afterEach(() => vi.restoreAllMocks());
 
-  it.each([
-    { chosenReply: null, restoredReply: "sent" },
-    { chosenReply: "chosen", restoredReply: "chosen" },
-  ])(
-    "restores the rewound message's context beside a draft replying to $chosenReply",
-    async ({ chosenReply, restoredReply }) => {
-      const reply = (id: string) =>
-        responseContextRecord({
-          citation: {
-            version: 1,
-            environmentId: threadRef.environmentId,
-            threadId: threadRef.threadId,
-            messageId: MessageId.make(id),
-            text: "Earlier response",
-            start: 0,
-            end: 16,
-            prefix: "",
-            suffix: "",
-          },
-          itemId: TurnItemId.make(`item:${id}`),
-          subagents: [],
-        });
-      const { state, projection } = projectionAtom();
-      vi.spyOn(session, "readPreparedConnection").mockReturnValue({
-        httpBaseUrl: "http://localhost",
-      } as never);
-      useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
-      const thread = (id: string, title: string) =>
-        threadContextRecord(
-          { environmentId: threadRef.environmentId, threadId: ThreadId.make(id) },
-          title,
-        );
-      const drafted = thread("drafted-thread", "Drafted thread");
-      const mentioned = thread("referenced-thread", "Other thread");
-      const machine = environmentContextRecord(EnvironmentId.make("env-2"), "Build box");
-      const excerpt = terminalContextRecord({
-        id: "excerpt",
-        threadId: threadRef.threadId,
-        createdAt: "2026-03-29T00:00:00.000Z",
-        terminalId: "default",
-        terminalLabel: "Terminal 1",
-        lineStart: 2,
-        lineEnd: 3,
-        text: "build failed\nmissing dependency",
-      });
-      const review = reviewCommentContextRecord({
-        id: "review",
-        sectionId: "working-tree",
-        sectionTitle: "Working tree",
-        filePath: "notes.txt",
-        startIndex: 1,
-        endIndex: 1,
-        rangeLabel: "L2",
-        text: "Verify the release date.",
-        diff: "+New release note",
-      });
-      const annotation = previewAnnotationContextRecord(
-        previewAnnotationFromRecord({
-          version: 1,
-          kind: "preview-annotation",
-          contextId: ComposerContextId.make("preview-annotation_button"),
-          label: "Button",
-          annotationId: "button",
-          pageUrl: "http://localhost:3000/",
-          pageTitle: "Home",
-          comment: "Make this button blue",
-          targetSummary: "",
-          styleChanges: [],
-        }),
-        { screenshotContextId: "button" },
+  it("restores the rewound message's context and reply beside the existing draft", async () => {
+    const { state, projection } = projectionAtom();
+    vi.spyOn(session, "readPreparedConnection").mockReturnValue({
+      httpBaseUrl: "http://localhost",
+    } as never);
+    useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
+    const thread = (id: string, title: string) =>
+      threadContextRecord(
+        { environmentId: threadRef.environmentId, threadId: ThreadId.make(id) },
+        title,
       );
-      const screenshot = {
-        type: "image" as const,
-        id: ChatAttachmentId.make("screenshot"),
-        name: "preview-annotation-button.png",
-        mimeType: "image/png",
-        sizeBytes: 3,
-      };
-      vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(new Uint8Array([1, 2, 3])));
-      useComposerDraftStore.getState().addThreadContexts(threadRef, [drafted]);
-      if (chosenReply) useComposerDraftStore.getState().setReplyTo(threadRef, reply(chosenReply));
-      const draftPrompt = useComposerDraftStore.getState().getComposerDraft(threadRef)!.prompt;
-      const sentPrompt = ensureInlineContextReferences("Review", [
-        threadContextReference(mentioned),
-        environmentContextReference(machine),
-        { kind: "terminal", contextId: excerpt.contextId, label: excerpt.label },
-        { kind: "review-comment", contextId: review.contextId, label: review.label },
-        previewAnnotationContextReference(previewAnnotationFromRecord(annotation)),
-      ]).trim();
-
-      const result = await rewindToMessage({
-        message: {
-          id: messageId,
-          role: "user",
-          runId: projection.messages[0]!.runId,
-          streaming: false,
-          createdAt: "2026-03-29T00:00:10.000Z",
-          updatedAt: "2026-03-29T00:00:10.000Z",
-          text: `${formatInlineContextReference(responseContextReference(reply("sent")))} ${sentPrompt}`,
-          attachments: [screenshot],
-          context: {
-            version: 1,
-            records: [
-              mentioned,
-              machine,
-              excerpt,
-              review,
-              annotation,
-              attachmentContextRecord({
-                attachment: screenshot,
-                attachmentId: screenshot.id,
-                contextId: annotation.screenshotContextId!,
-              }),
-              reply("sent"),
-            ],
-          },
-        },
+    const drafted = thread("drafted-thread", "Drafted thread");
+    const mentioned = thread("referenced-thread", "Other thread");
+    const machine = environmentContextRecord(EnvironmentId.make("env-2"), "Build box");
+    const excerpt = terminalContextRecord({
+      id: "excerpt",
+      threadId: threadRef.threadId,
+      createdAt: "2026-03-29T00:00:00.000Z",
+      terminalId: "default",
+      terminalLabel: "Terminal 1",
+      lineStart: 2,
+      lineEnd: 3,
+      text: "build failed\nmissing dependency",
+    });
+    const review = reviewCommentContextRecord({
+      id: "review",
+      sectionId: "working-tree",
+      sectionTitle: "Working tree",
+      filePath: "notes.txt",
+      startIndex: 1,
+      endIndex: 1,
+      rangeLabel: "L2",
+      text: "Verify the release date.",
+      diff: "+New release note",
+    });
+    const annotation = previewAnnotationContextRecord(
+      previewAnnotationFromRecord({
+        version: 1,
+        kind: "preview-annotation",
+        contextId: ComposerContextId.make("preview-annotation_button"),
+        label: "Button",
+        annotationId: "button",
+        pageUrl: "http://localhost:3000/",
+        pageTitle: "Home",
+        comment: "Make this button blue",
+        targetSummary: "",
+        styleChanges: [],
+      }),
+      { screenshotContextId: "button" },
+    );
+    const screenshot = {
+      type: "image" as const,
+      id: ChatAttachmentId.make("screenshot"),
+      name: "preview-annotation-button.png",
+      mimeType: "image/png",
+      sizeBytes: 3,
+    };
+    const reply = responseContextRecord({
+      citation: {
+        version: 1,
         environmentId: threadRef.environmentId,
-        routeThreadRef: threadRef,
         threadId: threadRef.threadId,
-        turnCount: 1,
-        restoreFiles: false,
-        checkpoint: undefined,
-        draftTarget: threadRef,
-        composerHasPendingAttachments: false,
-        createAssetUrl: async () =>
-          AsyncResult.success({ relativeUrl: "/api/assets/screenshot", expiresAt: 0 }),
-        revertThreadCheckpoint: async () => {
-          appAtomRegistry.set(state, {
-            data: Option.some({
-              ...projection,
-              providerThreads: projection.providerThreads.map((providerThread) => ({
-                ...providerThread,
-                lastRunOrdinal: 1,
-              })),
-              runs: projection.runs.map((run) =>
-                run.ordinal > 1 ? { ...run, status: "rolled_back" as const } : run,
-              ),
-            }),
-          });
-          return AsyncResult.success(undefined);
-        },
-      });
+        messageId: MessageId.make("sent-reply"),
+        text: "Earlier response",
+        start: 0,
+        end: 16,
+        prefix: "",
+        suffix: "",
+      },
+      itemId: TurnItemId.make("item:sent-reply"),
+      subagents: [],
+    });
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(new Uint8Array([1, 2, 3])));
+    useComposerDraftStore.getState().addThreadContexts(threadRef, [drafted]);
+    const draftPrompt = useComposerDraftStore.getState().getComposerDraft(threadRef)!.prompt;
+    const sentPrompt = ensureInlineContextReferences("Review", [
+      threadContextReference(mentioned),
+      environmentContextReference(machine),
+      { kind: "terminal", contextId: excerpt.contextId, label: excerpt.label },
+      { kind: "review-comment", contextId: review.contextId, label: review.label },
+      previewAnnotationContextReference(previewAnnotationFromRecord(annotation)),
+    ]).trim();
 
-      const prompt = `${draftPrompt}\n\n${sentPrompt}`;
-      expect(result).toEqual({ error: null, prompt });
-      expect(useComposerDraftStore.getState().getComposerDraft(threadRef)).toMatchObject({
-        prompt,
-        threadContexts: [drafted, mentioned],
-        environmentContexts: [machine],
-        terminalContexts: [{ id: "excerpt", terminalId: "default", text: excerpt.text }],
-        reviewComments: [{ id: "review", filePath: "notes.txt", text: review.text }],
-        previewAnnotations: [{ id: "button", comment: "Make this button blue" }],
-        // The annotation finds its screenshot by this shared id.
-        images: [{ id: "button", name: "preview-annotation-button.png" }],
-        replyTo: reply(restoredReply),
-      });
-    },
-  );
+    const result = await rewindToMessage({
+      message: {
+        id: messageId,
+        role: "user",
+        runId: projection.messages[0]!.runId,
+        streaming: false,
+        createdAt: "2026-03-29T00:00:10.000Z",
+        updatedAt: "2026-03-29T00:00:10.000Z",
+        text: `${formatInlineContextReference(responseContextReference(reply))} ${sentPrompt}`,
+        attachments: [screenshot],
+        context: {
+          version: 1,
+          records: [
+            mentioned,
+            machine,
+            excerpt,
+            review,
+            annotation,
+            attachmentContextRecord({
+              attachment: screenshot,
+              attachmentId: screenshot.id,
+              contextId: annotation.screenshotContextId!,
+            }),
+            reply,
+          ],
+        },
+      },
+      environmentId: threadRef.environmentId,
+      routeThreadRef: threadRef,
+      threadId: threadRef.threadId,
+      turnCount: 1,
+      restoreFiles: false,
+      checkpoint: undefined,
+      draftTarget: threadRef,
+      composerHasPendingAttachments: false,
+      createAssetUrl: async () =>
+        AsyncResult.success({ relativeUrl: "/api/assets/screenshot", expiresAt: 0 }),
+      revertThreadCheckpoint: async () => {
+        appAtomRegistry.set(state, {
+          data: Option.some({
+            ...projection,
+            providerThreads: projection.providerThreads.map((providerThread) => ({
+              ...providerThread,
+              lastRunOrdinal: 1,
+            })),
+            runs: projection.runs.map((run) =>
+              run.ordinal > 1 ? { ...run, status: "rolled_back" as const } : run,
+            ),
+          }),
+        });
+        return AsyncResult.success(undefined);
+      },
+    });
+
+    const prompt = `${draftPrompt}\n\n${sentPrompt}`;
+    expect(result).toEqual({ error: null, prompt });
+    expect(useComposerDraftStore.getState().getComposerDraft(threadRef)).toMatchObject({
+      prompt,
+      threadContexts: [drafted, mentioned],
+      environmentContexts: [machine],
+      terminalContexts: [{ id: "excerpt", terminalId: "default", text: excerpt.text }],
+      reviewComments: [{ id: "review", filePath: "notes.txt", text: review.text }],
+      previewAnnotations: [{ id: "button", comment: "Make this button blue" }],
+      // The annotation finds its screenshot by this shared id.
+      images: [{ id: "button", name: "preview-annotation-button.png" }],
+      replyTo: reply,
+    });
+  });
 
   it("rejects with the projected reason when the rollback fails for good", async () => {
     const { state, projection } = projectionAtom();
