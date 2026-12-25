@@ -1,3 +1,4 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { foldSearchText } from "@t3tools/shared/path";
 import { useAtomValue } from "@effect/atom-react";
 import type {
@@ -21,7 +22,10 @@ import {
   type ThreadListProjectFolders,
   type ThreadListThreadRow,
 } from "@t3tools/client-runtime/state/thread-list";
-import { toggleThreadGroupCollapse } from "@t3tools/client-runtime/state/thread-groups";
+import {
+  createThreadGroupDestinationsCache,
+  toggleThreadGroupCollapse,
+} from "@t3tools/client-runtime/state/thread-groups";
 import { threadJumpHintLabels } from "@t3tools/client-runtime/thread-jump-hints";
 import { computeThreadMoveAvailability } from "@t3tools/client-runtime/state/thread-order";
 import {
@@ -55,6 +59,7 @@ import {
 import {
   buildBoringProjectFolderScopes,
   buildHomeProjectScopes,
+  homeProjectDisplayNamesByKey,
   homeProjectIconFallbacksByKey,
   resolveHomeProjectFilterScope,
   resolveProjectFolderNewThreadProject,
@@ -128,6 +133,7 @@ import type { Preferences } from "../../state/preferences.logic.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import {
   environmentOperateScopesAtom,
+  environmentServerConfigsAtom,
   threadShellSyncAtom,
   threadListEnvironmentsAtom,
   useDeadlinePassed,
@@ -193,7 +199,6 @@ import {
   setActiveThreadSearch,
 } from "./threadSearchHistory.ts";
 import {
-  ENVIRONMENT_MACHINE_SYMBOLS,
   ThreadListRow,
   threadRowsEqual,
   type ThreadRowContext,
@@ -403,6 +408,7 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
     left.data.canSettle === right.data.canSettle &&
     left.data.canSnooze === right.data.canSnooze &&
     left.data.snoozePresetSettings === right.data.snoozePresetSettings &&
+    left.data.newThreadDestinations === right.data.newThreadDestinations &&
     left.data.sidebarPane === right.data.sidebarPane,
   thread: sameThreadRow,
   threadGroup: sameThreadRow,
@@ -679,6 +685,7 @@ function ChatsContent() {
   const environments = useAtomValueWhileVisible(workspaceConnections.environmentsAtom, focused);
   const listEnvironments = useAtomValueWhileVisible(threadListEnvironmentsAtom, focused);
   const operateScopes = useAtomValueWhileVisible(environmentOperateScopesAtom, focused);
+  const serverConfigs = useAtomValueWhileVisible(environmentServerConfigsAtom, focused);
   const preferences = useAtomValueWhileVisible(preferencesAtom, focused);
   const connectionStatus = useConnectionStatus();
   const changeQuery = useCallback((text: string) => {
@@ -758,9 +765,7 @@ function ChatsContent() {
             value: environment.environmentId,
             label: environment.environmentLabel,
             systemImage:
-              ENVIRONMENT_MACHINE_SYMBOLS[
-                machineByEnvironmentId.get(environment.environmentId) ?? "server"
-              ],
+              MACHINE_SYMBOLS[machineByEnvironmentId.get(environment.environmentId) ?? "server"],
           })),
         ],
         environmentFilter,
@@ -801,6 +806,47 @@ function ChatsContent() {
   const projectByKey = useMemo(
     () => new Map(projects.map((project) => [`${project.environmentId}:${project.id}`, project])),
     [projects],
+  );
+  const projectDisplayNameByKey = useMemo(
+    () => homeProjectDisplayNamesByKey(projects, projectScopes),
+    [projects, projectScopes],
+  );
+  const connectedEnvironmentIds = useMemo(
+    () =>
+      new Set(
+        environments
+          .filter((environment) => environment.connectionState === "connected")
+          .map((environment) => environment.environmentId),
+      ),
+    [environments],
+  );
+  const [readGroupDestinations] = useState(createThreadGroupDestinationsCache);
+  const groupDestinationsOf = useMemo(
+    () =>
+      readGroupDestinations({
+        threads,
+        projectLabel: ({ environmentId, projectId }) => {
+          const project = projectByKey.get(`${environmentId}:${projectId}`);
+          return project !== undefined &&
+            project.archivedAt == null &&
+            connectedEnvironmentIds.has(environmentId) &&
+            operateScopes.get(environmentId)?.canOperate === true &&
+            serverConfigs.get(environmentId)?.settings.threadGroupsEnabled === true
+            ? (projectDisplayNameByKey.get(`${environmentId}:${projectId}`) ?? project.title)
+            : null;
+        },
+        environmentLabel: (environmentId) => labelByEnvironmentId.get(environmentId) ?? null,
+      }),
+    [
+      readGroupDestinations,
+      threads,
+      projectByKey,
+      projectDisplayNameByKey,
+      connectedEnvironmentIds,
+      operateScopes,
+      serverConfigs,
+      labelByEnvironmentId,
+    ],
   );
   // A search also matches project titles (scratch projects have none worth matching) and, with
   // several environments, their names. Nothing is built until a search starts.
@@ -1239,6 +1285,7 @@ function ChatsContent() {
       const projectKey = `${environmentId}:${thread.projectId}`;
       return {
         project: projectByKey.get(projectKey) ?? null,
+        projectDisplayName: projectDisplayNameByKey.get(projectKey) ?? null,
         projectIconFallbacks: projectIconFallbacksByKey.get(projectKey),
         canOperate: operate?.canOperate ?? false,
         operateDenied: operate?.denied ?? false,
@@ -1276,6 +1323,7 @@ function ChatsContent() {
     },
     [
       projectByKey,
+      projectDisplayNameByKey,
       projectIconFallbacksByKey,
       operateScopes,
       environmentCount,
@@ -1497,6 +1545,7 @@ function ChatsContent() {
             snoozePresetSettings: listEnvironments.snoozePresetsByEnvironmentId.get(
               entry.heading.environmentIds[0]!,
             ),
+            newThreadDestinations: groupDestinationsOf(entry.heading.group.id),
             sidebarPane: inSidebar,
             onToggle: () => toggleThreadGroup(entry.heading),
           },
@@ -1643,6 +1692,7 @@ function ChatsContent() {
     preferredFolderProjectRef,
     toggleProjectFolder,
     toggleThreadGroup,
+    groupDestinationsOf,
     toggleProjectFolderShowAll,
     startNewThreadInProject,
     toggleShelf,
