@@ -46,6 +46,8 @@ export interface GitHubCredential {
   readonly source: GitHubCredentialSource;
   /** The gh login the token belongs to, when gh named it. */
   readonly account?: string;
+  /** Only a successful gh auth token --user lookup can be repeated by Git's helper. */
+  readonly namedLogin?: true;
   readonly fingerprint: string;
   /** An owner or repository rule in Settings picked this login, not the host's own choice. */
   readonly ruled?: boolean;
@@ -61,7 +63,7 @@ export const ACCESS_HINT_STAKES =
   "Until then T3 Code's own features stay broken for this repository, even if gh in a shell works, so the user needs to know.";
 
 /** A GitHub login, with the underscore enterprise-managed ones carry. Tokens are longer. */
-const LOGIN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,38}$/;
+export const LOGIN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,38}$/;
 
 /**
  * Which credential a refused request carried and how to change it, for errors an agent or user
@@ -345,12 +347,15 @@ export const make = Effect.gen(function* () {
   const lookup = Effect.fn("GitHubCredentials.lookup")(function* (key: string) {
     const [host = key, ...accounts] = key.split("\u0000");
     const fromEnv = environmentToken(host, environment);
-    let selected: { readonly token: string; readonly account: string | undefined } | null =
-      fromEnv === null ? null : { token: fromEnv, account: undefined };
+    let selected: {
+      readonly token: string;
+      readonly account: string | undefined;
+      readonly namedLogin?: true;
+    } | null = fromEnv === null ? null : { token: fromEnv, account: undefined };
     for (const choice of accounts) {
       if (selected !== null) break;
       selected = yield* fromGh(host, choice).pipe(
-        Effect.map((token) => ({ token, account: choice as string | undefined })),
+        Effect.map((token) => ({ token, account: choice, namedLogin: true as const })),
         Effect.catchTags({
           GitHubNotSignedInError: () => Effect.succeed(null),
           // Older versions of gh can read the active login but cannot select one with --user.
@@ -364,6 +369,7 @@ export const make = Effect.gen(function* () {
       token: Redacted.make(token),
       source: fromEnv !== null ? "env" : "gh",
       ...(account === undefined ? {} : { account }),
+      ...(selected?.namedLogin ? { namedLogin: true as const } : {}),
       fingerprint: yield* fingerprintOf(host, token),
     } satisfies GitHubCredential;
   });

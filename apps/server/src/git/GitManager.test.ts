@@ -28,6 +28,7 @@ import {
   type ChangeRequest,
 } from "@t3tools/contracts/sourceControl";
 // oxlint-disable effecttsgo/node-builtin-import -- builds real git repositories on disk with synchronous writes and git child processes
+import * as NodeHttp from "node:http";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeChildProcess from "node:child_process";
@@ -69,9 +70,10 @@ import {
   withWorkspaceLease,
   withTurnStartLease,
 } from "../workspace/workspaceLease.ts";
-import type {
-  SourceControlProvider,
-  SourceControlRefSelector,
+import {
+  FetchCredentialHelper,
+  type SourceControlProvider,
+  type SourceControlRefSelector,
 } from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
@@ -5545,6 +5547,78 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       ])).stdout.trim();
       expect(upstream).toBe("origin/feature/no-pull-ref");
     }),
+  );
+
+  it.effect(
+    "authenticates a real PR fetch with the checkout helper before Git's default login",
+    () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(cwd);
+        const head = (yield* runGit(cwd, ["rev-parse", "HEAD"])).stdout.trim();
+        // Dumb HTTP only needs to advertise refs because the checkout already has the commit.
+        const server = NodeHttp.createServer((request, response) => {
+          if (request.headers.authorization !== "Basic " + btoa("work:secret")) {
+            response.writeHead(401, { "WWW-Authenticate": 'Basic realm="test"' }).end();
+            return;
+          }
+          response.end(
+            request.url?.endsWith("/HEAD")
+              ? "ref: refs/heads/feature\n"
+              : `${head}\trefs/heads/feature\n${head}\trefs/pull/81/head\n`,
+          );
+        });
+        yield* Effect.addFinalizer(() => Effect.promise(() => server[Symbol.asyncDispose]()));
+        yield* Effect.promise(
+          () =>
+            new Promise<void>((resolve, reject) => {
+              server.once("error", reject);
+              server.listen(0, "127.0.0.1", resolve);
+            }),
+        );
+        const address = server.address();
+        if (!address || typeof address === "string") throw new Error("Missing HTTP address");
+        const url = `http://127.0.0.1:${address.port}/acme/web.git`;
+        yield* runGit(cwd, ["remote", "add", "origin", url]);
+        const helper = (login: string) =>
+          `!f() { echo username=${login}; echo password=secret; }; f`;
+        yield* runGit(cwd, ["config", "credential.helper", ""]);
+        yield* runGit(cwd, ["config", "--add", "credential.helper", helper("personal")]);
+        const { service } = createFakeSourceControlProvider({
+          pullRequest: {
+            number: 81,
+            title: "PR",
+            url: "https://github.com/acme/web/pull/81",
+            baseRefName: "main",
+            headRefName: "feature",
+            state: "open",
+          },
+        });
+        const { manager } = yield* makeManager({
+          sourceControlProvider: {
+            ...service,
+            withChangeRequestCheckout: (_request, checkout) =>
+              Effect.provideService(checkout, FetchCredentialHelper, (_cwd, remote) =>
+                Effect.succeed(remote === "origin" ? { url, helper: helper("work") } : null),
+              ),
+          },
+        });
+        const result = yield* preparePullRequestThread(manager, {
+          cwd,
+          reference: "81",
+          mode: "worktree",
+        });
+        expect(
+          (yield* runGit(result.worktreePath!, [
+            "rev-parse",
+            "--abbrev-ref",
+            "@{upstream}",
+          ])).stdout.trim(),
+        ).toBe("origin/feature");
+        expect((yield* runGit(cwd, ["config", "--get", "credential.helper"])).stdout.trim()).toBe(
+          helper("personal"),
+        );
+      }),
   );
 
   it.effect("preserves fork upstream tracking when preparing a worktree PR thread", () =>

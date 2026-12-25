@@ -133,10 +133,21 @@ export interface CreatedChangeRequest extends ChangeRequest {
   readonly intoDefaultBranch?: boolean;
 }
 
+/** A per-fetch helper scoped to the remote's HTTPS URL. Never contains a token. */
+export const FetchCredentialHelper = Context.Reference<
+  | ((cwd: string, remote: string) => Effect.Effect<{ url: string; helper: string } | null>)
+  | undefined
+>("t3/sourceControl/FetchCredentialHelper", { defaultValue: () => undefined });
+
 export class SourceControlProvider extends Context.Service<
   SourceControlProvider,
   {
     readonly kind: SourceControlProviderKind;
+    /** Keep fork reads and fetches under the account that can see the change request. */
+    readonly withChangeRequestCheckout?: <A, E, R>(
+      request: ChangeRequest,
+      checkout: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E, R>;
     /** The caller verifies owners, so hosts may drop unsupported `owner:branch` selectors. */
     readonly headBranchProbe?: (input: {
       readonly headSelectors: ReadonlyArray<string>;

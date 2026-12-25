@@ -13,7 +13,10 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
-import { userFacingSourceControlDetail } from "@t3tools/source-control-core/server/SourceControlProvider";
+import {
+  FetchCredentialHelper,
+  userFacingSourceControlDetail,
+} from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
@@ -156,12 +159,7 @@ function harness(input: {
   readonly remotes: string;
   readonly api?: Partial<GitHubRest.GitHubRest["Service"]>;
   readonly graphql?: GraphQlRespond;
-  readonly credential?: (
-    host: string,
-  ) => Effect.Effect<
-    GitHubCredentials.GitHubCredential,
-    GitHubCredentials.GitHubCredentialUnavailableError
-  >;
+  readonly credential?: GitHubCredentials.GitHubCredentials["Service"]["get"];
   readonly localBranches?: ReadonlyArray<string>;
   readonly resolved?: string;
   readonly gitFailure?: unknown;
@@ -714,6 +712,55 @@ describe("GitHubSourceControlProvider writes", () => {
 });
 
 describe("GitHubSourceControlProvider.checkoutChangeRequest", () => {
+  it.effect(
+    "uses the base login for private fork fetches and leaves unrelated remotes alone",
+    () => {
+      const fork = "https://github.com/Someone/Web.git";
+      const { layer } = harness({
+        remotes: fork,
+        graphql: () => ({ pullRequest: node(42, "feature", "someone") }),
+        credential: (host, repository) =>
+          Effect.succeed({
+            host,
+            source: "gh",
+            namedLogin: true,
+            account: repository === "acme/web" ? "work" : "personal",
+            token: Redacted.make("private-token"),
+            fingerprint: "fp",
+          }),
+      });
+      return Effect.gen(function* () {
+        const policy = yield* GitHubRequestPolicy.GitHubRequestPolicy;
+        const gh = yield* GitHubSourceControlProvider.make.pipe(
+          Effect.provide(
+            Layer.mock(GitHubRest.GitHubRest)({
+              withRepositoryAccount: policy.withRepositoryAccount,
+            }),
+          ),
+        );
+        const pr = yield* gh.getChangeRequest({
+          cwd: "/repo",
+          reference: "https://github.com/acme/web/pull/42",
+        });
+        const fetch = Effect.gen(function* () {
+          const helper = yield* FetchCredentialHelper;
+          return yield* helper!("/repo", "fork");
+        });
+        const selected = yield* gh.withChangeRequestCheckout!(pr, fetch);
+        assert.strictEqual(selected?.url, fork);
+        assert.include(selected?.helper, "--user work");
+        assert.notInclude(selected?.helper, "private-token");
+        assert.isNull(
+          yield* gh.withChangeRequestCheckout!(
+            { ...pr, headRepositoryNameWithOwner: "different/web" },
+            fetch,
+          ),
+        );
+        assert.isUndefined(yield* FetchCredentialHelper);
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
   it.effect("refuses a fork checkout when the base's default branch cannot be read", () => {
     const { layer, git } = harness({
       remotes: remotesOutput(["origin", "git@github.com:acme/web.git"]),
