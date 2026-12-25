@@ -31,10 +31,16 @@ export function useMissingInlineCodeFiles(
     () =>
       projectEnvironment.missingInlineCodeFiles(
         target !== null && canRead
-          ? { environmentId: target, homeDirectory, windowsDrivePaths, spans }
+          ? {
+              environmentId: target,
+              threadId: threadRef.threadId,
+              homeDirectory,
+              windowsDrivePaths,
+              spans,
+            }
           : null,
       ),
-    [target, canRead, homeDirectory, windowsDrivePaths, spans],
+    [target, canRead, threadRef.threadId, homeDirectory, windowsDrivePaths, spans],
   );
   const missing = useAtomValue(missingAtom);
   const checkpoints = useOptionalAtomValue(

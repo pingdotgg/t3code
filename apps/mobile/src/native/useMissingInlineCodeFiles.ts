@@ -46,7 +46,13 @@ function useMissingSpans(
   const missing = useAtomValue(
     projectEnvironment.missingInlineCodeFiles(
       target !== null && canRead
-        ? { environmentId: target, homeDirectory, windowsDrivePaths, spans }
+        ? {
+            environmentId: target,
+            threadId: thread?.ref.threadId,
+            homeDirectory,
+            windowsDrivePaths,
+            spans,
+          }
         : null,
     ),
   );

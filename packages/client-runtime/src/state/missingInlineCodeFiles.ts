@@ -15,6 +15,7 @@ import * as Atom from "effect/reactivity/Atom";
 
 export interface MissingInlineCodeFilesTarget {
   readonly environmentId: EnvironmentId;
+  /** The thread whose agent may create the files. */
   readonly threadId?: ThreadId | undefined;
   readonly cwd?: string | undefined;
   readonly homeDirectory: string | undefined;
@@ -44,6 +45,11 @@ export function createMissingInlineCodeFilesAtom<E>(
     readonly environmentId: EnvironmentId;
     readonly input: { readonly path: string; readonly threadId?: ThreadId };
   }) => Atom.Atom<AsyncResult.AsyncResult<FilesystemEntryMetadata | null, E>>,
+  recheckMissing: (
+    environmentId: EnvironmentId,
+    threadId: ThreadId | null,
+    path: string,
+  ) => Atom.Atom<unknown>,
 ) {
   const family = Atom.family((key: string) => {
     const [environmentId, threadId, files] = JSON.parse(key) as [
@@ -60,6 +66,7 @@ export function createMissingInlineCodeFilesAtom<E>(
           null,
         ),
       );
+      for (const { path } of missing) get(recheckMissing(environmentId, threadId, path));
       return missing.length === 0 ? NONE : new Set(missing.map(({ span }) => span));
     }).pipe(
       Atom.withEquality<ReadonlySet<string>>(
