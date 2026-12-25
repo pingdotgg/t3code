@@ -1711,7 +1711,7 @@ interface CodexSubagentThreadContext {
   task: OrchestrationV2Subagent;
 }
 
-const approvalOwnerCodexTurn = (
+const rootCodexTurn = (
   context: ActiveCodexTurnContext,
 ): {
   readonly owner: ActiveCodexTurnContext;
@@ -5620,7 +5620,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         }) {
           const createdAt = yield* DateTime.now;
           const reason = trimText(input.reason);
-          const { owner, subagent } = approvalOwnerCodexTurn(input.context);
+          const { owner, subagent } = rootCodexTurn(input.context);
           const parentNodeId =
             subagent?.subagentNodeId ??
             idAllocator.derive.nodeFromProviderItem({
@@ -8173,6 +8173,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   continuationRequests !== undefined &&
                   parent.subagent === null &&
                   (input.status === "completed" || input.status === "failed") &&
+                  !(yield* Ref.get(interruptingNativeTurns)).has(input.nativeTurnId) &&
                   !(yield* Ref.get(terminalizedNonCompletedNativeTurns)).has(parent.nativeTurnId) &&
                   (parentNativeThreadId == null || !turnContinuations.has(parentNativeThreadId)) &&
                   ![...(yield* Ref.get(activeTurns)).values()].some(
@@ -10057,17 +10058,36 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       (candidate) => candidate.providerThread.id === turnInput.providerThread.id,
                     )
                   : undefined);
+              // Finished root turns that still have subagents running, or commands those left behind.
+              const outlivedRoots = new Set(
+                requestedInput.requestRuntimeRestart === true
+                  ? [...activeTurnContexts, ...settledTurnContexts]
+                      .filter((context) =>
+                        isSubagentOfProviderThread(context, requestedInput.providerThread.id),
+                      )
+                      .map((context) => rootCodexTurn(context).owner)
+                      .filter((owner) => !activeTurnContexts.includes(owner))
+                  : [],
+              );
+              const outlivedItsRoot = (context: ActiveCodexTurnContext) =>
+                isSubagentOfProviderThread(context, requestedInput.providerThread.id) &&
+                outlivedRoots.has(rootCodexTurn(context).owner);
+              // These have no active root turn to confirm Stop for them.
+              const outlivingSubagents = activeTurnContexts.filter(outlivedItsRoot);
               const lineageRoots = Array.from(
                 new Set([
                   ...(activeTurn === undefined ? [] : [activeTurn]),
                   ...(startingRetry === undefined ? [] : [startingRetry]),
                   ...goalTurns,
+                  ...outlivingSubagents,
                 ]),
               );
               const inLineage = (context: ActiveCodexTurnContext) =>
                 lineageRoots.some(
                   (root) => context === root || isDescendantCodexTurn(context, root),
-                );
+                ) ||
+                // Not the whole thread: late cleanup must spare subagents of turns started after Stop.
+                outlivedItsRoot(context);
               const interruptTargetContexts = [
                 ...(activeTurn === undefined ? [] : [activeTurn]),
                 ...activeTurnContexts.filter(
@@ -10430,8 +10450,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     Effect.ensuring(cleanupInterruptState),
                   );
                   // Neither a caller's deadline nor a failed retry of a pending Stop confirms
-                  // that the turn ended.
-                  return Cause.hasInterruptsOnly(exit.cause) || joinedPendingStop
+                  // that the turn ended, and an outliving subagent has no root turn to confirm it.
+                  return Cause.hasInterruptsOnly(exit.cause) ||
+                    joinedPendingStop ||
+                    outlivingSubagents.length > 0
                     ? Effect.flatMap(deferToActiveRoots, (deferred) =>
                         deferred ? Effect.void : abandon,
                       )
