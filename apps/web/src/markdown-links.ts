@@ -2,12 +2,17 @@ import { isLocalEditorFileUrl } from "@t3tools/contracts/editor";
 import { fileBasename, isAbsolutePath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import {
   inlineCodeFilePathCandidate,
+  isMarkdownFileLinkLabel,
   isRelativeFilePath,
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
   resolveMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
-import { parseFileUrlHref, splitFilePathPosition } from "@t3tools/shared/fileLinks";
+import {
+  formatFilePathPosition,
+  parseFileUrlHref,
+  splitFilePathPosition,
+} from "@t3tools/shared/fileLinks";
 
 import { formatWorkspaceRelativePath } from "./filePathDisplay";
 import { isTerminalLinkActivation } from "@t3tools/terminal-ghostty/links";
@@ -132,6 +137,33 @@ export function resolveMarkdownFileLinkMeta(
     `${cwd ?? ""}\u0000${baseDir ?? ""}\u0000${homeDirectory ?? ""}\u0000${href}`,
     () => resolveMarkdownFileLinkMetaUncached(href, cwd, baseDir, homeDirectory),
   );
+}
+
+export function withMarkdownFileLinkLabelPosition(
+  meta: MarkdownFileLinkMeta,
+  href: string,
+  label: string,
+): MarkdownFileLinkMeta {
+  const destination = parseMarkdownFileLink(href);
+  if (!destination || destination.line !== undefined || !isMarkdownFileLinkLabel(label, href)) {
+    return meta;
+  }
+
+  const trimmedLabel = label.trim();
+  const hashIndex = trimmedLabel.lastIndexOf("#");
+  const labelPosition =
+    hashIndex < 0
+      ? splitFilePathPosition(trimmedLabel)
+      : splitFilePathPosition(trimmedLabel.slice(0, hashIndex), trimmedLabel.slice(hashIndex));
+  if (labelPosition.line === undefined) return meta;
+
+  return {
+    ...meta,
+    targetPath: formatFilePathPosition({ ...labelPosition, path: meta.filePath }),
+    line: labelPosition.line,
+    ...(labelPosition.column !== undefined ? { column: labelPosition.column } : {}),
+    ...(labelPosition.endLine !== undefined ? { endLine: labelPosition.endLine } : {}),
+  };
 }
 
 function resolveMarkdownFileLinkMetaUncached(

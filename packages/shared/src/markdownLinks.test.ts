@@ -20,6 +20,9 @@ describe("isMarkdownFileLinkLabel", () => {
   it.each([
     ["validates the input", "/repo/src/example.ts:12", false],
     ["example.ts:12", "/repo/src/example.ts:12", true],
+    ["example.ts:12", "/repo/src/example.ts", true],
+    ["example.ts", "/repo/src/example.ts:12", true],
+    ["example.ts:13", "/repo/src/example.ts:12", false],
   ])("classifies %s for %s", (label, href, expected) => {
     expect(isMarkdownFileLinkLabel(label, href)).toBe(expected);
   });

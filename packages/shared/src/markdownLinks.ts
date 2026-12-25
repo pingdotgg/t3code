@@ -512,9 +512,15 @@ export function isMarkdownFileLinkLabel(label: string, href: string): boolean {
     : normalize(destination.path);
   const matchesLabelPosition = (labelPosition: FilePathPosition): boolean => {
     if (
-      (labelPosition.line !== undefined && labelPosition.line !== destination.line) ||
-      (labelPosition.column !== undefined && labelPosition.column !== destination.column) ||
-      (labelPosition.endLine !== undefined && labelPosition.endLine !== destination.endLine)
+      (labelPosition.line !== undefined &&
+        destination.line !== undefined &&
+        labelPosition.line !== destination.line) ||
+      (labelPosition.column !== undefined &&
+        destination.column !== undefined &&
+        labelPosition.column !== destination.column) ||
+      (labelPosition.endLine !== undefined &&
+        destination.endLine !== undefined &&
+        labelPosition.endLine !== destination.endLine)
     ) {
       return false;
     }

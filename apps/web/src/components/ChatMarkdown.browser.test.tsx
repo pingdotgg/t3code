@@ -1838,6 +1838,14 @@ describe("ChatMarkdown Windows file links", () => {
       expect(fileHrefs(container)).toEqual([]);
     }
   });
+
+  it("uses a matching file label's line when the destination omits it", async () => {
+    setup();
+    const path = "C:/Users/shawn/project/src/furniture/layout.js";
+    await using screen = await renderWindows(`[layout.js:141](${path})`, false);
+
+    expect(fileHrefs(screen.container)).toEqual([`${path}:141`]);
+  });
 });
 
 describe("ChatMarkdown inline code paths of another OS", () => {

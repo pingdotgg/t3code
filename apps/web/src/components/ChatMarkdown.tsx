@@ -147,6 +147,7 @@ import {
   normalizeMarkdownLinkHrefKey,
   resolveInlineCodeFileLinkMeta,
   resolveMarkdownFileLinkMeta,
+  withMarkdownFileLinkLabelPosition,
   type MarkdownFileLinkMeta,
 } from "../markdown-links";
 import {
@@ -1718,11 +1719,16 @@ const CHAT_MARKDOWN_COMPONENTS = {
       (parseMarkdownFileLink(normalizedHref) || isLocalEditorFileHref(normalizedHref))
     )
       return children;
-    const fileLinkMeta =
+    const resolvedFileLinkMeta =
       !sourceControlContent && normalizedHref
         ? (markdownFileLinkMetaByHref.get(normalizedHref) ??
           resolveMarkdownFileLinkMeta(normalizedHref, cwd, imageBaseDir ?? cwd, homeDirectory))
         : null;
+    const label = resolvedFileLinkMeta ? nodeToPlainText(children) : "";
+    const fileLinkMeta =
+      resolvedFileLinkMeta && normalizedHref
+        ? withMarkdownFileLinkLabelPosition(resolvedFileLinkMeta, normalizedHref, label)
+        : resolvedFileLinkMeta;
     if (!fileLinkMeta) {
       const faviconHost = resolveExternalWebLinkHost(href);
       const hasText = hastHasText(node);
@@ -2017,7 +2023,6 @@ const CHAT_MARKDOWN_COMPONENTS = {
       return <SharedTooltipTrigger render={link} label={href} />;
     }
 
-    const label = nodeToPlainText(children);
     const start = node?.position?.start.offset;
     const end = node?.position?.end.offset;
     const source = start !== undefined && end !== undefined ? text.slice(start, end) : "";
