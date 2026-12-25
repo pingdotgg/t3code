@@ -254,6 +254,72 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.live("repeated launches check only the binary found before, until it changes", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const root = yield* fileSystem.realPath(yield* fileSystem.makeTempDirectoryScoped());
+      const binary = `${root}/bin/true`;
+      yield* fileSystem.makeDirectory(`${root}/bin`);
+      yield* fileSystem.copyFile("/bin/true", binary);
+      yield* fileSystem.chmod(binary, 0o755);
+      const stale = `${root}/stale/true`;
+      yield* fileSystem.makeDirectory(`${root}/stale`);
+      yield* fileSystem.writeFileString(stale, "");
+      yield* fileSystem.chmod(stale, 0o644);
+      const probed: Array<string> = [];
+      const defaultAccess = NonBlockingSpawner.AccessProbe.defaultValue();
+      const started = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      let hold = false;
+      const probe: typeof defaultAccess = async (target, mode) => {
+        probed.push(target.toString());
+        if (hold) {
+          hold = false;
+          started.resolve();
+          await release.promise;
+        }
+        return defaultAccess(target, mode);
+      };
+      const command = ChildProcess.make("true", [], {
+        cwd: root,
+        env: { PATH: `${root}/stale:${root}/bin` },
+      });
+      yield* Effect.gen(function* () {
+        const launch = ChildProcessSpawner.ChildProcessSpawner.use((spawner) =>
+          spawner.exitCode(command),
+        );
+        expect(yield* launch).toBe(0);
+        expect(probed).toEqual(expect.arrayContaining([stale, binary]));
+
+        probed.length = 0;
+        hold = true;
+        const fork = launch.pipe(Effect.forkChild({ startImmediately: true }));
+        const first = yield* fork;
+        yield* Effect.promise(() => started.promise);
+        // The first check is running, so the callers behind it share the next one.
+        const others = yield* Effect.all([fork, fork, fork]);
+        yield* Fiber.interrupt(others[0]);
+        release.resolve();
+        for (const fiber of [first, others[1], others[2]]) {
+          expect(yield* Fiber.join(fiber)).toBe(0);
+        }
+        expect(probed.filter((path) => path === root)).toHaveLength(2);
+        expect(probed).not.toContain(stale);
+        expect(probed).not.toContain(binary);
+
+        yield* fileSystem.chmod(binary, 0o644);
+        expect(yield* outcome(command)).toMatchObject({ reason: "PermissionDenied" });
+        yield* fileSystem.remove(binary);
+        yield* fileSystem.remove(stale);
+        expect(yield* outcome(command)).toMatchObject({ reason: "NotFound" });
+      }).pipe(
+        Effect.ensuring(Effect.sync(() => release.resolve())),
+        Effect.provideService(NonBlockingSpawner.AccessProbe, probe),
+        Effect.provide(wrapped),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.live(
     "drops queued path checks on interruption while keeping running slots until access settles",
     () =>
@@ -323,7 +389,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
           const queuedDFirst = yield* runTrue(queuedD).pipe(
             Effect.forkChild({ startImmediately: true }),
           );
-          const queuedDSecond = yield* runTrue(queuedD).pipe(
+          const queuedDSecond = yield* runTrue(`${queuedD}/`).pipe(
             Effect.forkChild({ startImmediately: true }),
           );
           const healthyFiber = yield* runTrue(healthy).pipe(
@@ -353,7 +419,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
           expect(probed.filter((path) => path === hungA)).toHaveLength(2);
           expect(probed.filter((path) => path === hungBScript)).toHaveLength(1);
           expect(probed.filter((path) => path === hungC)).toHaveLength(0);
-          expect(probed.filter((path) => path === queuedD)).toHaveLength(1);
+          expect(probed).not.toContain(queuedD);
+          expect(probed.filter((path) => path === `${queuedD}/`)).toHaveLength(1);
           expect(probed).not.toContain(skippedInterpreter);
         }).pipe(
           Effect.ensuring(
