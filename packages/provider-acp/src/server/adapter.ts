@@ -12395,6 +12395,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     : null;
             const activeProviderThread: OrchestrationV2ProviderThread = {
               ...turnInput.providerThread,
+              ...(turnInput.providerThread.nativeThreadRef === null
+                ? {
+                    nativeThreadRef: {
+                      driver,
+                      nativeId: requestedSessionId,
+                      strength: "strong" as const,
+                    },
+                  }
+                : {}),
               providerSessionId: input.providerSessionId,
               status: "active",
               contextUsage: context.contextUsage,
@@ -13817,11 +13826,22 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   rootForegroundWork = undefined;
                   agentRequests.clear();
                   nativeChildren.clear();
+                  const rolledBackSessionId = yield* Ref.get(activeSessionId);
+                  const rolledBackNativeId =
+                    rollbackInput.providerThread.nativeThreadRef?.nativeId ?? null;
                   yield* Ref.set(activeSessionId, null);
                   yield* Ref.set(activeSessionSetup, null);
                   yield* resetPublishedCatalogKey;
                   yield* cancelPendingRuntimeRequests();
                   yield* clearConversationState;
+                  if (rolledBackSessionId !== null || rolledBackNativeId !== null) {
+                    yield* Ref.update(providerThreadByNativeSessionId, (current) => {
+                      const next = new Map(current);
+                      if (rolledBackSessionId !== null) next.delete(rolledBackSessionId);
+                      if (rolledBackNativeId !== null) next.delete(rolledBackNativeId);
+                      return next;
+                    });
+                  }
                   const now = yield* DateTime.now;
                   const { deliveredInstructions: _discarded, ...nativeMetadata } =
                     rollbackInput.providerThread.nativeMetadata ?? {};

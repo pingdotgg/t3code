@@ -4220,6 +4220,19 @@ describe("AcpAdapter", () => {
       });
       assert.isNull(rolledBack.providerThread.nativeThreadRef);
       assert.equal(acp.runtimeInputs.length, 1);
+      const eventsBeforeLateUsage = acp.harness.events().length;
+      yield* acp.controller().emitSessionUpdate({
+        sessionUpdate: "usage_update",
+        used: 42,
+        size: 1000,
+      });
+      yield* Effect.yieldNow;
+      assert.isFalse(
+        acp.harness
+          .events()
+          .slice(eventsBeforeLateUsage)
+          .some((event) => event.type === "provider_thread.updated"),
+      );
       assert.deepEqual(
         (yield* acp.harness.session.readThreadSnapshot({
           providerThread: rolledBack.providerThread,
@@ -4227,6 +4240,7 @@ describe("AcpAdapter", () => {
         [],
       );
       const eventsBeforeSecond = sessionEventCount;
+      const eventsBeforeSecondStart = acp.harness.events().length;
       yield* acp.harness.session.startTurn(
         yield* acp.turnInputFor(rolledBack.providerThread, "turn 2", 2, rollbackThreadId),
       );
@@ -4249,6 +4263,14 @@ describe("AcpAdapter", () => {
         (yield* acp.harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 2)).status,
         "completed",
       );
+      const startedProviderThreadEvent = acp.harness
+        .events()
+        .slice(eventsBeforeSecondStart)
+        .find((event) => event.type === "provider_thread.updated");
+      assert.isDefined(startedProviderThreadEvent);
+      if (startedProviderThreadEvent?.type === "provider_thread.updated") {
+        assert.isNotNull(startedProviderThreadEvent.providerThread.nativeThreadRef);
+      }
       yield* Effect.yieldNow;
       assert.isAbove(sessionEventCount, eventsBeforeSecond);
       assert.include(promptText(acp.controller().prompts().at(-1)), "<runtime_info>");
