@@ -3,6 +3,13 @@ export const count = (n: number, locale: string) => n.toLocaleString(locale);
 export const percent = (share: number, locale: string) =>
   share.toLocaleString(locale, { style: "percent", maximumFractionDigits: 0 });
 
+/** "8 hours" */
+export const unit = (
+  n: number,
+  name: "minute" | "hour" | "day" | "week" | "month",
+  locale: string,
+) => n.toLocaleString(locale, { style: "unit", unit: name, unitDisplay: "long" });
+
 /** "3%", or "0.4%" for the rarest places. */
 export const topPercent = (value: number, locale: string) =>
   (value / 100).toLocaleString(locale, {
@@ -18,6 +25,12 @@ const date = (day: string | number, locale: string, options: Intl.DateTimeFormat
 
 export const longDay = (day: string, locale: string) =>
   date(day, locale, { month: "long", day: "numeric" });
+/** "December 14 – 19" */
+export const longDays = (first: string, last: string, locale: string) =>
+  new Intl.DateTimeFormat(locale, { month: "long", day: "numeric", timeZone: "UTC" }).formatRange(
+    Date.parse(first),
+    Date.parse(last),
+  );
 export const shortDay = (day: string | number, locale: string) =>
   date(day, locale, { month: "short", day: "numeric" });
 export const shortMonth = (day: string, locale: string) => date(day, locale, { month: "short" });

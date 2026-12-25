@@ -2,26 +2,42 @@
 
 import type { WrappedFamily } from "@t3tools/contracts/wrapped";
 import { startedCurve, type WrappedReport, type WrappedTrend } from "@t3tools/shared/wrappedReport";
-import { Num, Plural, T, useGT, useLocale, Var } from "gt-react";
-import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
+import { Num, part, Plural, plural, T, useGT, useLocale, Var } from "gt-react";
+import {
+  type CSSProperties,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { observeResize } from "~/lib/observeResize";
 
 import { FAMILIES, familyColor, familyName, leadingFamily, Logo, shownFamilies } from "./families";
-import { formatHourLabel } from "./scene";
+import { CITY_DONE, type City, layCity, paintCity, RECORD_AT, towerAt } from "./city";
+import { layLaps, middleOf, paintLaps, partAt } from "./laps";
+import { formatHourLabel, measure } from "./scene";
 import { clamp, d, prefersReducedMotion, smoothPath, transportBottom, type Vp } from "./stage";
 import * as format from "./format";
+import { blockAt, layThread, paintThread, type Thread } from "./thread";
+import { useWrappedTitle } from "./titles";
 
 export type SlideId =
   | "start"
   | "families"
   | "mainModel"
+  | "launches"
   | "handoffs"
   | "hours"
   | "promptsPerDay"
   | "ranking"
   | "agents"
-  | "outro"
+  | "away"
+  | "longestThread"
+  | "workday"
+  | "title"
   | "finale";
 
 export interface SlideLook {
@@ -34,7 +50,7 @@ export interface SlideLook {
   readonly dark: boolean;
 }
 
-export const LOOKS: Record<Exclude<SlideId, "outro" | "finale">, SlideLook> = {
+export const LOOKS: Record<Exclude<SlideId, "finale">, SlideLook> = {
   start: {
     id: "start",
     dur: 7000,
@@ -60,6 +76,15 @@ export const LOOKS: Record<Exclude<SlideId, "outro" | "finale">, SlideLook> = {
     ink: "#10142A",
     dim: "rgba(16,20,42,.68)",
     accent: "#B4461F",
+    dark: false,
+  },
+  launches: {
+    id: "launches",
+    dur: 8500,
+    bg: "#8FD3FF",
+    ink: "#05203A",
+    dim: "rgba(5,32,58,.76)",
+    accent: "#1B33D1",
     dark: false,
   },
   handoffs: {
@@ -107,11 +132,47 @@ export const LOOKS: Record<Exclude<SlideId, "outro" | "finale">, SlideLook> = {
     accent: "#7DE3FF",
     dark: true,
   },
+  away: {
+    id: "away",
+    dur: 9000,
+    bg: "#3B0A2C",
+    ink: "#FFF5EE",
+    dim: "rgba(255,245,238,.76)",
+    accent: "#FFB25E",
+    dark: true,
+  },
+  longestThread: {
+    id: "longestThread",
+    dur: 8000,
+    bg: "#F2541B",
+    ink: "#2A0B02",
+    dim: "rgba(42,11,2,.8)",
+    accent: "#FFF3E2",
+    dark: false,
+  },
+  workday: {
+    id: "workday",
+    dur: 8500,
+    bg: "#FFB8DA",
+    ink: "#2B0A1E",
+    dim: "rgba(43,10,30,.74)",
+    accent: "#C4005F",
+    dark: false,
+  },
+  title: {
+    id: "title",
+    dur: 7500,
+    bg: "#3D1BA8",
+    ink: "#F6F1FF",
+    dim: "rgba(246,241,255,.8)",
+    accent: "#DDFB4B",
+    dark: true,
+  },
 };
 
-/** The start page, the closing line and the card. */
+/** The start page and the card. */
 export const ENDING: SlideLook = {
-  id: "outro",
+  id: "finale",
   dur: 5000,
   bg: "#D5C4FF",
   ink: "#1C1036",
@@ -122,16 +183,21 @@ export const ENDING: SlideLook = {
 
 /** Which slides a year has enough history for, in order. */
 export function slidesOf(report: WrappedReport): ReadonlyArray<SlideId> {
+  const story = report.families ? familyStory(report.families) : null;
   return [
     "start",
-    ...(report.families && familyStory(report.families) ? (["families"] as const) : []),
+    ...(story ? (["families"] as const) : []),
     ...(report.mainModel ? (["mainModel"] as const) : []),
+    ...(report.launches ? (["launches"] as const) : []),
     ...(report.handoffs?.length ? (["handoffs"] as const) : []),
     ...(report.hours ? (["hours"] as const) : []),
     ...(report.promptsPerDay ? (["promptsPerDay"] as const) : []),
     ...(bestRanking(report) ? (["ranking"] as const) : []),
     ...(report.peakAgents >= 2 && report.peak ? (["agents"] as const) : []),
-    "outro",
+    ...(report.away ? (["away"] as const) : []),
+    ...(report.longestThread ? (["longestThread"] as const) : []),
+    ...(report.workday ? (["workday"] as const) : []),
+    ...(report.prompts > 0 ? (["title"] as const) : []),
     "finale",
   ];
 }
@@ -140,21 +206,29 @@ export interface SlideProps {
   readonly report: WrappedReport;
   readonly vp: Vp;
   readonly look: SlideLook;
+  /** Names a thread to the person pointing at it. Unknown on phones, where nothing can point. */
+  readonly threadTitle: (threadId: string) => string | undefined;
 }
 
+/** Slows down like a wheel that stops. */
+const easeOut = (t: number) => 1 - (1 - t) ** 4;
+
+/** Moves to the next line in one piece, and only breaks when no line is wide enough for it. */
 function Key({ children }: { readonly children: ReactNode }) {
-  return <span style={{ color: "var(--hg-accent)", whiteSpace: "nowrap" }}>{children}</span>;
+  return <span style={{ color: "var(--hg-accent)", display: "inline-block" }}>{children}</span>;
 }
 
 function Count({
   to,
   ms = 140,
   dur = 950,
+  ease = easeOut,
   fmt,
 }: {
   readonly to: number;
   readonly ms?: number;
   readonly dur?: number;
+  readonly ease?: (t: number) => number;
   readonly fmt?: (v: number) => string;
 }) {
   const spanRef = useRef<HTMLSpanElement>(null);
@@ -178,7 +252,7 @@ function Count({
     const tick = (now: number) => {
       if (!start) start = now;
       const t = clamp(0, (now - start - ms) / dur, 1);
-      const nextText = formatValue(to * (1 - Math.pow(1 - t, 4)));
+      const nextText = formatValue(to * ease(t));
       if (nextText !== lastText) {
         lastText = nextText;
         el.textContent = nextText;
@@ -187,9 +261,32 @@ function Count({
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [to, ms, dur, formatValue]);
+  }, [to, ms, dur, ease, formatValue]);
 
   return <span ref={spanRef}>{initialText}</span>;
+}
+
+/** A total that counts up inside a sentence. The final number holds the width. */
+function Total({ value }: { readonly value: number }) {
+  const locale = useLocale();
+  const shown = Math.round(value);
+  return (
+    <span
+      style={{
+        position: "relative",
+        display: "inline-block",
+        whiteSpace: "nowrap",
+        fontVariantNumeric: "tabular-nums",
+      }}
+    >
+      <span aria-hidden="true" style={{ visibility: "hidden" }}>
+        {format.count(shown, locale)}
+      </span>
+      <span style={{ position: "absolute", inset: 0, textAlign: "right" }}>
+        <Count to={shown} ms={300} dur={1500} fmt={(n) => format.count(Math.round(n), locale)} />
+      </span>
+    </span>
+  );
 }
 
 /** How long the ranking slide takes to rule everyone else out. */
@@ -256,6 +353,11 @@ function Passed({
   );
 }
 
+const headlineSize = ({ w, h, portrait }: Vp) =>
+  portrait
+    ? clamp(36, Math.min(w * 0.122, h * 0.066), 84)
+    : clamp(40, Math.min(w * 0.063, h * 0.112), 132);
+
 /** One sentence on top and one chart that takes all the room left above the controls. */
 function Slide({
   vp,
@@ -263,7 +365,6 @@ function Slide({
   line,
   rank,
   countdown = false,
-  loud = false,
   bleed = false,
   children,
 }: {
@@ -273,20 +374,12 @@ function Slide({
   readonly rank?: number | undefined;
   /** The place starts at 100% and falls to its own number. */
   readonly countdown?: boolean;
-  /** A sentence that carries the slide by itself. */
-  readonly loud?: boolean;
   /** The chart runs to both edges of the screen. */
   readonly bleed?: boolean;
   readonly children: ReactNode;
 }) {
   const locale = useLocale();
-  const { w, h, m, portrait } = vp;
-  const scale = loud ? (portrait ? 1.2 : 1.4) : 1;
-  const size =
-    scale *
-    (portrait
-      ? clamp(36, Math.min(w * 0.122, h * 0.066), 84)
-      : clamp(40, Math.min(w * 0.063, h * 0.112), 132));
+  const { h, m, portrait } = vp;
   return (
     <div
       className="hz-abs"
@@ -301,7 +394,7 @@ function Slide({
           style={{
             margin: 0,
             marginLeft: "-0.03em",
-            fontSize: size,
+            fontSize: headlineSize(vp),
             fontWeight: 700,
             lineHeight: 1,
             letterSpacing: "-0.05em",
@@ -486,6 +579,7 @@ const barLabel = (start: string, report: WrappedReport, locale: string) =>
 
 /* ───────────────────────── Start ───────────────────────── */
 
+const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
 
 function FirstPromptsSlide({ report, vp }: SlideProps) {
@@ -511,7 +605,9 @@ function FirstPromptsSlide({ report, vp }: SlideProps) {
       title={
         <T>
           <Key>
-            <Num>{report.prompts}</Num>{" "}
+            <Var>
+              <Total value={report.prompts} />
+            </Var>{" "}
             <Plural n={report.prompts} one="prompt">
               prompts
             </Plural>
@@ -629,7 +725,9 @@ function StartedSlide({ report, vp }: SlideProps) {
         <T>
           You’ve sent{" "}
           <b>
-            <Num>{report.prompts}</Num>
+            <Var>
+              <Total value={report.prompts} />
+            </Var>
           </b>{" "}
           prompts since.
         </T>
@@ -786,6 +884,7 @@ export function FamiliesSlide({ report, vp }: SlideProps) {
     </Named>
   );
   const roomy = (vp.w - vp.m * 2) / families.length > 46;
+  const key = vp.portrait ? 17 : clamp(18, vp.w * 0.0185, 32);
   return (
     <Slide
       vp={vp}
@@ -818,7 +917,13 @@ export function FamiliesSlide({ report, vp }: SlideProps) {
     >
       <div
         className="hz-fade"
-        style={{ display: "flex", flexWrap: "wrap", gap: "6px 18px", marginBottom: 14, ...d(420) }}
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          gap: vp.portrait ? "4px 16px" : "8px 28px",
+          marginBottom: vp.portrait ? 14 : 20,
+          ...d(420),
+        }}
       >
         {shownFamilies(families).map((family) => (
           <span
@@ -826,19 +931,24 @@ export function FamiliesSlide({ report, vp }: SlideProps) {
             style={{
               display: "inline-flex",
               alignItems: "center",
-              gap: 7,
-              fontSize: labelSize(vp) + 3,
+              gap: "0.4em",
+              fontSize: key,
               color: familyColor(family, true),
             }}
           >
             {family === "other" ? (
               <span
-                style={{ width: 11, height: 11, borderRadius: 3, background: "currentColor" }}
+                style={{
+                  width: "0.7em",
+                  height: "0.7em",
+                  borderRadius: 4,
+                  background: "currentColor",
+                }}
               />
             ) : (
               <Logo family={family} />
             )}
-            <Label vp={vp} strong>
+            <Label vp={vp} strong style={{ fontSize: key, letterSpacing: "-0.025em" }}>
               {family === "other" ? <T>Others</T> : familyName(family)}
             </Label>
           </span>
@@ -1047,6 +1157,204 @@ export function MainModelSlide({ report, vp }: SlideProps) {
 
 /* ───────────────────────── Handoffs ───────────────────────── */
 
+const LAUNCH_TICKS = [
+  [1, "hour"],
+  [24, "day"],
+  [24 * 7, "week"],
+  [24 * 30, "month"],
+] as const;
+
+/** Every new model leaves the launch line at once and stops where the person first tried it. */
+export function LaunchesSlide({ report, vp }: SlideProps) {
+  const gt = useGT();
+  const locale = useLocale();
+  const [pointed, setPointed] = useState<number | null>(null);
+  const { h, portrait } = vp;
+  const rows = report
+    .launches!.slice(0, h < 620 ? 5 : 8)
+    .map((launch) => ({ ...launch, hours: (launch.triedAt - launch.launchedAt) / HOUR_MS }));
+  const quickest = rows[0]!;
+  const most = Math.max(36, rows.at(-1)!.hours);
+  // The first hours and the later weeks both need room, so the axis is logarithmic.
+  const place = (hours: number) => Math.log1p(hours) / Math.log1p(most);
+  const waited = (hours: number) =>
+    hours <= 1
+      ? gt`under an hour`
+      : hours < 48
+        ? format.unit(Math.round(hours), "hour", locale)
+        : format.unit(Math.round(hours / 24), "day", locale);
+  const name = (
+    <Named family={quickest.model.family} color="var(--hg-ink)" long>
+      {quickest.model.name}
+    </Named>
+  );
+  const label = { fontSize: labelSize(vp) + (portrait ? 1 : 3) };
+  const thick = portrait ? clamp(18, h * 0.031, 34) : clamp(20, h * 0.05, 54);
+  const track = portrait ? "100%" : "calc(100% - 9em)";
+  return (
+    <Slide
+      vp={vp}
+      title={
+        quickest.hours <= 1 ? (
+          <T>
+            You tried <Var>{name}</Var> <Key>within the hour</Key>.
+          </T>
+        ) : (
+          <T>
+            It took you{" "}
+            <Key>
+              <Var>{waited(quickest.hours)}</Var>
+            </Key>{" "}
+            to try <Var>{name}</Var>.
+          </T>
+        )
+      }
+    >
+      <div
+        style={{
+          flex: 1,
+          minHeight: 0,
+          display: "flex",
+          flexDirection: "column",
+          ...label,
+        }}
+        onPointerLeave={() => setPointed(null)}
+      >
+        {rows.map(({ model, hours, triedAt }, index) => {
+          const end = place(hours);
+          const stop = (
+            <Label vp={vp} strong style={label}>
+              <span className="hz-lit" style={d(SWEEP_DELAY + end * SWEEP)}>
+                {pointed === index
+                  ? new Intl.DateTimeFormat(locale, {
+                      month: "short",
+                      day: "numeric",
+                      hour: "numeric",
+                      minute: "2-digit",
+                    }).format(triedAt)
+                  : waited(hours)}
+              </span>
+            </Label>
+          );
+          return (
+            <div
+              key={model.name}
+              style={{
+                flex: 1,
+                minHeight: 0,
+                maxHeight: portrait ? 86 : 96,
+                display: "flex",
+                flexDirection: portrait ? "column" : "row",
+                justifyContent: portrait ? "center" : undefined,
+                alignItems: portrait ? "stretch" : "center",
+                gap: portrait ? 5 : 20,
+                opacity: pointed === null || pointed === index ? 1 : 0.3,
+                transition: "opacity 160ms ease",
+              }}
+              onPointerEnter={(event) => {
+                if (event.pointerType === "mouse") setPointed(index);
+              }}
+              onClick={() => setPointed(index)}
+            >
+              <div
+                style={{
+                  flex: "none",
+                  width: portrait ? undefined : modelColumn(vp) * 0.8,
+                  display: "flex",
+                  justifyContent: "space-between",
+                }}
+              >
+                <Label vp={vp} strong style={label}>
+                  {model.name}
+                </Label>
+                {portrait ? stop : null}
+              </div>
+              <div style={{ position: "relative", flex: portrait ? "none" : 1, height: thick }}>
+                <div style={{ position: "absolute", inset: 0, width: track }}>
+                  <div
+                    style={{
+                      width: `max(${thick}px, ${end * 100}%)`,
+                      height: "100%",
+                      overflow: "hidden",
+                      borderRadius: thick * 0.2,
+                    }}
+                  >
+                    <div
+                      className="wr-sweep"
+                      style={{
+                        height: "100%",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "flex-end",
+                        paddingRight: thick * 0.2,
+                        boxSizing: "border-box",
+                        borderRadius: thick * 0.2,
+                        background: index === 0 ? "var(--hg-accent)" : "var(--hg-ink)",
+                        color: index === 0 ? "#FFFFFF" : familyColor(model.family, true),
+                        animationDuration: `${Math.round(end * SWEEP)}ms`,
+                        ...d(SWEEP_DELAY),
+                      }}
+                    >
+                      <Logo
+                        family={model.family}
+                        style={{ width: thick * 0.6, height: thick * 0.6 }}
+                      />
+                    </div>
+                  </div>
+                  {portrait ? null : (
+                    <span
+                      style={{
+                        position: "absolute",
+                        left: `calc(max(${thick}px, ${end * 100}%) + 12px)`,
+                        top: "50%",
+                        transform: "translateY(-50%)",
+                      }}
+                    >
+                      {stop}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <div
+        style={{
+          position: "relative",
+          flex: "none",
+          height: "1.3em",
+          marginTop: 10,
+          marginLeft: portrait ? 0 : modelColumn(vp) * 0.8 + 20,
+          fontSize: labelSize(vp),
+        }}
+      >
+        <div style={{ position: "absolute", inset: 0, width: track }}>
+          <span style={{ position: "absolute", left: 0 }}>
+            <Label vp={vp}>
+              <T>Launch</T>
+            </Label>
+          </span>
+          {LAUNCH_TICKS.filter(([hours]) => hours <= most && (hours > 1 || !portrait)).map(
+            ([hours, unit]) => (
+              <span
+                key={unit}
+                style={{
+                  position: "absolute",
+                  left: `${place(hours) * 100}%`,
+                  transform: `translateX(${place(hours) > 0.94 ? "-100%" : "-50%"})`,
+                }}
+              >
+                <Label vp={vp}>{format.unit(1, unit, locale)}</Label>
+              </span>
+            ),
+          )}
+        </div>
+      </div>
+    </Slide>
+  );
+}
+
 const hovers = () => window.matchMedia("(hover: hover)").matches;
 
 interface FlowNode {
@@ -1168,12 +1476,13 @@ export function HandoffsSlide({ report, vp }: SlideProps) {
       vp={vp}
       title={
         <T>
+          <Var>{takerName}</Var> works for{" "}
           <Var>
             <Named family={most!.from.family} dark long>
               {giver}
             </Named>
-          </Var>{" "}
-          keeps <Var>{takerName}</Var> busy.
+          </Var>
+          .
         </T>
       }
       line={
@@ -1190,9 +1499,11 @@ export function HandoffsSlide({ report, vp }: SlideProps) {
           </T>
         ) : (
           <T>
-            It handed over{" "}
+            <Var>{giver}</Var> gave it{" "}
             <b>
-              <Num>{most!.tasks}</Num>
+              <Var>
+                <Total value={most!.tasks} />
+              </Var>
             </b>{" "}
             tasks.
           </T>
@@ -1514,7 +1825,7 @@ function PromptStacks({
         strong={marked}
       />
       <div className="hz-fade" style={{ marginTop: 8, ...d(1300) }}>
-        <Label vp={vp}>
+        <Label vp={vp} style={{ whiteSpace: "normal" }}>
           {each === 1 ? (
             <T>Each block is one prompt on an average day.</T>
           ) : (
@@ -1595,9 +1906,9 @@ const periodName = (start: string, report: WrappedReport, locale: string) =>
 
 /* ───────────────────────── Ranking ───────────────────────── */
 
-/** The rarest place besides agents at once, which has its own slide. */
+/** The rarest place without a slide yet: the very rarest is the title's, and agents have theirs. */
 const bestRanking = (report: WrappedReport) =>
-  report.rankings.find(({ stat }) => stat !== "agentsAtOnce");
+  report.rankings.slice(1).find(({ stat }) => stat !== "agentsAtOnce");
 
 export function RankingSlide({ report, vp }: SlideProps) {
   const locale = useLocale();
@@ -1613,7 +1924,10 @@ export function RankingSlide({ report, vp }: SlideProps) {
         <T>
           Your agents handed off{" "}
           <Key>
-            <Num>{Math.round(best.value)}</Num> tasks
+            <Var>
+              <Total value={best.value} />
+            </Var>{" "}
+            tasks
           </Key>
           .
         </T>
@@ -1625,7 +1939,10 @@ export function RankingSlide({ report, vp }: SlideProps) {
         <T>
           One prompt gets you{" "}
           <Key>
-            <Num>{Math.round(best.value)}</Num> minutes
+            <Var>
+              <Total value={best.value} />
+            </Var>{" "}
+            minutes
           </Key>{" "}
           of agent work.
         </T>
@@ -1637,7 +1954,10 @@ export function RankingSlide({ report, vp }: SlideProps) {
         <T>
           You sent{" "}
           <Key>
-            <Num>{Math.round(best.value)}</Num> prompts
+            <Var>
+              <Total value={best.value} />
+            </Var>{" "}
+            prompts
           </Key>{" "}
           in one day.
         </T>
@@ -1772,8 +2092,6 @@ function ComparedDays({ report, vp }: Pick<SlideProps, "report" | "vp">) {
 
 /* ───────────────────────── Agents at once ───────────────────────── */
 
-const HOUR_MS = 3_600_000;
-
 /** The minutes up to the peak play out: agents start one by one until all of them run. */
 export function AgentsSlide({ report, vp }: SlideProps) {
   const locale = useLocale();
@@ -1824,7 +2142,7 @@ export function AgentsSlide({ report, vp }: SlideProps) {
             </b>
             .
           </T>
-        ) : null
+        ) : undefined
       }
     >
       <div
@@ -1952,68 +2270,765 @@ export function AgentsSlide({ report, vp }: SlideProps) {
 
 const RISE = 2200;
 
-/* ───────────────────────── Outro ───────────────────────── */
+/* ───────────────────────── While you were away ───────────────────────── */
 
-/** The year in the largest type that fits, rolling over to the next one. */
-export function OutroSlide({ report, vp }: SlideProps) {
-  const year = String(report.year);
-  const next = String(report.year + 1);
-  const { w, h, m, portrait } = vp;
-  // On a phone the four digits stack in two rows, so they fill the height as well.
-  const rows = portrait ? [0, 2] : [0];
-  const size = portrait
-    ? Math.min((w - m * 2) * 0.88, h * 0.325)
-    : Math.min((w - m * 2) * 0.436, h * 0.7);
+const AWAY_TIME = 2600;
+
+type Run = NonNullable<WrappedReport["away"]>["spans"][number];
+
+/** Every run in a lane that is free when it starts: its thread's last one, or else the first. */
+function lanesOf(spans: ReadonlyArray<Run>): ReadonlyArray<ReadonlyArray<Run>> {
+  const lanes: Run[][] = [];
+  for (const span of spans) {
+    const free = lanes.filter((lane) => lane.at(-1)!.endedAt <= span.startedAt);
+    const lane = free.find((entry) => entry.at(-1)!.threadId === span.threadId) ?? free[0];
+    if (lane) lane.push(span);
+    else lanes.push([span]);
+  }
+  return lanes;
+}
+
+const THREAD_COLORS = ["#FF7A4D", "#FFC85C", "#FF6FA5", "#FFF0DF", "#8FD9FF"] as const;
+
+/** The break in which agents worked the most. A pointer reads any moment of it. */
+export function AwaySlide({ report, vp, threadTitle }: SlideProps) {
+  const locale = useLocale();
+  const [pointed, setPointed] = useState<number | null>(null);
+  const [thread, setThread] = useState<string | undefined>();
+  const { startedAt, endedAt, agentHours, spans } = report.away!;
+  const threads = Array.from(new Set(spans.map(({ threadId }) => threadId)));
+  const lanes = lanesOf(spans);
+  const length = endedAt - startedAt;
+  const place = (time: number) => ((time - startedAt) / length) * 100;
+  const when = (time: number) => (AWAY_TIME * (time - startedAt)) / length;
+  const clock = (time: number) =>
+    new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(time);
+  const runs = (span: Run, time: number) => span.startedAt <= time && span.endedAt > time;
+  const read = (event: { clientX: number; target: EventTarget; currentTarget: Element }) => {
+    const box = event.currentTarget.getBoundingClientRect();
+    const share = clamp(0, (event.clientX - box.left) / box.width, 0.9999);
+    setThread(event.target instanceof HTMLElement ? event.target.dataset.thread : undefined);
+    // Steps of a two-hundredth keep a moving pointer from drawing the same picture again.
+    setPointed(startedAt + (Math.floor(share * 200) / 200) * length);
+  };
+  const title = pointed === null || thread === undefined ? undefined : threadTitle(thread);
+  const half = vp.portrait ? 84 : title === undefined ? 130 : 220;
+  const count = pointed === null ? 0 : spans.filter((span) => runs(span, pointed)).length;
+  const time = { fontSize: vp.portrait ? 16 : clamp(17, vp.w * 0.016, 26), fontWeight: 700 };
+  const hours = (value: number) => (
+    <Num options={{ maximumFractionDigits: value < 10 ? 1 : 0 }}>{value}</Num>
+  );
   return (
-    <Slide vp={vp} loud title={<T>See you next year.</T>} line={<T>Your card is next.</T>}>
+    <Slide
+      vp={vp}
+      title={
+        <T>
+          Your agents did{" "}
+          <Key>
+            <Var>{hours(agentHours)}</Var> hours
+          </Key>{" "}
+          of work without you.
+        </T>
+      }
+      line={
+        <T>
+          You sent no prompts for <Var>{hours(Math.round(length / HOUR_MS))}</Var> hours. Up to{" "}
+          <Num>{lanes.length}</Num> agents kept working.
+        </T>
+      }
+    >
       <div
-        role="img"
-        aria-label={next}
         style={{
+          position: "relative",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          marginBottom: 12,
+        }}
+      >
+        <Label vp={vp} strong style={{ ...time, opacity: pointed === null ? 1 : 0.4 }}>
+          {clock(startedAt)}
+        </Label>
+        <Label vp={vp} strong style={{ ...time, opacity: pointed === null ? 1 : 0.4 }}>
+          {clock(endedAt)}
+        </Label>
+        {pointed === null ? null : (
+          <Label
+            vp={vp}
+            strong
+            style={{
+              ...time,
+              position: "absolute",
+              left: `clamp(${half}px, ${place(pointed)}%, calc(100% - ${half}px))`,
+              maxWidth: half * 2,
+              boxSizing: "border-box",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              padding: "0.24em 0.6em",
+              borderRadius: 999,
+              background: "var(--hg-ink)",
+              color: "var(--hg-bg)",
+              transform: "translateX(-50%)",
+              fontVariantNumeric: "tabular-nums",
+              pointerEvents: "none",
+            }}
+          >
+            {title ?? (
+              <T>
+                <Var>{clock(pointed)}</Var>,{" "}
+                <Plural
+                  n={count}
+                  one={
+                    <>
+                      <Num>{count}</Num> agent
+                    </>
+                  }
+                >
+                  <Num>{count}</Num> agents
+                </Plural>
+              </T>
+            )}
+          </Label>
+        )}
+      </div>
+      <div
+        style={{
+          position: "relative",
           flex: 1,
           minHeight: 0,
           display: "flex",
           flexDirection: "column",
-          justifyContent: "center",
-          color: "var(--hg-accent)",
-          fontSize: size,
-          fontWeight: 700,
-          lineHeight: 0.8,
-          fontVariantNumeric: "tabular-nums",
-          // The empty side of the first "2", so its ink starts on the margin like the words above.
-          marginLeft: "-0.062em",
         }}
+        onPointerMove={(event) => {
+          if (event.pointerType === "mouse") read(event);
+        }}
+        onPointerLeave={() => setPointed(null)}
+        onClick={read}
       >
-        {rows.map((row) => (
-          <span key={row} aria-hidden="true" style={{ display: "flex" }}>
-            {[...next].slice(row, portrait ? row + 2 : 4).map((digit, offset) => {
-              const place = row + offset;
-              const before = year[place]!;
-              return (
-                <span
-                  key={place}
-                  className="hz-lit"
-                  style={{
-                    height: "0.8em",
-                    overflow: "hidden",
-                    // Tightens the digits without letter spacing, which would clip their right edge.
-                    marginRight: "-0.055em",
-                    ...d(160 + place * 90),
-                  }}
-                >
-                  <span
-                    className={before === digit ? undefined : "wr-roll"}
-                    style={{ display: "block", ...d(1150) }}
-                  >
-                    {before === digit ? null : <span style={{ display: "block" }}>{before}</span>}
-                    <span style={{ display: "block" }}>{digit}</span>
-                  </span>
-                </span>
-              );
-            })}
-          </span>
+        {lanes.map((lane) => (
+          <div
+            key={`${lane[0]!.startedAt} ${lane[0]!.threadId}`}
+            style={{ position: "relative", flex: 1, minHeight: 0, maxHeight: 84 }}
+          >
+            {lane.map((span) => (
+              <span
+                key={span.startedAt}
+                data-thread={span.threadId}
+                className="wr-run"
+                style={{
+                  position: "absolute",
+                  top: "9%",
+                  bottom: "9%",
+                  left: `${place(span.startedAt)}%`,
+                  width: `max(3px, calc(${place(span.endedAt) - place(span.startedAt)}% - 2px))`,
+                  borderRadius: 4,
+                  background: THREAD_COLORS[threads.indexOf(span.threadId) % THREAD_COLORS.length],
+                  opacity:
+                    pointed === null ||
+                    (title === undefined ? runs(span, pointed) : span.threadId === thread)
+                      ? 1
+                      : 0.22,
+                  transition: "opacity 140ms ease-out",
+                  animationDuration: `${Math.max(90, Math.round(when(span.endedAt) - when(span.startedAt)))}ms`,
+                  ...d(SWEEP_DELAY + Math.round(when(span.startedAt))),
+                }}
+              />
+            ))}
+          </div>
         ))}
+        {pointed === null ? null : (
+          <div
+            aria-hidden="true"
+            style={{
+              position: "absolute",
+              top: -6,
+              bottom: 0,
+              left: `${place(pointed)}%`,
+              width: 2,
+              background: "var(--hg-ink)",
+              pointerEvents: "none",
+            }}
+          />
+        )}
+      </div>
+      <div style={{ marginTop: 14 }}>
+        <Label vp={vp}>
+          {new Intl.DateTimeFormat(locale, { month: "long", day: "numeric" }).format(startedAt)}
+        </Label>
       </div>
     </Slide>
+  );
+}
+
+/* ───────────────────────── Longest thread ───────────────────────── */
+
+const THREAD_START = 300;
+const THREAD_TIME = 2300;
+
+/** The thread itself, a block for every prompt, folded until it fits. A new day changes color. */
+export function LongestThreadSlide({ report, vp, threadTitle }: SlideProps) {
+  const gt = useGT();
+  const locale = useLocale();
+  const { threadId, prompts, days } = report.longestThread!;
+  const boxRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const startRef = useRef<number | null>(null);
+  const [thread, setThread] = useState<Thread | null>(null);
+  const [pointed, setPointed] = useState<ReturnType<typeof blockAt>>(null);
+  const day = pointed?.day ?? null;
+  const words = gt`Settle me.`;
+  const { portrait } = vp;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the thread fills the room the sentence leaves, which only the browser knows
+  useLayoutEffect(() => {
+    const box = boxRef.current!;
+    const wordsAt = (size: number) => measure(words, size, 700, -0.045);
+    return observeResize(box, () => {
+      if (box.clientWidth === 0 || box.clientHeight === 0) return;
+      setPointed(null);
+      setThread(layThread({ threadId, prompts, days }, box.clientWidth, box.clientHeight, wordsAt));
+    });
+  }, [threadId, prompts, days, words]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- paints the canvas on every frame while the thread grows, then once for each day pointed at
+  useEffect(() => {
+    const context = canvasRef.current?.getContext("2d");
+    if (!context || !thread) return;
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    context.canvas.width = Math.round(thread.w * ratio);
+    context.canvas.height = Math.round(thread.h * ratio);
+    let frame = 0;
+    const tick = (now: number) => {
+      startRef.current = startRef.current ?? now;
+      const t = prefersReducedMotion()
+        ? 1
+        : clamp(0, (now - startRef.current - THREAD_START) / THREAD_TIME, 1);
+      paintThread(context, thread, ratio, easeInOut(t) * thread.length, day);
+      if (t < 1) frame = requestAnimationFrame(tick);
+    };
+    tick(performance.now());
+    return () => cancelAnimationFrame(frame);
+  }, [thread, day]);
+
+  const read = (event: { clientX: number; clientY: number; currentTarget: Element }) => {
+    if (!thread || performance.now() - (startRef.current ?? Infinity) < THREAD_START + THREAD_TIME)
+      return;
+    const box = event.currentTarget.getBoundingClientRect();
+    setPointed(blockAt(thread, event.clientX - box.left, event.clientY - box.top));
+  };
+  const title = pointed ? threadTitle(threadId) : undefined;
+  const sent = pointed ? days[pointed.day]! : null;
+  // The first rows have the sentence right above them.
+  const above = pointed !== null && thread !== null && pointed.y - thread.thick / 2 > 110;
+  const date = sent ? format.shortDay(sent.day, locale) : "";
+  return (
+    <Slide
+      vp={vp}
+      title={
+        <T>
+          <span style={{ display: "inline-block" }}>One thread.</span>{" "}
+          <span style={{ display: "inline-block" }}>
+            <Key>
+              <Var>
+                <Count
+                  to={prompts}
+                  ms={THREAD_START}
+                  dur={THREAD_TIME}
+                  ease={easeInOut}
+                  fmt={(value) => format.count(Math.max(1, Math.round(value)), locale)}
+                />
+              </Var>{" "}
+              prompts
+            </Key>
+            .
+          </span>
+        </T>
+      }
+    >
+      <div
+        ref={boxRef}
+        style={{ position: "relative", flex: 1, minHeight: 0 }}
+        onPointerMove={(event) => {
+          if (event.pointerType === "mouse") read(event);
+        }}
+        onPointerLeave={() => setPointed(null)}
+        onClick={read}
+      >
+        <canvas
+          ref={canvasRef}
+          aria-hidden="true"
+          style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}
+        />
+        {thread ? (
+          <span
+            className="hz-lit"
+            style={{
+              position: "absolute",
+              left: thread.words.x,
+              top: thread.words.y,
+              fontSize: thread.words.size,
+              fontWeight: 700,
+              lineHeight: 1,
+              letterSpacing: "-0.045em",
+              whiteSpace: "nowrap",
+              color: "var(--hg-accent)",
+              transform: "translateY(-54%)",
+              ...d(THREAD_START + THREAD_TIME + 250),
+            }}
+          >
+            {words}
+          </span>
+        ) : null}
+        {thread && pointed && sent ? (
+          <div
+            className="hz-abs wr-tag"
+            data-pointed="true"
+            style={{
+              left: 0,
+              top: 0,
+              maxWidth: 360,
+              // Close to the edge of the screen, the label moves in as far as it is wide.
+              transform: `translate(${pointed.x}px, ${pointed.y + (above ? -1 : 1) * (thread.thick / 2 + 10)}px) translate(-${clamp(0, 50 + (50 * (Math.max(0, pointed.x + 180 - thread.w) - Math.max(0, 180 - pointed.x))) / 180, 100)}%, ${above ? -100 : 0}%)`,
+            }}
+          >
+            <div style={{ boxShadow: "0 0 0 4px var(--hg-bg)" }}>
+              <div style={{ fontSize: tagSize(vp) * 0.72 }}>
+                {format.count(sent.prompts, locale)}
+              </div>
+              <div style={{ fontSize: labelSize(vp) }}>
+                {gt`${plural({ count: sent.prompts }, { one: part`prompt on ${{ date }}`, other: part`prompts on ${{ date }}` })}`}
+              </div>
+              {title === undefined ? null : (
+                <div
+                  style={{
+                    marginTop: 4,
+                    fontSize: labelSize(vp),
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                  }}
+                >
+                  {title}
+                </div>
+              )}
+            </div>
+          </div>
+        ) : null}
+      </div>
+      <div style={{ marginTop: portrait ? 18 : 22 }}>
+        <Label vp={vp}>
+          <T>
+            <Var>{format.longDays(days[0]!.day, days.at(-1)!.day, locale)}</Var>,{" "}
+            <Plural
+              n={days.length}
+              one={
+                <>
+                  <Num>{days.length}</Num> day
+                </>
+              }
+            >
+              <Num>{days.length}</Num> days
+            </Plural>
+          </T>
+        </Label>
+      </div>
+    </Slide>
+  );
+}
+
+/* ───────────────────────── Title ───────────────────────── */
+
+const LAPS_START = 420;
+const LAPS_TIME = 2700;
+/** Starts and stops gently, so the first lap can be seen. */
+const easeInOut = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (2 - 2 * t) ** 2 / 2);
+
+/** A clock that keeps going round: one lap is all the hours a day has. */
+export function WorkdaySlide({ report, vp, threadTitle }: SlideProps) {
+  const locale = useLocale();
+  const { w, h, m, portrait } = vp;
+  const workday = report.workday!;
+  const { agentHours, threads } = workday;
+  const laps = agentHours / 24;
+  const bottom = Math.round(transportBottom(h) + 48 + (portrait ? 26 : 30));
+  const top = portrait ? vp.top + headlineSize(vp) * 4 + 66 : vp.top;
+  const radius = Math.floor(
+    portrait
+      ? Math.min((w - m * 2) / 2, (h - top - bottom - 34) / 2)
+      : Math.min(w * 0.245, (h - top - bottom) / 2),
+  );
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const startRef = useRef<number | null>(null);
+  const [pointed, setPointed] = useState<ReturnType<typeof partAt>>(null);
+  const thread = pointed?.thread ?? null;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- paints the canvas on every frame while the clock runs, then once for each thread pointed at
+  useEffect(() => {
+    const context = canvasRef.current?.getContext("2d");
+    if (!context) return;
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    context.canvas.width = Math.round(radius * 2 * ratio);
+    context.canvas.height = Math.round(radius * 2 * ratio);
+    const parts = layLaps(workday);
+    let frame = 0;
+    const tick = (now: number) => {
+      startRef.current = startRef.current ?? now;
+      const t = prefersReducedMotion()
+        ? 1
+        : clamp(0, (now - startRef.current - LAPS_START) / LAPS_TIME, 1);
+      paintLaps(context, parts, radius, ratio, easeInOut(t) * laps, thread);
+      if (t < 1) frame = requestAnimationFrame(tick);
+    };
+    tick(performance.now());
+    return () => cancelAnimationFrame(frame);
+  }, [workday, laps, radius, thread]);
+
+  const read = (event: { clientX: number; clientY: number; currentTarget: Element }) => {
+    // Nothing can be read while the clock still runs.
+    if (performance.now() - (startRef.current ?? Infinity) < LAPS_START + LAPS_TIME) return;
+    const box = event.currentTarget.getBoundingClientRect();
+    setPointed(partAt(layLaps(workday), radius, event.clientX - box.left, event.clientY - box.top));
+  };
+  const center = pointed ? middleOf(pointed, laps, radius) : null;
+  const left = portrait ? (w - radius * 2) / 2 : w - m - radius * 2;
+  const title = pointed ? threadTitle(threads[pointed.thread]!.threadId) : undefined;
+  const hours = pointed ? threads[pointed.thread]!.hours : 0;
+  return (
+    <>
+      <div
+        className="hz-abs"
+        style={{ left: m, top: vp.top, width: portrait ? w - m * 2 : left - m - 40 }}
+      >
+        <h2
+          style={{
+            margin: 0,
+            marginLeft: "-0.03em",
+            fontSize: headlineSize(vp),
+            fontWeight: 700,
+            lineHeight: 1,
+            letterSpacing: "-0.05em",
+            textWrap: "balance",
+          }}
+        >
+          <span className="hz-mask">
+            <span className="hz-up" style={d(60)}>
+              <T>
+                Your agents worked{" "}
+                <span style={{ display: "block", color: "var(--hg-accent)" }}>
+                  <Var>
+                    <Count
+                      to={agentHours}
+                      ms={LAPS_START}
+                      dur={LAPS_TIME}
+                      ease={easeInOut}
+                      fmt={(value) => format.count(Math.max(1, Math.round(value)), locale)}
+                    />
+                  </Var>{" "}
+                  hours
+                </span>
+                in one day.
+              </T>
+            </span>
+          </span>
+        </h2>
+        <p
+          className="hz-statement hz-fade"
+          style={{ marginTop: portrait ? 14 : clamp(10, h * 0.02, 22), ...d(320) }}
+        >
+          <T>A day only has 24.</T>
+        </p>
+      </div>
+      <div
+        className="hz-abs"
+        style={{
+          left,
+          top: portrait ? top : top + (h - top - bottom - radius * 2) / 2,
+          width: radius * 2,
+          height: radius * 2,
+        }}
+        onPointerMove={(event) => {
+          if (event.pointerType === "mouse") read(event);
+        }}
+        onPointerLeave={() => setPointed(null)}
+        onClick={read}
+      >
+        <canvas ref={canvasRef} aria-hidden="true" style={{ width: "100%", height: "100%" }} />
+        <div
+          className="hz-abs"
+          style={{
+            inset: 0,
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            pointerEvents: "none",
+          }}
+        >
+          <span
+            style={{
+              fontSize: radius * 0.25,
+              fontWeight: 700,
+              lineHeight: 1,
+              letterSpacing: "-0.05em",
+              fontVariantNumeric: "tabular-nums",
+            }}
+          >
+            <Count
+              to={laps}
+              ms={LAPS_START}
+              dur={LAPS_TIME}
+              ease={easeInOut}
+              fmt={(value) =>
+                value.toLocaleString(locale, {
+                  minimumFractionDigits: 1,
+                  maximumFractionDigits: 1,
+                })
+              }
+            />
+          </span>
+          <Label vp={vp} strong style={{ fontSize: Math.max(12, radius * 0.07) }}>
+            <T>days</T>
+          </Label>
+        </div>
+        {center && pointed ? (
+          <div
+            className="hz-abs wr-tag"
+            data-pointed="true"
+            style={{
+              left: 0,
+              top: 0,
+              maxWidth: 360,
+              // Close to the edge of the screen, the label moves in as far as it is wide.
+              transform: `translate(${center.x}px, ${center.y - 10}px) translate(-${clamp(50, (100 * (center.x + 200 - (w - left))) / 360 + 50, 100)}%, -100%)`,
+            }}
+          >
+            <div>
+              <div style={{ fontSize: tagSize(vp) * 0.72 }}>
+                {hours < 1
+                  ? format.unit(Math.max(1, Math.round(hours * 60)), "minute", locale)
+                  : format.unit(Number(hours.toFixed(1)), "hour", locale)}
+              </div>
+              {title === undefined ? null : (
+                <div
+                  style={{ fontSize: labelSize(vp), overflow: "hidden", textOverflow: "ellipsis" }}
+                >
+                  {title}
+                </div>
+              )}
+            </div>
+          </div>
+        ) : null}
+      </div>
+      <div className="hz-abs" style={{ left: m, right: m, bottom }}>
+        <Label vp={vp}>
+          <T>
+            <Var>{format.longDay(workday.day, locale)}</Var>,{" "}
+            <Plural
+              n={threads.length}
+              one={
+                <>
+                  <Num>{threads.length}</Num> thread
+                </>
+              }
+            >
+              <Num>{threads.length}</Num> threads
+            </Plural>
+          </T>
+        </Label>
+      </div>
+    </>
+  );
+}
+
+/** What got the person the job, in a few words. */
+function useQualification(report: WrappedReport): string {
+  const gt = useGT();
+  const locale = useLocale();
+  const best = report.rankings[0];
+  const n = format.count(Math.round(best?.value ?? 0), locale);
+  const share = format.percent(best?.value ?? 0, locale);
+  switch (best?.stat) {
+    case "agentsAtOnce":
+      return gt`${{ n }} agents at once`;
+    case "tasksHandedOff":
+      return gt`${{ n }} tasks handed off in a month`;
+    case "agentMinutesPerPrompt":
+      return gt`${{ n }} minutes of work per prompt`;
+    case "busiestDay":
+      return gt`${{ n }} prompts in one day`;
+    case "nightPrompts":
+      return gt`${{ share }} of prompts after midnight`;
+    case "earlyPrompts":
+      return gt`${{ share }} of prompts before 9 AM`;
+    case "weekendPrompts":
+      return gt`${{ share }} of prompts on weekends`;
+    case "phonePrompts":
+      return gt`${{ share }} of prompts from a phone`;
+    case undefined:
+      return gt`${{ prompts: format.count(report.prompts, locale) }} prompts`;
+  }
+}
+
+const tagSize = (vp: Vp) => (vp.portrait ? 24 : clamp(24, vp.w * 0.026, 46));
+
+/** The person's title over their year as a city. The day that earned it goes up last. */
+export function TitleSlide({ report, vp }: SlideProps) {
+  const gt = useGT();
+  const locale = useLocale();
+  const name = useWrappedTitle(report.title);
+  const qualification = useQualification(report);
+  const rank = report.rankings[0]?.topPercent;
+  const { w, h, m, portrait } = vp;
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const textRef = useRef<HTMLDivElement>(null);
+  const tagRef = useRef<HTMLDivElement>(null);
+  const cityRef = useRef<City | null>(null);
+  const pointedRef = useRef<City["record"] | null>(null);
+  const startRef = useRef<number | null>(null);
+  const shortDay = new Intl.DateTimeFormat(locale, {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+
+  // The pointer paints and writes by itself. A render for every building it passes would lag.
+  const show = useStableCallback((elapsed: number) => {
+    const [city, tag] = [cityRef.current, tagRef.current];
+    const context = canvasRef.current?.getContext("2d");
+    if (city && context) paintCity(context, city, elapsed, pointedRef.current);
+    if (!city || !tag) return;
+    const { day, prompts, height, lot } = pointedRef.current ?? city.record;
+    const top = pointedRef.current ? lot[3][1] - height : city.peak;
+    const [value, what] = tag.firstElementChild!.children;
+    value!.textContent = format.count(prompts, locale);
+    const date = shortDay.format(Date.parse(day));
+    what!.textContent = gt`${plural({ count: prompts }, { one: part`prompt on ${{ date }}`, other: part`prompts on ${{ date }}` })}`;
+    tag.dataset.pointed = String(pointedRef.current !== null);
+    const half = tag.offsetWidth / 2;
+    const x = clamp(m + half, (lot[0][0] + lot[2][0]) / 2, w - m * 0.5 - half);
+    tag.style.transform = `translate(${x}px, ${top - 12}px) translate(-50%, -100%)`;
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- one pass of requestAnimationFrame paints the city on its canvas, and a new size lays it out again
+  useEffect(() => {
+    const [canvas, text] = [canvasRef.current, textRef.current];
+    if (!canvas || !text) return;
+    const city = layCity(
+      report,
+      vp,
+      {
+        right: text.offsetLeft + text.offsetWidth + 40,
+        // Room for the record's own label, with air above it.
+        bottom:
+          text.offsetTop +
+          text.offsetHeight +
+          (tagSize(vp) + labelSize(vp)) * 1.1 +
+          clamp(28, vp.h * 0.05, 56),
+      },
+      vp.h - transportBottom(vp.h) - 48 - (vp.portrait ? 22 : 30),
+    );
+    cityRef.current = city;
+    pointedRef.current = null;
+    if (!city) return;
+    canvas.width = Math.round(city.w * city.ratio);
+    canvas.height = Math.round(city.h * city.ratio);
+    const context = canvas.getContext("2d");
+    let frame = 0;
+    const tick = (now: number) => {
+      startRef.current = startRef.current ?? now;
+      const elapsed = now - startRef.current;
+      if (elapsed >= CITY_DONE || prefersReducedMotion()) return show(Infinity);
+      if (context) paintCity(context, city, elapsed, null);
+      frame = requestAnimationFrame(tick);
+    };
+    show(0);
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [report, vp, show]);
+
+  const point = (tower: City["record"] | null) => {
+    // Nothing can be read while the city still grows.
+    if (performance.now() - (startRef.current ?? Infinity) < CITY_DONE) return;
+    if (tower === pointedRef.current) return;
+    pointedRef.current = tower;
+    show(Infinity);
+  };
+  const read = (event: { clientX: number; clientY: number; currentTarget: Element }) => {
+    const box = event.currentTarget.getBoundingClientRect();
+    const city = cityRef.current;
+    if (city) point(towerAt(city, event.clientX - box.left, event.clientY - box.top));
+  };
+
+  return (
+    <div
+      className="hz-abs"
+      style={{ inset: 0 }}
+      onPointerMove={(event) => {
+        if (event.pointerType === "mouse") read(event);
+      }}
+      onPointerLeave={() => point(null)}
+      onClick={read}
+    >
+      <canvas
+        ref={canvasRef}
+        aria-hidden="true"
+        className="hz-abs"
+        style={{ inset: 0, width: "100%", height: "100%" }}
+      />
+      <div
+        ref={textRef}
+        className="hz-abs"
+        style={{
+          left: m,
+          top: vp.top,
+          maxWidth: portrait ? w - m * 2 : w * 0.62,
+          pointerEvents: "none",
+        }}
+      >
+        <h2
+          style={{
+            margin: 0,
+            marginLeft: "-0.03em",
+            fontSize: portrait
+              ? clamp(40, Math.min(w * 0.135, h * 0.074), 96)
+              : clamp(44, Math.min(w * 0.076, h * 0.135), 156),
+            fontWeight: 700,
+            lineHeight: 0.96,
+            letterSpacing: "-0.055em",
+          }}
+        >
+          <span className="hz-mask">
+            <span className="hz-up" style={d(60)}>
+              <T>
+                You’re the{" "}
+                <span style={{ display: "block", color: "var(--hg-accent)" }}>
+                  <Var>{name}</Var>
+                </span>
+              </T>
+            </span>
+          </span>
+        </h2>
+        <p
+          className="hz-statement hz-fade"
+          style={{ marginTop: portrait ? 12 : clamp(10, h * 0.02, 22), ...d(200) }}
+        >
+          {rank === undefined ? (
+            qualification
+          ) : (
+            <T>
+              <Var>{qualification}</Var>.{" "}
+              <b style={{ color: "var(--hg-accent)", whiteSpace: "nowrap" }}>
+                Top <Var>{format.topPercent(rank, locale)}</Var>.
+              </b>
+            </T>
+          )}
+        </p>
+      </div>
+      <div ref={tagRef} className="hz-abs wr-tag" style={{ left: 0, top: 0 }}>
+        <div className="hz-fade" style={d(RECORD_AT + 260)}>
+          <div style={{ fontSize: tagSize(vp) }} />
+          <div style={{ fontSize: labelSize(vp) }} />
+        </div>
+      </div>
+    </div>
   );
 }

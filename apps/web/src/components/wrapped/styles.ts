@@ -5,6 +5,9 @@ import { FRAME_PAIR_WIDTH } from "./stage";
 export const WRAPPED_CSS = `
 .hz-root{position:fixed;inset:0;z-index:50;overflow:hidden;background:#07080B;color:#F5F6F8;font-family:${SANS};font-optical-sizing:auto;font-feature-settings:"cv09" 1,"cv11" 1;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;text-rendering:optimizeLegibility;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
 .hz-root svg{display:block}
+/* Korean breaks between words, and Japanese between phrases where the browser can find them. */
+.hz-root:lang(ko){word-break:keep-all;overflow-wrap:anywhere}
+.hz-root:lang(ja){word-break:auto-phrase}
 .hz-canvas{position:absolute;inset:0;width:100vw;height:100vh;height:100dvh;container:hz / size;overflow:hidden;touch-action:pan-y;--hz-m:clamp(24px,4.4cqw,88px);background:radial-gradient(120% 80% at 50% 0%,#0D0F14 0%,#07080B 62%)}
 .hz-beat{position:absolute;inset:0;contain:layout style paint;transform:translateZ(0)}
 .hz-abs{position:absolute}
@@ -87,13 +90,15 @@ export const WRAPPED_CSS = `
 .wr-day{transform-origin:center bottom;animation:wrDay 380ms cubic-bezier(.2,1.2,.4,1) var(--d,0ms) both}
 .wr-run{transform-origin:left center;animation:wrRun 900ms linear var(--d,0ms) both}
 .wr-sweep{animation:wrSweep 900ms linear var(--d,0ms) both}
-.wr-roll{animation:wrRoll 900ms cubic-bezier(.7,0,.15,1) var(--d,0ms) both}
+.wr-tag{pointer-events:none;text-align:center;white-space:nowrap;line-height:1.1;letter-spacing:-.01em;font-weight:600;font-variant-numeric:tabular-nums;color:var(--hg-ink)}
+.wr-tag>div>:first-child{font-weight:700;letter-spacing:-.045em;color:var(--hg-accent)}
+.wr-tag[data-pointed="true"]>div{padding:6px 14px 8px;border-radius:14px;background:var(--hg-ink);color:var(--hg-bg)}
+.wr-tag[data-pointed="true"]>div>:first-child{color:inherit}
 .wr-out,.wr-win{fill:var(--hg-accent);transform-box:fill-box;transform-origin:center}
 .wr-out{animation:wrOut 420ms ease-out var(--d,0ms) both}
 @keyframes wrDay{from{transform:scale3d(1,0,1)}to{transform:scale3d(1,1,1)}}
 @keyframes wrRun{from{transform:scale3d(0,1,1)}to{transform:scale3d(1,1,1)}}
 @keyframes wrSweep{from{transform:translate3d(-100%,0,0)}to{transform:translate3d(0,0,0)}}
-@keyframes wrRoll{from{transform:translate3d(0,0,0)}to{transform:translate3d(0,-50%,0)}}
 @keyframes wrOut{from{fill:var(--hg-accent);transform:scale(1)}45%{transform:scale(.45)}to{fill:rgba(247,242,255,.15);transform:scale(1)}}
 @keyframes wrReveal{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
 @keyframes wrBlock{from{opacity:0;transform:translate3d(0,-26cqh,0)}35%{opacity:1}to{opacity:1;transform:translate3d(0,0,0)}}

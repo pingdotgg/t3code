@@ -10,23 +10,27 @@ import { observeResize } from "~/lib/observeResize";
 
 import { Button } from "../ui/button";
 import * as format from "./format";
-import { type CardFrame, ensureWrappedFonts, formatHourLabel } from "./scene";
+import { type CardFrame, ensureWrappedFonts } from "./scene";
 import { buildShareCard, exportShareCard, type ShareCardCopy } from "./shareCard";
 import {
   AgentsSlide,
+  AwaySlide,
   ENDING,
   FamiliesSlide,
   HandoffsSlide,
   HoursSlide,
+  LaunchesSlide,
+  LongestThreadSlide,
   LOOKS,
   MainModelSlide,
-  OutroSlide,
   PromptsPerDaySlide,
   RankingSlide,
   type SlideId,
   type SlideLook,
   slidesOf,
   StartSlide,
+  TitleSlide,
+  WorkdaySlide,
 } from "./slides";
 
 import {
@@ -40,9 +44,9 @@ import {
   type Vp,
 } from "./stage";
 import { WRAPPED_CSS } from "./styles";
+import { useWrappedTitle } from "./titles";
 
-const lookOf = (id: SlideId): SlideLook =>
-  id === "outro" || id === "finale" ? { ...ENDING, id } : LOOKS[id];
+const lookOf = (id: SlideId): SlideLook => (id === "finale" ? ENDING : LOOKS[id]);
 
 const slideVars = (look: SlideLook, vp: Vp) =>
   cssVars({
@@ -66,6 +70,7 @@ function useShareCopy(report: WrappedReport): ShareCardCopy {
   const days = report.mainModel?.ranking[0]?.days ?? 0;
   const place = report.rankings.find(({ stat }) => stat === "agentsAtOnce");
   const agents = Math.max(1, report.peakAgents);
+  const title = useWrappedTitle(report.title);
   return {
     locale,
     mainModel: gt`My main model`,
@@ -80,9 +85,12 @@ function useShareCopy(report: WrappedReport): ShareCardCopy {
     threads: gt`${plural({ count: report.settledThreads }, { one: "thread done", other: "threads done" })}`,
     agents: gt`${plural({ count: agents }, { one: "agent at once", other: "agents at once" })}`,
     agentsRank: place ? gt`Top ${{ percent: format.topPercent(place.topPercent, locale) }}` : null,
-    firstPrompt: gt`my first prompt`,
-    busiest: gt`my busiest hour`,
-    busiestHour: report.hours ? formatHourLabel(report.hours.busiest, locale) : "",
+    activeDays: gt`${plural(
+      { count: report.daily.length },
+      { one: "active day", other: "active days" },
+    )}`,
+    title,
+    titleIntro: gt`I’m the`,
     wrapped: gt`Wrapped ${{ year: String(report.year) }}`,
   };
 }
@@ -90,6 +98,7 @@ function useShareCopy(report: WrappedReport): ShareCardCopy {
 export function WrappedStory({
   report,
   appearance,
+  threadTitles,
   shareImage,
   saveImage,
   onToneChange,
@@ -97,6 +106,8 @@ export function WrappedStory({
 }: {
   readonly report: WrappedReport;
   readonly appearance: CardFrame;
+  /** Titles by thread id, for the slides that show one while a pointer is on it. */
+  readonly threadTitles?: Readonly<Record<string, string>> | undefined;
   readonly shareImage?: ShareCardImage | undefined;
   readonly saveImage?: ShareCardImage | undefined;
   /** Tells an app around the page whether its status bar needs light text. */
@@ -104,6 +115,7 @@ export function WrappedStory({
   readonly onClose: () => void;
 }) {
   const gt = useGT();
+  const locale = useLocale();
   const shareCopy = useShareCopy(report);
   const slides = slidesOf(report);
   const last = slides.length - 1;
@@ -180,7 +192,8 @@ export function WrappedStory({
   const tellTone = useStableCallback((dark: boolean) => onToneChange?.(dark));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the phone's status bar follows the slide's colour
   useEffect(() => tellTone(look.dark), [look.dark, tellTone]);
-  const props = { report, vp, look };
+  const threadTitle = (threadId: string) => threadTitles?.[threadId];
+  const props = { report, vp, look, threadTitle };
 
   const slide = () => {
     switch (id) {
@@ -190,6 +203,8 @@ export function WrappedStory({
         return <FamiliesSlide {...props} />;
       case "mainModel":
         return <MainModelSlide {...props} />;
+      case "launches":
+        return <LaunchesSlide {...props} />;
       case "handoffs":
         return <HandoffsSlide {...props} />;
       case "hours":
@@ -200,8 +215,14 @@ export function WrappedStory({
         return <RankingSlide {...props} />;
       case "agents":
         return <AgentsSlide {...props} />;
-      case "outro":
-        return <OutroSlide {...props} />;
+      case "away":
+        return <AwaySlide {...props} />;
+      case "longestThread":
+        return <LongestThreadSlide {...props} />;
+      case "workday":
+        return <WorkdaySlide {...props} />;
+      case "title":
+        return <TitleSlide {...props} />;
       case "finale": {
         const layout = vp.portrait ? "port" : "land";
         return (
@@ -209,6 +230,7 @@ export function WrappedStory({
             year={report.year}
             vp={vp}
             scene={buildShareCard(report, layout, frame, shareCopy)}
+            caption={gt`See you next year.`}
             frame={frame}
             setFrame={setFrame}
             exportPng={() => exportShareCard(report, layout, frame, shareCopy)}
@@ -228,6 +250,7 @@ export function WrappedStory({
   return (
     <div
       className="hz-root hg-root"
+      lang={locale}
       onClick={(event) => {
         // A pointer click must not leave a control focused, or the next Space presses it again.
         if (event.detail > 0 && document.activeElement instanceof HTMLButtonElement) {

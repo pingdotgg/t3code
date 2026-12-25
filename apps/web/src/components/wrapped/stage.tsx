@@ -11,6 +11,7 @@ import {
   CARD_INSET,
   type CardFrame,
   exportFilename,
+  fit,
   measure,
   type Paint,
   type Scene,
@@ -76,6 +77,10 @@ export function transportBottom(h: number) {
   return bottom > 0 ? bottom + 14 : clamp(14, h * 0.03, 28);
 }
 
+/** The size of the sentence over the card. */
+const captionSize = ({ w, h, portrait }: Vp) =>
+  Math.round(portrait ? clamp(26, w * 0.082, 52) : clamp(26, Math.min(w * 0.032, h * 0.062), 60));
+
 export function finaleLayout(v: Vp) {
   const { w, h, m, portrait } = v;
   const insets = readMobileInsets();
@@ -83,7 +88,10 @@ export function finaleLayout(v: Vp) {
   const gap = Math.round(clamp(10, h * 0.018, 18));
   const controlsBottom = transportBottom(h);
   const top = Math.round(
-    (insets.top > 0 ? insets.top : isElectron ? 40 : clamp(16, h * 0.032, 34)) + gap,
+    (insets.top > 0 ? insets.top : isElectron ? 40 : clamp(16, h * 0.032, 34)) +
+      gap +
+      captionSize(v) * 1.1 +
+      gap,
   );
   const ctlGap = 10;
   const bottom = Math.round(controlsBottom + ctlGap + (bar ? TOUCH : TOUCH * 2 + 8 + 4));
@@ -226,6 +234,7 @@ export function CardStage({
   year,
   vp,
   scene,
+  caption,
   frame,
   setFrame,
   exportPng,
@@ -238,6 +247,8 @@ export function CardStage({
   readonly year: number;
   readonly vp: Vp;
   readonly scene: Scene;
+  /** A sentence over the card. It is not part of the picture. */
+  readonly caption: string;
   readonly frame: CardFrame;
   readonly setFrame: (next: CardFrame) => void;
   readonly exportPng: () => Promise<Blob>;
@@ -380,6 +391,26 @@ export function CardStage({
 
   return (
     <div className="hz-stage">
+      <h2
+        className="hz-abs"
+        style={{
+          left: cx,
+          width: cw,
+          top: cy - captionSize(vp) * 1.1 - Math.round(clamp(10, vp.h * 0.018, 18)),
+          margin: 0,
+          fontSize: fit(caption, captionSize(vp), 700, -0.05, cw),
+          fontWeight: 700,
+          lineHeight: 1.1,
+          letterSpacing: "-0.05em",
+          whiteSpace: "nowrap",
+        }}
+      >
+        <span className="hz-mask">
+          <span className="hz-up" style={d(260)}>
+            {caption}
+          </span>
+        </span>
+      </h2>
       <div className="hz-card-wrap" style={{ left: cx, top: cy }}>
         <div className="hz-card" style={{ width: cw, height: ch, borderRadius: 24 }}>
           <SceneSvg

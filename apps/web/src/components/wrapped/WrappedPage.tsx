@@ -4,7 +4,7 @@ import {
   RelayConnectionRegistration,
   RelayConnectionTarget,
 } from "@t3tools/client-runtime/connection";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
 import {
   connectableWrappedEnvironments,
@@ -24,6 +24,7 @@ import { relayEnvironmentDiscovery } from "~/state/relay";
 
 import { environmentCatalog } from "../../connection/catalog";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { threadTitlesRead } from "../../state/orchestration";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useWrapped } from "../../state/wrapped";
@@ -133,10 +134,12 @@ export function WrappedPage() {
   const retryNow = useAtomCommand(environmentCatalog.retryNow);
   const register = useAtomCommand(environmentCatalog.register, { reportFailure: false });
   const refresh = useAtomCommand(relayEnvironmentDiscovery.refresh, { reportFailure: false });
+  const readTitles = useAtomCommand(threadTitlesRead, { reportFailure: false });
   const relay = useRelayEnvironmentDiscovery();
   const live = useWrapped();
   // The story keeps the report it started with, whatever connects while it plays.
   const [playing, setPlaying] = useState<WrappedReport | null>(null);
+  const [threadTitles, setThreadTitles] = useState<Readonly<Record<string, string>>>({});
   const [connecting, setConnecting] = useState<ReadonlySet<EnvironmentId>>(() => new Set());
 
   const look = useEffectEvent(() => {
@@ -175,7 +178,27 @@ export function WrappedPage() {
     playing !== null && live.report !== null && live.report.prompts < WRAPPED_MIN_PROMPTS;
   const canStart = !isBusy && !isTooFew && live.report !== null;
   const canRetry = machines.some(({ status }) => status === "offline" || status === "failed");
-  const start = () => setPlaying(live.report);
+  // The report has no titles, so nothing that is made from it can show one.
+  const nameThreads = ({ away, longestThread, workday }: WrappedReport) => {
+    const shown = [
+      ...(away?.spans ?? []),
+      ...(longestThread ? [longestThread] : []),
+      ...(workday?.threads ?? []),
+    ];
+    const threadIds = Array.from(new Set(shown.map(({ threadId }) => ThreadId.make(threadId))));
+    if (threadIds.length === 0) return;
+    for (const { environmentId, status } of live.environments) {
+      if (status !== "ready") continue;
+      void readTitles({ environmentId, input: { threadIds } }).then((titles) => {
+        if (titles._tag === "Success") setThreadTitles((known) => ({ ...known, ...titles.value }));
+      });
+    }
+  };
+  const start = () => {
+    if (!live.report) return;
+    setPlaying(live.report);
+    nameThreads(live.report);
+  };
 
   const onKey = useEffectEvent((event: KeyboardEvent) => {
     if (hasStory || event.metaKey || event.ctrlKey || event.altKey) return;
@@ -257,6 +280,7 @@ export function WrappedPage() {
       ) : (
         <WrappedStory
           report={playing}
+          threadTitles={threadTitles}
           appearance={resolvedTheme === "light" ? "light" : "dark"}
           onClose={close}
         />

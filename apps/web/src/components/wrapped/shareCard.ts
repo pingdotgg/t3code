@@ -16,7 +16,6 @@ import {
   T3_MARK,
   text,
 } from "./scene";
-import { smoothPath } from "./stage";
 import * as format from "./format";
 
 export interface ShareCardCopy {
@@ -27,10 +26,10 @@ export interface ShareCardCopy {
   readonly threads: string;
   readonly agents: string;
   readonly agentsRank: string | null;
-  readonly firstPrompt: string;
-  readonly busiest: string;
-  readonly busiestHour: string;
+  readonly activeDays: string;
   readonly wrapped: string;
+  readonly titleIntro: string;
+  readonly title: string;
 }
 
 const SANS_TRACK = -0.05;
@@ -201,12 +200,12 @@ export function buildShareCard(
     });
   }
 
-  /* The four smaller tiles. */
+  /* The title and the four smaller tiles. */
   const right: Rect = port
     ? { x: edge, y: hero.y + hero.h + gap, w: hero.w, h: H - edge * 2 - hero.h - gap }
     : { x: hero.x + hero.w + gap, y: edge, w: W - edge * 2 - hero.w - gap, h: hero.h };
-  const rowH = (right.h - gap * 2) / 3;
-  const row = (index: number) => right.y + index * (rowH + gap);
+  const rowH = (right.h - gap * 3) / 4;
+  const row = (index: number) => right.y + (index + 1) * (rowH + gap);
   const half = (right.w - gap) / 2;
 
   const stat = (R: Rect, fill: string, value: string, unit: string, color: string, dim: string) => {
@@ -221,6 +220,23 @@ export function buildShareCard(
     write(R.x + pad, base, value, size, 700, color, room, SANS_TRACK);
     write(R.x + pad, base + drop, unit, unitSize, 600, dim, room);
   };
+
+  const job: Rect = { x: right.x, y: right.y, w: right.w, h: rowH };
+  tile(job, "#DDFB4B");
+  const jobRoom = right.w - pad * 2;
+  const jobSize = fit(copy.title, 104, 700, SANS_TRACK, jobRoom);
+  const jobInk = inkBounds("I", jobSize, 700).ascent;
+  const jobBase = job.y + (rowH - jobInk - 46) / 2 + 46 + jobInk;
+  write(
+    job.x + pad,
+    jobBase - jobInk - 22,
+    copy.titleIntro,
+    30,
+    600,
+    "rgba(17,18,20,.72)",
+    jobRoom,
+  );
+  write(job.x + pad, jobBase, copy.title, jobSize, 700, "#111214", jobRoom, SANS_TRACK);
 
   const wide = half * 1.18;
   const agents: Rect = { x: right.x, y: row(0), w: wide, h: rowH };
@@ -244,14 +260,14 @@ export function buildShareCard(
 
   const brand: Rect = { x: right.x + wide + gap, y: row(0), w: right.w - wide - gap, h: rowH };
   tile(brand, frame === "light" ? "#0B0D12" : "#1B1E29");
-  const markH = rowH * 0.36;
+  const markH = rowH * 0.34;
   const scale = markH / T3_MARK.h;
-  const markY = brand.y + (rowH - markH - 88) / 2;
+  const markY = brand.y + (rowH - markH - 74) / 2;
   o.push({ k: "mark", mark: T3_MARK, x: brand.x + pad, y: markY, scale, fill: "#F4EFE6" });
-  write(brand.x + pad, markY + markH + 50, copy.wrapped, 31, 600, "#F4EFE6", brand.w - pad * 2);
+  write(brand.x + pad, markY + markH + 44, copy.wrapped, 31, 600, "#F4EFE6", brand.w - pad * 2);
   write(
     brand.x + pad,
-    markY + markH + 86,
+    markY + markH + 74,
     "t3.codes",
     25,
     600,
@@ -288,52 +304,57 @@ export function buildShareCard(
     );
   }
 
-  const day: Rect = { x: right.x, y: row(2), w: right.w, h: rowH };
-  tile(day, "#FFF3E2");
-  const hours = report.hours;
-  if (hours) {
-    const labelW = right.w * 0.36;
-    const size = fit(copy.busiestHour, 92, 700, SANS_TRACK, labelW);
-    const cap = inkBounds("0", size, 700).ascent;
-    const base = day.y + (rowH - cap - 48) / 2 + cap;
-    write(day.x + pad, base, copy.busiestHour, size, 700, "#191412", labelW, SANS_TRACK);
-    write(day.x + pad, base + 46, copy.busiest, 30, 600, "rgba(25,20,18,.74)", labelW);
-    const x0 = day.x + pad + labelW + 34;
-    const x1 = day.x + day.w - pad;
-    const y1 = day.y + rowH - pad;
-    const most = Math.max(...hours.prompts);
-    const points = hours.prompts.map(
-      (value, at) =>
-        [x0 + ((x1 - x0) * at) / 23, y1 - Math.max(3, (value / most) * (rowH - pad * 2))] as const,
+  /* A square for every day since the first prompt, darker on busier ones. */
+  const days: Rect = { x: right.x, y: row(2), w: right.w, h: rowH };
+  tile(days, "#FFF3E2");
+  const total = format.count(report.daily.length, copy.locale);
+  const totalSize = fit(total, 104, 700, SANS_TRACK, right.w * 0.26);
+  const cap = inkBounds("0", totalSize, 700).ascent;
+  const base = days.y + (rowH - cap - 48) / 2 + cap;
+  write(days.x + pad, base, total, totalSize, 700, "#191412", right.w * 0.26, SANS_TRACK);
+  const unitSize = write(
+    days.x + pad,
+    base + 46,
+    copy.activeDays,
+    30,
+    600,
+    "rgba(25,20,18,.74)",
+    right.w * 0.26,
+  );
+  const first = report.daily[0];
+  if (first) {
+    const dayOf = (day: string) => Math.round(Date.parse(day) / 86_400_000);
+    // Day 0 was a Thursday, so this is the Monday of the first week.
+    const monday = dayOf(first.day) - ((dayOf(first.day) + 3) % 7);
+    const weeks = Math.floor((dayOf(report.daily.at(-1)!.day) - monday) / 7) + 1;
+    const columns = Math.max(18, weeks);
+    const labelW = Math.max(
+      measure(total, totalSize, 700, SANS_TRACK),
+      measure(copy.activeDays, unitSize, 600, -0.025),
     );
-    o.push({
-      k: "path",
-      d: `${smoothPath(points)} V${y1} H${x0} Z`,
-      fill: {
-        x0,
-        y0: 0,
-        x1,
-        y1: 0,
-        stops: [
-          [0, "#4C1D95"],
-          [0.25, "#6D28D9"],
-          [0.45, "#BE123C"],
-          [0.62, "#EA580C"],
-          [0.76, "#FBBF24"],
-          [0.88, "#EA580C"],
-          [1, "#4C1D95"],
-        ],
-      },
-    });
-  } else if (report.since) {
-    stat(
-      day,
-      "#FFF3E2",
-      format.longDay(report.since, copy.locale),
-      copy.firstPrompt,
-      "#191412",
-      "rgba(25,20,18,.74)",
-    );
+    const x0 = days.x + pad + labelW + 40;
+    const pitch = Math.min((days.x + days.w - pad - x0) / columns, (rowH - 52) / 7);
+    const left = days.x + days.w - pad - pitch * columns;
+    const top = days.y + (rowH - pitch * 7) / 2;
+    const sorted = report.daily.map(({ prompts }) => prompts).sort((x, y) => x - y);
+    const byDay = new Map(report.daily.map(({ day, prompts }) => [dayOf(day), prompts]));
+    const shades = ["#FFC98A", "#FB923C", "#DC4A0B", "#7C2408"];
+    for (let index = 0; index < columns * 7; index += 1) {
+      const prompts = byDay.get(monday + index);
+      const rank = prompts === undefined ? 0 : sorted.findLastIndex((x) => x <= prompts) + 1;
+      o.push({
+        k: "rect",
+        x: left + Math.floor(index / 7) * pitch,
+        y: top + (index % 7) * pitch,
+        w: pitch * 0.84,
+        h: pitch * 0.84,
+        r: pitch * 0.2,
+        fill:
+          rank === 0
+            ? "rgba(25,20,18,.08)"
+            : shades[Math.min(3, Math.ceil((rank / sorted.length) * 4) - 1)]!,
+      });
+    }
   }
   return { W, H, prims: o };
 }

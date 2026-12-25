@@ -34,9 +34,20 @@ export function wrappedFamilyOf(driver: string | null, model: string): WrappedFa
   return (driver !== null && DRIVER_FAMILY[driver]) || "other";
 }
 
-/** "Claude Opus 5.5" and "Gemini 3.8 Flash (High)" are "Opus 5.5" and "Gemini 3.8 Flash" here. */
+/**
+ * "Claude Opus 5.5" and "Gemini 3.8 Flash (High)" are "Opus 5.5" and "Gemini 3.8 Flash" here.
+ * Codex's own list has "GPT-6.3-Astra" for what the manifest calls "GPT-6.3 Astra", and
+ * Antigravity's has "Gemini Neon" for "Gemini 4 Neon".
+ */
 export const wrappedModelName = (name: string) =>
-  name.replace(/^Claude /u, "").replace(/ \((?:Minimal|Low|Medium|High|Max)\)$/u, "");
+  name
+    .replace(/^Claude /u, "")
+    .replace(/ \((?:Minimal|Low|Medium|High|Max)\)$/u, "")
+    .replace(/^Gemini Neon$/u, "Gemini 4 Neon")
+    .replace(
+      /^(GPT-[\d.]+)((?:-[A-Z][a-z]+)+)$/u,
+      (_, version: string, rest: string) => version + rest.replaceAll("-", " "),
+    );
 
 /** With fewer prompts than this, a year has nothing to tell. */
 export const WRAPPED_MIN_PROMPTS = 20;
@@ -73,6 +84,40 @@ export type WrappedRanking =
   | "earlyPrompts"
   | "weekendPrompts"
   | "phonePrompts";
+
+/** A job title for the person's year, from their rarest place or else from what they do most. */
+export type WrappedTitle =
+  | "airTrafficController"
+  | "middleManager"
+  | "absenteeBoss"
+  | "speedrunner"
+  | "nightShift"
+  | "openingShift"
+  | "weekendWarrior"
+  | "remoteWorker"
+  | "freeAgent"
+  | "regular";
+
+const RANKING_TITLE: Readonly<Record<WrappedRanking, WrappedTitle>> = {
+  agentsAtOnce: "airTrafficController",
+  tasksHandedOff: "middleManager",
+  agentMinutesPerPrompt: "absenteeBoss",
+  busiestDay: "speedrunner",
+  nightPrompts: "nightShift",
+  earlyPrompts: "openingShift",
+  weekendPrompts: "weekendWarrior",
+  phonePrompts: "remoteWorker",
+};
+
+/** With fewer prompts than this, the longest thread is an ordinary one. */
+const LONG_THREAD_PROMPTS = 40;
+
+/** A break is long enough to have left the computer and short enough to be one absence. */
+const BREAK_HOURS = { least: 3, most: 16 };
+/** A run open for longer than this may be waiting for an answer, so it does not count as work. */
+const LONGEST_WORKING_RUN_HOURS = 3;
+/** Someone whose quickest try took longer than this was in no hurry. */
+const QUICK_TRY_HOURS = 72;
 
 /** A person's year over all their machines. A part is missing when there is too little for it. */
 export interface WrappedReport {
@@ -119,11 +164,42 @@ export interface WrappedReport {
   readonly peak?: { readonly at: number; readonly spans: ReadonlyArray<Span> };
   /** Only places in the top 10%, rarest first. */
   readonly rankings: ReadonlyArray<WrappedComparison & { readonly stat: WrappedRanking }>;
+  /** Tasks handed off all year. */
+  readonly tasks: number;
+  /** The thread with the most prompts, and how many each of its days got. */
+  readonly longestThread?: {
+    readonly threadId: string;
+    readonly prompts: number;
+    readonly days: ReadonlyArray<{ readonly day: string; readonly prompts: number }>;
+  };
+  /** The break between two prompts in which agents worked the most, and their runs inside it. */
+  readonly away?: Span & {
+    readonly agentHours: number;
+    readonly spans: ReadonlyArray<Span & { readonly threadId: string }>;
+  };
+  /** The day agents worked the most hours between them, only when that is more than a day has. */
+  readonly workday?: {
+    readonly day: string;
+    readonly agentHours: number;
+    /** Longest first. */
+    readonly threads: ReadonlyArray<{ readonly threadId: string; readonly hours: number }>;
+  };
+  /** New models and the first prompt each one got, quickest first. */
+  readonly launches?: ReadonlyArray<{
+    readonly model: WrappedModel;
+    readonly launchedAt: number;
+    readonly triedAt: number;
+  }>;
+  readonly title: WrappedTitle;
 }
 
 interface Span {
   readonly startedAt: number;
   readonly endedAt: number;
+}
+
+interface Turn extends Span {
+  readonly threadId: string;
 }
 
 interface Sent {
@@ -312,8 +388,125 @@ function busiestMoment(spans: ReadonlyArray<Span>): WrappedReport["peak"] {
     at: peakAt,
     spans: spans
       .filter((span) => span.startedAt <= peakAt && span.endedAt > peakAt)
+      .map(({ startedAt, endedAt }) => ({ startedAt, endedAt }))
       .sort((a, b) => a.startedAt - b.startedAt),
   };
+}
+
+function busiestBreak(
+  prompts: ReadonlyArray<Sent>,
+  runs: ReadonlyArray<Turn>,
+): WrappedReport["away"] {
+  let best: WrappedReport["away"];
+  for (let index = 1; index < prompts.length; index += 1) {
+    const startedAt = prompts[index - 1]!.sentAt;
+    const endedAt = prompts[index]!.sentAt;
+    const length = (endedAt - startedAt) / HOUR_MS;
+    if (length < BREAK_HOURS.least || length > BREAK_HOURS.most) continue;
+    const spans = runs
+      .filter((run) => run.endedAt > startedAt && run.startedAt < endedAt)
+      .map((run) => ({
+        startedAt: Math.max(run.startedAt, startedAt),
+        endedAt: Math.min(run.endedAt, endedAt),
+        threadId: run.threadId,
+      }))
+      .sort((a, b) => a.startedAt - b.startedAt);
+    const agentHours =
+      spans.reduce((total, span) => total + span.endedAt - span.startedAt, 0) / HOUR_MS;
+    // Less work than time away is nothing to tell.
+    if (agentHours > length && agentHours > (best?.agentHours ?? 0)) {
+      best = { startedAt, endedAt, agentHours, spans };
+    }
+  }
+  return best;
+}
+
+/** Each day from `from` to `to` and when it ends. Asking for the day of every run would be slow. */
+function daysOf(from: number, to: number, dayOf: (at: number) => string) {
+  // Every time zone starts its days on a quarter of an hour, and no day has more than 25 hours.
+  const quarterMs = HOUR_MS / 4;
+  const days: Array<{ readonly day: string; readonly endsAt: number }> = [];
+  for (let at = from; at < to; at = days.at(-1)!.endsAt) {
+    const day = dayOf(at);
+    let same = Math.floor(at / quarterMs);
+    let next = same + 101;
+    while (next - same > 1) {
+      const middle = Math.floor((same + next) / 2);
+      if (dayOf(middle * quarterMs) === day) same = middle;
+      else next = middle;
+    }
+    days.push({ day, endsAt: next * quarterMs });
+  }
+  return days;
+}
+
+function busiestWorkday(
+  runs: ReadonlyArray<Turn>,
+  dayOf: (at: number) => string,
+): WrappedReport["workday"] {
+  const first = runs.reduce((least, { startedAt }) => Math.min(least, startedAt), Infinity);
+  const last = runs.reduce((most, { endedAt }) => Math.max(most, endedAt), 0);
+  const days = daysOf(first, last, dayOf).map((day) => ({
+    ...day,
+    agentHours: 0,
+    threads: new Map<string, number>(),
+  }));
+  for (const { threadId, startedAt, endedAt } of runs) {
+    let from = startedAt;
+    for (const entry of days) {
+      if (from >= endedAt) break;
+      if (from >= entry.endsAt) continue;
+      const to = Math.min(endedAt, entry.endsAt);
+      const hours = (to - from) / HOUR_MS;
+      entry.agentHours += hours;
+      entry.threads.set(threadId, (entry.threads.get(threadId) ?? 0) + hours);
+      from = to;
+    }
+  }
+  const best = days.reduce<(typeof days)[number] | undefined>(
+    (top, entry) => (entry.agentHours > (top?.agentHours ?? 0) ? entry : top),
+    undefined,
+  );
+  if (!best || Math.round(best.agentHours) <= 24) return undefined;
+  return {
+    day: best.day,
+    agentHours: best.agentHours,
+    threads: Array.from(best.threads, ([threadId, hours]) => ({ threadId, hours })).sort(
+      (a, b) => b.hours - a.hours,
+    ),
+  };
+}
+
+/** A model's id in `EVERYONE.launched`: "Opus 5.5" is "claude-opus-5-5". */
+const launchId = ({ name, family }: WrappedModel) => {
+  const id = name.toLowerCase().replaceAll(" ", "-");
+  return family === "claude" ? `claude-${id.replaceAll(".", "-")}` : id;
+};
+
+function launches(prompts: ReadonlyArray<Sent>): WrappedReport["launches"] {
+  const tried = new Map<string, { readonly model: WrappedModel; readonly triedAt: number }>();
+  // T3 Code did not always store which model a prompt went to.
+  let knownFrom = Infinity;
+  for (const { model, sentAt } of prompts) {
+    if (model === undefined) continue;
+    knownFrom = Math.min(knownFrom, sentAt);
+    const id = launchId(model);
+    if (!tried.has(id)) tried.set(id, { model, triedAt: sentAt });
+  }
+  const list = Object.entries(EVERYONE.launched)
+    .flatMap(([id, hour]) => {
+      const first = tried.get(id);
+      const launchedAt = Date.parse(`${hour}:00:00.000Z`);
+      // Someone with early access did not wait for the launch.
+      return first && launchedAt >= knownFrom && first.triedAt >= launchedAt
+        ? [{ ...first, launchedAt }]
+        : [];
+    })
+    .sort((a, b) => a.triedAt - a.launchedAt - (b.triedAt - b.launchedAt));
+  const quickest = list[0];
+  return list.length >= 2 && quickest!.triedAt - quickest!.launchedAt <= QUICK_TRY_HOURS * HOUR_MS
+    ? list
+    : undefined;
 }
 
 function familyShares(
@@ -401,7 +594,7 @@ function hoursOfDay(prompts: ReadonlyArray<Prompt>): WrappedReport["hours"] {
 function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
   const prompts: Sent[] = [];
   const settled = new Map<string, number>();
-  const turns: Span[] = [];
+  const turns: Turn[] = [];
   const tasks: Task[] = [];
   // Only another machine's copy is a duplicate: one machine can have two events at one moment.
   const seen = new Set<string>();
@@ -413,8 +606,12 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
       return !seen.has(key);
     };
     const thread = (index: number) => history.threads[index] ?? "";
-    const model = (index: number | undefined) =>
-      index === undefined ? undefined : history.models[index];
+    // Older servers and years saved earlier can spell a model another way.
+    const models = history.models.map(({ name, family }) => ({
+      name: wrappedModelName(name),
+      family,
+    }));
+    const model = (index: number | undefined) => (index === undefined ? undefined : models[index]);
     for (const { t, at, f, m, phone, untyped } of history.prompts) {
       if (!isNew("prompt", thread(t), at)) continue;
       prompts.push({
@@ -430,7 +627,9 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
       settled.set(thread(t), Math.max(at, settled.get(thread(t)) ?? 0));
     }
     for (const [t, startedAt, endedAt] of history.turns) {
-      if (isNew("turn", thread(t), startedAt, endedAt)) turns.push({ startedAt, endedAt });
+      if (isNew("turn", thread(t), startedAt, endedAt)) {
+        turns.push({ threadId: thread(t), startedAt, endedAt });
+      }
     }
     for (const { t, at, from, to } of history.tasks) {
       if (!isNew("task", thread(t), at)) continue;
@@ -520,6 +719,8 @@ export function buildWrappedReport(
     ),
     peakAgents,
     rankings: [],
+    tasks: history.tasks.length,
+    title: "regular",
   };
   if (!first || prompts.length < WRAPPED_MIN_PROMPTS) return base;
 
@@ -591,8 +792,31 @@ export function buildWrappedReport(
     );
   }
 
+  const [longest] = Array.from(Map.groupBy(prompts, (prompt) => prompt.threadId)).sort(
+    (a, b) => b[1].length - a[1].length,
+  );
+  rankings.sort((a, b) => a.topPercent - b.topPercent);
+  const runs = history.turns.filter(
+    ({ startedAt, endedAt }) => endedAt - startedAt <= LONGEST_WORKING_RUN_HOURS * HOUR_MS,
+  );
+  const families = new Set(prompts.map((prompt) => prompt.family));
+
   const optional = {
     peak,
+    longestThread:
+      longest && longest[1].length >= LONG_THREAD_PROMPTS
+        ? {
+            threadId: longest[0],
+            prompts: longest[1].length,
+            days: Array.from(
+              Map.groupBy(longest[1], (prompt) => prompt.day),
+              ([day, sent]) => ({ day, prompts: sent.length }),
+            ),
+          }
+        : undefined,
+    away: busiestBreak(compared, runs),
+    workday: busiestWorkday(runs, dayOf),
+    launches: launches(prompts),
     families: familyShares(periods, unit),
     mainModel: mainModel(withModel),
     handoffs: handoffs(history.tasks, ownThreads),
@@ -605,7 +829,12 @@ export function buildWrappedReport(
   };
   return {
     ...base,
-    rankings: rankings.sort((a, b) => a.topPercent - b.topPercent),
+    rankings,
+    title: rankings[0]
+      ? RANKING_TITLE[rankings[0].stat]
+      : families.size >= 3
+        ? "freeAgent"
+        : "regular",
     ...(Object.fromEntries(
       Object.entries(optional).filter(([, value]) => value !== undefined),
     ) as Partial<WrappedReport>),
