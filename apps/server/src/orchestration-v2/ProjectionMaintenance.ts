@@ -14,7 +14,12 @@ import {
   EVENT_LOG_PRUNED_THROUGH,
 } from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { expiredOutputMark, makeStepRetention, shownThreads } from "./StepRetention.ts";
+import {
+  expiredOutputMark,
+  makeStepRetention,
+  shownThreads,
+  shownThreadsIncomplete,
+} from "./StepRetention.ts";
 
 export class ProjectionMaintenanceError extends Schema.TaggedError<ProjectionMaintenanceError>()(
   "ProjectionMaintenanceError",
@@ -536,15 +541,31 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
               UNION
               SELECT CASE
                 WHEN json_valid(fork.payload_json)
-                THEN json_extract(fork.payload_json, '$.forkedFrom.threadId')
+                THEN CASE
+                  WHEN json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
+                  THEN json_extract(fork.payload_json, '$.forkedFrom.threadId')
+                END
+                ELSE (
+                  SELECT CASE
+                    WHEN json_valid(ev.payload_json)
+                    THEN CASE
+                      WHEN json_extract(ev.payload_json, '$.forkedFrom.type') = 'run'
+                      THEN json_extract(ev.payload_json, '$.forkedFrom.threadId')
+                    END
+                  END
+                  FROM orchestration_events AS ev
+                    INDEXED BY idx_orchestration_events_agent_stream_sequence
+                  WHERE ev.application_event_version = 2
+                    AND ev.aggregate_kind = 'thread'
+                    AND ev.stream_id = fork.thread_id
+                    AND ev.event_type = 'thread.created'
+                  ORDER BY ev.sequence DESC
+                  LIMIT 1
+                )
               END
               FROM candidate
               JOIN orchestration_v2_projection_threads AS fork
                 ON fork.thread_id = candidate.thread_id
-              WHERE (CASE
-                WHEN json_valid(fork.payload_json)
-                THEN json_extract(fork.payload_json, '$.forkedFrom.type')
-              END) = 'run'
             `
       })
       SELECT thread.thread_id
@@ -552,6 +573,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = candidate.thread_id
       WHERE thread.deleted_at IS NOT NULL
         AND thread.thread_id NOT IN (SELECT thread_id FROM shown WHERE thread_id IS NOT NULL)
+        AND NOT ${shownThreadsIncomplete(sql)}
         -- Earlier effects still read the thread; a later purge or sweep takes it.
         AND NOT EXISTS (
           SELECT 1 FROM orchestration_v2_effect_outbox AS effect
@@ -628,6 +650,66 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         }
     `.pipe(NodeSqliteClient.readOnly);
 
+    // Builds a valid thread.deleted tombstone even when the projection row's JSON is malformed.
+    const threadTombstone = (threadId: string, now: string) => sql`(
+      SELECT CASE
+        WHEN (CASE WHEN json_valid(thread.payload_json) THEN json_type(thread.payload_json) END) = 'object'
+        THEN json_remove(
+          json_set(thread.payload_json, '$.title', ${DELETED_THREAD_TITLE}),
+          '$.guestShare'
+        )
+        ELSE COALESCE(
+          (
+            SELECT json_remove(
+              json_set(
+                ev.payload_json,
+                '$.title',
+                ${DELETED_THREAD_TITLE},
+                '$.deletedAt',
+                COALESCE(thread.deleted_at, ${now})
+              ),
+              '$.guestShare'
+            )
+            FROM orchestration_events AS ev
+              INDEXED BY idx_orchestration_events_agent_stream_sequence
+            WHERE ev.application_event_version = 2
+              AND ev.aggregate_kind = 'thread'
+              AND ev.stream_id = thread.thread_id
+              AND ev.event_type IN ('thread.deleted', 'thread.created')
+              AND (CASE WHEN json_valid(ev.payload_json) THEN json_type(ev.payload_json) END) = 'object'
+            ORDER BY ev.sequence DESC
+            LIMIT 1
+          ),
+          json_object(
+            'id', thread.thread_id,
+            'projectId', thread.project_id,
+            'title', ${DELETED_THREAD_TITLE},
+            'providerInstanceId', thread.default_provider,
+            'modelSelection', json_object('instanceId', thread.default_provider, 'model', 'unknown'),
+            'runtimeMode', thread.runtime_mode,
+            'interactionMode', thread.interaction_mode,
+            'branch', NULL,
+            'worktreePath', NULL,
+            'activeProviderThreadId', thread.active_provider_thread_id,
+            'lineage', json_object(
+              'rootThreadId', thread.thread_id,
+              'parentThreadId', NULL,
+              'relationshipToParent', NULL
+            ),
+            'forkedFrom', NULL,
+            'createdBy', 'user',
+            'creationSource', 'web',
+            'createdAt', thread.created_at,
+            'updatedAt', thread.updated_at,
+            'archivedAt', thread.archived_at,
+            'deletedAt', COALESCE(thread.deleted_at, ${now})
+          )
+        )
+      END
+      FROM orchestration_v2_projection_threads AS thread
+      WHERE thread.thread_id = ${threadId}
+    )`;
+
     const purgeThreads = Effect.fnUntraced(function* (
       deletedThreadId: ThreadId | undefined,
       betweenPages: Effect.Effect<void>,
@@ -654,23 +736,20 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           SELECT 1 FROM orchestration_v2_projection_threads
           WHERE thread_id = ${threadId} AND deleted_at IS NOT NULL
         )`;
-        const tombstone = sql`(
-          SELECT CASE
-            WHEN json_valid(payload_json)
-            THEN json_remove(json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE}), '$.guestShare')
-            ELSE payload_json
-          END
-          FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
-        )`;
+        const tombstone = threadTombstone(threadId, now);
         yield* sql`
           UPDATE orchestration_events
           SET payload_json = CASE
             WHEN json_valid(payload_json)
-            THEN json_remove(
-              json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE}),
-              '$.guestShare'
-            )
-            ELSE payload_json
+            THEN CASE
+              WHEN json_type(payload_json) = 'object'
+              THEN json_remove(
+                json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE}),
+                '$.guestShare'
+              )
+              ELSE ${tombstone}
+            END
+            ELSE ${tombstone}
           END
           WHERE application_event_version = 2
             AND aggregate_kind = 'thread'
@@ -791,23 +870,20 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         Effect.gen(function* () {
           let purged = 0;
           for (const { thread_id: threadId } of threads) {
-            const tombstone = sql`(
-              SELECT CASE
-                WHEN json_valid(payload_json)
-                THEN json_remove(json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE}), '$.guestShare')
-                ELSE payload_json
-              END
-              FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
-            )`;
+            const tombstone = threadTombstone(threadId, now);
             yield* sql`
               UPDATE orchestration_events
               SET payload_json = CASE
                 WHEN json_valid(payload_json)
-                THEN json_remove(
-                  json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE}),
-                  '$.guestShare'
-                )
-                ELSE payload_json
+                THEN CASE
+                  WHEN json_type(payload_json) = 'object'
+                  THEN json_remove(
+                    json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE}),
+                    '$.guestShare'
+                  )
+                  ELSE ${tombstone}
+                END
+                ELSE ${tombstone}
               END
               WHERE application_event_version = 2
                 AND aggregate_kind = 'thread'

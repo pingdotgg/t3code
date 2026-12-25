@@ -30,6 +30,25 @@ const encodeItem = Schema.encodeSync(Schema.fromJsonString(OrchestrationV2TurnIt
 /** Names the row that holds the newest compaction whose earlier output is already gone. */
 export const expiredOutputMark = (threadId: string) => `expired-output:${threadId}`;
 
+const createdForkSource = (sql: SqlClient.SqlClient, tableAlias: "thread" | "fork") =>
+  sql`(
+    SELECT CASE
+      WHEN json_valid(ev.payload_json)
+      THEN CASE
+        WHEN json_extract(ev.payload_json, '$.forkedFrom.type') = 'run'
+        THEN json_extract(ev.payload_json, '$.forkedFrom.threadId')
+      END
+    END
+    FROM orchestration_events AS ev
+      INDEXED BY idx_orchestration_events_agent_stream_sequence
+    WHERE ev.application_event_version = 2
+      AND ev.aggregate_kind = 'thread'
+      AND ev.stream_id = ${sql(`${tableAlias}.thread_id`)}
+      AND ev.event_type = 'thread.created'
+    ORDER BY ev.sequence DESC
+    LIMIT 1
+  )`;
+
 /** CTE of threads whose history a live run fork, or a fork of it, still shows, or a pending merge-back reads. */
 export const shownThreads = (sql: SqlClient.SqlClient) => sql`shown(thread_id) AS (
     SELECT CASE WHEN json_valid(payload_json)
@@ -39,6 +58,11 @@ export const shownThreads = (sql: SqlClient.SqlClient) => sql`shown(thread_id) A
       AND (CASE WHEN json_valid(payload_json)
         THEN json_extract(payload_json, '$.forkedFrom.type') END) = 'run'
     UNION
+    SELECT ${createdForkSource(sql, "thread")}
+    FROM orchestration_v2_projection_threads AS thread
+    WHERE thread.deleted_at IS NULL
+      AND NOT json_valid(thread.payload_json)
+    UNION
     SELECT transfer.source_thread_id
     FROM orchestration_v2_projection_context_transfers AS transfer
     JOIN orchestration_v2_projection_threads AS target
@@ -46,12 +70,33 @@ export const shownThreads = (sql: SqlClient.SqlClient) => sql`shown(thread_id) A
     WHERE transfer.type = 'merge_back' AND transfer.status = 'pending'
       AND target.deleted_at IS NULL
     UNION
-    SELECT CASE WHEN json_valid(fork.payload_json)
-      THEN json_extract(fork.payload_json, '$.forkedFrom.threadId') END
+    SELECT CASE
+      WHEN json_valid(fork.payload_json)
+      THEN CASE
+        WHEN json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
+        THEN json_extract(fork.payload_json, '$.forkedFrom.threadId')
+      END
+      ELSE ${createdForkSource(sql, "fork")}
+    END
     FROM shown
     JOIN orchestration_v2_projection_threads AS fork ON fork.thread_id = shown.thread_id
-    WHERE (CASE WHEN json_valid(fork.payload_json)
-      THEN json_extract(fork.payload_json, '$.forkedFrom.type') END) = 'run'
+  )`;
+
+/** True when a shown run-fork has unreadable JSON in both its projection and thread.created event. */
+export const shownThreadsIncomplete = (sql: SqlClient.SqlClient) => sql`EXISTS (
+    SELECT 1
+    FROM shown
+    JOIN orchestration_v2_projection_threads AS fork ON fork.thread_id = shown.thread_id
+    WHERE NOT json_valid(fork.payload_json)
+      AND NOT EXISTS (
+        SELECT 1 FROM orchestration_events AS ev
+          INDEXED BY idx_orchestration_events_agent_stream_sequence
+        WHERE ev.application_event_version = 2
+          AND ev.aggregate_kind = 'thread'
+          AND ev.stream_id = fork.thread_id
+          AND ev.event_type = 'thread.created'
+          AND json_valid(ev.payload_json)
+      )
   )`;
 
 /**
@@ -68,9 +113,11 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
       THEN json_extract(thread.payload_json, '$.lineage.sideChat') IS 1
       ELSE 1
     END
-    OR thread.thread_id IN (
+    OR EXISTS (
       WITH RECURSIVE ${shownThreads(sql)}
-      SELECT thread_id FROM shown WHERE thread_id IS NOT NULL
+      SELECT 1
+      WHERE thread.thread_id IN (SELECT thread_id FROM shown WHERE thread_id IS NOT NULL)
+        OR ${shownThreadsIncomplete(sql)}
     )
   )`;
   // A provider's own subagent works in turns without a run.

@@ -1537,6 +1537,7 @@ it.effect.each(
         )
       `;
     yield* deleteThread(interrupted, now);
+    yield* ingest([itemEvent(interrupted.id, now, itemSpecs[1], 0, "event:interrupted:late-item")]);
 
     for (const statement of damage.split("; ")) {
       yield* sql.unsafe(statement);
@@ -1545,38 +1546,49 @@ it.effect.each(
     const first = yield* prune();
     assert.isAbove(first.deletedEventCount, 0);
     assert.equal(yield* contentRowCount(interrupted.id), 0);
+    // Purged deleted-thread streams must still decode cleanly even when their projection JSON was damaged.
+    const interruptedStream = yield* EventStore.EventStoreV2.pipe(
+      Effect.flatMap((store) => store.read({ threadId: interrupted.id }).pipe(Stream.runCollect)),
+    );
+    assert.equal(Array.from(interruptedStream).at(-1)?.event.type, "thread.deleted");
     // Running again must not loop on the damaged purged thread or events.
     const second = yield* prune();
     assert.equal(second.purgedRowCount, 0);
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("pruneSteps and recursive fork checks tolerate damaged thread and item JSON", () =>
+it.effect("pruneSteps and recursive fork checks preserve ancestors across damaged JSON", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
     const now = yield* DateTime.now;
     const root = makeThread(ThreadId.make("thread:fork-root"), now);
-    const middle = makeThread(ThreadId.make("thread:fork-middle"), now);
-    const leaf = makeThread(ThreadId.make("thread:fork-leaf"), now);
+    const middle: OrchestrationV2AppThread = {
+      ...makeThread(ThreadId.make("thread:fork-middle"), now),
+      forkedFrom: {
+        type: "run",
+        threadId: root.id,
+        runId: RunId.make("run:fork-root"),
+      },
+    };
+    const leaf: OrchestrationV2AppThread = {
+      ...makeThread(ThreadId.make("thread:fork-leaf"), now),
+      forkedFrom: {
+        type: "run",
+        threadId: middle.id,
+        runId: RunId.make("run:fork-middle"),
+      },
+    };
     const idle = makeThread(ThreadId.make("thread:idle-healthy"), now);
     yield* writeThread(root, now);
     yield* writeThread(middle, now);
-    yield* writeThread(
-      {
-        ...leaf,
-        forkedFrom: {
-          type: "run",
-          threadId: middle.id,
-          runId: RunId.make("run:fork-middle"),
-        },
-      },
-      now,
-    );
+    yield* writeThread(leaf, now);
     yield* writeThread(idle, now);
     yield* ingest([itemEvent(idle.id, now, itemSpecs[0], 69)]);
     yield* ingest([itemEvent(middle.id, now, itemSpecs[1], 69)]);
-    // Damage the middle fork's JSON so the recursive shownThreads step encounters invalid JSON.
+    yield* deleteThread(root, now);
+    yield* deleteThread(middle, now);
+    // Damage middle's projection JSON; leaf -> middle -> root must still protect root via thread.created.
     yield* sql`
       UPDATE orchestration_v2_projection_threads SET payload_json = '' WHERE thread_id = ${middle.id}
     `;
@@ -1589,9 +1601,8 @@ it.effect("pruneSteps and recursive fork checks tolerate damaged thread and item
         0, '', ${DateTime.formatIso(now)}
       )
     `;
-    yield* deleteThread(root, now);
-    yield* maintenance.purgeDeletedThread(root.id);
-    assert.equal(yield* contentRowCount(root.id), 0);
+    assert.equal(yield* maintenance.purgeDeletedThread(root.id), 0);
+    assert.isAbove(yield* contentRowCount(root.id), 0);
 
     yield* TestClock.adjust("31 days");
     const stepSummary = yield* maintenance.pruneSteps();
@@ -1606,5 +1617,13 @@ it.effect("pruneSteps and recursive fork checks tolerate damaged thread and item
       { turn_item_id: "item:damaged-tool" },
       { turn_item_id: "turn-item:compaction:reasoning" },
     ]);
+
+    // If middle's thread.created event is ALSO damaged, ancestry is incomplete so root still stays protected.
+    yield* sql`
+      UPDATE orchestration_events SET payload_json = ''
+      WHERE stream_id = ${middle.id} AND event_type = 'thread.created'
+    `;
+    assert.equal(yield* maintenance.purgeDeletedThread(root.id), 0);
+    assert.isAbove(yield* contentRowCount(root.id), 0);
   }).pipe(Effect.provide(layerTest)),
 );
