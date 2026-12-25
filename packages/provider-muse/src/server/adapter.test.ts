@@ -1013,6 +1013,8 @@ describe("MuseAdapter", () => {
           args: JSON.stringify({ command: "pwd", description: "Show working directory" }),
         },
       });
+      for (const delta of ["/work", "space"])
+        yield* fake.emit("item/delta", { turnId, itemId: "shell", field: "output", delta });
       yield* fake.emit("item/completed", {
         turnId,
         item: { ...item, revision: 2, status: "completed", visibleOutput: "/workspace" },
@@ -1027,6 +1029,15 @@ describe("MuseAdapter", () => {
         description: "Show working directory",
         output: "/workspace",
       });
+      // Output goes to viewers as it arrives; only the start and the end are stored.
+      assert.deepEqual(
+        harness.eventsOf("command_output.delta").map((event) => event.chunk),
+        ["/work", "space"],
+      );
+      assert.lengthOf(
+        harness.eventsOf("turn_item.updated").filter((event) => event.turnItem.id === turnItem.id),
+        2,
+      );
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
