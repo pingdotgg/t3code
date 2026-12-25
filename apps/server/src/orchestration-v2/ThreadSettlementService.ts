@@ -33,6 +33,7 @@ import * as Stream from "effect/Stream";
 import * as GitManager from "../git/GitManager.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import { clearSetupMarks } from "../project/worktreeContainer.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -973,6 +974,8 @@ export const make = Effect.gen(function* () {
         return;
       }
       const primary = { at: settledAtMs, pendingWrites: 1, waiting: false };
+      // The script can undo the setup, so the next thread in the worktree runs it again.
+      let clearSetup: Effect.Effect<void> = Effect.void;
       // A ready shell can check permission before runForThread returns.
       settleActions.set(threadId, primary);
       const run = yield* projectScripts
@@ -988,6 +991,12 @@ export const make = Effect.gen(function* () {
               settleActions.get(threadId) === primary &&
               primary.pendingWrites > 0 &&
               pendingSettleScripts.isQueued(threadId, settledAt),
+          ).pipe(
+            Effect.tap((starts) => {
+              if (!starts) return Effect.void;
+              clearSetup = clearSetupMarks(fileSystem, path, worktreePath);
+              return clearSetup;
+            }),
           ),
         })
         .pipe(
@@ -1058,7 +1067,11 @@ export const make = Effect.gen(function* () {
       if (run.completion) {
         // Interrupting the completion closes the script's terminal, so only the wait is bounded:
         // a script that never finishes keeps running but stops holding back later settlements.
-        const completion = yield* run.completion.pipe(Effect.forkDetach);
+        const completion = yield* run.completion.pipe(
+          // Again for a setup that ran beside the script.
+          Effect.ensuring(Effect.suspend(() => clearSetup)),
+          Effect.forkDetach,
+        );
         const finished = yield* Fiber.await(completion).pipe(
           Effect.timeoutOption(SETTLE_SCRIPT_SLOT_TIMEOUT),
         );

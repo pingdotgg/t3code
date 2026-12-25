@@ -6129,6 +6129,15 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(
         (yield* runGit(worktreePath, ["rev-parse", "--abbrev-ref", "@{upstream}"], true)).exitCode,
       ).not.toBe(0);
+      const setupDone = NodePath.join(
+        (yield* runGit(worktreePath, ["rev-parse", "--absolute-git-dir"])).stdout.trim(),
+        "t3-setup",
+        "project.done",
+      );
+      NodeFS.mkdirSync(NodePath.dirname(setupDone));
+      NodeFS.writeFileSync(setupDone, "");
+      yield* preparePullRequestThread(manager, { cwd: repoDir, reference: "90", mode: "worktree" });
+      expect(NodeFS.existsSync(setupDone)).toBe(true);
 
       yield* runGit(repoDir, ["fetch", "origin", "refs/pull/90/head"]);
       yield* runGit(repoDir, ["checkout", "-b", "ref-only-author", "FETCH_HEAD"]);
@@ -6158,6 +6167,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(NodeFS.readFileSync(NodePath.join(worktreePath, "ref-only.txt"), "utf8")).toBe(
         "ref only again\n",
       );
+      expect(NodeFS.existsSync(setupDone)).toBe(false);
       expect((yield* runGit(worktreePath, ["rev-parse", "HEAD"])).stdout.trim()).toBe(updatedHead);
     }),
   );

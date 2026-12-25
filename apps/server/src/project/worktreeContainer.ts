@@ -13,6 +13,44 @@ export const parseGitfileTarget = (contents: string): string | undefined => {
   return target === "" ? undefined : target;
 };
 
+/**
+ * Records a project's setup of a linked worktree: `running` becomes `done` once the script succeeded.
+ * Kept in the worktree's Git admin folder: it outlasts a restart and leaves with the worktree. Null
+ * for any other folder.
+ */
+export const setupMarks = (
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  worktreePath: string,
+  projectId: string,
+) =>
+  fileSystem.readFileString(path.join(worktreePath, ".git")).pipe(
+    Effect.map(parseGitfileTarget),
+    Effect.map((dir) => {
+      if (dir === undefined) return null;
+      const folder = path.resolve(worktreePath, dir, "t3-setup");
+      const mark = path.join(folder, encodeURIComponent(projectId));
+      return { folder, running: `${mark}.running`, done: `${mark}.done` };
+    }),
+    Effect.orElseSucceed(() => null),
+  );
+
+/**
+ * Makes every project's next thread run setup again. A setup still running records no success, but
+ * a thread started before it ends still skips its own.
+ */
+export const clearSetupMarks = (
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  worktreePath: string,
+) =>
+  setupMarks(fileSystem, path, worktreePath, "").pipe(
+    Effect.flatMap((marks) =>
+      marks ? fileSystem.remove(marks.folder, { recursive: true, force: true }) : Effect.void,
+    ),
+    Effect.ignore({ log: true }),
+  );
+
 const splitNul = (stdout: string) => stdout.split("\0").filter((entry) => entry !== "");
 
 /**

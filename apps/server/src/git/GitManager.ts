@@ -92,6 +92,7 @@ import {
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
+import { clearSetupMarks } from "../project/worktreeContainer.ts";
 import type { ProviderChangeRequestActivity } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { createdPullRequestKey } from "./linkCreatedPullRequest.ts";
@@ -4635,6 +4636,7 @@ export const make = Effect.gen(function* () {
 
         // Setup can disrupt other threads using this worktree; rerun only when the checkout moved.
         if (refreshed.moved) {
+          yield* clearSetupMarks(fileSystem, path, worktreePath);
           yield* maybeRunSetupScript(worktreePath);
         }
 

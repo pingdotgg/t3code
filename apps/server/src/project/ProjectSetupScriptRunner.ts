@@ -83,6 +83,8 @@ export interface ProjectSetupScriptRunnerInput {
   };
   readonly observeCompletion?: {
     readonly onOutputLine?: (line: string) => Effect.Effect<void>;
+    /** Still runs the script in cmd.exe, which cannot report how it ended. */
+    readonly optional?: boolean;
   };
 }
 
@@ -627,7 +629,9 @@ export const make = Effect.gen(function* () {
       }
       const completionShell = resolveCompletionShell(shell);
       let commandLine = script.command;
-      if (observe && completionToken) {
+      if (completionShell === null && observe?.optional) {
+        yield* observed?.abandon() ?? Effect.void;
+      } else if (observe && completionToken) {
         if (completionShell === null) {
           yield* terminalManager.closeIdle({ threadId: input.threadId, terminalId });
           return yield* new ProjectSetupScriptUnsupportedShellError({ shell });

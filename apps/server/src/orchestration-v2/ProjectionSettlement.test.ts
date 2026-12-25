@@ -21,6 +21,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
@@ -34,6 +35,7 @@ import {
 } from "../../testkit/PullRequestFixtures.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PendingSettleScripts from "./PendingSettleScripts.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -503,6 +505,69 @@ it.effect("a shared branch lookup settles only threads that linked the PR before
         store.getThread(id).pipe(Effect.map((thread) => thread.settledAt !== null)),
       );
       assert.deepEqual(settled, [owner, missingTime, stack]);
+    }).pipe(Effect.provide(dependencies));
+  }),
+);
+
+it.effect("a settle script that starts leaves its worktree to be set up again", () =>
+  Effect.gen(function* () {
+    const calls = yield* Queue.unbounded<ProjectSetupScriptRunner.ProjectSetupScriptRunnerInput>();
+    const written = yield* Queue.unbounded<boolean>();
+    const exits = yield* Queue.unbounded<number>();
+    const run = {
+      status: "started" as const,
+      scriptId: "stop",
+      scriptName: "Stop",
+      scriptCommand: "docker compose down",
+      terminalId: "settle-stop",
+      cwd: "/",
+      async: true,
+      completion: Effect.map(Queue.take(exits), (exitCode) => ({ exitCode, durationMs: 0 })),
+      commandWritten: Queue.take(written),
+    };
+    const dependencies = Layer.mergeAll(
+      pullRequestServiceTestLayer(),
+      gitManagerTestLayer(),
+      Layer.succeed(ProjectSetupScriptRunner.ProjectSetupScriptRunner, {
+        runForThread: (input) => Effect.as(Queue.offer(calls, input), run),
+      }),
+    ).pipe(Layer.provideMerge(makeMcpTestBaseLayer()));
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const fs = yield* FileSystem.FileSystem;
+      // Scripts run one at a time, oldest settlement first.
+      const [starts, refused] = yield* Effect.forEach([1, 2, 3], (hours) =>
+        Effect.gen(function* () {
+          const worktreePath = yield* fs.makeTempDirectoryScoped();
+          yield* fs.writeFileString(`${worktreePath}/.git`, "gitdir: .");
+          const done = `${worktreePath}/t3-setup`;
+          yield* fs.makeDirectory(done);
+          const settledAt = DateTime.add(old, { hours });
+          const settled = { worktreePath, settledOverride: "settled", settledAt } as const;
+          const threadId = yield* createThread(`script-${hours}`, settled);
+          yield* sql`INSERT OR REPLACE INTO pending_settle_scripts (thread_id, settled_at)
+            VALUES (${threadId}, ${DateTime.formatIso(settledAt)})`;
+          return { threadId, settledAt, done };
+        }),
+      );
+      yield* Effect.gen(function* () {
+        yield* (yield* ThreadSettlementService.make).start();
+        assert.isTrue(yield* (yield* Queue.take(calls)).canWriteCommand!);
+        assert.isFalse(yield* fs.exists(starts!.done));
+        // A new thread's setup succeeds while the script still runs.
+        yield* fs.makeDirectory(starts!.done);
+        yield* Queue.offer(written, true);
+        yield* Queue.offer(exits, 0);
+        const second = yield* Queue.take(calls);
+        assert.isFalse(yield* fs.exists(starts!.done));
+        const pending = yield* PendingSettleScripts.PendingSettleScripts;
+        yield* pending.settle(refused!.threadId, refused!.settledAt);
+        assert.isFalse(yield* second.canWriteCommand!);
+        yield* Queue.offer(written, false);
+        yield* Queue.offer(exits, 0);
+        yield* Queue.take(calls);
+        assert.isTrue(yield* fs.exists(refused!.done));
+      }).pipe(Effect.provide(PendingSettleScripts.layer));
     }).pipe(Effect.provide(dependencies));
   }),
 );
