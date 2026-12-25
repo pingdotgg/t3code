@@ -220,11 +220,13 @@ export function threadHasQueuedTurnStart(
 function pullRequestSettles(
   thread: Pick<
     ProjectionStore.ProjectionSettlementCandidate,
-    "createdAt" | "latestResumingMessageAt" | "settledOverride" | "snoozedAt"
+    "createdAt" | "latestResumingMessageAt" | "settledOverride" | "snoozedAt" | "status"
   >,
   pullRequest: SettlementPullRequest,
   autoSettleOnMerge: boolean,
 ): boolean {
+  // The pull request does not show that the work the failed run left was done.
+  if (thread.status === "failed") return false;
   if (pullRequest.state !== "closed" && (pullRequest.state !== "merged" || !autoSettleOnMerge)) {
     return false;
   }
@@ -566,6 +568,8 @@ export const make = Effect.gen(function* () {
       { concurrency: 8 },
     ))
       .filter((thread) => thread !== null)
+      // No pull request settles a failed thread; only retention still needs its lookup.
+      .filter((thread) => thread.status !== "failed" || deferred.has(thread.id))
       .filter(needsPullRequestLookup)
       .filter(
         (thread) =>
