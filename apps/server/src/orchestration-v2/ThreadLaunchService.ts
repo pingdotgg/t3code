@@ -81,7 +81,10 @@ import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
-import { worktreeWorkingDirectory } from "../workspace/worktreeWorkingDirectory.ts";
+import {
+  threadWorktreeDirectory,
+  worktreeWorkingDirectory,
+} from "../workspace/worktreeWorkingDirectory.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 
@@ -377,11 +380,7 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const workingDirectoryIn = (projectRoot: string, worktreePath: string) =>
-    worktreeWorkingDirectory({ projectRoot, worktreePath }).pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
-    );
+  const files = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
   // A project-folder launch that names no branch records the folder's checkout, as the composer does.
   const launchBranch = (strategy: ThreadLaunchWorkspaceStrategy, workspaceRoot: string) =>
     strategy.type === "root" && strategy.branch === undefined
@@ -1082,7 +1081,10 @@ const make = Effect.gen(function* () {
               : stage,
           ),
         }));
-        const place = yield* workingDirectoryIn(project.workspaceRoot, worktreePath);
+        const place = yield* worktreeWorkingDirectory({
+          projectRoot: project.workspaceRoot,
+          worktreePath,
+        }).pipe(Effect.provide(files));
         const checkoutWarning = [
           ...(leftOutDetail === undefined ? [] : [leftOutDetail]),
           ...(projectIsRepository && place.subfolder !== undefined && place.path === undefined
@@ -1301,7 +1303,11 @@ const make = Effect.gen(function* () {
               return;
             }
             // A composer may have scanned the worktree before the script linked its skills.
-            const { path: folder } = yield* workingDirectoryIn(project.workspaceRoot, setup.cwd);
+            const folder = yield* projections.getThread(threadId).pipe(
+              Effect.flatMap(threadWorktreeDirectory),
+              Effect.provide(files),
+              Effect.orElseSucceed(() => null),
+            );
             yield* providerRegistry.rescanWorkspace(folder ?? setup.cwd);
             yield* setupTracker.stageStatus(
               threadId,

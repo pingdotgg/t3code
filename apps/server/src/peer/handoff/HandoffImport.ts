@@ -231,6 +231,7 @@ const make = Effect.gen(function* () {
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
+        Effect.onError(() => applied.undo),
       );
       return {
         worktreePath,
