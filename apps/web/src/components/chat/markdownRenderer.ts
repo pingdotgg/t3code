@@ -1,3 +1,4 @@
+import { sameData, sameDataIgnoring } from "@t3tools/client-runtime/state/same-data";
 import type { Element, Nodes, Root } from "hast";
 import { toJsxRuntime, type Components } from "hast-util-to-jsx-runtime";
 import { urlAttributes } from "html-url-attributes";
@@ -49,11 +50,50 @@ function remember(key: string, entry: Rendered) {
   }
 }
 
+// Authored markdown for inline links (`[label](dest)`), kept off the node so ordinary links
+// do not subscribe to the full streaming message text just to serialize clipboard copy.
+const linkSourceByNode = new WeakMap<Element, string>();
+const recordedLinkTrees = new WeakSet<Root>();
+
+function recordLinkSource(node: Element, text: string) {
+  if (node.tagName !== "a") return;
+  const start = node.position?.start.offset;
+  const end = node.position?.end.offset;
+  if (start === undefined || end === undefined) return;
+  const source = text.slice(start, end);
+  if (source.startsWith("[") && source.includes("](")) {
+    linkSourceByNode.set(node, source);
+  }
+}
+
+export function authoredMarkdownLinkSource(node: Element | undefined): string {
+  return (node && linkSourceByNode.get(node)) ?? "";
+}
+
+export function recordMarkdownLinkSources(tree: Root, text: string) {
+  if (recordedLinkTrees.has(tree)) return;
+  recordedLinkTrees.add(tree);
+  const visit = (node: Nodes) => {
+    if (!("children" in node)) return;
+    for (const child of node.children) {
+      if (child.type !== "element") continue;
+      recordLinkSource(child, text);
+      visit(child);
+    }
+  };
+  visit(tree);
+}
+
 /** Passes every URL attribute in `node` through `urlTransform`, as react-markdown did. */
-export function transformMarkdownUrls(node: Nodes, urlTransform: MarkdownUrlTransform) {
+export function transformMarkdownUrls(
+  node: Nodes,
+  urlTransform: MarkdownUrlTransform,
+  text?: string,
+) {
   if (!("children" in node)) return;
   for (const child of node.children) {
     if (child.type !== "element") continue;
+    if (text !== undefined) recordLinkSource(child, text);
     const { properties } = child;
     for (const key in properties) {
       if (!Object.hasOwn(urlAttributes, key)) continue;
@@ -62,8 +102,24 @@ export function transformMarkdownUrls(node: Nodes, urlTransform: MarkdownUrlTran
         properties[key] = urlTransform(String(properties[key] || ""), key, child);
       }
     }
-    transformMarkdownUrls(child, urlTransform);
+    transformMarkdownUrls(child, urlTransform, text);
   }
+}
+
+const CHILDREN: ReadonlySet<string> = new Set(["children"]);
+
+/** Puts the nodes `next` shares with `previous` into `next`. Returns whether the two are equal. */
+function reuseNodes(previous: Nodes, next: Nodes): boolean {
+  if (!("children" in previous) || !("children" in next)) return sameData(previous, next);
+  const children: Nodes[] = next.children;
+  let same = previous.children.length === children.length;
+  for (let index = 0; index < children.length; index += 1) {
+    const known = previous.children[index];
+    if (known === undefined) break;
+    if (reuseNodes(known, children[index]!)) children[index] = known;
+    else same = false;
+  }
+  return same && sameDataIgnoring(previous, next, CHILDREN);
 }
 
 /** Renders markdown with Words, keeping one parse cache per option set. */
@@ -73,6 +129,9 @@ export function createMarkdownRenderer({
   urlTransform,
 }: MarkdownRendererOptions) {
   const keyPrefix = `${nextRendererId++}\u0000`;
+  // The last parse. Some syntax spans blocks, so a reply that has it is parsed whole on each
+  // streamed update; nodes that keep their identity let React skip everything already on screen.
+  let last: { readonly text: string; readonly offset: number; readonly tree: Root } | undefined;
 
   const parse = (text: string, offset = 0): Rendered => {
     // Read Aloud addresses the entire reply, even when this tree covers just one block.
@@ -86,7 +145,12 @@ export function createMarkdownRenderer({
     }
     const tree = wordsHast(text, markdown);
     if (markdown.speechOffsets) addSpeechOffsets(tree, offset);
-    transformMarkdownUrls(tree, urlTransform);
+    transformMarkdownUrls(tree, urlTransform, text);
+    recordedLinkTrees.add(tree);
+    if (last !== undefined && last.offset === offset && text.startsWith(last.text)) {
+      reuseNodes(last.tree, tree);
+    }
+    last = { text, offset, tree };
     return { key, tree };
   };
 
