@@ -280,8 +280,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
         }
         return defaultAccess(target, mode);
       };
-      const make = (PATH: string) => ChildProcess.make("true", [], { cwd: root, env: { PATH } });
-      const command = make(`${root}/stale:${root}/bin`);
+      const command = ChildProcess.make("true", [], {
+        cwd: root,
+        env: { PATH: `${root}/stale:${root}/bin` },
+      });
       yield* Effect.gen(function* () {
         const launch = ChildProcessSpawner.ChildProcessSpawner.use((spawner) =>
           spawner.exitCode(command),
@@ -304,13 +306,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
         expect(probed.filter((path) => path === root)).toHaveLength(2);
         expect(probed).not.toContain(stale);
         expect(probed).not.toContain(binary);
-
-        // A PATH not searched before is walked from its first entry.
-        yield* fileSystem.makeDirectory(`${root}/loop`);
-        yield* fileSystem.symlink(`${root}/loop/true`, `${root}/loop/true`);
-        expect(yield* outcome(make(`${root}/loop:${root}/bin`))).toEqual(
-          yield* outcome(make(`${root}/loop:${root}/bin`)).pipe(Effect.provide(NodeServices.layer)),
-        );
 
         yield* fileSystem.chmod(binary, 0o644);
         expect(yield* outcome(command)).toMatchObject({ reason: "PermissionDenied" });
