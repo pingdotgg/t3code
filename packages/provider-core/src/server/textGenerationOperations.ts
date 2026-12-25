@@ -216,6 +216,7 @@ export function fromRunner(
     return {
       title: yield* generatedThreadTitle(generated.title),
       ...(generated.needsRefinement ? { needsRefinement: true } : {}),
+      ...(generated.verdict ? { verdict: generated.verdict } : {}),
     };
   });
 

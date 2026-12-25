@@ -267,8 +267,11 @@ const make = Effect.gen(function* () {
         return { status: "needsRefinement" as const };
       }
       const generatedTitle = result.title.trim();
+      // A "fit" verdict keeps the previous title verbatim, whatever wording the model returned:
+      // regeneration judges the title first and only renames when it judged it unfit.
       return generatedTitle === "New thread" ||
         result.needsRefinement === true ||
+        (input.kind.type === "regenerate" && result.verdict === "fit") ||
         (input.kind.type === "regenerate" && generatedTitle === projection.thread.title.trim())
         ? { status: "unchanged" as const }
         : { status: "renamed" as const, title: result.title };

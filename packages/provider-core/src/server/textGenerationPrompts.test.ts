@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildPrContentPrompt } from "./textGenerationPrompts.ts";
+import { buildPrContentPrompt, buildThreadTitlePrompt } from "./textGenerationPrompts.ts";
 import { normalizeCliError } from "./textGenerationUtils.ts";
 
 describe("normalizeCliError", () => {
@@ -40,5 +40,18 @@ describe("buildPrContentPrompt", () => {
     });
     expect(prompt).toContain("Always leave the PR/MR description completely empty.");
     expect(prompt).not.toContain(requiredHeadings);
+  });
+});
+
+describe("buildThreadTitlePrompt regeneration verdict", () => {
+  it("judges the previous title first and keeps it verbatim when fit", () => {
+    const { prompt } = buildThreadTitlePrompt({
+      message: "Coordinate the fleet rollout",
+      previousTitle: "Orchestrator",
+    });
+    expect(prompt).toContain("Return JSON with keys verdict, title and needsRefinement.");
+    expect(prompt).toContain('verdict "fit" when it still accurately names the durable subject');
+    expect(prompt).toContain("return the previous title verbatim as title and do not reword it");
+    expect(prompt).toContain('Verdict "unfit" only when the subject has actually changed');
   });
 });

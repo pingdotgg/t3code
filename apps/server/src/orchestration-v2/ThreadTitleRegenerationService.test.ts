@@ -786,4 +786,76 @@ describe("ThreadTitleRegenerationService", () => {
       }).pipe(Effect.provide(harness.layer));
     }),
   );
+
+  it.effect("keeps a fit title verbatim and renames only on an unfit verdict", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness({
+        generateTitle: (input) =>
+          Effect.succeed(
+            input.previousTitle === "Session connectivity test"
+              ? { title: "Monitor and robot vacuum shopping", verdict: "unfit" as const }
+              : input.previousTitle === "Ultra-fast Android UI interaction"
+                ? { title: "Fast Android interactions", verdict: "fit" as const }
+                : { title: "Fleet orchestration", verdict: "fit" as const },
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const regenerate = Effect.fn("test.regenerate")(function* (input: {
+          readonly key: string;
+          readonly previousTitle: string;
+          readonly text: string;
+        }) {
+          const threadId = yield* createThread({
+            command: `command:title:verdict:${input.key}:create`,
+            thread: `thread:title:verdict:${input.key}`,
+          });
+          yield* threads.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make(`command:title:verdict:${input.key}:rename`),
+            threadId,
+            title: input.previousTitle,
+          });
+          yield* dispatchUserMessage({
+            command: `command:title:verdict:${input.key}:message`,
+            threadId,
+            text: input.text,
+          });
+          const requestId = yield* armRegeneration({
+            command: `command:title:verdict:${input.key}:1`,
+            threadId,
+          });
+
+          yield* service.execute({ threadId, requestId, kind: { type: "regenerate" } });
+          return yield* threads.getThreadProjection(threadId);
+        });
+
+        // The live fixtures behind the verdict gate: rewording a fit title is the bug.
+        const orchestrator = yield* regenerate({
+          key: "orchestrator",
+          previousTitle: "Orchestrator",
+          text: "Keep coordinating the fleet rollout",
+        });
+        assert.equal(orchestrator.thread.title, "Orchestrator");
+        assert.deepInclude(orchestrator.thread.lastTitleRegeneration, { status: "unchanged" });
+
+        const launch = yield* regenerate({
+          key: "launch",
+          previousTitle: "Ultra-fast Android UI interaction",
+          text: "Make the same speed work on all platforms",
+        });
+        assert.equal(launch.thread.title, "Ultra-fast Android UI interaction");
+        assert.deepInclude(launch.thread.lastTitleRegeneration, { status: "unchanged" });
+
+        const drifted = yield* regenerate({
+          key: "drifted",
+          previousTitle: "Session connectivity test",
+          text: "Price robot vacuum docks and monitor mounts",
+        });
+        assert.equal(drifted.thread.title, "Monitor and robot vacuum shopping");
+        assert.deepInclude(drifted.thread.lastTitleRegeneration, { status: "renamed" });
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
 });

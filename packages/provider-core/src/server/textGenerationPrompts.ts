@@ -458,7 +458,8 @@ function regenerateThreadTitlePrompt(
 ): string {
   return `Regenerate the title for an existing T3 Code thread so the user can recognize it weeks later.
 The previous title was ${JSON.stringify(previousTitle)}.
-Return JSON with keys title and needsRefinement. Set needsRefinement to false.
+Return JSON with keys verdict, title and needsRefinement. Set needsRefinement to false.
+Judge the previous title first: verdict "fit" when it still accurately names the durable subject of this thread. A different wording of the same subject is still fit, so return the previous title verbatim as title and do not reword it. Verdict "unfit" only when the subject has actually changed or the previous title is contradicted, generic, or only names an artifact; then title the durable subject below.
 
 Determine the title in this order:
 1. Read all USER messages first, from first to last, and find the durable subject they share. When the user explicitly switches to a new goal, the new goal is the subject. When the requests grew past the opening one into a broader body of work, such as many changes across one product, that broader work is the subject; the opening and latest requests are each only part of it. Weigh how many requests touch a topic, not how much text, assistant output, or linked context one request has.
@@ -548,6 +549,7 @@ export function buildThreadTitlePrompt(input: ThreadTitlePromptInput) {
   const outputSchema = Schema.Struct({
     title: Schema.String,
     needsRefinement: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+    verdict: Schema.optional(Schema.Literals(["fit", "unfit"])),
   });
 
   return { prompt, outputSchema };

@@ -80,6 +80,8 @@ export interface ThreadTitleGenerationInput {
 export interface ThreadTitleGenerationResult {
   title: string;
   needsRefinement?: boolean | undefined;
+  /** Regeneration judgment: "fit" keeps the previous title verbatim, "unfit" renames to title. */
+  verdict?: "fit" | "unfit" | undefined;
 }
 
 export interface ReviewGuideStackLayer {

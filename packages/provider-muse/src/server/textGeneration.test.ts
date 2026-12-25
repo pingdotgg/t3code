@@ -155,6 +155,19 @@ it.layer(NodeServices.layer)("Muse text generation", (it) => {
     }),
   );
 
+  it.effect("passes through thread title verdict", () =>
+    Effect.gen(function* () {
+      const test = fixture(finish('{"title":"Fleet orchestration","verdict":"fit"}'));
+      const service = yield* test.make;
+      expect(
+        yield* service.generateThreadTitle({ ...titleInput, previousTitle: "Orchestrator" }),
+      ).toEqual({
+        title: "Fleet orchestration",
+        verdict: "fit",
+      });
+    }),
+  );
+
   it.effect("settles when the transport closes before completion", () =>
     Effect.gen(function* () {
       const test = fixture();

@@ -387,6 +387,7 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     return {
       title: yield* generatedThreadTitle(generated.title),
       ...(generated.needsRefinement ? { needsRefinement: true as const } : {}),
+      ...(generated.verdict ? { verdict: generated.verdict } : {}),
     };
   });
   const generateTranscriptionPostProcessing: ProviderTextGeneration["generateTranscriptionPostProcessing"] =
