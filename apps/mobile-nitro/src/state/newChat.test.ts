@@ -7,7 +7,11 @@ import { namedProjectId } from "@t3tools/shared/projectSettings";
 import * as Atom from "effect/reactivity/Atom";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
-const { enqueueNewChat, restoreDraftAttachments } = vi.hoisted(() => ({
+const { enqueueNewChat, restoreDraftAttachments, saved } = vi.hoisted(() => ({
+  saved: {
+    config: null as object | null,
+    preferences: { useLastProjectForNewThreads: false, lastThreadProject: null } as object,
+  },
   enqueueNewChat: vi.fn<typeof import("./threadOutbox.ts").enqueueNewChat>(async () => ({
     queued: true,
   })),
@@ -62,17 +66,20 @@ vi.mock("./composerAttachments.ts", () => ({
   readDraftAttachments: () => [],
   restoreDraftAttachments,
 }));
-vi.mock("../features/modelPicker/modelOptions.ts", () => ({}));
 vi.mock("../features/notifications/pushRegistration.ts", () => ({
   armLiveActivityForLocalWork: () => {},
 }));
 vi.mock("../i18n/messages.ts", () => ({ m: String }));
 vi.mock("./newThreadProject.ts", () => ({ readNewChatSeed: (seed: object) => seed }));
 vi.mock("./preferences.ts", () => ({
-  readPreferences: () => ({ useLastProjectForNewThreads: false, lastThreadProject: null }),
-  savePreferences: async () => {},
+  readPreferences: () => saved.preferences,
+  savePreferences: async (patch: object) => {
+    saved.preferences = { ...saved.preferences, ...patch };
+  },
 }));
-vi.mock("./server.ts", () => ({ serverEnvironment: { configValueAtom: () => Atom.make(null) } }));
+vi.mock("./server.ts", () => ({
+  serverEnvironment: { configValueAtom: () => Atom.make(() => saved.config) },
+}));
 vi.mock("./threadOutbox.ts", () => ({
   enqueueNewChat,
   pendingTasksAtom: Atom.make([]),
@@ -87,7 +94,11 @@ vi.mock("./threads.ts", () => ({
   composerSettingsAtom: ({ threadId }: { readonly threadId: string }) =>
     threadId === "unsent"
       ? unsentSettings
-      : Atom.make({ modelSelection: { instanceId: "codex", model: "gpt-5" } }),
+      : threadId === "unpicked"
+        ? Atom.make({})
+        : threadId === "picked"
+          ? Atom.make({ modelSelection: lastUsed })
+          : Atom.make({ modelSelection: { instanceId: "codex", model: "gpt-5" } }),
   projectHasThreadsAtom: () => () => Atom.make(false),
   environmentProjects: {
     projectAtom: () =>
@@ -112,6 +123,11 @@ import {
 import { appAtomRegistry } from "./registry.ts";
 import { addPullRequestContext } from "./reviewComments.ts";
 
+const lastUsed = {
+  instanceId: "claudeAgent",
+  model: "fable",
+  options: [{ id: "effort", value: "max" }],
+};
 const unsentSettings = Atom.make<object>({}).pipe(Atom.keepAlive);
 const queued = Atom.make<object | null>({}).pipe(Atom.keepAlive);
 const outboxReady = Promise.withResolvers<boolean>();
@@ -127,11 +143,11 @@ beforeEach(() => {
   });
 });
 
-const send = (overrides: { readonly isGitRepo?: boolean } = {}) => {
+const send = (overrides: { readonly isGitRepo?: boolean; readonly threadId?: string } = {}) => {
   const draft = appAtomRegistry.get(newChatDraftAtom);
   if (draft === null) throw new Error("no draft");
   return startNewChat({
-    draft: { ...draft, threadId: ThreadId.make("thread") },
+    draft: { ...draft, threadId: ThreadId.make(overrides.threadId ?? "thread") },
     text: "hello",
     attachments: [],
     currentBranch: "main",
@@ -254,4 +270,23 @@ it("starts a New project's first thread in its checkout when the default is a ne
   expect(defaultWorkspaceMode(config, created, false)).toBe("local");
   expect(defaultWorkspaceMode(config, created, true)).toBe("worktree");
   expect(defaultWorkspaceMode(config, project(ProjectId.make("existing")), false)).toBe("worktree");
+});
+
+it("starts a new chat on the model and options the last one was sent with", async () => {
+  const provider = (instanceId: string, model: string) => ({
+    instanceId,
+    driver: instanceId,
+    enabled: true,
+    installed: true,
+    auth: { status: "authenticated" },
+    models: [{ slug: model, name: model, isCustom: false, isDefault: true, capabilities: null }],
+  });
+  saved.config = {
+    settings: DEFAULT_SERVER_SETTINGS,
+    providers: [provider("codex", "gpt-5"), provider("claudeAgent", "fable")],
+  };
+  await send({ threadId: "picked" });
+  await send({ threadId: "unpicked" });
+  expect(enqueueNewChat.mock.calls[0]?.[0].modelSelection).toEqual(lastUsed);
+  expect(enqueueNewChat.mock.calls[1]?.[0].modelSelection).toEqual(lastUsed);
 });

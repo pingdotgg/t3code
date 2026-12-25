@@ -2385,7 +2385,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const webContentsId = (yield* SynchronizedRef.get(tabsRef)).get(tabId)?.webContentsId;
     if (webContentsId == null) return;
     const wc = webContents.fromId(webContentsId);
-    if (!wc || wc.isDestroyed() || !wc.isDevToolsOpened()) return;
+    if (!wc || wc.isDestroyed()) return;
+    // No isDevToolsOpened() check: it is false while DevTools is opening, and this cancels that.
     yield* attempt({ operation: "closeDevTools", tabId, webContentsId }, () => wc.closeDevTools());
   });
 
