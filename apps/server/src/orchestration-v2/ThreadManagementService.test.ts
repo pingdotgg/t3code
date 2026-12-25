@@ -949,6 +949,141 @@ it.effect(
     }).pipe(Effect.provide(makeLayer())),
 );
 
+it.effect.each([
+  { step: "that ran the cut command stops the restart's run", target: "awaiting", stops: true },
+  { step: "that had finished leaves the restart's run alone", target: "later", stops: false },
+  {
+    step: "that ran the cut command stops a continuation still to start",
+    target: "awaiting",
+    stops: true,
+    pending: true,
+  },
+  {
+    step: "that had finished leaves a continuation still to start alone",
+    target: "later",
+    stops: false,
+    pending: true,
+  },
+])("interruptThread following a restart from a run $step", ({ target, stops, pending }) =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const threadId = ThreadId.make("thread:restart-interrupt");
+    const projectId = ProjectId.make("project:restart-interrupt");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create"),
+      threadId,
+      projectId,
+      title: "Restart interrupt",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const { run: started, now } = yield* startRunningTurn(threadId);
+    const providerThreadId = started.providerThreadId!;
+    const awaiting = makeRun(threadId, RunId.make("awaiting"), now, {
+      ordinal: 2,
+      providerThreadId,
+      rootNodeId: started.rootNodeId,
+    });
+    const later = makeRun(threadId, RunId.make("later"), now, {
+      ordinal: 3,
+      providerThreadId,
+      rootNodeId: started.rootNodeId,
+      restartCancelledBackgroundWork: [
+        { kind: "shell", label: "build", awaited: true, runId: awaiting.id },
+      ],
+    });
+    const continuation = {
+      ...started,
+      ordinal: 4,
+      restartContinuationOfRunId: later.id,
+    };
+    yield* sink.writeWithEffects({
+      events: [
+        runEvent("awaiting", "run.created", awaiting),
+        runEvent("later", "run.created", later),
+        runEvent(
+          "continuation",
+          "run.updated",
+          pending ? { ...started, status: "completed", completedAt: now } : continuation,
+        ),
+      ],
+      effects: pending
+        ? [
+            {
+              id: `effect:restart-continuation:${later.id}`,
+              commandId: CommandId.make("continue"),
+              threadId,
+              request: { type: "provider-runtime.continue", sourceRunId: later.id },
+            },
+          ]
+        : [],
+    });
+
+    const result = yield* threads.interruptThread({
+      projectId,
+      threadId,
+      commandId: CommandId.make("cancel-step"),
+      runId: RunId.make(target),
+      followRestart: true,
+    });
+
+    expect(result).toMatchObject(
+      stops
+        ? { type: "interrupt_requested", run: { id: pending ? awaiting.id : continuation.id } }
+        : { type: "already_terminal", run: { id: later.id } },
+    );
+    if (!stops) return;
+
+    if (pending) {
+      // The effect was already on its way when the cancel committed.
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("late-continuation"),
+        threadId,
+        messageId: MessageId.make("late-continuation"),
+        text: "Restart the build",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "agent",
+        creationSource: "server",
+        restartContinuationOfRunId: later.id,
+      });
+      const { runs, turnItems } = yield* threads.getThreadRecords(threadId, ["runs", "turnItems"]);
+      expect(runs.some((run) => run.restartContinuationOfRunId === later.id)).toBe(false);
+      expect(
+        turnItems.flatMap((item) => (item.type === "run_interrupt_request" ? [item.runId] : [])),
+      ).toEqual([awaiting.id]);
+      return;
+    }
+    yield* sink.write({
+      events: [
+        runEvent("stopped", "run.updated", {
+          ...continuation,
+          status: "interrupted",
+          completedAt: now,
+        }),
+      ],
+    });
+    // The other step's turn keeps its own ending.
+    const waited = yield* threads.waitForThread({
+      projectId,
+      threadId,
+      runId: later.id,
+      timeoutMs: 1,
+    });
+    expect(waited.run).toMatchObject({ id: later.id, status: "completed" });
+  }).pipe(Effect.provide(makeLayer())),
+);
+
 // Every run here has ended; `older` sits below the child's newest run.
 it.effect.each([
   { label: "leaves a finished child alone", stopped: false },
