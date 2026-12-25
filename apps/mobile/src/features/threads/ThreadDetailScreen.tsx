@@ -61,6 +61,7 @@ import {
   deriveContentSideInsets,
   type NativeLayoutMetrics,
 } from "../../lib/reserved-regions";
+import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type {
@@ -162,15 +163,12 @@ import { collectProviderUsageLimits } from "@t3tools/shared/usageLimits";
 import type { ComposerEditorHandle } from "../../components/ComposerEditor";
 import type { StatusTone } from "../../components/StatusPill";
 import {
-  captureComposerDraftInsertion,
   getComposerDraftSnapshot,
   setFreshSessionPending,
-  insertComposerDraftText,
+  insertComposerCitation,
 } from "../../state/use-composer-drafts";
-import { assistantCitationDraftWithinLimit } from "../../lib/composerContext";
 import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
 import type { ComposerMediaSource } from "../../lib/composerImages";
-import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
 import {
   ANDROID_READING_MAX_WIDTH,
@@ -189,7 +187,7 @@ import {
   finishThreadMessageJump,
   pendingThreadMessageJump,
   subscribeThreadMessageJump,
-} from "./threadMessageJump";
+} from "@t3tools/client-runtime/thread-message-jump";
 import {
   clearThreadComposerError,
   threadComposerErrorsAtom,
@@ -1128,7 +1126,13 @@ function ThreadDetailBody(
         if (item.type === "user_message" || item.type === "assistant_message") {
           return item.messageId === jumpMessageId;
         }
-        return item.type === "proposed_plan" && String(item.id) === String(jumpMessageId);
+        return (
+          String(item.id) === String(jumpMessageId) &&
+          (item.type === "proposed_plan" ||
+            (item.type === "dynamic_tool" &&
+              item.status === "completed" &&
+              htmlRenderFromToolItem(item) !== undefined))
+        );
       }),
     [jumpMessageId],
   );
@@ -1704,28 +1708,24 @@ function ThreadDetailBody(
     composerEditorRef.current?.blur();
   };
 
-  const canCiteAssistantText =
+  const canCiteInThread =
     props.composerDraftKey !== null &&
     !isProviderSubagent &&
     !composerSlotHidden &&
-    !props.isSavingQueuedEdit &&
-    !props.draftMode?.interactionLocked &&
-    pendingSendOwnerKey !== props.composerDraftKey;
+    !props.draftMode?.interactionLocked;
+  const canCiteAssistantText =
+    canCiteInThread && !props.isSavingQueuedEdit && pendingSendOwnerKey !== props.composerDraftKey;
   const handleCiteAssistantText = useStableCallback((citation: AssistantCitation) => {
-    if (!canCiteAssistantText || props.composerDraftKey === null) return;
-    const target = captureComposerDraftInsertion(props.composerDraftKey);
-    const prefix = target.start > 0 && !/\s/.test(target.text[target.start - 1]!) ? " " : "";
-    const value = `${prefix}${serializeAssistantCitation(citation)} `;
-    const text = target.text.slice(0, target.start) + value + target.text.slice(target.end);
-    if (!assistantCitationDraftWithinLimit(text)) {
+    if (!canCiteAssistantText || props.composerDraftKey === null) return false;
+    if (!insertComposerCitation(props.composerDraftKey, citation)) {
       Dialog.alert(
         gt`Could not add quote`,
         gt`This quote would make the message too long to send. Shorten the draft or select less text.`,
       );
-      return;
+      return false;
     }
-    insertComposerDraftText(props.composerDraftKey, value, target);
     composerEditorRef.current?.focus();
+    return true;
   });
 
   const handleUseArtifactTemplate = useStableCallback((template: CodexArtifactTemplate) => {
@@ -1880,6 +1880,7 @@ function ThreadDetailBody(
     onHeaderMaterialVisibilityChange: props.onHeaderMaterialVisibilityChange,
     onIsAtEndChange: setIsAtEnd,
     skills: selectedProviderSkills,
+    canCiteInThread,
     onCiteAssistantText: canCiteAssistantText ? handleCiteAssistantText : undefined,
     onAttachPreviewFile:
       props.canOperateThread &&
