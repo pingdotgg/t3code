@@ -1,5 +1,6 @@
 import { useLocale, useMessages } from "gt-react";
 import { useState } from "react";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import type { MessageResolver } from "../../i18n/messages";
 import {
   computeStableMessagesTimelineRows,
@@ -86,9 +87,19 @@ export function useIncrementalTimelineRows(
 ): MessagesTimelineRow[] {
   // Keyed on the locale: without a GTProvider, useMessages() returns a new function every render.
   const locale = useLocale();
+  const formattingLocale = useFormattingLocale();
   const resolve = useMessages();
   const [project] = useState(createRowsProjector);
-  return project(identity, locale, { ...input, locale }, resolve);
+  return project(
+    identity,
+    `${locale}:${formattingLocale ?? ""}`,
+    {
+      ...input,
+      locale,
+      ...(formattingLocale !== undefined ? { formattingLocale } : {}),
+    },
+    resolve,
+  );
 }
 
 function createStableRowsProjector() {

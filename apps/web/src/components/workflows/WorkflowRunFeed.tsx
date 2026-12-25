@@ -275,6 +275,7 @@ export function WorkflowRunFeed({
   const { run } = node;
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const clockMs = useRunNowMs(node.run.endedAt === null);
   // An ended run's last step can still read as running for a moment; it ran until the run ended.
   const nowMs = node.run.endedAt === null ? clockMs : Date.parse(node.run.endedAt);
@@ -578,8 +579,8 @@ export function WorkflowRunFeed({
                 <span aria-hidden>·</span>
                 <span>
                   {ended
-                    ? gt`took ${{ duration: formatDuration(ranMs, m) }}`
-                    : gt`${{ duration: formatDuration(ranMs, m) }} so far`}
+                    ? gt`took ${{ duration: formatDuration(ranMs, m, locale) }}`
+                    : gt`${{ duration: formatDuration(ranMs, m, locale) }} so far`}
                 </span>
               </>
             )}
@@ -1347,7 +1348,7 @@ function WorkflowBeatRow({
           : null;
       case "sleep":
         return Number.isFinite(wakes) && wakes > nowMs
-          ? gt`wakes in ${{ duration: formatDuration(wholeSeconds(wakes - nowMs), m) }}`
+          ? gt`wakes in ${{ duration: formatDuration(wholeSeconds(wakes - nowMs), m, locale) }}`
           : gt`about to wake`;
       case "wait":
         return gt`waiting`;
@@ -1592,9 +1593,10 @@ function WorkflowBeatCard({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const sessionId = useEnvironmentSessionId(environmentId);
   const under = beat.status === "running";
-  const length = formatDuration(elapsedOf(beat), m);
+  const length = formatDuration(elapsedOf(beat), m, locale);
   const tries = beat.attempts > 1 ? ` · ${nthTry(beat.attempts, m)}` : "";
   switch (beat.kind) {
     case "agent":
@@ -1687,7 +1689,7 @@ function WorkflowBeatCard({
             name={beat.name}
             sub={
               Number.isFinite(wakes) && wakes > nowMs
-                ? gt`wakes in ${{ duration: formatDuration(wholeSeconds(wakes - nowMs), m) }}`
+                ? gt`wakes in ${{ duration: formatDuration(wholeSeconds(wakes - nowMs), m, locale) }}`
                 : gt`about to wake`
             }
           />
@@ -1780,6 +1782,7 @@ function WorkflowAgentCard({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const [all, setAll] = useState(false);
   const elsewhere = beat.thread !== null && beat.thread.environmentId !== null;
   const threadEnvironmentId =
@@ -1804,7 +1807,7 @@ function WorkflowAgentCard({
       ? undefined
       : providers.find((candidate) => candidate.instanceId === modelInstanceId),
   );
-  const length = formatDuration(elapsedOf(beat), m);
+  const length = formatDuration(elapsedOf(beat), m, locale);
   const summary = workflowAgentSummary(beat);
   const start = summary.said === null ? null : workflowSaidStart(summary.said, SAID_SHOWN);
   const liveWord = !under
@@ -1921,13 +1924,14 @@ function WorkflowPauseCard({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const resumes = run.resumesAt === null ? Number.NaN : Date.parse(run.resumesAt);
   const next = run.retired
     ? gt`cannot go on until its workflow version is registered again`
     : !Number.isFinite(resumes)
       ? gt`waits for you to resume it`
       : resumes > nowMs
-        ? gt`tries again by itself in ${{ duration: formatDuration(wholeSeconds(resumes - nowMs), m) }}`
+        ? gt`tries again by itself in ${{ duration: formatDuration(wholeSeconds(resumes - nowMs), m, locale) }}`
         : gt`about to try again by itself`;
   return (
     <FeedCard tone="failed" label={gt`Why it paused`} reveal>

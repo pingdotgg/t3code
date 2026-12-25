@@ -185,6 +185,7 @@ function Elapsed(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const { status, startedAt, completedAt } = props.timing;
   if (startedAt === null) return null;
   const startedAtMs = DateTime.toEpochMillis(startedAt);
@@ -192,7 +193,7 @@ function Elapsed(props: {
   const durationMs = completedAt === null ? 0 : DateTime.toEpochMillis(completedAt) - startedAtMs;
   return durationMs <= 0 ? null : (
     <Text fontSize={12} color={theme.muted}>
-      {formatDuration(durationMs, m)}
+      {formatDuration(durationMs, m, locale)}
     </Text>
   );
 }

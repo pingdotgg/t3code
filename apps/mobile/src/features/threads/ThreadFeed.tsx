@@ -20,7 +20,7 @@ import {
 } from "../read-aloud/readAloudFollow";
 import { resolveWorktreeSetupAnchorIndex } from "./worktree-setup-state";
 import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
-import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { formatDuration, formatDurationNumber } from "@t3tools/shared/orchestrationTimingCopy";
 import { Sheet } from "../../components/ui/Sheet";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListSection } from "../../components/ui/ListSection";
@@ -2079,6 +2079,7 @@ function RunFoldWorking(props: {
   const seconds = Math.floor((nowMs - Date.parse(props.startedAt)) / 1_000);
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   return (
     <Text
       key={props.rowSizing.textSizeKey}
@@ -2086,7 +2087,10 @@ function RunFoldWorking(props: {
       className="shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
     >
       {gt`Working for ${{
-        duration: seconds > 0 ? formatDuration(seconds * 1_000, messages) : gt`${{ seconds: 0 }}s`,
+        duration:
+          seconds > 0
+            ? formatDuration(seconds * 1_000, messages, locale)
+            : gt`${{ seconds: formatDurationNumber(0, locale) }}s`,
       }}`}
     </Text>
   );
@@ -3565,6 +3569,7 @@ function useThreadFeedPresentation(
   const [feedCache] = useState(createThreadFeedCache);
   const messages = useMessages();
   const locale = useLocale();
+  const formattingLocale = useFormattingLocale();
   const presentation = appendPendingThreadMessages(
     deriveThreadFeedPresentation(
       props.feed,
@@ -3588,6 +3593,7 @@ function useThreadFeedPresentation(
       },
       messages,
       locale,
+      formattingLocale,
     ),
     props.feed,
     props.queuedMessages,

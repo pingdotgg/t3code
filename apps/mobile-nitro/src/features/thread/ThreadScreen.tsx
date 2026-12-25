@@ -97,7 +97,13 @@ import {
   View,
 } from "nitro-ui-renderer";
 
-import { type MessageResolver, m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
+import {
+  type MessageResolver,
+  m as mNow,
+  useFormattingLocale,
+  useLocale,
+  useMessages,
+} from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";
 import {
@@ -1569,6 +1575,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const theme = useTheme();
   const m = useMessages();
   const locale = useLocale();
+  const formattingLocale = useFormattingLocale();
   const embedWidth = useTimelineEmbedWidth();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
 
@@ -1756,6 +1763,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       },
       m,
       locale,
+      formattingLocale,
     );
     foldExpansion.syncPresentedFolds(presented);
     const unsettledRunId = threadFeedRunIsUnsettled(latestRun) ? latestRun.runId : null;
@@ -2050,6 +2058,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     openAtLastUserMessage,
     latestRun,
     locale,
+    formattingLocale,
     m,
     mergeBackPending,
     pendingEntry,
