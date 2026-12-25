@@ -41,6 +41,7 @@ import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   expandRunFold,
   INITIAL_RUN_FOLDS,
+  latestRunEnded,
   runFoldsAfterLatestRunChange,
   toggleRunFold,
 } from "@t3tools/client-runtime/work-log/run-folds";
@@ -117,6 +118,7 @@ import {
   resolveTimelineMinimapVisibleRange,
   resolveTimelineMinimapHitStrip,
   TIMELINE_MINIMAP_TARGET_OFFSET,
+  timelineRunFoldIds,
   timelineTurnFoldRunIdsByEntryId,
   timelineRowHistoryEndOrdinal,
   liveAnswerPreview,
@@ -628,6 +630,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
   };
 
+  const preferredToolCallVisibility = useClientSettings((settings) => settings.toolCallVisibility);
+  const screenReaderAnnouncements = useClientSettings(
+    (settings) => settings.screenReaderAnnouncements,
+  );
+  const toolCallVisibility =
+    findActive && preferredToolCallVisibility === "zen" ? "hideAll" : preferredToolCallVisibility;
+  const revealedMessageId = citationRequest?.citation.messageId ?? null;
+
   const [observedLatestRun, setObservedLatestRun] = useState({
     identity: listIdentityKey,
     runId: latestRun?.runId,
@@ -645,17 +655,32 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
     const { runId, status } = observedLatestRun;
     if (observedLatestRun.identity === listIdentityKey && latestRun && runId && status) {
-      setRunFolds((folds) => runFoldsAfterLatestRunChange(folds, { runId, status }, latestRun));
+      const previous = { runId, status };
+      const endedRunFoldIds =
+        !liveFollowEnabled && latestRunEnded(previous, latestRun)
+          ? timelineRunFoldIds(
+              {
+                timelineEntries,
+                latestRun,
+                runningRunId,
+                isWorking,
+                runlessWorkActive,
+                toolCallVisibility,
+                revealedMessageId,
+              },
+              runId,
+              m,
+            )
+          : [];
+      setRunFolds((folds) =>
+        runFoldsAfterLatestRunChange(folds, previous, latestRun, {
+          followsEnd: liveFollowEnabled,
+          endedRunFoldIds,
+        }),
+      );
     }
   }
 
-  const preferredToolCallVisibility = useClientSettings((settings) => settings.toolCallVisibility);
-  const screenReaderAnnouncements = useClientSettings(
-    (settings) => settings.screenReaderAnnouncements,
-  );
-  const toolCallVisibility =
-    findActive && preferredToolCallVisibility === "zen" ? "hideAll" : preferredToolCallVisibility;
-  const revealedMessageId = citationRequest?.citation.messageId ?? null;
   // Imported turns and post-steer work fold under synthetic keys, not the entries' run ids.
   const findFoldRunIds = findActive
     ? timelineTurnFoldRunIdsByEntryId(

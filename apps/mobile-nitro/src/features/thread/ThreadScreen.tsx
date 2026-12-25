@@ -56,12 +56,14 @@ import {
   failedFeedRunIds,
   feedReplyIsInProgress,
   isContextCompactionActivityGroup,
+  runFoldIds,
   terminalAnswerIds,
   type ThreadFeedEntry,
   type ThreadFeedLatestRun,
   type WorkRowCopyCoordinator,
   threadFeedRunIsUnsettled,
 } from "@t3tools/client-runtime/work-log/thread-feed";
+import { runFoldsAfterLatestRunChange } from "@t3tools/client-runtime/work-log/run-folds";
 import { resolveUserMessageGrouping } from "@t3tools/client-runtime/user-message";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
@@ -76,8 +78,10 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, part, plural } from "gt-i18n";
+import type { KeyboardInsetView } from "app-t3uikit";
 import {
   memo,
+  type RefObject,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -488,6 +492,14 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     (targets) => targets.find((entry) => entry.environmentId === environmentId)?.label,
   );
   const [threadRef] = useState<ScopedThreadRef>(() => ({ environmentId, threadId }));
+  const followsEndRef = useRef(true);
+  const [attachKeyboardInset] = useState(() => (view: KeyboardInsetView | null) => {
+    if (view === null) return;
+    view.setOnFollowsEndChange((followsEnd) => {
+      followsEndRef.current = followsEnd;
+    });
+    return () => view.setOnFollowsEndChange(undefined);
+  });
   useAtomMount(threadStreamHaptics(threadRef));
 
   const thread = useAtomValue(environmentThreadDetails.threadOutlineAtom(threadRef));
@@ -1366,7 +1378,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     >
       {shouldMountInspector ? <SplitInspector config={inspectorConfig} /> : null}
       {/* Native keyboard avoidance: the composer (last child) rides the keyboard, the list gains inset. */}
-      <KeyboardInset anchorsToEnd layout={{ flex: 1 }} style={{ background: theme.screen }}>
+      <KeyboardInset
+        ref={attachKeyboardInset}
+        anchorsToEnd
+        layout={{ flex: 1 }}
+        style={{ background: theme.screen }}
+      >
         <NavigationBar
           minimization="automatic"
           title={{
@@ -1430,6 +1447,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         />
         <ThreadTimelinePane
           threadRef={threadRef}
+          followsEndRef={followsEndRef}
           guestShare={guestShare}
           shellPreparing={shell?.runtime?.status === "preparing"}
           hasWorktree={shell?.worktreePath != null}
@@ -1525,6 +1543,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
 interface ThreadTimelinePaneProps {
   readonly threadRef: ScopedThreadRef;
+  /** Whether the list follows its end. A ref, so leaving the end renders nothing. */
+  readonly followsEndRef: RefObject<boolean>;
   readonly guestShare: ReturnType<typeof useThreadGuestShare>;
   readonly shellPreparing: boolean;
   readonly hasWorktree: boolean;
@@ -1549,6 +1569,7 @@ interface ThreadTimelinePaneProps {
 const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelinePaneProps) {
   const {
     threadRef,
+    followsEndRef,
     guestShare,
     shellPreparing,
     hasWorktree,
@@ -1621,7 +1642,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     foldExpansion.activate();
     return () => foldExpansion.dispose();
   }, [foldExpansion]);
-  const { expandedRuns, failedAnchorsByRun } = foldExpansionState;
+  const { runFolds, failedAnchorsByRun } = foldExpansionState;
+  const foldedLatestRunRef = useRef(latestRun);
   const threadKey = scopedThreadKey(threadRef);
   const jumpId = useSyncExternalStore(subscribeThreadMessageJump, () =>
     pendingThreadMessageJump(threadKey),
@@ -1738,10 +1760,22 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       locale,
     });
     const runlessWorkActive = runlessWorkStartedAt !== null;
+    const previousRun = foldedLatestRunRef.current;
+    foldedLatestRunRef.current = latestRun;
+    // Applied in this pass: rows folded for even one snapshot would already move the reader.
+    const { expandedRunIds } =
+      latestRun !== null && previousRun !== null && latestRun !== previousRun
+        ? foldExpansion.updateFolds((folds) =>
+            runFoldsAfterLatestRunChange(folds, previousRun, latestRun, {
+              followsEnd: followsEndRef.current,
+              endedRunFoldIds: runFoldIds(feed, previousRun.runId, latestRun),
+            }),
+          ).runFolds
+        : runFolds;
     const presented = deriveThreadFeedPresentation(
       feed,
       latestRun,
-      expandedRuns,
+      expandedRunIds,
       expandedGroups,
       worktreeSetupProps !== null && !setupTurnStarted ? null : activeWorkStartedAt,
       runlessWorkActive,
@@ -1875,7 +1909,6 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     // Setup and pending rows can arrive before the feed; only its own rows decide the anchor.
     if (openAnchorKey === undefined && presented.length > 0) {
       const anchor = openAtLastUserMessage ? lastUserMessage : undefined;
-      // oxlint-disable-next-line react/set-state-in-effect -- The feed is built here for the native List; its first rows decide the opening anchor once.
       setOpenAnchorKey(anchor?.key ?? null);
       // The anchor reaches the list before its first rows, so it never paints the end first.
       if (anchor) return;
@@ -1885,6 +1918,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       lastUserMessage.key !== openAnchorKey
     ) {
       // A message sent after opening takes the anchor, so its turn comes into view.
+      // oxlint-disable-next-line react/set-state-in-effect -- The feed is built here for the native List; its rows decide the opening anchor.
       setOpenAnchorKey(lastUserMessage.key);
     }
     if (jumpId !== null) {
@@ -2033,10 +2067,11 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     environmentId,
     expandedGroups,
     expandedRows,
-    expandedRuns,
+    runFolds,
     failedAnchorsByRun,
     feedCache,
     foldExpansion,
+    followsEndRef,
     guestShare?.guestName,
     hasMoreHistory,
     childThreadInputs,

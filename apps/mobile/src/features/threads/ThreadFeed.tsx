@@ -316,11 +316,13 @@ import {
   type WorkRowCopyCoordinator,
   type WorkRowCopyRequest,
   messageFoldRunId,
+  runFoldIds,
   threadFeedEntryMatchesSource,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
   expandRunFold,
   INITIAL_RUN_FOLDS,
+  latestRunEnded,
   runFoldsAfterLatestRunChange,
   toggleRunFold,
   type RunFolds,
@@ -4615,6 +4617,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // still leave it hundreds of points short of the end; isAtEnd stays true through that.
   const settling = props.feed.length > 0 && landedListKey !== feedThreadKey;
   const landingFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [followsEnd, setFollowsEnd] = useState(true);
   const reportMetrics = (ready: boolean) => {
     const state = listRef.current?.getState();
     if (!state) return;
@@ -4629,7 +4632,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
     // Offset 0 before the first positioning, and the gaps while rows measure in, are not the
     // user leaving the end; only a scroll away stops end following.
-    onIsAtEndChange?.(settling || state.isAtEnd || state.isFollowingEnd);
+    const atEnd = settling || state.isAtEnd || state.isFollowingEnd;
+    setFollowsEnd(atEnd);
+    onIsAtEndChange?.(atEnd);
   };
   const handleMetricsChange = () => reportMetrics(loadedListKey === feedThreadKey);
   const historyAutoLoadRef = useRef<ThreadHistoryAutoLoadState>(
@@ -5063,8 +5068,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     const latest = props.latestRun;
     const previous = previousLatestRun;
     if (latest && previous) {
+      const endedRunFoldIds =
+        !followsEnd && latestRunEnded(previous, latest)
+          ? runFoldIds(props.feed, previous.runId, latest)
+          : [];
       setInteractionState((current) => {
-        const next = runFoldsAfterLatestRunChange(current.runFolds, previous, latest);
+        const next = runFoldsAfterLatestRunChange(current.runFolds, previous, latest, {
+          followsEnd,
+          endedRunFoldIds,
+        });
         return next === current.runFolds ? current : { ...current, runFolds: next };
       });
     }

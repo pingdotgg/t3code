@@ -3131,6 +3131,21 @@ export function timelineTurnFoldRunIdsByEntryId(
   return byEntryId;
 }
 
+/** The folds holding a run's rows: its own, one per steer, or the turn a wake folds into. */
+export function timelineRunFoldIds(
+  input: Parameters<typeof timelineTurnFoldRunIdsByEntryId>[0],
+  runId: RunId,
+  m: M,
+): ReadonlyArray<RunId> {
+  const foldIdByEntryId = timelineTurnFoldRunIdsByEntryId(input, m);
+  const foldIds = new Set<RunId>();
+  for (const entry of input.timelineEntries) {
+    const foldId = foldIdByEntryId.get(entry.id);
+    if (foldId !== undefined && timelineEntryRunId(entry) === runId) foldIds.add(foldId);
+  }
+  return [...foldIds];
+}
+
 function sameCheckpointSummaries(
   previous: MessagesTimelineRowsInput["turnDiffSummaries"],
   next: MessagesTimelineRowsInput["turnDiffSummaries"],

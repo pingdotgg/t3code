@@ -1525,6 +1525,22 @@ export function messageFoldRunId(
   return null;
 }
 
+/** Every key a run's rows may fold under: its own, the turn a wake folds into, and one per steer. */
+export function runFoldIds(
+  feed: ReadonlyArray<ThreadFeedEntry>,
+  runId: RunId,
+  latestRun: ThreadFeedLatestRun | null,
+): ReadonlyArray<RunId> {
+  const { wakeTargetByRunId } = groupFeedEntriesByRun(feed, separateSubagentWakeRunIds(latestRun));
+  const foldId = wakeTargetByRunId.get(runId) ?? runId;
+  const steerFoldIds = feed.flatMap((entry) =>
+    entry.type === "message" && entry.message.runId === runId && isSteerMessage(entry.message)
+      ? [steerFoldRunId(foldId, entry.id)]
+      : [],
+  );
+  return [foldId, ...steerFoldIds];
+}
+
 function steerFoldRunId(runId: RunId, steerEntryId: string): RunId {
   return RunId.make(`${runId}:steer:${steerEntryId}`);
 }
