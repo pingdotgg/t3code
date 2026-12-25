@@ -19,7 +19,6 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as RelayRuntime from "../../src/runtime.ts";
 
 export const TEST_RELAY_ISSUER = "https://relay.example.test";
-export const TEST_CLERK_AUDIENCE = "t3-code-relay";
 export const TEST_TUNNEL_DOMAIN = "tunnels.example.test";
 export const TEST_NAMESPACE = "dev-test";
 export const TEST_T3CHAT_BASE_URL = "https://t3.chat";

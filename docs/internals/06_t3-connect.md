@@ -1,6 +1,6 @@
 # T3 Connect
 
-T3 Connect uses Clerk for cloud identity. The relay manages environment links, bootstrap
+Hosted T3 Connect uses Clerk for cloud identity. The relay manages environment links, bootstrap
 credentials, and managed tunnel allocations. Regular HTTP and WebSocket traffic goes directly from
 clients to the environment's tunnel hostname—the relay Worker is not in the data path.
 
@@ -11,7 +11,13 @@ traces. Opt-in offline holding stores raw webhook requests in a per-link Durable
 ([`HookInboxObject.ts`](../../infra/relay/src/hooks/HookInboxObject.ts)) rather than Queues or
 Postgres because held requests need per-link ordering, retry timing, and larger payload limits.
 
-Deployment and Clerk configuration live in the [Connect setup runbook](../operations/02_connect-setup.md).
+The relay selects one [identity provider](../../infra/relay/src/auth/ConfiguredIdentity.ts) at
+deployment. Each provider verifies its own tokens and identifies which ones represent app sessions.
+Only sessions can be exchanged for DPoP access tokens. In the ID-token profile the CLI and app
+are the same registered client, so both receive sessions. In the access-token profile the CLI
+has a separate registration and cannot exchange its token. The HTTP API never retries an invalid
+token against a different provider. See the [Connect setup runbook](../operations/02_connect-setup.md)
+for the self-hosted OIDC option and client requirements.
 
 ## The relay is a trusted broker
 
@@ -132,7 +138,7 @@ the approval once, before the normal link operation. If that attempt fails, the 
 a new request. This keeps a past approval from restoring a link after the user removes it.
 
 Postgres caches verified address digests across Worker isolates for listing requests. A removed
-address can briefly show a request, so approve and reject always check Clerk again.
+address can briefly show a request, so approve and reject always check the identity provider again.
 
 A rejection, cancellation or early expiry must not refund the network’s daily budget. The relay
 uses a recipient-specific HMAC of the IPv4 address or IPv6 /64 so it can count repeat requests
@@ -148,7 +154,7 @@ owns the link and plan state; the relay stores no copy and queries T3 Chat only 
 its default cap for a new environment, failing closed to the default cap without disrupting existing
 slots.
 
-## OAuth traps
+## Clerk OAuth traps
 
 - Interactive clients use Clerk session-template JWTs; the headless CLI uses a public PKCE OAuth
   client with no secret. The relay must accept both.

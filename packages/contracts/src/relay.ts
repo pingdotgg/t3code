@@ -733,7 +733,7 @@ export class RelayEnvironmentPrincipal extends Context.Service<
 const RelayClientBearerAuthorization = HttpApiSecurity.http({ scheme: "bearer" }).pipe(
   HttpApiSecurity.annotate(
     OpenApi.Description,
-    "Clerk session or OAuth bearer token for the signed-in T3 Connect user.",
+    "Session or CLI bearer token for the signed-in T3 Connect user.",
   ),
 );
 
@@ -829,7 +829,7 @@ export const RelayWebClientId = "t3-web" as const;
 export const RelayDpopAccessTokenRequest = Schema.Struct({
   grant_type: Schema.Literal(RelayDpopTokenExchangeGrantType),
   subject_token: TrimmedNonEmptyString.annotate({
-    description: "Clerk bearer token for the signed-in cloud user.",
+    description: "App session token for the signed-in cloud user.",
   }),
   subject_token_type: Schema.Literal(RelayJwtSubjectTokenType),
   requested_token_type: Schema.Literal(RelayAccessTokenType),
@@ -874,6 +874,13 @@ export const RelayAuthorizationServerMetadata = Schema.Struct({
   token_endpoint_auth_methods_supported: Schema.Array(Schema.Literal("none")),
   dpop_signing_alg_values_supported: Schema.Array(Schema.Literal("ES256")),
   scopes_supported: Schema.Array(RelayDpopAccessTokenScope),
+});
+
+export const RelayServiceMetadata = Schema.Struct({
+  oidc: Schema.NullOr(
+    Schema.Struct({ issuer: TrimmedNonEmptyString, clientId: TrimmedNonEmptyString }),
+  ),
+  managedTunnels: Schema.Boolean,
 });
 
 export const RelayProtectedResourceMetadata = Schema.Struct({
@@ -1124,6 +1131,9 @@ const RelayMetadataGroup = HttpApiGroup.make("metadata")
     HttpApiEndpoint.get("authorizationServer", "/.well-known/oauth-authorization-server", {
       success: RelayAuthorizationServerMetadata,
     }).annotate(OpenApi.Summary, "Read OAuth authorization-server metadata"),
+    HttpApiEndpoint.get("service", "/.well-known/t3-relay", {
+      success: RelayServiceMetadata,
+    }).annotate(OpenApi.Summary, "Read relay sign-in settings"),
     HttpApiEndpoint.get("protectedResource", "/.well-known/oauth-protected-resource", {
       success: RelayProtectedResourceMetadata,
     }).annotate(OpenApi.Summary, "Read OAuth protected-resource metadata"),
@@ -1292,10 +1302,10 @@ export const RelayExchangeDpopAccessTokenEndpoint = HttpApiEndpoint.post(
     error: RelayAuthAndInternalErrors,
   },
 )
-  .annotate(OpenApi.Summary, "Exchange a Clerk token for a DPoP access token")
+  .annotate(OpenApi.Summary, "Exchange an app session token for a DPoP access token")
   .annotate(
     OpenApi.Description,
-    "Bootstrap endpoint. Send the DPoP proof JWT in the dpop header and the Clerk token in subject_token. The returned access token is bound to the proof key.",
+    "Bootstrap endpoint. Send the DPoP proof JWT in the dpop header and the app session token in subject_token. The returned access token is bound to the proof key.",
   );
 
 const RelayTokenGroup = HttpApiGroup.make("token")

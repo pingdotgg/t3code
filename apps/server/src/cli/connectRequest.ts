@@ -12,7 +12,7 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
 import * as EnvironmentKeys from "../cloud/environmentKeys.ts";
 import * as HostEnrollment from "../cloud/HostEnrollment.ts";
-import { hasCloudPublicConfig, relayUrlConfig } from "../cloud/publicConfig.ts";
+import { cliOidcSettings, hasCloudPublicConfig, relayUrlConfig } from "../cloud/publicConfig.ts";
 import * as ServerConfig from "../config.ts";
 import { isServerOwnershipHeld } from "../serverOwnership.ts";
 import { readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
@@ -114,6 +114,11 @@ export const requestHostEnrollment = Effect.fn("cli.connect.request_host")(funct
     return yield* Console.log(flags.json ? ALREADY_LINKED_JSON : ALREADY_LINKED);
   }
 
+  if (yield* cliOidcSettings) {
+    return yield* fail(
+      "This relay uses OIDC sign-in and cannot verify email requests. Run t3 connect link on this machine instead.",
+    );
+  }
   const installed = yield* acquireRelayClientForLink(
     yield* RelayClient.RelayClient,
     () => Effect.succeed(true),
