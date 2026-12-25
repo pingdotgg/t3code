@@ -4,6 +4,11 @@ import {
   type ComposerModelMentionOccurrence,
 } from "@t3tools/client-runtime/composer-model-mentions";
 import {
+  type ComposerTriggerSnapshot,
+  continueComposerTrigger,
+  sameComposerTrigger,
+} from "@t3tools/client-runtime/composer-editor/trigger-continuation";
+import {
   isProviderSkillUserInvocable,
   providerSkillInstructions,
   resolveProviderSkillsForCwd,
@@ -18,6 +23,7 @@ import type {
   ThreadPendingApproval,
   ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
+import { isBackgroundWorkRefusal } from "@t3tools/client-runtime/state/thread-execution";
 import { parseCodexFeedbackCommand } from "@t3tools/client-runtime/state/threads";
 import {
   pastedTextDisposition,
@@ -54,7 +60,6 @@ import {
 } from "@t3tools/shared/composerInlineTokens";
 import {
   type ComposerTrigger,
-  detectComposerTrigger,
   isClearComposerCommand,
   isForkComposerCommand,
   isTriggerAtPromptStart,
@@ -186,6 +191,7 @@ import { nextComposerTextSize } from "./composerTextSize.logic.ts";
 import {
   ComposerCommandMenu,
   type ComposerMenuEdit,
+  type ComposerMenuSettle,
   type ComposerSkillExpand,
   useComposerWorkspace,
 } from "./ComposerCommandMenu.tsx";
@@ -225,22 +231,14 @@ const EDITOR_FILL_LAYOUT = { flex: 1 } as const;
 
 type Selection = { readonly start: number; readonly end: number };
 
-function triggerAt(text: string, selection: Selection | null): ComposerTrigger | null {
+function triggerAt(
+  text: string,
+  selection: Selection | null,
+  previous: ComposerTriggerSnapshot | null,
+): ComposerTrigger | null {
   if (selection === null || selection.start !== selection.end) return null;
-  const trigger = detectComposerTrigger(text, selection.end);
+  const trigger = continueComposerTrigger({ previous, text, cursor: selection.end });
   return trigger !== null && !isInsideMarkdownCode(text, selection.end) ? trigger : null;
-}
-
-function sameTrigger(a: ComposerTrigger | null, b: ComposerTrigger | null): boolean {
-  return (
-    a === b ||
-    (a !== null &&
-      b !== null &&
-      a.kind === b.kind &&
-      a.query === b.query &&
-      a.rangeStart === b.rangeStart &&
-      a.rangeEnd === b.rangeEnd)
-  );
 }
 
 function RoundButton(props: {
@@ -628,6 +626,8 @@ export const Composer = memo(function Composer(props: {
     readonly approvals: ReadonlyArray<ThreadPendingApproval>;
     readonly onStop: () => void;
     readonly onResume: () => Promise<void>;
+    /** Background work refused a send, whose error says to press Stop. */
+    readonly onBackgroundWorkRefusal: () => void;
     /** The provider's predicted next prompt; a space typed into the empty composer inserts it. */
     readonly promptSuggestion: OrchestrationV2PromptSuggestion | null;
   };
@@ -683,6 +683,10 @@ export const Composer = memo(function Composer(props: {
     };
   });
   const selection = useRef<Selection | null>(null);
+  const trackedTrigger = useRef<{
+    readonly draftKey: string;
+    readonly snapshot: ComposerTriggerSnapshot;
+  } | null>(null);
   // Changes only when the `/`, `$` or `@` word under the caret does, not on every keystroke.
   const [trigger, setTrigger] = useState<ComposerTrigger | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -770,8 +774,14 @@ export const Composer = memo(function Composer(props: {
 
   const track = (text: string, range: Selection | null) => {
     selection.current = range;
-    const next = triggerAt(text, range);
-    setTrigger((current) => (sameTrigger(current, next) ? current : next));
+    const previous =
+      trackedTrigger.current?.draftKey === draftKey ? trackedTrigger.current.snapshot : null;
+    const next = triggerAt(text, range, previous);
+    trackedTrigger.current = {
+      draftKey,
+      snapshot: { text, cursor: range?.end ?? 0, trigger: next },
+    };
+    setTrigger((current) => (sameComposerTrigger(current, next) ? current : next));
   };
 
   const showDraft = (text: string, selectionStart = text.length, selectionEnd = selectionStart) => {
@@ -818,7 +828,16 @@ export const Composer = memo(function Composer(props: {
         (draftKey !== expectedDraftKey ||
           !navigation.isFocused() ||
           menuTrigger !== trigger ||
-          !sameTrigger(triggerAt(draftRef.current, selection.current), menuTrigger))
+          !sameComposerTrigger(
+            triggerAt(
+              draftRef.current,
+              selection.current,
+              trackedTrigger.current?.draftKey === draftKey
+                ? trackedTrigger.current.snapshot
+                : null,
+            ),
+            menuTrigger,
+          ))
       )
         return false;
       const result = replaceTextRange(
@@ -834,6 +853,16 @@ export const Composer = memo(function Composer(props: {
   const [menuEdit] = useState(() => {
     const edit: ComposerMenuEdit = (...args) => latestMenuEdit.current(...args);
     return edit;
+  });
+
+  const [menuSettle] = useState(() => {
+    const settle: ComposerMenuSettle = (from, to) => {
+      const tracked = trackedTrigger.current;
+      if (tracked === null || !sameComposerTrigger(tracked.snapshot.trigger, from)) return;
+      trackedTrigger.current = { ...tracked, snapshot: { ...tracked.snapshot, trigger: to } };
+      setTrigger(to);
+    };
+    return settle;
   });
 
   const latestReplaceDraft = useRef(replaceDraft);
@@ -1447,6 +1476,9 @@ export const Composer = memo(function Composer(props: {
         : result._tag === "Failure"
           ? failureText(result.cause)
           : null;
+    if (result?._tag === "Failure" && isBackgroundWorkRefusal(Cause.squash(result.cause))) {
+      props.run?.onBackgroundWorkRefusal();
+    }
     if (failure !== null) {
       setSentOverSuggestion(composerKey, null);
     } else {
@@ -1884,6 +1916,7 @@ export const Composer = memo(function Composer(props: {
         project={project}
         cwd={cwd}
         onEdit={menuEdit}
+        onSettle={menuSettle}
         onExpandSkill={menuExpandSkill}
         onAddSecret={canAddSecret ? addSecret : null}
       />
