@@ -287,7 +287,7 @@ interface ThreadState {
   turn: ActiveTurn | null;
   wake: CopilotWake | null;
   /** Work T3 gave up on is still winding down; its output belongs to no run. */
-  discarding: boolean;
+  discarding: "reply" | "reply-and-idle" | null;
   readonly droppedSteers: Set<string>;
   readonly agents: Map<string, CopilotSubagent>;
   /** Copilot can give a finished agent more work under the same id. */
@@ -1581,7 +1581,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         );
         if (settled || session === null) return;
         // Copilot reports no end when only a request was held, so nothing would lift this again.
-        if (wake.held.some((held) => held.type === "event")) state.discarding = true;
+        if (wake.held.some((held) => held.type === "event")) state.discarding = "reply-and-idle";
         yield* copilotCall("abort", () => session.abort()).pipe(
           Effect.ignore({ log: true }),
           Effect.forkIn(scope),
@@ -1704,12 +1704,20 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         if (event.agentId !== undefined) {
           return yield* handleAgentEvent(state, event.agentId, event);
         }
-        const clientTurnId = event.type === "user.message" ? event.data.clientTurnId : undefined;
+        const message = event.type === "user.message" ? event.data : undefined;
+        const clientTurnId = message?.clientTurnId;
         if (clientTurnId !== undefined && state.droppedSteers.delete(clientTurnId)) {
-          // T3 has already sent this message again, as a turn of its own.
-          const { session } = state;
-          state.discarding = true;
-          if (session !== null && state.turn === null) {
+          const { session, turn } = state;
+          if (turn?.prompted && !turn.compacting) {
+            if (message?.delivery !== "idle" && message?.delivery !== "queued") return;
+            // Copilot can drain the queue after the answer and emit just one idle for both.
+            if (message.delivery === "queued" && turn.lane.lastMessage !== null) {
+              state.discarding = "reply";
+              return;
+            }
+          }
+          state.discarding = "reply-and-idle";
+          if (session !== null && turn === null) {
             yield* copilotCall("abort", () => session.abort()).pipe(Effect.ignore({ log: true }));
           }
           return;
@@ -1726,8 +1734,9 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         }
         if (state.discarding) {
           const ownPrompt = clientTurnId !== undefined && clientTurnId === state.turn?.nativeTurnId;
-          if (ownPrompt || event.type === "assistant.idle") state.discarding = false;
-          if (!ownPrompt) return;
+          const sharedIdle = event.type === "assistant.idle" && state.discarding === "reply";
+          if (ownPrompt || event.type === "assistant.idle") state.discarding = null;
+          if (!ownPrompt && !sharedIdle) return;
         }
         if (state.turn !== null) return yield* handleTurnEvent(state, state.turn, event);
         const problem = state.wake === null ? sideProblem(event) : undefined;
@@ -2469,7 +2478,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             policy: input.runtimePolicy,
             turn: null,
             wake: null,
-            discarding: false,
+            discarding: null,
             droppedSteers: new Set(),
             agents: new Map(),
             finishedAgents: new Map(),
