@@ -106,6 +106,82 @@ describe("codexRateLimitsToLimits", () => {
       },
     ]);
   });
+
+  it("sets nextCreditId to the soonest-expiring available reset credit and omits it when unavailable", () => {
+    const exp1h = Math.floor(Date.parse("2026-07-18T11:00:00.000Z") / 1000);
+    const exp4h = Math.floor(Date.parse("2026-07-18T14:00:00.000Z") / 1000);
+    const exp10d = Math.floor(Date.parse("2026-07-28T10:00:00.000Z") / 1000);
+
+    expect(
+      codexRateLimitsToLimits({
+        checkedAt,
+        snapshot: {},
+        resetCredits: {
+          availableCount: 3,
+          credits: [
+            { id: "credit-redeemed", status: "redeemed", expiresAt: exp1h },
+            { id: "credit-10d", status: "available", expiresAt: exp10d },
+            { id: "credit-never", status: "available", expiresAt: null },
+            { id: "  credit-4h  ", status: "available", expiresAt: exp4h },
+          ],
+        },
+      }).resetCredits,
+    ).toEqual({
+      availableCount: 3,
+      nextExpiresAt: "2026-07-18T14:00:00.000Z",
+      nextCreditId: "credit-4h",
+    });
+
+    expect(
+      codexRateLimitsToLimits({
+        checkedAt,
+        snapshot: {},
+        resetCredits: { availableCount: 2, credits: null },
+      }).resetCredits,
+    ).toEqual({ availableCount: 2 });
+
+    expect(
+      codexRateLimitsToLimits({
+        checkedAt,
+        snapshot: {},
+        resetCredits: {
+          availableCount: 0,
+          credits: [{ id: "credit-4h", status: "available", expiresAt: exp4h }],
+        },
+      }).resetCredits,
+    ).toEqual({ availableCount: 0 });
+
+    expect(
+      codexRateLimitsToLimits({
+        checkedAt,
+        snapshot: {},
+        resetCredits: {
+          availableCount: 2,
+          credits: [
+            { id: "   ", status: "available", expiresAt: exp4h },
+            { id: "credit-10d", status: "available", expiresAt: exp10d },
+          ],
+        },
+      }).resetCredits,
+    ).toEqual({
+      availableCount: 2,
+      nextExpiresAt: "2026-07-18T14:00:00.000Z",
+    });
+
+    expect(
+      codexRateLimitsToLimits({
+        checkedAt,
+        snapshot: {},
+        resetCredits: {
+          availableCount: 1,
+          credits: [{ id: "credit-never", status: "available", expiresAt: null }],
+        },
+      }).resetCredits,
+    ).toEqual({
+      availableCount: 1,
+      nextCreditId: "credit-never",
+    });
+  });
 });
 
 describe("codexRateLimitsToUpdate", () => {

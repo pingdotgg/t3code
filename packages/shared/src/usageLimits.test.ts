@@ -23,6 +23,7 @@ import {
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
+import { resetCreditChoices } from "./usageLimitsCopy.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
 
@@ -1363,5 +1364,40 @@ describe("external usage links", () => {
     const presentations = managed({ status });
     expect(collectExternalUsageLinks(presentations)).toHaveLength(links);
     expect(collectLimitNotices(presentations)).toHaveLength(notices);
+  });
+});
+
+describe("resetCreditChoices", () => {
+  it("attaches nextCreditId for native inputs without altering hub or id-less inputs", () => {
+    const nativeInput = { instanceId: ProviderInstanceId.make("codex") };
+    const nextExpiresAt = "2026-09-03T16:00:00.000Z";
+
+    expect(
+      resetCreditChoices(
+        { availableCount: 2, nextExpiresAt, nextCreditId: "credit-4h" },
+        nativeInput,
+        now,
+      )[0]?.input,
+    ).toEqual({
+      instanceId: ProviderInstanceId.make("codex"),
+      creditId: "credit-4h",
+    });
+
+    expect(
+      resetCreditChoices({ availableCount: 2, nextExpiresAt }, nativeInput, now)[0]?.input,
+    ).toEqual(nativeInput);
+
+    const hubInput = {
+      sourceId: UsageLimitSourceId.make("hub"),
+      accountId: "acct-1",
+      creditId: "hub-credit",
+    };
+    expect(
+      resetCreditChoices(
+        { availableCount: 2, nextExpiresAt, nextCreditId: "other-credit" },
+        hubInput,
+        now,
+      )[0]?.input,
+    ).toEqual(hubInput);
   });
 });

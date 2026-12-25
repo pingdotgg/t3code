@@ -1054,4 +1054,261 @@ it.layer(layerTest)("CodexDriver", (it) => {
       }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
     }),
   );
+
+  it.effect("targets the displayed reset credit and pins creditId across unsettled retries", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const codexHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-reset-credit-" });
+      yield* fs.writeFileString(
+        path.join(codexHome, "models_cache.json"),
+        JSON.stringify({ fetched_at: "2099-01-01T00:00:00.000Z" }),
+      );
+      const exp1h = 1_796_003_600;
+      const exp4h = 1_796_014_400;
+      const exp10d = 1_796_864_000;
+      const exp23d = 1_797_987_200;
+      const makeCredit = (id: string, expiresAt: number | null) => ({
+        id,
+        status: "available",
+        grantedAt: exp1h,
+        expiresAt,
+        resetType: "codexRateLimits",
+      });
+
+      let currentCredits: {
+        readonly availableCount: number;
+        readonly credits: ReadonlyArray<ReturnType<typeof makeCredit>> | null;
+      } = {
+        availableCount: 2,
+        credits: [makeCredit("credit-10d", exp10d), makeCredit("credit-4h", exp4h)],
+      };
+      let failNextConsume = false;
+      const consumeCalls: Array<{
+        readonly idempotencyKey?: string;
+        readonly creditId?: string | null;
+      }> = [];
+      let pidCounter = 910_000;
+
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          if (!ChildProcess.isStandardCommand(command) || !command.args.includes("app-server")) {
+            const isVersion =
+              ChildProcess.isStandardCommand(command) && command.args.includes("--version");
+            const code = ChildProcessSpawner.ExitCode(isVersion ? 0 : 1);
+            return ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(1),
+              exitCode: Effect.succeed(code),
+              exitStatus: Effect.succeed({ _tag: "Exited", code } as const),
+              isRunning: Effect.succeed(false),
+              kill: () => Effect.void,
+              unref: Effect.succeed(Effect.void),
+              stdin: Sink.drain,
+              stdout: isVersion
+                ? Stream.make(new TextEncoder().encode("codex-cli 0.156.1\n"))
+                : Stream.empty,
+              stderr: Stream.empty,
+              all: Stream.empty,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            });
+          }
+          const output = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+          const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+          const close = Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0)).pipe(
+            Effect.andThen(Queue.end(output)),
+            Effect.asVoid,
+          );
+          yield* Effect.addFinalizer(() => close);
+          const send = (payload: unknown) =>
+            Queue.offer(output, new TextEncoder().encode(`${JSON.stringify(payload)}\n`));
+          pidCounter += 1;
+          return ChildProcessSpawner.makeHandle({
+            pid: ChildProcessSpawner.ProcessId(pidCounter),
+            exitCode: Deferred.await(exited),
+            exitStatus: Effect.map(Deferred.await(exited), (code) => ({ _tag: "Exited", code })),
+            isRunning: Effect.map(Deferred.isDone(exited), (done) => !done),
+            kill: () => close,
+            unref: Effect.succeed(Effect.void),
+            stdin: Sink.forEach((chunk: string | Uint8Array) =>
+              Effect.forEach(
+                (typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk))
+                  .split("\n")
+                  .filter(Boolean),
+                (line) => {
+                  const frame = JSON.parse(line) as {
+                    readonly id?: number;
+                    readonly method: string;
+                    readonly params?: {
+                      readonly idempotencyKey?: string;
+                      readonly creditId?: string | null;
+                    };
+                  };
+                  if (frame.id === undefined) return Effect.void;
+                  if (frame.method === "initialize") {
+                    return send({
+                      id: frame.id,
+                      result: {
+                        codexHome,
+                        platformFamily: "unix",
+                        platformOs: "linux",
+                        userAgent: "codex/test",
+                      },
+                    });
+                  }
+                  if (frame.method === "account/read") {
+                    return send({
+                      id: frame.id,
+                      result: {
+                        account: { type: "chatgpt", email: "user@example.com", planType: "plus" },
+                        requiresOpenaiAuth: true,
+                      },
+                    });
+                  }
+                  if (frame.method === "config/read") {
+                    return send({
+                      id: frame.id,
+                      result: { config: {}, origins: {}, layers: null },
+                    });
+                  }
+                  if (frame.method === "configRequirements/read") {
+                    return send({
+                      id: frame.id,
+                      result: { requirements: null },
+                    });
+                  }
+                  if (frame.method === "model/list") {
+                    return send({ id: frame.id, result: { data: [] } });
+                  }
+                  if (frame.method === "skills/list") {
+                    return send({ id: frame.id, result: { data: [] } });
+                  }
+                  if (frame.method === "plugin/installed") {
+                    return send({ id: frame.id, result: { marketplaces: [] } });
+                  }
+                  if (frame.method === "account/rateLimits/read") {
+                    return send({
+                      id: frame.id,
+                      result: {
+                        accountId: "ws-1",
+                        rateLimits: {
+                          limitId: "codex",
+                          planType: "plus",
+                          primary: { usedPercent: 100, resetsAt: exp4h, windowDurationMins: 300 },
+                        },
+                        rateLimitsByLimitId: null,
+                        rateLimitResetCredits: currentCredits,
+                      },
+                    });
+                  }
+                  if (frame.method === "account/rateLimitResetCredit/consume") {
+                    consumeCalls.push(frame.params ?? {});
+                    if (failNextConsume) {
+                      failNextConsume = false;
+                      return send({
+                        id: frame.id,
+                        error: { code: -32000, message: "temporary backend failure" },
+                      });
+                    }
+                    return send({ id: frame.id, result: { outcome: "reset" } });
+                  }
+                  return send({ id: frame.id, result: {} });
+                },
+                { discard: true },
+              ),
+            ),
+            stdout: Stream.fromQueue(output),
+            stderr: Stream.empty,
+            all: Stream.empty,
+            getInputFd: () => Sink.drain,
+            getOutputFd: () => Stream.empty,
+          });
+        }),
+      );
+
+      yield* Effect.gen(function* () {
+        const instance = yield* CodexDriver.create({
+          instanceId: ProviderInstanceId.make("codex-reset-credit"),
+          displayName: "Codex reset credit",
+          enabled: true,
+          environment: [],
+          config: { ...CodexDriver.defaultConfig(), homePath: codexHome },
+        }).pipe(
+          Effect.provideService(CodexHomeParentWatcher, silentParentWatcher),
+          Effect.provideService(HostProcess.Environment, { PATH: "" }),
+          Effect.provideServiceEffect(
+            ProviderLatestVersions.ProviderLatestVersions,
+            ProviderLatestVersions.make([["@openai/codex", "0.156.1"]]),
+          ),
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            watch: () => Stream.never,
+          }),
+        );
+
+        const initial = yield* instance.snapshot.refresh;
+        expect(initial.usageLimits?.resetCredits?.nextCreditId).toBe("credit-4h");
+
+        currentCredits = {
+          availableCount: 2,
+          credits: [makeCredit("credit-23d", exp23d), makeCredit("credit-10d", exp10d)],
+        };
+        yield* TestClock.adjust("1 second");
+        expect(yield* instance.consumeResetCredit!("credit-4h")).toBe("reset");
+        expect(consumeCalls[0]).toEqual({
+          idempotencyKey: expect.any(String),
+          creditId: "credit-4h",
+        });
+
+        yield* TestClock.adjust("1 second");
+        expect(yield* instance.consumeResetCredit!(undefined)).toBe("reset");
+        expect(consumeCalls[1]).toEqual({
+          idempotencyKey: expect.any(String),
+          creditId: "credit-10d",
+        });
+        expect(consumeCalls[1]?.idempotencyKey).not.toBe(consumeCalls[0]?.idempotencyKey);
+
+        failNextConsume = true;
+        const failed = yield* Effect.exit(instance.consumeResetCredit!(undefined));
+        expect(Exit.isFailure(failed)).toBe(true);
+        expect(consumeCalls[2]).toEqual({
+          idempotencyKey: expect.any(String),
+          creditId: "credit-10d",
+        });
+
+        currentCredits = {
+          availableCount: 1,
+          credits: [makeCredit("credit-23d", exp23d)],
+        };
+        yield* TestClock.adjust("1 second");
+        const refreshed = yield* instance.snapshot.refresh;
+        expect(refreshed.usageLimits?.resetCredits?.nextCreditId).toBe("credit-23d");
+
+        yield* TestClock.adjust("1 second");
+        expect(yield* instance.consumeResetCredit!("credit-23d")).toBe("reset");
+        expect(consumeCalls[3]).toEqual({
+          idempotencyKey: consumeCalls[2]?.idempotencyKey,
+          creditId: "credit-10d",
+        });
+
+        yield* TestClock.adjust("1 second");
+        expect(yield* instance.consumeResetCredit!(undefined)).toBe("reset");
+        expect(consumeCalls[4]).toEqual({
+          idempotencyKey: expect.any(String),
+          creditId: "credit-23d",
+        });
+        expect(consumeCalls[4]?.idempotencyKey).not.toBe(consumeCalls[3]?.idempotencyKey);
+
+        currentCredits = { availableCount: 1, credits: null };
+        yield* TestClock.adjust("1 second");
+        yield* instance.snapshot.refresh;
+        yield* TestClock.adjust("1 second");
+        expect(yield* instance.consumeResetCredit!(undefined)).toBe("reset");
+        expect(consumeCalls[5]).toEqual({
+          idempotencyKey: expect.any(String),
+        });
+        expect("creditId" in consumeCalls[5]!).toBe(false);
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+    }),
+  );
 });
