@@ -1,5 +1,3 @@
-import { useScratchProject } from "../../hooks/useScratchProject";
-import { usePrimaryEnvironmentId } from "../../state/environments";
 import { UsageOverviewMenu } from "../usage/UsageOverview";
 import {
   ArrowLeftIcon,
@@ -9,7 +7,6 @@ import {
   ChartNoAxesColumnIcon,
   ChevronDownIcon,
   SettingsIcon,
-  MessageCircleIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { memo } from "react";
@@ -25,7 +22,6 @@ import {
 } from "../../navigationHistory";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
-import { usePullRequestsSupported } from "../../state/environments";
 import { Button } from "../ui/button";
 import {
   resolveEnvironmentIdentificationPillLabel,
@@ -43,12 +39,10 @@ import {
   useSidebar,
 } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
-import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
@@ -186,19 +180,17 @@ function SidebarUtilityItem({
   icon,
   label,
   onClick,
-  disabled,
 }: {
   icon: ReactNode;
   label: string;
   onClick: () => void;
-  disabled?: boolean;
 }) {
   return (
     <SidebarMenuItem className="shrink-0">
       <Tooltip>
         <TooltipTrigger
           render={
-            <SidebarMenuButton aria-label={label} onClick={onClick} size="icon" disabled={disabled}>
+            <SidebarMenuButton aria-label={label} onClick={onClick} size="icon">
               {icon}
             </SidebarMenuButton>
           }
@@ -216,21 +208,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const isOnUtilityPage = useLocation({
     select: (location) => isSidebarUtilityPage(location.pathname),
   });
-  const pullRequestsSupported = usePullRequestsSupported();
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const { scratchEnvironmentId, startScratchThread } = useScratchProject();
-  const chatEnvironmentId = scratchEnvironmentId(primaryEnvironmentId);
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
     }
-  };
-  const handlePullRequestsClick = () => {
-    closeMobileSidebar();
-    void navigate({
-      to: "/pull-requests",
-      search: readPullRequestListPreferences(),
-    });
   };
   const handleSettingsClick = () => {
     closeMobileSidebar();
@@ -271,26 +252,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
       ) : (
         <>
           <SidebarUtilityItem
-            icon={<MessageCircleIcon />}
-            label="Chat"
-            disabled={chatEnvironmentId === null}
-            onClick={() => {
-              closeMobileSidebar();
-              if (chatEnvironmentId !== null) void startScratchThread(chatEnvironmentId);
-            }}
-          />
-          <SidebarUtilityItem
             icon={<SettingsIcon />}
             label="Settings"
             onClick={handleSettingsClick}
           />
-          {pullRequestsSupported ? (
-            <SidebarUtilityItem
-              icon={<PullRequestGlyph.pullRequest />}
-              label="Pull requests"
-              onClick={handlePullRequestsClick}
-            />
-          ) : null}
           <SidebarUtilityItem
             icon={<ChartNoAxesColumnIcon />}
             label="Usage"
