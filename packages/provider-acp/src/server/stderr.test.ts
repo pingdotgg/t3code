@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { sanitizeAcpStderrExcerpt } from "./stderr.ts";
+import { appendAcpStderrTail, sanitizeAcpStderrExcerpt } from "./stderr.ts";
 
 describe("AcpStderr", () => {
   it("redacts home paths, pairing URLs, and tokens from stderr excerpts", () => {
@@ -34,6 +34,8 @@ describe("AcpStderr", () => {
         "svc=sk-svcacct-abcdefghijklmnopqrstuvwxyz012345",
         "anthropic=sk-ant-api03-abcdefghijklmnopqrstuvwxyz012345",
         "Authorization: Basic dXNlcjpwYXNz",
+        "Authorization: Token plain-auth-value",
+        "Authorization:",
         "x-api-key: ant-api-key-value",
       ].join("\n"),
       "/Users/ada",
@@ -48,6 +50,7 @@ describe("AcpStderr", () => {
     expect(excerpt).not.toContain("sk-ant-api03-");
     expect(excerpt).not.toContain("abcdefghijklmnopqrstuvwxyz012345");
     expect(excerpt).not.toContain("dXNlcjpwYXNz");
+    expect(excerpt).not.toContain("plain-auth-value");
     expect(excerpt).not.toContain("ant-api-key-value");
   });
 
@@ -62,5 +65,15 @@ describe("AcpStderr", () => {
     );
 
     expect(excerpt).toBe("anthropic=[redacted]\nopenai=[redacted]");
+  });
+
+  it("redacts credentials in long output", () => {
+    const secret = "made-up-api-key-value";
+    const end = `\n${"x".repeat(4_000)}\nError: could not start`;
+    const output = `x-api-key: ${secret}${end}${"!".repeat(4_096 - end.length - 9)}`;
+    const excerpt = sanitizeAcpStderrExcerpt(appendAcpStderrTail("", output), "/Users/ada", {});
+
+    expect(excerpt).not.toContain("key-value");
+    expect(excerpt).toContain("Error: could not start");
   });
 });
