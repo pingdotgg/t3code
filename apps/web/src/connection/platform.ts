@@ -35,6 +35,7 @@ import {
 } from "@t3tools/contracts/ipc";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -46,8 +47,11 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import { APP_VERSION } from "../branding";
 import { getClientLabs, getClientTelemetryTier } from "../cloud/publicConfig";
+import { requestSessionStateEffect } from "../environments/primary/auth";
 import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
+import type { PrimaryEnvironmentHttpClient } from "../environments/primary/httpClient";
 import * as PrimaryEnvironmentHttpLayer from "../environments/primary/httpLayer";
+import { primaryHttpLayer } from "../lib/runtime";
 import {
   readPrimaryEnvironmentTarget,
   type PrimaryEnvironmentTarget,
@@ -424,6 +428,32 @@ const analyticsDevice = {
   ),
 };
 
+const PRIMARY_SESSION_CHECK_TIMEOUT = Duration.seconds(3);
+
+export const resolveDesktopPrimaryBearerToken = Effect.fn(
+  "web.connectionPlatform.primaryAuth.bearerToken",
+)(function* (httpLayer: Layer.Layer<PrimaryEnvironmentHttpClient> = primaryHttpLayer) {
+  // Replaces a token the server no longer accepts. The attempt itself reports a server that is down.
+  if (typeof window !== "undefined" && window.desktopBridge !== undefined) {
+    yield* requestSessionStateEffect.pipe(
+      Effect.provide(httpLayer),
+      Effect.timeoutOption(PRIMARY_SESSION_CHECK_TIMEOUT),
+      Effect.ignore,
+    );
+  }
+  const token = yield* Effect.tryPromise({
+    try: () => readDesktopPrimaryBearerToken(),
+    catch: (cause) =>
+      new ConnectionTransientError({
+        reason: "remote-unavailable",
+        ...translatableDetail(
+          msg`Could not load the desktop primary credential: ${{ cause: String(cause) }}`,
+        ),
+      }),
+  });
+  return Option.fromNullishOr(token);
+});
+
 const layerCapabilities = Layer.effectContext(
   Effect.sync(() => {
     const presentation = ClientCapabilities.ClientPresentation.of({
@@ -464,16 +494,7 @@ const layerCapabilities = Layer.effectContext(
       deviceId: Effect.succeedNone,
     });
     const primaryAuth = ClientCapabilities.PrimaryEnvironmentAuth.of({
-      bearerToken: Effect.tryPromise({
-        try: readDesktopPrimaryBearerToken,
-        catch: (cause) =>
-          new ConnectionTransientError({
-            reason: "remote-unavailable",
-            ...translatableDetail(
-              msg`Could not load the desktop primary credential: ${{ cause: String(cause) }}`,
-            ),
-          }),
-      }).pipe(Effect.map(Option.fromNullishOr)),
+      bearerToken: resolveDesktopPrimaryBearerToken(),
     });
     const ssh = ClientCapabilities.SshEnvironmentGateway.of({
       provision: Effect.fn("web.connectionPlatform.ssh.provision")(

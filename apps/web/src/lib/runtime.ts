@@ -46,6 +46,9 @@ const primaryHttpRuntime = ManagedRuntime.make(
   PrimaryEnvironmentHttpClient.layer.pipe(Layer.provide(PrimaryEnvironmentHttpLayer.layer)),
 );
 
+export const primaryHttpLayer: Layer.Layer<PrimaryEnvironmentHttpClient.PrimaryEnvironmentHttpClient> =
+  Layer.effectContext(primaryHttpRuntime.contextEffect);
+
 export type PrimaryHttpEffectRunner = <A, E>(
   effect: Effect.Effect<A, E, PrimaryEnvironmentHttpClient.PrimaryEnvironmentHttpClient>,
 ) => Promise<A>;

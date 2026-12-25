@@ -1,13 +1,18 @@
 import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type {
-  DesktopBridge,
-  DesktopSshEnvironmentBootstrap,
-  DesktopSshEnvironmentTarget,
+import {
+  PRIMARY_LOCAL_ENVIRONMENT_ID,
+  type DesktopBridge,
+  type DesktopSshEnvironmentBootstrap,
+  type DesktopSshEnvironmentTarget,
 } from "@t3tools/contracts/ipc";
 import { describe, expect, it } from "@effect/vitest";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as TestClock from "effect/testing/TestClock";
 import { afterEach, vi } from "vite-plus/test";
 import {
   ConnectionBlockedError,
@@ -21,9 +26,12 @@ import {
   nextRejectedSecondaryBootstrap,
   prepareDesktopSshEnvironment,
   provisionDesktopSshEnvironment,
+  resolveDesktopPrimaryBearerToken,
   secondaryRegistrationsToRetainAfterTopologyRead,
 } from "./platform.ts";
 import { APP_VERSION } from "../branding.ts";
+import * as PrimaryEnvironmentHttpClient from "../environments/primary/httpClient.ts";
+import * as PrimaryEnvironmentHttpLayer from "../environments/primary/httpLayer.ts";
 
 const TARGET: DesktopSshEnvironmentTarget = {
   alias: "devbox",
@@ -413,4 +421,78 @@ describe("desktop-local bearer cache across token changes", () => {
     ).toBe(true);
     expect(canReuseCachedPlatformRegistration(cached, "http://b|ws://b", 10_000)).toBe(false);
   });
+});
+
+describe("desktop primary bearer refresh", () => {
+  function installStalledSessionFetch() {
+    const requestSignal = Promise.withResolvers<AbortSignal>();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+        const signal = init?.signal;
+        if (signal) requestSignal.resolve(signal);
+        return new Promise<Response>((_resolve, reject) => {
+          signal?.addEventListener(
+            "abort",
+            () => reject(new DOMException("Aborted", "AbortError")),
+            { once: true },
+          );
+        });
+      }),
+    );
+    vi.stubGlobal("window", {
+      location: { origin: "t3code://app", href: "t3code://app/" },
+      desktopBridge: {
+        getLocalEnvironmentEnabled: () => true,
+        getLocalEnvironmentBootstraps: () => [
+          {
+            id: PRIMARY_LOCAL_ENVIRONMENT_ID,
+            label: "Local",
+            httpBaseUrl: "http://127.0.0.1:3773",
+            wsBaseUrl: "ws://127.0.0.1:3773",
+            bootstrapToken: "desktop-bootstrap-token",
+          },
+        ],
+        getLocalEnvironmentBearerToken: async () => "desktop-bearer-token",
+      } as unknown as DesktopBridge,
+    });
+    const httpLayer = PrimaryEnvironmentHttpClient.layer.pipe(
+      Layer.provide(PrimaryEnvironmentHttpLayer.layerForCurrentOrigin()),
+    );
+    return { requestSignal: requestSignal.promise, httpLayer };
+  }
+
+  it.effect(
+    "aborts a stalled session check after 3 seconds and still returns the bearer token",
+    () =>
+      Effect.gen(function* () {
+        const { requestSignal, httpLayer } = installStalledSessionFetch();
+        const pending = yield* Effect.forkChild(resolveDesktopPrimaryBearerToken(httpLayer), {
+          startImmediately: true,
+        });
+        const signal = yield* Effect.promise(() => requestSignal);
+        expect(signal.aborted).toBe(false);
+
+        yield* TestClock.adjust(Duration.seconds(3));
+        const token = yield* Fiber.join(pending);
+
+        expect(signal.aborted).toBe(true);
+        expect(token).toEqual(Option.some("desktop-bearer-token"));
+      }),
+  );
+
+  it.effect("aborts an in-flight session check when the reconnect fiber is interrupted", () =>
+    Effect.gen(function* () {
+      const { requestSignal, httpLayer } = installStalledSessionFetch();
+      const pending = yield* Effect.forkChild(resolveDesktopPrimaryBearerToken(httpLayer), {
+        startImmediately: true,
+      });
+      const signal = yield* Effect.promise(() => requestSignal);
+      expect(signal.aborted).toBe(false);
+
+      yield* Fiber.interrupt(pending);
+
+      expect(signal.aborted).toBe(true);
+    }),
+  );
 });
