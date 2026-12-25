@@ -140,7 +140,15 @@ const runForReal = (
           maxBytes,
           marker,
         ),
-        collectText(child.stderr, maxBytes, marker),
+        collectText(
+          input.onStderrChunk === undefined
+            ? child.stderr
+            : child.stderr.pipe(
+                Stream.tap((chunk) => Effect.sync(() => input.onStderrChunk?.(chunk))),
+              ),
+          maxBytes,
+          marker,
+        ),
         input.stdin === undefined
           ? Effect.void
           : Stream.run(Stream.encodeText(Stream.make(input.stdin)), child.stdin),
