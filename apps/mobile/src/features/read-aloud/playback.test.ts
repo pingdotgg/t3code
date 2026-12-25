@@ -33,7 +33,13 @@ vi.mock("expo-audio", () => ({
   AudioModule: { setAudioSessionOwner: vi.fn() },
   setAudioModeAsync: vi.fn(async () => {}),
   setIsAudioActiveAsync: vi.fn(async () => {}),
-  createAudioPlayer: vi.fn(),
+  createAudioPlayer: vi.fn(() => ({
+    play() {},
+    pause() {},
+    release() {},
+    addListener() {},
+    setActiveForLockScreen() {},
+  })),
 }));
 vi.mock("expo-file-system", () => ({
   Paths: { cache: "file:///cache" },
@@ -220,6 +226,59 @@ it.each(["ios", "android"] as const)("syncs system controls on %s", async (os) =
     await releaseAudioSession(recorder);
     unsubscribe();
   }
+});
+
+it("pauses and resumes a system voice from the lock screen", async () => {
+  vi.mocked(Speech.speak).mockReset();
+  vi.mocked(Speech.pause).mockClear();
+  vi.mocked(Speech.resume).mockClear();
+  const player = {
+    play: vi.fn(),
+    pause: vi.fn(),
+    release: vi.fn(),
+    setActiveForLockScreen: vi.fn(),
+    addListener:
+      vi.fn<(_event: string, listener: (status: Partial<AudioStatus>) => void) => void>(),
+  };
+  vi.mocked(createAudioPlayer).mockReturnValueOnce(
+    player as unknown as ReturnType<typeof createAudioPlayer>,
+  );
+  const reached = (status: string) => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const unsubscribe = readAloudController.subscribe(() => {
+      if (readAloudController.getSnapshot().status !== status) return;
+      unsubscribe();
+      resolve();
+    });
+    return promise;
+  };
+  const playing = reached("playing");
+  const run = readAloudController.start("system-controls", "reply", {
+    ...DEFAULT_READ_ALOUD_SETTINGS,
+    provider: "system",
+    backgroundPlayback: true,
+  });
+  try {
+    await playing;
+    expect(player.setActiveForLockScreen).toHaveBeenLastCalledWith(
+      true,
+      expect.anything(),
+      expect.anything(),
+    );
+    const statusChanged = player.addListener.mock.calls[0]![1];
+    statusChanged({ timeControlStatus: "playing" });
+    statusChanged({ timeControlStatus: "paused" });
+    expect(readAloudController.getSnapshot().status).toBe("paused");
+    expect(Speech.pause).toHaveBeenCalled();
+    const resumed = reached("playing");
+    statusChanged({ timeControlStatus: "playing" });
+    await resumed;
+    expect(Speech.resume).toHaveBeenCalledOnce();
+  } finally {
+    readAloudController.stop();
+    await run;
+  }
+  expect(player.setActiveForLockScreen).toHaveBeenLastCalledWith(false);
 });
 
 it("keeps a reply resumable when recording takes focus while playback activates", async () => {
