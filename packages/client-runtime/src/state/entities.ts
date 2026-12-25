@@ -1,6 +1,7 @@
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Schema from "effect/Schema";
+import { getShellArrayReplacementIndex } from "./shellReducer.ts";
 
 export class InvalidScopedProjectKeyError extends Schema.TaggedError<InvalidScopedProjectKeyError>()(
   "InvalidScopedProjectKeyError",
@@ -116,5 +117,14 @@ export function threadRefsEqual(
 }
 
 export function arrayElementsEqual<A>(left: ReadonlyArray<A>, right: ReadonlyArray<A>): boolean {
-  return left.length === right.length && left.every((value, index) => value === right[index]);
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  const replacedIndex = getShellArrayReplacementIndex(left, right);
+  if (replacedIndex !== undefined) {
+    return left[replacedIndex] === right[replacedIndex];
+  }
+  for (let i = 0; i < left.length; i += 1) {
+    if (left[i] !== right[i]) return false;
+  }
+  return true;
 }
