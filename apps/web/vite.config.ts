@@ -566,6 +566,42 @@ export default defineConfig(({ command, mode }) => {
       rolldownOptions: {
         input: ["index.html", "epub-preview.html"],
         output: {
+          // Keep the shell together when a lazy view shares lots of small modules with it.
+          // The boot guard runs before main. The standalone reader must not load the shell.
+          codeSplitting: {
+            groups: [
+              {
+                name: "boot",
+                test: /\/lib\/chunkReloadGuard\.ts$|vite\/(?:preload-helper|modulepreload-polyfill)/,
+              },
+              {
+                name: "reader",
+                tags: ["$initial"],
+                test: (id) => !/\/(?:bootstrap|bootError|epubPreviewMain)\.tsx?$|\.html$/.test(id),
+                includeDependenciesRecursively: false,
+              },
+              // Share common glyphs, leaving the full icon picker behind its own import.
+              {
+                name: "shared-icons",
+                test: /\/lucide-react\/dist\/esm\/icons\/[^/]+\.js$/,
+                minShareCount: 4,
+                includeDependenciesRecursively: false,
+              },
+              {
+                name: "icons",
+                test: /\/lucide-react\//,
+                entriesAware: true,
+                includeDependenciesRecursively: false,
+              },
+              // Only share viewer dependencies used by the same set of entry points.
+              {
+                name: "documents",
+                test: /\/components\/files\/(?:Office|Epub)Viewer\.tsx$/,
+                entriesAware: true,
+              },
+              { name: "shell", test: /\/src\/main\.tsx$/ },
+            ],
+          },
           // PDF.js resolves decoder modules and ICC data relative to wasmUrl.
           assetFileNames: (asset) =>
             asset.originalFileNames.some((path) => /[/\\]pdfjs-dist[/\\]wasm[/\\]/.test(path))

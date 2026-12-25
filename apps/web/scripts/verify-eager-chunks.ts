@@ -10,7 +10,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Command from "effect/cli/Command";
 
-// 20 on 2026-12-13; a stray import() once made it 30. Raise it only for a split you meant.
+// 15 on 2026-12-15; a stray import() once made it 30. Raise it only for a split you meant.
 const maxEagerChunks = 24;
 
 const Manifest = Schema.Record(
@@ -18,6 +18,7 @@ const Manifest = Schema.Record(
   Schema.Struct({
     file: Schema.String,
     imports: Schema.optional(Schema.Array(Schema.String)),
+    dynamicImports: Schema.optional(Schema.Array(Schema.String)),
   }),
 );
 type Manifest = typeof Manifest.Type;
@@ -61,7 +62,8 @@ export const eagerChunkFiles = Effect.fn("verifyEagerChunks.eagerChunkFiles")(fu
   manifest: Manifest,
 ) {
   const eager = new Set<string>();
-  const pending = ["src/main.tsx"];
+  // The boot entry dynamically imports the app; vite.config groups it under another chunk name.
+  const pending = ["index.html", ...(manifest["index.html"]?.dynamicImports ?? [])];
   for (let key = pending.pop(); key !== undefined; key = pending.pop()) {
     if (eager.has(key)) continue;
     const chunk = manifest[key];

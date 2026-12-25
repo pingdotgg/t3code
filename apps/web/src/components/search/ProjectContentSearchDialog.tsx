@@ -26,6 +26,7 @@ import { HighlightedSearchLine } from "./HighlightedSearchLine";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 interface ProjectContentSearchDialogProps {
+  readonly initialQuery?: string | undefined;
   readonly onOpenChange: (open: boolean) => void;
 }
 
@@ -84,6 +85,7 @@ const scrollSelectedRowIntoView = (row: HTMLElement | null) => {
 };
 
 function OpenContentSearchDialog(props: {
+  readonly initialQuery?: string | undefined;
   readonly onOpenChange: (open: boolean) => void;
   readonly target: ActiveProjectTarget;
 }) {
@@ -93,7 +95,7 @@ function OpenContentSearchDialog(props: {
   const messages = useMessages();
   const { resolvedTheme } = useTheme();
   const renderedAppearance = useRenderedAppearance();
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(props.initialQuery ?? "");
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [wholeWord, setWholeWord] = useState(false);
   const [useRegex, setUseRegex] = useState(false);
@@ -338,6 +340,7 @@ export function ProjectContentSearchDialog(props: ProjectContentSearchDialogProp
     <OpenContentSearchDialog
       key={`${target.environmentId}:${target.cwd}`}
       onOpenChange={props.onOpenChange}
+      initialQuery={props.initialQuery}
       target={target}
     />
   ) : (
