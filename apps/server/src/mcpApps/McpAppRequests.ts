@@ -101,6 +101,15 @@ const make = Effect.gen(function* () {
     return { app, providerThreadId: item.providerThreadId };
   });
 
+  const isCurrentAgent = (
+    thread: OrchestrationV2AppThread,
+    providerThread: OrchestrationV2ProviderThread,
+  ) =>
+    thread.deletedAt === null &&
+    thread.archivedAt === null &&
+    providerThread.id === thread.activeProviderThreadId &&
+    providerThread.providerInstanceId === thread.modelSelection.instanceId;
+
   /**
    * Undefined when nothing needs to start, or when the app's provider thread is no longer the
    * thread's current agent. A running process returns first: resolving the policy can run Git.
@@ -115,14 +124,7 @@ const make = Effect.gen(function* () {
     if (runtime !== undefined && (yield* runtime.mcpApps?.isOpen ?? Effect.succeed(true))) {
       return undefined;
     }
-    if (
-      thread.deletedAt !== null ||
-      thread.archivedAt !== null ||
-      providerThread.id !== thread.activeProviderThreadId ||
-      providerThread.providerInstanceId !== thread.modelSelection.instanceId
-    ) {
-      return undefined;
-    }
+    if (!isCurrentAgent(thread, providerThread)) return undefined;
     const { modelSelection } = thread;
     const runtimePolicy = yield* runtimePolicies.resolve({ thread, modelSelection });
     const target = { threadId: thread.id, modelSelection, runtimePolicy };
@@ -146,6 +148,9 @@ const make = Effect.gen(function* () {
           ? {}
           : { initialProviderItemIdentityVersion: itemIdentityVersion }),
       });
+      // An archive or agent change that committed before this session attached did not detach it.
+      const { thread: current } = yield* threadManagement.getThreadRecords(thread.id, []);
+      if (!isCurrentAgent(current, providerThread)) return undefined;
       resumed = yield* session.resumeThread({ ...target, providerThread });
     }
     if (session.mcpApps?.open !== undefined) {
