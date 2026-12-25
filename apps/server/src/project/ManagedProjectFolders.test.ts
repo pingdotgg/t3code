@@ -59,6 +59,7 @@ interface HarnessOptions {
   readonly projects?: (
     real: ProjectService.ProjectService["Service"],
   ) => ProjectService.ProjectService["Service"];
+  readonly databasePath?: string;
 }
 
 const layer = (baseDir: string, options?: HarnessOptions) =>
@@ -76,7 +77,11 @@ const layer = (baseDir: string, options?: HarnessOptions) =>
     Layer.provideMerge(WorkspacePaths.layer),
     Layer.provideMerge(layerGitWorkflow(options?.vcsProcess)),
     Layer.provideMerge(layerRealGit),
-    Layer.provideMerge(SqlitePersistence.layerMemory),
+    Layer.provideMerge(
+      options?.databasePath === undefined
+        ? SqlitePersistence.layerMemory
+        : SqlitePersistence.layerFromPath(options.databasePath),
+    ),
     Layer.provideMerge(ServerSettings.layerTest()),
     Layer.provideMerge(ServerConfig.layerTest(baseDir, baseDir)),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -214,6 +219,38 @@ it.effect("creates one Scratch project, even for concurrent first requests", () 
       });
     }),
   ),
+);
+
+it.effect("keeps the same Scratch project after the data folder moves", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-moved-home-" });
+    const oldBaseDir = path.join(home, "old");
+    const newBaseDir = path.join(home, "new");
+    yield* fileSystem.makeDirectory(oldBaseDir);
+    const ensure = ManagedProjectFolders.ManagedProjectFolders.pipe(
+      Effect.flatMap((scratch) => scratch.ensureScratchProject),
+    );
+    const before = yield* ensure.pipe(
+      Effect.provide(layer(oldBaseDir, { databasePath: path.join(oldBaseDir, "state.sqlite") })),
+    );
+
+    yield* fileSystem.rename(oldBaseDir, newBaseDir);
+
+    yield* Effect.gen(function* () {
+      const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
+      assert.equal((yield* ensure).projectId, before.projectId);
+      const folder = yield* scratch.folderForThread({
+        projectId: before.projectId,
+        threadId: ThreadId.make("thread-after-move"),
+        text: "Hello",
+      });
+      assert.equal(path.dirname(Option.getOrThrow(folder)), path.join(newBaseDir, "scratch"));
+    }).pipe(
+      Effect.provide(layer(newBaseDir, { databasePath: path.join(newBaseDir, "state.sqlite") })),
+    );
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 it.effect("gives each Scratch thread its own folder, named from its message", () =>
