@@ -13065,6 +13065,6 @@
   "7411bdeb7cecff5d": ["Déconnecter tous les autres clients sur ", ["environment"], " ?"],
   "a3ba97233cdeb61c": ["Déconnecter tous les autres clients sur ", ["count"], " environnements ?"],
   "5effc6199cade99e": ["Les liens d’autres machines cessent de fonctionner : ", ["machines"], "."],
-  "4b8b95120ee99346": ["On for", " ", { "i": 1, "v": "v" }],
-  "343afb7ee1b7a8ea": ["Off for", " ", { "i": 1, "v": "v" }]
+  "4b8b95120ee99346": ["Activé pour", " ", { "i": 1, "v": "v" }],
+  "343afb7ee1b7a8ea": ["Désactivé pour", " ", { "i": 1, "v": "v" }]
 }
