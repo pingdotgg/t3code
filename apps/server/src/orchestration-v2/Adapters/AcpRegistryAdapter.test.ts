@@ -582,26 +582,32 @@ describe("AcpRegistryAdapter", () => {
   );
 
   it.effect.each([
-    { stored: "loose", kind: "a mode the user picked", limited: false },
-    { stored: "ask", kind: "the agent's default mode, stored with another option", limited: true },
-  ])("limits Supervised after an unasked edit in $kind: $limited", ({ stored, limited }) =>
+    { stored: "loose", live: "loose", kind: "a mode the user picked", limited: false },
+    {
+      stored: "ask",
+      live: "ask",
+      kind: "the agent's default mode, stored with another option",
+      limited: true,
+    },
+    { stored: "loose", live: "auto", kind: "a mode the agent switched to itself", limited: true },
+  ])("limits Supervised after an unasked edit in $kind: $limited", ({ stored, live, limited }) =>
     Effect.gen(function* () {
+      const modeOption = (currentValue: string) => ({
+        id: "permission-mode",
+        name: "Mode",
+        category: "mode",
+        type: "select" as const,
+        currentValue,
+        options: ["ask", "loose", "auto"].map((value) => ({ value, name: value })),
+      });
       const reg = yield* openRegistryHarness({
         settings: { source: "local", commandPath: "/opt/bin/some-agent", commandArgs: ["acp"] },
         storedOptions: [{ id: "permission-mode", value: stored }],
         runtime: {
           initializeResult: defaultAcpInitializeResult(),
-          configOptions: [
-            {
-              id: "permission-mode",
-              name: "Mode",
-              category: "mode",
-              type: "select",
-              currentValue: "ask",
-              options: ["ask", "loose"].map((value) => ({ value, name: value })),
-            },
-          ],
+          configOptions: [modeOption("ask")],
           onPrompt: emitPrompt(
+            { sessionUpdate: "config_option_update", configOptions: [modeOption(live)] },
             u.tool("edit", { title: "Edit a.ts", kind: "edit", status: "completed" }),
           ),
         },
@@ -613,6 +619,47 @@ describe("AcpRegistryAdapter", () => {
       );
       assert.equal(yield* reg.editsWithoutAsking(), limited);
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each([
+    { decision: "accept", notices: 1 },
+    { decision: "acceptForSession", notices: 0 },
+  ] as const)(
+    "counts a subagent's request for the main session only on $decision: $notices",
+    ({ decision, notices }) =>
+      Effect.gen(function* () {
+        const reg = yield* openRegistryHarness({
+          settings: { source: "local", commandPath: "/opt/bin/some-agent", commandArgs: ["acp"] },
+          runtime: {
+            initializeResult: defaultAcpInitializeResult(),
+            onPrompt: (_p, _o, ctrl) =>
+              Effect.gen(function* () {
+                yield* ctrl.requestPermission({
+                  sessionId: "child-1",
+                  toolCall: { toolCallId: "edit-1", title: "Edit a.ts", kind: "edit" },
+                  options: [
+                    { optionId: "once", name: "Once", kind: "allow_once" },
+                    { optionId: "always", name: "Always", kind: "allow_always" },
+                  ],
+                });
+                yield* emit(
+                  ctrl,
+                  u.tool("edit-1", { title: "Edit b.ts", kind: "edit", status: "completed" }),
+                );
+                return END_TURN;
+              }),
+          },
+        });
+        const asking = yield* reg.thread.startTurn("edit");
+        const request = yield* asking.awaitRequest();
+        yield* asking.respond({ requestId: request.id, decision });
+        assert.equal((yield* asking.awaitTerminal()).status, "completed");
+        assert.lengthOf(
+          reg.harness.turnItems().filter((item) => item.type === "system_notice"),
+          notices,
+        );
+        assert.equal(yield* reg.editsWithoutAsking(), notices === 1);
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("does not mind unasked edits in Full access", () =>

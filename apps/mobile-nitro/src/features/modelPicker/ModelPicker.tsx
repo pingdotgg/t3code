@@ -162,6 +162,12 @@ const NO_PROJECT = Atom.make(null);
 const NO_SETTINGS = Atom.make<ComposerSettings>({});
 const NO_RUNTIME_MODE_LIMITS = Atom.make(AsyncResult.initial<never, never>(false));
 
+/** The native menu does not say when it opens, so the open sheet keeps its answer fresh. */
+const openSheetRuntimeModeLimits = Atom.family(
+  (query: ReturnType<typeof serverEnvironment.providerRuntimeModeLimits>) =>
+    query.pipe(Atom.withRefresh("5 seconds")),
+);
+
 /** What the composer chip shows: the model's short name and its reasoning effort. */
 export function useModelSummary(ref: ThreadRef) {
   const m = useMessages();
@@ -715,10 +721,12 @@ function ModelPickerContent() {
   const runtimeModeLimits = AsyncResult.getOrElse(
     useAtomValue(
       presented && target !== null && current !== null && cwd
-        ? serverEnvironment.providerRuntimeModeLimits({
-            environmentId: target.environmentId,
-            input: { instanceId: current.selection.instanceId, cwd },
-          })
+        ? openSheetRuntimeModeLimits(
+            serverEnvironment.providerRuntimeModeLimits({
+              environmentId: target.environmentId,
+              input: { instanceId: current.selection.instanceId, cwd },
+            }),
+          )
         : NO_RUNTIME_MODE_LIMITS,
     ),
     () => null,

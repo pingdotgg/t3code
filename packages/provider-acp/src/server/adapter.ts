@@ -6740,7 +6740,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             return;
           }
           editApproval = "skipped";
-          const modes = yield* Ref.get(configuredModes);
+          const modes = yield* readModes;
           // Clients store every option once one is changed, so a stored default is not a pick.
           const modePicked = (yield* Ref.get(activeSelection))?.options?.some(
             (option) =>
@@ -9401,16 +9401,24 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 yield* userInput.acknowledgeNativeResponse;
                 return response ?? ({ outcome: { outcome: "cancelled" } } as const);
               }
-              if (flavor.onEditApprovalObserved !== undefined && editApproval !== "asked") {
+              const fromMainSession = params.sessionId === (yield* Ref.get(activeSessionId));
+              const asksForEdit =
+                params.toolCall.kind != null && isAcpMutationKind(params.toolCall.kind);
+              if (
+                fromMainSession &&
+                flavor.onEditApprovalObserved !== undefined &&
+                editApproval !== "asked"
+              ) {
                 permissionToolCallIds.add(params.toolCall.toolCallId);
               }
-              if (params.toolCall.kind != null && isAcpMutationKind(params.toolCall.kind)) {
-                editApproval = "asked";
+              if (asksForEdit) {
+                if (fromMainSession) editApproval = "asked";
                 yield* (
                   flavor.onEditApprovalObserved?.(true, latestRuntimePolicy.cwd ?? process.cwd()) ??
                   Effect.void
                 );
               } else if (
+                fromMainSession &&
                 params.toolCall.kind === "other" &&
                 params.toolCall.toolCallId === transportRequestId
               ) {
@@ -9532,6 +9540,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 !offeredOptions.some((option) => option.decision === "acceptForSession")
                   ? "accept"
                   : answered;
+              // A subagent's session-wide grant can cover the main session's edits too.
+              if (asksForEdit && decision === "acceptForSession") editApproval = "asked";
               if (decision === "accept" || decision === "acceptForSession") {
                 clientPolicyGrants.recordApproval({
                   toolKind: parsedPermission.kind,
