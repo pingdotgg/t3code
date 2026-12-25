@@ -1060,7 +1060,9 @@ function EditableFileSurface({
   );
   const [editedContents, setEditedContents] = useState<string | null>(null);
   if (contents !== (editedContents ?? externalFile.contents)) {
-    setExternalFile(editableFileContents(environmentId, cwd, relativePath, contents));
+    // An updater: the editor reloads on a new object, and the compiler would reuse the last one
+    // for a file changed back to what it was before the edits.
+    setExternalFile(() => editableFileContents(environmentId, cwd, relativePath, contents));
     setEditedContents(null);
     // A reload from disk can remove the line a comment draft sits on; the draft would stay
     // hidden yet keep line selection and the comment button off for the whole file.

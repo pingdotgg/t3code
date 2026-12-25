@@ -1081,8 +1081,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     now: new Date().toISOString(),
   }));
   if (snoozeGateClock.key !== snoozeGateKey) {
-    // oxlint-disable-next-line react/purity -- Reseeds the snooze gate clock only in the render-phase adjustment that runs when the thread changes.
-    setSnoozeGateClock({ key: snoozeGateKey, now: new Date().toISOString() });
+    // An updater: the compiler would cache the first clock reading for the life of the row.
+    setSnoozeGateClock(() => ({ key: snoozeGateKey, now: new Date().toISOString() }));
   }
   const snoozeGateNow = snoozeGateClock.now;
   const snoozeGateExpiryMs = hasQueuedTurnStart(thread, { now: snoozeGateNow })

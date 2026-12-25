@@ -1,4 +1,4 @@
-import { DEFAULT_THEMES, preloadHighlighter } from "@pierre/diffs";
+import { DEFAULT_THEMES, disposeHighlighter, preloadHighlighter } from "@pierre/diffs";
 import {
   EnvironmentId,
   ThreadId,
@@ -9,7 +9,7 @@ import { AsyncResult } from "effect/reactivity";
 import JSZip from "jszip";
 import { StrictMode, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { cdp, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import appCss from "~/index.css?inline";
@@ -469,6 +469,42 @@ describe("source file focus", () => {
     );
     expect(state.optimistic?.contents ?? "const server = 2;\n").toBe("const server = 2;\n");
     expect(editor()?.textContent).toContain("server = 2");
+  });
+
+  it("drops unsaved text when the disk file returns to what it was before the edits", async () => {
+    using _settings = setup();
+    // The workers use the app's highlighter, and a page has one kind at a time.
+    await disposeHighlighter();
+    onTestFinished(disposeHighlighter);
+    const { DiffWorkerPoolProvider } = await vi.importActual<
+      typeof import("~/components/DiffWorkerPoolProvider")
+    >("~/components/DiffWorkerPoolProvider");
+    const file = (contents: string) => {
+      state.optimistic = null;
+      state.file = {
+        relativePath: "server.ts",
+        contents,
+        byteLength: contents.length,
+        truncated: false,
+      };
+      return <DiffWorkerPoolProvider>{filePreview("server.ts")}</DiffWorkerPoolProvider>;
+    };
+    const editor = () =>
+      [...document.querySelectorAll("*")]
+        .map((element) => element.shadowRoot?.querySelector<HTMLElement>("[data-content]"))
+        .find((content) => content != null);
+
+    await using screen = await render(file("const server = 1;\n"));
+    await vi.waitFor(() => expect(editor()?.textContent).toContain("server = 1"));
+    await screen.rerender(file("const server = 2;\n"));
+    await vi.waitFor(() => expect(editor()?.textContent).toContain("server = 2"));
+    await vi.waitFor(() => expect(editor()?.getAttribute("contenteditable")).toBe("true"));
+    await userEvent.click(editor()!);
+    await userEvent.keyboard("{Control>}{Home}{/Control}x");
+    await vi.waitFor(() => expect(editor()?.textContent).toContain("xconst server"));
+
+    await screen.rerender(file("const server = 2;\n"));
+    await vi.waitFor(() => expect(editor()?.textContent).not.toContain("xconst server"));
   });
 
   it("does not rewrite a file with mixed line endings reloaded from disk", async () => {

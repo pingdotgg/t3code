@@ -20,7 +20,8 @@ export function useEnvironmentStateHeldFor(environmentId: EnvironmentId | null, 
     deadline: deadlineAfter(delayMs),
   }));
   if (held.environmentId !== environmentId) {
-    setHeld({ environmentId, deadline: deadlineAfter(delayMs) });
+    // An updater: the compiler caches a value read from the clock during render, and would reuse it.
+    setHeld(() => ({ environmentId, deadline: deadlineAfter(delayMs) }));
   }
   const elapsed = useDeadlinePassed(held.environmentId === null ? null : held.deadline);
   return environmentId !== null && held.environmentId === environmentId && elapsed;

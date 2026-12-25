@@ -1,4 +1,4 @@
-import { createRef } from "react";
+import { createRef, useState } from "react";
 import { describe, expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -14,6 +14,35 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "./dialog";
+
+describe("controlled dialog return focus", () => {
+  it("returns focus to whichever button opened it, each time", async () => {
+    function Settings() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <Button onClick={() => setOpen(true)}>Edit first</Button>
+          <Button onClick={() => setOpen(true)}>Edit second</Button>
+          <Dialog open={open} onOpenChange={setOpen}>
+            <DialogPopup>
+              <DialogTitle>Edit</DialogTitle>
+              <DialogClose>Done</DialogClose>
+            </DialogPopup>
+          </Dialog>
+        </>
+      );
+    }
+    await using _screen = await render(<Settings />);
+    for (const name of ["Edit first", "Edit second"]) {
+      const opener = page.getByRole("button", { name });
+      await act(() => opener.element().focus());
+      await userEvent.keyboard("{Enter}");
+      await expect.element(page.getByRole("button", { name: "Done", exact: true })).toHaveFocus();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(opener).toHaveFocus();
+    }
+  });
+});
 
 describe("dialog initial focus", () => {
   it.each([
