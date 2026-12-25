@@ -22,7 +22,7 @@ function offsetBy(y: number) {
   }
   return offset;
 }
-type Row = Exclude<SidebarListItem, { kind: "marker" }>;
+type Row = Exclude<SidebarListItem, { kind: "marker" | "group-end" }>;
 type Layout = Parameters<SortingStrategy>[0];
 const isShelfHeader = (item: SidebarListItem | undefined) =>
   item?.kind === "marker" &&
@@ -32,6 +32,48 @@ const isShelfHeader = (item: SidebarListItem | undefined) =>
 
 const endsSection = (item: SidebarListItem) =>
   item.kind === "marker" && (item.marker === "pinned-divider" || isShelfHeader(item));
+
+/**
+ * A group's end line has no height, and nearest-centre gives it room on both sides. That would
+ * move a row sooner than a row with no line next to it moves. So the line has room on one side:
+ * half a member row past it, on the far side from where the drag began. From below it starts
+ * where the last member is nearer than the row under it, which is where that row moved before.
+ */
+function groupEndOver(
+  items: readonly SidebarListItem[],
+  source: Row,
+  { droppableRects: rects, collisionRect }: Parameters<CollisionDetection>[0],
+  nearest: string,
+): string {
+  const from = items.indexOf(source);
+  const index = items.findIndex((item) => sidebarListItemId(item) === nearest);
+  const isEnd = (at: number) => items[at]?.kind === "group-end";
+  // The line itself, or the row next to it on the far side from the source.
+  const end = isEnd(index)
+    ? index
+    : isEnd(index - 1) && from < index - 1
+      ? index - 1
+      : isEnd(index + 1) && from > index + 1
+        ? index + 1
+        : -1;
+  const last = items[end - 1];
+  const line = end < 0 ? undefined : rects.get(sidebarListItemId(items[end]!))?.top;
+  const lastRect = last && rects.get(sidebarListItemId(last));
+  if (!last || line === undefined || !lastRect) return nearest;
+  const below = from > end;
+  const y = collisionRect.top + collisionRect.height / 2;
+  if (end !== index) {
+    const past = (y - line) * (below ? -1 : 1);
+    return past < lastRect.height / 2 ? sidebarListItemId(items[end]!) : nearest;
+  }
+  if (!below) return y < line ? sidebarListItemId(last) : nearest;
+  const next = items.slice(end + 1).find((item) => rects.has(sidebarListItemId(item)));
+  const nextRect = next && rects.get(sidebarListItemId(next));
+  if (!next || !nextRect) return nearest;
+  const middle = (rect: { top: number; height: number }) => rect.top + rect.height / 2;
+  const start = Math.max(line, (middle(lastRect) + middle(nextRect)) / 2);
+  return y > start ? sidebarListItemId(next) : nearest;
+}
 
 /**
  * The row a dragged group is over. A heading and its member rows move as one block, which can be
@@ -54,6 +96,7 @@ function groupDragOver(
     height = Math.max(height, (rects.get(item.key)?.bottom ?? home.bottom) - home.top);
     item = items[++end];
   }
+  if (items[end]?.kind === "group-end") end += 1;
   const up = collisionRect.top < home.top;
   const edge = collisionRect.top + (up ? 0 : height);
   // The rows whose middle the edge crossed, nearest first.
@@ -61,6 +104,7 @@ function groupDragOver(
   for (let index = up ? start - 1 : end; index >= 0 && index < items.length; index += up ? -1 : 1) {
     const item = items[index]!;
     if (endsSection(item)) break;
+    if (item.kind === "group-end") continue;
     const id = sidebarListItemId(item);
     const rect = rects.get(id);
     if (!rect) continue;
@@ -121,7 +165,8 @@ export function createSidebarCollisionDetection(
   return (args) => {
     const { active, pointerCoordinates: pointer, droppableRects: rects, collisionRect } = args;
     const source = items?.find(
-      (item): item is Row => item.kind !== "marker" && item.key === active.id,
+      (item): item is Row =>
+        item.kind !== "marker" && item.kind !== "group-end" && item.key === active.id,
     );
     const boundary = args.droppableContainers
       .find((container) => container.id === dividerId)
@@ -172,6 +217,8 @@ export function createSidebarCollisionDetection(
     }
     nearest ??= closestCenter(args)[0]?.id;
     if (nearest === undefined) return [];
+    if (items && source?.kind === "thread")
+      nearest = groupEndOver(items, source, args, String(nearest));
     if (nearest === active.id) return [{ id: nearest }];
     return [{ id: valid(String(nearest)) ? nearest : active.id }];
   };
@@ -197,7 +244,8 @@ export function createSidebarSortingStrategy(input: {
   function project({ rects, activeIndex, overIndex }: Layout) {
     const active = items[activeIndex];
     const over = items[overIndex] ?? active;
-    if (!active || active.kind === "marker" || !over || !rects[0]) return [];
+    if (!active || active.kind === "marker" || active.kind === "group-end" || !over || !rects[0])
+      return [];
     const target = resolveSidebarDropTarget(items, active.key, sidebarListItemId(over));
     if (!target) return [];
     // A heading drags its members with it.
@@ -226,6 +274,7 @@ export function createSidebarSortingStrategy(input: {
         }
         continue;
       }
+      if (item.kind === "group-end") continue;
       if (item.kind === "thread" && item.hidden) continue;
       // Rows under a group heading have their own height.
       if (item.kind === "thread" && item.group === undefined) {

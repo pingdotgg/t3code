@@ -310,6 +310,7 @@ import {
 } from "./sidebar/SidebarProjectFolderHeader";
 import {
   SidebarDragBoundary,
+  SidebarGroupEnd,
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
@@ -2546,6 +2547,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             // A collapsed group keeps the open thread's row, so the user can see where they are.
             ...(outline.collapsed && key !== routeRowThreadKey ? { hidden: true } : {}),
           },
+          ...(!outline.collapsed &&
+          (section === "pinned" || section === "active") &&
+          outline.members.at(-1) === thread
+            ? [{ kind: "group-end" as const, key: `${outline.id}:end`, section, group }]
+            : []),
         ];
       });
     // Boring mode keeps a pinned open project or one the user filtered to, so it can start a thread.
@@ -2722,26 +2728,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (thread === undefined || listed === undefined) return null;
     // An unpinned member of a pinned group lists under Pinned. A drop there pins it.
     const source = listed === "pinned" && thread.pinnedAt == null ? "active" : listed;
-    const plan = planSidebarThreadDrop({
-      activeKey,
-      activeSection: source,
-      activePinned: thread.pinnedAt != null,
-      activeSettled: thread.settledOverride === "settled",
-      supportsSettlement: serverConfigs.has(thread.environmentId),
-      target,
-      pinnedOrder: pinnedKeys,
-      pinnedKeysById,
-      reorderableKeys,
-      activeOrder: activeKeys,
-      activeKeysById,
-    });
-    // A pin with no key goes to the top of Pinned, and the thread's group would go with it.
-    if (
-      (listed === "pinned" || target.group !== null) &&
-      plan.kind === "pin" &&
-      plan.orderKey === undefined
-    )
-      return null;
     const from = thread.group?.id ?? null;
     const to = target.group === null ? null : groupOutlinesByGroup.get(target.group)?.group;
     // A thread that comes back from Snoozed or Settled keeps its group wherever it lands.
@@ -2753,6 +2739,28 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       !readEnvironmentThreadGroupsEnabled(thread.environmentId)
         ? undefined
         : { from, to };
+    const plan = planSidebarThreadDrop({
+      activeKey,
+      activeSection: source,
+      activePinned: thread.pinnedAt != null,
+      activeSettled: thread.settledOverride === "settled",
+      supportsSettlement: serverConfigs.has(thread.environmentId),
+      changesGroup: group !== undefined,
+      target,
+      pinnedOrder: pinnedKeys,
+      pinnedKeysById,
+      reorderableKeys,
+      unpinnedKeys: new Set(pinnedKeys.filter((key) => threadByKey.get(key)?.pinnedAt == null)),
+      activeOrder: activeKeys,
+      activeKeysById,
+    });
+    // A pin with no key goes to the top of Pinned, and the thread's group would go with it.
+    if (
+      (listed === "pinned" || target.group !== null) &&
+      plan.kind === "pin" &&
+      plan.orderKey === undefined
+    )
+      return null;
     if (plan.kind === "none") {
       // No plan also means the order could not be written. Only a drop that keeps the order and
       // leaves the group's first place alone can change the group with no key write.
@@ -2762,6 +2770,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         group === undefined ||
         target.section !== source ||
         target.heir !== undefined ||
+        // Below other members, only a key after theirs keeps the thread there.
+        (target.above?.length ?? 0) > 0 ||
         order.length !== current.length ||
         order.some((key, index) => key !== current[index])
       )
@@ -4288,6 +4298,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             }}
                           />,
                         );
+                        continue;
+                      }
+                      if (item.kind === "group-end") {
+                        if (projectFolders === null || item.section !== "active")
+                          items.push(<SidebarGroupEnd key={item.key} id={item.key} />);
                         continue;
                       }
                       if (item.kind === "thread") {
