@@ -9,9 +9,10 @@ import type {
   OrchestrationV2NativeChildStep,
   OrchestrationV2NativeChildWork,
 } from "@t3tools/contracts/orchestrationV2";
-import type {
-  AcpPromptBackgroundActivity,
-  AcpSubagentTranscriptEntry,
+import {
+  acpToolCallDiffPatch,
+  type AcpPromptBackgroundActivity,
+  type AcpSubagentTranscriptEntry,
 } from "@t3tools/provider-acp/server/adapter";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
 import * as DateTime from "effect/DateTime";
@@ -528,7 +529,7 @@ function isTruncatedTranscriptArg(
   const value = rawArgs[key];
   if (typeof value !== "string") return false;
   if (Option.isSome(decodeArgument(value))) return false;
-  return TRUNCATION_MARKER.test(value) || /^["[{]/u.test(value.trimStart());
+  return TRUNCATION_MARKER.test(value);
 }
 
 function hasTruncatedEditArgs(call: NonNullable<TranscriptStep["tool_calls"]>[number]): boolean {
@@ -592,7 +593,9 @@ function transcriptEditDiffContent(
       const newText = rawStringField(record, EDIT_NEW_TEXT_KEYS);
       if (oldText === undefined || newText === undefined) return omitted;
       if (oldText !== newText) {
-        entries.push({ type: "diff", path: targetPath, oldText, newText });
+        const entry = { type: "diff" as const, path: targetPath, oldText, newText };
+        if (acpToolCallDiffPatch([entry]) === undefined) return omitted;
+        entries.push(entry);
       }
     }
     return entries.length > 0 ? entries : omitted;
@@ -602,14 +605,13 @@ function transcriptEditDiffContent(
   const newText = rawStringField(rawInput, EDIT_NEW_TEXT_KEYS);
   if (newText === undefined) return omitted;
   if (oldText !== undefined && oldText === newText) return omitted;
-  return [
-    {
-      type: "diff",
-      path: targetPath,
-      ...(oldText === undefined ? {} : { oldText }),
-      newText,
-    },
-  ];
+  const entry = {
+    type: "diff" as const,
+    path: targetPath,
+    ...(oldText === undefined ? {} : { oldText }),
+    newText,
+  };
+  return acpToolCallDiffPatch([entry]) === undefined ? omitted : [entry];
 }
 
 function transcriptToolCallToAcpState(input: {
@@ -992,13 +994,15 @@ export function transcriptToSubagentEntries(
         index = cursor - 1;
 
         const fullCalls = options.fullToolCallsByStep?.get(step.step_index);
+        const matchingFullCalls =
+          fullCalls !== undefined && fullCalls.length === calls.length ? fullCalls : undefined;
         for (let callIndex = 0; callIndex < calls.length; callIndex += 1) {
           const compactCall = calls[callIndex]!;
-          const fullCall = fullCalls?.[callIndex];
+          const fullCall = matchingFullCalls?.[callIndex];
           const call =
             fullCall !== undefined &&
             fullCall.name === compactCall.name &&
-            EDIT_TOOL_NAMES.has(compactCall.name.trim().toLowerCase())
+            hasTruncatedEditArgs(compactCall)
               ? fullCall
               : compactCall;
           const resultStep = resultSteps[callIndex];
