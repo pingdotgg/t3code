@@ -177,7 +177,6 @@ import { ProviderSubagentBar } from "./ProviderSubagentBar.tsx";
 import { PendingApprovalCard } from "./RequestCards.tsx";
 import {
   ThreadAgentsScreen,
-  ThreadInlineWorkflowCards,
   ThreadStatusPills,
   useThreadHasSubagents,
 } from "./ThreadAgentsScreen.tsx";
@@ -766,6 +765,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   }
   const showBackgroundWork = useCallback(() => setAccessory("background"), []);
   const hideAccessory = useCallback(() => setAccessory(null), []);
+  // Kept out of activityMenuItems: the inspector preview's menu omits Agents, as apps/mobile does.
+  const agentsMenuItems = hasSubagents
+    ? [{ id: "thread-agents", title: m(msg("Agents")), icon: "person.2", onPress: openAgents }]
+    : [];
   const activityMenuItems = [
     ...(canShowSideChats
       ? [
@@ -793,7 +796,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   // apps/mobile reaches these from its command palette and the thread row; Nitro has no palette.
   const threadMenuItems = [
-    ...activityMenuItems,
     ...(hasDevin && editorCwd !== null
       ? [
           {
@@ -803,16 +805,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             ...(environmentLabel === undefined ? {} : { subtitle: environmentLabel }),
             disabled: !canOperate,
             onPress: () => void openInDevin(),
-          },
-        ]
-      : []),
-    ...(hasSubagents
-      ? [
-          {
-            id: "thread-agents",
-            title: m(msg("Agents")),
-            icon: "person.2",
-            onPress: openAgents,
           },
         ]
       : []),
@@ -1322,7 +1314,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             onClose={accessory === "background" ? hideAccessory : null}
           />
         ) : null}
-        <ThreadInlineWorkflowCards threadRef={threadRef} />
         <ThreadStatusPills
           threadRef={threadRef}
           queuedCount={runControls.queuedCount}
@@ -1382,7 +1373,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                     id: "git",
                     title: gitMenu.title,
                     icon: "point.topleft.down.curvedto.point.bottomright.up",
-                    items: [...gitMenu.items, ...threadMenuItems],
+                    items: [
+                      ...agentsMenuItems,
+                      ...activityMenuItems,
+                      ...gitMenu.items,
+                      ...threadMenuItems,
+                    ],
                   },
                   ...(terminalMenuItems.length === 0
                     ? []
@@ -1464,6 +1460,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           >
             <ThreadHandoffCard thread={shell} />
             <ChildThreadApprovals threadRef={threadRef} />
+            <ThreadStatusPills
+              threadRef={threadRef}
+              queuedCount={0}
+              hasSubagents={hasSubagents}
+              onOpenAgents={canUseInspectorColumn ? toggleAgentsInspector : undefined}
+            />
             <ProviderSubagentBar
               provider={providerSubagentProvider}
               modelLabel={
@@ -1507,6 +1509,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               gap: 6,
             }}
           >
+            <ThreadStatusPills
+              threadRef={threadRef}
+              queuedCount={0}
+              hasSubagents={hasSubagents}
+              onOpenAgents={canUseInspectorColumn ? toggleAgentsInspector : undefined}
+            />
             <ThreadHandoffCard thread={shell} />
           </View>
         ) : (

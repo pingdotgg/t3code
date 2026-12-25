@@ -335,6 +335,17 @@ export function projectedSubagentsToRuntime(
   });
 }
 
+/** Unfinished members in launch order, then finished ones with the latest first. */
+function compareWorkflowMembers(left: RuntimeSubagent, right: RuntimeSubagent): number {
+  const leftSettled = isTerminalSubagentStatus(left.status);
+  const rightSettled = isTerminalSubagentStatus(right.status);
+  if (leftSettled !== rightSettled) return leftSettled ? 1 : -1;
+  return (
+    (leftSettled ? right.updatedAt.localeCompare(left.updatedAt) : 0) ||
+    (left.agentIndex ?? 0) - (right.agentIndex ?? 0)
+  );
+}
+
 export function deriveWorkflowGroups(
   agents: ReadonlyArray<RuntimeSubagent>,
   resolve: M = mSource,
@@ -370,7 +381,7 @@ export function deriveWorkflowGroups(
     const phases = knownPhases.map((phase) => {
       const phaseMembers = workflowMembers
         .filter((member) => member.phaseIndex === phase.index)
-        .sort((a, b) => (a.agentIndex ?? 0) - (b.agentIndex ?? 0));
+        .sort(compareWorkflowMembers);
       const hasActiveMember = phaseMembers.some(
         // Idle members count as active for phase-liveness: a resumable Codex
         // member has not finished the phase.
@@ -392,7 +403,7 @@ export function deriveWorkflowGroups(
 
     const unphasedMembers = workflowMembers
       .filter((member) => member.phaseIndex === null)
-      .sort((a, b) => (a.agentIndex ?? 0) - (b.agentIndex ?? 0));
+      .sort(compareWorkflowMembers);
 
     return { workflow, phases, unphasedMembers };
   });

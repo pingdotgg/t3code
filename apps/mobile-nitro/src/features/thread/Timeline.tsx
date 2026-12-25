@@ -133,6 +133,7 @@ import {
 import { SubagentProviderMark, useSubagentProvider, SubagentStatusDot } from "./SubagentMeta.tsx";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation.ts";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
+import { useIsWorkflowOpeningMessage, WorkflowOpening } from "./WorkflowOpening.tsx";
 import { type WorktreeSetupCardProps, WorktreeSetupFoldChip } from "./WorktreeSetupCard.tsx";
 
 /** What a row needs from the screen besides its own entry: toggles, copy and history. */
@@ -794,6 +795,18 @@ const UserMessage = memo(function UserMessage(props: {
     message.projectedItem?.item.type === "user_message"
       ? message.projectedItem.item.modelSwitch
       : undefined;
+  const isWorkflowOpening = useIsWorkflowOpeningMessage(threadRef, message.id);
+  const openAgentThread = useOpenAgentThread();
+  if (isWorkflowOpening) {
+    return (
+      <WorkflowOpening
+        threadRef={threadRef}
+        onOpen={(threadId, title) =>
+          openAgentThread({ environmentId: threadRef.environmentId, threadId }, title)
+        }
+      />
+    );
+  }
   if (isThreadMoveMessage(message)) {
     return (
       <View>

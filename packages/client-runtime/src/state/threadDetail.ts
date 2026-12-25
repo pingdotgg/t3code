@@ -20,7 +20,6 @@ import {
   runStopRequested,
   type ThreadQueueWorkflowState,
 } from "./threadWorkflows.ts";
-import { deriveThreadTurnSubagents, type ThreadTurnSubagents } from "./threadSubagents.ts";
 import {
   deriveUsageLimitNoticeRows,
   presentRunStop,
@@ -695,22 +694,6 @@ export function makeSubagentsSourceSelector() {
 }
 
 /** @public */
-export function makeTurnSubagentsSelector() {
-  let previous: SubagentsSource | null = null;
-  let value: ThreadTurnSubagents | null = null;
-  return (source: SubagentsSource | null): ThreadTurnSubagents | null => {
-    if (source === null) {
-      previous = null;
-      value = null;
-    } else if (source !== previous) {
-      previous = source;
-      value = deriveThreadTurnSubagents(source);
-    }
-    return value;
-  };
-}
-
-/** @public */
 export function makeCheckpointSummariesSelector() {
   let previous: Pick<ThreadStructure, "checkpoints" | "checkpointScopes" | "messages"> | null =
     null;
@@ -1044,13 +1027,6 @@ export function createEnvironmentThreadDetailAtoms<E>(
     "environment-thread-subagents-source",
     makeSubagentsSourceSelector,
   );
-  const turnSubagentsAtomFamily = Atom.family((key: string) => {
-    const select = makeTurnSubagentsSelector();
-    return Atom.make((get) => select(get(subagentsSourceAtomFamily(key)))).pipe(
-      Atom.setIdleTTL(0),
-      Atom.withLabel(`environment-thread-turn-subagents:${key}`),
-    );
-  });
   const checkpointSummariesAtomFamily = structureFamily(
     "environment-thread-checkpoint-summaries",
     makeCheckpointSummariesSelector,
@@ -1130,7 +1106,6 @@ export function createEnvironmentThreadDetailAtoms<E>(
     queuedCountAtom: (ref: ScopedThreadRef) => queuedCountAtomFamily(threadKey(ref)),
     runStopAtom: (ref: ScopedThreadRef) => runStopAtomFamily(threadKey(ref)),
     subagentsSourceAtom: (ref: ScopedThreadRef) => subagentsSourceAtomFamily(threadKey(ref)),
-    turnSubagentsAtom: (ref: ScopedThreadRef) => turnSubagentsAtomFamily(threadKey(ref)),
     checkpointSummariesAtom: (ref: ScopedThreadRef) =>
       checkpointSummariesAtomFamily(threadKey(ref)),
     stateAtom: (ref: ScopedThreadRef) => threadStateValueAtomFamily(threadKey(ref)),

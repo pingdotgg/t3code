@@ -43,6 +43,14 @@ export interface SubagentPillSegment {
   readonly accessibilityLabel: string;
 }
 
+/** A running workflow counts each of its unfinished agents; between phases it counts as one. */
+function liveAgentCount(subagent: Pick<Subagent, "workflow">): number {
+  const live = (subagent.workflow?.agents ?? []).filter(
+    (agent) => agent.state === "queued" || (agent.state === "running" && agent.stopped !== true),
+  );
+  return Math.max(1, live.length);
+}
+
 function orderKey(subagent: Subagent): number {
   return DateTime.toEpochMillis(subagent.startedAt ?? subagent.updatedAt);
 }
@@ -132,11 +140,16 @@ export function deriveThreadTurnSubagents(
   );
   if (subagents.length === 0) return null;
 
+  // Earlier turns' finished workflows stay listed without adding to the count.
+  const countedRunId = resolveFocusSubagentRunId(projection, subagents);
   let liveCount = 0;
   let settledCount = 0;
   for (const subagent of subagents) {
-    if (isActiveSubagentStatus(subagent.status)) liveCount += 1;
-    else if (isTerminalSubagentStatus(subagent.status)) settledCount += 1;
+    const live = isActiveSubagentStatus(subagent.status) ? liveAgentCount(subagent) : 0;
+    liveCount += live;
+    if (live > 0 || subagent.runId === countedRunId) {
+      settledCount += Math.max(1, subagent.workflow?.agents.length ?? 0) - live;
+    }
   }
   return {
     runId,
@@ -162,10 +175,14 @@ export function resolveSubagentPillSegment(
   ) {
     return null;
   }
-  const total = turn.subagents.length;
+  const total = turn.liveCount + turn.settledCount;
+  const count = turn.liveCount > 0 ? turn.liveCount : total;
+  const label = resolve(
+    msg`${plural({ count }, { one: part`${{ count }} agent`, other: part`${{ count }} agents` })}`,
+  );
   if (turn.liveCount > 0) {
     return {
-      label: `${turn.liveCount}/${total}`,
+      label,
       accessibilityLabel: resolve(
         msg`${plural(
           { total },
@@ -178,7 +195,7 @@ export function resolveSubagentPillSegment(
     };
   }
   return {
-    label: resolve(msg`${{ count: turn.settledCount }} done`),
+    label,
     accessibilityLabel: resolve(
       msg`${plural(
         { count: turn.settledCount },
@@ -859,8 +876,8 @@ export function deriveThreadSubagentsOverview(input: {
         ? reconciled.completedAt
         : (childShell?.latestRunCompletedAt ?? null);
     const updatedAt =
-      childShell?.updatedAt ??
       completedAt ??
+      childShell?.updatedAt ??
       reconciled?.updatedAt ??
       reconciled?.startedAt ??
       null;
@@ -912,13 +929,7 @@ export function deriveThreadSubagentsOverview(input: {
         startedAt,
         completedAt,
         updatedAt,
-        sortTimeMs: Math.max(
-          dateTimeMillis(startedAt),
-          dateTimeMillis(completedAt),
-          dateTimeMillis(reconciled?.updatedAt),
-          dateTimeMillis(childShell?.updatedAt),
-          dateTimeMillis(childShell?.createdAt),
-        ),
+        sortTimeMs: dateTimeMillis(active ? (startedAt ?? updatedAt) : updatedAt),
       },
       children: childNodes,
     };
@@ -1184,7 +1195,7 @@ export function deriveThreadSubagentsOverview(input: {
         : row.status;
     totalCount += 1;
     statuses.push(effectiveStatus);
-    if (isActiveSubagentStatus(effectiveStatus)) liveCount += 1;
+    if (isActiveSubagentStatus(effectiveStatus)) liveCount += liveAgentCount(row.rawSubagent ?? {});
     else if (isTerminalSubagentStatus(effectiveStatus)) settledCount += 1;
   };
   for (const row of rows) countRow(row);
