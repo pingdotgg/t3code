@@ -4,7 +4,7 @@ import {
   EnvironmentId,
   MessageId,
   NodeId,
-  OrchestratorMcpThreadReadResult,
+  OrchestratorMcpThreadReadPage,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   ProjectId,
@@ -139,7 +139,7 @@ function makeRun(input: {
 }
 
 it("readThread preserves caller access errors and prefers activity-run status over a newer cancelled queued run", async () => {
-  const encodeThreadRead = Schema.encodeEffect(OrchestratorMcpThreadReadResult);
+  const encodeThreadRead = Schema.encodeEffect(OrchestratorMcpThreadReadPage);
   let callerUnavailable = false;
   const earlierRunId = RunId.make("run-mcp-earlier");
   let pendingBackgroundTasks: OrchestrationV2ThreadShell["pendingBackgroundTasks"] = [
@@ -631,10 +631,8 @@ it("readThread preserves emoji and pages the user reply before quoted excerpts",
           maxCharsPerItem,
         });
         textOffset += text.length;
-        expect(result.items[0]).toMatchObject({
-          text,
-          textTruncated: index < expected.length - 1,
-        });
+        expect(result.items[0]?.text).toBe(text);
+        expect(result.items[0]?.textTruncated ?? false).toBe(index < expected.length - 1);
         expect(result.items[0]?.nextTextOffset).toBe(
           index < expected.length - 1 ? textOffset : undefined,
         );
@@ -687,7 +685,7 @@ it("readThread preserves emoji and pages the user reply before quoted excerpts",
       ...read,
       textOffset: page.nextTextOffset!,
     });
-    expect(rest.items[0]?.textTruncated).toBe(false);
+    expect(rest.items[0]?.textTruncated).toBeUndefined();
     expect([page.text, rest.items[0]?.text].join("")).toBe(
       expandAssistantCitationsForProvider(reply),
     );
@@ -1021,15 +1019,17 @@ it("readThread returns the newest items that fit the response budget", async () 
     sourceThreadId: parentThreadId,
     sourceItemId: TurnItemId.make(`turn-item-mcp-long-${position}`),
     item: {
-      type: "reasoning",
+      type: "command_execution",
       runId: activeRunId,
       status: "completed",
       title: null,
-      text: "x".repeat(1_500),
+      input: "ls",
+      output: "x".repeat(1_400),
       updatedAt: now,
     },
   }));
   const pageOptions: Array<unknown> = [];
+  let pageRows = rows;
 
   const layer = layerOrchestratorService.pipe(
     Layer.provide(
@@ -1038,7 +1038,7 @@ it("readThread returns the newest items that fit the response budget", async () 
           getTimelinePage: (_threadId, options) => {
             pageOptions.push(options);
             return Effect.succeed({
-              items: rows as unknown as OrchestrationV2ThreadProjection["visibleTurnItems"],
+              items: pageRows as unknown as OrchestrationV2ThreadProjection["visibleTurnItems"],
               totalItems: 3_000,
               hasMore: false,
               hasEarlier: true,
@@ -1123,6 +1123,48 @@ it("readThread returns the newest items that fit the response budget", async () 
     expect(linked.items.at(-1)?.position).toBe(99);
     expect(linked.earlierPosition).toBe(linked.items[0]?.position);
     expect(linked.hasMore).toBe(false);
+
+    // An agent's items carry each command once, and the page holds more of them for it.
+    const newest = rows[99]!;
+    expect(result.items.length).toBeGreaterThan(outside.items.length * 1.5);
+    expect(result.items.at(-1)).toEqual({
+      position: 99,
+      itemId: newest.sourceItemId,
+      runId: activeRunId,
+      type: "command_execution",
+      commandInput: "ls",
+      commandOutput: "x".repeat(1_400),
+      updatedAt: DateTime.formatIso(newest.item.updatedAt),
+    });
+    for (const full of [outside, linked]) {
+      expect(full.items.at(-1)).toMatchObject({
+        visibility: "local",
+        sourceThreadId: parentThreadId,
+        messageId: null,
+        createdBy: null,
+        creationSource: null,
+        status: "completed",
+        title: null,
+        text: `$ ls\n${"x".repeat(1_400)}`,
+        textTruncated: false,
+      });
+    }
+
+    const identity = { threadId: parentThreadId, title: "Parent", link: result.thread.link };
+    expect(result.thread.status).toBe("running");
+    expect(fromStart.thread.status).toBe("running");
+    for (const later of [
+      { beforePosition: 90 },
+      { afterPosition: 5 },
+      { itemId: newest.sourceItemId },
+    ]) {
+      const page = yield* service.readThread(makeScope(), { ...read, ...later });
+      expect(page.thread).toEqual(identity);
+    }
+    // Agents catch up on a running thread by reading forward to its end.
+    pageRows = rows.slice(-2);
+    const caughtUp = yield* service.readThread(makeScope(), { ...read, afterPosition: 97 });
+    expect(caughtUp.thread.status).toBe("running");
   }).pipe(Effect.provide(layer), Effect.runPromise);
 });
 
@@ -1237,30 +1279,38 @@ it("readThread keeps an activity page within an MCP client's output limit and pa
     expect(positions).toEqual(rows.map((row) => row.position));
 
     const redacted = input.replace("token", "[withheld]");
-    const pages: Array<string> = [];
-    const inputs: Array<string> = [];
-    const outputs: Array<string> = [];
-    let textOffset: number | null = 0;
-    while (textOffset !== null) {
-      const result: OrchestratorMcpThreadReadResult = yield* service.readThread(makeScope(), {
-        threadId: parentThreadId,
-        view: "activity",
-        itemId: rows[0]!.sourceItemId,
-        textOffset,
-        maxCharsPerItem: 50_000,
-      });
-      expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(50_000);
-      const [item] = result.items;
-      expect(item?.text?.isWellFormed()).toBe(true);
-      pages.push(item!.text!);
-      inputs.push(item!.commandInput!);
-      outputs.push(item!.commandOutput ?? "");
-      textOffset = item!.nextTextOffset ?? null;
+    const outsideScope = {
+      ...makeScope(),
+      thread: undefined,
+      client: { sessionId: "session-1", label: "claude.ai", access: "read-only" as const },
+    };
+    for (const scope of [outsideScope, makeScope()]) {
+      const texts: Array<string | null | undefined> = [];
+      const inputs: Array<string> = [];
+      const outputs: Array<string> = [];
+      let textOffset: number | null = 0;
+      while (textOffset !== null) {
+        const result: OrchestratorMcpThreadReadPage = yield* service.readThread(scope, {
+          threadId: parentThreadId,
+          view: "activity",
+          itemId: rows[0]!.sourceItemId,
+          textOffset,
+          maxCharsPerItem: 50_000,
+        });
+        expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(50_000);
+        const [item] = result.items;
+        expect(item?.commandOutput?.isWellFormed()).toBe(true);
+        texts.push(item!.text);
+        inputs.push(item!.commandInput!);
+        outputs.push(item!.commandOutput ?? "");
+        textOffset = item!.nextTextOffset ?? null;
+      }
+      expect(outputs.length).toBeGreaterThan(1);
+      expect(inputs.join("")).toBe(redacted);
+      expect(outputs.join("")).toBe(output);
+      if (scope === outsideScope) expect(texts.join("")).toBe(`$ ${redacted}\n${output}`);
+      else expect(texts.every((text) => text === undefined)).toBe(true);
     }
-    expect(pages.length).toBeGreaterThan(1);
-    expect(pages.join("")).toBe(`$ ${redacted}\n${output}`);
-    expect(inputs.join("")).toBe(redacted);
-    expect(outputs.join("")).toBe(output);
 
     (projection.thread as { title: string }).title = "標".repeat(30_000);
     const underHugeTitle = yield* service.readThread(makeScope(), {
@@ -1269,7 +1319,7 @@ it("readThread keeps an activity page within an MCP client's output limit and pa
       itemId: rows[0]!.sourceItemId,
       maxCharsPerItem: 50_000,
     });
-    expect(underHugeTitle.items[0]?.text?.length).toBeGreaterThan(1_000);
+    expect(underHugeTitle.items[0]?.commandOutput?.length).toBeGreaterThan(1_000);
   }).pipe(Effect.provide(layer), Effect.runPromise);
 });
 
