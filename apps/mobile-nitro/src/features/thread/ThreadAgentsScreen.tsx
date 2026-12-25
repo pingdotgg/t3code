@@ -668,21 +668,18 @@ export function ThreadStatusPills(props: {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const turn = useThreadTurnSubagents(props.threadRef);
   const agents = props.hasSubagents ? resolveSubagentPillSegment(turn, m) : null;
-  if (agents === null && props.queuedCount === 0) return null;
+  if (agents === null) return <QueuedPill target={props.threadRef} count={props.queuedCount} />;
   return (
-    <View layout={{ flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 8 }}>
-      {agents === null ? null : (
-        <ThreadPill
-          variant="status"
-          icon="person.2"
-          label={agents.label}
-          onPress={() =>
-            props.onOpenAgents !== undefined
-              ? props.onOpenAgents()
-              : navigation.push("ThreadAgents", props.threadRef)
-          }
-        />
-      )}
+    <View layout={{ flexDirection: "row", justifyContent: "center", gap: 8 }}>
+      <ThreadPill
+        icon="person.2"
+        label={agents.label}
+        onPress={() =>
+          props.onOpenAgents !== undefined
+            ? props.onOpenAgents()
+            : navigation.push("ThreadAgents", props.threadRef)
+        }
+      />
       <QueuedPill target={props.threadRef} count={props.queuedCount} />
     </View>
   );

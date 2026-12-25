@@ -89,8 +89,8 @@ import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { Shimmer } from "../../ui/Shimmer.tsx";
 import { colorWithAlpha, type Theme, useTheme } from "../../ui/theme.ts";
+import { useTextRoles } from "../../ui/typography.ts";
 import { alert, prompt } from "../../ui/uikit.ts";
-import { ThreadPill } from "./ThreadPill.tsx";
 import { AgentRequestCard, isAgentRequestActivityGroup } from "./AgentRequestCards.tsx";
 import { VoiceMessage } from "./AttachmentStrip.tsx";
 import {
@@ -2288,19 +2288,22 @@ export function LoadEarlier(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const size = useTextRoles();
   const { loadEarlier } = useActions();
   return (
     <View layout={{ alignItems: "center", gap: 6, paddingTop: 8, paddingBottom: 12 }}>
       {props.hasMore ? (
-        <ThreadPill
-          variant="history"
-          label={
-            props.loading ? m(msg("Loading earlier activity…")) : m(msg("Load earlier activity"))
-          }
-          icon="chevron.up"
-          disabled={props.loading}
-          onPress={loadEarlier}
-        />
+        <View>
+          <Button
+            label={
+              props.loading ? m(msg("Loading earlier activity…")) : m(msg("Load earlier activity"))
+            }
+            icon="chevron.up"
+            labelSize={size("body")}
+            disabled={props.loading}
+            onPress={loadEarlier}
+          />
+        </View>
       ) : null}
       {props.error === null ? null : (
         <Text fontSize={12} color={theme.iconSubtle} textAlign="center">

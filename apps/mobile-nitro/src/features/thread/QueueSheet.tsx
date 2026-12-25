@@ -426,13 +426,14 @@ export function QueuedPill(props: { readonly target: QueueTarget; readonly count
   const m = useMessages();
   if (props.count === 0) return null;
   return (
-    <ThreadPill
-      variant="status"
-      icon="list.number"
-      label={m(
-        msg`${plural({ count: props.count }, { other: part`${{ count: props.count }} queued` })}`,
-      )}
-      onPress={() => openQueueSheet(props.target)}
-    />
+    <View layout={{ alignItems: "center" }}>
+      <ThreadPill
+        icon="list.number"
+        label={m(
+          msg`${plural({ count: props.count }, { other: part`${{ count: props.count }} queued` })}`,
+        )}
+        onPress={() => openQueueSheet(props.target)}
+      />
+    </View>
   );
 }

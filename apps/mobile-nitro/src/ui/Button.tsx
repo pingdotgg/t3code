@@ -30,6 +30,7 @@ export function Button(props: {
   readonly disabled?: boolean;
   readonly fullWidth?: boolean;
   readonly compact?: boolean;
+  readonly labelSize?: number;
 }) {
   const theme = useTheme();
   const disabled = props.disabled === true;
@@ -57,7 +58,7 @@ export function Button(props: {
     >
       {props.icon ? <Icon name={props.icon} size={18} color={foreground} /> : null}
       <Text
-        fontSize={16}
+        fontSize={props.labelSize ?? 16}
         fontWeight="medium"
         color={foreground}
         textAlign="center"
