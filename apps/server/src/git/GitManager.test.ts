@@ -3057,6 +3057,41 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
+  it.effect("pushes a branch whose upstream ref does not name its remote", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const remoteDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      yield* runGit(repoDir, [
+        "config",
+        "remote.origin.fetch",
+        "+refs/heads/main:refs/heads/upstream",
+      ]);
+      yield* runGit(repoDir, ["fetch", "origin"]);
+      NodeFS.writeFileSync(NodePath.join(repoDir, "change.txt"), "change\n");
+
+      const { manager } = yield* makeManager();
+      const result = yield* runStackedAction(manager, {
+        cwd: repoDir,
+        action: "commit_push",
+        commitMessage: "Pushed change",
+      });
+
+      expect(result.push.status).toBe("pushed");
+      expect(
+        (yield* runGit(remoteDir, [
+          "--git-dir=.",
+          "log",
+          "-1",
+          "--format=%s",
+          "main",
+        ])).stdout.trim(),
+      ).toBe("Pushed change");
+    }),
+  );
+
   it.effect("pushes no other branch when the checkout moves after the commit", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");

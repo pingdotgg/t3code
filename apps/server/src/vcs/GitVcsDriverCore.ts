@@ -6925,6 +6925,28 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
     if (options?.expectedBranch !== undefined) {
       // A plain push sends whatever is checked out now, which may no longer be the expected branch.
+      // Where Git resolves one destination for that branch, pushing it by name goes to the same ref.
+      const gitRemote = options.allowGitDestination
+        ? (yield* runGitStdout("GitVcsDriver.pushCurrentBranch.gitDestination", cwd, [
+            "for-each-ref",
+            "--format=%(if)%(push)%(then)%(push:remotename)%(end)",
+            source,
+          ])).replace(/\n$/, "")
+        : "";
+      if (gitRemote) {
+        yield* executeGitWithStableDiagnostics(
+          "GitVcsDriver.pushCurrentBranch.pushByName",
+          cwd,
+          ["push", "--", gitRemote, source],
+          { timeoutMs: null, pushes: true },
+        );
+        return {
+          status: "pushed" as const,
+          branch,
+          ...(details.upstreamRef ? { upstreamBranch: details.upstreamRef } : {}),
+          setUpstream: false,
+        };
+      }
       return yield* new GitCommandError({
         ...gitCommandContext({
           operation: "GitVcsDriver.pushCurrentBranch",

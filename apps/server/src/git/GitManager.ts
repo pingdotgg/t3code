@@ -1085,8 +1085,12 @@ export const make = Effect.gen(function* () {
     cwd: string,
     branch: string | null,
     expectedBranch?: string,
+    allowGitDestination = false,
   ) {
-    const result = yield* gitCore.pushCurrentBranch(cwd, branch, { expectedBranch });
+    const result = yield* gitCore.pushCurrentBranch(cwd, branch, {
+      expectedBranch,
+      allowGitDestination,
+    });
     if (result.status === "pushed" && result.branch) {
       yield* shareBranchBase(cwd, result.branch);
     }
@@ -5226,6 +5230,7 @@ export const make = Effect.gen(function* () {
                     currentBranch,
                     // Push the branch the action started on, not one checked out since.
                     currentBranch ?? undefined,
+                    !wantsPr,
                   ),
                 ),
               )

@@ -508,6 +508,11 @@ export class GitVcsDriver extends Context.Service<
         readonly remoteName?: string | null;
         /** Fails, pushing nothing, when the checkout is on another branch. */
         readonly expectedBranch?: string | undefined;
+        /**
+         * Lets Git pick where `expectedBranch` goes when its upstream names no remote branch. The
+         * result then cannot name the pushed branch, so a pull request must not be opened from it.
+         */
+        readonly allowGitDestination?: boolean;
       },
     ) => Effect.Effect<GitPushResult, GitCommandError>;
     /** The hooks a push from `cwd` would run now; null when it would run none. */
