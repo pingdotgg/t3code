@@ -1099,7 +1099,7 @@ export const layer: Layer.Layer<
         Option.isSome(yield* findRemovedWorktree(projection.thread))
       ) {
         const now = yield* DateTime.now;
-        yield* writeBeforeStart({
+        yield* settleRunBeforeStart({
           run,
           rootNode,
           attempt,

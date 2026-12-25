@@ -1399,16 +1399,18 @@ function makeLocalCommandHarness(input: {
         )
       : Effect.void,
   );
-  const tryHandlePromptCommand = vi.fn(() =>
-    input.logoutFailure === undefined
-      ? Effect.succeed(true)
-      : Effect.fail(
-          new ProviderSetupError({
-            instanceId: oldInstanceId,
-            operation: "logout",
-            detail: input.logoutFailure,
-          }),
-        ),
+  const tryHandlePromptCommand = vi.fn((command: { readonly text: string }) =>
+    command.text.trim().toLowerCase() !== "/logout"
+      ? Effect.succeed(false)
+      : input.logoutFailure === undefined
+        ? Effect.succeed(true)
+        : Effect.fail(
+            new ProviderSetupError({
+              instanceId: oldInstanceId,
+              operation: "logout",
+              detail: input.logoutFailure,
+            }),
+          ),
   );
   const writeIfRunCurrent = vi.fn<EventSink.EventSinkV2["Service"]["writeIfRunCurrent"]>(
     ({ events: incoming, activeAttemptId, expectedStatus }) =>
@@ -2371,6 +2373,12 @@ effectIt.effect("leaves a managed worktree folder without .git that holds user f
     yield* compactHarness.start;
     expect(compactHarness.createWorktree).not.toHaveBeenCalled();
     expect(compactHarness.projection().runs.at(-1)?.status).toBe("failed");
+    expect(compactHarness.projection().turnItems).toMatchObject([
+      {
+        type: "error",
+        title: "Cannot compact without the thread's worktree",
+      },
+    ]);
 
     yield* fileSystem.writeFileString(path.join(worktreePath, "notes.md"), "keep me");
     expect(

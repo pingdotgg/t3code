@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
 import {
   CheckpointId,
@@ -220,7 +221,6 @@ function makeIdleCompactionRuntime(input: {
     {
       databaseLayer,
       runEffectWorker: false,
-      settings: input.settings,
     },
   );
   const layerOrchestrator =
@@ -242,6 +242,7 @@ function makeIdleCompactionRuntime(input: {
         ).pipe(Layer.provide(baseRuntime));
   return Layer.mergeAll(
     baseRuntime,
+    ProjectionStore.layer.pipe(Layer.provide(databaseLayer), Layer.provide(NodeCrypto.layer)),
     EffectOutbox.layer.pipe(Layer.provide(databaseLayer)),
     ServerSettings.layerTest(input.settings),
     noScheduledTasks,
@@ -418,6 +419,7 @@ describe("IdleCompactionService", () => {
                 dispatches++;
                 return { sequence: 1, storedEvents: [] };
               }),
+            hasUnsettledCheckpointCapture: () => Effect.succeed(false),
           }),
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
             getThread: () => Effect.succeed(data.thread),
@@ -525,6 +527,7 @@ describe("IdleCompactionService", () => {
               dispatched.push(command.commandId);
               return { sequence: 1, storedEvents: [] };
             }),
+          hasUnsettledCheckpointCapture: () => Effect.succeed(false),
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getThread: () => Effect.succeed(data.thread),
@@ -761,12 +764,14 @@ describe("IdleCompactionService", () => {
         planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
         openSession: () => Effect.die("no provider session expected"),
       } as unknown as Parameters<typeof ProviderAdapterRegistry.layerFromAdapters>[0][number];
+      const databaseLayer = SqlitePersistence.layerMemory;
       const runtimeLayer = Layer.mergeAll(
         ProviderReplayHarness.layerWithRegistry(
           { name: "idle-compaction-stale" },
           ProviderAdapterRegistry.layerFromAdapters([adapter]),
-          { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false, settings },
+          { databaseLayer, runEffectWorker: false },
         ),
+        ProjectionStore.layer.pipe(Layer.provide(databaseLayer), Layer.provide(NodeCrypto.layer)),
         ServerSettings.layerTest(settings),
       );
       yield* Effect.gen(function* () {

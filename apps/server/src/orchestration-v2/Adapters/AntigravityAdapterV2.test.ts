@@ -5976,12 +5976,15 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         // Park the worker: trailing transcript drain starts and deferred finalize arms.
         yield* writeMembers("mentions");
         yield* send(usage);
-        yield* until(
+        const turn1Parked = yield* until(
           (event) =>
             event.type === "subagent.updated" &&
             event.subagent.nativeTaskRef?.nativeId === "call_swarm_author" &&
             event.subagent.status === "idle",
         );
+        const parked = turn1Parked.at(-1);
+        const idleStartedAt =
+          parked?.type === "subagent.updated" ? parked.subagent.startedAt : null;
         assert.equal(yield* Queue.take(scheduledFinalizes), "3000 millis");
 
         // Pause the first trailing transcript poll while it holds transcriptDrainPermit.

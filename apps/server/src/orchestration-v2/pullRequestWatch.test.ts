@@ -142,7 +142,10 @@ describe("evaluatePullRequestWatch", () => {
         { ...blocked, headSha: "bbbbbbbbbb", rebaseRequired: undefined },
         noRemarks,
       );
-      assert.deepEqual(pushedChecking.changes, []);
+      assert.deepEqual(
+        pushedChecking.changes,
+        status === "success" ? [{ kind: "checks-passed", count: 1, required: false }] : [],
+      );
       assert.isUndefined(pushedChecking.next.rebaseRequired);
       assert.include(
         evaluatePullRequestWatch(

@@ -853,7 +853,7 @@ export const make = Effect.gen(function* () {
       fingerprint: group.fingerprint,
       inFlight: detail.mergeability === "unknown" || running,
       ...(running &&
-        pullRequests.pollsChecks(detail.provider) && {
+        pullRequests.pollsChecks?.(detail.provider) === true && {
           pendingChecks: checksFingerprint(detail.checks),
         }),
       remarksComplete: plan.activity

@@ -5883,7 +5883,10 @@ it.effect("agent auto sends stop overtaking a turn queued for too long", () =>
       yield* autoSend("lead-fix", "lead fix", lead);
       yield* autoSend("worker-ping", "worker ping", workerSender);
       yield* worker.drain();
-      assert.deepEqual(steered, ["lead fix", "worker ping"]);
+      assert.deepEqual(steered, [
+        '[T3 Code: the agent in T3 thread "thread:lead" sent this message, not the user.]\n\nlead fix',
+        '[T3 Code: the agent in T3 thread "thread:worker" sent this message, not the user.]\n\nworker ping',
+      ]);
       assert.deepEqual(
         (yield* orchestrator.getThreadProjection(threadId)).runs.map((run) => run.status),
         ["running", "queued"],
@@ -5905,7 +5908,11 @@ it.effect("agent auto sends stop overtaking a turn queued for too long", () =>
         senderThreadId: workerSender,
       });
       yield* worker.drain();
-      assert.deepEqual(steered, ["lead fix", "worker ping", "explicit steer"]);
+      assert.deepEqual(steered, [
+        '[T3 Code: the agent in T3 thread "thread:lead" sent this message, not the user.]\n\nlead fix',
+        '[T3 Code: the agent in T3 thread "thread:worker" sent this message, not the user.]\n\nworker ping',
+        '[T3 Code: the agent in T3 thread "thread:worker" sent this message, not the user.]\n\nexplicit steer',
+      ]);
       assert.deepEqual(
         (yield* orchestrator.getThreadProjection(threadId)).runs.map((run) => run.status),
         ["running", "queued", "queued"],

@@ -168,7 +168,7 @@ export function cohortWasStopped(run: Pick<OrchestrationV2Run, "delegatedComplet
 }
 
 /** Runs on this provider thread whose Stop may have interrupted delegated tasks; a rewind erases them. */
-export function stoppedRunIdsOnProviderThread(
+function stoppedRunIdsOnProviderThread(
   runs: ReadonlyArray<OrchestrationV2Run>,
   providerThreadId: OrchestrationV2Run["providerThreadId"],
 ): ReadonlyArray<OrchestrationV2Run["id"]> {

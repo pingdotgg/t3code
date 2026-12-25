@@ -18,7 +18,9 @@ export function getQuestionTextPreview(answer: UserInputAttachmentAnswerPayload)
 }
 
 export function getQuestionAnswerPreview(answer: UserInputAttachmentAnswerPayload): string {
-  const answers = Object.values(answer.answers).map(getQuestionAnswerText).filter(Boolean);
+  const answers = Object.values(answer.answers)
+    .map((value) => getQuestionAnswerText(value))
+    .filter(Boolean);
   const attachments = Object.values(answer.attachmentsByQuestionId)
     .flat()
     .map((attachment) => attachment.name);
@@ -35,7 +37,7 @@ export function getQuestionAnswerPreview(answer: UserInputAttachmentAnswerPayloa
 
 export function hasQuestionAnswer(answer: UserInputAttachmentAnswerPayload): boolean {
   return (
-    Object.values(answer.answers).some(getQuestionAnswerText) ||
+    Object.values(answer.answers).some((value) => Boolean(getQuestionAnswerText(value))) ||
     Object.values(answer.attachmentsByQuestionId).some((attachments) => attachments.length > 0)
   );
 }

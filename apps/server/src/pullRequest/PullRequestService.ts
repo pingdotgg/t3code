@@ -260,7 +260,7 @@ export class PullRequestService extends Context.Service<
       input: PullRequestRef,
     ) => Effect.Effect<PullRequestChecks | null, PullRequestError>;
     /** A dedicated checks read can stand in for host events while CI runs. */
-    readonly pollsChecks: (kind: SourceControlProviderKind) => boolean;
+    readonly pollsChecks?: (kind: SourceControlProviderKind) => boolean;
     readonly watchFingerprint: (
       input: PullRequestRef,
     ) => Effect.Effect<ProviderChangeRequestWatchFingerprint | null, PullRequestError>;

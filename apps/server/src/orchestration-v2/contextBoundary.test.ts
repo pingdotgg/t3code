@@ -180,8 +180,7 @@ describe("providerThreadsRetiredByCompaction", () => {
     completedAt: now,
     updatedAt: now,
     type: "compaction",
-    direction: "compacted",
-    trigger: "manual",
+    driver: ProviderDriverKind.make("claudeCode"),
   });
 
   it("retires an older root provider thread once another provider compacts past it", () => {

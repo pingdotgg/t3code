@@ -6941,8 +6941,8 @@ it.effect("pollsChecks is true only for providers with check reads and no live e
       projects: [],
       providers: [forgejo, github, noChecks],
     });
-    assert.isTrue(service.pollsChecks(SourceControlProviderKind.make("forgejo")));
-    assert.isFalse(service.pollsChecks(SourceControlProviderKind.make("github")));
-    assert.isFalse(service.pollsChecks(SourceControlProviderKind.make("custom")));
+    assert.isTrue(service.pollsChecks?.(SourceControlProviderKind.make("forgejo")));
+    assert.isFalse(service.pollsChecks?.(SourceControlProviderKind.make("github")));
+    assert.isFalse(service.pollsChecks?.(SourceControlProviderKind.make("custom")));
   }),
 );

@@ -5303,6 +5303,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // A thread can keep another provider's idle session bound; only the active run's own matters.
       if (
         activeTurnBlocks !== undefined &&
+        (command.type === "thread.runtime-mode.set" || command.type === "thread.metadata.update") &&
         (yield* loadProjectionForCommand(command, ["runs"], { turnItemTypes: [] })).runs.some(
           (run) =>
             (run.status === "starting" || run.status === "running") &&

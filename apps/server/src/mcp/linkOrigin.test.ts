@@ -104,6 +104,31 @@ const layerLaunches = Layer.effect(
             worktreePath: null,
             ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
             ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
+            ...(input.initialMessage === undefined
+              ? {}
+              : {
+                  initialMessage: {
+                    messageId: input.initialMessage.messageId!,
+                    text: input.initialMessage.text,
+                    ...(input.initialMessage.scheduledTaskId === undefined
+                      ? {}
+                      : { scheduledTaskId: input.initialMessage.scheduledTaskId }),
+                    ...(input.initialMessage.senderThreadId === undefined
+                      ? {}
+                      : { senderThreadId: input.initialMessage.senderThreadId }),
+                    ...(input.initialMessage.linkedSender === undefined
+                      ? {}
+                      : { linkedSender: input.initialMessage.linkedSender }),
+                    attachments: input.initialMessage.attachments,
+                    ...(input.initialMessage.context
+                      ? { context: input.initialMessage.context }
+                      : {}),
+                    ...(input.initialMessage.outputSchema === undefined
+                      ? {}
+                      : { outputSchema: input.initialMessage.outputSchema }),
+                    workspaceStrategy: input.workspaceStrategy,
+                  },
+                }),
             createdBy: input.createdBy,
             creationSource: input.creationSource,
           })

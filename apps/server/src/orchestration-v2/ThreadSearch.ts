@@ -94,7 +94,6 @@ const SearchRequest = Schema.Struct({
   excludedThreadIds: TokenList,
 });
 const SearchRow = Schema.Struct({
-  messageRowid: Schema.Number,
   messageId: MessageId,
   threadId: ThreadId,
   projectId: ProjectId,
@@ -369,6 +368,7 @@ export const messageHitsQuery = (
     WITH eligible AS MATERIALIZED (
       SELECT threads.thread_id, threads.project_id
       FROM orchestration_v2_projection_threads AS threads
+      ${projectIds === null ? sql`INDEXED BY orchestration_v2_projection_threads_active_shell_idx` : sql``}
       INNER JOIN projection_projects AS projects
         ON projects.project_id = threads.project_id
       WHERE ${searchableThreadCondition(sql, "threads")}
@@ -379,7 +379,6 @@ export const messageHitsQuery = (
       match === null
         ? sql`
           SELECT
-            messages.rowid AS "messageRowid",
             messages.message_id AS "messageId",
             messages.thread_id AS "threadId",
             eligible.project_id AS "projectId",

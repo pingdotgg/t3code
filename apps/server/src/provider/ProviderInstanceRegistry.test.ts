@@ -337,7 +337,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
             [nextId]: {
               ...entry,
               displayName: "Second",
-              config: makeCodexConfig({ customModels: ["replacement-model"] }),
+              config: makeCodexConfig({ binaryPath: "replacement-codex" }),
             },
           })
           .pipe(Effect.forkChild({ startImmediately: true }));

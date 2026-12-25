@@ -338,5 +338,5 @@ it.effect("ends the running provider turn of a run it cancels", () =>
     const providerTurn = deleted.providerTurns[0]!;
     assert.notEqual(providerTurn.status, "running");
     assert.deepEqual(providerTurn.completedAt, deletedAt);
-  }).pipe(Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)))),
+  }).pipe(Effect.provide(IdAllocator.layer)),
 );

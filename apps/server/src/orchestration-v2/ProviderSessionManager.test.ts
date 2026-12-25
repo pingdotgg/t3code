@@ -1603,6 +1603,7 @@ it.effect.each([false, true])(
             ...(listening && {
               portDiscoveryLayer: Layer.mock(PortScanner.PortDiscovery)({
                 hasAgentServerForThreads: () => Effect.succeed(true),
+                trackAgent: () => () => {},
               }),
             }),
           }),
